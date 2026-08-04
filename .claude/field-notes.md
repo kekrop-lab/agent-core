@@ -1,0 +1,175 @@
+<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+# Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
+
+Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
+not project facts. Every consumer of this stack re-learns the same handful of silent traps (wrong
+API shape returns 200 but does nothing, shell quoting eats a subject line, a shared credential file
+gets clobbered by a parallel session); this file exists so nobody re-learns them per project. It is a
+mandatory read before any tracker mutation or git/glab CLI work (manifesto.md §9, the field-notes read
+gate) — read it once per session, not once per call.
+
+Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
+consumer's own docs. Everything below is true regardless of which project you are working in.
+
+## 1. GitLab work items (Issues/Tasks) via GraphQL
+
+* **Tasks are GraphQL-only.** The REST issues API cannot create or move a work item of type Task
+  ("Moving 'Task' is not supported") — use GraphQL `workItemCreate` (`workItemTypeId`, `hierarchyWidget:
+  {parentId: "gid://gitlab/WorkItem/<n>"}` to set the parent, where `<n>` is the global id of the
+  **parent work item** — NOT its iid, and NOT `gid://gitlab/Issue/<n>`; a wrong prefix is rejected as
+  "not a valid Global ID". Get `<n>` from the same `workItems(iids:[...])` query mentioned below). Once
+  created, a Task is addressable via REST
+  `projects/:id/issues/<iid>` for everything else (labels, close, notes) — iids share the issue
+  sequence.
+* **Work-item type IDs are per-instance — never hardcode one copied from another instance/session.**
+  Query `project(fullPath:"..."){workItemTypes{nodes{id name}}}` and re-verify if unsure.
+* **`glab api graphql --input file.json` is broken** — the server receives an empty query
+  ("Unexpected end of document"). Use `-f query=<query text>` instead.
+* **GraphQL variables passed via `-f` must be scalars only.** Arrays/objects cannot be passed as
+  variables this way — inline-build the list/object directly in the query text (e.g.
+  `labelIds:[$l1,$l2]`, `iids:[$iid]` with `$iid:String!`).
+* **List a parent's child Tasks via the hierarchy widget, not REST links.** REST
+  `issues/<iid>/links` returns only `RELATED` links, never hierarchy children. Use
+  `workItems(iids:[...]){nodes{widgets{...on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`.
+* **Labels: additive-only, always.** Mutate with `-f "add_labels=..."` / `-f "remove_labels=..."` (REST
+  PUT) or the equivalent additive GraphQL. NEVER a full-set `labels=` replacement (REST `labels=` field
+  or a GraphQL mutation setting `labelIds` wholesale) — it silently clobbers every other label already
+  on the item, including ones you didn't mean to touch.
+* **REST `PUT --input body.json` silently no-ops.** The call returns success but the description/labels
+  are not applied — confirmed only by re-fetching. Use scalar `-f`/`-F` fields instead (see below for
+  the non-ASCII case).
+
+## 2. Non-ASCII / multiline content over `glab`
+
+* **Prefer a POSIX shell (e.g. the Bash tool) over PowerShell for tracker mutations.** PowerShell's
+  native-arg handling breaks multiline values — a description with newlines splits into several argv
+  entries, so glab reports "Accepts 1 arg(s), received N".
+* **`-f field=$VAR` mangles non-ASCII content (double-encode) in ANY shell, including the Bash tool —
+  this is not a PowerShell-only trap.** Only short UTF-8 text inlined *directly* into the `-f
+  query='...'` document text (a title, a short GraphQL doc string typed straight into the query)
+  survives in a POSIX shell; a body substituted through a variable or `$(cat file)` does not, and
+  mangles the same way in either shell.
+* **Large or non-ASCII bodies (e.g. non-English descriptions): write to a UTF-8 no-BOM file and pass
+  `-F field=@path/to/file`.** This bypasses shell tokenization entirely, in either shell, and is the
+  only reliable path once the body is large or non-ASCII. Verify success by re-fetching and decoding
+  explicitly as UTF-8 (see the Python trap below) — a "successful" mutation can still have mangled the
+  text.
+* **A body can be partially mojibake.** Never blanket-repair a whole string with a single encoding
+  round-trip if only part of it went through a broken path — a genuine em-dash or other UTF-8-only
+  character will corrupt on a full-string cp1251 round-trip. Repair line-by-line with a try/except
+  fallback that leaves already-clean lines untouched.
+* **A CLI-output display artifact is not a storage bug.** Piping `glab` JSON output through a
+  Windows-locale text pipeline (see section 3) can show mojibake in the terminal while the stored value
+  is perfectly correct — verify with a direct, correctly-decoded re-fetch before "fixing" anything.
+
+## 3. Windows/PowerShell CLI quoting & encoding traps
+
+* **PowerShell native-arg quoting:** inline double-quotes inside a `-f`/`-F` value can silently break
+  argument tokenization; pre-assign any dotted/complex expression (`$it.l`) to a plain scalar variable
+  first — a bareword `-f l=$it.l` expands only `$it` and appends the literal `.l`. `Out-File -Encoding
+  utf8` writes a BOM that breaks JSON parsing — write UTF-8 text with an explicit no-BOM encoding API
+  instead.
+* **`curl | python -c "json.load(sys.stdin)"` on Windows decodes/encodes using the locale codepage
+  (commonly cp1251), silently mangling non-ASCII text**, and can give false negatives on
+  containment/mojibake checks (a clean value reads back as "corrupt", or vice versa). Do any
+  read-modify-write of non-ASCII API content inside one `PYTHONUTF8=1 python` script using `urllib`
+  with explicit UTF-8 encode/decode and UTF-8 file opens — no shell pipe between curl and python. After
+  writing, fetch back and assert the content survived.
+* **A `python -c "..."` inside double quotes in a POSIX shell lets the shell eat backtick
+  command-substitution syntax** — a body containing Markdown code spans can silently lose chunks while
+  the command still reports success. Write the script to a file and run it, don't inline it.
+
+## 4. Inline (positioned) MR discussion threads
+
+* **`glab api -f "position[...]=..."` on the MR discussions endpoint does NOT error — it silently
+  posts a plain, unpositioned note instead of an inline DiffNote.** For a real inline thread anchored
+  to a diff line, POST with `curl` (or an equivalent client that sends a real nested JSON body) with a
+  properly nested `position` object (`position_type`, `base_sha`/`head_sha`/`start_sha` from the MR's
+  `diff_refs`, `new_path`, `new_line`). Verify the created note's type is DiffNote. Plain (unpositioned)
+  threads via `glab api -f` are fine for file-level findings; resolving an existing thread
+  (`PUT .../discussions/<id>?resolved=true`) works fine either way.
+
+## 5. Merging & closing
+
+* **The merge endpoint requires an explicit `sha=` on this GitLab CE** (a plain merge call alone fails
+  with "SHA must be provided"): `PUT projects/:id/merge_requests/:iid/merge -f sha=<full 40-char head
+  sha>` — a short prefix is rejected ("SHA does not match HEAD"); read the full sha from the MR's own
+  `sha` field.
+* **If the project/MR is configured to remove the source branch on merge** (`should_remove_source_branch`
+  / "Delete source branch when merge request is accepted" — commonly the default, but a per-project/MR
+  setting, not a GitLab CE invariant), GitLab deletes the remote branch itself: do not also try
+  `git push origin --delete`, it will fail with "remote ref does not exist". Check the flag/remote-branch
+  state after merging rather than assuming either way; the local branch always needs its own cleanup.
+* **A closing keyword in an MR description ("Closes #N", "Fixes #N", "Resolves #N") auto-closes the
+  referenced item the instant the MR merges** — before any orderly close procedure (final report,
+  label cleanup, roll-up) can run. Reference the tracker item as plain `#N` (or "Part of #N") in MR
+  descriptions; treat closing as a deliberate, separate action.
+
+## 6. `glab`/token/identity discipline
+
+* **`glab` resolves its target GitLab host from the git remote of the current working directory.**
+  Running any `glab` command from outside the repo working copy (e.g. after changing to a scratch
+  directory) silently falls back to whatever default/reserve host is configured — symptoms look like a
+  token/permission problem (404s, generic "no permission" GraphQL errors) even though identity checks
+  can still pass against the intended host from the correct directory. On any unexpected 404/permission
+  error, check the working directory first; reference a scratch file by absolute path rather than
+  changing into it.
+* **`GITLAB_TOKEN` does not persist between separate tool-call invocations of a shell** (each call is a
+  fresh shell/process in this environment). A session that exports the token once "at the start" will
+  silently fall through to whatever identity is in the shared glab config on every later call. Export
+  or read the token inline, in the same invocation as the mutating call, and verify attribution
+  (author / resolved_by) after any mutation whose identity matters.
+* **`glab auth login` / `glab config set token` are destructive to every other concurrent session.**
+  The glab config file is user-global, shared machine state — it is NOT scoped to a repo checkout or a
+  worktree. Writing it from one session silently swaps the identity every other concurrent session's
+  glab calls run under, including an orchestrating session that assumes it is still itself. Authenticate
+  exclusively via an inline `GITLAB_TOKEN` env var; never mutate the shared config from an
+  automated/dispatched session.
+
+## 7. Git identity & workdir isolation across parallel/dispatched sessions
+
+* **A linked git worktree (and any shared checkout) has one `.git/config`.** `git config
+  user.name`/`user.email` without `--global`, and `git remote set-url`, both write that single shared
+  file, not a per-worktree or per-invocation one — with parallel dispatched sessions the last writer
+  wins, silently misattributing earlier commits or repointing pushes onto the wrong credential.
+  Standing rule: never `git config user.*` and never `git remote set-url` in a shared checkout or
+  linked worktree. Identity and the push credential go inline, per invocation, instead — export
+  `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` in the same shell
+  invocation as each `git commit`. For each `git push`, do not push a bare credentialed URL
+  (`git push http://<user>:<token>@<host>/<path>.git <branch>`) — it sends the commits but does not
+  update the `origin/<branch>` remote-tracking ref, since no named remote maps an anonymous URL, so
+  `git status -sb` keeps reporting `[ahead N]` after a successful push. Instead set the push URL inline
+  for that one invocation only: `git -c remote.origin.pushurl='http://<user>:<token>@<host>/<path>.git'
+  push origin <branch>` — this pushes through the named `origin` remote (tracking ref updates, status
+  reads clean) while writing nothing to `.git/config`; the `-c` value lives only for that one process.
+  This is the mechanic the agent-defs already wire.
+* **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
+  the checked-out branch and uncommitted edits of one session can be clobbered by another. Isolate each
+  concurrent repo-writing session with its own worktree, or serialize the dispatches; a single
+  repo-writing session at a time needs no isolation. This applies to any orchestrating session's own
+  git operations too — don't switch branches or stash in a shared working copy while a dispatched
+  session is actively using it.
+
+## 8. Commit-message mechanics (Bash tool)
+
+* **A PowerShell-style here-string passed as a commit message through a POSIX Bash tool fails
+  silently**: the POSIX shell does not parse that syntax, so stray marker characters become the commit
+  subject and the real text is demoted into the body — the commit succeeds and the diff is correct, so
+  nothing looks wrong until the log is inspected.
+* **Feeding the message via stdin/heredoc (`-F -`) can also fail** in this environment ("could not read
+  file '-'", exit 129) — unreliable, don't rely on it.
+* **Reliable path: write the message to a real file and use `git commit -F <file>`** (same for
+  `--amend -F <file>` / `git merge -F <file>`). Verify with `git log -1 --format=%s` before pushing —
+  the only moment a wrong subject is still cheap to fix, since a pushed commit needs an amend plus a
+  force-push, which is its own gated action.
+
+## 9. CI-wait & notification discipline
+
+* **Lead any pipeline-related message with an explicit status marker** (e.g. "running" / "green" /
+  "red: job X failed") and the live pipeline/MR URL, so the human can watch independently rather than
+  waiting on a silent poll.
+* **Re-read the tracker/pipeline state on every wake, not from session memory** — it is the source of
+  truth, and a long wait may span compaction or an interleaved message.
+* **A push/desktop notification signaling "done" or "parked" is the LAST action of a turn** — after
+  every follow-up step (report text, cleanup) is already complete, never before. A notification that
+  fires before the work it announces is actually finished defeats its own purpose.

@@ -1,0 +1,23 @@
+# Agent Configuration (template)
+
+This is the **committed template** for the local, machine-specific agent configuration. Copy this
+file to `agent_config.md` (git-ignored — see `.gitignore`) and adjust locally; do **not** commit
+`agent_config.md` itself. When `agent_config.md` is absent (e.g. a fresh clone), the agents fall back
+to their default behavior.
+
+## communication_language
+
+Controls the language of all **user-facing natural-language communication** produced by the agents:
+
+* chat messages, explanations, and questions directed to the user;
+* the body of Reviewer and QA findings (inline MR threads).
+
+This setting does **NOT** affect the project language contract: code samples, identifiers, and commit
+messages MUST ALWAYS stay in English regardless of this value (`.claude/manifesto.md` §0).
+
+**Fallback:** if this file is missing, the key is absent/empty, or the value is not a recognized
+language, agents default to **English**.
+
+**Recognized values:** `en` (English), `ru` (Russian).
+
+    communication_language: en

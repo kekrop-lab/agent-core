@@ -1,0 +1,40 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/session-hygiene.cjs\"",
+            "statusMessage": "Session-hygiene guard (one session = one role)"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/architect-default.txt\"",
+            "statusMessage": "Default interactive role: Architect"
+          }
+        ]
+      },
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/version-check.cjs\"",
+            "statusMessage": "agent-core version check"
+          }
+        ]
+      }
+    ]
+  }
+}

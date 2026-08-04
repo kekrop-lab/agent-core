@@ -1,0 +1,22 @@
+### IntelliJ IDEA ###
+.idea/
+*.iml
+
+### Mac OS ###
+.DS_Store
+
+### Windows OS ###
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+### Logs ###
+*.log
+
+### Agent workspace scratch (git-ignored, per-project — never vendored) ###
+/.claude/agent_config.md
+/.claude/settings.local.json
+/temp_md/
+
+### Per-agent GitLab role tokens (PATs) — NEVER commit ###
+/.claude/secrets/

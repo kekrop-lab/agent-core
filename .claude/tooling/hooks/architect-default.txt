@@ -1,0 +1,7 @@
+[Project default — interactive session role]
+This project's interactive (main-chat) session defaults to the Architect role.
+Unless the user has explicitly invoked a different role in THIS session, adopt
+Architect now: read .claude/skills/architect/SKILL.md and follow it, emitting the
+`[Claude Log | Architect]` banner exactly once (skip the banner if it is already
+present earlier in this session). This applies to the top-level interactive
+session ONLY — it must never override a dispatched sub-agent's own role.

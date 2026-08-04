@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core
+# ---------------------------------------------------------------------------
+# agent-core tracker provisioning — creates the workflow label taxonomy the
+# vendored instructions assume, in a consumer's GitLab project.
+# Onboarding-time, one-shot, idempotent: it only ever CREATES labels that are
+# absent and never edits or deletes an existing one, so re-running it on an
+# already-provisioned project is a no-op.
+#
+# Why a script and not "the agent does it on first run": the label set is a
+# fixed, mechanical contract (the roles' status lifecycle depends on the exact
+# spellings), it needs an API token at onboarding time anyway, and a script is
+# reviewable and re-runnable — an instructed agent step is neither.
+#
+# WHAT IS PROVISIONED (16 project-level labels; colors/descriptions baked in
+# from the reference project):
+#   kind::chore, kind::constraint
+#   status::backlog|planning|tests|impl|review|verify|awaiting-answer
+#           (the seven states of the Task lifecycle — closing is a STATE of the
+#            work item, not a label, so there is no status::closed here, and no
+#            status::in-progress: both exist on the reference project only as
+#            auto-created artifacts, with a default color and no description,
+#            and provisioning them would legitimise statuses the lifecycle
+#            contract does not define)
+#   issue::backlog|planned|resolved
+#   handoff::done, qa::passed, review::approved, blocked
+#
+# `review::approved` is provisioned here (an Architect decision) because it is
+# a PROJECT-level label on the reference project, not the group-level one it
+# was initially taken for: a freshly provisioned consumer would otherwise lack
+# the Reviewer's sign-off label. It sits alongside its symmetric counterpart
+# `qa::passed`. Creating it at group level instead was rejected — that would
+# require a group-owner token at onboarding time.
+#
+# WHAT IS DELIBERATELY NOT PROVISIONED:
+#   * module::*        — created by the agents during real work, as modules
+#                        actually appear; a pre-seeded guess would be wrong.
+#   * repo::*          — group-level labels shared by every project in the
+#                        group; provisioning them per project would shadow the
+#                        shared ones.
+#
+# Usage:
+#   GITLAB_TOKEN=<pat> provision-tracker.sh --project <id-or-encoded-path> \
+#                                           --host <base-url> [--dry-run]
+#
+#   --project  Numeric project id (e.g. 1234) or the URL-encoded full path
+#              (e.g. my-group%2Fmy-project).
+#   --host     GitLab base URL, e.g. https://gitlab.example.com (no trailing
+#              /api).
+#   --dry-run  Print what would be created and exit without any write call.
+#              Read-only: with GITLAB_TOKEN set it still queries the existing
+#              labels so the output is the real delta; without a token it just
+#              lists the full intended set.
+#
+#   GITLAB_TOKEN — required for a real run (a PAT with `api` scope on the
+#   target project). Never pass a token on the command line; export it, or
+#   inline it in front of the call as shown above.
+#
+# Requires: bash, curl, coreutils. No jq/python — the only JSON parsing needed
+# is pulling label names out of a list response.
+# ---------------------------------------------------------------------------
+set -euo pipefail
+
+usage() {
+  sed -n '/^# Usage:/,/^# Requires:/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+PROJECT=""
+HOST=""
+DRY_RUN=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --project) PROJECT="$2"; shift 2 ;;
+    --host) HOST="$2"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+[ -n "$PROJECT" ] || { echo "ERROR: --project is required" >&2; exit 1; }
+[ -n "$HOST" ]    || { echo "ERROR: --host is required" >&2; exit 1; }
+
+HOST="${HOST%/}"
+API="$HOST/api/v4/projects/$PROJECT/labels"
+TOKEN="${GITLAB_TOKEN:-}"
+
+if [ "$DRY_RUN" -eq 0 ] && [ -z "$TOKEN" ]; then
+  echo "ERROR: GITLAB_TOKEN is not set (required for a real run; use --dry-run to preview)" >&2
+  exit 1
+fi
+
+# --- The label set ---------------------------------------------------------
+# name|color|description  ('|' never occurs inside a description, and the
+# quoted heredoc keeps apostrophes/colons literal). Colors and descriptions are
+# baked in from the reference project so every consumer's board reads the same.
+LABELS=$(cat <<'EOF'
+kind::chore|#777777|Housekeeping work outside a code module
+kind::constraint|#8E44AD|Records a durable constraint rather than work to close
+status::backlog|#95A5A6|Created, not started
+status::planning|#428BCA|Architect: plan + contracts
+status::tests|#E9967A|QA: failing (red) tests, test-first
+status::impl|#F0AD4E|Coder: implementation to green
+status::review|#AD4363|Reviewer: audit
+status::verify|#5CB85C|QA/Runner: run + adversarial edge-case tests, execution oracle
+status::awaiting-answer|#ED9121|Parked: sub-session escalation or rework cap hit; awaiting user decision
+issue::backlog|#B0BEC5|Issue created, not yet sliced into Tasks (coarse roll-up)
+issue::planned|#2E86C1|Issue sliced into Tasks; authoritative lifecycle is on its Tasks
+issue::resolved|#1E8449|All child Tasks closed; Architect sets this on closing the last one
+handoff::done|#5cb85c|Completion flag set by the finishing execution role on its own Task: step done, ball in Architect's court. Orthogonal to status::*; read relative to it. A claim, not an oracle.
+qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
+review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
+blocked|#D9534F|Visual marker: this task has at least one open dependency (authoritative source stays the depends-on line in the description)
+EOF
+)
+
+# The PAT is handed to curl through a config read from STDIN, never as an
+# argument: argv is world-readable on the host (`ps -ef`, /proc/<pid>/cmdline),
+# and an onboarding script runs with the most privileged token there is. This
+# is the same rule the header of this file states for the caller.
+curl_auth() {
+  printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" | curl -K - "$@"
+}
+
+# --- Existing labels (read-only) -------------------------------------------
+EXISTING_FILE="$(mktemp)"
+trap 'rm -f "$EXISTING_FILE" "$EXISTING_FILE.page" "$EXISTING_FILE.body"' EXIT
+: > "$EXISTING_FILE"
+
+if [ -n "$TOKEN" ]; then
+  PAGE=1
+  while [ "$PAGE" -le 20 ]; do
+    HTTP_CODE="$(curl_auth -sS -o "$EXISTING_FILE.page" -w '%{http_code}' \
+      "$API?per_page=100&page=$PAGE&with_counts=false")"
+    if [ "$HTTP_CODE" != "200" ]; then
+      echo "ERROR: GET $API failed with HTTP $HTTP_CODE" >&2
+      cat "$EXISTING_FILE.page" >&2
+      exit 1
+    fi
+    # One "name":"..." per label object; an escaped \"name\":\" inside a
+    # description cannot match this pattern (the quotes there are backslashed).
+    grep -o '"name":"[^"]*"' "$EXISTING_FILE.page" \
+      | sed 's/^"name":"//; s/"$//' >> "$EXISTING_FILE" || true
+    # A short page (or an empty one) means we have seen them all. Count
+    # MATCHES, not matching lines: the whole response is a single line of JSON,
+    # so `grep -c` would always report 1 and stop after the first page —
+    # silently hiding every label from page 2 onwards (a project accumulates
+    # `module::*` labels well past 100), which would make --dry-run's delta
+    # wrong in exactly the direction the flag exists to prevent.
+    # `|| true` guards the whole pipeline, not the counting: `grep -o` exits 1
+    # on zero matches and `pipefail` turns that into the substitution's status,
+    # which under `set -e` would kill the script without a word — exactly on an
+    # empty page, i.e. a brand-new consumer project with no labels yet (the
+    # primary onboarding case) or the trailing page of a label count divisible
+    # by 100. `wc -l` still prints 0, so COUNT=0 and the loop breaks cleanly.
+    COUNT="$(grep -o '"name":"' "$EXISTING_FILE.page" | wc -l | tr -d '[:space:]' || true)"
+    [ "$COUNT" -eq 100 ] || break
+    PAGE=$((PAGE + 1))
+  done
+fi
+
+label_exists() {
+  grep -Fxq "$1" "$EXISTING_FILE"
+}
+
+# --- Create what is missing ------------------------------------------------
+CREATED=0
+SKIPPED=0
+PLANNED=0
+
+while IFS='|' read -r NAME COLOR DESCRIPTION; do
+  [ -n "$NAME" ] || continue
+
+  if [ -n "$TOKEN" ] && label_exists "$NAME"; then
+    SKIPPED=$((SKIPPED + 1))
+    [ "$DRY_RUN" -eq 1 ] && echo "exists : $NAME"
+    continue
+  fi
+
+  if [ "$DRY_RUN" -eq 1 ]; then
+    PLANNED=$((PLANNED + 1))
+    echo "CREATE : $NAME ($COLOR) ${DESCRIPTION:+- $DESCRIPTION}"
+    continue
+  fi
+
+  HTTP_CODE="$(curl_auth -sS -o "$EXISTING_FILE.body" -w '%{http_code}' -X POST \
+    --data-urlencode "name=$NAME" \
+    --data-urlencode "color=$COLOR" \
+    --data-urlencode "description=$DESCRIPTION" \
+    "$API")"
+
+  case "$HTTP_CODE" in
+    201)
+      CREATED=$((CREATED + 1))
+      echo "created: $NAME"
+      ;;
+    409)
+      # Created concurrently (or by a name the list query paginated past) —
+      # the desired end state holds either way.
+      SKIPPED=$((SKIPPED + 1))
+      echo "exists : $NAME"
+      ;;
+    *)
+      echo "ERROR: creating label '$NAME' failed with HTTP $HTTP_CODE" >&2
+      cat "$EXISTING_FILE.body" >&2
+      exit 1
+      ;;
+  esac
+done <<< "$LABELS"
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  if [ -z "$TOKEN" ]; then
+    echo "-- dry run: no GITLAB_TOKEN set, so the full intended set is listed above"
+    echo "   (with a token, only the labels actually missing would be listed)."
+  fi
+  echo "-- dry run: $PLANNED label(s) would be created, $SKIPPED already present."
+  echo "   No write call was made against $HOST."
+else
+  echo "-- done: $CREATED label(s) created, $SKIPPED already present, project $PROJECT on $HOST."
+fi

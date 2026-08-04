@@ -1,0 +1,142 @@
+---
+description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
+argument-hint: [tag]
+---
+<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+
+# /sync-instructions
+
+The local counterpart of the `sync-instructions` CI button. Same job, run from an
+open Claude Code session instead of pressed in the GitLab UI: useful when you don't want to wait for
+a pipeline, or the project has no runner. **Zero logic fork** — this command synthesizes the
+CI-shaped environment `.claude/tooling/sync-instructions.sh` expects and then runs that **same,
+unchanged** vendored script. It never re-implements the sync/apply/vendoring logic itself; any flag
+or fix that script grows reaches both entry points for free (the trampoline contract, documented in
+`.claude/tooling/apply.sh`'s own header).
+
+## Preconditions
+
+* This working copy is an agent-core consumer that has already vendored the `tooling` layer (i.e.
+  `.claude/tooling/sync-instructions.sh` exists — it was put there by an earlier `bootstrap.sh`/sync
+  with `tooling` in `--layers`). If it is missing, bootstrap first; this command does not do a first
+  vendor.
+* The working tree is **clean**. `tooling/apply.sh` (called by `sync-instructions.sh`) refuses a
+  dirty tree and **switches branches** (to `chore/agent-core-<tag>`, created off current HEAD) —
+  commit or stash first, and expect to end up on that branch when this finishes.
+* `glab` is authenticated against this project's GitLab host (`glab auth status`), and your own git
+  identity is configured in this working copy (`git config user.name` / `user.email`) — both are read
+  below, never left to a generic placeholder.
+
+## What it does
+
+Run the following via the Bash tool, from anywhere inside this working copy, exactly as written
+(substitute nothing by hand — the optional tag argument below is filled in automatically):
+
+```bash
+set -euo pipefail
+
+# Pin cwd to the repo root: every relative path below, and inside
+# sync-instructions.sh itself, is resolved against it.
+cd "$(git rev-parse --show-toplevel)"
+
+# --- 0. Preconditions ----------------------------------------------------
+[ -f .claude/tooling/sync-instructions.sh ] || {
+  echo "ERROR: .claude/tooling/sync-instructions.sh not found." >&2
+  echo "       This working copy has not vendored the 'tooling' layer yet — run" >&2
+  echo "       bootstrap.sh (or an existing sync) with --layers including 'tooling' first." >&2
+  exit 1
+}
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "ERROR: working tree is not clean." >&2
+  echo "       tooling/apply.sh (called by sync-instructions.sh) refuses a dirty tree — it" >&2
+  echo "       also switches branches (to chore/agent-core-<tag>). Commit or stash first." >&2
+  exit 1
+fi
+
+# --- 1. Local credential — YOUR personal token, never the CI-only group
+#        variable (AGENT_CORE_SYNC_TOKEN as a CI/CD variable is scoped to
+#        pipelines; using it here would be reading a secret this session has
+#        no business touching). Needs api + write_repository scopes. -------
+if [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
+  if [ -n "${GITLAB_TOKEN:-}" ]; then
+    AGENT_CORE_SYNC_TOKEN="$GITLAB_TOKEN"
+  else
+    TOKEN_LINE="$(glab auth status --show-token 2>&1 | grep -m1 'Token found:' || true)"
+    AGENT_CORE_SYNC_TOKEN="$(printf '%s' "${TOKEN_LINE#*Token found: }" | tr -d '\r\n')"
+  fi
+fi
+[ -n "$AGENT_CORE_SYNC_TOKEN" ] || {
+  echo "ERROR: no local GitLab token found." >&2
+  echo "       Export AGENT_CORE_SYNC_TOKEN or GITLAB_TOKEN yourself, inline in the same shell" >&2
+  echo "       invocation that runs this command. This is YOUR personal token (api +" >&2
+  echo "       write_repository scopes) — never the CI-only group variable of the same name," >&2
+  echo "       and never 'glab auth login'/'glab config set token': that writes the shared," >&2
+  echo "       user-global glab config and silently swaps the identity every other concurrent" >&2
+  echo "       session's glab calls run under (field-notes.md §6)." >&2
+  exit 1
+}
+export AGENT_CORE_SYNC_TOKEN
+
+# --- 2. CI-shaped environment, derived from THIS working copy's own remote
+#        via glab (glab resolves the host/project from cwd — field-notes.md
+#        §6). No AGENT_CORE_CI_SERVER_URL override: unlike a CI job running
+#        inside a docker container, this session talks to the real,
+#        externally-reachable GitLab host directly, same as CI_SERVER_URL
+#        derived below. -----------------------------------------------------
+PROJECT_JSON="$(glab api "projects/:id")" || {
+  echo "ERROR: 'glab api projects/:id' failed — is glab authenticated against this" >&2
+  echo "       project's GitLab host? Check 'glab auth status'." >&2
+  exit 1
+}
+
+DERIVED="$(node -e '
+  const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const serverUrl = data.web_url.slice(0, data.web_url.length - data.path_with_namespace.length - 1);
+  const out = {
+    CI_SERVER_URL: serverUrl,
+    CI_API_V4_URL: serverUrl + "/api/v4",
+    CI_PROJECT_ID: String(data.id),
+    CI_PROJECT_PATH: data.path_with_namespace,
+    CI_DEFAULT_BRANCH: data.default_branch,
+  };
+  for (const [k, v] of Object.entries(out)) process.stdout.write(k + "=" + v + "\n");
+' <<< "$PROJECT_JSON")"
+
+while IFS='=' read -r key value; do
+  [ -n "$key" ] || continue
+  export "$key=$value"
+done <<< "$DERIVED"
+
+# --- 3. Commit identity — preserve YOUR OWN identity. sync-instructions.sh
+#        unconditionally sets user.name/user.email on this checkout from
+#        GITLAB_USER_NAME/GITLAB_USER_EMAIL (falling back to a generic
+#        "agent-core sync" placeholder when unset) — harmless in a CI job's
+#        throwaway container, but would silently overwrite your real git
+#        identity in THIS persistent working copy if left unset here. ------
+GITLAB_USER_NAME="$(git config user.name || true)"
+GITLAB_USER_EMAIL="$(git config user.email || true)"
+[ -n "$GITLAB_USER_NAME" ] && [ -n "$GITLAB_USER_EMAIL" ] || {
+  echo "ERROR: git user.name/user.email are not configured in this working copy." >&2
+  echo "       git config user.name \"Your Name\" && git config user.email you@example.com" >&2
+  exit 1
+}
+export GITLAB_USER_NAME GITLAB_USER_EMAIL
+
+# --- 4. Optional tag override — otherwise sync-instructions.sh resolves the
+#        latest release tag (vX.Y.Z) itself. --------------------------------
+TAG_ARG="$ARGUMENTS"
+[ -n "$TAG_ARG" ] && export AGENT_CORE_TAG="$TAG_ARG"
+
+# --- 5. Run the SAME, UNCHANGED script the CI button runs. Zero logic fork. -
+bash .claude/tooling/sync-instructions.sh
+```
+
+## After it runs
+
+* **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
+  left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —
+  see `tooling/sync-instructions.sh`'s own header).
+* **New sync** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch. **Review its
+  diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
+  synced (see `.claude/instructions.yml`). This command never merges the MR for you.

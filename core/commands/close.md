@@ -1,0 +1,57 @@
+---
+description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
+argument-hint: [task iid, optional]
+---
+
+# /close
+
+**This command IS the authorization.** It is the second human gate of the orchestrated-dispatch
+contract (`docs/repo_rules.md` §11, `architect/SKILL.md` §5/§6). The Architect reports a Task as
+**ready** and stops there; closing is never self-authorized, however obviously finished the work
+looks.
+
+Invoking it means, exactly: **"the Task reported ready is approved — close it."** It authorizes
+nothing else: not new work, not a follow-up Task, not a release cut (that is its own decision,
+`architect/SKILL.md` §7).
+
+## What counts as this authorization
+
+The gate is defined by the semantics above, not by a magic phrase. It is open when **either**:
+
+* the user invokes `/close`; **or**
+* the user states the same thing in their own words, in any language, unambiguously — an explicit
+  "yes, close it / merge and finish it" of any phrasing.
+
+It is **NOT** open on: praise for the result, a bare "ok" answering something else, or silence after
+the ready report. When the intent is not unambiguous, treat the gate as closed and ask
+(`manifesto.md` §3).
+
+## Preconditions (verify before closing anything)
+
+1. **The role is Architect** — merging, status changes and closing are the Architect's exclusive
+   authority (`docs/repo_rules.md` §3). Another role's banner in this session ⇒ refuse
+   (`manifesto.md` §8).
+2. **The merge gate is actually satisfied** (`docs/repo_rules.md` §6): green MR pipeline, plus
+   `review::approved` when the route included review, plus `qa::passed` when it included a QA verify
+   pass, plus **zero unresolved threads**. This command authorizes the close; it does not waive the
+   gate. If any leg is missing, say so and stop.
+3. **`$ARGUMENTS`**, if given, names the Task to close. If empty, close the Task most recently
+   reported ready in this session — and if that is not unambiguous, ask which one.
+
+## What the Architect does once the gate is open
+
+Follow the vendored close procedure (`.claude/task-close.md`) and `docs/repo_rules.md` §6/§12:
+
+1. Mark the MR **ready** (un-Draft) and merge it. On this GitLab CE the merge call needs an explicit
+   full 40-char `sha=` — a short prefix is rejected (`field-notes.md` §5).
+2. Reconcile branch cleanup with the project's delete-source-branch setting (`field-notes.md` §5) —
+   do not blind-delete a branch GitLab already removed.
+3. **Finalize the execution report** on the Task: fill in every mined field (MR threads by round and
+   severity, pipelines, the branch diff against its merge-base with the default branch, status-change
+   timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented
+   (`manifesto.md` §3).
+4. Run the **blocked-label sweep** (`.claude/task-close.md`): re-read every open item carrying
+   `blocked` and clear the label wherever all its `depends-on` items are now closed.
+5. Close the Task, and only then report the close.
+
+**The gate does not stay open.** It authorizes this one close. The next Task needs its own.
