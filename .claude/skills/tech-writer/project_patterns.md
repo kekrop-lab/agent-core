@@ -22,8 +22,11 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   actually wired yet, say so plainly rather than asserting it is active everywhere. Do not claim a
   layer is "used by every consumer" without checking each consumer's own manifest/CI.
 
-## Where `docs/repo_rules.md` lives (SKILL §6 pointer)
-* This repo has its own `docs/repo_rules.md` — read it there for the mechanics `tech-writer/SKILL.md`
-  §6 sends you to (task branches §4, `handoff::done` §3, the MR flow §6). Its §8 also names the
-  document set of record you are maintaining, and §12 the release checklist whose "actualize every
-  version-referencing document" step is your surface.
+## Where the workflow contract lives (SKILL §6 pointer)
+* Three files, read as one: `.claude/workflow.md` (the vendored methodology — until the next
+  self-re-vendor read the source copy `core/workflow.md`), `.claude/workflow_overrides.md` (this repo's
+  deviations, which always win) and `.claude/project_params.md` (its values). The mechanics
+  `tech-writer/SKILL.md` §6 sends you to are task branches §4, `handoff::done` §3 and the MR flow §6.
+  The **document set of record you are maintaining** is named in `project_params.md` §6, and the
+  release checklist whose "actualize every version-referencing document" step is your surface is
+  `workflow.md` §12 plus `workflow_overrides.md` §12.

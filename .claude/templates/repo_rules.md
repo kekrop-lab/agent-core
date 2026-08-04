@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
 # Repository Rules — TEMPLATE
 
 **This is a fill-in template, not a live document.** It ships in the `core` layer and lands in your
@@ -159,6 +159,25 @@ labels are attributed to the role rather than to whoever happened to run Claude 
 loader (`.claude/agents/<role>.md`) hardcodes only the PAT **path convention**; the identities
 themselves are project facts and live here.
 
+**Identity modes — solo vs. per-role.** Every loader reads its own role's PAT file first (e.g.
+`.claude/secrets/gitlab/coder.pat`) and, if that file is absent or empty, falls back to one shared
+`.claude/secrets/gitlab/agent.pat`. This is a plain file-presence fallback baked into each
+`core/agents/<role>.md` — there is no config key that selects a mode and nothing to parse. Two shapes
+follow from that one fallback:
+
+* **Per-role mode** — six PAT files, one per role, each naming a distinct GitLab user. Commits, MR
+  threads and labels attribute to the acting role individually. This is the shape the table below
+  assumes.
+* **Solo mode** — only `.claude/secrets/gitlab/agent.pat` exists; every role falls back to it and all
+  six authenticate as the same GitLab user. Attribution collapses to that one identity, but every other
+  mechanic in this document (fail-stop, additive-only labels, Draft MR on handoff) applies unchanged.
+  Fill in `<user>`/`<email>` below for that one shared account instead of six, and record
+  `.claude/secrets/gitlab/agent.pat` as its PAT file.
+
+Pick per-role when the project can carry six GitLab seats and wants role-level attribution; pick solo
+when it can't. Both are legitimate, permanent choices — neither is a bootstrap default to graduate out
+of.
+
 | Role | GitLab username | Commit email | PAT file |
 |---|---|---|---|
 | Coder | `<user>` | `<email>` | `.claude/secrets/gitlab/coder.pat` |
@@ -170,17 +189,19 @@ themselves are project facts and live here.
 
 **Provisioning and RBAC.**
 
-* One GitLab user per role you actually dispatch; `<state the project role each needs — e.g. Developer
-  on the project; a role that only reads may be Reporter>`.
+* One GitLab user per role you actually dispatch (per-role mode), or one shared GitLab user for all of
+  them (solo mode); `<state the project role each needs — e.g. Developer on the project; a role that
+  only reads may be Reporter>`.
 * One personal access token per user, scopes `<api>` + `<write_repository>`; each token saved to its
-  PAT file above, with a trailing newline and nothing else.
+  PAT file above (or to `.claude/secrets/gitlab/agent.pat` in solo mode), with a trailing newline and
+  nothing else.
 * **`/.claude/secrets/` MUST be git-ignored** before the first `git add .claude`, or the tokens are
   committed into the repository.
 * `<Record token expiry/rotation: who rotates, on what cadence, and how a rotation is verified.>`
 
-**Fail-stop.** A loader whose PAT file is missing or empty HALTs with "agent identity not
-configured" — it never falls back to the ambient `glab` config, which is shared, user-global machine
-state (`field-notes.md` §6).
+**Fail-stop.** A loader HALTs with "agent identity not configured" only once **both** its own role's
+PAT file and the shared `agent.pat` fallback are missing or empty — it never falls back further, to the
+ambient `glab` config, which is shared, user-global machine state (`field-notes.md` §6).
 
 ## 10. Claude Code Hooks & Session Hygiene **(referenced by number — keep)**
 
@@ -231,7 +252,9 @@ The binding contract for dispatching execution roles into fresh sub-sessions. Di
      (§5)
   4. merge to the default branch — **Architect**
   5. tag `v<X.Y.Z>` — **Architect**
-  6. `<publish/deploy steps, if any>`
+  6. write release notes for `v<X.Y.Z>` (what changed, and which layer(s)/module(s) it touched) and
+     record them alongside the tag — **Architect**
+  7. `<publish/deploy steps, if any>`
 * **SemVer policy:** `<what counts as major / minor / patch in this project>`.
 
 ---

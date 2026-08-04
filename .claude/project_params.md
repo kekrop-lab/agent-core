@@ -1,0 +1,175 @@
+# Project Parameters — agent-core / instructions
+
+**Project-owned. Not vendored, not drift-guarded.** The project-side half of the workflow seam, written
+from the shipped template (`core/templates/project_params.md`, vendored to a consumer as
+`.claude/templates/project_params.md` and seeded by `bootstrap.sh` to `.claude/project_params.md`).
+Because this repository is its own first consumer, this file is simultaneously the live parameter set
+every agent working here reads **and** a filled-in worked example of that template.
+
+Its companions: the vendored methodology (`.claude/workflow.md` — see the note below) and this
+project's deviations from it (`.claude/workflow_overrides.md`). This file holds **no process prose**:
+only which host, which id, which command, which identity.
+
+> **Vendored-copy lag (read once).** `.claude/workflow.md` and `.claude/module-lifecycle.md` land here
+> only with the next re-vendor of this repository's own `.claude/` (`.claude/workflow_overrides.md` §12
+> — the step this project adds after the tag is published; the same one-tag lag every consumer has).
+> Until then the authoritative copies are the **source** ones, `core/workflow.md` and
+> `core/module-lifecycle.md`, exactly as the drift guard and the gate command already work from source
+> here. Read those wherever anything says `.claude/workflow.md` / `.claude/module-lifecycle.md`; the
+> section numbers are identical.
+
+---
+
+## 1. Tracker & repository coordinates (`workflow.md` §1, §3)
+
+| Parameter | Value |
+|---|---|
+| GitLab host (base URL, no trailing `/api`) | `http://localhost:8929` |
+| Project full path | `kekrop-lab/agent-core/instructions` |
+| Numeric project id | `3` |
+| Default branch | `master` |
+
+The public mirror this repository publishes itself to (`https://gitlab.com/kekrop-lab/agent-core/instructions.git`)
+is a publication target, not a tracker: no Issue, Task or MR ever lives there.
+
+## 2. Label vocabulary (`workflow.md` §2, §3)
+
+Provisioned by `tooling/provision-tracker.sh`, except where a line records otherwise.
+
+* `kind::` — `chore`, `constraint`. **These two only** — there is no `kind::feature` / `kind::bug` on
+  this project; do not use a kind that does not exist.
+* `issue::` — `backlog`, `planned`, `resolved`
+* `status::` — `backlog`, `planning`, `impl`, `review`, `awaiting-answer` are the states actually used.
+  `status::tests` and `status::verify` exist on the instance but have never been used here (QA is not
+  dispatched — `workflow_overrides.md` §11).
+* signalling — `handoff::done`, `review::approved`, `blocked`. `qa::passed` exists and is unused
+  (same reason).
+* `module::` — **none, and none may be invented.** See `workflow_overrides.md` §2.
+* `repo::` — group-level, shared across the `kekrop-lab` group. This project's marker: `repo::agent-core`.
+  **Not provisioned** by `provision-tracker.sh` (its own "WHAT IS DELIBERATELY NOT PROVISIONED" block
+  excludes `repo::*`, since a project-level copy would shadow the shared group label); it exists here
+  because the group carries it.
+* Closing is a *state*, not a label — but `status::closed` and `status::in-progress` nevertheless exist
+  on project `3` as GitLab auto-created artifacts. This project **does** route Tasks to
+  `status::closed` as the terminal stage, so it is present here by accident of history and a freshly
+  provisioned project would not have it. Recorded as the discrepancy it is; resolving it (drop it from
+  the route, or add it to the script) is a separate decision.
+
+## 3. Branching & concurrency (`workflow.md` §4)
+
+* Task branch pattern: `task/<iid>-<slug>` (e.g. `task/22-tooling-lab-leaks`)
+* Release branch pattern: `chore/release-v<X.Y.Z>`; the follow-up self-re-vendor uses
+  `chore/agent-core-v<X.Y.Z>` (§9 below).
+* Concurrency model: **parallel dispatches, each isolated in its own git worktree.** A role that is not
+  worktree-isolated is serialized instead — one repo-writing session at a time in the shared working
+  copy. Every worktree shares this repository's single `.git/config`, so `field-notes.md` §7's traps
+  apply in full under either mode: never `git config user.*`, never `git remote set-url`; identity and
+  push credential go inline, per invocation.
+* A worktree is a fresh checkout and therefore carries none of this repository's git-ignored files:
+  copy `.claude/secrets/` and `.claude/agent_config.md` into it **before** dispatching a role there, or
+  the role fail-stops on a missing PAT (`field-notes.md` §7).
+
+## 4. Quality gate commands (`workflow.md` §5)
+
+The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md` §5. The
+commands themselves:
+
+* Cheap leg — the **drift guard**, run from the repo root:
+  * from source, the invocation agent-core itself uses (its own `.claude/` is vendored from an older
+    pinned tag, so the source copy is the current one): `sh tooling/instructions-drift.sh`
+  * in CI, the `instructions-drift` job runs the vendored copy: `sh .claude/tooling/instructions-drift.sh`
+  * clean-success signature (either call site): `OK: vendored hashes and file list match .claude/instructions.yml`
+* Expensive leg — **none.** There is no static-analysis / IDE-inspection pass, because there is no code
+  to analyse.
+* **Known noise — a Windows checkout never prints that signature.** With `core.autocrlf=true` the
+  vendored `.claude/` files are materialized with CRLF while the manifest records the LF hashes
+  `bootstrap.sh` wrote, so the guard reports per-file `FAILED` for every vendored file. That is the
+  truthful answer for those on-disk bytes (the script's own header explains it), not a defect of the
+  change under test. Verify on an LF-normalized copy of the tree, or rely on the CI Linux runner, which
+  sees no such noise — and state which of the two the proof of work quotes.
+* CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always) and `sync-instructions`
+  (`when: manual`, the sync button); plus `publish-release` on a `vX.Y.Z` tag (stage `publish`).
+* Proof of work beyond the portable minimum: nothing extra — the MR iid, the pipeline id and its
+  status, and the drift-guard output line for any change touching `.claude/`.
+
+## 5. Merge strategy (`workflow.md` §6)
+
+* Merge method: **merge commit** (`merge_method: merge`; squash off by default).
+* `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
+  never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
+  (`field-notes.md` §5).
+
+## 6. Document set of record (`workflow.md` §8)
+
+* `README.md` — the design of record: the layer seam, `bootstrap.sh` mechanics, the contribution rule,
+  and the version-facing sections — owner: Architect.
+* `.claude/AGENTS.md` — Parts 1-3, the always-loaded contract (portable manifesto + this project's
+  context + the module-lifecycle override) — owner: Architect.
+* `.claude/workflow.md` (vendored, source copy `core/workflow.md`) + `.claude/workflow_overrides.md` +
+  this file — the workflow contract — owner: Architect; the vendored part changes only by re-vendoring.
+* `.claude/module-lifecycle.md` (vendored, source copy `core/module-lifecycle.md`) +
+  `.claude/module-lifecycle_overrides.md` — Part 3, the module-lifecycle contract — owner: Architect;
+  same split, same one-tag lag. This project's override is the one-line "no modules" answer.
+* There is **no** `docs/architecture.md` / `docs/framework-flow.md`: this repository has no application
+  architecture of its own to document.
+* `core/**`, `stack/**`, `bootstrap.sh` and `tooling/**` change only through a task-routed MR;
+  `core/skills/**`, `core/agents/**` and `stack/**` prose is the Tech-Writer's usual surface.
+
+## 7. Agent identities (`workflow.md` §9)
+
+**Mode:** per-role (six execution roles plus the Architect, each a distinct GitLab user).
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| Coder | `kekrop-coder` | `kekrop-coder@kekrop.local` | `.claude/secrets/gitlab/coder.pat` |
+| Reviewer | `kekrop-reviewer` | `kekrop-reviewer@kekrop.local` | `.claude/secrets/gitlab/reviewer.pat` |
+| QA | `kekrop-qa` | `kekrop-qa@kekrop.local` | `.claude/secrets/gitlab/qa.pat` |
+| DevOps | `kekrop-devops` | `kekrop-devops@kekrop.local` | `.claude/secrets/gitlab/devops.pat` |
+| Runner | `kekrop-runner` | `kekrop-runner@kekrop.local` | `.claude/secrets/gitlab/runner.pat` |
+| Tech-Writer | `kekrop-techwriter` | `kekrop-techwriter@kekrop.local` | `.claude/secrets/gitlab/tech-writer.pat` |
+
+* **Mind the Tech-Writer row** — it is the one place the two naming schemes diverge: the GitLab username
+  has no hyphen (`kekrop-techwriter`), the PAT file name does (`tech-writer.pat`), because the file name
+  is the *role* name, which is what `core/agents/tech-writer.md` hardcodes.
+* The **Architect** is `kekrop-architect` / `kekrop-architect@kekrop.local`, PAT
+  `.claude/secrets/gitlab/architect.pat` — the interactive session authenticates as it. It is listed
+  separately because the portable loaders cover only the six execution roles above; there is no
+  `.claude/agents/architect.md`.
+* Project role: `kekrop-architect` is **Maintainer (50)** on project `3`; every execution role is
+  **Developer (30)**.
+* Token scopes: `api` + `write_repository`; each token in its PAT file with a trailing newline and
+  nothing else.
+* **Token rotation: none.** There is no rotation policy and none is implied. The GitLab instance is
+  local-only (the user's own docker) and the standing decision is that only *committed* secrets matter.
+  This records the honest state, not an aspiration.
+* `/.claude/secrets/` is git-ignored — verified, and it must stay that way before any `git add .claude`.
+
+## 8. Project-specific hooks (`workflow.md` §10)
+
+**None** beyond the three `bootstrap.sh` wires (`session-hygiene.cjs`, `architect-default.txt`,
+`version-check.cjs`), all three present in `.claude/settings.json`. This project's default interactive
+role is **Architect**, which is what `architect-default.txt` announces.
+
+## 9. Release & versioning (`workflow.md` §12)
+
+* Version single-source: **none — the annotated git tag `vX.Y.Z` on `master` IS the release.** There is
+  no build-file version.
+* The only version string actualized by hand: the `TAG=` line of the vendoring example in `README.md`
+  (step 1) — named here without quoting its current value, since a copy would be stale the moment the
+  next tag is cut. The `agent-core@<tag>` mention inside `.gitlab-ci.yml`'s managed block is regenerated
+  by `bootstrap.sh` and is never hand-edited.
+* Release-verification recipe at the target version: **none — there is nothing to build.**
+* Publish/deploy after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
+  `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.
+* Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
+  **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
+  one-tag lag it implies is normal.
+* **SemVer policy.** The "public API" of this repository is what a consumer's `.claude/` receives:
+  * **major** — a break in the vendoring mechanism itself: an incompatible change to `bootstrap.sh`'s
+    invocation contract, to the `.claude/instructions.yml` manifest format, or to a vendored destination
+    path, such that an existing consumer's re-vendor fails outright. None has been cut so far.
+  * **minor** — new or reshaped instruction content that a consumer picks up by re-vendoring: a new
+    vendored file or layer, new role behavior, a new project-side stub the consumer must fill in. This
+    is the normal bump (v1.1.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0 were all of this shape).
+  * **patch** — wording, comments and doc actualization only; no change to the vendored file set and no
+    change to behavior a consumer depends on (v1.3.1, v1.3.2, v1.5.1).

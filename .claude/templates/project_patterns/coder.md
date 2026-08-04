@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
 # Coder — Project Patterns (TEMPLATE)
 
 **Fill-in template.** Copy to `.claude/skills/coder/project_patterns.md` and replace every `<...>`

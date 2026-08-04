@@ -3,9 +3,19 @@
 **Fill-in template.** Copy to `.claude/skills/reviewer/project_patterns.md` and replace every `<...>`
 placeholder. Do not edit this vendored copy in place — it is under the drift guard.
 
-`reviewer/SKILL.md` HALTs if its `project_patterns.md` is absent or empty. If your project genuinely
-does not use this role, the file still has to exist: replace the whole content with one line —
-`Role not used in this project.` — plus a sentence saying why.
+`reviewer/SKILL.md` HALTs if its `project_patterns.md` is absent or empty, so the file always has to
+exist. When there is nothing to fill in, two one-line answers are legitimate — and they say different
+things, so pick the true one, not the convenient one:
+
+* **The role is not used in this project.** Replace the whole content with
+  `Role not used in this project.` plus a sentence saying why.
+* **The role is used, it just has no project-specific delta** — the generic `SKILL.md` contract
+  is enough as written. Replace the whole content with `Role used as-is: no project-specific delta.`
+  plus a sentence saying why. **Occasionally true for the Reviewer** — but read the defect-vocabulary
+  section below first: a review with no stack-specific hunting list is a generic review, which is the
+  outcome this file exists to prevent.
+
+Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
 ## Defect vocabulary (SKILL §3 — what to hunt for on THIS stack)
 
@@ -36,5 +46,5 @@ generic reviews.
 * **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): `<[Blocker]>` /
   `<[Major]>` / `<[Minor]>`. Keep these exact — the report tooling matches on them.
 * Non-blocking observation: open the thread AND immediately self-resolve it, marked non-blocking.
-* Sign-off: `review::approved` on the **MR** (`docs/repo_rules.md` §6).
+* Sign-off: `review::approved` on the **MR** (`.claude/workflow.md` §6).
 * Module lifecycle: `<how AGENTS.md Part 3 narrows the mandate on a Frozen module in this project>`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Session-hygiene guard — Layer 3 (the only hard gate) of the "one session = one role"
- * contract (.claude/AGENTS.md Part 1 §8; docs/repo_rules.md §10).
+ * contract (.claude/AGENTS.md Part 1 §8; .claude/workflow.md §10).
  *
  * Wired as a PreToolUse hook on the `Skill` tool. When a role skill is invoked, it scans
  * the current transcript for a `[Claude Log | <Role>]` banner (the marker every role emits

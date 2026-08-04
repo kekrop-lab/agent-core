@@ -70,6 +70,22 @@
 #      deliberately NOT emitted. (sync-instructions is the one deliberate
 #      exception: pressing that manual button does fetch agent-core over the
 #      network, by design — that is the whole point of the button.)
+#   5. Seeds the three PROJECT-OWNED files of the two vendored seams —
+#      <target>/.claude/workflow_overrides.md,
+#      <target>/.claude/project_params.md and
+#      <target>/.claude/module-lifecycle_overrides.md — from their
+#      just-vendored templates, but ONLY when they do not already exist. They
+#      are the project-side halves of the workflow seam (vendored half:
+#      .claude/workflow.md) and of the module-lifecycle seam (vendored half:
+#      .claude/module-lifecycle.md), so: never overwritten (a re-sync must not
+#      clobber a consumer's filled parameters or its recorded deviations from
+#      either model), never listed in instructions.yml, and therefore
+#      deliberately OUTSIDE the drift guard — a consumer editing them must not
+#      turn its own pipeline red. Seeding is what makes onboarding "one command
+#      and a working methodology": after a first run the consumer already has
+#      the methodology and the module-lifecycle model plus their filled
+#      "no deviations" overrides, and the only file left to answer is the
+#      parameters one.
 #
 # This script itself is NOT vendored into a consumer: it is the low-level
 # vendoring engine and stays here in agent-core. What a consumer invokes is
@@ -703,3 +719,65 @@ case ",$LAYERS," in
     wire_settings_json
     ;;
 esac
+
+# ---------------------------------------------------------------------------
+# Step 5 — seed the project-owned halves of the vendored seams.
+#
+# .claude/workflow.md and .claude/module-lifecycle.md (both vendored above)
+# carry the portable methodology and the portable Active/Frozen model; the
+# three files seeded here carry what is true only about THIS project — its
+# deviations from each, and its coordinates. They are created from the
+# templates just vendored to .claude/templates/, with the VENDORED header
+# stripped: the seeded copy is the consumer's own file, and a "do not edit
+# here" banner on it would say the exact opposite of what it is for.
+#
+# The never-overwrite rule is the whole contract of this step. A consumer's
+# filled-in tracker id, agent identities and recorded deviations are
+# irreplaceable by anything this script knows, so an existing file is reported
+# and left byte-for-byte alone — which also keeps a re-sync at the same tag a
+# no-op here, like everywhere else in this script.
+#
+# MIGRATION, one-time, for a consumer that predates the module-lifecycle seam:
+# that rule does NOT protect a hand-written .claude/module-lifecycle.md (the
+# usual shape being a "no modules here" stub). It is a VENDORED path now, so
+# the copy step above replaces it silently, and this step then seeds an
+# overrides file that ships asserting the project HAS modules — Part 3 flips
+# to its opposite with nothing reporting it. The dangerous half is that
+# semantic flip, not the text: the old file is still in git. So carry the old
+# answer into .claude/module-lifecycle_overrides.md §0 BEFORE re-syncing; the
+# seeded template says the same thing at the top of its own body. A skip-if-
+# exists guard is deliberately NOT added: it would make the manifest hash the
+# consumer's own text and leave the drift guard green on content that is not
+# the tag's — a worse failure than the overwrite it prevents.
+# ---------------------------------------------------------------------------
+#
+# The third argument is the tail of the "seeded" message. The three files carry
+# genuinely different obligations — one ships as a blank to answer, the other
+# two ship already answered — and a single "fill it in" for all of them would
+# demand work on files that need none, while blurring which one a role actually
+# HALTs on.
+seed_project_file() {
+  local template_rel="$1" dest_rel="$2" advice="$3"
+  local template_abs="$TARGET/$template_rel" dest_abs="$TARGET/$dest_rel"
+
+  # No template on disk means the layer carrying it was not selected (or the
+  # pinned tag predates it) — nothing to seed from, and not an error.
+  [ -f "$template_abs" ] || return 0
+
+  if [ -e "$dest_abs" ]; then
+    echo "project file: $dest_rel already exists — left untouched"
+    return 0
+  fi
+
+  # Drop the VENDORED header line the copy step stamped onto the template.
+  awk 'NR == 1 && /^<!-- VENDORED from agent-core@/ { next } { print }' \
+    "$template_abs" > "$dest_abs"
+  echo "project file: $dest_rel seeded from $template_rel — $advice"
+}
+
+seed_project_file ".claude/templates/workflow_overrides.md" ".claude/workflow_overrides.md" \
+  'ships filled with "no deviations" — edit it only where this project genuinely differs'
+seed_project_file ".claude/templates/project_params.md" ".claude/project_params.md" \
+  'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
+seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
+  'ships filled for a project WITH modules — if this one has none, say so in its one-line §0 override'

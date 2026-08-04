@@ -2,7 +2,7 @@
 description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions. Nothing is dispatched, and no work starts, until this gate is opened.
 argument-hint: [task iid or stage, optional]
 ---
-<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
 
 # /dispatch
 

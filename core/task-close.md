@@ -6,8 +6,9 @@ exists so the schema and rationale are not re-defined per project.
 
 Project facts (tracker host, project ids, label ids, severity thread-tag wiring) never belong here
 — they live in each consumer's own `project_patterns.md` (for role-specific bindings, e.g., the
-Reviewer and QA thread-tag severity conventions) and `docs/repo_rules.md` (for the tracker's label
-and status taxonomy). Everything below is true regardless of which project you are working in.
+Reviewer and QA thread-tag severity conventions), in `.claude/project_params.md` (for the tracker's
+coordinates and label vocabulary) and in `.claude/workflow.md` §2/§3 (for the taxonomy and status
+lifecycle themselves). Everything below is true regardless of which project you are working in.
 
 ## Overview
 
@@ -90,7 +91,8 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 ## Blocked-Label Sweep (Part of Every Task Close)
 
 Closing a Task, the Architect runs a single global query — every **open** item carrying the `blocked`
-label (exact query per the consumer's `docs/repo_rules.md` label scheme, e.g., `state=opened&labels=blocked`)
+label (exact query per the consumer's `.claude/project_params.md` label vocabulary, e.g.,
+`state=opened&labels=blocked`)
 — and re-reads each one's `depends-on:` field in the description; the Architect removes the `blocked`
 label from an item only where **every** referenced dependency is now closed.
 
@@ -102,12 +104,14 @@ The global-query form removes the dependence on remembering to start the walk fr
 
 The following are defined in each consumer's own documentation, not here:
 
-* **Tracker project ID and host** — the GitLab instance and project where Tasks live (`docs/repo_rules.md`).
+* **Tracker project ID and host** — the GitLab instance and project where Tasks live
+  (`.claude/project_params.md`).
 * **Severity thread-tag wiring** — the exact tag convention used in MR discussion threads to mark review
   and QA findings by severity (e.g., `[Blocker]`, `[Major]`, `[Minor]` for review; `[bug][Blocker]`
   for QA). Pinned in the Reviewer and QA `project_patterns.md` respectively.
 * **Route and status taxonomy** — the ordered stages a Task traverses (`status::*` labels, allowed
-  transitions), documented in `docs/repo_rules.md` or equivalent.
+  transitions), documented in `.claude/workflow.md` §3 plus any deviation in
+  `.claude/workflow_overrides.md`.
 * **Dashboard and reporting specifics** — whether a separate dashboard rebuild step exists, where
   reports are rendered, and any delta from this portable procedure (e.g., additional fields mined
   for that project's own reporting needs).

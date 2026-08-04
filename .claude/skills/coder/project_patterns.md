@@ -26,10 +26,13 @@ an invented one.
   contribution rule the whole repo exists to enforce (`README.md` "Contribution rule"); breaking it
   here, in the source repo itself, is the worst possible place to break it.
 * **Editable under `.claude/` (per-project, not vendored, not in the manifest):** `AGENTS.md`,
-  `module-lifecycle.md`, every `skills/*/project_patterns.md`, `commands/` files this project writes
-  itself, and the git-ignored `agent_config.md` / `secrets/`. When in doubt, check
-  `.claude/instructions.yml` — listed means off-limits. **That list is closed**: a file under
-  `.claude/` that is absent from both the list and the manifest is NOT editable by default.
+  `workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md`, every
+  `skills/*/project_patterns.md`, `commands/` files this project writes itself, and the git-ignored
+  `agent_config.md` / `secrets/`. Those three seam files are seeded once by `bootstrap.sh` and then
+  owned here — they are deliberately outside the drift guard, unlike the vendored `workflow.md` and
+  `module-lifecycle.md` (the latter is not on disk here yet — one-tag lag, `AGENTS.md` Part 2 §4). When
+  in doubt, check `.claude/instructions.yml` — listed means off-limits. **That list is closed**: a
+  file under `.claude/` that is absent from both the list and the manifest is NOT editable by default.
 * **Two such files exist, and both are explicit exceptions.** `.claude/instructions.yml` is never in
   the manifest (it *is* the manifest) and is **never hand-edited**: `bootstrap.sh` generates it at
   vendoring time, and editing it to make a hash match legitimises a local edit of a vendored file —
@@ -45,8 +48,10 @@ an invented one.
   belongs in `stack/<name>/`, in a fill-in `<...>` placeholder in `core/templates/`, or in this
   repo's own per-project files. The Reviewer rejects a portability leak on sight.
 * Markdown: keep the surrounding file's conventions (line width, heading depth, bullet style). Section
-  numbers in `core/templates/repo_rules.md` and in each role's `SKILL.md` are **referenced by number**
-  from other files — never renumber a section without auditing every reference to it.
+  numbers in `core/workflow.md` (§1-§12) and in each role's `SKILL.md` are **referenced by number** from
+  other files — never renumber a section without auditing every reference to it. The same applies in
+  reverse to a project's `workflow_overrides.md`: its sections are numbered by the vendored section they
+  replace, never by their own sequence.
 * Shell: POSIX `sh` where the file's shebang says `#!/bin/sh` (the drift guard deliberately depends on
   sh + coreutils + awk only, no yq/python); `set -eu` (or `-euo pipefail` for bash) stays.
 * Comments explain **why**, never what — and never by citing a tracker number. A vendored script's
@@ -71,26 +76,31 @@ an invented one.
 
 ## Quality gate & proof of work
 
-* Cheap leg (`manifesto.md` §7, `docs/repo_rules.md` §5): there is no compiler and no lint gate — the
-  **drift guard** is the mechanical gate, and §5 scopes it to commits that touch `.claude/`, the only
-  tree it can report on. A change confined to `core/`, `stack/`, `tooling/`, `docs/` or `README.md`
-  has no cheap leg to run. When it applies, run it from the repo root, from source:
-  `sh tooling/instructions-drift.sh`. Clean-success signature:
+* Cheap leg (`manifesto.md` §7, `.claude/workflow_overrides.md` §5): there is no compiler and no lint
+  gate — the **drift guard** is the mechanical gate, and that override scopes it to commits that touch
+  `.claude/`, the only tree it can report on. A change confined to `core/`, `stack/`, `tooling/`,
+  `docs/` or `README.md` has no cheap leg to run. When it applies, run it from the repo root, from
+  source: `sh tooling/instructions-drift.sh`. Clean-success signature:
   `OK: vendored hashes and file list match .claude/instructions.yml`.
 * Do not invent a shellcheck / markdown-lint command — none is wired in this repo, and asserting a
   gate that does not run is worse than admitting there is none.
 * **Known noise on a Windows checkout (pointer, do not restate):** the CRLF caveat — why the guard
-  reports per-file `FAILED` here for reasons unrelated to your change, and what to run instead — now
-  lives with the gate command itself, in `docs/repo_rules.md` §5. Read it there before reporting a
+  reports per-file `FAILED` here for reasons unrelated to your change, and what to run instead — lives
+  with the gate command itself, in `.claude/project_params.md` §4. Read it there before reporting a
   red guard as a finding.
-* Proof of work this project demands (`docs/repo_rules.md` §5): the MR iid, the pipeline id and its
-  status, and — for any change touching `.claude/` — the drift-guard output line.
+* Proof of work this project demands (`.claude/workflow.md` §5, `.claude/project_params.md` §4): the MR
+  iid, the pipeline id and its status, and — for any change touching `.claude/` — the drift-guard
+  output line.
 
 ## Repository workflow (SKILL §7)
 
-* This repo has its own `docs/repo_rules.md` — read it. Task branches are `task/<iid>-<slug>`,
-  handoff is `handoff::done` added to your own Task (additive only), and the Draft MR targets
-  `master`.
-* Dispatches here are **serialized and share one working copy** (no worktrees) — so never
-  `git config user.*` and never `git remote set-url`; identity and push credential go inline, per
+* The workflow contract here is three files, read as one: `.claude/workflow.md` (the vendored
+  methodology — until the next self-re-vendor read the source copy `core/workflow.md`),
+  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
+  `.claude/project_params.md` (its values). Task branches are `task/<iid>-<slug>`, handoff is
+  `handoff::done` added to your own Task (additive only), and the Draft MR targets `master`.
+* The concurrency model (worktree-isolated or serialized) is a **value**, recorded once in
+  `.claude/project_params.md` §3 — read it there rather than assuming a shape. Whichever mode is in
+  force, every checkout of this repository shares one `.git/config`, so the discipline is the same:
+  never `git config user.*`, never `git remote set-url`; identity and push credential go inline, per
   invocation (`field-notes.md` §7).

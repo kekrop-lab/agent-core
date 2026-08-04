@@ -3,9 +3,20 @@
 **Fill-in template.** Copy to `.claude/skills/qa/project_patterns.md` and replace every `<...>`
 placeholder. Do not edit this vendored copy in place — it is under the drift guard.
 
-`qa/SKILL.md` HALTs if its `project_patterns.md` is absent or empty. If your project genuinely does
-not use this role, the file still has to exist: replace the whole content with one line —
-`Role not used in this project.` — plus a sentence saying why.
+`qa/SKILL.md` HALTs if its `project_patterns.md` is absent or empty, so the file always has to exist.
+When there is nothing to fill in, two one-line answers are legitimate — and they say different things,
+so pick the true one, not the convenient one:
+
+* **The role is not used in this project.** Replace the whole content with
+  `Role not used in this project.` plus a sentence saying why (a repository with no execution oracle
+  to verify against is the usual reason).
+* **The role is used, it just has no project-specific delta** — the generic `SKILL.md` contract
+  is enough as written. Replace the whole content with `Role used as-is: no project-specific delta.`
+  plus a sentence saying why. **This is rarely true for QA:** the test command and the execution
+  oracle below are project facts, and a project that has neither usually needs the first answer above,
+  not this one.
+
+Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
 ## Test stack
 
@@ -38,4 +49,4 @@ The mechanical check that decides "the system actually works", beyond assertions
   `<[bug][Major]>` / `<[bug][Minor]>`. Keep these exact — the report tooling matches on them.
 * One bug = one thread **+ a committed red test** wherever the bug is encodable as one. Never park a
   failing test as disabled/skipped.
-* Sign-off: `qa::passed` on the **MR** (`docs/repo_rules.md` §6).
+* Sign-off: `qa::passed` on the **MR** (`.claude/workflow.md` §6).

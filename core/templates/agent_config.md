@@ -1,0 +1,41 @@
+# Agent Configuration (TEMPLATE)
+
+**Ships ready to use — one key, already answered.** Copy to `.claude/agent_config.md` and change the
+value only if you want the agents to address you in a language other than English. Do not edit this
+vendored copy in place — it is under the drift guard.
+
+`bootstrap.sh` does **not** seed this file (unlike `.claude/workflow_overrides.md` and
+`.claude/project_params.md`): it is machine-local, not project-owned, and it must never be committed.
+Two consequences, both yours to handle:
+
+* **Add `/.claude/agent_config.md` to `.gitignore` before your first `git add .claude`.**
+  `bootstrap.sh` never touches `.gitignore`, so nothing does this for you; `workflow.md` §7 requires the
+  ignore alongside `temp_md/` and `.claude/secrets/`.
+* Every machine and every fresh clone needs its own copy. When the file is absent nothing breaks —
+  `manifesto.md` §0 falls back to English. That is the designed default, not a failure.
+
+This file holds no coordinates: never a host, an id, a token or a path. Those live in
+`.claude/project_params.md`.
+
+---
+
+## communication_language
+
+Sets the language of all **user-facing natural-language communication** the agents produce
+(`manifesto.md` §0):
+
+* chat messages, explanations and questions addressed to the user;
+* the body of Reviewer and QA findings (the inline MR threads).
+
+It does **NOT** touch the project language contract: code, identifiers, doc comments, inline comments,
+commit messages, branch names and file names stay **English** whatever this value is. It also does not
+translate the `[Claude Log | <Role>]` banner or the fixed marker words (`Coder Note:`, `Warning:`, the
+severity thread-tags) — tooling matches on those literally.
+
+**Value:** the language you want to be addressed in, as an ISO 639-1 code (`en`, `ru`, `de`, ...) or its
+English name.
+
+**Fallback:** if this file is missing, the key is absent or empty, or the value is one the agent cannot
+resolve to a language, agents default to **English**.
+
+    communication_language: en

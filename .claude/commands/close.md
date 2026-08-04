@@ -2,7 +2,7 @@
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
 
 # /close
 

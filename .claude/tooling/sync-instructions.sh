@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.5.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -33,11 +33,31 @@
 #
 # Credentials: the masked, group-level CI/CD variable AGENT_CORE_SYNC_TOKEN
 # (Developer, scopes `api` + `write_repository`, provisioned once on the group
-# the consumer projects share) is used for all three of: cloning agent-core,
-# pushing the result branch, and the MR REST call. This script fails fast
-# with a clear message if it is unset — it never silently falls back to
-# CI_JOB_TOKEN (which cannot push, hence the dedicated token in the first
-# place).
+# the consumer projects share) is used for pushing the result branch and the
+# MR REST call — both always against this consumer's own GitLab instance, so
+# the token always belongs there. This script fails fast with a clear message
+# if it is unset — it never silently falls back to CI_JOB_TOKEN (which cannot
+# push, hence the dedicated token in the first place).
+#
+# The THIRD potential use — splicing the token into the agent-core clone/
+# ls-remote URL — is conditional, not automatic. AGENT_CORE_SYNC_TOKEN is
+# minted for and scoped to this consumer's own GitLab instance; agent-core
+# itself can live on a different host entirely (its public, credential-free
+# instructions repository is the common case once a consumer stops
+# self-hosting its own fork). Splicing a local-instance token into a clone URL
+# that points at a different host sends that token to a host it was never
+# provisioned for — a public host answers 401 to a bogus credential instead of
+# the anonymous 200 it would give an unauthenticated clone, which breaks the
+# sync button and `/sync-instructions` outright on exactly the repository that
+# needed no credential at all. The credential is therefore injected only when
+# the source host (from the manifest's `# source:` line) matches this
+# consumer's own CI host ($CI_SERVER_URL) — compared BEFORE any
+# AGENT_CORE_CI_SERVER_URL rewrite, since that rewrite always retargets this
+# consumer's own CI host to its in-network alias and would make the two sides
+# equal by construction if compared after, turning the check into a
+# tautology that credentials (and rewrites onto the local instance) every
+# foreign source too; every other host is cloned anonymously, unrewritten.
+# See `host_of()` / the SAME_HOST / AUTH_SOURCE_URL computation below.
 #
 # In-network URL override: AGENT_CORE_CI_SERVER_URL (optional, a bare
 # scheme+host+port base, no path). It is needed only on a deployment whose
@@ -57,9 +77,13 @@
 # address the coordinator actually answers on from within the runner's
 # network — the same host the runner itself clones from. When
 # AGENT_CORE_CI_SERVER_URL is set, this script rewrites the scheme+host+port
-# of all three endpoints to it, keeping each URL's own path part. Not
-# provisioned by this script — set it as a group-level CI/CD variable
-# alongside AGENT_CORE_SYNC_TOKEN.
+# of this consumer's own two endpoints (CI_SERVER_URL, CI_API_V4_URL)
+# unconditionally, keeping each URL's own path part — and of the source
+# endpoint too, but only when it already names this consumer's own CI host
+# (see the SAME_HOST check further down): a genuinely foreign source is left
+# untouched rather than rewritten onto the in-network alias. Not provisioned
+# by this script — set it as a group-level CI/CD variable alongside
+# AGENT_CORE_SYNC_TOKEN.
 #
 # Worked example — the authoring lab's own deployment, given as one concrete
 # illustration and NOT as a description of yours: GitLab runs in docker with
@@ -133,11 +157,40 @@ SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:
 # variable this script does not control, and splicing it into a sed
 # replacement (the `s#...#...#` right-hand side) would let a `#`, `&`, or `\`
 # in the token either break the command or silently build the wrong URL.
+# Callers must gate this on host_of() matching first (see AUTH_SOURCE_URL
+# below) — this function itself has no opinion on whether injecting the
+# credential is appropriate for the URL it's given.
 auth_url() {
   case "$1" in
     http://*|https://*) printf '%s://oauth2:%s@%s' "${1%%://*}" "$AGENT_CORE_SYNC_TOKEN" "${1#*://}" ;;
     *) echo "ERROR: unsupported URL scheme in '$1' (http/https only)" >&2; exit 1 ;;
   esac
+}
+
+# Extracts the scheme+host[:port] identity of $1 (userinfo and path
+# stripped) — used only to decide whether $1 and this consumer's own CI
+# endpoint name the exact same GitLab instance, never to build a URL that is
+# dialed. Scheme is part of the identity on purpose: comparing on host alone
+# would let a scheme downgrade (an https source read as "the same" as an
+# http CI host) get credentialed and sent in the clear. Userinfo is stripped
+# from the authority before the host is read off it, so a URL that already
+# carries `user:pass@` is compared on its host alone rather than silently
+# read as a different (and thus anonymous) one. Same explicit precondition
+# check as auth_url()/rewrite_host(): an unsupported scheme is a real
+# configuration error here, not a case to paper over.
+host_of() {
+  case "$1" in
+    http://*|https://*) : ;;
+    *) echo "ERROR: unsupported URL scheme in '$1' (http/https only)" >&2; exit 1 ;;
+  esac
+  scheme="${1%%://*}"
+  rest="${1#*://}"
+  case "$rest" in
+    */*) authority="${rest%%/*}" ;;
+    *) authority="$rest" ;;
+  esac
+  authority="${authority#*@}"
+  printf '%s://%s' "$scheme" "$authority"
 }
 
 # Rewrites the scheme+host+port of $1 to the $2 base (a bare scheme://host[:port],
@@ -160,6 +213,27 @@ rewrite_host() {
   printf '%s%s' "$2" "$path"
 }
 
+# Same-host decision for crediting the agent-core clone/ls-remote URL: TRUE
+# only when agent-core's source endpoint and this consumer's own CI endpoint
+# are the exact same GitLab instance (scheme+host[:port], via host_of() —
+# see its own header for why scheme is part of the identity and userinfo is
+# not). Computed from SOURCE_URL/CI_SERVER_URL BEFORE any
+# AGENT_CORE_CI_SERVER_URL rewrite further down: that rewrite always
+# retargets THIS consumer's own CI host to its in-network alias, so comparing
+# the two endpoints post-rewrite would make them equal by construction the
+# instant the variable is set — a tautology that both credentials and
+# rewrites a foreign source onto the local instance. Assigned to plain
+# variables, not tested directly inside the `if`, so `set -e` stops the
+# script on a host_of() failure (e.g. an unsupported scheme) instead of `[`
+# silently comparing two empty strings as equal.
+src_host="$(host_of "$SOURCE_URL")"
+ci_host="$(host_of "$CI_SERVER_URL")"
+if [ -n "$src_host" ] && [ "$src_host" = "$ci_host" ]; then
+  SAME_HOST=1
+else
+  SAME_HOST=0
+fi
+
 # NETWORK_* variables are the ones actually dialed by this job (clone/ls-remote,
 # push, REST API); they default to the plain values and are rewritten below
 # when AGENT_CORE_CI_SERVER_URL is set. $SOURCE_URL itself is deliberately left
@@ -176,12 +250,31 @@ if [ -n "${AGENT_CORE_CI_SERVER_URL:-}" ]; then
     *) echo "ERROR: AGENT_CORE_CI_SERVER_URL must be a bare scheme://host[:port] base (http/https only), got '$AGENT_CORE_CI_SERVER_URL'" >&2; exit 1 ;;
   esac
   echo "AGENT_CORE_CI_SERVER_URL is set — rewriting network endpoints to $AGENT_CORE_CI_SERVER_URL"
-  NETWORK_SOURCE_URL="$(rewrite_host "$SOURCE_URL" "$AGENT_CORE_CI_SERVER_URL")"
+  # The source endpoint is rewritten too, but ONLY when SAME_HOST already
+  # held (computed above, pre-rewrite): the in-network alias always names
+  # THIS consumer's own instance, so rewriting a genuinely foreign source
+  # onto it would clone the wrong repository entirely, on top of downgrading
+  # https to http.
+  if [ "$SAME_HOST" = 1 ]; then
+    NETWORK_SOURCE_URL="$(rewrite_host "$SOURCE_URL" "$AGENT_CORE_CI_SERVER_URL")"
+  fi
   NETWORK_CI_SERVER_URL="$(rewrite_host "$CI_SERVER_URL" "$AGENT_CORE_CI_SERVER_URL")"
   NETWORK_CI_API_V4_URL="$(rewrite_host "$CI_API_V4_URL" "$AGENT_CORE_CI_SERVER_URL")"
 fi
 
-AUTH_SOURCE_URL="$(auth_url "$NETWORK_SOURCE_URL")"
+# Credential the agent-core clone/ls-remote URL ONLY when SAME_HOST (computed
+# above, pre-rewrite) held — i.e. agent-core is self-hosted on the same
+# GitLab instance the consumer runs on, and needs the same auth a private
+# project would. Any other host (the common case: a public, credential-free
+# agent-core instructions repository on a different host entirely) is cloned
+# anonymously — sending AGENT_CORE_SYNC_TOKEN there would leak a
+# this-instance-only credential to a host it was never scoped for, and that
+# host answers 401 to it instead of the 200 an anonymous clone would get.
+if [ "$SAME_HOST" = 1 ]; then
+  AUTH_SOURCE_URL="$(auth_url "$NETWORK_SOURCE_URL")"
+else
+  AUTH_SOURCE_URL="$NETWORK_SOURCE_URL"
+fi
 
 if [ -n "${AGENT_CORE_TAG:-}" ]; then
   TAG="$AGENT_CORE_TAG"

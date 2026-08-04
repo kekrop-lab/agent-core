@@ -1,0 +1,116 @@
+# Workflow Overrides — agent-core / instructions
+
+**Project-owned. Not vendored, not drift-guarded.** This project's deviations from the vendored
+methodology, written from the shipped template (`core/templates/workflow_overrides.md`, vendored to a
+consumer as `.claude/templates/workflow_overrides.md` and seeded by `bootstrap.sh` to
+`.claude/workflow_overrides.md`). Because this repository is its own first consumer, this file is both
+the live override set every agent working here obeys **and** a filled-in worked example of that
+template — one that answers the awkward questions (a project with no compiler, no test framework and no
+module map) rather than the easy ones.
+
+Its companions: the vendored methodology (`.claude/workflow.md`) and this project's coordinates
+(`.claude/project_params.md`, which also records the one-tag lag on the vendored copy — until the next
+re-vendor, read the source copy `core/workflow.md`).
+
+**The two rules that make this file work, restated because they are load-bearing:**
+
+1. **Precedence is absolute and unconditional: this file always wins.** A section here replaces the
+   vendored section of the same number **wholesale**. Where this file is silent, `workflow.md` is the
+   contract verbatim.
+2. **Sections are numbered by the vendored section they replace**, not by their own sequence — hence the
+   gaps below. §1, §4, §7, §8, §9 and §10 are not overridden: they apply as written.
+
+---
+
+## 2. Work-Item Taxonomy — override
+
+`module::*` labels: **none exist, and none may be invented.** This repository has no module map — it is
+not a multi-module codebase, and `.claude/module-lifecycle_overrides.md` §0 switches the vendored
+Active/Frozen model off wholesale ("not applicable — no modules here"). The
+vendored §2 bullet about creating one organically per module therefore does not apply: an agent that
+believes it needs a `module::*` label here has misread the repository, not found a gap.
+
+Everything else in §2 stands. The concrete label spellings actually provisioned (two `kind::*` only, the
+`repo::agent-core` marker, the auto-created `status::closed` artifact) are values, not deviations, and
+live in `project_params.md` §2.
+
+## 3. Status Lifecycle — override
+
+The observed route here, without exception, is
+`status::backlog` → `status::impl` → `status::review` → `status::closed`. `status::planning` and
+`status::awaiting-answer` are legitimate stops on it; the latter is load-bearing, exactly as the
+vendored §3 says. `status::tests` and `status::verify` are never entered — QA is not dispatched (§11) —
+and `status::closed` is used as the terminal stage despite the vendored §3's "closing is a state, not a
+label", for the historical reason recorded in `project_params.md` §2.
+
+Ownership, the handoff mechanic and the additive-only label rule are NOT overridden: vendored §3 applies
+in full.
+
+## 5. Commit Discipline & Proof of Work — override
+
+The **cheap leg is scoped, not universal.** There is no compiler and no lint gate — this repository
+ships markdown and shell only, and no shellcheck / markdown-lint command is wired. The one mechanical
+gate that exists is the **drift guard**, and it is the cheap leg here:
+
+* it is required before a commit that touches `.claude/` — the only tree it can say anything about;
+* a change confined to `core/`, `stack/`, `tooling/`, `docs/` or `README.md` has **no** cheap leg to run,
+  and claiming otherwise would assert a gate that reports nothing.
+
+The **expensive leg is N/A**: there is no static-analysis / IDE-inspection pass, because there is no code
+to analyse. The merge/release checkpoints rest on the drift guard plus review (§6).
+
+Do not invent a gate command to fill the gap. The commands, their clean-success signature and the
+Windows CRLF known-noise caveat are in `project_params.md` §4; the escalate-on-warnings rule and the
+proof-of-work obligation of vendored §5 are not overridden.
+
+## 6. Merge Requests & the Merge Gate — override
+
+Two deltas, both consequences of QA not being dispatched here (§11):
+
+* Review findings are inline MR threads, as vendored §6 says, but **there is no QA verify pass and no
+  committed red test** in this repository.
+* The merge gate is therefore: green MR pipeline **+** `review::approved` **+** zero unresolved threads.
+  `qa::passed` exists as a label and is never required, because it is never earned.
+
+Everything else in §6 — Draft MR on handoff, plain `#<iid>`, resolution authority, ready/merge being the
+Architect's actions — applies unchanged.
+
+## 11. Orchestrated Dispatch — override
+
+Routing deltas specific to this repository:
+
+* Roles genuinely dispatched here: **Coder**, **DevOps**, **Reviewer**, **Tech-Writer**.
+* **QA is not dispatched** — a markdown + shell repository offers no execution oracle to verify against.
+  The QA role's `project_patterns.md` records that stance explicitly, because `SKILL.md`'s fail-stop
+  cannot tell "not used here" from "forgotten": an explicit stub is the only way to say it.
+* **Runner** has had no work here so far.
+* **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
+  The `stack/java/` layer is authored here for other people's projects; it is not a fact about this
+  repository's code.
+
+The human gates (`/dispatch`, `/close`), the fresh non-inheriting sub-session mechanic, the invariants,
+the rework cap of 3 and the escalation rule are NOT overridden.
+
+## 12. Release & Versioning — override
+
+Two deltas to the vendored checklist:
+
+* **Steps 3 and 4 do not apply.** There is no single-source version file to set (the annotated tag *is*
+  the release) and no build/verification recipe to run at the target version — there is nothing to
+  build. The "dispatched to DevOps" pair is skipped, deliberately and on the record, rather than
+  silently.
+* **One step is added after the tag is published:** re-vendor this repository's own `.claude/` from the
+  **public** mirror at that tag —
+  `bootstrap.sh --target . --layers core,tooling --tag v<X.Y.Z> --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git`
+  — on a separate `chore/agent-core-v<X.Y.Z>` branch, merged normally. This keeps
+  `.claude/instructions.yml`'s `# source:` line pointing at the canonical public URL rather than the lab
+  instance, so the published tree stays a truthful worked example, and it makes this repository a genuine
+  consumer of itself — vendoring from the same public URL every other consumer uses, which is the whole
+  point of the dogfooding. The tag just cut still carries the *previous* `# source:` value in its own
+  tree, because the mirror cannot be vendored from until that tag exists there — **that one-tag lag is
+  normal, not a defect**: it is the same lag every consumer has, and it is why
+  `.claude/workflow.md` trails `core/workflow.md` here between releases.
+
+Ownership (the Architect owns releases, the cut is the user's call), the branch name, the tag, the release
+notes and the SemVer discipline are NOT overridden; the SemVer *policy text* for this project is a value
+and lives in `project_params.md` §9.

@@ -31,7 +31,10 @@ file only on reuse — `SKILL.md` stays untouched.
 * This repo's own `README.md` plus each vendored file's internal consistency (no project-specific
   facts leaking into `core/`). There is no JLS/JVMS-equivalent normative spec here.
 
-## Where `docs/repo_rules.md` lives (SKILL §7 pointer)
-* This repo has its own `docs/repo_rules.md` — read it there for the mechanics `reviewer/SKILL.md` §7
-  sends you to (task branches §4, `handoff::done` §3, the MR review flow and the `review::approved`
-  sign-off §6).
+## Where the workflow contract lives (SKILL §7 pointer)
+* Three files, read as one: `.claude/workflow.md` (the vendored methodology — until the next
+  self-re-vendor read the source copy `core/workflow.md`), `.claude/workflow_overrides.md` (this repo's
+  deviations, which always win) and `.claude/project_params.md` (its values). The mechanics
+  `reviewer/SKILL.md` §7 sends you to are task branches §4, `handoff::done` §3, and the MR review flow
+  with the `review::approved` sign-off §6 — note `workflow_overrides.md` §6: there is no QA verify pass
+  here, so the merge gate is pipeline + `review::approved` + zero unresolved threads.
