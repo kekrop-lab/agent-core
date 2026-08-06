@@ -45,20 +45,22 @@
 #      lands under `.claude/commands/`, see bootstrap.sh's destination mapping)
 #      (do NOT widen either case to a broad `find .claude -maxdepth 1 -name
 #      '*.md'` or `find .claude/commands -type f`: the former would sweep in
-#      non-vendored files that also live at .claude/*.md, e.g. AGENTS.md,
-#      agent_config.md, and the three project-owned files bootstrap.sh seeds
-#      (workflow_overrides.md, project_params.md,
-#      module-lifecycle_overrides.md) — those are deliberately outside the
-#      guard, since a consumer is expected to edit them; the latter would
-#      sweep in a consumer's own hand-written slash commands, since
-#      .claude/commands/ is a shared namespace, not a vendored-only
-#      directory). `.claude/templates/`, by contrast, is vendored-only (same
-#      safety argument as `.claude/tooling/` above — a consumer has no reason
-#      to hand-write files there), so it is safe to enumerate with an
-#      unqualified `find .claude/templates -type f` rather than a per-file
-#      `echo`; no further extension is needed there when `core/templates/`
-#      merely grows another file, only when a wholly new vendored top-level
-#      destination directory is introduced.
+#      non-vendored files that also live at .claude/*.md: agent_config.md,
+#      plus four of the twelve project-owned files bootstrap.sh seeds —
+#      AGENTS.md and the three seam files (workflow_overrides.md,
+#      project_params.md, module-lifecycle_overrides.md). The other eight
+#      (the seven role project_patterns.md files, and the root CLAUDE.md) sit
+#      deeper or outside .claude/ and are out of this glob's reach anyway;
+#      all twelve are deliberately outside the guard, since a consumer is
+#      expected to edit them; the latter would sweep in a consumer's own
+#      hand-written slash commands, since .claude/commands/ is a shared
+#      namespace, not a vendored-only directory). `.claude/templates/`, by
+#      contrast, is vendored-only (same safety argument as `.claude/tooling/`
+#      above — a consumer has no reason to hand-write files there), so it is
+#      safe to enumerate with an unqualified `find .claude/templates -type f`
+#      rather than a per-file `echo`; no further extension is needed there
+#      when `core/templates/` merely grows another file, only when a wholly
+#      new vendored top-level destination directory is introduced.
 # Any mismatch, missing file, or file-list drift fails this script (and so
 # the CI job) with a non-zero exit.
 # ---------------------------------------------------------------------------

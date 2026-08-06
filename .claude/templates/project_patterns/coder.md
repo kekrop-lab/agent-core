@@ -1,12 +1,22 @@
-<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
 # Coder — Project Patterns (TEMPLATE)
 
 **Fill-in template.** Copy to `.claude/skills/coder/project_patterns.md` and replace every `<...>`
 placeholder. Do not edit this vendored copy in place — it is under the drift guard.
 
-`coder/SKILL.md` HALTs if its `project_patterns.md` is absent or empty. If your project genuinely
-does not use this role, the file still has to exist: replace the whole content with one line —
-`Role not used in this project.` — plus a sentence saying why.
+`coder/SKILL.md` HALTs if its `project_patterns.md` is absent or empty, so the file always has to
+exist. When there is nothing to fill in, two one-line answers are legitimate — and they say different
+things, so pick the true one, not the convenient one:
+
+* **The role is not used in this project.** Replace the whole content with
+  `Role not used in this project.` plus a sentence saying why.
+* **The role is used, it just has no project-specific delta** — the generic `SKILL.md` contract
+  is enough as written. Replace the whole content with `Role used as-is: no project-specific delta.`
+  plus a sentence saying why. **This is nearly never true for the Coder:** the build command and the
+  quality-gate command below are facts every project has, and a Coder left to guess either guesses
+  wrong. Fill the sections in.
+
+Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
 ## Target language & toolchain
 

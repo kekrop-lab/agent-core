@@ -2,12 +2,12 @@
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
 
 # /close
 
 **This command IS the authorization.** It is the second human gate of the orchestrated-dispatch
-contract (`docs/repo_rules.md` §11, `architect/SKILL.md` §5/§6). The Architect reports a Task as
+contract (`.claude/workflow.md` §11, `architect/SKILL.md` §5/§6). The Architect reports a Task as
 **ready** and stops there; closing is never self-authorized, however obviously finished the work
 looks.
 
@@ -30,9 +30,9 @@ the ready report. When the intent is not unambiguous, treat the gate as closed a
 ## Preconditions (verify before closing anything)
 
 1. **The role is Architect** — merging, status changes and closing are the Architect's exclusive
-   authority (`docs/repo_rules.md` §3). Another role's banner in this session ⇒ refuse
+   authority (`.claude/workflow.md` §3). Another role's banner in this session ⇒ refuse
    (`manifesto.md` §8).
-2. **The merge gate is actually satisfied** (`docs/repo_rules.md` §6): green MR pipeline, plus
+2. **The merge gate is actually satisfied** (`.claude/workflow.md` §6): green MR pipeline, plus
    `review::approved` when the route included review, plus `qa::passed` when it included a QA verify
    pass, plus **zero unresolved threads**. This command authorizes the close; it does not waive the
    gate. If any leg is missing, say so and stop.
@@ -41,7 +41,7 @@ the ready report. When the intent is not unambiguous, treat the gate as closed a
 
 ## What the Architect does once the gate is open
 
-Follow the vendored close procedure (`.claude/task-close.md`) and `docs/repo_rules.md` §6/§12:
+Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workflow.md` §6/§12:
 
 1. Mark the MR **ready** (un-Draft) and merge it. On this GitLab CE the merge call needs an explicit
    full 40-char `sha=` — a short prefix is rejected (`field-notes.md` §5).

@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+# install.sh — one downloaded file installs agent-core at the release it was published with.
+#
+# THIS FILE IS A TEMPLATE, not a runnable script: scripts/publish-release.sh renders it during the
+# `publish-release` CI job, substituting the @AGENT_CORE_*@ placeholders below with the release's own
+# tag and the mirror's own URLs, and attaches the rendered `install.sh` to that GitLab Release as a
+# permanent-link asset. Running the template itself stops immediately (see the placeholder guard).
+#
+# Why the tag is BAKED IN rather than passed as a flag: a release artifact is naturally pinned to the
+# release it hangs off, so "which version am I installing" answers itself — the file downloaded from
+# the vX.Y.Z release page can vendor vX.Y.Z and nothing else. Vendoring is never done off a branch
+# tip (see the README's `--tag` reference), and this wrapper cannot be talked into it.
+#
+# What it does, and deliberately nothing more:
+#   1. verifies every external prerequisite up front, reporting ALL missing tools in one pass;
+#   2. clones this agent-core release into a private temporary directory it creates itself;
+#   3. runs THAT clone's bootstrap.sh against the target repository;
+#   4. deletes the temporary clone;
+#   5. appends the three .gitignore protection lines to the target, append-if-missing per line;
+#   6. prints what happened and the manual steps that follow (README chapter 2, Steps 3-8).
+#
+# It carries NO vendoring or sync logic of its own — step 3 is the whole of the work, done by the
+# bootstrap.sh of the pinned tag. That is the same trampoline contract `tooling/apply.sh` follows: the
+# logic for tag X always ships with tag X, so there is never a second implementation to keep in sync.
+# Updating an already-vendored consumer to a newer tag is likewise unchanged — the CI sync button, the
+# `/sync-instructions` command, or a newer release's install.sh — all of them end in the same
+# bootstrap.sh.
+#
+# Usage:
+#   install.sh [--target <dir>] [--layers <list>] [--source-url <url>]
+#
+#   --target      The repository to vendor into. Default: the current directory.
+#   --layers      Comma-separated layer list passed straight through to bootstrap.sh. `core` and
+#                 `tooling` are vendored unconditionally there, so this only ever adds stack layers,
+#                 e.g. "stack/java". Default: the layer set already recorded in the target's
+#                 .claude/instructions.yml when the target is an existing consumer, otherwise
+#                 "core,tooling" — the implicit pair itself, which bootstrap.sh deduplicates.
+#   --source-url  Passed straight through to bootstrap.sh: the URL recorded on the manifest's
+#                 `# source:` line, i.e. where the sync button and the version-check hook will look
+#                 for agent-core later. Pass it only if you host your own fork. It does NOT change
+#                 where this script clones from — that is fixed to the mirror this very file was
+#                 published by, which is the only place its baked-in tag is guaranteed to exist.
+#                 Default: the URL already recorded on that `# source:` line when the target is an
+#                 existing consumer, otherwise bootstrap.sh's own canonical agent-core URL.
+#   -h, --help    Print this usage block and exit.
+#
+# Requires: git, bash, sha256sum (coreutils) and node — the last one unconditionally, because the
+# `tooling` layer bootstrap.sh always vendors is wired into .claude/settings.json with it. `curl` is
+# not used by this script but is needed later by the tracker-label provisioner, so a missing curl is
+# reported as a warning, not a stop.
+# ---------------------------------------------------------------------------------------------
+set -euo pipefail
+
+AGENT_CORE_TAG="@AGENT_CORE_TAG@"
+AGENT_CORE_CLONE_URL="@AGENT_CORE_CLONE_URL@"
+AGENT_CORE_WEB_URL="@AGENT_CORE_WEB_URL@"
+
+# The unrendered template must never half-run: without this guard `git clone --branch
+# '@AGENT_CORE_TAG@'` would fail somewhere in the middle with a confusing git error instead of the
+# real reason, which is that this copy was never rendered by publish-release.sh.
+case "$AGENT_CORE_TAG" in
+  @*@)
+    echo "ERROR: this is the install.sh TEMPLATE (scripts/install.sh.in), not a generated installer." >&2
+    echo "       Download install.sh from an agent-core release page instead — the released file has" >&2
+    echo "       its tag and clone URL baked in." >&2
+    exit 1
+    ;;
+esac
+
+usage() {
+  # The range ends at the header's `# ---` rule, not at a line of prose: the Requires paragraph is
+  # two lines long, so any range keyed on one of its own lines cuts the block off mid-sentence. The
+  # rule itself is dropped again, so the printed block ends on the last real line of text.
+  sed -n '/^# Usage:/,/^# ---/{ /^# ---/d; p; }' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+TARGET="."
+LAYERS=""
+SOURCE_URL=""
+
+# A flag whose value is missing makes the `shift 2` below fail, and under `set -euo pipefail` a
+# failing shift kills the script with NO output at all — the "report every problem" contract of the
+# preflight would never be reached, and `--target` alone would exit 1 in silence. So the value's
+# presence is asserted BEFORE the shift, for every flag that takes one.
+require_value() {
+  [ "$1" -ge 2 ] || {
+    echo "ERROR: missing value for $2 — expected: $2 <value>" >&2
+    exit 1
+  }
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --target) require_value $# "$1"; TARGET="$2"; shift 2 ;;
+    --layers) require_value $# "$1"; LAYERS="$2"; shift 2 ;;
+    --source-url) require_value $# "$1"; SOURCE_URL="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+# Whether the target is an existing consumer decides the layer set, and both are pure argument
+# handling with no external dependency — so they are settled here, next to the parse, leaving only
+# the human-readable LAYER_SOURCE line to compose further down where the absolute path exists.
+# `$TARGET` is still the raw, unvalidated path at this point; that is harmless for a file test, and a
+# target that turns out to be invalid is rejected by the preflight a few lines down regardless of
+# what this found.
+TARGET_HAS_MANIFEST=0
+if [ -n "$TARGET" ] && [ -f "${TARGET}/.claude/instructions.yml" ]; then
+  TARGET_HAS_MANIFEST=1
+fi
+
+# Three cases, and the middle one is the reason --layers has no unconditional default: re-running
+# this against an existing consumer must not silently add or drop a stack layer that consumer chose.
+# When the manifest is there, --layers is omitted entirely and bootstrap.sh reads the recorded set
+# back from it — its documented re-sync behavior. $LAYERS therefore stays EMPTY in that case: this
+# script genuinely does not know the stack selection of an existing consumer. On a first install the
+# default names the implicit pair bootstrap.sh vendors anyway, which it deduplicates.
+LAYERS_DEFAULTED=0
+if [ -z "$LAYERS" ] && [ "$TARGET_HAS_MANIFEST" -eq 0 ]; then
+  LAYERS="core,tooling"
+  LAYERS_DEFAULTED=1
+fi
+
+# --- preflight: report EVERY missing prerequisite in one pass ----------------------------------
+# Failing on the first missing tool sends the reader round the loop once per tool. Everything is
+# checked before the first network call and before anything is written into the target.
+MISSING=0
+
+require_tool() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  printf 'ERROR: %s is required — %s\n' "$1" "$2" >&2
+  MISSING=$((MISSING + 1))
+}
+
+require_tool git "cloning agent-core ${AGENT_CORE_TAG}, and bootstrap.sh reads the tag's file contents through it"
+require_tool bash "bootstrap.sh is a bash script"
+require_tool sha256sum "the vendored checksum manifest and the drift guard are built on it (coreutils)"
+
+# `node` is unconditional, matching bootstrap.sh's own preflight: the `tooling` layer is vendored on
+# every run, whatever --layers says, and wiring its hooks into .claude/settings.json is a JSON
+# read-merge-write that needs node. No layer-set branch here would ever be false, and one that looked
+# conditional would invite the reader to believe a node-less install exists.
+require_tool node "bootstrap.sh wires the always-vendored 'tooling' layer's hooks into .claude/settings.json — a JSON read-merge-write, never sed"
+
+if ! command -v curl >/dev/null 2>&1; then
+  echo "WARNING: curl not found — this install does not use it, but the tracker-label provisioner" >&2
+  echo "         (.claude/tooling/provision-tracker.sh, README chapter 2 Step 8) does." >&2
+fi
+
+if [ -z "$TARGET" ]; then
+  echo "ERROR: --target is empty; pass a directory (omit the flag for the current one)" >&2
+  MISSING=$((MISSING + 1))
+elif [ ! -d "$TARGET" ]; then
+  echo "ERROR: --target is not an existing directory: $TARGET" >&2
+  MISSING=$((MISSING + 1))
+fi
+
+if [ "$MISSING" -gt 0 ]; then
+  echo "" >&2
+  echo "install.sh: ${MISSING} problem(s) above — nothing has been cloned or written." >&2
+  exit 1
+fi
+
+TARGET_ABS="$(cd "$TARGET" && pwd)"
+
+# Not fatal: bootstrap.sh writes into a plain directory perfectly well. But Steps 3-4 of the README
+# (the .gitignore protection, then committing the vendored diff) assume a repository, so a target that
+# is not one is almost always a mistyped path.
+if ! git -C "$TARGET_ABS" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "WARNING: ${TARGET_ABS} is not a git working tree — vendoring and the .gitignore lines will" >&2
+  echo "         still be written, but the commit step that follows assumes a repository." >&2
+fi
+
+MANIFEST_ABS="${TARGET_ABS}/.claude/instructions.yml"
+
+# --- layer selection ---------------------------------------------------------------------------
+# The decision itself was made before the preflight (the node check depends on it); only the
+# human-readable line is composed here, where the absolute target path exists to name.
+LAYER_SOURCE=""
+if [ "$LAYERS_DEFAULTED" -eq 1 ]; then
+  LAYER_SOURCE="${LAYERS} (default for a first install)"
+elif [ -n "$LAYERS" ]; then
+  LAYER_SOURCE="--layers ${LAYERS} (given on the command line)"
+else
+  LAYER_SOURCE="read back from ${MANIFEST_ABS} by bootstrap.sh"
+fi
+
+# --- source pin --------------------------------------------------------------------------------
+# Symmetric with the layer read-back, and for the same reason: re-running this against an existing
+# consumer must not silently change what that consumer chose. bootstrap.sh does NOT read the
+# manifest for this one — given no --source-url it writes its own canonical URL — so on a consumer
+# that vendors from a fork, an install.sh run without the flag would quietly rewrite the `# source:`
+# line, which is the single pin the CI sync button, /sync-instructions and the version-check hook
+# all read the agent-core clone URL from. Restored here with the same awk one-liner the sync script
+# uses. An explicitly passed --source-url still wins.
+SOURCE_PIN=""
+if [ -n "$SOURCE_URL" ]; then
+  SOURCE_PIN="${SOURCE_URL} (given on the command line)"
+elif [ -f "$MANIFEST_ABS" ]; then
+  SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS")"
+  if [ -n "$SOURCE_URL" ]; then
+    SOURCE_PIN="${SOURCE_URL} (read back from ${MANIFEST_ABS})"
+  else
+    SOURCE_PIN="not recorded in ${MANIFEST_ABS} — bootstrap.sh will write its own canonical URL"
+  fi
+else
+  SOURCE_PIN="bootstrap.sh's canonical agent-core URL (first install, no --source-url given)"
+fi
+
+echo "install.sh: agent-core ${AGENT_CORE_TAG} -> ${TARGET_ABS}"
+echo "install.sh: layers: ${LAYER_SOURCE}"
+echo "install.sh: manifest '# source:' pin: ${SOURCE_PIN}"
+
+# --- clone into a private temp dir, vendor, delete ----------------------------------------------
+# `mktemp -d` creates the directory 0700-owned by this user, so the clone is never world-readable and
+# never collides with a fixed path such as /tmp/agent-core that another user (or an earlier run) may
+# already own. The trap fires on failure too: no half-finished clone is ever left behind.
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+CLONE_DIR="${WORK_DIR}/agent-core"
+echo "install.sh: cloning ${AGENT_CORE_CLONE_URL} at ${AGENT_CORE_TAG} into a temporary directory"
+# `-c advice.detachedHead=false`: cloning a TAG always lands on a detached HEAD, and git's ten-line
+# advice about it is noise here — nobody is going to commit in a directory this script deletes.
+git clone --quiet --depth 1 --branch "$AGENT_CORE_TAG" -c advice.detachedHead=false \
+  "$AGENT_CORE_CLONE_URL" "$CLONE_DIR" || {
+  echo "ERROR: could not clone ${AGENT_CORE_CLONE_URL} at ${AGENT_CORE_TAG}." >&2
+  echo "       Check network access to that host; the tag itself is published with this installer." >&2
+  exit 1
+}
+
+# Built as an array, and each optional flag added inside an `if` rather than with `[ … ] && …`:
+# under `set -e` a false one-liner test is itself a failing command and would abort the run.
+BOOTSTRAP_ARGS=(--target "$TARGET_ABS" --tag "$AGENT_CORE_TAG")
+if [ -n "$LAYERS" ]; then
+  BOOTSTRAP_ARGS+=(--layers "$LAYERS")
+fi
+if [ -n "$SOURCE_URL" ]; then
+  BOOTSTRAP_ARGS+=(--source-url "$SOURCE_URL")
+fi
+
+echo ""
+bash "${CLONE_DIR}/bootstrap.sh" "${BOOTSTRAP_ARGS[@]}"
+echo ""
+
+rm -rf "$WORK_DIR"
+trap - EXIT
+
+# --- .gitignore: the three protection lines, appended if missing ---------------------------------
+# These three paths are identical in every consumer and the cost of forgetting one is committed live
+# tokens, so they are not left to a human's memory. Doing it here — in the consumer-facing installer —
+# and NOT in bootstrap.sh is deliberate: the vendoring engine is also run unattended by the CI sync
+# job, where a .gitignore mutation appearing inside a sync commit would be a surprise, while a hand
+# vendor (clone + bootstrap.sh) is a path where the reader is told to add the lines themselves.
+GITIGNORE_PATH="${TARGET_ABS}/.gitignore"
+GITIGNORE_LINES=("/.claude/secrets/" "/.claude/agent_config.md" "temp_md/")
+
+# Append-if-missing is per LINE and the comparison is exact: an existing .gitignore is never
+# rewritten, reordered or de-duplicated, only extended, so a re-run appends nothing. It is
+# deliberately NOT a semantic gitignore evaluation — this script cannot tell whether some broader
+# rule the consumer wrote already covers one of these paths, and a wrong guess there silently drops
+# a protection whose failure mode is a committed token.
+gitignore_has_line() {
+  local wanted="$1" line
+  [ -f "$GITIGNORE_PATH" ] || return 1
+  # Read-and-compare rather than `grep -x`: the pattern text contains '/' and would have to be
+  # escaped for a regex, and a file checked out with CRLF endings stores "temp_md/\r", which never
+  # equals "temp_md/". Stripping the CR here keeps the re-run a genuine no-op on such a checkout.
+  # `|| [ -n "$line" ]` catches a final line with no trailing newline, which read reports as EOF.
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    if [ "$line" = "$wanted" ]; then
+      return 0
+    fi
+  done < "$GITIGNORE_PATH"
+  return 1
+}
+
+GITIGNORE_MISSING=0
+for pattern in "${GITIGNORE_LINES[@]}"; do
+  if ! gitignore_has_line "$pattern"; then
+    GITIGNORE_MISSING=$((GITIGNORE_MISSING + 1))
+  fi
+done
+
+# Which of the three branches below ran is still needed after all of them: the closing Steps 3-8 block
+# must not tell the reader to "verify what this script applied" on the branch where it applied nothing.
+# The flag says "the three lines are in place", not "this run wrote them" — the already-present branch
+# writes nothing yet leaves the reader with a protection to verify, exactly like the appending one.
+GITIGNORE_PROTECTED=1
+
+if [ "$GITIGNORE_MISSING" -eq 0 ]; then
+  echo "install.sh: .gitignore already carries the three protection lines — nothing appended."
+elif { [ -e "$GITIGNORE_PATH" ] && { [ ! -f "$GITIGNORE_PATH" ] || [ ! -w "$GITIGNORE_PATH" ]; }; } \
+  || { [ ! -e "$GITIGNORE_PATH" ] && [ ! -w "$TARGET_ABS" ]; }; then
+  # Not fatal: the vendoring above already succeeded, and aborting here would swallow the Steps 3-8
+  # block the reader still needs. But it is the one protection whose absence costs live tokens, so it
+  # is reported as loudly as an error and with the exact lines to add — and the Steps 3-8 block below
+  # has to say the same thing, instead of pointing at a protection that was never written.
+  GITIGNORE_PROTECTED=0
+  echo "WARNING: cannot write ${GITIGNORE_PATH} — add these three lines by hand BEFORE your first" >&2
+  echo "         'git add .claude', or you commit live tokens:" >&2
+  for pattern in "${GITIGNORE_LINES[@]}"; do
+    echo "           ${pattern}" >&2
+  done
+else
+  # A .gitignore whose last line has no trailing newline would otherwise get the first appended
+  # pattern glued onto it, silently corrupting a rule the consumer wrote. Command substitution eats
+  # trailing newlines, so a non-empty result means the last byte is not one.
+  if [ -s "$GITIGNORE_PATH" ] && [ -n "$(tail -c 1 "$GITIGNORE_PATH")" ]; then
+    printf '\n' >> "$GITIGNORE_PATH"
+  fi
+  for pattern in "${GITIGNORE_LINES[@]}"; do
+    if ! gitignore_has_line "$pattern"; then
+      printf '%s\n' "$pattern" >> "$GITIGNORE_PATH"
+      echo "install.sh: .gitignore: appended ${pattern}"
+    fi
+  done
+fi
+
+# --- what happened, and what is left to do by hand ----------------------------------------------
+README_URL="${AGENT_CORE_WEB_URL}/-/blob/${AGENT_CORE_TAG}/README.md#2-getting-to-a-working-setup"
+
+echo "install.sh: done — agent-core ${AGENT_CORE_TAG} vendored into ${TARGET_ABS}."
+echo "            The temporary clone has been deleted; nothing outside that directory was written."
+if [ -n "$SOURCE_URL" ]; then
+  echo "            Manifest '# source:' line recorded as: ${SOURCE_URL}"
+fi
+echo ""
+echo "Next, by hand — README chapter 2, Steps 3-8:"
+echo "  ${README_URL}"
+echo ""
+# `git check-ignore` rather than a working-tree check, and printed with the same criterion the README
+# gives: none of the three paths exists yet at this point, so only the ignore RULES can be asked about
+# — a check that walks the working tree passes on an empty .gitignore too and confirms nothing.
+if [ "$GITIGNORE_PROTECTED" -eq 1 ]; then
+  echo "  Step 3  verify the .gitignore protection now in place: 'git check-ignore -v .claude/secrets/"
+  echo "          .claude/agent_config.md temp_md/' must name a matching rule for all three paths,"
+  echo "          BEFORE the first 'git add .claude', or you commit live tokens."
+else
+  echo "  Step 3  add the three .gitignore lines from the WARNING above BY HAND — this run could not"
+  echo "          write them — BEFORE the first 'git add .claude', or you commit live tokens; then"
+  echo "          verify: 'git check-ignore -v .claude/secrets/ .claude/agent_config.md temp_md/'"
+  echo "          must name a matching rule for all three paths."
+fi
+echo "  Step 4  review and commit the vendored diff: .claude/, CLAUDE.md, .gitlab-ci.yml, .gitignore."
+echo "  Step 5  fill in .claude/project_params.md — every <...> left in it is a hard fail-stop for the"
+echo "          role that needs it."
+echo "  Step 6  answer .claude/AGENTS.md Part 2 §1, and the seven .claude/skills/<role>/project_patterns.md."
+echo "  Step 7  provision the agent identities into .claude/secrets/gitlab/ (solo or per-role)."
+echo "  Step 8  provision the tracker labels:"
+echo "            GITLAB_TOKEN=<pat> .claude/tooling/provision-tracker.sh \\"
+echo "              --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run"

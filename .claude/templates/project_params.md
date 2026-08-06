@@ -1,0 +1,144 @@
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
+# Project Parameters — this project's coordinates and values
+
+**Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
+`bootstrap.sh` into `.claude/project_params.md` when that file does not exist yet; a later re-sync never
+overwrites it. (The copy under `.claude/templates/` *is* vendored — never edit that one.)
+
+This file is the third part of the workflow seam (`.claude/workflow.md` = the methodology,
+`.claude/workflow_overrides.md` = this project's deviations, **this file** = this project's values). It
+holds **no process prose**: nothing here says how work is done, only *which host*, *which id*, *which
+command*, *which identity*.
+
+**Unfilled = HALT (CRITICAL).** Every `<...>` below is an unanswered question, and `workflow.md` makes an
+unanswered one a hard fail-stop: a role that needs a value it finds still in `<...>` form MUST halt with
+`project parameters not configured: <which value>` rather than guess. A guessed host or project id
+produces confident, wrong, hard-to-undo actions against a real tracker.
+
+**What must be answered, and by when.** Every `<...>` is due eventually; the deadlines differ by section:
+
+* §1 (tracker coordinates) and §7 (agent identities) — **before you dispatch any role**. These two are
+  marked **MUST FILL** in their headings; nothing works without them.
+* §6 (document set of record) — **before the first planning pass**, since it is the list an Architect
+  reads before planning.
+* §4 (quality gate commands) — **before the first commit**. "This project has no gate" is a legitimate
+  answer; an invented command is not.
+* §9 (release & versioning) — **before the first release**.
+
+Only §3, §5 and §8 ship fully answered. §2 ships the label set the `tooling` layer provisions, with three
+per-project slots (`module::`, `repo::`, and whether your instance's auto-created `status::closed` is
+actually used) to fill in as your project acquires them. Change a shipped answer only where your project
+genuinely differs, and delete nothing — an empty section reads as "unanswered".
+
+---
+
+## 1. Tracker & repository coordinates — **MUST FILL** (`workflow.md` §1, §3)
+
+| Parameter | Value |
+|---|---|
+| GitLab host (base URL, no trailing `/api`) | `<https://gitlab.example.com>` |
+| Project full path | `<group/subgroup/project>` |
+| Numeric project id | `<123>` |
+| Default branch | `<main>` |
+
+The numeric id is what the `glab api projects/<id>/...` calls in `workflow.md` §3 substitute; find it on
+the project's **Settings → General** page.
+
+## 2. Label vocabulary (`workflow.md` §2, §3)
+
+Default: exactly what the `tooling` layer's `provision-tracker.sh` creates. Edit only if your project
+provisioned something else.
+
+* `kind::` — `chore`, `constraint`
+* `issue::` — `backlog`, `planned`, `resolved`
+* `status::` — `backlog`, `planning`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
+* signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`
+* `module::` — created organically, one per module, by the Architect only. Currently in use: `<none yet>`
+* `repo::` — group-level, shared across the group. This project's marker: `<repo::your-repo>`
+
+Closing is a *state* of the work item, not a label (`workflow.md` §3). If your instance auto-created a
+`status::closed` / `status::in-progress` label anyway, record here whether the project actually routes
+Tasks through it: `<not used>`.
+
+## 3. Branching & concurrency (`workflow.md` §4)
+
+* Task branch pattern: `task/<iid>-<slug>`
+* Release branch pattern: `chore/release-v<X.Y.Z>`
+* Concurrency model: **serialized dispatches, one shared working copy** (the default). If you run
+  dispatches in parallel, say so here and record that each gets its own git worktree.
+
+## 4. Quality gate commands (`workflow.md` §5)
+
+* Cheap leg (before every commit): `<command>` — clean-success signature: `<the exact line a pass prints>`
+* Expensive leg (merge / freeze / release): `<command>` — known noise deliberately ignored: `<list, and why>`
+* Known-noise / platform caveats worth recording once: `<e.g. line-ending or locale effects on a
+  Windows checkout>`
+* Proof of work this project demands, beyond the portable minimum (gate result line + MR iid + pipeline
+  id/status): `<nothing extra>`
+
+If your project has no compiler and no lint gate, do **not** invent a command here — record the honest
+answer, and put the shape of the deviation in `workflow_overrides.md` §5.
+
+## 5. Merge strategy (`workflow.md` §6)
+
+* Merge method: **merge commit** (squash off) — change if your project squashes.
+* `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
+  never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
+  (`field-notes.md` §5).
+
+## 6. Document set of record (`workflow.md` §8)
+
+The documents an Architect reads before planning, and who owns each:
+
+* `README.md` — `<what it is of record for>` — owner: `<role>`
+* `.claude/AGENTS.md` — Parts 1-3, the always-loaded contract — owner: Architect
+* `.claude/workflow.md` + `.claude/workflow_overrides.md` + `.claude/project_params.md` — the workflow
+  contract — owner: Architect (the vendored part changes only by re-vendoring)
+* `.claude/module-lifecycle.md` + `.claude/module-lifecycle_overrides.md` — Part 3, the
+  module-lifecycle contract — owner: Architect (the vendored part changes only by re-vendoring)
+* `<docs/architecture.md — the design of record — owner: Architect>` (delete if your project has none)
+
+**The module map** — which modules exist, what each is responsible for, and each one's Active/Frozen
+state — is the one entry `module-lifecycle.md` §1 comes here to look up, so name its home explicitly:
+`<which document holds it — e.g. .claude/skills/architect/project_patterns.md, or AGENTS.md Part 2>`
+(delete this paragraph if your project has no modules — see `module-lifecycle_overrides.md` §0).
+
+## 7. Agent identities — **MUST FILL** (`workflow.md` §9)
+
+**Mode:** `<solo | per-role>`. Solo = one shared `.claude/secrets/gitlab/agent.pat` for every role;
+per-role = one PAT file and one GitLab user per role. Both are permanent, legitimate choices.
+
+*Solo mode:* fill one row and record `.claude/secrets/gitlab/agent.pat` as the PAT file for every role.
+*Per-role mode:* fill all six.
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| Coder | `<user>` | `<email>` | `.claude/secrets/gitlab/coder.pat` |
+| Reviewer | `<user>` | `<email>` | `.claude/secrets/gitlab/reviewer.pat` |
+| QA | `<user>` | `<email>` | `.claude/secrets/gitlab/qa.pat` |
+| DevOps | `<user>` | `<email>` | `.claude/secrets/gitlab/devops.pat` |
+| Runner | `<user>` | `<email>` | `.claude/secrets/gitlab/runner.pat` |
+| Tech-Writer | `<user>` | `<email>` | `.claude/secrets/gitlab/tech-writer.pat` |
+
+The **Architect** is not dispatched as a sub-agent (there is no `agents/architect.md`); the interactive
+session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/architect.pat`.
+
+* Project role each user needs: `<Developer (30) for execution roles, Maintainer (50) for the Architect>`
+* Token scopes: `api` + `write_repository`
+* Token rotation: `<who rotates, on what cadence, and how a rotation is verified — or an honest "none">`
+* `.claude/secrets/` is git-ignored: `<verified — before the first git add .claude>`
+
+## 8. Project-specific hooks (`workflow.md` §10)
+
+**None** beyond the three `bootstrap.sh` wires (`session-hygiene.cjs`, `architect-default.txt`,
+`version-check.cjs`). For each one you add, record what it blocks and where it lives.
+
+## 9. Release & versioning (`workflow.md` §12)
+
+* Version single-source: `<the one file and key that holds the version — or "none: the annotated git tag
+  IS the release">`
+* Other version-referencing prose that must be actualized by hand at a release: `<list, or "none">`
+* Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
+* Publish/deploy steps after the tag: `<list, or "none">`
+* SemVer policy — what counts as **major** / **minor** / **patch** in this project:
+  `<major: ...; minor: ...; patch: ...>`

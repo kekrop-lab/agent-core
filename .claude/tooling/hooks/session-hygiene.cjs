@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core
 /*
  * Session-hygiene guard — Layer 3 (the only hard gate) of the "one session = one role"
- * contract (.claude/AGENTS.md Part 1 §8; docs/repo_rules.md §10).
+ * contract (.claude/AGENTS.md Part 1 §8; .claude/workflow.md §10).
  *
  * Wired as a PreToolUse hook on the `Skill` tool. When a role skill is invoked, it scans
  * the current transcript for a `[Claude Log | <Role>]` banner (the marker every role emits

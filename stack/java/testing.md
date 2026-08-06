@@ -1,9 +1,9 @@
 # Java Stack — Testing Constraints
 
-Stack-specific instance of the testing rules the `qa`, `coder` and `reviewer` roles rely on; a
-consumer wires it to those roles through its own `project_patterns.md`. Project-specific
-execution-oracle detail (e.g. bytecode verification) stays in that same `project_patterns.md` — this
-file carries only the Java/Maven-generic facts.
+Stack-specific instance of the testing rules the `qa`, `coder` and `reviewer` roles rely on; those
+roles reach this file through this layer's `index.md` (see `README.md` here). Project-specific
+execution-oracle detail (e.g. bytecode verification) stays in the consumer's own `project_patterns.md`
+— this file carries only the Java/Maven-generic facts.
 
 * **Framework:** JUnit 5 (Jupiter) EXCLUSIVELY. Do not use JUnit 4 or TestNG. All `@Test` annotations
   must be imported from `org.junit.jupiter.api`.

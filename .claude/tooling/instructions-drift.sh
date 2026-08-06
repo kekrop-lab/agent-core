@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -27,7 +27,8 @@
 #      fails here ("No such file or directory").
 #   2. A file-list diff — the set of files actually vendored on disk (under
 #      the fixed destination set: .claude/manifesto.md, .claude/field-notes.md,
-#      .claude/task-close.md, .claude/skills/*/SKILL.md, .claude/agents/*.md,
+#      .claude/task-close.md, .claude/workflow.md, .claude/module-lifecycle.md,
+#      .claude/skills/*/SKILL.md, .claude/agents/*.md,
 #      .claude/stack/**, .claude/tooling/**, .claude/templates/**,
 #      .claude/commands/dispatch.md, .claude/commands/close.md,
 #      .claude/commands/sync-instructions.md) must equal exactly the
@@ -46,15 +47,19 @@
 #      (do NOT widen either case to a broad `find .claude -maxdepth 1 -name
 #      '*.md'` or `find .claude/commands -type f`: the former would sweep in
 #      non-vendored files that also live at .claude/*.md, e.g. AGENTS.md,
-#      module-lifecycle.md, agent_config.md; the latter would sweep in a
-#      consumer's own hand-written slash commands, since .claude/commands/ is a
-#      shared namespace, not a vendored-only directory). `.claude/templates/`,
-#      by contrast, is vendored-only (same safety argument as `.claude/tooling/`
-#      above — a consumer has no reason to hand-write files there), so it is
-#      safe to enumerate with an unqualified `find .claude/templates -type f`
-#      rather than a per-file `echo`; no further extension is needed there when
-#      `core/templates/` merely grows another file, only when a wholly new
-#      vendored top-level destination directory is introduced.
+#      agent_config.md, and the three project-owned files bootstrap.sh seeds
+#      (workflow_overrides.md, project_params.md,
+#      module-lifecycle_overrides.md) — those are deliberately outside the
+#      guard, since a consumer is expected to edit them; the latter would
+#      sweep in a consumer's own hand-written slash commands, since
+#      .claude/commands/ is a shared namespace, not a vendored-only
+#      directory). `.claude/templates/`, by contrast, is vendored-only (same
+#      safety argument as `.claude/tooling/` above — a consumer has no reason
+#      to hand-write files there), so it is safe to enumerate with an
+#      unqualified `find .claude/templates -type f` rather than a per-file
+#      `echo`; no further extension is needed there when `core/templates/`
+#      merely grows another file, only when a wholly new vendored top-level
+#      destination directory is introduced.
 # Any mismatch, missing file, or file-list drift fails this script (and so
 # the CI job) with a non-zero exit.
 # ---------------------------------------------------------------------------
@@ -98,6 +103,12 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-
   [ -f .claude/manifesto.md ] && echo .claude/manifesto.md
   [ -f .claude/field-notes.md ] && echo .claude/field-notes.md
   [ -f .claude/task-close.md ] && echo .claude/task-close.md
+  # The vendored halves of the two seams. Their project-owned counterparts
+  # (.claude/workflow_overrides.md, .claude/project_params.md,
+  # .claude/module-lifecycle_overrides.md) are NOT listed here on purpose —
+  # they are seeded once and then owned by the consumer.
+  [ -f .claude/workflow.md ] && echo .claude/workflow.md
+  [ -f .claude/module-lifecycle.md ] && echo .claude/module-lifecycle.md
   # dispatch.md/close.md source from core/commands/ (the always-selected core
   # layer); sync-instructions.md sources from the optional tooling/commands/ —
   # both land under the same shared .claude/commands/ destination, so each
@@ -113,9 +124,10 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-
   # vendored files, so an unqualified `find` is safe here (unlike .claude/*.md,
   # see the note above).
   find .claude/tooling -type f 2>/dev/null || true
-  # .claude/templates/ is likewise vendored-only (fill-in templates for
-  # docs/repo_rules.md and the per-role project_patterns.md) — no consumer
-  # hand-writes files there, so an unqualified `find` is safe here too.
+  # .claude/templates/ is likewise vendored-only (the seeds for the
+  # project-owned workflow files and the per-role project_patterns.md) — no
+  # consumer hand-writes files there, so an unqualified `find` is safe here
+  # too.
   find .claude/templates -type f 2>/dev/null || true
   true
 } | sort > /tmp/instructions-drift-actual.txt

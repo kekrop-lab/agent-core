@@ -30,10 +30,10 @@ file only on reuse — `SKILL.md` stays untouched.
   Architect (`architect/project_patterns.md`); DevOps has no build-config step in that flow.
 
 ## Where the workflow contract lives (SKILL §5/§6 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology — until the next
-  self-re-vendor read the source copy `core/workflow.md`), `.claude/workflow_overrides.md` (this repo's
-  deviations, which always win) and `.claude/project_params.md` (its values). The mechanics
-  `devops/SKILL.md` §5/§6 send you looking for — task branches, `handoff::done`, the MR flow, the proof
-  of work this project demands — are §4/§3/§6/§5 there, with the gate commands in
-  `project_params.md` §4 and the scoped-gate deviation in `workflow_overrides.md` §5. See also
-  `README.md` "Contribution rule" for what is specific to this repo.
+* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
+  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
+  `.claude/project_params.md` (its values). The mechanics `devops/SKILL.md` §5/§6 send you looking
+  for — task branches, `handoff::done`, the MR flow, the proof of work this project demands — are
+  §4/§3/§6/§5 there, with the gate commands in `project_params.md` §4 and the scoped-gate deviation in
+  `workflow_overrides.md` §5. See also `README.md` "Contribution rule" for what is specific to this
+  repo.

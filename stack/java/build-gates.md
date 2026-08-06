@@ -1,9 +1,9 @@
 # Java Stack — Maven Build Gates & Version Single-Sourcing
 
-Stack-specific instance of the build-gate and versioning template the `devops` role relies on; a
-consumer wires it in through its own `project_patterns.md` and its release rules. Project-specific
-mechanics (which pom, which module map, the exact release-verification recipe) stay in that same
-`project_patterns.md` — this file carries only the Maven-generic template.
+Stack-specific instance of the build-gate and versioning template the `devops`/Architect roles rely on;
+those roles reach this file through this layer's `index.md` (see `README.md` here). Project-specific
+mechanics (which pom, which module map, the exact release-verification recipe) stay in the consumer's
+own `project_patterns.md` and its release rules — this file carries only the Maven-generic template.
 
 ## Compiler gate: "zero warnings" measured under `-Xlint:all` + `-Werror`
 

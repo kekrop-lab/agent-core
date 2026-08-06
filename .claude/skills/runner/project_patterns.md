@@ -29,8 +29,8 @@ file only on reuse — `SKILL.md` stays untouched.
   itself explicitly).
 
 ## Where the workflow contract lives (SKILL §5 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology — until the next
-  self-re-vendor read the source copy `core/workflow.md`), `.claude/workflow_overrides.md` (this repo's
-  deviations, which always win) and `.claude/project_params.md` (its values). The mechanics
-  `runner/SKILL.md` §5 sends you to are task branches §4, `handoff::done` §3, and the proof of work a
-  completed step must report §5 (its commands: `project_params.md` §4).
+* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
+  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
+  `.claude/project_params.md` (its values). The mechanics `runner/SKILL.md` §5 sends you to are task
+  branches §4, `handoff::done` §3, and the proof of work a completed step must report §5 (its
+  commands: `project_params.md` §4).

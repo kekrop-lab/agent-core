@@ -3,11 +3,12 @@
 # agent-core bootstrap — initializes (or re-syncs) a consumer repository's
 # vendored instructions from THIS repository at a pinned tag.
 #
-# It does three things, in order:
-#   1. Reads the given layers (e.g. "core", "stack/java") from the pinned tag
-#      via `git show <tag>:<path>` — it never checks out the tag as a working
-#      tree, so it is safe to run from any branch of this repo, including a
-#      dirty one.
+# It does five things, in order:
+#   1. Resolves the layer set — `core` and `tooling` ALWAYS, plus whatever
+#      `stack/<name>` layers --layers adds — and reads those layers' files from
+#      the pinned tag via `git show <tag>:<path>`; it never checks out the tag
+#      as a working tree, so it is safe to run from any branch of this repo,
+#      including a dirty one.
 #   2. Copies every file of the selected layers to its mapped destination
 #      under <target>/.claude/, stamping it with the VENDORED header (tag
 #      substituted). Destination mapping (fixed, not configurable):
@@ -54,13 +55,13 @@
 #      `#`-comment header carrying the source repo, the pinned tag and the
 #      layer set. `#`-prefixed lines are ignored by sha256sum -c, so the same
 #      file both documents the pin AND is the machine-checkable manifest.
-#   4. When the `tooling` layer is part of the selection, idempotently wires it
+#   4. Idempotently wires the `tooling` layer (always vendored, see step 1)
 #      into the consumer: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
 #      that clone's tooling/apply.sh, then pushes the result and opens a
 #      bump-MR; see tooling/sync-instructions.sh for the full contract), plus
-#      the two hook entries in <target>/.claude/settings.json pointing at the
+#      the three hook entries in <target>/.claude/settings.json pointing at the
 #      vendored .claude/tooling/hooks/ scripts. All of this is marker-delimited
 #      / key-scoped: a re-run replaces only what this script wrote and never
 #      touches user content, and a re-run with no changes rewrites nothing at
@@ -70,22 +71,33 @@
 #      deliberately NOT emitted. (sync-instructions is the one deliberate
 #      exception: pressing that manual button does fetch agent-core over the
 #      network, by design — that is the whole point of the button.)
-#   5. Seeds the three PROJECT-OWNED files of the two vendored seams —
-#      <target>/.claude/workflow_overrides.md,
+#   5. Seeds the PROJECT-OWNED files of the vendored seams — the three seam
+#      files <target>/.claude/workflow_overrides.md,
 #      <target>/.claude/project_params.md and
-#      <target>/.claude/module-lifecycle_overrides.md — from their
-#      just-vendored templates, but ONLY when they do not already exist. They
+#      <target>/.claude/module-lifecycle_overrides.md, one
+#      <target>/.claude/skills/<role>/project_patterns.md per role,
+#      <target>/.claude/AGENTS.md (from its own just-vendored template, same
+#      never-overwrite contract, its fill-in preamble stripped the same way a
+#      role's project_patterns.md is) and <target>/CLAUDE.md (the two-line
+#      "@.claude/AGENTS.md" import — written directly, there is no template for
+#      it) — but ONLY when a given destination does not already exist. They
 #      are the project-side halves of the workflow seam (vendored half:
-#      .claude/workflow.md) and of the module-lifecycle seam (vendored half:
-#      .claude/module-lifecycle.md), so: never overwritten (a re-sync must not
-#      clobber a consumer's filled parameters or its recorded deviations from
-#      either model), never listed in instructions.yml, and therefore
-#      deliberately OUTSIDE the drift guard — a consumer editing them must not
-#      turn its own pipeline red. Seeding is what makes onboarding "one command
-#      and a working methodology": after a first run the consumer already has
-#      the methodology and the module-lifecycle model plus their filled
-#      "no deviations" overrides, and the only file left to answer is the
-#      parameters one.
+#      .claude/workflow.md), of the module-lifecycle seam (vendored half:
+#      .claude/module-lifecycle.md), of each role's own contract (vendored
+#      half: .claude/skills/<role>/SKILL.md), and of the always-loaded contract
+#      itself (AGENTS.md, loaded by CLAUDE.md, imports the vendored
+#      manifesto.md as its Part 1), so: never overwritten (a re-sync must not
+#      clobber a consumer's filled parameters, its recorded deviations, its
+#      role-specific instances or its answered AGENTS.md), never listed in
+#      instructions.yml, and therefore deliberately OUTSIDE the drift guard —
+#      a consumer editing them must not turn its own pipeline red. Seeding is
+#      what makes onboarding "one command and a working methodology": after a
+#      first run the consumer already has the methodology, the
+#      module-lifecycle model, every role's patterns file plus their filled
+#      "no deviations" overrides, and a loadable AGENTS.md/CLAUDE.md pair, and
+#      the only files left to answer are the parameters one, each role's
+#      project_patterns.md, and AGENTS.md's Part 2 §1 (domain, stack) — CLAUDE.md
+#      needs no answer at all.
 #
 # This script itself is NOT vendored into a consumer: it is the low-level
 # vendoring engine and stays here in agent-core. What a consumer invokes is
@@ -96,26 +108,43 @@
 # and never from a stale copy sitting in the consumer.
 #
 # Usage:
-#   bootstrap.sh --target <consumer-repo-path> --layers <layer1,layer2,...> \
-#                --tag <tag> [--source <agent-core-repo-path>] \
-#                [--source-url <url>]
+#   bootstrap.sh --target <consumer-repo-path> --tag <tag> \
+#                [--layers <stack/name1,stack/name2,...>] \
+#                [--source <agent-core-repo-path>] [--source-url <url>]
 #
 #   --target   Path to the consumer repository's working copy (its .claude/
-#              directory is created/updated in place).
-#   --layers   Comma-separated layer list, e.g. "core,tooling,stack/java". Each
-#              name is a top-level (or one-level-nested, for stack/<name>)
-#              directory of this repository. REQUIRED on a first run; on a
-#              re-sync it may be omitted, in which case it is read back from
-#              the target's existing .claude/instructions.yml `# layers:` line
-#              (the manifest is the record of what a consumer has selected).
-#              Passing it explicitly on a re-sync is how a layer is added or
-#              dropped.
+#              directory is created/updated in place; the root CLAUDE.md is
+#              seeded there too, only when absent).
+#   --layers   OPTIONAL, on a first run as well as on a re-sync: `core` and
+#              `tooling` are vendored unconditionally, so this flag only ever
+#              ADDS stack layers, e.g. "stack/java" (each name a one-level-
+#              nested directory of this repository). Naming `core` and/or
+#              `tooling` explicitly stays accepted and is deduplicated, so an
+#              invocation — or a manifest `# layers:` line — written for an
+#              earlier version keeps working unchanged. When the flag is
+#              omitted the stack selection is read back from the target's
+#              existing .claude/instructions.yml `# layers:` line (the manifest
+#              is the record of what a consumer has selected); passing it
+#              explicitly on a re-sync is how a stack layer is ADDED, and
+#              equally how one is DROPPED — the value is the set you want, so a
+#              layer left out of it is pruned. Dropping the LAST stack layer
+#              takes an explicit `--layers core,tooling` (or `--layers core`,
+#              the same thing after deduplication): an omitted or empty value
+#              means "read the set from the manifest", never "the empty set",
+#              so naming the implicit pair is the only spelling for "no stack
+#              layers any more". The manifest keeps recording the full
+#              EFFECTIVE set, the two implicit layers included.
 #   --tag      The pinned tag to vendor from, e.g. v1.0.0. Must exist in
 #              --source's git history (checked with `git rev-parse`).
-#   --source   Path to this agent-core repository's working copy. Defaults to
-#              the directory containing this script (so `./bootstrap.sh ...`
-#              run from a checkout just works). Used only to read the pinned
-#              tag's file contents (`git show`/`git ls-tree`) — see --source-url
+#   --source   Path to this agent-core repository: an existing directory holding
+#              either a working copy (a linked worktree counts — its `.git` is a
+#              file, not a directory) or a bare clone. Only the pinned tag's
+#              contents are read from it, never a checked-out file, which is why
+#              a bare clone is enough. An empty value is rejected rather than
+#              silently meaning "the current directory". Defaults to the
+#              directory containing this script (so `./bootstrap.sh ...` run
+#              from a checkout just works). Used only to read the pinned tag's
+#              file contents (`git show`/`git ls-tree`) — see --source-url
 #              below for what is actually recorded in the manifest.
 #   --source-url  The URL recorded on the instructions.yml `source:` line.
 #              Defaults to this repository's canonical clean URL,
@@ -129,10 +158,20 @@
 #              userinfo stripped before it is ever written (see below).
 #
 # Requires: bash, git, sha256sum, awk, sort, mktemp — all present on a stock
-# Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node` when
-# the `tooling` layer is selected: the settings.json wiring is a JSON
-# read-merge-write, which must not be attempted with sed/awk, and node is
-# already a prerequisite of the session-hygiene hook that wiring installs.
+# Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node`,
+# unconditionally: the `tooling` layer is always vendored, its settings.json
+# wiring is a JSON read-merge-write that must not be attempted with sed/awk,
+# and node is what runs the hooks that wiring installs. `curl` is NOT used by
+# this script at all — it is the consumer's next step (provision-tracker.sh)
+# that needs it.
+#
+# All of that is verified by the toolchain preflight below, BEFORE the first
+# byte is written into <target>, in ONE pass that reports EVERY missing tool
+# (one line each, naming what that tool is for) instead of stopping at the
+# first; a missing `curl` is a warning there, not a failure. Missing tools are
+# reported, never installed: a vendoring script driving per-OS package managers
+# under sudo is the wrong trust boundary — this one writes inside --target and
+# nothing else, so the report is the whole of the help it gives.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -161,7 +200,112 @@ done
 [ -n "$TARGET" ] || { echo "ERROR: --target is required" >&2; exit 1; }
 [ -n "$TAG" ]    || { echo "ERROR: --tag is required" >&2; exit 1; }
 [ -d "$TARGET" ] || { echo "ERROR: target repo not found: $TARGET" >&2; exit 1; }
-[ -d "$SOURCE_REPO/.git" ] || { echo "ERROR: --source is not a git repo: $SOURCE_REPO" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Preflight, part 1 — the external toolchain.
+#
+# Every tool this script (and the tooling layer it always vendors) shells out
+# to is verified HERE: before --source is probed, before the tag is resolved,
+# and long before the first byte is written into the target. Three properties
+# are deliberate.
+#
+# ORDER — this runs before the `git -C "$SOURCE_REPO" rev-parse` probes just
+# below, because with git missing those probes fail exactly as they do for a
+# bad path, and the script would blame the value the user typed ("--source is
+# not a git repo") for a tool the machine simply does not have. It runs AFTER
+# the usage checks above for the mirror-image reason: answering a mistyped
+# --target with "install node" is just as misleading.
+#
+# ONE PASS — every missing tool is reported and the script exits once, at the
+# end. Stopping at the first turns a single fix into install → re-run → next
+# error → install → re-run; the whole point of a preflight is that one run
+# tells you everything the machine is missing.
+#
+# NO AUTO-INSTALL, by design and not by omission — per-OS package managers,
+# sudo and network side effects are the wrong trust boundary for a script whose
+# entire mandate is to write inside --target. The report is the whole of the
+# help.
+#
+# The probe list is the set of genuinely separate installs: git, bash, node,
+# coreutils (probed through sha256sum — the member this script and the drift
+# guard actually depend on) and curl. The remaining helpers (awk, sort, mktemp,
+# grep, sed, tr, cmp, comm) come with any environment that can run this script
+# at all, so probing them one by one would lengthen the report without naming a
+# failure anybody hits.
+# ---------------------------------------------------------------------------
+MISSING_TOOLS=0
+
+# Reports, never exits: the accumulated count is what decides, once every tool
+# has been probed. That is the whole mechanism behind the one-pass report.
+check_tool() {
+  local tool="$1" hint="$2"
+  if command -v "$tool" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "ERROR: missing prerequisite: $tool — $hint" >&2
+  MISSING_TOOLS=$((MISSING_TOOLS + 1))
+}
+
+preflight_tools() {
+  check_tool git \
+    "reads the pinned tag's file contents out of --source (git show / git ls-tree); there is no download path"
+  check_tool bash \
+    "must be resolvable on PATH, not merely be the shell you are in: this script's shebang is #!/usr/bin/env bash, and tooling/apply.sh and the CI sync job invoke it as 'bash bootstrap.sh'"
+  check_tool sha256sum \
+    "hashes every vendored file into .claude/instructions.yml, which the drift guard re-checks with 'sha256sum -c --strict' (coreutils)"
+  check_tool node \
+    "wires the always-vendored tooling layer's hooks into .claude/settings.json (a JSON read-merge-write, never sed/awk) and runs those hooks afterwards"
+
+  # curl is a WARNING and never a hard stop: nothing in this script calls it.
+  # It is the consumer's NEXT step that does — tooling/provision-tracker.sh
+  # creates the label vocabulary over the GitLab REST API — so a machine
+  # without curl can still vendor a correct .claude/ today and install it
+  # before provisioning. Failing the whole bootstrap over a tool it never
+  # invokes would block work that is genuinely unaffected.
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "WARNING: missing (not fatal): curl — .claude/tooling/provision-tracker.sh needs it to create the label vocabulary over the GitLab API; vendoring itself never calls curl" >&2
+  fi
+
+  if [ "$MISSING_TOOLS" -gt 0 ]; then
+    echo "ERROR: $MISSING_TOOLS prerequisite(s) missing (every one of them listed above) — nothing has been written to $TARGET" >&2
+    echo "       Install them and re-run. This script never installs anything itself: it writes inside --target and nothing else." >&2
+    exit 1
+  fi
+}
+
+preflight_tools
+
+# --source is validated in two steps, and the ORDER is load-bearing.
+#
+# First: it must name an existing directory — the same cheap test applied to
+# TARGET just above. This test cannot come after the git probe, because `git -C
+# ""` is a documented no-op ("If <path> is present but empty, e.g. -C '', then
+# the current working directory is left unchanged"): with an empty --source the
+# probe, and then every read below (`rev-parse <tag>`, `ls-tree`, `git show`),
+# would run against whatever repository the CALLER happens to be standing in,
+# while the manifest still attests agent-core's source URL — a silent success on
+# foreign content, which is worse than any loud failure this script can produce.
+# `[ -d ]` closes that hole because an empty string is not a directory, and it
+# closes it without depending on the current directory itself. Canonicalizing
+# the value instead would NOT close it: bash's `cd ""` succeeds and stays put,
+# so `$(cd "$SOURCE_REPO" && pwd)` turns an empty --source into the caller's cwd
+# — the identical trap, one layer down. Nothing legitimate is rejected: a
+# working copy, a linked worktree, a submodule and a bare clone are all
+# directories.
+#
+# Second: "is this a working copy of a git repository?" is a question only git
+# can answer, so ask git rather than stat'ing `.git` — in a linked worktree (and
+# in a submodule) `.git` is a FILE carrying a `gitdir:` pointer, not a directory,
+# so a `-d .git` test rejects a perfectly valid source, and running from a
+# worktree is an ordinary working mode. A `-e .git` test would fix that one case
+# but accept a stray `.git` file whose pointer no longer resolves, deferring the
+# failure to a later and far more confusing error ("tag not found"). Asking git
+# also accepts a bare clone, which the `git show` / `git ls-tree` reads below are
+# perfectly happy with. Same idiom as the TARGET probe just below.
+[ -n "$SOURCE_REPO" ] || { echo "ERROR: --source is empty; pass a path (an empty value would read the current directory, not agent-core)" >&2; exit 1; }
+[ -d "$SOURCE_REPO" ] || { echo "ERROR: --source directory not found: $SOURCE_REPO" >&2; exit 1; }
+git -C "$SOURCE_REPO" rev-parse --git-dir >/dev/null 2>&1 \
+  || { echo "ERROR: --source is not a git repo: $SOURCE_REPO" >&2; exit 1; }
 
 # Whether $TARGET is itself a git working tree. Used below to also set the
 # executable bit IN THE GIT INDEX for vendored files that need it (a
@@ -176,21 +320,55 @@ git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1 && TARGET_IS_GI
 MANIFEST_REL=".claude/instructions.yml"
 MANIFEST_ABS="$TARGET/$MANIFEST_REL"
 
-# --layers is optional on a re-sync: the manifest already records which layers
-# this consumer selected, and re-deriving it from there is what lets a
-# trampoline call this with nothing but --target and --tag.
+# --layers is optional everywhere, including on a first run: the manifest
+# already records which layers this consumer selected, and re-deriving it from
+# there is what lets a trampoline call this with nothing but --target and
+# --tag. On a first run there is no manifest and nothing to read — which is no
+# longer an error, because the two layers that make a consumer work at all are
+# implicit (see below); only a stack selection can be lost that way, and a
+# stack layer is exactly what --layers is for.
 if [ -z "$LAYERS" ] && [ -f "$MANIFEST_ABS" ]; then
   LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS")"
   [ -n "$LAYERS" ] && echo "Layer set read from $MANIFEST_REL: $LAYERS"
 fi
-[ -n "$LAYERS" ] || { echo "ERROR: --layers is required (no layer set recorded in $MANIFEST_ABS)" >&2; exit 1; }
 
-# `node` is a PRECONDITION of the tooling layer (the settings.json merge), so
-# it is checked here — before the first byte is written into the target. A
-# check inside the wiring step would fire only after the layers, the manifest
-# and .gitlab-ci.yml had already been rewritten, leaving the consumer
-# half-wired (and, under tooling/apply.sh, with a dirty tree on a fresh
-# branch and no commit).
+# `core` and `tooling` are NOT a choice, and the script no longer pretends they
+# are: `core` is the behavioral contract every role loads, and `tooling` is
+# what makes that contract enforceable rather than advisory — the
+# session-hygiene hook IS the mechanical enforcement of one-session-one-role,
+# and the drift guard is what keeps the vendored copy honest. A consumer left
+# without them gets instructions that nothing checks. So the effective set is
+# always those two plus whatever stack layers were requested; `core` and/or
+# `tooling` named explicitly are deduplicated rather than rejected, which is
+# what keeps every pre-existing invocation and every pre-existing manifest
+# `# layers:` line working unchanged.
+#
+# The order is fixed (the implicit two first, requested layers after) instead
+# of as-given, so the same selection expressed two ways — no flag,
+# "core,tooling", "tooling,core" — yields the identical `# layers:` line and
+# therefore a byte-identical manifest.
+#
+# One consequence, deliberate: the per-layer existence preflight below now
+# covers `tooling` on every run, so vendoring from a tag that predates that
+# layer fails there instead of silently producing a consumer with no drift
+# guard and no hooks.
+LAYERS_EFFECTIVE="core,tooling"
+if [ -n "$LAYERS" ]; then
+  IFS=',' read -r -a REQUESTED_ARR <<< "$LAYERS"
+  for LAYER in "${REQUESTED_ARR[@]}"; do
+    [ -n "$LAYER" ] || continue
+    case ",$LAYERS_EFFECTIVE," in
+      *",$LAYER,"*) continue ;;
+    esac
+    LAYERS_EFFECTIVE="$LAYERS_EFFECTIVE,$LAYER"
+  done
+fi
+LAYERS="$LAYERS_EFFECTIVE"
+
+# The markers delimiting the agent-core managed block in the consumer's
+# .gitlab-ci.yml. Defined up here because the target-side preflight below reads
+# them too (a half-deleted block is a hard stop), not just the wiring step that
+# writes them.
 CI_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
 CI_END="# <<< agent-core managed block (bootstrap.sh) <<<"
 
@@ -213,19 +391,20 @@ ci_strip_managed_block() {
   fi
 }
 
-# Everything the `tooling` layer needs from the environment and from the target
-# is verified HERE — before the first byte is written into the consumer. A check
-# that fires later (from inside the wiring step) leaves a half-wired repo behind:
-# layers and manifest rewritten, .gitlab-ci.yml already touched, and under
+# Preflight, part 2 — what the `tooling` layer needs from the TARGET's own
+# state (the external toolchain it needs, `node` included, was verified by
+# preflight_tools() above, together with every other prerequisite). Verified
+# HERE — before the first byte is written into the consumer. A check that fires
+# later (from inside the wiring step) leaves a half-wired repo behind: layers
+# and manifest rewritten, .gitlab-ci.yml already touched, and under
 # tooling/apply.sh a dirty tree on a freshly created branch with no commit.
+#
+# These two conditions stay separate from the toolchain report above rather
+# than joining its one-pass list: they are not "install this and re-run", they
+# are edits the operator has to make in this repository, and each of them ends
+# the run with a paragraph of instructions of its own.
 preflight_tooling() {
   local ci_abs="$TARGET/.gitlab-ci.yml" remainder
-
-  command -v node >/dev/null 2>&1 || {
-    echo "ERROR: node is required to wire .claude/settings.json (the tooling layer's hooks)" >&2
-    echo "       install node, or run without the 'tooling' layer." >&2
-    exit 1
-  }
 
   if [ -f "$ci_abs" ]; then
     # Refuse to guess if the block was half-deleted: with a begin marker and no
@@ -264,9 +443,7 @@ preflight_tooling() {
   fi
 }
 
-case ",$LAYERS," in
-  *,tooling,*) preflight_tooling ;;
-esac
+preflight_tooling
 
 git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
   || { echo "ERROR: tag '$TAG' not found in $SOURCE_REPO" >&2; exit 1; }
@@ -282,7 +459,13 @@ IFS=',' read -r -a LAYER_ARR <<< "$LAYERS"
 for LAYER in "${LAYER_ARR[@]}"; do
   [ -n "$LAYER" ] || continue
   if ! git -C "$SOURCE_REPO" ls-tree -r --name-only "$TAG" -- "$LAYER" | grep -q .; then
-    echo "ERROR: layer '$LAYER' is empty (or does not exist) at tag $TAG — nothing has been written" >&2
+    # The message names the source too: `rev-parse --git-dir` walks UP from
+    # --source, so a --source pointing INSIDE a work tree (e.g. <repo>/core)
+    # passes both checks above and fails here instead — with the tag resolved
+    # but the layer pathspec resolved relative to that subdirectory. Printing
+    # the path that was searched is what tells the reader the tag is fine and
+    # --source is not.
+    echo "ERROR: layer '$LAYER' is empty (or does not exist) at tag $TAG in $SOURCE_REPO — nothing has been written" >&2
     exit 1
   fi
 done
@@ -625,7 +808,7 @@ wire_settings_json() {
   local settings_abs="$TARGET/.claude/settings.json"
   local merge_js
   # `node` was already verified as a precondition, before anything was written
-  # into the target — see the check next to the layer resolution above.
+  # into the target — see preflight_tools() near the top of this script.
   merge_js="$(mktemp)"
   # A JSON read-merge-write, done with a JSON parser rather than sed/awk: the
   # consumer's other settings (model, permissions, its own hooks) must survive
@@ -713,23 +896,21 @@ NODE_EOF
   rm -f "$merge_js"
 }
 
-case ",$LAYERS," in
-  *,tooling,*)
-    wire_gitlab_ci
-    wire_settings_json
-    ;;
-esac
+wire_gitlab_ci
+wire_settings_json
 
 # ---------------------------------------------------------------------------
 # Step 5 — seed the project-owned halves of the vendored seams.
 #
-# .claude/workflow.md and .claude/module-lifecycle.md (both vendored above)
-# carry the portable methodology and the portable Active/Frozen model; the
-# three files seeded here carry what is true only about THIS project — its
-# deviations from each, and its coordinates. They are created from the
-# templates just vendored to .claude/templates/, with the VENDORED header
-# stripped: the seeded copy is the consumer's own file, and a "do not edit
-# here" banner on it would say the exact opposite of what it is for.
+# .claude/workflow.md, .claude/module-lifecycle.md and every
+# .claude/skills/<role>/SKILL.md (all vendored above) carry the portable
+# methodology, the portable Active/Frozen model and each role's portable
+# behavior contract; the files seeded here carry what is true only about THIS
+# project — its deviations, its coordinates, and each role's project-specific
+# instances. They are created from the templates just vendored to
+# .claude/templates/, with the VENDORED header stripped: the seeded copy is
+# the consumer's own file, and a "do not edit here" banner on it would say the
+# exact opposite of what it is for.
 #
 # The never-overwrite rule is the whole contract of this step. A consumer's
 # filled-in tracker id, agent identities and recorded deviations are
@@ -751,11 +932,16 @@ esac
 # the tag's — a worse failure than the overwrite it prevents.
 # ---------------------------------------------------------------------------
 #
-# The third argument is the tail of the "seeded" message. The three files carry
-# genuinely different obligations — one ships as a blank to answer, the other
-# two ship already answered — and a single "fill it in" for all of them would
-# demand work on files that need none, while blurring which one a role actually
-# HALTs on.
+# The third argument is the tail of the "seeded" message for THIS function's
+# three seam files. They carry genuinely different obligations — one ships as
+# a blank to answer, the other two ship already answered — and a single
+# "fill it in" for all of them would demand work on files that need none,
+# while blurring which one a role actually HALTs on. Three other project-owned
+# surfaces below have their own, purpose-built functions instead of reusing
+# this one: seed_agents_md() and seed_role_project_patterns() because their
+# strip shape differs (each also has to remove a fill-in preamble this
+# function knows nothing about), and seed_claude_md() because it has no
+# template to seed FROM at all.
 seed_project_file() {
   local template_rel="$1" dest_rel="$2" advice="$3"
   local template_abs="$TARGET/$template_rel" dest_abs="$TARGET/$dest_rel"
@@ -781,3 +967,173 @@ seed_project_file ".claude/templates/project_params.md" ".claude/project_params.
   'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
 seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
   'ships filled for a project WITH modules — if this one has none, say so in its one-line §0 override'
+
+# <target>/.claude/AGENTS.md is seeded from its own template, same
+# never-overwrite contract as seed_project_file() above, but it needs its own
+# function because — unlike the three seam files, which ship either already
+# answered or as a blank to fill and need only the VENDORED header dropped —
+# core/templates/AGENTS.md ALSO carries a fill-in PREAMBLE (a "how to use this
+# template" block, ending in a standalone `---` line, above the actual
+# `# <project> Guidelines` contract) that is filling instructions, not
+# content: the template's own words say so ("Delete this preamble in your
+# copy. From `# <project> Guidelines` down is the file the agents read every
+# session"). This mirrors seed_role_project_patterns()'s preamble strip below,
+# but the boundary shape differs (a standalone `---` line here, vs. the first
+# `##` heading after the H1 there), so it is not the same awk pass.
+seed_agents_md() {
+  local template_rel=".claude/templates/AGENTS.md"
+  local dest_rel=".claude/AGENTS.md"
+  local template_abs="$TARGET/$template_rel" dest_abs="$TARGET/$dest_rel"
+
+  # No template on disk means the layer carrying it was not selected (or the
+  # pinned tag predates it) — nothing to seed from, and not an error.
+  [ -f "$template_abs" ] || return 0
+
+  if [ -e "$dest_abs" ]; then
+    echo "project file: $dest_rel already exists — left untouched"
+    return 0
+  fi
+
+  # Same defensive shape as seed_role_project_patterns()'s H1+## guard below:
+  # if the template never reaches a standalone '---' line, the awk pass has no
+  # boundary to flip on and would silently drop the entire file, seeding a
+  # 0-byte AGENTS.md that the never-overwrite rule then locks in place for
+  # good. Skip with a warning instead — seedable again on the next run, once
+  # the template is fixed.
+  if ! grep -qx -- '---' "$template_abs"; then
+    echo "WARNING: $template_rel has no standalone '---' preamble boundary — not seeded (no body to copy)" >&2
+    return 0
+  fi
+
+  # Drop the VENDORED header line (as seed_project_file() does), then drop
+  # every line up to and including the FIRST standalone '---' line — the
+  # template's own fill-in preamble — plus the blank line(s) immediately
+  # after it, so the seeded file starts with its actual first line of
+  # content (`# <project> Guidelines`) rather than a leading blank line.
+  # Everything from there on is copied verbatim, unconditionally.
+  awk '
+    NR == 1 && /^<!-- VENDORED from agent-core@/ { next }
+    !boundary_seen && /^---$/ { boundary_seen = 1; next }
+    !boundary_seen { next }
+    boundary_seen && !content_seen && /^[[:space:]]*$/ { next }
+    { content_seen = 1; print }
+  ' "$template_abs" > "$dest_abs"
+  echo "project file: $dest_rel seeded from $template_rel — answer Part 2 §1 (domain, stack); nothing else can write that for you"
+}
+seed_agents_md
+
+# <target>/CLAUDE.md is the root file Claude Code actually reads at session
+# start; nothing else loads .claude/AGENTS.md on its own. There is no template
+# for it (it is two fixed lines, not a fill-in skeleton), so it is written
+# directly rather than through seed_project_file(). Same never-overwrite
+# contract as every other seeded destination: merging an import line into a
+# consumer's PRE-EXISTING memory file is that consumer's own call, never this
+# script's — so an existing CLAUDE.md is left byte-for-byte alone and the
+# script only reminds the human to add the import by hand.
+seed_claude_md() {
+  local dest_abs="$TARGET/CLAUDE.md"
+  local project_name
+
+  if [ -e "$dest_abs" ]; then
+    echo "project file: CLAUDE.md already exists — left untouched; add \"@.claude/AGENTS.md\" to it by hand if it does not already import .claude/AGENTS.md"
+    return 0
+  fi
+
+  # The heading names the target directory itself rather than shipping a
+  # placeholder — canonicalized first (`cd ... && pwd`) so a relative or
+  # trailing-slash --target (e.g. ".", "../foo/") can never leak into it; the
+  # import line below is the load-bearing part regardless of the heading text.
+  project_name="$(basename "$(cd "$TARGET" && pwd)")"
+
+  {
+    printf '# %s — Project Memory\n' "$project_name"
+    printf '@.claude/AGENTS.md\n'
+  } > "$dest_abs"
+  echo "project file: CLAUDE.md seeded — the two-line import that loads .claude/AGENTS.md into every session"
+}
+seed_claude_md
+
+# Each role's project_patterns.md is the last project-owned surface seeded
+# here, alongside the three seam files and the AGENTS.md/CLAUDE.md pair above
+# — same never-overwrite contract (an existing file is reported and left
+# byte-for-byte alone), same "outside instructions.yml" placement, same
+# silent skip when the source template is absent (a layer not selected, or a
+# tag that predates it). It gets its OWN function rather than reusing
+# seed_project_file() because the strip shape
+# genuinely differs: the seam files above need only the VENDORED header
+# removed (two ship already answered, project_params.md ships as a blank to
+# fill), while every core/templates/project_patterns/ template additionally
+# carries a fill-in PREAMBLE (a "how to use this template" paragraph block
+# between its H1 and its first `##` heading) that `SKILL.md`'s "Project
+# Patterns" section already tells a human to delete by hand before filling
+# the file in — seeding removes that manual step instead of inventing a
+# second, incompatible seeding contract.
+seed_role_project_patterns() {
+  local role="$1"
+  local template_rel=".claude/templates/project_patterns/$role.md"
+  local dest_rel=".claude/skills/$role/project_patterns.md"
+  local template_abs="$TARGET/$template_rel" dest_abs="$TARGET/$dest_rel"
+
+  # No template on disk means the layer carrying it (or this specific file, at
+  # an older pinned tag) was not vendored — nothing to seed from, same
+  # not-an-error stance as seed_project_file() above.
+  [ -f "$template_abs" ] || return 0
+
+  if [ -e "$dest_abs" ]; then
+    echo "project file: $dest_rel already exists — left untouched"
+    return 0
+  fi
+
+  # The awk pass below has no body to fall back on if the template doesn't
+  # have the expected H1 + "##" shape: no H1 at all means its
+  # `!title_seen { next }` rule drops every line and writes a 0-byte file; an
+  # H1 with no "##" section leaves only the title and a blank line. Either
+  # way the result is empty enough to trip a role's own "absent or empty"
+  # HALT, and the never-overwrite rule above then locks that empty file in
+  # place — a re-run reports "already exists" forever, it can't self-heal.
+  # Catch the malformed shape before running awk, so the honest outcome is no
+  # file at all (seedable on the next run) instead of a silently broken one.
+  if ! grep -q '^# ' "$template_abs" || ! grep -q '^## ' "$template_abs"; then
+    echo "WARNING: $template_rel has no H1 + '##' section — not seeded (no body to copy)" >&2
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$dest_abs")"
+
+  # Single pass: drop the VENDORED header line (as seed_project_file() does),
+  # then drop the " (TEMPLATE)" suffix from the H1 title line — the seeded
+  # copy is the consumer's own file, and a title still claiming TEMPLATE would
+  # misdescribe it once filled in — then drop every preamble line between that
+  # H1 and the first `##` heading. Everything from the first `##` onward is
+  # copied verbatim: that boundary is the shared shape audited across all
+  # seven core/templates/project_patterns/ files, not a per-role guess (the
+  # grep guard above is what keeps that boundary safe on an unaudited shape).
+  awk '
+    NR == 1 && /^<!-- VENDORED from agent-core@/ { next }
+    !title_seen && /^# / {
+      line = $0
+      sub(/ \(TEMPLATE\)$/, "", line)
+      print line
+      print ""
+      title_seen = 1
+      next
+    }
+    !title_seen { next }
+    title_seen && !heading_seen {
+      if ($0 ~ /^##/) { heading_seen = 1 } else { next }
+    }
+    { print }
+  ' "$template_abs" > "$dest_abs"
+  echo "project file: $dest_rel seeded from $template_rel — answer what it asks (fill every <...> placeholder, or take one of the two whole-file stock answers named in the preamble of $template_rel)"
+}
+
+# The role set is derived from what is already on disk — every vendored
+# .claude/skills/<role>/SKILL.md — rather than hardcoded, so an eighth role
+# added to core/skills/ (and core/templates/project_patterns/) is seeded here
+# without a second, unrelated edit to this loop. In bash without nullglob an
+# unmatched pattern expands to itself; the guard clause above
+# (`[ -f "$template_abs" ] || return 0`) is what makes that harmless here.
+for skill_md in "$TARGET"/.claude/skills/*/SKILL.md; do
+  ROLE="$(basename "$(dirname "$skill_md")")"
+  seed_role_project_patterns "$ROLE"
+done

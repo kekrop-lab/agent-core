@@ -1,8 +1,9 @@
 # AGENTS.md — the always-loaded contract (TEMPLATE)
 
-**Fill-in template.** Copy to `.claude/AGENTS.md`, then answer the `<...>` slots — there are far fewer
-of them than this file's length suggests. Do not edit this vendored copy in place — it is under the
-drift guard.
+**Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this template's body (everything
+below the `---` boundary) straight into `.claude/AGENTS.md` on a first run and never overwrites it
+afterwards; open that seeded file and answer the `<...>` slots there — there are far fewer of them than
+this file's length suggests. Do not edit this vendored copy in place — it is under the drift guard.
 
 **What is already written, and what is yours.** Everything outside Part 2 — the imports, the seam
 paragraph, the routing table — is the same in every project and ships written; leave it as it is unless
@@ -21,8 +22,13 @@ nothing — it silently lets every role guess your domain and your stack, which 
 Answer §1 before you dispatch anything.
 
 **Nothing loads this file on its own.** Claude Code reads `CLAUDE.md` at the repository root; that file
-imports this one, which is how Parts 1-3 reach every session. If your repository has no `CLAUDE.md`
-yet, two lines are enough:
+imports this one, which is how Parts 1-3 reach every session. `bootstrap.sh` seeds that root `CLAUDE.md`
+itself — the fixed two-line import below, pointing at `.claude/AGENTS.md` — but only when the file is
+absent; an already-existing `CLAUDE.md` is left byte-for-byte alone (agent-core's own `README.md`,
+Step 6). The two-line recipe below therefore matters only for the one case bootstrap cannot handle for
+you: your repository already had a `CLAUDE.md` before you ran bootstrap, and it does not yet import
+`.claude/AGENTS.md`. Add the import line to it by hand (or merge it into whatever is already there) —
+the heading below is only the shape bootstrap writes for a brand-new file:
 
     # <project> — Project Memory
     @.claude/AGENTS.md
@@ -102,7 +108,8 @@ records. `<Say plainly which stack layers do NOT apply, if the choice could surp
 * All seven roles' `SKILL.md` are vendored, because role behavior is portable. Which of them this
   project actually dispatches is a routing fact and lives in `workflow_overrides.md` §11.
 * Every role reads its own `.claude/skills/<role>/project_patterns.md` and **HALTs if that file is
-  absent or empty**. A role this project does not use still needs its file, carrying the one-line
+  absent or empty — and equally if a value it actually needs there is still in `<...>` placeholder
+  form**. A role this project does not use still needs its file, carrying the one-line
   "not used" answer from `.claude/templates/project_patterns/<role>.md`; a role used with no
   project-specific delta carries the one-line "used as-is" answer from the same template. An empty file
   is never an answer.

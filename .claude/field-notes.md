@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
@@ -91,6 +91,15 @@ consumer's own docs. Everything below is true regardless of which project you ar
 
 ## 5. Merging & closing
 
+* **The MR's REST `blocking_discussions_resolved` is truthful only where the project requires all
+  threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`); with that setting
+  off — the default — it is unconditionally `true`, however many threads are open.** Nothing errors: a
+  plausible `true` in an ordinary 200 — the merge gate's "zero unresolved threads" leg passes silently,
+  the finding is lost. Unless that setting is on, count the threads: the discussions list
+  (`GET projects/:id/merge_requests/:iid/discussions` — open while any note has `resolvable: true` and
+  `resolved: false`), or GraphQL `resolvedDiscussionsCount` vs `resolvableDiscussionsCount`. Both count
+  threads, so neither depends on the setting. `mergeable` is no substitute: same predicate, plus `false`
+  on drafts and non-`opened` MRs.
 * **The merge endpoint requires an explicit `sha=` on this GitLab CE** (a plain merge call alone fails
   with "SHA must be provided"): `PUT projects/:id/merge_requests/:iid/merge -f sha=<full 40-char head
   sha>` — a short prefix is rejected ("SHA does not match HEAD"); read the full sha from the MR's own
@@ -149,6 +158,14 @@ consumer's own docs. Everything below is true regardless of which project you ar
   repo-writing session at a time needs no isolation. This applies to any orchestrating session's own
   git operations too — don't switch branches or stash in a shared working copy while a dispatched
   session is actively using it.
+* **A linked worktree is a fresh checkout: the repository's git-ignored files are NOT in it.** `git
+  worktree add` materializes tracked content only, so everything deliberately kept out of version
+  control — credential/token files, the local agent configuration, caches — is simply absent from the
+  new directory. A role dispatched there then hits its own identity fail-stop ("agent identity not
+  configured") for a reason that has nothing to do with its token being wrong or expired: the file is
+  merely missing, and the honest response is never to fall through to an ambient shared credential.
+  Whoever creates the worktree copies the git-ignored files the dispatched roles read into it **before**
+  dispatching anything; which files those are is a project fact, recorded in `project_params.md`.
 
 ## 8. Commit-message mechanics (Bash tool)
 

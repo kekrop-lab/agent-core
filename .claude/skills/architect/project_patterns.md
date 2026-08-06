@@ -8,8 +8,8 @@ stays untouched.
 * `agent-core/instructions` is NOT a software module with a module map or a Frozen/Active lifecycle
   (`.claude/module-lifecycle_overrides.md` §0 says so in one line — "not applicable"). Its content is
   `core/` (vendored verbatim into every consumer) + `stack/<name>/` (opt-in per consumer stack) +
-  `bootstrap.sh` + `README.md`. Full design of record: `README.md` ("The layer seam", "Bootstrap
-  script", "Contribution rule").
+  `bootstrap.sh` + `README.md`. Full design of record: `docs/reference.md` ("The layer seam", "`bootstrap.sh`
+  — flag reference and mechanics") and `README.md` ("Contribution rule").
 
 ## Tracker (SKILL §5)
 * Coordinates (host, project path, numeric id, default branch): `.claude/project_params.md` §1 — the
@@ -19,8 +19,7 @@ stays untouched.
   gate §6, agent identities §9, dispatch routing §11, the release checklist §12), this repo's
   `.claude/workflow_overrides.md` (which **always wins**, section by section) and
   `.claude/project_params.md` (the values). Read them there; do not restate them, and do not fall back
-  to another project's copy. Until the next self-re-vendor, read the source copy `core/workflow.md` in
-  place of `.claude/workflow.md` (`AGENTS.md` Part 2 §2).
+  to another project's copy.
 * `repo::agent-core` is the cross-project label on every Issue/Task here (kekrop-lab group scheme).
 
 ## Contribution rule (the hard boundary this repo enforces on every consumer)
@@ -37,15 +36,14 @@ stays untouched.
 
 ## No modules here (Part 3)
 * Part 3 is the same two-file seam as the workflow contract: the vendored model
-  `.claude/module-lifecycle.md` §0-§5 (until the next self-re-vendor, the source copy
-  `core/module-lifecycle.md`) plus this repo's `.claude/module-lifecycle_overrides.md`, whose entire
-  content is a §0 override — **not applicable, no modules**. Do not apply the Active/Frozen model or the
-  Bucket A / Bucket B narrowing here; there is nothing to freeze, and no freeze can therefore be a
-  release trigger (`SKILL.md` §7) in this repo.
+  `.claude/module-lifecycle.md` §0-§5 plus this repo's `.claude/module-lifecycle_overrides.md`, whose
+  entire content is a §0 override — **not applicable, no modules**. Do not apply the Active/Frozen
+  model or the Bucket A / Bucket B narrowing here; there is nothing to freeze, and no freeze can
+  therefore be a release trigger (`SKILL.md` §7) in this repo.
 
 ## Task-close procedure (#11, re-vendored #12) — adopts the vendored `.claude/task-close.md` by pointer
 * Single source of truth for the execution-report mechanics is now the vendored `.claude/task-close.md`
-  (source `core/task-close.md`, tag `v1.6.0`) — read it there, do not restate the schema here. Before
+  (source `core/task-close.md`, tag `v1.7.0`) — read it there, do not restate the schema here. Before
   the #12 re-vendor this pointed at the `docs/repo_rules.md` §6 of the consumer this pattern was extracted
   from; that document never moved, `.claude/task-close.md` is simply the portable text §6 was itself
   sourced from, now vendored directly into this repo's own workspace. This repo (project id `3`)

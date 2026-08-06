@@ -84,6 +84,16 @@ answer, and put the shape of the deviation in `workflow_overrides.md` §5.
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
+* Platform-enforced legs of the merge gate (`workflow.md` §6 — turn on what the host can enforce):
+  * green pipeline required before merge: `<on | off — and if off, why>`
+  * all discussion threads resolved before merge: `<on | off — and if off, why>`
+  * any other leg the host enforces: `<name it, or "none">`
+
+A leg left `off` is not a gap to hide: it is one of the three states §6 names — the host cannot enforce
+it, or it could and this project deliberately has not turned it on. Either way the leg stays a check the
+Architect performs by hand at merge time, so record it as off **with its reason**, rather than implying
+the platform blocks it. These values go stale silently when someone flips a project setting: they are
+re-checked against the host at §12's actualization step (step 2).
 
 ## 6. Document set of record (`workflow.md` §8)
 

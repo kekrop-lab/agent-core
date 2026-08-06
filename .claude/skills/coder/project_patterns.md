@@ -30,7 +30,7 @@ an invented one.
   `skills/*/project_patterns.md`, `commands/` files this project writes itself, and the git-ignored
   `agent_config.md` / `secrets/`. Those three seam files are seeded once by `bootstrap.sh` and then
   owned here — they are deliberately outside the drift guard, unlike the vendored `workflow.md` and
-  `module-lifecycle.md` (the latter is not on disk here yet — one-tag lag, `AGENTS.md` Part 2 §4). When
+  `module-lifecycle.md` (both on disk since the `v1.7.0` re-vendor, both in the manifest). When
   in doubt, check `.claude/instructions.yml` — listed means off-limits. **That list is closed**: a
   file under `.claude/` that is absent from both the list and the manifest is NOT editable by default.
 * **Two such files exist, and both are explicit exceptions.** `.claude/instructions.yml` is never in
@@ -95,8 +95,7 @@ an invented one.
 ## Repository workflow (SKILL §7)
 
 * The workflow contract here is three files, read as one: `.claude/workflow.md` (the vendored
-  methodology — until the next self-re-vendor read the source copy `core/workflow.md`),
-  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
+  methodology), `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
   `.claude/project_params.md` (its values). Task branches are `task/<iid>-<slug>`, handoff is
   `handoff::done` added to your own Task (additive only), and the Draft MR targets `master`.
 * The concurrency model (worktree-isolated or serialized) is a **value**, recorded once in

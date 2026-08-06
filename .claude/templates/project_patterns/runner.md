@@ -1,12 +1,24 @@
-<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
 # Runner — Project Patterns (TEMPLATE)
 
 **Fill-in template.** Copy to `.claude/skills/runner/project_patterns.md` and replace every `<...>`
 placeholder. Do not edit this vendored copy in place — it is under the drift guard.
 
-`runner/SKILL.md` HALTs if its `project_patterns.md` is absent or empty — it refuses to guess
-commands. If your project genuinely does not use this role, the file still has to exist: replace the
-whole content with one line — `Role not used in this project.` — plus a sentence saying why.
+`runner/SKILL.md` HALTs if its `project_patterns.md` is absent or empty — it refuses to guess commands
+— so the file always has to exist. When there is nothing to fill in, two one-line answers are
+legitimate, and they say different things, so pick the true one, not the convenient one:
+
+* **The role is not used in this project.** Replace the whole content with
+  `Role not used in this project.` plus a sentence saying why.
+* **The role is used, it just has no project-specific delta** — the generic `SKILL.md` contract
+  is enough as written. Replace the whole content with `Role used as-is: no project-specific delta.`
+  plus a sentence saying why. **This is effectively never available to the Runner:** the commands in
+  the table below are facts every project has, `runner/SKILL.md` forbids inventing one, and no other
+  file in the workspace holds them — `.claude/project_params.md` §4 records the two quality-gate legs
+  only, not a build / all-tests / single-test set, and nothing there carries the log-filtering facts
+  SKILL §2 needs (the codebase path prefix, the known-noise list). Fill the sections in.
+
+Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
 ## Commands (exact, copy-pasteable — the Runner never invents one)
 

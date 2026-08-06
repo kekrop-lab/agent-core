@@ -6,17 +6,9 @@ from the shipped template (`core/templates/project_params.md`, vendored to a con
 Because this repository is its own first consumer, this file is simultaneously the live parameter set
 every agent working here reads **and** a filled-in worked example of that template.
 
-Its companions: the vendored methodology (`.claude/workflow.md` — see the note below) and this
-project's deviations from it (`.claude/workflow_overrides.md`). This file holds **no process prose**:
-only which host, which id, which command, which identity.
-
-> **Vendored-copy lag (read once).** `.claude/workflow.md` and `.claude/module-lifecycle.md` land here
-> only with the next re-vendor of this repository's own `.claude/` (`.claude/workflow_overrides.md` §12
-> — the step this project adds after the tag is published; the same one-tag lag every consumer has).
-> Until then the authoritative copies are the **source** ones, `core/workflow.md` and
-> `core/module-lifecycle.md`, exactly as the drift guard and the gate command already work from source
-> here. Read those wherever anything says `.claude/workflow.md` / `.claude/module-lifecycle.md`; the
-> section numbers are identical.
+Its companions: the vendored methodology (`.claude/workflow.md`) and this project's deviations from it
+(`.claude/workflow_overrides.md`). This file holds **no process prose**: only which host, which id,
+which command, which identity.
 
 ---
 
@@ -75,8 +67,9 @@ The *shape* of this project's gate deviates from the methodology — see `workfl
 commands themselves:
 
 * Cheap leg — the **drift guard**, run from the repo root:
-  * from source, the invocation agent-core itself uses (its own `.claude/` is vendored from an older
-    pinned tag, so the source copy is the current one): `sh tooling/instructions-drift.sh`
+  * from source, the invocation agent-core itself uses (its own `.claude/` is pinned to the last
+    released tag, so between releases the source copy is the current one):
+    `sh tooling/instructions-drift.sh`
   * in CI, the `instructions-drift` job runs the vendored copy: `sh .claude/tooling/instructions-drift.sh`
   * clean-success signature (either call site): `OK: vendored hashes and file list match .claude/instructions.yml`
 * Expensive leg — **none.** There is no static-analysis / IDE-inspection pass, because there is no code
@@ -98,18 +91,41 @@ commands themselves:
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
+* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-04:
+  * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
+    **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
+    and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
+    rather than unconditionally `true` (`field-notes.md` §5).
+  * green pipeline required before merge (`only_allow_merge_if_pipeline_succeeds`): **deliberately off**
+    (the host can enforce it, this project has not turned it on). Reason: switching it on is a separate,
+    user-authorized decision, not a side effect of writing this file down. Until then the leg is the
+    Architect's manual check at merge time; nothing on the platform blocks a merge over a red or missing
+    pipeline.
+  * no other leg is host-enforced — **not enforceable** here: `review::approved` and `qa::passed` are
+    plain labels with no platform meaning, and this instance has no merge-approval rules to bind them to
+    (`GET projects/3/approvals` answers 404 — the feature is not available on this GitLab CE).
+* This project re-checks these three values against the live project settings whenever it actualizes its
+  documents at the release checklist's actualization step (`workflow.md` §12, step 2) — a Maintainer can
+  flip either toggle at any time, and a stale "enforced" here would make the merge gate read as blocked
+  while nothing blocks it.
 
 ## 6. Document set of record (`workflow.md` §8)
 
-* `README.md` — the design of record: the layer seam, `bootstrap.sh` mechanics, the contribution rule,
-  and the version-facing sections — owner: Architect.
+* `README.md` — the design of record: the problem/adoption case, chapter 2's mandatory install steps, the
+  contribution rule, and the version-facing sections — owner: Architect.
+* `docs/reference.md` — the reference companion of `README.md`, cut from its former chapter 5: the layer
+  seam (which files are whose), the `bootstrap.sh` flag reference and mechanics, and the `tooling` layer's
+  mechanics — owner: Architect.
+* `docs/internals.md` — maintainer-grade `bootstrap.sh` mechanics split out of `docs/reference.md` (the
+  VENDORED-header comment-syntax rules, the executable-bit/index-staging behavior, the prune internals) —
+  owner: Architect.
 * `.claude/AGENTS.md` — Parts 1-3, the always-loaded contract (portable manifesto + this project's
   context + the module-lifecycle override) — owner: Architect.
 * `.claude/workflow.md` (vendored, source copy `core/workflow.md`) + `.claude/workflow_overrides.md` +
   this file — the workflow contract — owner: Architect; the vendored part changes only by re-vendoring.
 * `.claude/module-lifecycle.md` (vendored, source copy `core/module-lifecycle.md`) +
   `.claude/module-lifecycle_overrides.md` — Part 3, the module-lifecycle contract — owner: Architect;
-  same split, same one-tag lag. This project's override is the one-line "no modules" answer.
+  same split. This project's override is the one-line "no modules" answer.
 * There is **no** `docs/architecture.md` / `docs/framework-flow.md`: this repository has no application
   architecture of its own to document.
 * `core/**`, `stack/**`, `bootstrap.sh` and `tooling/**` change only through a task-routed MR;

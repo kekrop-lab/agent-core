@@ -2,8 +2,9 @@
 
 Stack-specific instance of the `tech-writer` role's doc-comment format and contract vocabulary
 (`core/skills/tech-writer/SKILL.md`, which stays independent of any one format — see its own "Project
-Patterns" pointer). A consumer wires this in through its own `project_patterns.md`; this file carries
-only the Java-stack-generic facts.
+Patterns" pointer). The `tech-writer` role reaches this file through this layer's `index.md` (see
+`README.md` here); project-specific detail stays in the consumer's own `project_patterns.md` — this
+file carries only the Java-stack-generic facts.
 
 ## Doc-comment format
 

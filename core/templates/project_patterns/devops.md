@@ -1,11 +1,14 @@
 # DevOps — Project Patterns (TEMPLATE)
 
-**Fill-in template.** Copy to `.claude/skills/devops/project_patterns.md` and replace every `<...>`
-placeholder. Do not edit this vendored copy in place — it is under the drift guard.
+**Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
+`.claude/skills/devops/project_patterns.md` (this preamble stripped) the first time this layer is
+vendored; open that seeded file and replace every `<...>` placeholder there. Do not edit this vendored
+copy in place — it is under the drift guard.
 
-`devops/SKILL.md` HALTs if its `project_patterns.md` is absent or empty, so the file always has to
-exist. When there is nothing to fill in, two one-line answers are legitimate — and they say different
-things, so pick the true one, not the convenient one:
+`devops/SKILL.md` HALTs if its `project_patterns.md` is absent or empty, **and equally if a value the
+role actually needs is still in `<...>` placeholder form** — so the seeded file always has to exist and
+be genuinely answered, not merely present. When there is nothing to fill in, two one-line answers are
+legitimate — and they say different things, so pick the true one, not the convenient one:
 
 * **The role is not used in this project.** Replace the whole content with
   `Role not used in this project.` plus a sentence saying why.

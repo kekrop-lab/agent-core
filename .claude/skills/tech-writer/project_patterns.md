@@ -8,12 +8,14 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   `core/skills/<role>/SKILL.md` files, `core/agents/<role>.md`, and `stack/<name>/*.md`.
 
 ## What the tech-writer maintains here
-* `README.md` — the layer seam, bootstrap usage, contribution rule, current-consumers list. Keep it
+* `README.md` — the layer seam (summary), bootstrap usage pointers, contribution rule, and
+  current-consumers list; `docs/reference.md` — detailed layer seam and bootstrap mechanics. Keep them
   actualized whenever a layer, a role, or a consumer is added/removed (same "stale docs = not done"
   bar as a consumer's release checklist).
 * Each `core/skills/<role>/SKILL.md` and `core/agents/<role>.md` — the seven roles' portable
   behavioral contracts. A change here is a **tag-worthy** edit: every consumer only sees it on its
-  next `bootstrap.sh` re-run at a new pinned tag (README "Bootstrap script").
+  next `bootstrap.sh` re-run at a new pinned tag (docs/reference.md "`bootstrap.sh` — flag reference and
+  mechanics").
 * `stack/<name>/*.md` — stack-specific instruction facts (e.g. `stack/java/testing.md`,
   `stack/java/build-gates.md`).
 
@@ -23,10 +25,10 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   layer is "used by every consumer" without checking each consumer's own manifest/CI.
 
 ## Where the workflow contract lives (SKILL §6 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology — until the next
-  self-re-vendor read the source copy `core/workflow.md`), `.claude/workflow_overrides.md` (this repo's
-  deviations, which always win) and `.claude/project_params.md` (its values). The mechanics
-  `tech-writer/SKILL.md` §6 sends you to are task branches §4, `handoff::done` §3 and the MR flow §6.
-  The **document set of record you are maintaining** is named in `project_params.md` §6, and the
-  release checklist whose "actualize every version-referencing document" step is your surface is
-  `workflow.md` §12 plus `workflow_overrides.md` §12.
+* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
+  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
+  `.claude/project_params.md` (its values). The mechanics `tech-writer/SKILL.md` §6 sends you to are
+  task branches §4, `handoff::done` §3 and the MR flow §6. The **document set of record you are
+  maintaining** is named in `project_params.md` §6, and the release checklist whose "actualize every
+  version-referencing document" step is your surface is `workflow.md` §12 plus
+  `workflow_overrides.md` §12.

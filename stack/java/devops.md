@@ -1,10 +1,10 @@
 # Java Stack — DevOps Role Specifics (Build Tool & Responsibility Isolation)
 
 Stack-specific instance of the `devops` role's build-tool facts and file-ownership boundary
-(`core/skills/devops/SKILL.md` §"Your Goal" and §1, which stay stack-neutral). A consumer wires this
-in through its own `project_patterns.md`; project-specific detail (which build tool this particular
-reactor uses, its exact module layout) stays there — this file carries only the Java-stack-generic
-facts.
+(`core/skills/devops/SKILL.md` §"Your Goal" and §1, which stay stack-neutral). The `devops` role reaches
+this file through this layer's `index.md` (see `README.md` here); project-specific detail (which build
+tool this particular reactor uses, its exact module layout) stays in the consumer's own
+`project_patterns.md` — this file carries only the Java-stack-generic facts.
 
 ## Build tool
 

@@ -11,9 +11,15 @@
 # tag to the public remote's `master` branch. A plain `git push <tag>` is deliberately never used:
 # it would drag every ancestor commit of this private repository along with it.
 #
+# It then renders `scripts/install.sh.in` into a per-release `install.sh` — this tag and this
+# mirror's URLs baked in — and attaches it to the public GitLab Release as a permanent-link asset,
+# so installing a pinned tag is one downloaded file rather than a hand-managed temp clone.
+#
 # Idempotent: if the tag already exists on the public remote, the publish step is a no-op; the
 # default-branch step is safe to repeat unconditionally (setting it to its current value is a no-op
-# on GitLab's side too).
+# on GitLab's side too); the release step re-uses an existing Release and skips the upload entirely
+# once the asset is already attached, so a re-run neither duplicates the link nor leaves an orphan
+# upload behind.
 #
 # Required env:
 #   CI_COMMIT_TAG          - the release tag being published (vX.Y.Z), set by GitLab CI
@@ -36,6 +42,14 @@ PUBLIC_PATH="kekrop-lab/agent-core/instructions"
 PUBLIC_PATH_ENC="kekrop-lab%2Fagent-core%2Finstructions"
 AUTH_URL="https://publish-bot:${TOKEN}@${PUBLIC_HOST}/${PUBLIC_PATH}.git"
 API_BASE="https://${PUBLIC_HOST}/api/v4/projects/${PUBLIC_PATH_ENC}"
+# Credential-free URLs — these are baked into the generated install.sh and printed in job output.
+PUBLIC_WEB_URL="https://${PUBLIC_HOST}/${PUBLIC_PATH}"
+PUBLIC_CLONE_URL="${PUBLIC_WEB_URL}.git"
+# The `direct_asset_path` below is what makes this a *permanent* link: GitLab then serves the asset
+# at <web-url>/-/releases/<tag>/downloads/install.sh (and at .../releases/permalink/latest/... for
+# whichever release is newest), so the README can quote a URL that never has to be regenerated.
+INSTALL_ASSET_NAME="install.sh"
+INSTALL_ASSET_PATH="/install.sh"
 
 # Only ever asked to run for a real release tag; guard again here so a stray invocation is a clean
 # no-op rather than a confusing failure.
@@ -132,4 +146,155 @@ if [ "$CONFIRMED_DEFAULT" != "master" ]; then
   exit 1
 fi
 
-echo "publish-release: confirmed — ${TAG} published, public default branch is master."
+# --- install.sh: generate, upload, attach to the Release ----------------------------------------
+# The consumer-facing install story is "download one file from the release page and run it". That
+# file is generated HERE, per release, so the tag it vendors and the URL it clones from are facts of
+# the release it hangs off rather than something the reader has to look up and type correctly.
+INSTALL_TEMPLATE="$(dirname "$0")/install.sh.in"
+[ -f "$INSTALL_TEMPLATE" ] || {
+  echo "publish-release: FAILED — install.sh template not found at ${INSTALL_TEMPLATE}." >&2
+  exit 1
+}
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+INSTALL_SH="${WORK_DIR}/install.sh"
+INSTALL_DOWNLOAD_URL="${PUBLIC_WEB_URL}/-/releases/${TAG}/downloads${INSTALL_ASSET_PATH}"
+
+# `|` as the sed delimiter because every substituted value is a URL full of `/`. None of the three
+# values can contain `|` — they are this script's own constants plus the tag, already validated
+# against the vX.Y.Z pattern above.
+sed -e "s|@AGENT_CORE_TAG@|${TAG}|g" \
+    -e "s|@AGENT_CORE_CLONE_URL@|${PUBLIC_CLONE_URL}|g" \
+    -e "s|@AGENT_CORE_WEB_URL@|${PUBLIC_WEB_URL}|g" \
+    "$INSTALL_TEMPLATE" > "$INSTALL_SH"
+
+# Two cheap self-checks on the generated artifact, because a broken installer is only discovered by
+# the next person who tries to install — long after this job has gone green.
+if grep -q '@AGENT_CORE_[A-Z_]*@' "$INSTALL_SH"; then
+  echo "publish-release: FAILED — generated install.sh still carries an unsubstituted placeholder:" >&2
+  grep -n '@AGENT_CORE_[A-Z_]*@' "$INSTALL_SH" >&2
+  exit 1
+fi
+bash -n "$INSTALL_SH" || {
+  echo "publish-release: FAILED — generated install.sh is not valid bash." >&2
+  exit 1
+}
+
+# Does the Release already exist, and does it already carry the asset? Asked before anything is
+# uploaded: an upload on a re-run would create a second, orphaned copy of the file for nothing.
+RELEASE_JSON="${WORK_DIR}/release.json"
+RELEASE_CODE="$(curl -s -o "$RELEASE_JSON" -w '%{http_code}' \
+  --header "PRIVATE-TOKEN: ${TOKEN}" "${API_BASE}/releases/${TAG}")"
+
+case "$RELEASE_CODE" in
+  200)
+    ASSET_COUNT="$(jq -r --arg n "$INSTALL_ASSET_NAME" \
+      '[.assets.links[]? | select(.name == $n)] | length' "$RELEASE_JSON")"
+    ;;
+  404)
+    ASSET_COUNT=0
+    ;;
+  *)
+    echo "publish-release: FAILED — unexpected HTTP ${RELEASE_CODE} reading release ${TAG} on ${PUBLIC_PATH}." >&2
+    echo "                 this is a real API failure (bad/expired PUBLIC_PUBLISH_TOKEN, unreachable" >&2
+    echo "                 ${PUBLIC_HOST}, network error), not evidence that the release is absent." >&2
+    exit 1
+    ;;
+esac
+
+if [ "$ASSET_COUNT" != "0" ]; then
+  echo "publish-release: release ${TAG} already carries '${INSTALL_ASSET_NAME}' — asset step is a no-op."
+else
+  UPLOAD_JSON="${WORK_DIR}/upload.json"
+  curl -sf --request POST --header "PRIVATE-TOKEN: ${TOKEN}" \
+    --form "file=@${INSTALL_SH}" "${API_BASE}/uploads" -o "$UPLOAD_JSON" || {
+    echo "publish-release: FAILED — could not upload install.sh to ${PUBLIC_PATH}." >&2
+    exit 1
+  }
+
+  # The upload response carries the same file under two DIFFERENT roots, and mixing them up yields a
+  # link that 404s: `full_path` is host-relative (/-/project/<id>/uploads/<secret>/install.sh) while
+  # the older `url` is project-relative (/uploads/<secret>/install.sh). Prefer `full_path`; fall back
+  # to `url` prefixed with the project path for a GitLab that does not return it.
+  UPLOAD_FULL_PATH="$(jq -r '.full_path // empty' "$UPLOAD_JSON")"
+  UPLOAD_URL_PATH="$(jq -r '.url // empty' "$UPLOAD_JSON")"
+  if [ -n "$UPLOAD_FULL_PATH" ]; then
+    ASSET_URL="https://${PUBLIC_HOST}${UPLOAD_FULL_PATH}"
+  elif [ -n "$UPLOAD_URL_PATH" ]; then
+    ASSET_URL="${PUBLIC_WEB_URL}${UPLOAD_URL_PATH}"
+  else
+    echo "publish-release: FAILED — upload response carried neither 'full_path' nor 'url'." >&2
+    exit 1
+  fi
+
+  if [ "$RELEASE_CODE" = "404" ]; then
+    # Release notes: this project's release notes ARE the annotated tag's message (there is no
+    # version file — the tag is the release). The tag pushed to the public mirror is a lightweight
+    # one (a commit sha pushed to refs/tags/), so those notes have to be carried across explicitly;
+    # `%(contents)` on a lightweight tag would return the COMMIT message instead, which is why the
+    # object type is checked rather than assumed.
+    TAG_OBJECT_TYPE="$(git for-each-ref --format='%(objecttype)' "refs/tags/${TAG}")"
+    RELEASE_NOTES=""
+    if [ "$TAG_OBJECT_TYPE" = "tag" ]; then
+      RELEASE_NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}")"
+    fi
+    if [ -z "$(printf '%s' "$RELEASE_NOTES" | tr -d '[:space:]')" ]; then
+      RELEASE_NOTES="Release ${TAG}."
+    fi
+
+    RELEASE_DESCRIPTION="${RELEASE_NOTES}
+
+---
+
+**Install this release into a repository** — one file, the tag baked in:
+
+\`\`\`sh
+curl -fLO ${INSTALL_DOWNLOAD_URL}
+bash install.sh --target .
+\`\`\`
+
+Then follow README chapter 2, Steps 3-8: ${PUBLIC_WEB_URL}/-/blob/${TAG}/README.md#2-getting-to-a-working-setup"
+
+    # jq builds the body: a release description is multi-line free text, and hand-assembling JSON
+    # around it with printf would break on the first quote or newline in someone's release notes.
+    jq -n \
+      --arg tag "$TAG" \
+      --arg description "$RELEASE_DESCRIPTION" \
+      --arg name "$INSTALL_ASSET_NAME" \
+      --arg url "$ASSET_URL" \
+      --arg path "$INSTALL_ASSET_PATH" \
+      '{tag_name: $tag, name: $tag, description: $description,
+        assets: {links: [{name: $name, url: $url, direct_asset_path: $path, link_type: "other"}]}}' \
+      > "${WORK_DIR}/release-body.json"
+
+    echo "publish-release: creating release ${TAG} with ${INSTALL_ASSET_NAME} attached"
+    curl -sf --request POST --header "PRIVATE-TOKEN: ${TOKEN}" \
+      --header "Content-Type: application/json" \
+      --data "@${WORK_DIR}/release-body.json" "${API_BASE}/releases" -o /dev/null || {
+      echo "publish-release: FAILED — could not create release ${TAG} on ${PUBLIC_PATH}." >&2
+      exit 1
+    }
+  else
+    # The release exists but predates this artifact (or lost it): add the link and touch nothing
+    # else — its description may be release notes someone wrote by hand.
+    jq -n \
+      --arg name "$INSTALL_ASSET_NAME" \
+      --arg url "$ASSET_URL" \
+      --arg path "$INSTALL_ASSET_PATH" \
+      '{name: $name, url: $url, direct_asset_path: $path, link_type: "other"}' \
+      > "${WORK_DIR}/asset-body.json"
+
+    echo "publish-release: attaching ${INSTALL_ASSET_NAME} to the existing release ${TAG}"
+    curl -sf --request POST --header "PRIVATE-TOKEN: ${TOKEN}" \
+      --header "Content-Type: application/json" \
+      --data "@${WORK_DIR}/asset-body.json" "${API_BASE}/releases/${TAG}/assets/links" -o /dev/null || {
+      echo "publish-release: FAILED — could not attach ${INSTALL_ASSET_NAME} to release ${TAG}." >&2
+      exit 1
+    }
+  fi
+fi
+
+echo "publish-release: confirmed — ${TAG} published, public default branch is master,"
+echo "                 installer at ${INSTALL_DOWNLOAD_URL}"

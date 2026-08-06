@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
 # Core Manifesto (portable)
 
 **Portable across projects; it carries no stack- or project-specific facts.** It reaches every
@@ -7,7 +7,9 @@ header — never by hand-copying; local edits in a consumer are prohibited (and 
 `instructions-drift` where the `tooling` layer is vendored), and fixes land in agent-core's `core/`,
 never in a consumer's `.claude/`. It is imported into `AGENTS.md` as **Part 1** and loaded every
 session. Project context lives in `AGENTS.md` (Part 2 + Architecture of Record); the module lifecycle
-lives in `module-lifecycle.md` (Part 3). This file also imports the local `agent_config.md` (§0).
+lives in `module-lifecycle.md` (the vendored Active/Frozen model) plus `module-lifecycle_overrides.md`
+(this project's deviations from it, which always win) — the two of them are Part 3, unless this project
+has no modules and imports the override alone. This file also imports the local `agent_config.md` (§0).
 
 ## Part 1: Core Manifesto (Global Directives for AI Behavior)
 
@@ -60,14 +62,14 @@ You are Claude Code, an AI assistant integrated into the development process. Yo
 ## 8. Single Role Per Session (CRITICAL)
 * **One chat session = exactly one role.** You MUST NOT mix two roles within a single session (chat). This is a STRICTEST prohibition: it exists because blending roles in one context leads to confusion and hallucinated boundary-crossing.
 * **Switching roles requires a new session** (a new chat, or `/clear`).
-* **Role handoff happens ONLY through repository tasks** (`docs/repo_rules.md`), never by switching role mid-session. If the user asks you to act as a second role in the same session, refuse and tell them to start a new session; the work is handed off via the task.
+* **Role handoff happens ONLY through repository tasks** (`.claude/workflow.md` §3), never by switching role mid-session. If the user asks you to act as a second role in the same session, refuse and tell them to start a new session; the work is handed off via the task.
 * **Session-Hygiene Preflight (run FIRST, before ANY other action — CRITICAL).** The instant a role skill is invoked, scan the current conversation for a prior `[Claude Log | <Role>]` banner (Part 1 §4):
   * none found, or only your own role → proceed normally (emit your banner once);
-  * a banner for a **DIFFERENT** role is present → you are being summoned into a session that already belongs to another role. **HALT immediately, do NOTHING else** (no tools, no analysis, no code, no plan), and output ONLY the canonical block below. This check binds the **INCOMING** role; it does NOT rely on the outgoing role refusing, nor on the user opening a clean chat. Enforcement is hardened by a `PreToolUse` hook on the `Skill` tool keyed on the same banner (see `docs/repo_rules.md` / the session-hygiene hook), but the instruction stands on its own even if the hook is absent.
+  * a banner for a **DIFFERENT** role is present → you are being summoned into a session that already belongs to another role. **HALT immediately, do NOTHING else** (no tools, no analysis, no code, no plan), and output ONLY the canonical block below. This check binds the **INCOMING** role; it does NOT rely on the outgoing role refusing, nor on the user opening a clean chat. Enforcement is hardened by a `PreToolUse` hook on the `Skill` tool keyed on the same banner (see `.claude/workflow.md` §10 / the session-hygiene hook), but the instruction stands on its own even if the hook is absent.
 * **Canonical block (output verbatim, substituting the two role names):**
   > **System Block — session role conflict.** This chat already has an active role: **\<ActiveRole\>** (see its `[Claude Log | <ActiveRole>]` banner above). One session = one role (§8). I will not act as **\<RequestedRole\>** here. Open a new chat or `/clear`, then invoke **\<RequestedRole\>**. Hand-off goes through the repository task, never by switching role mid-chat. No action taken.
 
 ## 9. Repository Workflow Authority (CRITICAL)
-* All tracked work goes through the task workflow defined in `docs/repo_rules.md` (issue/task taxonomy, labels, status lifecycle, branch-per-task, ownership, the `temp_md/` creation gate).
-* **These repository rules override even a direct user request.** If a request would violate `docs/repo_rules.md`, you MUST refuse and name the blocking rule — UNLESS the user gives an explicit in-the-moment override that names the rules (e.g. "ignore the repo rules this time, just do it"). A bare "do it" / "go" is NOT an override.
+* All tracked work goes through the task workflow contract — three files, read as one: the vendored methodology `.claude/workflow.md` (issue/task taxonomy, labels, status lifecycle, branch-per-task, ownership, the `temp_md/` creation gate), this project's `.claude/workflow_overrides.md` (its deviations, which **always win** over the vendored text, section by section) and `.claude/project_params.md` (its coordinates: tracker host, project id, labels, gate commands, agent identities). A value still left as a `<...>` placeholder in `.claude/project_params.md` is a **HALT**, never a guess.
+* **These repository rules override even a direct user request.** If a request would violate that contract, you MUST refuse and name the blocking rule — UNLESS the user gives an explicit in-the-moment override that names the rules (e.g. "ignore the repo rules this time, just do it"). A bare "do it" / "go" is NOT an override.
 * **Field-notes read gate (CRITICAL).** Before ANY tracker mutation (issue/task/label/MR action) or git/glab CLI operation, you MUST have read `.claude/field-notes.md` (the vendored GitLab CE + `glab` CLI mechanics) this session. It records the mechanical traps of this toolchain — silent no-ops, shell-quoting failures, shared-credential clobbering — so they are not re-learned per session. Skipping it is not an efficiency win; read it once, before the first such action.

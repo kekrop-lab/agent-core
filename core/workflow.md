@@ -194,6 +194,15 @@ label already on the item.
   **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads. The MR is
   marked **ready** (un-Draft) only at merge time. Marking ready and merging are the **Architect's**
   actions — no execution role does either.
+* **Let the platform enforce what it can.** Wherever the hosting platform can block a merge on a leg of
+  that gate by configuration — a passing pipeline, every discussion thread resolved — **turn it on**: a
+  leg left to a human remembering to look is the unmeasurable gate §5 warns about, one layer up. Every
+  leg therefore ends in one of three states, and all three are recorded in `project_params.md`
+  ("Merge strategy"): host-**enforced**; **not enforceable** there, hence checked by hand; or
+  **deliberately off** though the host could — legitimate, but only with its reason written next to it.
+  The **Architect** fills those states in when `project_params.md` is first written and re-checks them
+  against what the host answers at §12's actualization step (step 2) — a recorded "on" that someone has
+  since switched off is worse than no record: the gate reads as enforced while nothing enforces it.
 * **Merge strategy** (merge commit vs. squash, and whether the source branch is deleted on merge) is a
   project fact: `project_params.md` ("Merge strategy"). It changes the cleanup steps — see
   `field-notes.md` §5, and note that this GitLab CE requires an explicit `sha=` on the merge call.
@@ -305,7 +314,9 @@ the manual `/clear`-per-role flow stays valid.
   version string copied into a second file is stale the moment the next tag is cut.
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
-  2. actualize the README and every version-referencing document
+  2. actualize the README and every version-referencing document — and re-check the merge-gate
+     enforcement states recorded in `project_params.md` ("Merge strategy") against what the host
+     actually answers (§6)
   3. set the single-source version to `X.Y.Z` — dispatched to **DevOps** (skip where there is no
      version file to set)
   4. run the release-verification recipe at the target version — **DevOps** reports the proof (§5)

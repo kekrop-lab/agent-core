@@ -9,8 +9,7 @@ template — one that answers the awkward questions (a project with no compiler,
 module map) rather than the easy ones.
 
 Its companions: the vendored methodology (`.claude/workflow.md`) and this project's coordinates
-(`.claude/project_params.md`, which also records the one-tag lag on the vendored copy — until the next
-re-vendor, read the source copy `core/workflow.md`).
+(`.claude/project_params.md`).
 
 **The two rules that make this file work, restated because they are load-bearing:**
 
@@ -106,10 +105,12 @@ Two deltas to the vendored checklist:
   `.claude/instructions.yml`'s `# source:` line pointing at the canonical public URL rather than the lab
   instance, so the published tree stays a truthful worked example, and it makes this repository a genuine
   consumer of itself — vendoring from the same public URL every other consumer uses, which is the whole
-  point of the dogfooding. The tag just cut still carries the *previous* `# source:` value in its own
-  tree, because the mirror cannot be vendored from until that tag exists there — **that one-tag lag is
-  normal, not a defect**: it is the same lag every consumer has, and it is why
-  `.claude/workflow.md` trails `core/workflow.md` here between releases.
+  point of the dogfooding. **The lag this creates is in the tag's own tree, and it is normal, not a
+  defect:** the re-vendor commit necessarily lands *after* the tag it vendors, so the snapshot of
+  `v<X.Y.Z>` still records the previous tag (and the previous `# source:` value) in its
+  `.claude/instructions.yml` — chicken-and-egg, the mirror cannot be vendored from until that tag exists
+  there. The working copy is not what trails: on `master`, `.claude/` is at the latest published tag as
+  soon as that re-vendor MR merges.
 
 Ownership (the Architect owns releases, the cut is the user's call), the branch name, the tag, the release
 notes and the SemVer discipline are NOT overridden; the SemVer *policy text* for this project is a value

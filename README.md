@@ -12,7 +12,7 @@ copy**, never a hand-edited fork.
 | [2. Getting to a working setup](#2-getting-to-a-working-setup) | Someone installing it. **Everything mandatory, in mandatory order** — Step 1 to Step 8, then an explicit "this works now". Read only this chapter to install. |
 | [3. The CI sync button](#3-the-ci-sync-button) | Someone who wants re-vendoring to happen from a button in GitLab instead of a local command. One optional capability; skippable in full. |
 | [4. What now happens by itself](#4-what-now-happens-by-itself) | Someone who has installed it and wants to know what the machinery will do unprompted — the red pipeline that is a feature, the stale-pin warning, the refused second role. Nothing to set up here. |
-| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". The `bootstrap.sh` invocation contract lives here. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
+| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
 | [6. Contribution rule](#6-contribution-rule) | Anyone who found a broken or ambiguous instruction while working in a consumer project. |
 | [7. License](#7-license) | — |
 
@@ -46,12 +46,14 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   the dispatch loaders, the workflow methodology, the module-lifecycle model, the field notes, the
   fill-in templates, the two human gate commands. Copied verbatim into every consumer.
 * **`tooling/`** — the executable layer: the drift guard, the CI sync button and its slash-command
-  counterpart, the tracker-label provisioner, the Claude Code hooks. Optional, but everything in
+  counterpart, the tracker-label provisioner, the Claude Code hooks. Vendored unconditionally, like
+  `core/`: the hooks are what mechanically enforce the contract `core/` writes down, and everything in
   chapters 3 and 4 assumes it.
-* **`stack/<name>/`** — stack-specific facts that are still project-agnostic (`stack/java/` today).
+* **`stack/<name>/`** — stack-specific facts that are still project-agnostic. The
+  only layer there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
   your identities. Those live in files the consumer owns, described below and detailed in
-  [chapter 5](#the-layer-seam-which-files-are-mine).
+  [`docs/reference.md`](docs/reference.md#the-layer-seam-which-files-are-mine).
 
 ### What lands in your repository
 
@@ -60,8 +62,8 @@ After [chapter 2](#2-getting-to-a-working-setup), your repository contains three
 | Kind | Where | Who owns it |
 |---|---|---|
 | **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/module-lifecycle.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, ... | agent-core; updates by re-vendoring |
-| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md` | you |
-| **Yours from the start** — `bootstrap.sh` never creates or touches them | `.claude/AGENTS.md`, `.claude/skills/*/project_patterns.md`, `.claude/agent_config.md`, `.claude/secrets/`, your own slash commands | you |
+| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md`, `.claude/skills/*/project_patterns.md` | you |
+| **Yours from the start** — `bootstrap.sh` never creates or touches them | `.claude/agent_config.md`, `.claude/secrets/`, your own slash commands | you |
 
 Two contracts ship as a **vendored half plus a project-owned half**, and it is worth learning the shape
 once, because both halves are read as one document:
@@ -83,26 +85,6 @@ host, which id, which command, which identity — and it is the one file that ge
 filled**. A role that needs a value still in `<...>` form HALTs rather than guessing. The two
 `*_overrides.md` files ship **filled** with a working default and may be left exactly as they are.
 
-### What is automated and what stays manual
-
-Chapter 2's steps, at a glance (detail is in the steps themselves):
-
-| Step | The tooling does this for you | You do this by hand |
-|---|---|---|
-| 1. Clone agent-core at a tag | — | pick the tag, clone it |
-| 2. Run `bootstrap.sh` | copying, hashing, writing the manifest, pruning, seeding the three project-owned files, wiring CI + hooks | decide the `--layers` value |
-| 3. `.gitignore` the never-commit paths | — (nothing touches your `.gitignore`) | add three lines |
-| 4. Commit the vendored diff | — | review it, `git commit`, `git push` |
-| 5. Fill `.claude/project_params.md` | ships the file, pre-seeded with the questions | answer them (a `<...>` left in place is a HALT) |
-| 6. Write `AGENTS.md` + seven `project_patterns.md` | ships fill-in templates under `.claude/templates/` | copy each into place and fill it in |
-| 7. Agent identities | — (nothing can mint a token) | create the GitLab user(s) and PAT file(s) |
-| 8. Tracker labels | `tooling/provision-tracker.sh` creates every missing label | run the script with your token |
-| *(chapter 3)* CI sync-button credential | — | create a group access token + a masked/protected CI/CD variable |
-| *(chapter 4)* Living with it | drift guard, stale-pin warning, session-hygiene block, sync button | review and merge each bump-MR |
-
-Steps 3, 6 and 7 are manual **by design**, not by an omission the tooling will one day close: no script
-can write your `.gitignore` policy, know your project's domain, or mint a GitLab access token.
-
 ### Conventions used in this README
 
 `https://gitlab.com/kekrop-lab/agent-core/instructions.git` is the real, canonical clone URL of **this**
@@ -122,6 +104,13 @@ This chapter is the whole installation. The scenario it is written for is delibe
 block in `.gitlab-ci.yml` — and has nothing but this README open.** A first-time bootstrap of a
 brand-new repository follows the exact same eight steps; there is no separate "first time" procedure.
 
+**When none of this is needed at all.** Cloning a repository that *already* has agent-core vendored is
+already a working setup — the committed `.claude/` **is** the installation, and Claude Code loads it the
+moment it opens the repository. Nothing has to be installed, run or unpacked; the only pieces that are
+not in the clone are the ones nobody commits (`.claude/secrets/`, Step 7, and the optional
+`.claude/agent_config.md`, Step 6). `install.sh` and `bootstrap.sh` exist to **create** a consumer, or to
+**move** an existing one to a newer tag — never as a step of ordinary day-to-day work.
+
 **Prerequisites — mandatory, all of them, before Step 1:**
 
 * A **GitLab** project acting as both your issue tracker and your git hosting — this toolchain
@@ -129,143 +118,170 @@ brand-new repository follows the exact same eight steps; there is no separate "f
   "some git host plus some tracker".
 * `git` and `bash`.
 * Coreutils, including `sha256sum` (the manifest and the drift guard are built on it).
-* `node` — **required** by the `tooling` layer, which Step 2's command selects: without it
-  `bootstrap.sh` fails preflight with `ERROR: node is required to wire .claude/settings.json`, before
-  writing anything.
+* `node` — **required, unconditionally**. The `tooling` layer is always vendored, and `node` both wires
+  its hooks into `.claude/settings.json` (a JSON merge, never `sed`) and runs them afterwards — the
+  session-hygiene hook is the mechanical enforcement of "one session = one role".
 * `curl` — **required** by `tooling/provision-tracker.sh` (Step 8).
 * Claude Code itself, obviously — this whole repository is instructions for it.
+* `glab`, authenticated against your GitLab host — not used by Steps 1-8 themselves, but required for
+  day-to-day agent work: the vendored `field-notes.md` and the whole workflow contract (tracker
+  mutations, labels, MR threads, handoff mechanics) run on it. Install and authenticate it before the
+  first dispatch, not after. It is also what drives the `/sync-instructions` slash command
+  ([chapter 3](#3-the-ci-sync-button)).
 
-**Not needed for this chapter** — install it only if you go on to chapter 3:
+Step 1's `install.sh` re-checks the tools the installation itself runs on — `git`, `bash`, coreutils and
+`node` — before it clones or writes anything, and reports **every** missing one in a single pass; `curl`
+is a warning rather than a stop, since the install itself never calls it. The other three prerequisites
+it does **not** check and cannot: the GitLab project, Claude Code itself and `glab` are yours to have in
+place.
 
-* `glab`, authenticated against your GitLab host — used by the `/sync-instructions` slash command
-  ([chapter 3](#3-the-ci-sync-button)) and by nothing in Steps 1-8. Skip it if you are not doing
-  chapter 3.
+**"Re-checks" is literal, and it matters for the by-hand route.** `bootstrap.sh` runs the identical
+preflight before writing a byte into `--target` (full detail:
+[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)), so the clone plus
+`bootstrap.sh` path (the *Doing it by hand* note, Step 2) tells you exactly as much as the wrapper does,
+in one run.
 
-### Step 1 — Clone agent-core at the tag you are going to vendor
+### Step 1 — Download `install.sh` from the release page
 
 > * **Mandatory**
-> * **Scope:** once per machine (re-usable for every consumer project)
-> * **~1 min** · prerequisite: `git`
-> * **You get:** a clone at the pinned tag, i.e. a runnable `/tmp/agent-core/bootstrap.sh`
+> * **Scope:** once per install (it is a release artifact, not a tool you keep installed)
+> * **~1 min** · prerequisite: `curl`, or a browser
+> * **You get:** one runnable file with the tag it vendors already baked into it
 
-`bootstrap.sh` reads file contents **out of the tag's git objects** (`git show <tag>:<path>`), so it
-needs a real git history next to it: downloading the single script file cannot work, and neither can
-copying a `.claude/` directory from another repository by hand — that produces no manifest, so the
-drift guard has nothing to check and the central guarantee is simply absent.
+Agent-core attaches a generated `install.sh` to its releases. The **Assets** section of a release page is
+the authority on whether a given tag carries one; for a tag that does not, use the *Doing it by hand*
+note at the end of Step 2 — the same clone plus the same `bootstrap.sh` call, with an identical result.
 
-Vendoring is always pinned to a tag, never to a branch tip. To find the current latest release tag,
-list tags sorted by version and take the highest `vX.Y.Z` (or check the **Tags** page of wherever you
-host/fork agent-core):
-
-```sh
-git ls-remote --tags --sort='-v:refname' https://gitlab.com/kekrop-lab/agent-core/instructions.git \
-  | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1
-```
+The asset is neither a copy of `bootstrap.sh` nor a generic downloader: the release's **own tag** and
+clone URL are baked into it when that release is published, so the file taken from the `vX.Y.Z` release
+page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am I installing" answers
+itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.7.0   # the tag you are vendoring, from the command above
-git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/instructions.git /tmp/agent-core
+TAG=v1.8.0   # the release you are vendoring — the repository's Releases page lists them
+curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
-A shallow, single-tag clone is enough.
+If you simply want the newest release, let GitLab resolve it — the downloaded file still carries that
+release's tag baked in, so the result is exactly as pinned:
 
-### Step 2 — Run `bootstrap.sh` with your layer selection
+```sh
+curl -fLO https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/permalink/latest/downloads/install.sh
+```
+
+Downloading it from the **Assets** section of the release page in a browser gives you the same file.
+
+### Step 2 — Run `install.sh` from your repository
 
 > * **Mandatory**
 > * **Scope:** once per consumer project (and again on every re-vendor)
-> * **~1 min** · prerequisites: Step 1; `node` if you select the `tooling` layer
-> * **You get:** a populated `.claude/`, a checksum manifest, the three project-owned files seeded, and
->   (with `tooling`) the CI job block and the hooks wired
-
-`--layers` is a comma-separated list of top-level directories of agent-core to vendor:
-
-* **`core`** — always select this. The seven roles' behavioral contracts, the manifesto, the workflow
-  methodology, the module-lifecycle model, the field notes, the task-close procedure, the fill-in
-  templates, and the `/dispatch` + `/close` gate commands. Nothing here is stack- or project-specific.
-* **`tooling`** — select this to get the drift guard, the CI sync button, the `/sync-instructions`
-  command and the Claude Code hooks wired automatically (chapters 3 and 4 assume it). The layer exists
-  from tag `v1.3.0` on; vendoring it from an earlier tag fails with an explicit
-  `ERROR: layer 'tooling' is empty (or does not exist) at tag …`. The `/sync-instructions` command file
-  and the `version-check.cjs` SessionStart hook are newer additions within `tooling` and exist only from
-  `v1.3.2` on.
-* **`stack/<name>`** — one per stack your project actually uses (`stack/java` today). Adds
-  stack-specific facts that a role's `project_patterns.md` (Step 6) then plugs into the generic
-  `SKILL.md`.
+> * **~1 min** · prerequisites: Step 1; `git`, `bash`, coreutils and `node` on your PATH
+> * **You get:** a populated `.claude/`, a checksum manifest, the three project-owned seam files, the
+>   seven role `project_patterns.md` files, `.claude/AGENTS.md` and the root `CLAUDE.md` all seeded, and
+>   the CI job block and the hooks wired
 
 From your consumer repository's working copy. This is the ordinary case and it runs exactly as printed —
 nothing in it is a placeholder:
 
 ```sh
 cd /path/to/your-consumer-repo
-/tmp/agent-core/bootstrap.sh --target . --layers core,tooling --tag "$TAG"
+bash install.sh --target .
 ```
+
+What that one command does, in order: verifies every prerequisite above and reports all missing ones at
+once; clones agent-core at its baked-in tag into a private temporary directory it creates itself; runs
+**that clone's** `bootstrap.sh` against `--target`; deletes the temporary clone; appends the three
+`.gitignore` protection lines Step 3 is about, per line and only where they are missing; and prints what
+was written plus the manual steps that follow (Steps 3-8). It holds no vendoring logic of its own — that
+work is done by the `bootstrap.sh` *of the pinned tag*, which is why the wrapper cannot drift from the
+release it came from, and why it is not a second place where updates are implemented.
 
 Two variants modify that one command; neither is an extra run.
 
 > * **Conditional — add your stack layer**
-> * **Skip this if:** none of the `stack/<name>` layers above matches your project. Today the only one
->   is `stack/java`, so most readers skip it.
-> * **What changes:** append the layer to `--layers`, i.e.
->   `--layers core,tooling,stack/java`. Vendoring `stack/java` into a project that is not Java gives
->   every role Java-specific facts about a stack you do not use.
+> * **Skip this if:** no `stack/<name>` layer matches your project. 
+> * **What changes:** add `--layers stack/<name>`, i.e. `bash install.sh --target . --layers stack/<name>` —
+>   one entry per stack your project actually uses. A stack layer adds stack-specific facts that every
+>   role auto-reads via `stack/<name>/index.md`, so a role's `project_patterns.md` (Step 6) stays for
+>   genuinely project-specific facts only.
 
 > * **Conditional — point at your own agent-core with `--source-url`**
 > * **Skip this if:** you vendor from the canonical
->   `https://gitlab.com/kekrop-lab/agent-core/instructions.git`, which is what Step 1 cloned and what
->   `bootstrap.sh` assumes by default.
+>   `https://gitlab.com/kekrop-lab/agent-core/instructions.git`.
 > * **What changes:** append
 >   `--source-url https://gitlab.example.com/your-group/agent-core.git` — the URL where **you** host or
->   fork agent-core.
-> * **Why it matters either way:** without the flag, `bootstrap.sh` writes the canonical URL onto the
->   `# source:` line of `.claude/instructions.yml` regardless of where you actually cloned from in
->   Step 1 — and that line is the single pin the sync button, `/sync-instructions` and the
->   `version-check.cjs` hook all read the agent-core clone URL from later. Get it wrong in either
->   direction and the sync button fails cloning agent-core from a repository it can never reach.
+>   fork agent-core; `install.sh` forwards it to `bootstrap.sh` unchanged and does not itself clone from it.
+> * **Why:** it becomes the `# source:` pin the sync button, `/sync-instructions` and the stale-pin hook
+>   all read the agent-core clone URL from later — the flag's full semantics are in
+>   [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)'s `--source-url`
+>   entry.
 
-This is safe to run against a dirty working tree (it never checks out the tag itself — it only reads
-file contents from it) and writes only under `.claude/`, plus — when `tooling` is selected — the managed
-block in `.gitlab-ci.yml` and the hook entries in `.claude/settings.json`. It does **not** commit
-anything; that is Step 4. Re-running it at the same tag afterwards is a byte-identical no-op. The full
-flag reference and mechanics are in [chapter 5](#bootstrapsh--flag-reference-and-mechanics).
+This is safe to run against a dirty working tree (the tag is never checked out over your files — only
+file contents are read from it) and writes only under `.claude/`, plus the repository-root `CLAUDE.md`
+(seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries in
+`.claude/settings.json` and the three missing-only lines it appends to `.gitignore`. It does **not**
+commit anything; that is Step 4. Re-running it at the same tag afterwards is a byte-identical no-op —
+`.gitignore` included, since a line already present is never appended twice. The full flag reference and
+mechanics are in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics).
 
-> **Migration — read this before re-vendoring a repository that predates the module-lifecycle seam
-> (agent-core `v1.7.0`).**
-> If your `.claude/module-lifecycle.md` is a file **you wrote** — most often a "this project has no
-> modules" stub — then it is now a **vendored path**, and this step replaces it, silently, with the
-> portable Active/Frozen + Bucket A/B model. **The hazard is not the lost text** (that is still in your
-> git history, and the diff of this step shows it). The hazard is a **silent semantic flip of Part 3**:
-> the file said "no lifecycle applies here" and now asserts the opposite — that your project has
-> modules, that §1-§5 bind every role, that reviews narrow on freeze — and the newly seeded
-> `.claude/module-lifecycle_overrides.md` ships agreeing with it. Nothing reports the flip; every
-> session after it silently loads a Part 3 nobody chose.
->
-> **What to do:** before (or immediately after) re-vendoring, carry your old answer into
-> `.claude/module-lifecycle_overrides.md` — for "no modules", delete its default section and uncomment
-> the one-line `## 0. Applicability — override`. The seeded template says the same thing at the top of
-> its own body. Then check that your own `.claude/AGENTS.md` imports `@module-lifecycle_overrides.md`
-> next to `@module-lifecycle.md`: that file is yours, re-vendoring never rewrites it, and a copy made
-> from a template older than this seam cannot import an override file that did not exist yet — so the
-> answer you just wrote would sit on disk unloaded. The current template (Step 6) imports both halves.
->
-> **Why no skip-if-exists guard is added instead:** it would make `bootstrap.sh` hash *your* file into
-> the manifest, leaving the drift guard permanently green on content that is not the tag's — a worse
-> failure than the overwrite it would prevent.
+**Doing it by hand.** `install.sh` is a convenience wrapper around a clone plus a `bootstrap.sh` call,
+and running those two commands yourself gives the identical result. Do that when there is no release
+artifact to download: an unreleased or dev tag, a fork whose releases you do not publish, or agent-core
+re-vendoring its own `.claude/` (its dogfood re-vendor, `workflow_overrides.md` §12). Set `TAG` to the
+tag you are vendoring — Step 1's variable, if you got that far — and run what the wrapper would have run
+for you:
 
-### Step 3 — Git-ignore the three paths that must never be committed
+```sh
+git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/instructions.git /tmp/agent-core
+/tmp/agent-core/bootstrap.sh --target . --tag "$TAG"
+```
 
-> * **Mandatory**
-> * **Scope:** once per consumer project
-> * **~1 min** · prerequisite: none
-> * **You get:** a `.gitignore` that keeps tokens and machine-local files out of the repository —
->   **before** the first `git add .claude`
+A shallow, single-tag clone is enough — but a clone it must be, and this is why the wrapper makes one
+too: `bootstrap.sh` reads file contents **out of the tag's git objects** (`git show <tag>:<path>`), so it
+needs a real git history next to it. Downloading that one script file cannot work, and neither can
+copying a `.claude/` directory from another repository by hand — that produces no manifest, so the drift
+guard has nothing to check and the central guarantee is simply absent.
 
-`bootstrap.sh` never touches `.gitignore`, so nothing does this for you. Add:
+The one thing this path does **not** give you is the `.gitignore` protection: `bootstrap.sh` never
+touches that file (deliberately — it is also what the unattended CI sync job runs, and a `.gitignore`
+mutation inside a sync commit would be a surprise), so on the hand path you add the three lines
+yourself, **before** your first `git add .claude`:
 
 ```gitignore
 /.claude/secrets/
 /.claude/agent_config.md
 temp_md/
 ```
+
+Step 3 explains what each of the three is for, and how to check the protection actually holds.
+
+### Step 3 — Verify the three protected paths are ignored
+
+> * **Mandatory**
+> * **Scope:** once per consumer project
+> * **~1 min** · prerequisite: Step 2
+> * **You get:** confirmation that tokens and machine-local files stay out of the repository —
+>   **before** the first `git add .claude`
+
+Step 2's `install.sh` already put the three lines below into your `.gitignore`, creating the file if you
+had none. It appends **per line and only where that line is missing** — never rewriting, reordering or
+de-duplicating anything you already had — and names each line it appended in its output, so a re-run
+appends nothing. There is nothing to type here; what is left is confirming the protection holds:
+
+```sh
+git check-ignore -v .claude/secrets/ .claude/agent_config.md temp_md/
+```
+
+Read the output as a checklist: one line per protected path, naming the file, line number and rule that
+matched it — **all three paths must appear**. Ask git about the *rules* rather than about the working
+tree, because at this moment none of the three paths exists yet: the secrets directory arrives in
+Step 7, `agent_config.md` in Step 6's optional tail, and `temp_md/` the first time an Architect stages
+tracker items. Any check that inspects the working tree therefore has nothing to look at and reports
+success just as happily on an empty `.gitignore` — it cannot fail, so it confirms nothing. A path
+missing from the output has no rule behind it; if none of the three matched, the command prints nothing
+at all and exits `1`.
+
+What each line protects — worth knowing, because a line nobody can explain is a line somebody deletes:
 
 * `/.claude/secrets/` — the agent PAT files (Step 7). Miss this line and you commit live tokens the
   first time you stage `.claude`.
@@ -274,7 +290,9 @@ temp_md/
 * `temp_md/` — the Architect's scratch area for staging tracker items before creating them
   (`workflow.md` §7).
 
-Verify with `git status --porcelain .claude` before Step 4: nothing under those paths may appear.
+**If you vendored by hand** — the clone + `bootstrap.sh` path in Step 2 — then nothing added anything:
+`bootstrap.sh` never touches `.gitignore`, deliberately. Add the three lines yourself (that note prints
+them ready to paste), then run the check above.
 
 ### Step 4 — Review and commit the vendored diff
 
@@ -283,32 +301,40 @@ Verify with `git status --porcelain .claude` before Step 4: nothing under those 
 > * **~5 min** · prerequisites: Steps 2 and 3
 > * **You get:** the vendored state committed and pushed, so drift is measurable from here on
 
-What `bootstrap.sh` wrote is exactly three things, and it is worth knowing their names before you look:
+What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their names before you look:
 
 1. **`.claude/`** — the vendored files themselves plus `.claude/instructions.yml` (the checksum
    manifest: `# source:`/`# tag:`/`# layers:` header, then one `sha256  path` line per vendored file),
-   plus the three seeded project-owned files (`workflow_overrides.md`, `project_params.md`,
-   `module-lifecycle_overrides.md` — reported by name in the script's output as "seeded" or "left
-   untouched").
-2. **`.gitlab-ci.yml`** — the agent-core **managed block** (only with the `tooling` layer), delimited by
+   plus eleven of the twelve seeded project-owned files that live under `.claude/` (the full list is the
+   seeding table in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)) —
+   each reported by name in the script's output as "seeded" or "left untouched".
+2. **`CLAUDE.md`** — the twelfth seeded file, and the one that is NOT under `.claude/`: the two-line
+   root import (`# <project> — Project Memory` + `@.claude/AGENTS.md`) that is what actually makes
+   Claude Code load `AGENTS.md` every session. Same never-overwrite contract as the eleven above; an
+   already-existing `CLAUDE.md` is left byte-for-byte alone and the script prints a reminder to add the
+   import by hand instead.
+3. **`.gitlab-ci.yml`** — the agent-core **managed block**, delimited by
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job and the manual
    `sync-instructions` job. Your own jobs are outside it and untouched.
-3. **`.claude/settings.json`** — three hook entries (only with the `tooling` layer) pointing at the
-   vendored `.claude/tooling/hooks/` scripts. Every other key in that file survives: the merge is done
-   with a JSON parser, not `sed`.
+4. **`.claude/settings.json`** — three hook entries pointing at the vendored `.claude/tooling/hooks/`
+   scripts. Every other key in that file survives: the merge is done with a JSON parser, not `sed`.
 
-A fourth file is changed and is **yours**, not the script's: **`.gitignore`**, the three lines you added
-in Step 3. Commit it in the same commit — left behind, the `.claude/secrets/` protection exists only in
+A fifth file is changed, and `bootstrap.sh` is not what changed it: **`.gitignore`** — the three lines
+`install.sh` appended after the vendoring run, or that you added by hand on the no-installer path
+(Step 3). Commit it in the same commit — left behind, the `.claude/secrets/` protection exists only in
 your working copy and never reaches anyone else who clones the repository.
 
 ```sh
-git status   # everything new/changed should be under .claude/, plus .gitlab-ci.yml and .gitignore
-git add .gitignore .claude .gitlab-ci.yml
+git status   # everything new/changed should be under .claude/, plus CLAUDE.md, .gitlab-ci.yml, .gitignore
+git add .gitignore .claude CLAUDE.md .gitlab-ci.yml
 git commit -m "chore: vendor agent-core instructions (core,tooling) @ $TAG"
 git push
 ```
 
-Steps 5-7 add more files under `.claude/` — commit them the same way as you fill them in.
+Step 5 fills `.claude/project_params.md` in, Step 6 fills `.claude/AGENTS.md` and the seven
+`project_patterns.md` files in — all of them already seeded and already part of the commit above — and
+Step 7 adds `.claude/secrets/` (git-ignored, never committed). Commit each edit the same way as you fill
+it in.
 
 ### Step 5 — Fill in `.claude/project_params.md`
 
@@ -334,102 +360,70 @@ Not everything is due at once — the file states a deadline per section:
 | §3, §5, §8 | ship fully answered — change only if your project differs |
 | §2 label vocabulary | ships as what Step 8 provisions, with three per-project slots |
 
+Solo mode — one GitLab user and one `agent.pat` shared by every role — is a permanent, legitimate
+choice for the §7 row above: fill a single row now and see Step 7 for provisioning.
+
 Delete nothing: an empty section reads as "unanswered".
 
 Its two companions need no work unless your project genuinely deviates. `.claude/workflow_overrides.md`
 ships filled with "no deviations"; `.claude/module-lifecycle_overrides.md` ships filled for a project
-**with** modules — if yours has none, that is the one-line §0 override described in Step 2's migration
-note. When you do write an override, number its section by the vendored section it replaces, and say
-*why*: a deviation without a reason is indistinguishable from a mistake, and the next reader will "fix"
-it.
+**with** modules — if yours has none, that is the one-line §0 override described in Step 6 below. When
+you do write an override, number its section by the vendored section it replaces, and say *why*: a
+deviation without a reason is indistinguishable from a mistake, and the next reader will "fix" it.
 
-### Step 6 — Write `AGENTS.md` and the seven `project_patterns.md`
+### Step 6 — Answer `AGENTS.md`; fill in the seven `project_patterns.md`
 
 > * **Mandatory**
 > * **Scope:** once per consumer project
-> * **~30 min** · prerequisite: Step 2 vendored `.claude/templates/`
+> * **~30 min** · prerequisite: Step 2 seeded `.claude/AGENTS.md`, the root `CLAUDE.md` and the seven
+>   role files
 > * **You get:** a loadable always-on contract, and seven roles that will actually start work
 
-`bootstrap.sh` never creates or touches these — their whole content is "what is true about *this*
-project". The `core` layer vendors fill-in skeletons to `.claude/templates/`; **copy** each into its
-destination and replace the `<...>` placeholders. **Never edit the copy under `.claude/templates/`** —
-it is vendored and drift-guarded, so an edit there fails CI and is reverted by the next sync.
+**`.claude/AGENTS.md`, the root `CLAUDE.md` and the seven `.claude/skills/<role>/project_patterns.md`
+files are all already in place — there is nothing to copy or write for any of them.** Step 2's seeding
+wrote every one from `.claude/templates/`, with the VENDORED header and (for `AGENTS.md` and the role
+files) the whole fill-in preamble already stripped, so what you have is the file agents actually read,
+not the template; `CLAUDE.md` has no template at all and was written directly, since its two lines are
+fixed. What is left is answering what each one asks.
 
-```sh
-cp .claude/templates/AGENTS.md .claude/AGENTS.md
-for r in architect coder devops qa reviewer runner tech-writer; do
-  cp ".claude/templates/project_patterns/$r.md" ".claude/skills/$r/project_patterns.md"
-done
-```
+On `.claude/AGENTS.md`, there is one obligation left, and the script's own "seeded" message names it:
+**answer Part 2 §1** (domain, stack) — nothing else can write that for you. Everything else in Part 2
+ships filled with the answer that is correct by default, and Parts 1 and 3 are the vendored contract,
+not yours to touch. No fail-stop guards this file — an unanswered §1 stops nothing and silently lets
+every role guess your domain, which is worse than a halt. Answer it before you dispatch anything.
 
-**Two things to delete in every copy** — you are the copy step here, so nothing removes them for you:
-the `<!-- VENDORED from agent-core@… -->` header on line 1 (your copy is *yours* — that
-banner says the opposite), and the template's fill-in preamble — in `AGENTS.md` everything above the
-first `---`, in a `project_patterns.md` the paragraphs above the first `##` heading. Those are filling
-instructions, not contract, and they do not belong in every session's context. The three **seeded**
-files of Step 2 need neither deletion: `bootstrap.sh` drops that first VENDORED line for you, and they
-have no fill-in preamble at all — their opening paragraphs are the content of your file.
+**If your project has no modules**, `.claude/AGENTS.md` offers the one documented deviation from that
+shape: drop the `@module-lifecycle.md` import and keep only `@module-lifecycle_overrides.md`, whose
+one-line §0 ("not applicable") is then the whole of Part 3. Take it in full — the file names every line
+that asserts the two-file import (its opening paragraph, the two module-lifecycle rows of the routing
+table, the Part 3 lead-in), and each one has to be adjusted with it or the file describes a Part 3 you no
+longer have.
 
-**`.claude/AGENTS.md`** — the always-loaded contract. It imports the vendored `@manifesto.md` as Part 1,
-holds your project's context (domain, stack, which roles you actually use) as Part 2, and imports **both
-halves** of the module lifecycle as Part 3 — `@module-lifecycle.md` first, `@module-lifecycle_overrides.md`
-second, so precedence reads in document order. Copy the template as it is and both are loaded; there is
-no import to wire by hand. Almost all of it ships written; **only Part 2 §1 (domain, stack) is
-something nobody else can write for you**. No fail-stop guards this file — an unanswered slot here stops
-nothing and silently lets every role guess your domain, which is worse than a halt. Answer §1 before you
-dispatch anything.
+The root `CLAUDE.md` needs no answer at all: it is the fixed two-line import (`# <project> — Project
+Memory` + `@.claude/AGENTS.md`, the project name taken from your target directory) that is what actually
+makes Claude Code load `.claude/AGENTS.md` every session — without it, everything else in this chapter is
+inert. **If you already had a `CLAUDE.md` before Step 2**, seeding left it byte-for-byte alone and printed
+a reminder instead: add `@.claude/AGENTS.md` to it by hand — merging into your existing memory file is
+your call, never the script's.
 
-**If your project has no modules**, the template offers the one documented deviation from that shape:
-drop the `@module-lifecycle.md` import and keep only `@module-lifecycle_overrides.md`, whose one-line §0
-("not applicable") is then the whole of Part 3. Take it in full — the template names every line that
-asserts the two-file import (its opening paragraph, the two module-lifecycle rows of the routing table,
-the Part 3 lead-in), and each one has to be adjusted with it or the file describes a Part 3 you no longer
-have.
-
-Nothing loads `AGENTS.md` on its own: Claude Code reads `CLAUDE.md` at the repository root, and that
-file imports it. If you have no `CLAUDE.md` yet, two lines are enough:
-
-```markdown
-# <project> — Project Memory
-@.claude/AGENTS.md
-```
+Open each role's `project_patterns.md` file directly and answer what it asks — the full seeding
+mechanic (what got stripped, from which template) is the seeding table in
+[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics). If a dispatched
+role hits an unanswered `<...>` in its own file, it HALTs and returns the question instead of guessing —
+fill the value in and re-dispatch it, the same fail-stop shape `project_params.md` already uses
+(Step 5).
 
 **`.claude/skills/<role>/project_patterns.md`** — one per vendored role (`architect`, `coder`, `devops`,
 `qa`, `reviewer`, `runner`, `tech-writer`): the stack- and project-specific facts that role's generic
 `SKILL.md` deliberately leaves out. **This is mandatory, not optional:** every `SKILL.md` fail-stops —
-halts and refuses to work — the moment its own `project_patterns.md` is absent or empty.
+halts and refuses to work — the moment its own `project_patterns.md` is absent or empty, and equally the
+moment a value it actually needs from that file is still in `<...>` placeholder form.
 
-*Worked example 1 — an ordinary role on an ordinary project* (the Coder on a Java service; the template
-sections stay, the `<...>` go away):
-
-```markdown
-# Coder — Project Patterns (acme-billing)
-
-## Target language & toolchain
-* Language / version: Java 21
-* Build tool: Maven — build command: `mvn -q -DskipTests package`
-* Source roots the Coder may touch: `billing-core/src/main/java`, `billing-api/src/main/java`;
-  off-limits: `billing-legacy/**` (frozen, see AGENTS.md Part 3)
-
-## Style & idiom
-* Naming / package conventions: `.claude/stack/java/` as written; packages `com.acme.billing.<module>`
-* Immutability: entities are records; collections returned as `List.copyOf(...)`
-* Constructor injection only — a field `@Autowired` is rejected on sight
-
-## Exception idiom (SKILL §3)
-* Base type: `IllegalArgumentException` for contract violations, `BillingException` for domain failures
-* Validation placement: fail-fast in constructors and builders, never in getters
-* Message contract: name the violated rule and the offending value
-
-## Test stack for new code (SKILL §6)
-* Frameworks: JUnit 5 + AssertJ
-* Location / naming: `src/test/java`, `<ClassName>Test`
-* Run a single test: `mvn -q -Dtest=InvoiceServiceTest test`
-
-## Quality gate before every commit
-* Cheap leg (`manifesto.md` §7): `mvn -q -DskipTests package` — must be warning-clean.
-* Known noise: none.
-```
+*Worked example 1 — an ordinary role on an ordinary project* fills every seeded section with real
+values (language/toolchain, style/idiom, exception idiom, test stack, gate command) instead of leaving
+`<...>` in place. Those sections are already sitting in the seeded file, sourced from
+`.claude/templates/project_patterns/<role>.md`; there is no separate worked copy in this README, to
+avoid drifting from the template that generates them.
 
 *Worked example 2 — a role with nothing to say.* Two one-line answers are legitimate, and they mean
 different things, so pick the true one rather than the convenient one. Keep both phrases **verbatim**,
@@ -453,8 +447,8 @@ A missing file is indistinguishable from a forgotten one, and the fail-stop cann
 which is why "not used here" still needs a file that says so.
 
 **Optional tail — `.claude/agent_config.md`** (skip this if you are happy being addressed in English).
-Machine-local, never committed (Step 3 already ignored it), copied from `.claude/templates/agent_config.md`
-and holding one key read by `manifesto.md` §0:
+Machine-local, never committed (Step 3's `.gitignore` protection covers it), copied from
+`.claude/templates/agent_config.md` and holding one key read by `manifesto.md` §0:
 
 ```
 communication_language: en
@@ -509,14 +503,16 @@ dispatch under whatever identity happens to be logged in and misattribute everyt
 
 > * **Mandatory**
 > * **Scope:** once per consumer project
-> * **~5 min** · prerequisites: `curl`, a PAT with `api` scope, Step 5's §1 coordinates
+> * **~5 min** · prerequisites: `curl`, a PAT with `api` scope, Step 5's §1 coordinates, and Step 2's
+>   vendored `.claude/tooling/`
 > * **You get:** the exact label spellings the whole status lifecycle is built on
 
 The vendored instructions assume a fixed label taxonomy on your GitLab project, and the spellings are a
-contract the roles depend on — not decoration. One script creates whatever is missing, idempotently:
+contract the roles depend on — not decoration. One script creates whatever is missing, idempotently. It
+is the copy Step 2 vendored into your own repository, so nothing has to be kept around from the install:
 
 ```sh
-GITLAB_TOKEN=<your-pat> /tmp/agent-core/tooling/provision-tracker.sh \
+GITLAB_TOKEN=<your-pat> .claude/tooling/provision-tracker.sh \
   --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run
 ```
 
@@ -538,8 +534,8 @@ parameter set, seven roles that will start work, provisioned identities, and a t
 match what the instructions assume. Open a Claude Code session and dispatch.
 
 **Nothing below this line is required to start.** Chapter 3 adds one optional capability, chapter 4
-describes what the machinery already does on its own, and chapter 5 is reference material for when
-something surprises you.
+describes what the machinery already does on its own, and chapter 5 points at the reference material
+(`docs/reference.md`) for when something surprises you.
 
 ---
 
@@ -547,11 +543,12 @@ something surprises you.
 
 Optional in full. It buys you one thing: re-vendoring at a newer agent-core tag becomes a ▶ button on a
 GitLab pipeline — no local checkout, no tag bookkeeping — which opens a bump-MR you review and merge.
-Without it you re-vendor by re-running Step 2, or with the `/sync-instructions` slash command described
-at the end of this chapter, which needs no CI at all.
+Without it you re-vendor by repeating Steps 1-2 with the newer release's `install.sh` (the tag is baked
+into that file, so it is the newer release's copy you need), or with the `/sync-instructions` slash
+command described at the end of this chapter, which needs no CI at all.
 
-The job itself was already wired into `.gitlab-ci.yml` by Step 2 (with the `tooling` layer). What is
-missing is a credential, because `CI_JOB_TOKEN` cannot push a branch or open a merge request.
+The job itself was already wired into `.gitlab-ci.yml` by Step 2. What is missing is a credential,
+because `CI_JOB_TOKEN` cannot push a branch or open a merge request.
 
 ### Mint the group access token and the CI/CD variable
 
@@ -574,22 +571,12 @@ group (or move the project into one) first.
 6. Key: `AGENT_CORE_SYNC_TOKEN`. Value: the token from item 4 above. Check **Protect variable** and
    **Mask variable**. Save.
 
-**How much access this token needs depends on where agent-core itself lives**, and that is decided by
-host, not by group. `sync-instructions.sh` sends `AGENT_CORE_SYNC_TOKEN` to the agent-core clone URL
-(read from `.claude/instructions.yml`'s `# source:` line — Step 2's `--source-url`) **only** when that
-URL's host matches your own CI host (`CI_SERVER_URL`) exactly; every other host is cloned anonymously.
-With the canonical default, that never matches your own instance, so the token reads exactly **one**
-repository — your own consumer project, to push the sync branch and call the MR REST API — and Developer
-on the owning group is enough.
-
-The two-repository case still exists, but only when you self-host or fork agent-core onto **the same
-GitLab instance** as your consumer project (via `--source-url`): then the token is sent to that clone
-too and needs read access there as well, same group or not. A fork on a **different** host is not
-reachable by this token however much access you grant it there — the same host check that keeps the
-token off the public canonical repository keeps it off any other foreign host — so that clone stays
-anonymous and fails against a private fork with a 401/404. That configuration (a private agent-core fork
-on a host other than your consumer project's GitLab instance) does not work with the sync button as
-shipped: either host the fork on the same instance, or make its clone URL publicly readable.
+**How much access this token needs depends on where agent-core itself lives**, decided by host, not by
+group: the token is sent only to your own consumer instance (Developer on the owning group is enough),
+never to a different host. A same-instance agent-core fork (via `--source-url`) also receives it and
+needs read access there too. A private fork on a **foreign** host does not work with the sync button as
+shipped, however much access you grant it there — either host the fork on the same instance, or make its
+clone URL publicly readable.
 
 Because you checked **Protect variable**, GitLab injects `AGENT_CORE_SYNC_TOKEN` only into pipelines on
 a **protected** ref. Press the manual `sync-instructions` button on a pipeline of your default
@@ -626,15 +613,11 @@ This reference deployment's `external_url` is `http://localhost:8929`, which ins
 container resolves to the container itself, not the coordinator — so every endpoint the sync job dials
 fails with "Failed to connect to localhost port 8929".
 
-**Why this cannot be autodetected — do not repeat the experiment.** The intuition is that the runner
-already knows a working address, because it cloned the repository before your job body ran. It does:
-`clone_url` in the runner's own `config.toml`. But that value is runner-side configuration consumed by
-GitLab Runner for its own git operations, and it is **never communicated to the job**. Every predefined
-variable that names a coordinator address — `CI_SERVER_URL`, `CI_SERVER_HOST`, `CI_SERVER_FQDN`,
-`CI_API_V4_URL`, `CI_PROJECT_URL`, `CI_REPOSITORY_URL` — is built from `CI_SERVER_HOST`/`PORT`/`PROTOCOL`
-and resolves to the unreachable `external_url`. This was established here by full job-environment dumps
-from real pipelines, not by reasoning: the override is **structurally unavoidable** on this class of
-deployment, not an unimplemented convenience.
+**Why this cannot be autodetected — do not repeat the experiment.** Every predefined CI variable that
+names a coordinator address (`CI_SERVER_URL`, `CI_SERVER_HOST`, `CI_SERVER_FQDN`, `CI_API_V4_URL`,
+`CI_PROJECT_URL`, `CI_REPOSITORY_URL`) is always built from `external_url`, and the runner's own working
+clone address is never passed to the job, so the override variable above is structurally unavoidable, not
+an unimplemented convenience.
 
 ### Pressing it, and the local counterpart
 
@@ -647,14 +630,14 @@ of creating a second, divergent commit.
 
 The same capability exists locally as the **`/sync-instructions`** slash command — useful from an open
 Claude Code session with no pipeline in the loop, optionally with a tag argument
-(`/sync-instructions v1.3.3`) to pin a specific tag instead of resolving the latest. It runs the very
+(`/sync-instructions <tag>`) to pin a specific tag instead of resolving the latest. It runs the very
 same vendored script; its preconditions are: (a) a personal token with `api` + `write_repository`
 scopes, discovered from an exported `AGENT_CORE_SYNC_TOKEN`/`GITLAB_TOKEN` or via
 `glab auth status --show-token`; (b) `glab` authenticated against this project's GitLab host; (c)
 `git config user.name`/`user.email` set in this working copy; (d) a clean working tree — the command
 refuses a dirty one, and on success leaves you switched to `chore/agent-core-<tag>`.
 
-Mechanics of both are in [chapter 5](#the-tooling-layer--mechanics).
+Mechanics of both are in [`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics).
 
 ---
 
@@ -684,22 +667,16 @@ vendored-only and guarded whole, `.claude/commands/` is a shared namespace — a
 keep there stays yours.
 
 **Your own files under `.claude/` sit outside that set by design** and never trip this check, even
-though they too live under `.claude/`: `AGENTS.md`, every role's `project_patterns.md`, `agent_config.md`,
-your own slash commands, and — the sharpest case — the three seeded files
-(`workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md`). You are *expected* to
-edit those three; guarding them would turn every honest answer into a red pipeline.
+though they too live under `.claude/`: `agent_config.md`, your own slash commands, and — the sharpest
+case — eleven of the twelve seeded files (the full list is the seeding table in
+[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). The twelfth, the
+root `CLAUDE.md`, sits outside `.claude/` altogether, so it was never in scope for this guard to begin
+with. You are *expected* to edit all twelve; guarding them would turn every honest answer into a red
+pipeline.
 
 So a red `instructions-drift` says one of exactly two things: someone edited a vendored file in place
 (fix it upstream instead — [chapter 6](#6-contribution-rule)), or your `.claude/` tree is out of sync
 with its own manifest (re-run the sync).
-
-**One trap worth calling out, because it produces a red pipeline with no obvious cause:** the guard's
-expected-file enumeration includes `.claude/field-notes.md`, added to the `core` layer in `v1.1.0`. If
-your consumer was vendored before `v1.1.0` and you re-sync onto `v1.1.0` or later through the normal
-path (`bootstrap.sh` / `apply.sh` / the button / `/sync-instructions`), the file is added automatically
-and nothing further is needed. But if your `.claude/` tree was ever hand-maintained or partially copied
-outside that path, the first re-vendor onto `>= v1.1.0` fails on a genuinely **missing** file rather
-than a hash mismatch — re-running the sync (never a hand-added file) is the fix.
 
 ### The stale-pin warning
 
@@ -733,338 +710,14 @@ anything short of unambiguous does not, and the Architect asks instead.
 
 ## 5. Reference
 
-Everything below explains *why* the steps above work. **None of it is required reading to install** —
-if you needed it for that, chapter 2 is at fault and that is a defect worth reporting.
+Everything that used to live here explains *why* the steps above work, and has moved to
+[`docs/reference.md`](docs/reference.md) so this README fits a single Read call. **None of it is
+required reading to install** — if you needed it for that, chapter 2 is at fault and that is a defect
+worth reporting.
 
-### The layer seam: which files are mine
-
-* **`core/`** — project-agnostic, stack-agnostic behavioral contract, copied **verbatim** into every
-  consumer:
-  * `core/manifesto.md` — the portable AI-behavior core (role routing, subordination,
-    zero-hallucination, commit/push discipline, single-role-per-session).
-  * `core/skills/<role>/SKILL.md` — the behavioral contract for each of the seven roles (`architect`,
-    `coder`, `devops`, `qa`, `reviewer`, `runner`, `tech-writer`): *how* the role behaves, never *what*
-    stack or project it works on.
-  * `core/agents/<role>.md` — thin per-role dispatch loaders (model, tool allowlist, the
-    role-load/auth boilerplate for a dispatched sub-session). The Architect is never dispatched as a
-    sub-agent, so there is no `architect.md` here.
-  * `core/field-notes.md` — portable GitLab CE + `glab` CLI + Claude Code operating mechanics (silent
-    API no-ops, shell-quoting/encoding traps, shared-credential and git-identity clobbering, CI-wait
-    discipline): what any consumer of this exact toolchain would otherwise re-learn per project.
-    `manifesto.md` §9 makes reading it a mandatory gate before any tracker mutation or git/glab work.
-  * `core/workflow.md` — the portable **workflow methodology** §1-§12 (work-item taxonomy, status
-    lifecycle and handoff, branch-per-task, commit discipline and proof of work, the MR/merge gate, the
-    scratch-file gate, durable documentation, agent identities, hooks, orchestrated dispatch, the
-    release checklist). Vendored to `.claude/workflow.md`, so a consumer's workflow contract updates by
-    re-vendoring instead of fossilizing at whatever was hand-written on day one. It carries no project
-    facts: those live in `workflow_overrides.md` and `project_params.md`.
-  * `core/module-lifecycle.md` — the portable **module lifecycle & review closure** model §0-§5 (§0
-    applicability, §1 the module map, §2 Active/Frozen, §3 freezing, §4 the Bucket A / Bucket B closure
-    rule, §5 changing a Frozen module). Vendored to `.claude/module-lifecycle.md`. The `AGENTS.md`
-    template (Step 6) imports it and its project-owned counterpart as **Part 3** — the model, then
-    `@module-lifecycle_overrides.md`, so precedence reads in document order — which is why a consumer
-    that copied that template has both halves loaded without wiring anything. It answers exactly one
-    question — *when does review on a piece of the codebase stop?* — and a project with no modules
-    switches the whole model off with a one-line §0 override, or drops the model import entirely and
-    keeps that override as the whole of Part 3.
-  * `core/templates/` — skeletons for the project-specific files the portable layer references but can
-    never ship filled in: `workflow_overrides.md`, `project_params.md` and
-    `module-lifecycle_overrides.md` (→ **seeded** by `bootstrap.sh`, see below), plus `AGENTS.md`,
-    `agent_config.md` and `project_patterns/<role>.md` (→ **copied by hand**, Step 6). They are vendored
-    like any other `core/` file — so they land under `.claude/templates/` and are drift-guarded — and are
-    meant to be copied/seeded out and filled in, never edited in place.
-  * `core/task-close.md` — portable Task-close procedure and structured execution report schema
-    (`kekrop-task-report/1`): raw-first data principles, mined-at-close fields (review/QA threads,
-    pipelines, code diff), recorded-live dispatch entries, and the blocked-label sweep. Project-specific
-    bindings (tracker host/project id in `.claude/project_params.md`, route/status taxonomy in
-    `.claude/workflow.md` §3 plus any `workflow_overrides.md` delta) live in the consumer, while
-    severity thread-tag conventions live in `project_patterns.md`.
-  * `core/commands/dispatch.md` and `core/commands/close.md` — the two human gates (chapter 4). They
-    ship with the always-selected `core` layer — not the optional `tooling` layer — because the gates
-    the portable `manifesto.md` §1/§9 texts point at must exist in every consumer regardless of which
-    optional layers it vendors. Landing at `.claude/commands/` uses the ordinary `core/*` prefix-strip
-    mapping, the same one every other `core/` file uses — no separate carve-out is needed for these two,
-    unlike `tooling/commands/sync-instructions.md` below.
-* **`tooling/`** — the executable layer: the machinery a consumer needs to *keep* its vendored
-  instructions honest and in sync. Unlike `core/` and `stack/<name>/` it ships scripts, not prose, but it
-  is vendored exactly like them (into `.claude/tooling/`, under the same manifest and the same drift
-  guard), so the tooling cannot drift per consumer either. Today: `tooling/apply.sh` (the sync entry
-  point every consumer trampoline calls), `tooling/instructions-drift.sh` (the CI drift guard),
-  `tooling/sync-instructions.sh` (the CI sync button), `tooling/commands/sync-instructions.md` (its
-  local slash-command counterpart — the one destination-mapping carve-out described below),
-  `tooling/provision-tracker.sh` (one-shot tracker label provisioning) and `tooling/hooks/` (the
-  `session-hygiene.cjs` PreToolUse guard, the `architect-default.txt` SessionStart text, and the
-  `version-check.cjs` SessionStart pin-vs-latest warning).
-* **`stack/<stack>/`** — stack-specific instruction facts, still project-agnostic. `stack/java/` today
-  (Maven/JUnit5/AssertJ conventions); other stacks land as they are onboarded. A consumer vendors
-  `stack/<stack>/` as its own selected layer, chosen in `--layers`, not by a pointer from a core
-  `SKILL.md`: `core/` is copied verbatim into every consumer, so it cannot carry a consumer-specific
-  reference without drifting. Stack-layer facts reach a role through that consumer's own
-  `project_patterns.md`, which stays per-project.
-* **What never lives here (by design).** Anything project-specific — the project-context part of a
-  consumer's `AGENTS.md`, its `workflow_overrides.md`, `project_params.md` and
-  `module-lifecycle_overrides.md` (seeded once from the templates here, then owned by the consumer),
-  each role's `project_patterns.md`, and the git-ignored `agent_config.md` — stays **per-project**. This
-  repository has no opinion on a specific project's module map, tracker host, or release mechanics; it
-  carries only what is true across every consumer.
-
-### `bootstrap.sh` — flag reference and mechanics
-
-`bootstrap.sh` (repo root, bash) is the "reuse by instruction" entry point: it vendors the selected
-layers from a pinned tag of THIS repository into a consumer's `.claude/`, stamping every vendored file
-with the VENDORED header (except `.txt` hook payloads, see below) and writing a checksum manifest the
-consumer's own CI can verify without ever talking to this repository.
-
-```sh
-./bootstrap.sh --target <path-to-consumer-repo> --layers core,tooling,stack/java --tag <tag>
-```
-
-**This flag set is part of this repository's public API**, together with the manifest format and the
-vendored destination paths: an incompatible change to any of them — one that makes an existing
-consumer's re-vendor fail — is a **major** version bump, never a quiet one.
-
-* `--target` — the consumer repository's working copy; its `.claude/` directory is created/updated in
-  place. Required.
-* `--layers` — comma-separated layer list. `core` is (almost) always selected; `tooling` is added by any
-  consumer that wants the sync/drift/hook machinery; `stack/<name>` is added per the consumer's stack.
-  **Required on a first run only** — on a re-sync it is read back from the target's existing
-  `.claude/instructions.yml` (`# layers:`), so a trampoline needs nothing but `--target` and `--tag`.
-  Passing it explicitly on a re-sync is how a layer is added or dropped.
-* `--tag` — the pinned tag to vendor from. Required. Vendoring is **never** done off a branch tip —
-  always a tag, so what a consumer runs under is explicit and changes only by a deliberate re-run, never
-  silently under a running task. The tag must exist in `--source`'s history and must actually carry every
-  selected layer: `tooling/` ships from `v1.3.0` on, so vendoring it from `v1.2.0` or older fails with
-  `ERROR: layer 'tooling' is empty (or does not exist) at tag …`.
-* `--source` (optional) — this repository's own working copy, if `bootstrap.sh` is not being run from
-  inside it (defaults to the directory containing the script). Used only to read the pinned tag's file
-  contents.
-* `--source-url` (optional) — the URL recorded on the manifest's `# source:` line. Defaults to this
-  repository's canonical clean URL and never trusts a working copy's `origin` remote for this purpose: an
-  `origin` remote can carry a live embedded credential, or (under an in-network CI rewrite) a host alias
-  that only resolves from inside a job container — neither belongs in a file a consumer commits. Whatever
-  ends up recorded — the default or an explicit override — has any `user[:pass]@` userinfo stripped
-  before it is written, so that line always stays the real, externally-usable clone URL.
-* `-h` / `--help` — print the usage block and exit.
-
-**Preflight, before the first byte is written.** `node` must be present when `tooling` is selected; every
-selected layer must exist and be non-empty at the tag; the target's `.gitlab-ci.yml` must not have a
-begin marker without an end marker; and it must not define its own top-level `instructions-drift:` or
-`sync-instructions:` job outside the managed block. Each of these is a hard stop that leaves the target
-untouched — a check that fired later would leave a half-wired repository behind.
-
-**What it does, mechanically.** Reads every file of the selected layers at the pinned tag (via
-`git show`, never checking out the tag as a working tree — safe to run from any branch, including a dirty
-one) and copies each to its mapped destination under `<target>/.claude/` with the VENDORED header
-inserted. Destination mapping is `.claude/<layer-path>` verbatim, with two carve-outs: the `core/` prefix
-is stripped (its content lands directly under `.claude/`), and `tooling/commands/*` also drops its layer
-prefix, landing at the fixed `.claude/commands/` path Claude Code itself requires for slash-command
-discovery (a product constraint, not a project choice) rather than under `.claude/tooling/commands/` like
-the rest of the layer. It then computes the sha256 of each vendored file **as it lies on disk** (header
-included) and (re)writes `<target>/.claude/instructions.yml` — a `sha256sum(1)`-compatible manifest
-(`#`-prefixed lines are a comment header carrying the source repo, the pinned tag and the layer set;
-every other line is `sha256  path`, verifiable directly with `sha256sum -c --strict
-.claude/instructions.yml`, no `yq`/`python` needed anywhere, including in CI).
-
-The **VENDORED header** is written in each file's own comment syntax — an HTML comment for markdown, `#`
-for shell, `//` for JavaScript — and placed after a shebang line or a markdown frontmatter block when
-there is one, so a vendored script stays executable and a vendored `SKILL.md` keeps its frontmatter
-first. One carve-out: a `.txt` hook payload (e.g. `tooling/hooks/architect-default.txt`) gets no header
-at all, because that file is read verbatim into a live session's stdout (a SessionStart hook) and there
-is no plain-text comment syntax that would stay invisible there — it is still hashed as-is into the
-manifest and stays covered by the drift guard, so nothing is lost; the header was informational only.
-
-The **executable bit** is carried across both ways for files that have it at the tag: a filesystem
-`chmod +x`, and — when the target is a git working tree — an explicit `git add --chmod=+x` **in the
-target's git index**. The second is needed on a `core.filemode=false` checkout (the default on a Windows
-clone), where git ignores the on-disk bit and a later `git add -A` would stage the file as non-executable
-regardless. Note the side effect: on every platform, those files are left **staged** in the target's
-index.
-
-It also **prunes**: any path listed in the consumer's previous `instructions.yml` that the new vendored
-set no longer contains (a file dropped or renamed between tags, or a whole layer removed from `--layers`)
-is deleted and reported. The candidate set is exactly the old manifest's path list — never a walk of
-`.claude/` — so nothing the consumer owns can be caught by it, and the sync leaves a tree matching the
-new manifest exactly.
-
-**Seeding (post-vendoring, runs regardless of `--layers`).** It copies **three** project-owned files from
-the `.claude/templates/` versions it has just vendored, with the VENDORED header stripped — the seeded
-copy belongs to the consumer, so a "do not edit here" banner on it would say the exact opposite of what
-it is for:
-
-| Seeded to | From | What the script tells you |
-|---|---|---|
-| `.claude/workflow_overrides.md` | `.claude/templates/workflow_overrides.md` | ships filled with "no deviations" — edit only where this project genuinely differs |
-| `.claude/project_params.md` | `.claude/templates/project_params.md` | **open it and fill it in** (a role HALTs on a value still in `<...>` form) |
-| `.claude/module-lifecycle_overrides.md` | `.claude/templates/module-lifecycle_overrides.md` | ships filled for a project **with** modules — if this one has none, say so in its one-line §0 override |
-
-The three obligations are genuinely different, which is why the script reports them in three different
-sentences rather than one blanket "fill it in". Seeding happens **only when the destination does not
-exist**: an existing file is reported and left byte-for-byte alone, never overwritten, because a
-consumer's filled-in tracker id, agent identities and recorded deviations are irreplaceable by anything
-this script knows. None of the three is listed in `instructions.yml`, so all three are deliberately
-outside the drift guard — editing them is what they are for. When a template is absent (the layer
-carrying it was not selected, or the pinned tag predates it) that file is silently skipped, which is not
-an error.
-
-That never-overwrite rule protects only these three destinations — **it does not protect a hand-written
-`.claude/module-lifecycle.md`**, which is a vendored path now and is replaced by the copy step above. See
-Step 2's migration note for the semantic flip that causes and what to do about it.
-
-**Wiring (only when the `tooling` layer is selected).** After vendoring, `bootstrap.sh` connects the
-layer to the consumer, idempotently:
-
-* `.gitlab-ci.yml` — an agent-core **managed block**, delimited by `# >>> agent-core managed block …` /
-  `# <<< agent-core managed block …`, carrying **two** jobs:
-  * `instructions-drift`, which runs `sh .claude/tooling/instructions-drift.sh`;
-  * `sync-instructions` (`when: manual` — the button), which runs `bash .claude/tooling/sync-instructions.sh`.
-
-  A re-run replaces only the block and never touches the consumer's own jobs; the file is created if
-  absent. Both jobs' stage is picked from the consumer's own `stages:` list (`verify` if present, else
-  `test`, else the first stage; `test` when there is no `stages:` key at all — it is part of GitLab's
-  default stage list). When there is no consumer YAML to pick from — the file was absent, or holds
-  nothing but comments, the ordinary case for a new consumer — nothing is detected at all: the stage is
-  `verify` and the managed block declares that `stages:` list itself. Marker matching tolerates a
-  CRLF-stored file, so a Windows-edited consumer does not accumulate a second block per sync. No
-  `include: project: … ref:` is ever emitted for
-  `instructions-drift`: that would be a **second pin** drifting away from the manifest, and the drift
-  guard is deliberately self-contained (it reads only files already in the repo, no network at CI time).
-  `sync-instructions` is the one deliberate exception — pressing that manual button does talk to the
-  network, by design.
-* `.claude/settings.json` — three hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
-  SessionStart `architect-default.txt` with no matcher; SessionStart `version-check.cjs` on the `startup`
-  matcher) pointing at the vendored `.claude/tooling/hooks/` paths. The merge is done with `node` (a JSON
-  parser, not `sed`) so every other key survives; an older hand-copied entry pointing at
-  `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
-
-Both wiring writers rewrite a file only when the result actually differs, and the seeding step writes
-nothing at all once the three project-owned files exist, so **a re-run at the same tag is a
-byte-identical no-op**.
-
-`bootstrap.sh` itself is **not** vendored into a consumer — the vendored *content* always comes from the
-pinned tag, and so does `tooling/apply.sh`, which the consumer's trampoline runs out of a fresh clone of
-this repository at that tag.
-
-### The `tooling` layer — mechanics
-
-`bootstrap.sh` is the low-level vendoring engine. What a consumer actually invokes is `tooling/apply.sh`,
-run **from a clone of this repository checked out at the tag being applied**:
-
-```sh
-# The whole of a consumer-side entry point (CI sync-button job, slash command):
-git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/instructions.git /tmp/agent-core
-/tmp/agent-core/tooling/apply.sh --target "$PWD" --tag "$TAG"
-```
-
-**The trampoline contract.** A consumer never carries sync logic of its own — its entry points are
-3-5-line trampolines that clone this repository at the target tag and hand over to the `apply.sh` *of
-that tag*. The logic for tag X therefore always ships with tag X: no self-update problem, no
-manifest-format migration to negotiate, and no logic fork between the CI job and the slash command.
-
-`tooling/apply.sh --target <repo> --tag <tag> [--layers …] [--source …] [--source-url …]`:
-
-1. resolves the layer set (`--layers`, else the target manifest's `# layers:` line);
-2. switches the target repo to branch `chore/agent-core-<tag>` (created off the current HEAD if absent) —
-   the target's working tree must be clean, so the resulting commit is the sync and nothing else;
-3. delegates the vendoring and the CI/settings wiring to `bootstrap.sh` (it never re-implements them);
-4. self-checks the result by running the freshly vendored drift guard;
-5. commits, with an English message recording the pin bump and the layer set.
-
-It deliberately does **not** push and does **not** open a merge request: those belong to the entry points
-that own the credentials and the review flow. Running it locally has no side effect outside the target
-working copy.
-
-**Drift guard.** `tooling/instructions-drift.sh` is the CI-side enforcement of "instructions are never
-edited in place": it verifies every manifest hash (`sha256sum -c --strict`) *and* diffs the vendored file
-set on disk against the manifest's file list, so an orphan or a hand-edited file fails the pipeline
-(chapter 4 lists the path set it walks). It is self-contained — `sh` + coreutils + `awk`, no network, no
-`yq`/`python`. Two call sites, one file: a consumer runs the vendored copy
-(`sh .claude/tooling/instructions-drift.sh`, wired by the managed block), while agent-core itself runs it
-from source (`sh tooling/instructions-drift.sh`), its own `.claude/` being vendored from an older pinned
-tag.
-
-**The sync button (`sync-instructions`).** A `when: manual` CI job in the same managed block, running the
-vendored `tooling/sync-instructions.sh`. On top of the `apply.sh` trampoline contract it:
-
-1. resolves the tag to sync to — the `AGENT_CORE_TAG` pipeline variable if set, else the **latest** tag of
-   agent-core (`git ls-remote --tags` + version sort);
-2. reads the agent-core URL from the consumer's own `.claude/instructions.yml` `# source:` line (the
-   single pin — no second hardcoded URL in the job);
-3. clones agent-core at that tag and runs *that clone's* `tooling/apply.sh --target "$PWD" --tag <tag>`,
-   exactly per the trampoline contract — no sync logic of its own;
-4. if `apply.sh` produced no commit (the consumer is already at that tag), exits `0` with an explicit
-   "already up to date" message rather than failing on an empty diff;
-5. otherwise pushes the result branch (`chore/agent-core-<tag>`) back to the consumer and opens a bump-MR
-   via the REST API, **skipping MR creation gracefully** if one is already open for that branch — a
-   re-press before the first MR is merged fetches the existing branch first, so `apply.sh` continues from
-   it (finds no drift, commits nothing) instead of creating a second, divergent commit that a plain push
-   would reject.
-
-**Credentials.** The job needs the masked, protected, group-level `AGENT_CORE_SYNC_TOKEN` (Developer,
-scopes `api` + `write_repository`) — `CI_JOB_TOKEN` cannot push. It always pushes the result branch and
-calls the MR REST API against this consumer's own instance. Cloning agent-core is credentialed with the
-same token **only when** the agent-core source host (the manifest's `# source:` line) matches this
-consumer's own CI host (`CI_SERVER_URL`) — compared on the raw, **pre-rewrite** values of both, before
-any `AGENT_CORE_CI_SERVER_URL` override is applied to either side. Comparing post-rewrite values would be
-a tautology the moment that override is set, since the override always retargets this consumer's own CI
-host onto its in-network alias, making the two sides equal by construction no matter where agent-core
-actually lives. On the raw comparison: a match is the self-hosted-on-the-same-instance case; any other
-host (a public, credential-free agent-core repository being the common one) is cloned anonymously, so a
-token scoped to this consumer's instance is never sent to a host it was never provisioned for — which
-would otherwise get a 401 instead of the anonymous 200 an unauthenticated clone gets. The job fails fast
-with a clear message if the variable is unset, before touching anything.
-
-**In-network URL override.** The optional group-level `AGENT_CORE_CI_SERVER_URL` (chapter 3) makes
-`sync-instructions.sh` rewrite the scheme+host+port of this consumer's own two endpoints — the push URL
-built from `CI_SERVER_URL` and the MR REST base built from `CI_API_V4_URL` — unconditionally, keeping
-each URL's own path part. The agent-core source endpoint is rewritten too, but only when it already names
-this consumer's own CI host on the same pre-rewrite comparison the credential decision uses: a genuinely
-foreign agent-core source (the public canonical repository being the common case) is left untouched
-rather than retargeted onto the in-network alias, which would otherwise clone the wrong repository
-entirely. The variable must be a bare `scheme://host[:port]` base (http/https only) — anything else is
-rejected with an error. It is not provisioned by `bootstrap.sh`.
-
-**Git identity (CI).** The Runner configures push credentials (`credential.helper` / `http.extraheader`)
-but never a `user.name`/`user.email` — a bare CI image has neither, and `apply.sh`'s commit step would
-fail on it. `sync-instructions.sh` sets a local (non-`--global`) identity on the target checkout before
-delegating, from the predefined `GITLAB_USER_NAME` / `GITLAB_USER_EMAIL` job variables (falling back to a
-generic `agent-core sync` identity if those are ever absent), so the resulting commit is attributed to
-whoever pressed the button.
-
-**Image.** `alpine:3.20` with `bash git coreutils diffutils nodejs curl` installed via `apk` (mirroring
-the `instructions-drift` job's style) — `node` because `apply.sh`/`bootstrap.sh` need it whenever the
-`tooling` layer is selected, which it always is here by construction.
-
-**The sync command (`/sync-instructions`).** The local, working-copy counterpart of the button, vendored
-as `tooling/commands/sync-instructions.md` → `.claude/commands/sync-instructions.md` (the one
-destination-mapping carve-out). **Zero logic fork with the button:** the command synthesizes the same
-CI-shaped environment (`CI_SERVER_URL`, `CI_API_V4_URL`, `CI_PROJECT_ID`, `CI_PROJECT_PATH`,
-`CI_DEFAULT_BRANCH`, `GITLAB_USER_NAME`/`GITLAB_USER_EMAIL`) from the working copy's own git remote and
-`glab`, then runs the **same, unchanged** vendored `.claude/tooling/sync-instructions.sh`. Three
-differences from the button, all by design:
-
-* **Credential.** The button's `AGENT_CORE_SYNC_TOKEN` is a CI-only group variable; the command instead
-  reads the *current user's own* personal token (an already-exported `AGENT_CORE_SYNC_TOKEN` or
-  `GITLAB_TOKEN`, else `glab auth status --show-token`) — same scopes, never the shared group secret.
-* **No in-network URL override.** That rewrite exists only because a CI job runs inside a docker
-  container that cannot reach GitLab's own `external_url`; a local session talks to the real,
-  externally-reachable host directly, so no rewrite is needed or applied.
-* **Working-copy visibility.** It requires a clean working tree (`apply.sh`'s own precondition) and
-  **leaves the working copy switched to `chore/agent-core-<tag>`** when it produces a sync — the same
-  branch switch the button does inside its throwaway CI checkout, but visible here because this working
-  copy is the one being synced. It never merges the resulting bump-MR; review its diff first, same as the
-  button.
-
-**Tracker provisioning.** `tooling/provision-tracker.sh` creates the label taxonomy the vendored
-instructions assume (Step 8), with colors and descriptions baked in:
-
-```sh
-GITLAB_TOKEN=<pat> tooling/provision-tracker.sh --project <id-or-encoded-path> --host <base-url> [--dry-run]
-```
-
-It only ever creates absent labels (never edits or deletes), so re-running it is a no-op, and `--dry-run`
-prints the exact delta without a single write call. `module::*` labels are **not** provisioned — agents
-record them during real work, as modules actually appear — and neither are the group-level `repo::*`
-labels shared across the group.
+* [The layer seam: which files are mine](docs/reference.md#the-layer-seam-which-files-are-mine)
+* [`bootstrap.sh` — flag reference and mechanics](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)
+* [The `tooling` layer — mechanics](docs/reference.md#the-tooling-layer--mechanics)
 
 ---
 

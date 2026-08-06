@@ -9,12 +9,6 @@ template — the "no modules at all" one.
 
 Its vendored companion is `.claude/module-lifecycle.md` (§0-§5: Active/Frozen, Bucket A / Bucket B).
 
-> **Vendored-copy lag (read once).** `.claude/module-lifecycle.md` lands here only with the next
-> re-vendor of this repository's own `.claude/` (`.claude/workflow_overrides.md` §12 — the step this
-> project adds after the tag is published; the same one-tag lag every consumer has, and the same one
-> `.claude/workflow.md` is under). Until then the authoritative model is the **source** copy,
-> `core/module-lifecycle.md`; the section numbers are identical.
-
 **Precedence is absolute: this file wins, section by section, wholesale. Sections are numbered by the
 vendored section they replace, never by their own sequence** — hence a file with nothing but a §0.
 

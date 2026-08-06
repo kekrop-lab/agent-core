@@ -10,8 +10,8 @@ the layered instructions every other project vendors — but it also runs Claude
 itself, so it needs the same `.claude/` workspace any consumer needs. The seam below is therefore
 recursive by construction, and deliberately so:
 * **VENDORED, not hand-copied** — every file listed in `.claude/instructions.yml` is synced from **this
-  very repository**, at a **pinned tag** (`v1.6.0` today), via `bootstrap.sh --target . --layers
-  core,tooling --tag v1.6.0 --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git` —
+  very repository**, at a **pinned tag** (`v1.7.0` today), via `bootstrap.sh --target . --layers
+  core,tooling --tag v1.7.0 --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git` —
   the exact same command any other consumer runs, just pointed at itself.
   **Local edits to any of these files are prohibited and CI-enforced** by the `instructions-drift` job
   (bootstrap's managed block in `.gitlab-ci.yml`, running the vendored
@@ -35,12 +35,13 @@ a markdown + bash project, no stack layer applies.
 |---|---|
 | AI behavior / process (how the agent works) | `manifesto.md` — Part 1 (imported here) |
 | Global invariant (applies to this whole repo) | `AGENTS.md` Part 2 §1 |
-| Module lifecycle & review-closure process | `module-lifecycle.md` §0-§5 — vendored (until the next re-vendor read the source copy `core/module-lifecycle.md`) |
+| Module lifecycle & review-closure process | `module-lifecycle.md` §0-§5 — vendored |
 | A deviation from that model | `module-lifecycle_overrides.md`, numbered by the section it replaces — it always wins. Here: §0, "no modules — not applicable" (Part 3) |
-| Workflow methodology (taxonomy, lifecycle, gates, dispatch, release) | `workflow.md` §1-§12 — vendored; until the next re-vendor read the source copy `core/workflow.md` |
+| Workflow methodology (taxonomy, lifecycle, gates, dispatch, release) | `workflow.md` §1-§12 — vendored |
 | A deviation from that methodology | `workflow_overrides.md`, numbered by the section it replaces — it always wins |
 | A project coordinate (host, id, labels, gate commands, identities) | `project_params.md` — a `<...>` left unfilled there is a HALT |
-| The layer seam, `bootstrap.sh` mechanics, contribution rule | `README.md` — read on demand, not restated here |
+| The layer seam, `bootstrap.sh` mechanics | `docs/reference.md` — read on demand, not restated here |
+| The contribution rule | `README.md` — read on demand, not restated here |
 | Rules specific to one role | that role's `project_patterns.md` under `.claude/skills/<role>/` |
 
 ---
@@ -65,11 +66,18 @@ a markdown + bash project, no stack layer applies.
 * **Contribution rule (pointer, do not restate):** instructions are never edited inside a consumer;
   a fix lands here, in `core/` or `stack/<name>/`, and reaches consumers only through a deliberate
   `bootstrap.sh` re-run at a new pinned tag. Full text: `README.md` "Contribution rule".
+* **Which copy an agent obeys: `.claude/`, always.** Every instruction a role working here follows is
+  the copy under `.claude/` — the text that has actually shipped to consumers. `core/` and
+  `stack/<name>/` are entered only when they are the *subject* of the work (a Coder editing them),
+  never as a source of rules to obey: treating the source tree as the contract would run this
+  repository on instructions no consumer has yet, jumping the queue past the rule above. The rule is
+  about which instruction *text* binds a role — running a script out of `tooling/` is a command, not an
+  instruction source (`project_params.md` §4).
 * **Tag / versioning policy (pointer, do not restate):** a consumer always vendors an explicit **tag**
-  of this repository, never a branch tip (`README.md` "Bootstrap script", the `--tag` flag). Cutting a
-  new tag here — when, and which layer(s) changed — is recorded in `README.md`'s own version-facing
-  sections and is the Architect's call (same *when*/*which number* split as a consumer's release
-  checklist), not restated as a separate policy document here.
+  of this repository, never a branch tip (`docs/reference.md`'s "`bootstrap.sh` — flag reference and
+  mechanics", the `--tag` flag). Cutting a new tag here — when, and which layer(s) changed — is recorded
+  in `README.md`'s own version-facing sections and is the Architect's call (same *when*/*which number*
+  split as a consumer's release checklist), not restated as a separate policy document here.
 
 **2. Tracker & the workflow contract**
 * Self-hosted GitLab, same instance as every consumer. The coordinates themselves (host, project path,
@@ -89,18 +97,10 @@ a markdown + bash project, no stack layer applies.
 * Both project-owned files are filled-in worked examples of the shipped templates
   (`core/templates/workflow_overrides.md`, `core/templates/project_params.md`) — this repo being its own
   first consumer, they are simultaneously live contract and documentation.
-* **One-tag lag (expected, not a defect):** `.claude/workflow.md` lands only with the next re-vendor of
-  this repository's own `.claude/` (the release checklist's self-re-vendor step). Until then the
-  authoritative methodology is the **source** copy, `core/workflow.md` — the same "read from source"
-  rule the drift guard and the gate command already follow here. Section numbers are identical.
 * The former `docs/repo_rules.md` is **gone**: its process content became `core/workflow.md`, its
-  deviations `.claude/workflow_overrides.md`, and its coordinates `.claude/project_params.md`.
-* **If a vendored loader or `SKILL.md` sends you to `docs/repo_rules.md`, that file no longer exists
-  here — read `core/workflow.md` + `.claude/workflow_overrides.md` + `.claude/project_params.md`
-  instead.** Until the next self-re-vendor the vendored `.claude/agents/<role>.md` loaders, the role
-  `SKILL.md` files and `manifesto.md` §8/§9 still name the old path (they are under the drift guard and
-  must not be hand-edited); that trio is the contract they mean, and no role halts over the missing
-  file.
+  deviations `.claude/workflow_overrides.md`, and its coordinates `.claude/project_params.md`. Since the
+  `v1.7.0` re-vendor no vendored file names that path any more — the loaders, the role `SKILL.md` files
+  and `manifesto.md` §8/§9 all point at the workflow trio directly.
 
 **3. Role usage in this repo**
 * All seven roles' `SKILL.md` are vendored (behavior is portable); which of them are actually
@@ -126,10 +126,8 @@ a markdown + bash project, no stack layer applies.
   ever frozen, no reviewer mandate is narrowed, no `module::*` label exists. The hand-written
   "not applicable" stub that used to be `.claude/module-lifecycle.md` is gone; that answer is now an
   override of a real model rather than a document of its own.
-* **One-tag lag, identical to §2's:** the vendored `.claude/module-lifecycle.md` lands only with the
-  next re-vendor of this repository's own `.claude/`. Until then read the **source** copy,
-  `core/module-lifecycle.md`; section numbers are identical, and only the override below is imported
-  as Part 3.
+* **Only the override below is imported as Part 3** — the vendored model is read from
+  `.claude/module-lifecycle.md`, not inlined here.
 
 ---
 
