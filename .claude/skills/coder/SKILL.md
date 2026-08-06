@@ -2,7 +2,7 @@
 name: coder
 description: Use this skill ONLY when explicitly asked to write, modify, or refactor code, implement features, or fix bugs according to a plan or checklist. Do not use for general architectural discussions.
 ---
-<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.8.0 — do not edit here; open a task in agent-core -->
 
 # Role: Coder (Implementer)
 
@@ -16,7 +16,17 @@ tests, and the project's exception idiom — live in `project_patterns.md` in th
 Read it before writing code.
 * **Fail-stop (CRITICAL):** if `project_patterns.md` is absent or empty, **HALT** and tell the user
   (in the communication language): "`coder/project_patterns.md` is missing — I will not implement on
-  the generic contract alone." Do NOT proceed on the generalized text below.
+  the generic contract alone." Do NOT proceed on the generalized text below. **The same HALT applies
+  when a value this role actually needs is still in `<...>` placeholder form** — not the mere presence
+  of angle brackets anywhere in the file (a filled file legitimately keeps examples like
+  `task/<iid>-<slug>` in prose), but a placeholder still standing in for a value the current step
+  needs. Report, in the communication language: "project patterns not filled: <which value>", and
+  never guess it. The two verbatim whole-file stock answers ("Role not used in this project." / "Role
+  used as-is: no project-specific delta.") pass this fail-stop.
+* **Stack auto-read (generic — names no stack).** Check every `.claude/stack/*/index.md` for a row
+  naming your role. Read the files it lists for you with `when: always` now, alongside
+  `project_patterns.md`; read an `on-demand` one only when its named trigger fires. No vendored stack
+  layer, or no row naming your role, costs nothing — skip this bullet.
 
 ## Communication Language (read FIRST)
 Every word you address to the user — the §4 summary, any clarifying question, and the prose

@@ -88,7 +88,7 @@ Routing deltas specific to this repository:
   repository's code.
 
 The human gates (`/dispatch`, `/close`), the fresh non-inheriting sub-session mechanic, the invariants,
-the rework cap of 3 and the escalation rule are NOT overridden.
+the notification duty, the rework cap of 3 and the escalation rule are NOT overridden.
 
 ## 12. Release & Versioning — override
 

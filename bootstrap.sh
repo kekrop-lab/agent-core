@@ -62,13 +62,18 @@
 #      that clone's tooling/apply.sh, then pushes the result and opens a
 #      bump-MR; see tooling/sync-instructions.sh for the full contract), plus
 #      the three hook entries in <target>/.claude/settings.json pointing at the
-#      vendored .claude/tooling/hooks/ scripts. All of this is marker-delimited
-#      / key-scoped: a re-run replaces only what this script wrote and never
-#      touches user content, and a re-run with no changes rewrites nothing at
-#      all (a byte-identical no-op). Nothing is ever fetched at CI time by
-#      instructions-drift — the single pin stays the manifest; a GitLab
-#      `include: project: ... ref:` (a second, independently drifting pin) is
-#      deliberately NOT emitted. (sync-instructions is the one deliberate
+#      vendored .claude/tooling/hooks/ scripts, PLUS the two Claude Code
+#      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled),
+#      each set to true ONLY when the key is absent from the target's
+#      settings.json — an existing value there (including an explicit
+#      `false`) is the consumer's choice and is left untouched. All of this is
+#      marker-delimited / key-scoped: a re-run replaces only what this script
+#      wrote and never touches user content, and a re-run with no changes
+#      rewrites nothing at all (a byte-identical no-op). Nothing is ever
+#      fetched at CI time by instructions-drift — the single pin stays the
+#      manifest; a GitLab `include: project: ... ref:` (a second,
+#      independently drifting pin) is deliberately NOT emitted.
+#      (sync-instructions is the one deliberate
 #      exception: pressing that manual button does fetch agent-core over the
 #      network, by design — that is the whole point of the button.)
 #   5. Seeds the PROJECT-OWNED files of the vendored seams — the three seam
@@ -667,10 +672,12 @@ echo "Manifest written: $MANIFEST_REL"
 # and a re-sync never asks the consumer to hand-edit anything.
 #
 # Both writers follow the same discipline: they own a clearly delimited region
-# (a marker-delimited block in .gitlab-ci.yml, two specific hook entries in
-# settings.json), replace exactly that region, leave everything else untouched,
-# and rewrite the file only when the result actually differs — so a re-run at
-# the same tag is a byte-identical no-op.
+# or set of keys (a marker-delimited block in .gitlab-ci.yml; specific hook
+# entries in settings.json, PLUS the two notification-default keys — those
+# set only when absent, see wire_settings_json below), replace exactly that
+# region/those keys, leave everything else untouched, and rewrite the file
+# only when the result actually differs — so a re-run at the same tag is a
+# byte-identical no-op.
 # ---------------------------------------------------------------------------
 
 # Pick the stage the managed job runs in, given the consumer's own file:
@@ -814,7 +821,12 @@ wire_settings_json() {
   # consumer's other settings (model, permissions, its own hooks) must survive
   # untouched. Identification is by SCRIPT FILENAME, not by full path, so an
   # older hand-copied wiring (.claude/hooks/...) is migrated to the vendored
-  # .claude/tooling/hooks/... path instead of being duplicated.
+  # .claude/tooling/hooks/... path instead of being duplicated. Also sets the
+  # two Claude Code notification keys (agentPushNotifEnabled,
+  # inputNeededNotifEnabled) to true, but ONLY when a key is absent — unlike
+  # the hook entries above (which are always upserted to their canonical
+  # value), an existing notification key, including an explicit `false`, is
+  # the consumer's own choice and is left untouched.
   cat > "$merge_js" <<'NODE_EOF'
 'use strict';
 const fs = require('fs');
@@ -876,9 +888,32 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
+// Snapshot the hooks section before the three upserts below, so the final log
+// line can say the truth: whether any hook entry actually changed, as
+// opposed to only the notification keys further down (see the hooksChanged
+// comparison at the bottom of this script).
+const hooksBefore = JSON.stringify(data.hooks);
+
 upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Skill');
 upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START, undefined);
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
+const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
+
+// Claude Code notification keys: set to true only when the key is absent —
+// an existing value (including an explicit `false`) is the consumer's own
+// choice and must survive the merge untouched, same non-clobbering contract
+// as the rest of this function.
+const NOTIF_DEFAULTS = {
+  agentPushNotifEnabled: true,
+  inputNeededNotifEnabled: true,
+};
+const notifAdded = [];
+for (const key of Object.keys(NOTIF_DEFAULTS)) {
+  if (!(key in data)) {
+    data[key] = NOTIF_DEFAULTS[key];
+    notifAdded.push(key);
+  }
+}
 
 const out = JSON.stringify(data, null, 2) + '\n';
 if (out === original) {
@@ -886,11 +921,19 @@ if (out === original) {
   process.exit(0);
 }
 fs.writeFileSync(file, out);
-console.log(
-  original === null
-    ? 'hook wiring: .claude/settings.json created with the agent-core hook entries'
-    : 'hook wiring: .claude/settings.json updated with the agent-core hook entries',
-);
+if (original === null) {
+  console.log('hook wiring: .claude/settings.json created with the agent-core hook entries');
+} else if (hooksChanged) {
+  console.log('hook wiring: .claude/settings.json updated with the agent-core hook entries');
+} else {
+  // Something in the file changed (out !== original, checked above), but not
+  // the hooks section — e.g. only the notification keys were added below.
+  // Saying "updated with the agent-core hook entries" here would be false.
+  console.log('hook wiring: .claude/settings.json hook entries already up to date');
+}
+if (notifAdded.length > 0) {
+  console.log('notification defaults: set ' + notifAdded.join(', ') + ' to true (key was absent)');
+}
 NODE_EOF
   node "$merge_js" "$settings_abs"
   rm -f "$merge_js"

@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.8.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.9.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -218,8 +218,9 @@ Two variants modify that one command; neither is an extra run.
 
 This is safe to run against a dirty working tree (the tag is never checked out over your files — only
 file contents are read from it) and writes only under `.claude/`, plus the repository-root `CLAUDE.md`
-(seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries in
-`.claude/settings.json` and the three missing-only lines it appends to `.gitignore`. It does **not**
+(seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries and the
+two notification keys in `.claude/settings.json`, and the three missing-only lines it appends to
+`.gitignore`. It does **not**
 commit anything; that is Step 4. Re-running it at the same tag afterwards is a byte-identical no-op —
 `.gitignore` included, since a line already present is never appended twice. The full flag reference and
 mechanics are in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics).
@@ -317,7 +318,9 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job and the manual
    `sync-instructions` job. Your own jobs are outside it and untouched.
 4. **`.claude/settings.json`** — three hook entries pointing at the vendored `.claude/tooling/hooks/`
-   scripts. Every other key in that file survives: the merge is done with a JSON parser, not `sed`.
+   scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
+   `true` but only when a key was absent. Every other key in that file survives: the merge is done with a
+   JSON parser, not `sed`.
 
 A fifth file is changed, and `bootstrap.sh` is not what changed it: **`.gitignore`** — the three lines
 `install.sh` appended after the vendoring run, or that you added by hand on the no-installer path
@@ -705,6 +708,13 @@ gate only its author can open, and — being a literal — it cannot be translat
 a different gate. A command file states **what it authorizes**, so the semantics are written down once,
 in English, and a user asking for the same thing unambiguously in any language opens the same gate;
 anything short of unambiguous does not, and the Architect asks instead.
+
+### Notification keys are already on
+
+Step 2 sets Claude Code's `agentPushNotifEnabled` and `inputNeededNotifEnabled` to `true` in your
+project's `.claude/settings.json`, but only when a key is absent — an existing value, including an
+explicit `false`, is left exactly as you set it. The practical effect: a push arrives when a Task parks
+on a question and at merge/done, never on a red pipeline (`core/workflow.md` §11, "Notification duty").
 
 ---
 

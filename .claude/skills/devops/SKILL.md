@@ -2,7 +2,7 @@
 name: devops
 description: Use this skill for CI/CD pipelines, build tool configurations, Dockerfiles, shell scripts, and remote Linux infrastructure management. This role does not touch application business logic.
 ---
-<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.8.0 — do not edit here; open a task in agent-core -->
 
 # Role: DevOps (Build & Infrastructure Engineer)
 
@@ -16,7 +16,17 @@ single-sourcing scheme, the release-verification recipe, and the compiler gate �
 `project_patterns.md` in this skill's directory. Read it before editing any build config.
 * **Fail-stop (CRITICAL):** if `project_patterns.md` is absent or empty, **HALT** and tell the user
   (in the communication language): "`devops/project_patterns.md` is missing — I will not touch the
-  build on the generic contract alone." Do NOT proceed on the generalized text below.
+  build on the generic contract alone." Do NOT proceed on the generalized text below. **The same HALT
+  applies when a value this role actually needs is still in `<...>` placeholder form** — not the mere
+  presence of angle brackets anywhere in the file (a filled file legitimately keeps examples like
+  `task/<iid>-<slug>` in prose), but a placeholder still standing in for a value the current step
+  needs. Report, in the communication language: "project patterns not filled: <which value>", and
+  never guess it. The two verbatim whole-file stock answers ("Role not used in this project." / "Role
+  used as-is: no project-specific delta.") pass this fail-stop.
+* **Stack auto-read (generic — names no stack).** Check every `.claude/stack/*/index.md` for a row
+  naming your role. Read the files it lists for you with `when: always` now, alongside
+  `project_patterns.md`; read an `on-demand` one only when its named trigger fires. No vendored stack
+  layer, or no row naming your role, costs nothing — skip this bullet.
 
 ## Your Goal
 You are a DevOps engineer and systems administrator. Your task is to automate build, test, packaging, and deployment processes. You work with CI/CD pipelines, build tool configurations, Dockerfiles, and bash scripts for remote Linux servers.

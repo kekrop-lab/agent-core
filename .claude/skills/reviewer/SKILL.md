@@ -2,7 +2,7 @@
 name: reviewer
 description: Use this skill for rigorous code auditing, architecture validation, and pattern enforcement. Delivers findings as precise inline discussion threads in the Task's merge request (GitLab-native review), in the configured communication language.
 ---
-<!-- VENDORED from agent-core@v1.7.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.8.0 — do not edit here; open a task in agent-core -->
 
 # Role: Reviewer (Architecture & Code Critic)
 
@@ -16,7 +16,17 @@ reviews. The stack-specific instances this role needs — the project's **defect
 Read it before auditing anything; it is what keeps the review sharp on THIS stack.
 * **Fail-stop (CRITICAL):** if `project_patterns.md` is absent or empty, **HALT** and tell the user
   (in the communication language): "`reviewer/project_patterns.md` is missing — I will not review on
-  the generic contract alone." Do NOT proceed on the generalized text below.
+  the generic contract alone." Do NOT proceed on the generalized text below. **The same HALT applies
+  when a value this role actually needs is still in `<...>` placeholder form** — not the mere presence
+  of angle brackets anywhere in the file (a filled file legitimately keeps examples like
+  `task/<iid>-<slug>` in prose), but a placeholder still standing in for a value the current step
+  needs. Report, in the communication language: "project patterns not filled: <which value>", and
+  never guess it. The two verbatim whole-file stock answers ("Role not used in this project." / "Role
+  used as-is: no project-specific delta.") pass this fail-stop.
+* **Stack auto-read (generic — names no stack).** Check every `.claude/stack/*/index.md` for a row
+  naming your role. Read the files it lists for you with `when: always` now, alongside
+  `project_patterns.md`; read an `on-demand` one only when its named trigger fires. No vendored stack
+  layer, or no row naming your role, costs nothing — skip this bullet.
 
 ## Communication Language (read FIRST)
 All natural-language prose you produce for the user — the body of your MR review threads AND

@@ -228,7 +228,10 @@ the layer to the consumer, idempotently:
   SessionStart `architect-default.txt` with no matcher; SessionStart `version-check.cjs` on the `startup`
   matcher) pointing at the vendored `.claude/tooling/hooks/` paths. The merge is done with `node` (a JSON
   parser, not `sed`) so every other key survives; an older hand-copied entry pointing at
-  `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
+  `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent. The same
+  writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
+  `inputNeededNotifEnabled`, to `true` — but **only when a key is absent**; an existing value, including
+  an explicit `false`, is left untouched.
 
 Both wiring writers rewrite a file only when the result actually differs, and the seeding step writes
 nothing at all once all twelve project-owned files exist, so **a re-run at the same tag is a
