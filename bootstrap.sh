@@ -62,11 +62,16 @@
 #      that clone's tooling/apply.sh, then pushes the result and opens a
 #      bump-MR; see tooling/sync-instructions.sh for the full contract), plus
 #      the three hook entries in <target>/.claude/settings.json pointing at the
-#      vendored .claude/tooling/hooks/ scripts, PLUS the two Claude Code
-#      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled),
-#      each set to true ONLY when the key is absent from the target's
-#      settings.json — an existing value there (including an explicit
-#      `false`) is the consumer's choice and is left untouched. All of this is
+#      vendored .claude/tooling/hooks/ scripts, PLUS the top-level
+#      subagentStatusLine key (always canonicalized to the vendored
+#      subagent-status-line.cjs renderer, same as the three hook entries,
+#      unless the consumer has already pointed that key at a command of its
+#      own — that customization is left untouched), PLUS the two Claude Code
+#      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
+#      the top-level model key, set to true / "opus" respectively ONLY when
+#      the key is absent from the target's settings.json — an existing value
+#      there (including an explicit `false`, or a non-opus model) is the
+#      consumer's choice and is left untouched. All of this is
 #      marker-delimited / key-scoped: a re-run replaces only what this script
 #      wrote and never touches user content, and a re-run with no changes
 #      rewrites nothing at all (a byte-identical no-op). Nothing is ever
@@ -823,10 +828,14 @@ wire_settings_json() {
   # older hand-copied wiring (.claude/hooks/...) is migrated to the vendored
   # .claude/tooling/hooks/... path instead of being duplicated. Also sets the
   # two Claude Code notification keys (agentPushNotifEnabled,
-  # inputNeededNotifEnabled) to true, but ONLY when a key is absent — unlike
-  # the hook entries above (which are always upserted to their canonical
-  # value), an existing notification key, including an explicit `false`, is
-  # the consumer's own choice and is left untouched.
+  # inputNeededNotifEnabled) and the top-level model key to true / "opus"
+  # respectively, but ONLY when a key is absent — unlike the hook entries
+  # above (which are always upserted to their canonical value), an existing
+  # notification key (including an explicit `false`) or an existing model
+  # value is the consumer's own choice and is left untouched. The absent-key
+  # default pins the interactive (Architect-by-default) session to "opus" as
+  # the stack's cost/capability default; an explicit consumer value or a
+  # per-session `/model` override always wins.
   cat > "$merge_js" <<'NODE_EOF'
 'use strict';
 const fs = require('fs');
@@ -849,6 +858,18 @@ const VERSION_CHECK = {
   shell: 'bash',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/version-check.cjs"',
   statusMessage: 'agent-core version check',
+};
+// Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
+// key (like `statusLine`), not an array a consumer could have several of.
+// Matched by the same "does the command mention our script" marker used for
+// the three hook entries above, so a consumer's own unrelated customization
+// (a command that does NOT mention subagent-status-line.cjs) survives a
+// re-vendor untouched — only a key that is absent, or already points at OUR
+// script, gets (re)written to the canonical value below.
+const SUBAGENT_STATUS_LINE_MARKER = 'subagent-status-line.cjs';
+const SUBAGENT_STATUS_LINE = {
+  type: 'command',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs"',
 };
 
 function group(hooks, key) {
@@ -899,6 +920,28 @@ upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
+// subagentStatusLine: same canonicalize-in-place contract as the three hook
+// entries above (always kept pointing at OUR vendored script, not a
+// set-only-if-absent default like the notification/model keys below), but
+// on a single scalar key rather than an array, so there is nothing to push
+// a duplicate entry into and nothing to migrate away from an older path.
+let subagentStatusLineChanged = false;
+const existingSubagentStatusLine = data.subagentStatusLine;
+const existingIsOurs =
+  existingSubagentStatusLine &&
+  typeof existingSubagentStatusLine === 'object' &&
+  typeof existingSubagentStatusLine.command === 'string' &&
+  existingSubagentStatusLine.command.includes(SUBAGENT_STATUS_LINE_MARKER);
+if (existingSubagentStatusLine === undefined || existingIsOurs) {
+  if (JSON.stringify(existingSubagentStatusLine) !== JSON.stringify(SUBAGENT_STATUS_LINE)) {
+    data.subagentStatusLine = Object.assign({}, SUBAGENT_STATUS_LINE);
+    subagentStatusLineChanged = true;
+  }
+}
+// else: the consumer has its own subagentStatusLine (a command that does not
+// mention our script) — that is a deliberate customization, left untouched,
+// same non-clobbering contract as the notification/model keys below.
+
 // Claude Code notification keys: set to true only when the key is absent —
 // an existing value (including an explicit `false`) is the consumer's own
 // choice and must survive the merge untouched, same non-clobbering contract
@@ -912,6 +955,19 @@ for (const key of Object.keys(NOTIF_DEFAULTS)) {
   if (!(key in data)) {
     data[key] = NOTIF_DEFAULTS[key];
     notifAdded.push(key);
+  }
+}
+
+// Default interactive model: same absent-key-only contract as the
+// notification keys above — set only when the consumer's settings.json
+// carries no "model" key at all, so an explicit consumer value (including a
+// deliberate non-opus choice) survives a re-vendor untouched.
+const MODEL_DEFAULT = { model: 'opus' };
+const modelAdded = [];
+for (const key of Object.keys(MODEL_DEFAULT)) {
+  if (!(key in data)) {
+    data[key] = MODEL_DEFAULT[key];
+    modelAdded.push(key);
   }
 }
 
@@ -931,8 +987,18 @@ if (original === null) {
   // Saying "updated with the agent-core hook entries" here would be false.
   console.log('hook wiring: .claude/settings.json hook entries already up to date');
 }
+if (subagentStatusLineChanged) {
+  console.log('hook wiring: .claude/settings.json subagentStatusLine entry set to the agent-core renderer');
+} else if (existingIsOurs) {
+  console.log('hook wiring: .claude/settings.json subagentStatusLine entry already up to date');
+} else {
+  console.log("hook wiring: .claude/settings.json subagentStatusLine left untouched (consumer's own customization)");
+}
 if (notifAdded.length > 0) {
   console.log('notification defaults: set ' + notifAdded.join(', ') + ' to true (key was absent)');
+}
+if (modelAdded.length > 0) {
+  console.log('model default: set ' + modelAdded.join(', ') + ' to "opus" (key was absent)');
 }
 NODE_EOF
   node "$merge_js" "$settings_abs"

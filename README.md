@@ -44,7 +44,7 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
 
 * **`core/`** — project-agnostic, stack-agnostic behavior: the manifesto, the seven roles' `SKILL.md`,
   the dispatch loaders, the workflow methodology, the module-lifecycle model, the field notes, the
-  fill-in templates, the two human gate commands. Copied verbatim into every consumer.
+  fill-in templates, the human gate commands. Copied verbatim into every consumer.
 * **`tooling/`** — the executable layer: the drift guard, the CI sync button and its slash-command
   counterpart, the tracker-label provisioner, the Claude Code hooks. Vendored unconditionally, like
   `core/`: the hooks are what mechanically enforce the contract `core/` writes down, and everything in
@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.9.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.10.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -218,9 +218,9 @@ Two variants modify that one command; neither is an extra run.
 
 This is safe to run against a dirty working tree (the tag is never checked out over your files — only
 file contents are read from it) and writes only under `.claude/`, plus the repository-root `CLAUDE.md`
-(seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries and the
-two notification keys in `.claude/settings.json`, and the three missing-only lines it appends to
-`.gitignore`. It does **not**
+(seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries, the
+two notification keys and the `model` key in `.claude/settings.json`, and the three missing-only lines it
+appends to `.gitignore`. It does **not**
 commit anything; that is Step 4. Re-running it at the same tag afterwards is a byte-identical no-op —
 `.gitignore` included, since a line already present is never appended twice. The full flag reference and
 mechanics are in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics).
@@ -319,8 +319,8 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    `sync-instructions` job. Your own jobs are outside it and untouched.
 4. **`.claude/settings.json`** — three hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
-   `true` but only when a key was absent. Every other key in that file survives: the merge is done with a
-   JSON parser, not `sed`.
+   `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
+   that file survives: the merge is done with a JSON parser, not `sed`.
 
 A fifth file is changed, and `bootstrap.sh` is not what changed it: **`.gitignore`** — the three lines
 `install.sh` appended after the vendoring run, or that you added by hand on the no-installer path
@@ -658,13 +658,15 @@ path set** that the manifest does not list. That set is enumerated by hand in th
 ```
 .claude/manifesto.md            .claude/commands/dispatch.md
 .claude/field-notes.md          .claude/commands/close.md
-.claude/task-close.md           .claude/commands/sync-instructions.md
-.claude/workflow.md             .claude/skills/*/SKILL.md
-.claude/module-lifecycle.md     .claude/agents/*.md
-.claude/stack/**                .claude/tooling/**                 .claude/templates/**
+.claude/task-close.md           .claude/commands/turnkey.md
+.claude/workflow.md             .claude/commands/create.md
+.claude/module-lifecycle.md     .claude/commands/sync-instructions.md
+.claude/stack/**                .claude/skills/*/SKILL.md
+.claude/agents/*.md             .claude/tooling/**
+                                .claude/templates/**
 ```
 
-Read the three `.claude/commands/` entries literally: the guard covers **exactly those three file
+Read the five `.claude/commands/` entries literally: the guard covers **exactly those five file
 names, never that directory**. Unlike `.claude/tooling/**` and `.claude/templates/**`, which are
 vendored-only and guarded whole, `.claude/commands/` is a shared namespace — any other command file you
 keep there stays yours.
@@ -695,13 +697,20 @@ a different role. One session = one role (`manifesto.md` §8); role handoff goes
 never by switching role mid-chat. The second SessionStart hook simply prints which role is the default
 interactive one.
 
-### The two human gates are already there
+### The human gates are already there
 
-`/dispatch` and `/close` are vendored slash commands, shipped with the always-selected `core` layer.
-They carry no mechanics of their own: each **is** the human authorization for one step of the
-orchestrated-dispatch contract. The Architect stays in "Analysis and Plan" mode until you run
-`/dispatch`, and never self-closes a Task without `/close`. Neither is sticky: each authorizes one
-dispatch round, or one close.
+`/dispatch`, `/close`, and `/turnkey` are vendored slash commands, shipped with the always-selected
+`core` layer. They carry no mechanics of their own: each **is** the human authorization for one step
+of the orchestrated-dispatch contract. The Architect stays in "Analysis and Plan" mode until you run
+`/dispatch`; closes a Task only with `/close` or as part of a `/turnkey`; and never closes without a
+human gate. `/dispatch` and `/close` are independent — each authorizes one dispatch round, or one
+close. `/turnkey` combines both into one unpaused round for an already-agreed plan.
+
+A fourth gate, **`/create`**, authorizes a different step: creating the Issues/Tasks/labels already
+named/agreed in the current session immediately, skipping the `temp_md/` staging draft
+(`workflow.md` §7). It is not part of the orchestrated-dispatch pipeline the other three cover — it
+fires earlier, before there is anything to dispatch — but it is the same kind of one-shot human
+authorization, defined by the same written semantics rather than a magic phrase.
 
 Making the gates commands rather than magic phrases is deliberate. A gate keyed on a literal phrase is a
 gate only its author can open, and — being a literal — it cannot be translated without silently becoming
@@ -709,12 +718,16 @@ a different gate. A command file states **what it authorizes**, so the semantics
 in English, and a user asking for the same thing unambiguously in any language opens the same gate;
 anything short of unambiguous does not, and the Architect asks instead.
 
-### Notification keys are already on
+### Notification keys and the default model are already set
 
-Step 2 sets Claude Code's `agentPushNotifEnabled` and `inputNeededNotifEnabled` to `true` in your
-project's `.claude/settings.json`, but only when a key is absent — an existing value, including an
-explicit `false`, is left exactly as you set it. The practical effect: a push arrives when a Task parks
-on a question and at merge/done, never on a red pipeline (`core/workflow.md` §11, "Notification duty").
+Step 2 sets Claude Code's `agentPushNotifEnabled` and `inputNeededNotifEnabled` to `true`, and the
+top-level `model` key to `"opus"`, in your project's `.claude/settings.json`, but only when a key is
+absent — an existing value, including an explicit `false` or a non-opus model, is left exactly as you
+set it. The practical effect of the two notification keys: a push arrives when a Task parks on a
+question and at merge/done, never on a red pipeline (`core/workflow.md` §11, "Notification duty"). The
+`model` key sets the default model of your **interactive** session only — which defaults to the
+Architect role; the dispatched execution roles are unaffected, since their models stay pinned in
+`.claude/agents/<role>.md`.
 
 ---
 

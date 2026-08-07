@@ -30,16 +30,18 @@
 #      .claude/skills/*/SKILL.md, .claude/agents/*.md,
 #      .claude/stack/**, .claude/tooling/**, .claude/templates/**,
 #      .claude/commands/dispatch.md, .claude/commands/close.md,
-#      .claude/commands/sync-instructions.md) must equal exactly the
-#      manifest's file list. Catches an untracked/orphan vendored file that
-#      check 1 alone would never see (it only walks the manifest, not the
-#      disk). This destination set is enumerated by hand below, point by
-#      point — it must be extended with one more guarded `echo` line whenever
-#      `core/` grows a new top-level file (this includes `core/commands/`:
-#      `dispatch.md` and `close.md` live there so the two human gates ship with
-#      the always-selected `core` layer — they land under `.claude/commands/`
-#      via the ordinary `core/*` prefix-strip mapping, same as any other
-#      `core/` file, not via the `tooling/commands/*` carve-out), OR whenever
+#      .claude/commands/turnkey.md, .claude/commands/create.md,
+#      .claude/commands/sync-instructions.md)
+#      must equal exactly the manifest's file list. Catches an untracked/orphan
+#      vendored file that check 1 alone would never see (it only walks the
+#      manifest, not the disk). This destination set is enumerated by hand
+#      below, point by point — it must be extended with one more guarded
+#      `echo` line whenever `core/` grows a new top-level file (this includes
+#      `core/commands/`: `dispatch.md`, `close.md`, `turnkey.md` and
+#      `create.md` live there so those human gates ship with the
+#      always-selected `core` layer — they land under `.claude/commands/` via
+#      the ordinary `core/*` prefix-strip mapping, same as any other `core/`
+#      file, not via the `tooling/commands/*` carve-out), OR whenever
 #      `tooling/commands/` grows a new file (today just `sync-instructions.md`,
 #      the one file still sourced from the optional `tooling` layer that also
 #      lands under `.claude/commands/`, see bootstrap.sh's destination mapping)
@@ -110,12 +112,15 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-
   # they are seeded once and then owned by the consumer.
   [ -f .claude/workflow.md ] && echo .claude/workflow.md
   [ -f .claude/module-lifecycle.md ] && echo .claude/module-lifecycle.md
-  # dispatch.md/close.md source from core/commands/ (the always-selected core
-  # layer); sync-instructions.md sources from the optional tooling/commands/ —
-  # both land under the same shared .claude/commands/ destination, so each
-  # needs its own guarded echo (see the note above).
+  # dispatch.md/close.md/turnkey.md/create.md source from core/commands/ (the
+  # always-selected core layer); sync-instructions.md sources from the
+  # optional tooling/commands/ — all land under the same shared
+  # .claude/commands/ destination, so each needs its own guarded echo (see
+  # the note above).
   [ -f .claude/commands/dispatch.md ] && echo .claude/commands/dispatch.md
   [ -f .claude/commands/close.md ] && echo .claude/commands/close.md
+  [ -f .claude/commands/turnkey.md ] && echo .claude/commands/turnkey.md
+  [ -f .claude/commands/create.md ] && echo .claude/commands/create.md
   [ -f .claude/commands/sync-instructions.md ] && echo .claude/commands/sync-instructions.md
   find .claude/skills -mindepth 2 -maxdepth 2 -name 'SKILL.md' 2>/dev/null || true
   find .claude/agents -mindepth 1 -maxdepth 1 -name '*.md' 2>/dev/null || true

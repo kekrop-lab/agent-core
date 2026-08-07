@@ -151,3 +151,6 @@ session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/archi
 * Publish/deploy steps after the tag: `<list, or "none">`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
+* **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at
+  staging, §12 fixes the level and the naming scheme; do not restate either here): `<in use, one per
+  release — or "none: this project cuts no releases">`

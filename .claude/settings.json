@@ -36,5 +36,8 @@
         ]
       }
     ]
-  }
+  },
+  "agentPushNotifEnabled": true,
+  "inputNeededNotifEnabled": true,
+  "model": "opus"
 }

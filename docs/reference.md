@@ -49,13 +49,18 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
     bindings (tracker host/project id in `.claude/project_params.md`, route/status taxonomy in
     `.claude/workflow.md` §3 plus any `workflow_overrides.md` delta) live in the consumer, while
     severity thread-tag conventions live in `project_patterns.md`.
-  * `core/commands/dispatch.md` and `core/commands/close.md` — the two human gates (README chapter 4). They
-    ship with `core`, not with the executable `tooling` layer, because they are portable prose about how
-    a role is dispatched and how a Task is closed — the same behavior contract the rest of `core/`
-    carries, and what the `manifesto.md` §1/§9 texts point at — not machinery. Landing at
-    `.claude/commands/` uses the ordinary `core/*` prefix-strip
-    mapping, the same one every other `core/` file uses — no separate carve-out is needed for these two,
-    unlike `tooling/commands/sync-instructions.md` below.
+  * `core/commands/dispatch.md`, `core/commands/close.md`, and `core/commands/turnkey.md` — the three
+    human gates of the orchestrated-dispatch contract (README chapter 4). They ship with `core`, not
+    with the executable `tooling` layer, because they are portable prose about how a role is
+    dispatched, how a Task is closed, and how to combine both into one unpaused authorization — the
+    same behavior contract the rest of `core/` carries, and what the `manifesto.md` §1/§9 texts point
+    at — not machinery. Landing at `.claude/commands/` uses the ordinary `core/*` prefix-strip mapping,
+    the same one every other `core/` file uses — no separate carve-out is needed for these, unlike
+    `tooling/commands/sync-instructions.md` below.
+  * `core/commands/create.md` — a fourth human gate, same family and same `core/*` prefix-strip
+    mapping as the three above, but for a different step: the `workflow.md` §7 creation gate (staging
+    Issues/Tasks/labels in `temp_md/` before creating them). Invoking it authorizes creating the items
+    already named/agreed in the current session immediately, skipping the `temp_md/` draft.
 * **`tooling/`** — the executable layer, vendored unconditionally alongside `core/`: the machinery a
   consumer needs to *keep* its vendored instructions honest and in sync, plus the hooks that enforce the
   contract `core/` states. Unlike `core/` and `stack/<name>/` it ships scripts, not prose, but it
@@ -65,8 +70,10 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `tooling/sync-instructions.sh` (the CI sync button), `tooling/commands/sync-instructions.md` (its
   local slash-command counterpart — the one destination-mapping carve-out described below),
   `tooling/provision-tracker.sh` (one-shot tracker label provisioning) and `tooling/hooks/` (the
-  `session-hygiene.cjs` PreToolUse guard, the `architect-default.txt` SessionStart text, and the
-  `version-check.cjs` SessionStart pin-vs-latest warning).
+  `session-hygiene.cjs` PreToolUse guard, the `architect-default.txt` SessionStart text, the
+  `version-check.cjs` SessionStart pin-vs-latest warning, and `subagent-status-line.cjs`, the
+  `subagentStatusLine` renderer — role/model/effort/colored context-fill per dispatched subagent, zero
+  LLM-token cost).
 * **`stack/<stack>/`** — stack-specific instruction facts, still project-agnostic. `stack/java/` today
   (Maven/JUnit5/AssertJ conventions); other stacks land as they are onboarded. A consumer vendors
   `stack/<stack>/` as its own selected layer, chosen in `--layers`, not by a pointer from a core
@@ -226,12 +233,17 @@ the layer to the consumer, idempotently:
   network, by design.
 * `.claude/settings.json` — three hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   SessionStart `architect-default.txt` with no matcher; SessionStart `version-check.cjs` on the `startup`
-  matcher) pointing at the vendored `.claude/tooling/hooks/` paths. The merge is done with `node` (a JSON
-  parser, not `sed`) so every other key survives; an older hand-copied entry pointing at
-  `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent. The same
-  writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
-  `inputNeededNotifEnabled`, to `true` — but **only when a key is absent**; an existing value, including
-  an explicit `false`, is left untouched.
+  matcher) pointing at the vendored `.claude/tooling/hooks/` paths, PLUS the top-level `subagentStatusLine`
+  key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
+  renderer unless it already points at a consumer's own, unrelated command — same marker-based
+  canonicalize-in-place contract as the three hook entries, just on one key instead of an array. The merge
+  is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
+  pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
+  The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
+  `inputNeededNotifEnabled`, to `true`, and the top-level `model` key to `"opus"` — but **only when a key
+  is absent**; an existing value, including an explicit `false` or a non-opus model, is left untouched.
+  The absent-key default pins the interactive (Architect-by-default) session to `opus` as the stack's
+  cost/capability default; an explicit consumer value or a per-session `/model` override always wins.
 
 Both wiring writers rewrite a file only when the result actually differs, and the seeding step writes
 nothing at all once all twelve project-owned files exist, so **a re-run at the same tag is a

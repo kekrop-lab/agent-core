@@ -180,6 +180,11 @@ role is **Architect**, which is what `architect-default.txt` announces.
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.
+* **Milestones** — in use, one per release. Backfilled milestones v1.1.0–v1.9.0 exist (closed, Task #76,
+  2026-08-07); the release checklist's milestone step (`workflow.md` §12) creates/sweeps/closes the next
+  one at the next tag cut — in `.claude/workflow.md` itself that step lands only after the next
+  re-vendor (`workflow_overrides.md` §12) — and a best-guess next version MAY be created ahead of the
+  cut for mid-cycle assignment, per the same section.
 * **SemVer policy.** The "public API" of this repository is what a consumer's `.claude/` receives:
   * **major** — a break in the vendoring mechanism itself: an incompatible change to `bootstrap.sh`'s
     invocation contract, to the `.claude/instructions.yml` manifest format, or to a vendored destination

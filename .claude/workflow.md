@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.8.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -296,6 +296,14 @@ the manual `/clear`-per-role flow stays valid.
   message, then drive the next `status::*` transition.
 * **Invariants.** The Architect stays the sole status authority and does not write production code
   itself. **Re-read the Task on every transition** — a long orchestration turn may be compacted.
+* **Notification duty.** The orchestration loop pushes a notification (the `PushNotification` tool:
+  desktop toast; phone via Remote Control) at exactly **two** moments — **park** (a Task moves to
+  `status::awaiting-answer`, i.e. a question now waits on the user) and **merge/done**. **Never** on
+  every red pipeline — the autonomous fix loop stays silent. Ordering per `field-notes.md` §9 applies to
+  **both**: each push fires as the turn's **final action** — the park push after the park itself, the
+  surfaced question and the report are already in place; the merge/done push after the merge, the close
+  procedure, all housekeeping and the final report — "push received" always means "the session is idle
+  and the summary is ready". Delivery is best-effort by design (no external transports).
 * **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA). On exceeding it, do NOT keep looping:
   park at `status::awaiting-answer` and escalate to the user. A project that sets a different cap records
   it in `workflow_overrides.md` §11.

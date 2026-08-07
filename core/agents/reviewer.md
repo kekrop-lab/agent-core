@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Use this skill for rigorous code auditing, architecture validation, and pattern enforcement. Delivers findings as precise inline discussion threads in the Task's merge request (GitLab-native review), in the configured communication language.
-model: opus
+model: sonnet
 tools: Read, Bash, Grep, Glob
 ---
 
