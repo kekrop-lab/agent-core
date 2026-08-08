@@ -61,10 +61,10 @@
 #      manual "sync button" — clones agent-core at a resolved tag and runs
 #      that clone's tooling/apply.sh, then pushes the result and opens a
 #      bump-MR; see tooling/sync-instructions.sh for the full contract), plus
-#      the three hook entries in <target>/.claude/settings.json pointing at the
+#      the four hook entries in <target>/.claude/settings.json pointing at the
 #      vendored .claude/tooling/hooks/ scripts, PLUS the top-level
 #      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the three hook entries,
+#      subagent-status-line.cjs renderer, same as the four hook entries,
 #      unless the consumer has already pointed that key at a command of its
 #      own — that customization is left untouched), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
@@ -859,10 +859,16 @@ const VERSION_CHECK = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/version-check.cjs"',
   statusMessage: 'agent-core version check',
 };
+const GLAB_IDENTITY = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/glab-identity.cjs"',
+  statusMessage: 'glab-identity guard (inline GITLAB_TOKEN required)',
+};
 // Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
 // key (like `statusLine`), not an array a consumer could have several of.
 // Matched by the same "does the command mention our script" marker used for
-// the three hook entries above, so a consumer's own unrelated customization
+// the four hook entries above, so a consumer's own unrelated customization
 // (a command that does NOT mention subagent-status-line.cjs) survives a
 // re-vendor untouched — only a key that is absent, or already points at OUR
 // script, gets (re)written to the canonical value below.
@@ -909,18 +915,19 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
-// Snapshot the hooks section before the three upserts below, so the final log
+// Snapshot the hooks section before the four upserts below, so the final log
 // line can say the truth: whether any hook entry actually changed, as
 // opposed to only the notification keys further down (see the hooksChanged
 // comparison at the bottom of this script).
 const hooksBefore = JSON.stringify(data.hooks);
 
 upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Skill');
+upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
 upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START, undefined);
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
-// subagentStatusLine: same canonicalize-in-place contract as the three hook
+// subagentStatusLine: same canonicalize-in-place contract as the four hook
 // entries above (always kept pointing at OUR vendored script, not a
 // set-only-if-absent default like the notification/model keys below), but
 // on a single scalar key rather than an array, so there is nothing to push

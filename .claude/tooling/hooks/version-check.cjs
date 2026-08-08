@@ -1,10 +1,17 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v1.11.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v1.11.2 — do not edit here; open a task in agent-core
 /*
  * agent-core version-check — a SessionStart hook. Advisory only: it
  * compares the tag pinned in the consumer's own vendoring manifest
  * (.claude/instructions.yml) against the latest release tag of agent-core
- * itself, and prints one visible warning line when the pin is behind.
+ * itself, and — when the pin is behind — emits a single JSON object on
+ * stdout carrying both delivery channels a SessionStart hook has: the
+ * top-level `systemMessage` field, which is what Claude Code actually shows
+ * to the human (plain stdout on this hook type is added to the MODEL's
+ * context only, never rendered to the user in the normal chat view), and
+ * `hookSpecificOutput.additionalContext`, so the agent also learns about the
+ * drift and can offer to run /sync-instructions instead of being handed a
+ * raw JSON blob as its context.
  *
  * This is a Node .cjs script, not a bash SessionStart hook, for the same
  * reason session-hygiene.cjs (the PreToolUse guard) is: `node` is already a
@@ -147,9 +154,17 @@ function main() {
   if (!latestParsed) return;
 
   if (compareSemver(pinnedParsed, latestParsed) < 0) {
-    process.stdout.write(
+    const message =
       `WARN agent-core: pinned ${parsed.tag}, latest ${latest} — run /sync-instructions, ` +
-        `or press the manual sync-instructions CI job\n`,
+      `or press the manual sync-instructions CI job`;
+    process.stdout.write(
+      JSON.stringify({
+        systemMessage: message,
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: message,
+        },
+      }) + '\n',
     );
   }
   // pinned === latest (or somehow ahead): silent, nothing to warn about.

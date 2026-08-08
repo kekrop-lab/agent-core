@@ -63,8 +63,40 @@
 #      rather than a per-file `echo`; no further extension is needed there
 #      when `core/templates/` merely grows another file, only when a wholly
 #      new vendored top-level destination directory is introduced.
-# Any mismatch, missing file, or file-list drift fails this script (and so
-# the CI job) with a non-zero exit.
+#
+# Check 1's own false-positive problem, and how it is told apart from the
+# real thing it exists to catch: on a Windows checkout with
+# core.autocrlf=true (the Git for Windows installer default), files
+# MATERIALIZED BY GIT (checkout/merge/pull) land on disk as CRLF while the
+# manifest records the LF hashes bootstrap.sh wrote — every vendored file
+# then reports `FAILED` although nobody hand-edited anything. A red that
+# every reader has been told to ignore is precisely the failure mode this
+# guard exists to prevent (it would just as readily hide a genuine hand
+# edit). So check 1 stays a stock, UNMODIFIED `sha256sum -c --strict` on the
+# first pass — the fast path, and the reason .claude/instructions.yml stays a
+# plain sha256sum(1)-compatible manifest, verifiable with the standard tool
+# alone. Only when that first pass reports failures does a SECOND pass run,
+# scoped to just the failing files: for each, recompute its hash with CR
+# stripped and compare against the recorded (LF) hash. That sorts every
+# failing file into exactly one of two buckets:
+#   * differs only by line endings (the CR-stripped hash matches) — reported
+#     in its own block, naming the count and the cause (a CRLF working tree),
+#     and NOT counted against the exit code: the content is provably
+#     identical, so there is nothing here for a reader to act on.
+#   * content genuinely differs (the CR-stripped hash still does not match,
+#     or the file is missing outright) — reported next to that same block,
+#     and this bucket alone decides the exit code: any file in it fails the
+#     whole run, non-zero, even when every other failing file was
+#     line-endings-only (a mixed result reports both blocks, real drift wins
+#     the exit code). This cannot mask real drift: a file whose content
+#     actually changed never becomes CR-stripped-identical to what
+#     bootstrap.sh wrote. On the CI Linux runner check 1 already passes
+#     cleanly, so this second pass never has anything to look at there.
+# Check 2 (the file-list diff) is untouched by any of this — it runs after
+# check 1 as a whole is resolved (passed outright on the first pass, or
+# rescued on the second because every failure was line-endings-only), exactly
+# as before; a real-drift failure on check 1 still short-circuits before
+# check 2 runs, same as it always has.
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -83,14 +115,82 @@ fi
 # so this copy is byte-identical and the behavior is unchanged. Note this
 # de-CRs only the PATH LIST, deliberately: the recorded hashes are of the
 # vendored files as bootstrap.sh wrote them (LF), so on a checkout whose text
-# files were CRLF-converted the hash check still fails — but now as a proper
-# per-file FAILED report, which is the truthful answer (the on-disk bytes
-# really do differ from what was vendored).
+# files were CRLF-converted the hash check still fails on the first pass —
+# but now as a proper per-file FAILED report, which the second pass below
+# diagnoses instead of leaving an unexplained wall of red.
 MANIFEST_NOCR=/tmp/instructions-drift-manifest-nocr.yml
 tr -d '\r' < "$MANIFEST" > "$MANIFEST_NOCR"
 
 echo "== verifying vendored file hashes against $MANIFEST =="
-sha256sum -c --strict "$MANIFEST_NOCR"
+SHA_STATUS=0
+set +e
+SHA_OUTPUT=$(sha256sum -c --strict "$MANIFEST_NOCR" 2>&1)
+SHA_STATUS=$?
+set -e
+printf '%s\n' "$SHA_OUTPUT"
+
+if [ "$SHA_STATUS" -ne 0 ]; then
+  echo ""
+  echo "== check 1 reported failures; diagnosing real drift vs line-endings-only =="
+
+  FAILED_TMP=/tmp/instructions-drift-failed.txt
+  printf '%s\n' "$SHA_OUTPUT" \
+    | grep -E ': FAILED( open or read)?$' \
+    | sed -E 's/: FAILED( open or read)?$//' \
+    > "$FAILED_TMP" || true
+
+  DRIFT_COUNT=0
+  DRIFT_LIST=/tmp/instructions-drift-real.txt
+  : > "$DRIFT_LIST"
+  EOL_COUNT=0
+  EOL_LIST=/tmp/instructions-drift-eol.txt
+  : > "$EOL_LIST"
+
+  while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    expected=$(awk -v p="$f" '$2==p{print $1; exit}' "$MANIFEST_NOCR")
+    if [ ! -f "$f" ]; then
+      DRIFT_COUNT=$((DRIFT_COUNT + 1))
+      echo "$f (missing)" >> "$DRIFT_LIST"
+      continue
+    fi
+    actual_nocr=$(tr -d '\r' < "$f" | sha256sum | awk '{print $1}')
+    if [ "$actual_nocr" = "$expected" ]; then
+      EOL_COUNT=$((EOL_COUNT + 1))
+      echo "$f" >> "$EOL_LIST"
+    else
+      DRIFT_COUNT=$((DRIFT_COUNT + 1))
+      echo "$f" >> "$DRIFT_LIST"
+    fi
+  done < "$FAILED_TMP"
+
+  if [ "$DRIFT_COUNT" -eq 0 ] && [ "$EOL_COUNT" -eq 0 ]; then
+    # check 1 failed but its output didn't contain a per-file FAILED line we
+    # could parse (e.g. a malformed manifest) — nothing to diagnose here, so
+    # treat it as a real failure rather than silently letting it pass.
+    echo "ERROR: check 1 failed but no per-file FAILED line could be parsed from its output above" >&2
+    exit 1
+  fi
+
+  if [ "$EOL_COUNT" -gt 0 ]; then
+    echo ""
+    echo "== line-endings-only (content identical once CR is stripped): $EOL_COUNT file(s) =="
+    echo "Cause: a CRLF working tree (e.g. core.autocrlf=true on Windows). Not drift."
+    sed 's/^/  - /' "$EOL_LIST"
+  fi
+
+  if [ "$DRIFT_COUNT" -gt 0 ]; then
+    echo ""
+    echo "== genuine drift (content differs even with line endings normalized): $DRIFT_COUNT file(s) =="
+    sed 's/^/  - /' "$DRIFT_LIST"
+    echo ""
+    echo "ERROR: vendored file content does not match $MANIFEST (real drift; see above)" >&2
+    exit 1
+  fi
+
+  echo ""
+  echo "== every check-1 failure above is line-endings-only; treating check 1 as passed =="
+fi
 
 echo "== verifying the vendored file set matches $MANIFEST (no orphan/untracked vendored file) =="
 

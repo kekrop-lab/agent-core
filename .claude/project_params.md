@@ -80,12 +80,26 @@ commands themselves:
   * clean-success signature (either call site): `OK: vendored hashes and file list match .claude/instructions.yml`
 * Expensive leg — **none.** There is no static-analysis / IDE-inspection pass, because there is no code
   to analyse.
-* **Known noise — a Windows checkout never prints that signature.** With `core.autocrlf=true` the
-  vendored `.claude/` files are materialized with CRLF while the manifest records the LF hashes
-  `bootstrap.sh` wrote, so the guard reports per-file `FAILED` for every vendored file. That is the
-  truthful answer for those on-disk bytes (the script's own header explains it), not a defect of the
-  change under test. Verify on an LF-normalized copy of the tree, or rely on the CI Linux runner, which
-  sees no such noise — and state which of the two the proof of work quotes.
+* **Known noise — the guard now tells it apart from real drift itself (Task #88).** `core.autocrlf=true`
+  (the Git for Windows installer default, unset both locally and globally here) materializes vendored
+  `.claude/` files as CRLF after `git checkout/merge/pull`. Check 1 (the stock `sha256sum -c --strict`
+  first pass) still reports `FAILED` for each such file against the LF hashes in the manifest — that
+  pass is deliberately unchanged — but a failing first pass now triggers a second pass, scoped to just
+  the failing files: it recomputes each with CR stripped and sorts it into one of two buckets, reported
+  in their own named blocks: **line-endings-only** (the CR-stripped hash matches — content identical,
+  cause named as a CRLF working tree, does not fail the run) or **genuine drift** (content differs even
+  once CR is stripped, or the file is missing — reported and decides a non-zero exit; a mixed result
+  reports both blocks and still exits non-zero). On a purely CRLF working tree the guard therefore now
+  exits 0 straight through to the clean-success line `OK: vendored hashes and file list match
+  .claude/instructions.yml` — no bare `FAILED` wall standing in for "nothing is wrong" that a reader has
+  to already know to discount. Immediately after a `bootstrap.sh` re-vendor the same files are LF and
+  check 1 passes outright on its first pass, same as always. **This behaviour lives in the source copy,
+  `tooling/instructions-drift.sh`, only** — the vendored copy the CI `instructions-drift` job actually
+  runs, `.claude/tooling/instructions-drift.sh`, keeps the old undiagnosed behaviour (a CRLF tree still
+  prints the bare `FAILED` wall there) until the next release's self-re-vendor lands it, exactly like
+  every other vendored file (`workflow_overrides.md` §12). Note which copy and which tree a proof quotes
+  — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
+  so readers can tell what the output evidences.
 * CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always) and `sync-instructions`
   (`when: manual`, the sync button); plus `publish-release` on a `vX.Y.Z` tag (stage `publish`).
 * Proof of work beyond the portable minimum: nothing extra — the MR iid, the pipeline id and its
@@ -98,7 +112,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-08
-  (re-checked at the `v1.11.2` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.11.3` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -165,13 +179,21 @@ commands themselves:
 * **Token rotation: none.** There is no rotation policy and none is implied. The GitLab instance is
   local-only (the user's own docker) and the standing decision is that only *committed* secrets matter.
   This records the honest state, not an aspiration.
+* **Shared glab config carries no token for the lab host.** The user-global glab config file
+  (`$HOME/AppData/Local/glab-cli/config.yml` on this machine) deliberately omits the `token:` entry under
+  `hosts: localhost:8929:` — so that a forgotten inline `GITLAB_TOKEN` fails with a loud 401 instead of
+  silently falling through to the Architect's identity (`field-notes.md` §6). This is **machine state, not
+  repository state** — a fresh clone on another machine does not inherit it, and a consumer does not get it
+  by vendoring (the portable half of the protection is the `PreToolUse` hook of Task #90). Not a rotation
+  policy; the protection is orthogonal to token lifecycle. Removing this credential from the config is a
+  one-time human action, never attempted by an automated session.
 * `/.claude/secrets/` is git-ignored — verified, and it must stay that way before any `git add .claude`.
 
 ## 8. Project-specific hooks (`workflow.md` §10)
 
-**None** beyond the three `bootstrap.sh` wires (`session-hygiene.cjs`, `architect-default.txt`,
-`version-check.cjs`), all three present in `.claude/settings.json`. This project's default interactive
-role is **Architect**, which is what `architect-default.txt` announces.
+**None** beyond the four `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
+`architect-default.txt`, `version-check.cjs`), all four present in `.claude/settings.json`. This
+project's default interactive role is **Architect**, which is what `architect-default.txt` announces.
 
 ## 9. Release & versioning (`workflow.md` §12)
 

@@ -308,7 +308,14 @@ state and writing it swaps the identity of every other concurrent session.
 * **`architect-default.txt`** (SessionStart) prints the default-interactive-role banner.
 * **`version-check.cjs`** (SessionStart, matcher `startup`) warns — never blocks — when the vendored pin
   is behind agent-core's latest release tag.
-* Those three are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`glab-identity.cjs`** (PreToolUse, matcher `Bash`) enforces the inline-token discipline of §9
+  mechanically: it **denies** a `glab` invocation that carries no inline `GITLAB_TOKEN` in the same
+  command string, so a role that forgets the inline export is stopped before the call runs under the
+  ambient shared identity, not caught after the fact by re-fetching and noticing the wrong author. It
+  allows, with no token, the local-inspection forms that cannot reach the API (`glab --version`,
+  `glab --help`/`-h`, `glab config get ...`) — everything else needs the token. Fails open (allows) on any
+  unexpected payload, same discipline as `session-hygiene.cjs`.
+* Those four are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any **project-specific** hook beyond them is recorded in `project_params.md`
   ("Project-specific hooks"), including what it blocks.
 

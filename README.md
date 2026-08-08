@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.11.2   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.11.3   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -317,7 +317,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
 3. **`.gitlab-ci.yml`** — the agent-core **managed block**, delimited by
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job and the manual
    `sync-instructions` job. Your own jobs are outside it and untouched.
-4. **`.claude/settings.json`** — three hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — four hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
@@ -696,6 +696,17 @@ outright** — not a warning — the moment a session already carrying one role'
 a different role. One session = one role (`manifesto.md` §8); role handoff goes through a tracker Task,
 never by switching role mid-chat. The second SessionStart hook simply prints which role is the default
 interactive one.
+
+### A tokenless `glab` call is blocked
+
+A `PreToolUse` hook (`glab-identity.cjs`, matched on the `Bash` tool) **denies the tool call outright**
+— not a warning — when the command genuinely invokes `glab` but carries no inline `GITLAB_TOKEN` in the
+same command string. Every role is required to export the token inline, in the same shell invocation as
+the call (env vars do not persist across separate tool calls) — without this guard a forgotten export
+still succeeds, silently, under the ambient shared `glab` config, misattributing the mutation to whoever
+that config belongs to instead of the acting role. Local-inspection forms that never reach the API
+(`glab --version`, `glab --help`/`-h`, `glab config get ...`) are allowed with no token; everything else
+needs one.
 
 ### The human gates are already there
 
