@@ -24,41 +24,91 @@
 # the script before anything new lands in the public project — never after an upload has already
 # succeeded, which would otherwise be the one path left able to orphan an upload on a failed re-run.
 #
-# Required env:
-#   CI_COMMIT_TAG          - the release tag being published (vX.Y.Z), set by GitLab CI
-#   CI_COMMIT_SHA           - the commit the tag points to, set by GitLab CI
-#   PUBLIC_PUBLISH_TOKEN    - masked+protected CI/CD variable, api + write_repository scope on the
-#                             public project
-#   CI_API_V4_URL           - this (private) project's own API base, set by GitLab CI
-#   CI_PROJECT_ID           - this (private) project's own numeric id ("3"), set by GitLab CI
-#   CI_JOB_TOKEN            - set by GitLab CI, scoped to this job's own project
+# Required env, CI invocation (`bash scripts/publish-release.sh`, no args — this is byte-identical
+# to before this script was made runnable outside CI; nothing below changes what the CI job sets):
+#   CI_COMMIT_TAG              - the release tag being published (vX.Y.Z), set by GitLab CI
+#   CI_COMMIT_SHA              - the commit the tag points to, set by GitLab CI
+#   PUBLIC_PUBLISH_TOKEN       - masked+protected CI/CD variable, api + write_repository scope on
+#                                the public project
+#   CI_API_V4_URL              - this (private) project's own API base, set by GitLab CI
+#   CI_PROJECT_ID              - this (private) project's own numeric id ("3"), set by GitLab CI
+#   CI_JOB_TOKEN               - set by GitLab CI, scoped to this job's own project
+#   PRIVATE_API_V4_URL_OVERRIDE - OPTIONAL project CI/CD variable. Preferred over CI_API_V4_URL for
+#                                the private-project read below when set (see the connectivity note
+#                                further down); the portable default (CI_API_V4_URL) keeps working
+#                                on an instance whose external URL is itself runner-reachable.
+#
+# Explicit inputs for a manual run (outside CI, e.g. a rehearsal against an already-published tag —
+# see the module-level idempotency note above). Each one is used only when its CI_* counterpart is
+# unset, so the CI invocation above is unaffected either way:
+#   TAG                        - falls back for CI_COMMIT_TAG
+#   COMMIT_SHA                 - falls back for CI_COMMIT_SHA
+#   PRIVATE_PROJECT_ID         - falls back for CI_PROJECT_ID
+#   PRIVATE_API_TOKEN          - a personal/project access token (api scope) on project "3", used
+#                                as the private-project-read credential when CI_JOB_TOKEN is not
+#                                present (it never is outside a running job — CI_JOB_TOKEN exists
+#                                only for the lifetime of a CI job, so an out-of-CI run always
+#                                exercises this fallback, never the job-token path). PUBLIC_PUBLISH_TOKEN
+#                                above is still required exactly as in CI — it is not a CI-only value.
+#   PRIVATE_API_V4_URL_OVERRIDE - the same key as above; for a manual run it is how the private API
+#                                base is supplied at all, since CI_API_V4_URL is never set outside CI —
+#                                exporting it as a plain env var is enough, no project CI/CD variable
+#                                required (this is exactly how this task's own rehearsal supplied it).
 #
 # The public Release description is sourced from THIS (private) project's own Release object for
 # the same tag, falling back to the annotated tag message when no such Release object exists (see
 # the release-notes step below). Reading that private Release needs an authenticated call back
-# into project "3" itself — and CI_API_V4_URL/CI_PROJECT_ID/CI_JOB_TOKEN are exactly the trio
-# GitLab CI already sets on every job of that project, reachable with no extra configuration.
+# into project "3" itself. In CI, CI_API_V4_URL/CI_PROJECT_ID/CI_JOB_TOKEN are exactly the trio
+# GitLab CI already sets on every job of that project, reachable with no extra configuration —
+# except that CI_API_V4_URL is derived from the instance's external URL, which is not guaranteed to
+# be reachable from inside the runner's own job container (it wasn't, on this instance — see the
+# PRIVATE_API_V4_URL_OVERRIDE note above and the connectivity check ahead of the call itself).
 # PUBLIC_PUBLISH_TOKEN is scoped to the public mirror project instead and cannot read here; a
 # second masked CI/CD variable pointed back at project "3" would just duplicate what CI_JOB_TOKEN
 # already grants for a same-project read. CI_JOB_TOKEN is therefore the token actually reachable
-# for this call, not a choice among several equally-good options.
+# for this call in CI, not a choice among several equally-good options; PRIVATE_API_TOKEN exists
+# solely because CI_JOB_TOKEN cannot exist outside a job.
 #
-# Never echo PUBLIC_PUBLISH_TOKEN or CI_JOB_TOKEN. PUBLIC_PUBLISH_TOKEN is a *masked* CI/CD
-# variable, so GitLab's own log masking redacts any accidental occurrence of its value in job
-# output — but this script still avoids printing either credentialed URL/header anywhere, belt and
-# braces.
+# NOTE ON CI_JOB_TOKEN ACCEPTANCE: whether GET /projects/:id/releases/:tag actually accepts a
+# JOB-TOKEN header at all (the job-token endpoint allowlist) is a question this script cannot
+# settle by being run manually — a manual run has no CI_JOB_TOKEN to try and always exercises the
+# PRIVATE_API_TOKEN branch instead. It is settled only by the next real tag pipeline actually
+# reaching this call successfully.
+#
+# Never echo PUBLIC_PUBLISH_TOKEN, CI_JOB_TOKEN or PRIVATE_API_TOKEN. PUBLIC_PUBLISH_TOKEN is a
+# *masked* CI/CD variable, so GitLab's own log masking redacts any accidental occurrence of its
+# value in job output — but this script still avoids printing either credentialed URL/header
+# anywhere, belt and braces.
 
 set -euo pipefail
 
-TAG="${CI_COMMIT_TAG:?CI_COMMIT_TAG is required — this script only runs on a tag pipeline}"
-COMMIT_SHA="${CI_COMMIT_SHA:?CI_COMMIT_SHA is required}"
-TOKEN="${PUBLIC_PUBLISH_TOKEN:?PUBLIC_PUBLISH_TOKEN CI/CD variable is not set}"
-# This (private) project's own API, for reading back its own Release object below — set by GitLab
-# CI on every job, no separate CI/CD variable needed (see the header comment for why CI_JOB_TOKEN,
-# not a second masked variable, is the token used here).
-PRIVATE_API_V4_URL="${CI_API_V4_URL:?CI_API_V4_URL is required}"
-PRIVATE_PROJECT_ID="${CI_PROJECT_ID:?CI_PROJECT_ID is required}"
-PRIVATE_JOB_TOKEN="${CI_JOB_TOKEN:?CI_JOB_TOKEN is required}"
+# CI_COMMIT_TAG/CI_COMMIT_SHA/CI_PROJECT_ID take priority when set (the CI invocation is always
+# this shape); TAG/COMMIT_SHA/PRIVATE_PROJECT_ID are the explicit inputs a manual run supplies
+# instead — see the header comment.
+TAG="${CI_COMMIT_TAG:-${TAG:?TAG or CI_COMMIT_TAG is required — this script only runs on a tag pipeline, or against an explicit TAG outside CI}}"
+COMMIT_SHA="${CI_COMMIT_SHA:-${COMMIT_SHA:?COMMIT_SHA or CI_COMMIT_SHA is required}}"
+TOKEN="${PUBLIC_PUBLISH_TOKEN:?PUBLIC_PUBLISH_TOKEN is not set (CI/CD variable in CI; export it yourself for a manual run)}"
+# This (private) project's own API, for reading back its own Release object below.
+# PRIVATE_API_V4_URL_OVERRIDE — a project CI/CD variable — takes priority over CI_API_V4_URL
+# precisely because CI_API_V4_URL is not guaranteed to be reachable from inside the runner's job
+# container (see the header comment); the fallback to CI_API_V4_URL keeps the portable default
+# working on any instance whose external URL the runner CAN reach.
+PRIVATE_API_V4_URL="${PRIVATE_API_V4_URL_OVERRIDE:-${CI_API_V4_URL:?PRIVATE_API_V4_URL_OVERRIDE or CI_API_V4_URL is required}}"
+PRIVATE_PROJECT_ID="${CI_PROJECT_ID:-${PRIVATE_PROJECT_ID:?PRIVATE_PROJECT_ID or CI_PROJECT_ID is required}}"
+# Private-project-read credential: CI_JOB_TOKEN when running as the actual CI job, else the
+# explicit PRIVATE_API_TOKEN a manual run supplies — CI_JOB_TOKEN cannot exist outside a running
+# job, so an out-of-CI invocation always takes the PRIVATE_API_TOKEN branch (see the header
+# comment's note on what this can and cannot settle about CI_JOB_TOKEN acceptance).
+PRIVATE_JOB_TOKEN="${CI_JOB_TOKEN:-}"
+PRIVATE_API_TOKEN="${PRIVATE_API_TOKEN:-}"
+if [ -n "$PRIVATE_JOB_TOKEN" ]; then
+  PRIVATE_AUTH_HEADER="JOB-TOKEN: ${PRIVATE_JOB_TOKEN}"
+elif [ -n "$PRIVATE_API_TOKEN" ]; then
+  PRIVATE_AUTH_HEADER="PRIVATE-TOKEN: ${PRIVATE_API_TOKEN}"
+else
+  echo "publish-release: FAILED — no credential to read this project's own Release object: set CI_JOB_TOKEN (set automatically in CI) or PRIVATE_API_TOKEN (manual run)." >&2
+  exit 1
+fi
 PRIVATE_API_BASE="${PRIVATE_API_V4_URL}/projects/${PRIVATE_PROJECT_ID}"
 
 PUBLIC_HOST="gitlab.com"
@@ -244,9 +294,27 @@ else
   # project, so a re-run never finds an orphaned upload to pile another one onto. It runs even when
   # the public Release already exists and only the asset link is attached below (RELEASE_NOTES then
   # goes unused) — a harmless extra read, not a second fallible call gated behind the upload.
+  # `|| PRIVATE_RELEASE_CURL_EXIT=$?` on this one call, deliberately unlike the other curl-into-a-
+  # variable calls in this script: this is the exact call that failed with a bare, unexplained
+  # curl exit 7 in the v1.11.0 run (see the header comment) — under `set -e` a plain
+  # `X="$(curl ...)"` with no exit-code capture aborts the script the instant curl cannot connect,
+  # before the http_code `case` below ever runs, so there is nowhere left to name the URL or say
+  # "could not connect" rather than "connected and got a bad status". Capturing the exit code here
+  # is what makes that distinction possible.
   PRIVATE_RELEASE_JSON="${WORK_DIR}/private-release.json"
+  PRIVATE_RELEASE_CURL_EXIT=0
   PRIVATE_RELEASE_CODE="$(curl -s -o "$PRIVATE_RELEASE_JSON" -w '%{http_code}' \
-    --header "JOB-TOKEN: ${PRIVATE_JOB_TOKEN}" "${PRIVATE_API_BASE}/releases/${TAG}")"
+    --header "$PRIVATE_AUTH_HEADER" "${PRIVATE_API_BASE}/releases/${TAG}")" || PRIVATE_RELEASE_CURL_EXIT=$?
+
+  if [ "$PRIVATE_RELEASE_CURL_EXIT" -ne 0 ]; then
+    echo "publish-release: FAILED — could not connect to ${PRIVATE_API_V4_URL} to read this project's own release ${TAG} (project ${PRIVATE_PROJECT_ID}; curl exit ${PRIVATE_RELEASE_CURL_EXIT})." >&2
+    echo "                 this is a connectivity failure (DNS/refused/timeout) reaching the private API base," >&2
+    echo "                 not evidence that the release is absent. If running in CI, check whether the" >&2
+    echo "                 PRIVATE_API_V4_URL_OVERRIDE CI/CD variable is set and actually reachable from the" >&2
+    echo "                 runner's job container — CI_API_V4_URL alone is not guaranteed to be (this is" >&2
+    echo "                 exactly the v1.11.0 failure this check exists to diagnose)." >&2
+    exit 1
+  fi
 
   RELEASE_NOTES=""
   case "$PRIVATE_RELEASE_CODE" in
@@ -258,8 +326,9 @@ else
       ;;
     *)
       echo "publish-release: FAILED — unexpected HTTP ${PRIVATE_RELEASE_CODE} reading this project's own release ${TAG} (project ${PRIVATE_PROJECT_ID})." >&2
-      echo "                 this is a real API failure (expired/insufficient CI_JOB_TOKEN, unreachable" >&2
-      echo "                 ${PRIVATE_API_V4_URL}, network error), not evidence that the release is absent." >&2
+      echo "                 this is a real API failure (expired/insufficient credential — CI_JOB_TOKEN or" >&2
+      echo "                 PRIVATE_API_TOKEN — reachable ${PRIVATE_API_V4_URL} but an unexpected response)," >&2
+      echo "                 not evidence that the release is absent." >&2
       exit 1
       ;;
   esac
