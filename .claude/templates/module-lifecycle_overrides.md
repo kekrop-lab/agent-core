@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.11.1 — do not edit here; open a task in agent-core -->
 # Module Lifecycle Overrides — this project's deviations from the vendored model
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
