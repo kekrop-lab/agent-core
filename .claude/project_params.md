@@ -52,6 +52,12 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 * Task branch pattern: `task/<iid>-<slug>` (e.g. `task/22-tooling-lab-leaks`)
 * Release branch pattern: `chore/release-v<X.Y.Z>`; the follow-up self-re-vendor uses
   `chore/agent-core-v<X.Y.Z>` (§9 below).
+* `tooling/milestone-reconcile.sh` (`workflow.md` §12, step 7): `--task-branch-regex` needs no override
+  here (the vendored default already matches the task branch pattern above), but
+  `--exclude-branch-regex` does — this project has **two** non-task branch patterns (the release branch
+  above and the self-re-vendor branch), while the vendored default only excludes the first. Pass
+  `--exclude-branch-regex '^chore/(release|agent-core)-v[0-9]+\.[0-9]+\.[0-9]+$'` so a real run against
+  this project's own history does not report every self-re-vendor MR as unattributable.
 * Concurrency model: **parallel dispatches, each isolated in its own git worktree.** A role that is not
   worktree-isolated is serialized instead — one repo-writing session at a time in the shared working
   copy. Every worktree shares this repository's single `.git/config`, so `field-notes.md` §7's traps

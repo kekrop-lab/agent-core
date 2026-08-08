@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -70,7 +70,12 @@ not an override.
 
 * **Issue** — a large step / boxed feature. Carries `issue::<...>`, `kind::<...>`, `repo::<...>`.
 * **Task** — an executable slice of an Issue, parented to it. A Task is the unit an agent is
-  dispatched on, and the unit that owns a branch (§4) and a merge request (§6).
+  dispatched on, and the unit that owns a branch (§4) and a merge request (§6). Carries
+  `kind::<...>`, `status::<...>` (§3), `module::<...>` where applicable, and `repo::<...>` as well:
+  `repo::` is a group-level label whose whole point is filtering on group-wide boards, and the Task —
+  not the Issue — is the unit actually dispatched and worked, so a board that cannot attribute it to a
+  repository loses most of its filtering value. Where a project has Tasks without the marker, the
+  Architect backfills it at the next tracker pass — a routine catch-up, not a data migration.
 * **The label vocabulary** is fixed and mechanical — the roles' behavior depends on the exact
   spellings. The `tooling` layer's `provision-tracker.sh` creates it:
   * `kind::<...>` — what kind of work item this is (e.g. `chore`, `constraint`, and whatever else the
@@ -87,13 +92,22 @@ not an override.
 * **Which of those the project actually carries** — the exact `kind::*`/`issue::*`/`status::*` spellings
   in use, and any label the project omits or adds — is recorded in `project_params.md`
   ("Label vocabulary"). Renaming any label above means auditing every reference to it in `.claude/`.
+* **Description language.** When the project's `communication_language`
+  (`.claude/agent_config.md`, `manifesto.md` §0) **resolves to a language other than English** — §0's
+  fallback makes an absent, empty or unresolvable value English — every Issue/Task description
+  **opens with a summary block in that language** (e.g. `**RU:** …` for Russian), followed by a
+  **blank line**, a `---` separator and the full English body (a `---` directly under a paragraph
+  line, with no blank line before it, is a Markdown setext heading, not a separator). The English
+  body stays canonical; the project-language contract (code, identifiers, commits — English always)
+  is untouched. When it resolves to English, descriptions are plain English — no block.
 
 ## 3. Status Lifecycle, Ownership & Handoff **(referenced by number — keep)**
 
 **Ownership.** The **Architect** is the ONLY role that creates / deletes / re-parents / re-prioritizes
-Issues and Tasks, creates labels, creates branches from Tasks, and **changes any `status::*`**. Every
-execution role (Coder, QA, DevOps, Reviewer, Runner, Tech-Writer) is read-only on the tracker with
-exactly one carve-out: adding `handoff::done` to its own Task.
+Issues and Tasks, creates labels, creates branches from Tasks, creates / renames / closes / assigns
+milestones (§12), and **changes any `status::*`**. Every execution role (Coder, QA, DevOps, Reviewer,
+Runner, Tech-Writer) is read-only on the tracker with exactly one carve-out: adding `handoff::done` to
+its own Task.
 
 **Status lifecycle** — the default stages a Task traverses, in order. These are the states
 `provision-tracker.sh` creates; a project that uses a different set records it in `project_params.md`
@@ -139,8 +153,8 @@ glab api --method PUT projects/<project-id>/issues/<iid> \
 ```
 
 NEVER use a full-set replacement — `-f "labels=..."`, a `PUT` carrying a whole `labels` field, or a
-GraphQL mutation setting `labelIds` wholesale. It silently clobbers every `module::*` and `status::*`
-label already on the item.
+GraphQL mutation setting `labelIds` wholesale. It silently clobbers every other label already on the
+item.
 
 ## 4. Branch per Task
 
@@ -184,6 +198,8 @@ label already on the item.
 * **Reference the Task as plain `#<iid>`** in the MR description — never `Closes #<iid>` / `Fixes` /
   `Resolves`. A closing keyword auto-closes the Task the instant the MR merges, before the orderly close
   procedure can run.
+* **MR titles and descriptions stay English-only.** The §2 description-language rule applies to
+  Issue/Task descriptions, not to merge requests.
 * **GitLab-native review and verify.** Review findings and QA bug reports are **inline discussion
   threads** on the MR — there is no report file. QA additionally commits a **red test** per encodable
   bug; the red pipeline is the intended block.
@@ -211,11 +227,29 @@ label already on the item.
 ## 7. Scratch Files & the Creation Gate **(referenced by number — keep)**
 
 * Issues, Tasks and labels are **never created directly**. The Architect stages them in a `temp_md/`
-  scratch file (names + parent + `depends-on` + intended status) and creates them in the tracker **only
-  after an explicit user command**; the scratch file is deleted once creation is confirmed.
+  scratch file (names + parent + `depends-on` + intended status + milestone — see below) and creates
+  them in the tracker **only after an explicit user command**; the scratch file is deleted once creation
+  is confirmed. **The sanctioned bypass of the `temp_md/` staging step is the `/create` slash command**
+  (`.claude/commands/create.md`) — invoking it authorizes creating the items already named/agreed in
+  the current session immediately, with no scratch file in between. Everything else in this section
+  stands unchanged: `temp_md/` stays git-ignored, and the default no-command path still stages a draft.
+* **Where the project uses milestones** (`project_params.md`, "Milestones"; a project whose slot there
+  records `none: this project cuts no releases` has no such field, and this bullet does not bind it —
+  no override needed for that one field alone), **the staged item list carries a mandatory `milestone`
+  field, one per item — including on the `/create` bypass**, which has no scratch file to write it into:
+  the milestone value must be among the things "already named/agreed in the current session" that gate
+  requires (`.claude/commands/create.md`). Its value is either the open upcoming milestone (the default
+  proposal for an item scoped to the next release; **if none is open yet, the Architect opens one at
+  staging time** — a best-guess `v<X.Y.Z>`, renamed at the cut if the actual bump differs, without
+  disturbing assignments already made — rather than leaving the field with no value to record) or an
+  explicit `none` (backlog items; a pure tracker chore never carries one at all, per §12). The Architect
+  asks and records the value at staging time — it is never silently auto-assigned; making the field
+  mandatory is what forces the question to be asked, not what answers it.
 * `temp_md/` MUST be git-ignored, together with `.claude/agent_config.md` (machine-local) and
   `.claude/secrets/` (tokens — §9). Nothing under those paths is ever committed. Verify this **before**
   the first `git add .claude`.
+* Staged `temp_md/` scratch drafts carry the same description-language format as §2: the summary
+  block, when applicable, is written at drafting time, not bolted on after creation.
 
 ## 8. Durable Documentation **(referenced by number — keep)**
 
@@ -284,16 +318,24 @@ state and writing it swaps the identity of every other concurrent session.
 The binding contract for dispatching execution roles into fresh sub-sessions. Dispatch is an **option**;
 the manual `/clear`-per-role flow stays valid.
 
-* **Human gates.** Dispatch is authorized by the **`/dispatch`** slash command and the final close by
-  **`/close`** — see `.claude/commands/dispatch.md` and `.claude/commands/close.md` for exactly what each
-  authorizes. Before `/dispatch`: plan and agree the plan (`manifesto.md` §1 default mode). The Architect
-  never self-closes a Task.
+* **Human gates — three slash commands.** Dispatch is authorized by the **`/dispatch`** slash command;
+  the final close by **`/close`**; or both together by **`/turnkey`** for a single unpaused round. See
+  `.claude/commands/dispatch.md`, `.claude/commands/close.md` and `.claude/commands/turnkey.md` for
+  exactly what each authorizes. Before any gate: plan and agree the plan (`manifesto.md` §1 default
+  mode). The Architect never closes a Task without a human gate — `/close`, or a `/turnkey` that
+  authorized the close in advance.
 * **Mechanic.** One role per sub-session, spawned **fresh and non-inheriting** via the `Agent` tool with
   `subagent_type:"<role>"` (`coder` | `qa` | `devops` | `reviewer` | `runner` | `tech-writer`).
   Inheritance is forbidden, so an execution role never drags in the Architect's context. The agent-def at
-  `.claude/agents/<role>.md` pins that role's model, tool allowlist and the role-load/auth boilerplate; an
-  optional model override may be passed per dispatch. **Blocking by default:** spawn, wait for the final
-  message, then drive the next `status::*` transition.
+  `.claude/agents/<role>.md` pins that role's model, tool allowlist and the role-load/auth boilerplate —
+  that model pin is a **recorded decision**. Passing a `model` override at dispatch on the agent's own
+  judgment is **STRICTLY PROHIBITED**: it silently overturns that decision and (for an upgrade) roughly
+  doubles limit consumption. If the Architect believes a slice warrants a stronger (or weaker) model, that
+  is an **escalation, never a decision**: stop before dispatching and ask the user — "Slice X looks heavy
+  because [reason]. Dispatch with the default [model], or bump to [model]?" — and dispatch only per
+  their answer. An override named by the user (in-session, or as a written per-project rule with a
+  concrete criterion, recorded in `workflow_overrides.md` §11) is the only legitimate path. **Blocking by
+  default:** spawn, wait for the final message, then drive the next `status::*` transition.
 * **Invariants.** The Architect stays the sole status authority and does not write production code
   itself. **Re-read the Task on every transition** — a long orchestration turn may be compacted.
 * **Notification duty.** The orchestration loop pushes a notification (the `PushNotification` tool:
@@ -309,6 +351,10 @@ the manual `/clear`-per-role flow stays valid.
   it in `workflow_overrides.md` §11.
 * **Escalation.** A sub-session that hits an ambiguity STOPS, mutates nothing on the tracker, and returns
   its question. The Architect parks the Task and surfaces the question.
+* **Dispatch prompt language.** A dispatch prompt is agent-to-agent plumbing, not a
+  `communication_language` surface (`manifesto.md` §0): write it in English regardless of the project's
+  configured language, except for a verbatim quote of the user's own wording or requirement text, which
+  keeps its original language.
 * **Routing.** By default every one of the six execution roles is dispatchable. A project that does not
   dispatch a role at all, or that binds a role to a particular `stack/<name>/` layer, records that in
   `workflow_overrides.md` §11 — and note that a role not dispatched still needs an explicit
@@ -321,6 +367,22 @@ the manual `/clear`-per-role flow stays valid.
 * **Version single-sourcing:** the version lives in exactly one place, recorded in `project_params.md`
   ("Release & versioning"), together with any publish/deploy steps and the project's SemVer policy. A
   version string copied into a second file is stale the moment the next tag is cut.
+* **Milestones track releases.** A milestone is named `v<X.Y.Z>`, matching the release tag, and is
+  always **project-level** — never group-level: release cycles are per-project and a group-level
+  milestone would collide version numbers across sibling projects. Semantics is "shipped in
+  `v<X.Y.Z>`", and the source of truth is git, not dates or intentions: a Task carries the milestone of
+  the release whose MR merged it; an Issue carries the milestone of the release that closed it (the
+  release of its last Task). An item with no merged MR — a pure tracker chore — carries no milestone.
+  **Mid-cycle assignment is a plan hypothesis, never a shipped fact.** §7 makes the **field** mandatory
+  at staging time: the upcoming milestone MAY be created ahead of the cut (a best-guess next version,
+  renamed at the cut if the actual bump differs — renaming preserves every assignment already made), and
+  every staged item is assigned **that milestone** or explicitly `none`, so the tracker reads by version
+  mid-cycle. **Already-open Tasks/Issues MAY likewise be assigned the upcoming milestone at any
+  moment** — that is the same plan hypothesis as a staged item's, reconciled at the cut by step 7 below
+  exactly the same way. That hypothesis is never a substitute for step 7 below: git truth is established
+  only at the cut, by the release-checklist's reconciliation sweep, which corrects the hypothesis in both
+  directions — adding what shipped and undoing what didn't. Milestone create/rename/close/assign is
+  Architect-only, the same authority family as `status::*` (§3).
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document — and re-check the merge-gate
@@ -331,9 +393,26 @@ the manual `/clear`-per-role flow stays valid.
   4. run the release-verification recipe at the target version — **DevOps** reports the proof (§5)
   5. open the MR and merge it to the default branch — **Architect**
   6. tag `v<X.Y.Z>` — **Architect**
-  7. write release notes for `v<X.Y.Z>` (what changed, and which layer(s)/module(s) it touched) and
-     record them alongside the tag — **Architect**
-  8. publish/deploy, per `project_params.md`
-* Steps that do not apply to the project (no version file, nothing to build, nothing to publish) are
-  recorded as such in `workflow_overrides.md` §12 — skipped silently, they turn into an unmeasurable
-  checklist nobody follows.
+  7. create the milestone `v<X.Y.Z>` — or rename the best-guess pre-created one, which preserves its
+     existing assignments — then **reconcile** it against git truth, in both directions: sweep-assign it
+     to every Task whose MR merged since the previous tag and every Issue whose last Task shipped in
+     this release (see the milestone bullet above), **and** sweep off every item that was assigned it
+     mid-cycle but did not ship in this release — remove it outright, or move it to the next milestone
+     if the item is still open and carried over; then close the milestone — **Architect**
+  8. write release notes for `v<X.Y.Z>`. Source is the version milestone's closed items as reconciled
+     by step 7 — the complete and exact content of the release, by construction; no commit-log mining,
+     no memory. Assembly is dispatched to **Tech-Writer**: one line per shipped item, rewritten for the
+     reader (what changes for a consumer, never a raw copy of a tracker title), grouped by the project's
+     own layer/module structure, internal housekeeping (self-maintenance chores) collapsed into a single
+     line or omitted, no tracker iid links (the items are internal to this tracker); the SemVer bump and
+     its one-line rationale lead the text. The **Architect** reviews the draft and records it as the
+     platform's Release object on the tag, where the host has one — in the order above, once step 6's
+     tag already exists. **Where the host has none, the annotated tag message is the only channel, and
+     the order above does not hold for that case:** assembly and review happen before step 6 instead, so
+     the reviewed text is what `git tag -a` is created with — never appended to an already-created tag
+     afterward, since rewriting a pushed tag needs a force-push, which is not a step of this checklist
+     to take without the explicit authorization `AGENTS.md` §7 requires.
+  9. publish/deploy, per `project_params.md`
+* Steps that do not apply to the project (no version file, nothing to build, nothing to publish, no
+  milestones in use) are recorded as such in `workflow_overrides.md` §12 — skipped silently, they turn
+  into an unmeasurable checklist nobody follows.

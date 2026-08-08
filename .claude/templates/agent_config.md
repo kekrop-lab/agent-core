@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 # Agent Configuration (TEMPLATE)
 
 **Ships ready to use — one key, already answered.** Copy to `.claude/agent_config.md` and change the
@@ -26,12 +26,17 @@ Sets the language of all **user-facing natural-language communication** the agen
 (`manifesto.md` §0):
 
 * chat messages, explanations and questions addressed to the user;
-* the body of Reviewer and QA findings (the inline MR threads).
+* the body of Reviewer and QA findings (the inline MR threads);
+* the leading summary block of Issue/Task descriptions (`workflow.md` §2 — do not restate that rule
+  here).
 
 It does **NOT** touch the project language contract: code, identifiers, doc comments, inline comments,
 commit messages, branch names and file names stay **English** whatever this value is. It also does not
 translate the `[Claude Log | <Role>]` banner or the fixed marker words (`Coder Note:`, `Warning:`, the
-severity thread-tags) — tooling matches on those literally.
+severity thread-tags) — tooling matches on those literally. Nor does it reach **dispatch prompts**
+(`workflow.md` §11): they are agent-to-agent plumbing, not a user-facing surface, and stay English
+regardless of this value — except a verbatim quote of the user's own wording, which keeps its original
+language.
 
 **Value:** the language you want to be addressed in, as an ISO 639-1 code (`en`, `ru`, `de`, ...) or its
 English name.

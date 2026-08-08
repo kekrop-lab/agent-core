@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 # Tech-Writer — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -41,7 +41,13 @@ The fixed phrases this project uses so contracts read identically everywhere:
 ## Standing duties beyond in-code docs (SKILL §0 note)
 
 By default this role writes **in-code documentation only**. List here any standalone documents it
-also owns — otherwise they stay out of scope:
+also owns — otherwise they stay out of scope. Release notes assembled at the release checklist's
+release-notes step (`workflow.md` §12) are a standing duty of this kind too, where the project runs
+that step at all — see the step for the source (the version milestone's closed items), format and
+channel, and record this project's concrete format facts (layer/module grouping, language, iid-link
+policy) below. A project that skips the release-notes step entirely, recorded as such in
+`workflow_overrides.md` §12, has no such duty to add here, and the plain "none: in-code documentation
+only" answer below stays honest for it.
 
 * `<e.g. README.md, docs/*.md, release notes — or "none: in-code documentation only">`
 

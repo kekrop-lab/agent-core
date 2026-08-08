@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -152,3 +152,6 @@ session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/archi
 * Publish/deploy steps after the tag: `<list, or "none">`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
+* **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at
+  staging, §12 fixes the level and the naming scheme; do not restate either here): `<in use, one per
+  release — or "none: this project cuts no releases">`

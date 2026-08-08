@@ -19,23 +19,47 @@
 # default-branch step is safe to repeat unconditionally (setting it to its current value is a no-op
 # on GitLab's side too); the release step re-uses an existing Release and skips the upload entirely
 # once the asset is already attached, so a re-run neither duplicates the link nor leaves an orphan
-# upload behind.
+# upload behind. The private-Release read that seeds a new Release's description (see the
+# release-notes step below) runs BEFORE the install.sh upload, precisely so a failure there aborts
+# the script before anything new lands in the public project — never after an upload has already
+# succeeded, which would otherwise be the one path left able to orphan an upload on a failed re-run.
 #
 # Required env:
 #   CI_COMMIT_TAG          - the release tag being published (vX.Y.Z), set by GitLab CI
 #   CI_COMMIT_SHA           - the commit the tag points to, set by GitLab CI
 #   PUBLIC_PUBLISH_TOKEN    - masked+protected CI/CD variable, api + write_repository scope on the
 #                             public project
+#   CI_API_V4_URL           - this (private) project's own API base, set by GitLab CI
+#   CI_PROJECT_ID           - this (private) project's own numeric id ("3"), set by GitLab CI
+#   CI_JOB_TOKEN            - set by GitLab CI, scoped to this job's own project
 #
-# Never echo PUBLIC_PUBLISH_TOKEN. It is a *masked* CI/CD variable, so GitLab's own log masking
-# redacts any accidental occurrence of its value in job output — but this script still avoids
-# printing the credentialed URL anywhere, belt and braces.
+# The public Release description is sourced from THIS (private) project's own Release object for
+# the same tag, falling back to the annotated tag message when no such Release object exists (see
+# the release-notes step below). Reading that private Release needs an authenticated call back
+# into project "3" itself — and CI_API_V4_URL/CI_PROJECT_ID/CI_JOB_TOKEN are exactly the trio
+# GitLab CI already sets on every job of that project, reachable with no extra configuration.
+# PUBLIC_PUBLISH_TOKEN is scoped to the public mirror project instead and cannot read here; a
+# second masked CI/CD variable pointed back at project "3" would just duplicate what CI_JOB_TOKEN
+# already grants for a same-project read. CI_JOB_TOKEN is therefore the token actually reachable
+# for this call, not a choice among several equally-good options.
+#
+# Never echo PUBLIC_PUBLISH_TOKEN or CI_JOB_TOKEN. PUBLIC_PUBLISH_TOKEN is a *masked* CI/CD
+# variable, so GitLab's own log masking redacts any accidental occurrence of its value in job
+# output — but this script still avoids printing either credentialed URL/header anywhere, belt and
+# braces.
 
 set -euo pipefail
 
 TAG="${CI_COMMIT_TAG:?CI_COMMIT_TAG is required — this script only runs on a tag pipeline}"
 COMMIT_SHA="${CI_COMMIT_SHA:?CI_COMMIT_SHA is required}"
 TOKEN="${PUBLIC_PUBLISH_TOKEN:?PUBLIC_PUBLISH_TOKEN CI/CD variable is not set}"
+# This (private) project's own API, for reading back its own Release object below — set by GitLab
+# CI on every job, no separate CI/CD variable needed (see the header comment for why CI_JOB_TOKEN,
+# not a second masked variable, is the token used here).
+PRIVATE_API_V4_URL="${CI_API_V4_URL:?CI_API_V4_URL is required}"
+PRIVATE_PROJECT_ID="${CI_PROJECT_ID:?CI_PROJECT_ID is required}"
+PRIVATE_JOB_TOKEN="${CI_JOB_TOKEN:?CI_JOB_TOKEN is required}"
+PRIVATE_API_BASE="${PRIVATE_API_V4_URL}/projects/${PRIVATE_PROJECT_ID}"
 
 PUBLIC_HOST="gitlab.com"
 PUBLIC_PATH="kekrop-lab/agent-core/instructions"
@@ -207,6 +231,39 @@ esac
 if [ "$ASSET_COUNT" != "0" ]; then
   echo "publish-release: release ${TAG} already carries '${INSTALL_ASSET_NAME}' — asset step is a no-op."
 else
+  # Release notes: source from THIS (private) project's own Release object for the same tag — since
+  # #80 the annotated tag message is deliberately concise while the full milestone-sourced notes
+  # live in the private Release description (workflow.md §12 step 8). A private Release for this tag
+  # may legitimately not exist (e.g. a tag pushed without one); that is a 404, not a failure, and
+  # falls back to the tag-message path that was this script's only path before #81.
+  #
+  # Read BEFORE the install.sh upload below, deliberately: this is a fallible network call (an
+  # unexpected HTTP code below exits 1), and until #81 there was no failure point at all between a
+  # successful upload and creating the Release it attaches to. Reading it here, ahead of the upload,
+  # keeps that invariant — a failure aborts the script before anything new lands in the public
+  # project, so a re-run never finds an orphaned upload to pile another one onto. It runs even when
+  # the public Release already exists and only the asset link is attached below (RELEASE_NOTES then
+  # goes unused) — a harmless extra read, not a second fallible call gated behind the upload.
+  PRIVATE_RELEASE_JSON="${WORK_DIR}/private-release.json"
+  PRIVATE_RELEASE_CODE="$(curl -s -o "$PRIVATE_RELEASE_JSON" -w '%{http_code}' \
+    --header "JOB-TOKEN: ${PRIVATE_JOB_TOKEN}" "${PRIVATE_API_BASE}/releases/${TAG}")"
+
+  RELEASE_NOTES=""
+  case "$PRIVATE_RELEASE_CODE" in
+    200)
+      RELEASE_NOTES="$(jq -r '.description // empty' "$PRIVATE_RELEASE_JSON")"
+      ;;
+    404)
+      : # no private Release object for this tag — fall through to the tag-message path below.
+      ;;
+    *)
+      echo "publish-release: FAILED — unexpected HTTP ${PRIVATE_RELEASE_CODE} reading this project's own release ${TAG} (project ${PRIVATE_PROJECT_ID})." >&2
+      echo "                 this is a real API failure (expired/insufficient CI_JOB_TOKEN, unreachable" >&2
+      echo "                 ${PRIVATE_API_V4_URL}, network error), not evidence that the release is absent." >&2
+      exit 1
+      ;;
+  esac
+
   UPLOAD_JSON="${WORK_DIR}/upload.json"
   curl -sf --request POST --header "PRIVATE-TOKEN: ${TOKEN}" \
     --form "file=@${INSTALL_SH}" "${API_BASE}/uploads" -o "$UPLOAD_JSON" || {
@@ -230,15 +287,17 @@ else
   fi
 
   if [ "$RELEASE_CODE" = "404" ]; then
-    # Release notes: this project's release notes ARE the annotated tag's message (there is no
-    # version file — the tag is the release). The tag pushed to the public mirror is a lightweight
-    # one (a commit sha pushed to refs/tags/), so those notes have to be carried across explicitly;
-    # `%(contents)` on a lightweight tag would return the COMMIT message instead, which is why the
-    # object type is checked rather than assumed.
-    TAG_OBJECT_TYPE="$(git for-each-ref --format='%(objecttype)' "refs/tags/${TAG}")"
-    RELEASE_NOTES=""
-    if [ "$TAG_OBJECT_TYPE" = "tag" ]; then
-      RELEASE_NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}")"
+    if [ -z "$(printf '%s' "$RELEASE_NOTES" | tr -d '[:space:]')" ]; then
+      # No private Release object (or one with an empty description) for this tag — fall back to
+      # the annotated tag message (there is no version file — the tag is the release). The tag
+      # pushed to the public mirror is a lightweight one (a commit sha pushed to refs/tags/), so
+      # those notes have to be carried across explicitly; `%(contents)` on a lightweight tag would
+      # return the COMMIT message instead, which is why the object type is checked rather than
+      # assumed.
+      TAG_OBJECT_TYPE="$(git for-each-ref --format='%(objecttype)' "refs/tags/${TAG}")"
+      if [ "$TAG_OBJECT_TYPE" = "tag" ]; then
+        RELEASE_NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/${TAG}")"
+      fi
     fi
     if [ -z "$(printf '%s' "$RELEASE_NOTES" | tr -d '[:space:]')" ]; then
       RELEASE_NOTES="Release ${TAG}."

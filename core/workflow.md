@@ -397,9 +397,38 @@ the manual `/clear`-per-role flow stays valid.
      to every Task whose MR merged since the previous tag and every Issue whose last Task shipped in
      this release (see the milestone bullet above), **and** sweep off every item that was assigned it
      mid-cycle but did not ship in this release — remove it outright, or move it to the next milestone
-     if the item is still open and carried over; then close the milestone — **Architect**
+     if the item is still open and carried over. **The sweep is confirmed mechanically, not by
+     recollection**: an incomplete milestone reads exactly like a complete one, and step 8 below trusts
+     whatever this step leaves behind — so run the `tooling/` layer's reconciliation script (vendored to
+     `.claude/tooling/milestone-reconcile.sh`) against the milestone title and the previous tag before
+     closing it. It derives git truth from the GitLab merge-request API, not from merge-commit subject
+     lines: it enumerates the project's merged MRs targeting the default branch (validating the shape of
+     every paginated page it reads, and following GitLab's own pagination header rather than guessing
+     "end of results" from an empty page) and decides range membership by commit ancestry of each MR's
+     actual landing commit (its `merge_commit_sha`, or `squash_commit_sha` where the project squashed)
+     against the previous tag and the release ref — a mechanism that holds under any merge strategy a
+     project uses (merge commit, squash, or fast-forward; see §6), unlike scanning for merge commits
+     themselves. Each in-range MR is sorted into exactly one of three buckets by its source branch alone —
+     there is no description-text fallback, since a description routinely names other Tasks in prose or an
+     unrelated section number that only looks like one: **attributed** (the `task/<iid>-<slug>` pattern of
+     §4 matched — its Task iid is compared against milestone truth below), **excluded** (a non-task branch
+     pattern matched instead — default the release branch of §4, `chore/release-v<X.Y.Z>`; both patterns
+     are parameters, overridden in `project_params.md` on a project that names branches differently — these
+     carry no Task and no milestone by design and never block, but are counted and listed so a Task MR on a
+     misnamed branch can never vanish into the same hole), or **unattributable** (neither pattern matched,
+     or the landing commit itself could not be pinned down with confidence — reported, never silently
+     dropped from the comparison). It prints three lists — **merged but unmilestoned** (an attributed Task
+     that shipped but is missing the milestone: the exact failure mode this step exists to catch),
+     **milestoned but not merged** (a mid-cycle plan hypothesis that did not ship and must be removed or
+     moved to the next milestone), and **unattributable** as defined above — exiting non-zero while any of
+     the three is non-empty (the excluded count/list is reported alongside but never blocks). Step 7 is not
+     done while any of those three lists is non-empty, unless every remaining entry is explicitly justified
+     (e.g. a Task closed with no MR at all, which correctly carries no milestone and so never appears in
+     git truth to begin with). Then close the milestone — **Architect**
   8. write release notes for `v<X.Y.Z>`. Source is the version milestone's closed items as reconciled
-     by step 7 — the complete and exact content of the release, by construction; no commit-log mining,
+     by step 7 — the complete and exact content of the release, by construction **once step 7's three
+     blocking lists are confirmed empty (or every remaining entry explicitly justified) — never on an unreconciled
+     milestone, which is a guess wearing the shape of a source of truth**; no commit-log mining,
      no memory. Assembly is dispatched to **Tech-Writer**: one line per shipped item, rewritten for the
      reader (what changes for a consumer, never a raw copy of a tracker title), grouped by the project's
      own layer/module structure, internal housekeeping (self-maintenance chores) collapsed into a single

@@ -69,7 +69,10 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   point every consumer trampoline calls), `tooling/instructions-drift.sh` (the CI drift guard),
   `tooling/sync-instructions.sh` (the CI sync button), `tooling/commands/sync-instructions.md` (its
   local slash-command counterpart — the one destination-mapping carve-out described below),
-  `tooling/provision-tracker.sh` (one-shot tracker label provisioning) and `tooling/hooks/` (the
+  `tooling/provision-tracker.sh` (one-shot tracker label provisioning),
+  `tooling/milestone-reconcile.sh` (the release checklist's step 7 reconciliation guard — diffs a
+  version milestone's Task-type items against git truth in both directions, see `workflow.md` §12) and
+  `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `architect-default.txt` SessionStart text, the
   `version-check.cjs` SessionStart pin-vs-latest warning, and `subagent-status-line.cjs`, the
   `subagentStatusLine` renderer — role/model/effort/colored context-fill per dispatched subagent, zero
@@ -390,4 +393,51 @@ It only ever creates absent labels (never edits or deletes), so re-running it is
 prints the exact delta without a single write call. `module::*` labels are **not** provisioned — agents
 record them during real work, as modules actually appear — and neither are the group-level `repo::*`
 labels shared across the group.
+
+**Milestone reconciliation.** `tooling/milestone-reconcile.sh` is the mechanical confirmation of the
+release checklist's step 7 (`workflow.md` §12): it diffs a version milestone's Task-type items against
+git truth and exits non-zero while any of three blocking lists is non-empty (see below):
+
+```sh
+GITLAB_TOKEN=<pat> tooling/milestone-reconcile.sh \
+    --host <base-url> --project <graphql-full-path> \
+    --milestone <vX.Y.Z> --previous-tag <vX.Y.Z> \
+    [--release-ref <git-ref>] [--repo <path>] [--task-branch-regex <ERE>] \
+    [--exclude-branch-regex <ERE>] [--target-branch <branch>]
+```
+
+It queries the milestone's Task-type items over GraphQL — deliberately not the REST milestone-issues
+endpoint, whose response nests a full `milestone` object inside every issue and would make a
+grep/sed extraction ambiguous without a real JSON parser — validating that every paginated page actually
+carries the `hasNextPage` field it queried for, rather than treating an unexpectedly shaped 200 response
+as "no more pages". Git truth, by contrast, is read from the GitLab REST merge-request list endpoint, not
+from merge-commit subject lines: it enumerates the project's merged MRs targeting the default branch
+(`--target-branch`, or the project's actual default branch when omitted), validating that each paginated
+page's body actually starts with `[` (a JSON array) and following GitLab's own `X-Next-Page` response
+header to decide when pagination ends — never inferring "end of results" from an empty parse, since a
+malformed-but-HTTP-200 page parses just as empty as a genuinely last page and must not be read as one — and
+decides range membership by commit ancestry of each MR's landing commit — its `merge_commit_sha`, or
+`squash_commit_sha` where the project squashed — against `<previous-tag>` and `<release-ref>`
+(`--release-ref` defaults to `--milestone`'s value, since a milestone's title always matches its release
+tag). This holds under any merge strategy a project uses (merge commit, squash, or fast-forward), unlike
+scanning `git log --merges`, which finds nothing on a project that squashes or fast-forwards.
+
+Every in-range MR is then sorted into exactly one of three buckets by its source branch alone — there is
+no fallback to a `#<iid>` reference in the MR's description text, since a description routinely names
+other Tasks in prose, or an unrelated section-number cross-reference that happens to match the same
+shape, and a fallback that reads the first such number risks a silent, wrong attribution (confirmed on
+this project's own history): **attributed** (the branch matches `--task-branch-regex`, defaulting to
+`workflow.md` §4's own `task/<iid>-...` pattern — the iid it extracts is the MR's Task attribution),
+**excluded** (not attributed, but the branch matches `--exclude-branch-regex`, defaulting to `workflow.md`
+§4's release-branch pattern, `^chore/release-v<X.Y.Z>$` — these legitimately carry no Task and no
+milestone, and are counted and listed but never block), or **unattributable** (neither regex matched, or
+the landing commit itself could not be pinned down with confidence) — reported in the third list, never
+silently dropped, so an API/parse gap or an unrecognized branch pattern can never read as a clean, empty
+diff. Both regexes are parameters, same portability stance as every other value here: a project whose
+`project_params.md` records different branch-naming patterns (e.g. this project's own extra
+`chore/agent-core-v<X.Y.Z>` self-re-vendor branch — `project_params.md` §3) overrides them via
+`--task-branch-regex` / `--exclude-branch-regex`. Scope is Task-type items only — an Issue inherits its
+milestone from its last Task rather than from a branch merge of its own (§12), so it has no git-truth
+counterpart to diff against. No project fact is hardcoded: host, project, milestone and previous tag are
+all parameters, same portability stance as every other file under `tooling/`.
 

@@ -1,14 +1,15 @@
 ---
+model: opus
 description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions. Nothing is dispatched, and no work starts, until this gate is opened.
 argument-hint: [task iid or stage, optional]
 ---
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 
 # /dispatch
 
-**This command IS the authorization.** It is the human gate of the orchestrated-dispatch contract
-(`.claude/workflow.md` §11, `architect/SKILL.md` §6). Until it is invoked, the Architect stays in
-"Analysis and Plan" mode (`manifesto.md` §1): it proposes, it does not start.
+**This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
+contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). Until it is invoked, the Architect
+stays in "Analysis and Plan" mode (`manifesto.md` §1): it proposes, it does not start.
 
 Invoking it means, exactly: **"the plan we have just agreed in this session is approved — dispatch
 it."** It authorizes nothing else. In particular it does **not** authorize closing a Task (that is

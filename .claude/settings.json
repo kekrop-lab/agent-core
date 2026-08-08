@@ -39,5 +39,9 @@
   },
   "agentPushNotifEnabled": true,
   "inputNeededNotifEnabled": true,
-  "model": "opus"
+  "model": "opus",
+  "subagentStatusLine": {
+    "type": "command",
+    "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs\""
+  }
 }

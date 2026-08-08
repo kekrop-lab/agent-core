@@ -10,8 +10,8 @@ the layered instructions every other project vendors — but it also runs Claude
 itself, so it needs the same `.claude/` workspace any consumer needs. The seam below is therefore
 recursive by construction, and deliberately so:
 * **VENDORED, not hand-copied** — every file listed in `.claude/instructions.yml` is synced from **this
-  very repository**, at a **pinned tag** (`v1.7.0` today), via `bootstrap.sh --target . --layers
-  core,tooling --tag v1.7.0 --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git` —
+  very repository**, at a **pinned tag** (`v1.10.0` today), via `bootstrap.sh --target . --layers
+  core,tooling --tag v1.10.0 --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git` —
   the exact same command any other consumer runs, just pointed at itself.
   **Local edits to any of these files are prohibited and CI-enforced** by the `instructions-drift` job
   (bootstrap's managed block in `.gitlab-ci.yml`, running the vendored

@@ -1,15 +1,16 @@
 ---
+model: opus
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v1.9.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.10.0 — do not edit here; open a task in agent-core -->
 
 # /close
 
-**This command IS the authorization.** It is the second human gate of the orchestrated-dispatch
-contract (`.claude/workflow.md` §11, `architect/SKILL.md` §5/§6). The Architect reports a Task as
+**This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
+contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). The Architect reports a Task as
 **ready** and stops there; closing is never self-authorized, however obviously finished the work
-looks.
+looks. (For an unpaused authorization of both dispatch and close together, use `/turnkey` instead.)
 
 Invoking it means, exactly: **"the Task reported ready is approved — close it."** It authorizes
 nothing else: not new work, not a follow-up Task, not a release cut (that is its own decision,
