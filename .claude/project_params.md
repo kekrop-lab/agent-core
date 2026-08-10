@@ -79,6 +79,11 @@ commands themselves:
     `sh tooling/instructions-drift.sh`
   * in CI, the `instructions-drift` job runs the vendored copy: `sh .claude/tooling/instructions-drift.sh`
   * clean-success signature (either call site): `OK: vendored hashes and file list match .claude/instructions.yml`
+* Cheap leg in the merge-checkpoint pipeline (`workflow.md` §5): **runs in CI** — the `instructions-drift`
+  job (`.gitlab-ci.yml`, stage `verify`, always run) executes the same drift guard on the MR pipeline,
+  running the vendored copy (`sh .claude/tooling/instructions-drift.sh`) rather than the source one used
+  locally/pre-commit. A green MR pipeline therefore does actually run the cheap leg here, so it counts
+  toward the merge gate's "green MR pipeline" leg per `workflow.md` §6.
 * Expensive leg — **none.** There is no static-analysis / IDE-inspection pass, because there is no code
   to analyse.
 * **Known noise — the guard now tells it apart from real drift itself (Task #88).** `core.autocrlf=true`
@@ -102,7 +107,10 @@ commands themselves:
   — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
   so readers can tell what the output evidences.
 * CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always) and `sync-instructions`
-  (`when: manual`, the sync button); plus `publish-release` on a `vX.Y.Z` tag (stage `publish`).
+  (`when: manual`, the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z`
+  tag (stage `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM
+  artifact, to this project's own Maven Package Registry; see `stack/java/maven-parent.md` for the
+  consumer-facing contract and §9 below for the registry coordinates.
 * Proof of work beyond the portable minimum: nothing extra — the MR iid, the pipeline id and its
   status, and the drift-guard output line for any change touching `.claude/`.
 
@@ -113,7 +121,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-10
-  (re-checked at the `v1.13.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.14.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -207,6 +215,23 @@ project's default interactive role is **Architect**, which is what `architect-de
 * Release-verification recipe at the target version: **none — there is nothing to build.**
 * Publish/deploy after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
   `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.
+* **Second publish target, since Task #107: `pom.xml`, this repository's own `pom`-packaging parent
+  POM** (`com.kekrop-lab.agent-core:agent-core-parent`), deployed by the `publish-maven-parent` CI job
+  on the SAME `vX.Y.Z` tag pipeline, to project `3`'s own Maven Package Registry —
+  `${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/maven` (i.e.
+  `http://localhost:8929/api/v4/projects/3/packages/maven` from outside CI, `PRIVATE_API_V4_URL_OVERRIDE`'s
+  target from inside a runner job container, per the connectivity note above). **The artifact version
+  equals the tag version** — the job passes `-Drevision=<tag without the leading v>` to `mvn deploy`;
+  `pom.xml`'s own `<revision>` default (`0-SNAPSHOT`) is never itself published. Auth is the
+  GitLab-documented CI-job-token recipe (`scripts/ci-maven-settings.xml`, an `httpHeaders` server entry
+  templated by `-Dmaven.auth.header.name`/`-Dmaven.auth.header.value` so the same file also serves a
+  manual rehearsal with `Private-Token` instead of `Job-Token`) — no extra CI/CD variable to provision;
+  `CI_JOB_TOKEN` is already scoped to this job's own project. This is a genuinely DIFFERENT publish
+  target from the bullet above: the parent POM is never mirrored to the public `gitlab.com` project —
+  only this private instance's own registry, since the intended consumer is a sibling project on the
+  SAME GitLab instance. See `stack/java/maven-parent.md` for the consumer-facing contract (`<parent>`,
+  registry resolution, the Spring Boot BOM-import constraint) and `pom.xml`'s own header for the
+  build-configuration this artifact carries.
 * **CI/CD variables on project `3`** (Settings > CI/CD > Variables), used by `scripts/publish-release.sh`:
   * `PUBLIC_PUBLISH_TOKEN` — masked+protected, `api` + `write_repository` scope on the public mirror
     project. Wired.

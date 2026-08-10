@@ -20,3 +20,7 @@ Desktop.ini
 
 ### Per-agent GitLab role tokens (PATs) — NEVER commit ###
 /.claude/secrets/
+
+### Maven build output (pom.xml, Task #107 — a build now genuinely exists here) ###
+/target/
+/.flattened-pom.xml

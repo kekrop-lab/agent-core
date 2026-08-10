@@ -34,10 +34,13 @@ closed — stage `temp_md/` as usual and ask before creating anything (`manifest
 
 ## Preconditions (verify before creating anything)
 
-1. **The items are already named/agreed in this session** — concrete Issue/Task titles, their
-   parent, `depends-on` shape, intended `status::*`, and milestone (`.claude/workflow.md` §7). Nothing
-   on screen means there is nothing this command could have approved; a `temp_md/` draft is not required
-   first, but the equivalent information must already be visible in the conversation.
+1. **The items are already named/agreed in this session** — concrete Issue/Task titles, their parent,
+   `depends-on` in its fixed machine-readable form (`depends-on: #12, #15` or `depends-on: none` — every
+   work-item kind carries it, an Issue exactly like a Task, `.claude/workflow.md` §2/§7/§11), whether
+   that makes the item carry `blocked` at creation (`.claude/workflow.md` §3, §7), intended `status::*`,
+   and milestone. Nothing on screen means there is nothing this command could have approved; a
+   `temp_md/` draft is not required first, but the equivalent information must already be visible in the
+   conversation.
 2. **The role is Architect.** Creating tracker items is the Architect's exclusive authority
    (`.claude/workflow.md` §3). If this session carries another role's `[Claude Log | <Role>]` banner,
    refuse per `manifesto.md` §8 and do not create anything.
@@ -50,7 +53,8 @@ Follow `.claude/workflow.md` §7 and `architect/SKILL.md` §5 for the mechanics 
 its own:
 
 * create the Issues/Tasks/labels directly in the tracker, in the shape already agreed (title, parent,
-  `depends-on`, intended `status::*`, milestone), **without** first writing a `temp_md/` scratch file;
+  `depends-on` in its fixed form, `blocked` where the field names a still-open dependency, intended
+  `status::*`, milestone), **without** first writing a `temp_md/` scratch file;
 * everything else in §7 stands unchanged: `temp_md/` stays git-ignored and is still the default path
   whenever this gate has not been invoked; description-language formatting (§2) still applies to
   whatever is created;

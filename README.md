@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.13.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.14.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -315,8 +315,11 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    already-existing `CLAUDE.md` is left byte-for-byte alone and the script prints a reminder to add the
    import by hand instead.
 3. **`.gitlab-ci.yml`** — the agent-core **managed block**, delimited by
-   `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job and the manual
-   `sync-instructions` job. Your own jobs are outside it and untouched.
+   `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job, the manual
+   `sync-instructions` job, and — if you selected a layer that ships one — that layer's own CI job
+   fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
+   [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
+   outside it and untouched.
 4. **`.claude/settings.json`** — four hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in

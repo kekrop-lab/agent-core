@@ -60,7 +60,24 @@
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
 #      that clone's tooling/apply.sh, then pushes the result and opens a
-#      bump-MR; see tooling/sync-instructions.sh for the full contract), plus
+#      bump-MR; see tooling/sync-instructions.sh for the full contract), PLUS
+#      every SELECTED LAYER'S OWN CI job fragments: any `<layer>/ci/*.yml` file
+#      present at the pinned tag is spliced into the SAME managed block,
+#      verbatim, right after those two jobs, in deterministic order (layer
+#      order, then file name). No layer name is hardcoded anywhere in this
+#      mechanism — `core`, `tooling` and every `stack/<name>` layer are
+#      eligible alike, and a layer that ships no `ci/` directory simply
+#      contributes nothing. Every top-level job a fragment defines MUST be
+#      namespaced `<layer-basename>-` (the layer's own last path component,
+#      e.g. `java-verify` for `stack/java`) — a fragment that violates this is
+#      rejected. This is validated, together with the existing same-name-job
+#      hard stop (now extended to fragment job names), entirely in the
+#      preflight, BEFORE the first byte is written into the target — same
+#      discipline as every other preflight check below. Dropping a layer from
+#      --layers removes its jobs for free (the block is regenerated wholesale
+#      on every run) and prunes its vendored `ci/*.yml` files for free too
+#      (step 3's ordinary stale-file removal, same as any other file of a
+#      dropped layer — no special-cased code needed for either), plus
 #      the four hook entries in <target>/.claude/settings.json pointing at the
 #      vendored .claude/tooling/hooks/ scripts, PLUS the top-level
 #      subagentStatusLine key (always canonicalized to the vendored
@@ -480,6 +497,198 @@ for LAYER in "${LAYER_ARR[@]}"; do
   fi
 done
 
+# ---------------------------------------------------------------------------
+# Preflight, part 3 — CI job fragments a selected layer ships.
+#
+# Convention: a layer ships CI jobs as top-level files directly under its own
+# `<layer>/ci/` directory — `<layer>/ci/*.yml`. No layer name is hardcoded
+# below: this walks $LAYER_ARR exactly like the copy loop further down, so
+# `core`, `tooling` and every `stack/<name>` layer are eligible alike, and a
+# layer with no `ci/` directory (or an empty one) contributes nothing.
+#
+# Two things are validated here, entirely before the first byte is written
+# into $TARGET (mkdir "$TARGET/.claude" below is that first write) — same
+# "nothing has been written" discipline as every preflight above, and
+# possible only now that $TAG and $LAYER_ARR are both known-good:
+#   1. every top-level job a fragment defines is namespaced
+#      `<layer-basename>-` (the layer's own last path component, e.g. `java`
+#      for `stack/java`), and no two fragments (in the same layer or across
+#      layers) define the same job name. A dot-prefixed hidden/template job
+#      (`.foo:`) and GitLab's own fixed global keywords (`variables:`,
+#      `default:`, `workflow:`, `include:`, `stages:`) are exempt from the
+#      namespace requirement itself — neither is a job GitLab ever runs, so
+#      neither can collide with a real job downstream — but they are NOT
+#      exempt from the duplicate check: two fragments defining the same
+#      hidden job name is a genuine name clash (whichever a downstream
+#      `extends:` resolves to is undefined), and two fragments each shipping
+#      their own `variables:` (or any of the other four) block is something
+#      this splice — a verbatim concatenation, not a YAML-mapping merge —
+#      cannot actually serve: a second top-level key of the same name does
+#      not merge with the first once parsed, it silently replaces it. Both
+#      cases are therefore still tracked in CI_FRAGMENT_JOBS_ALL below and
+#      still hard-stop on a second occurrence, just never on the namespace
+#      shape;
+#   2. none of those top-level keys — real job, hidden job or global
+#      keyword alike — collides with one a consumer already defines outside
+#      the managed block — the same hard stop preflight_tooling() above
+#      already applies to the two fixed job names, extended here to cover
+#      every fragment top-level key too.
+#
+# Populates CI_FRAGMENT_LAYERS[] / CI_FRAGMENT_PATHS[] (parallel arrays, one
+# entry per fragment, already in final emission order: layer order, then file
+# name) for wire_gitlab_ci() to splice later — so the pinned tag's fragment
+# tree is walked exactly once.
+# ---------------------------------------------------------------------------
+CI_FRAGMENT_LAYERS=()
+CI_FRAGMENT_PATHS=()
+
+discover_ci_fragments() {
+  local layer frag_list frag_path rest
+  for layer in "${LAYER_ARR[@]}"; do
+    [ -n "$layer" ] || continue
+    # -r (recursive) + sort so a nested subdirectory of ci/ is seen (and
+    # skipped below, never silently picked up) rather than missed outright by
+    # a non-recursive listing; sort makes file-name order deterministic
+    # regardless of git's own tree-entry order.
+    frag_list="$(git -C "$SOURCE_REPO" ls-tree -r --name-only "$TAG" -- "$layer/ci" 2>/dev/null | sort)"
+    [ -n "$frag_list" ] || continue
+    while IFS= read -r frag_path; do
+      [ -n "$frag_path" ] || continue
+      case "$frag_path" in
+        "$layer"/ci/*.yml) ;;
+        *) continue ;; # not a *.yml file directly under <layer>/ci/ — ignored, not an error
+      esac
+      rest="${frag_path#"$layer"/ci/}"
+      case "$rest" in
+        */*) continue ;; # nested subdirectory of ci/ — not a "top-level file", ignored
+      esac
+      CI_FRAGMENT_LAYERS+=("$layer")
+      CI_FRAGMENT_PATHS+=("$frag_path")
+    done <<< "$frag_list"
+  done
+}
+discover_ci_fragments
+
+# Every top-level key every fragment defines, in discovery order — real job
+# names, dot-prefixed hidden job names and GitLab's own global keywords
+# (`variables`/`default`/`workflow`/`include`/`stages`) alike; the three
+# classes differ only in whether the namespace check applies to them (see
+# validate_ci_fragment_jobs() below), never in whether they must be unique.
+# Used below for the cross-fragment duplicate check and then, together with
+# the two fixed managed job names, for the consumer-collision check.
+CI_FRAGMENT_JOBS_ALL=()
+
+validate_ci_fragment_jobs() {
+  local i layer path base frag_tmp job
+
+  for i in "${!CI_FRAGMENT_PATHS[@]}"; do
+    layer="${CI_FRAGMENT_LAYERS[$i]}"
+    path="${CI_FRAGMENT_PATHS[$i]}"
+    base="${layer##*/}"
+
+    frag_tmp="$(mktemp)"
+    git -C "$SOURCE_REPO" show "$TAG:$path" > "$frag_tmp"
+
+    # Top-level YAML mapping keys: unindented, not a comment, `key:` at the
+    # start of the line. Same awk/grep-based flat-YAML idiom detect_ci_stage()
+    # already uses below — no yq/python anywhere in this script.
+    while IFS= read -r job; do
+      [ -n "$job" ] || continue
+      case "$job" in
+        .*)
+          # Hidden/template job (`.foo:`): GitLab never runs a dot-prefixed
+          # key as a job — it exists only to be pulled in via `extends:` (or
+          # as a YAML anchor) — so it is exempt from the `<base>-` namespace
+          # requirement outright: a leading dot can never satisfy "starts
+          # with <base>-", so there would be no way to spell a compliant
+          # hidden job otherwise.
+          #
+          # It is NOT exempt from the collision check below, though: two
+          # fragments (in the same layer or across layers) defining the same
+          # hidden job name IS a genuine clash — whichever `extends:` picks
+          # up downstream is whatever the final spliced YAML mapping happens
+          # to resolve to, silently. So it still falls through to
+          # CI_FRAGMENT_JOBS_ALL+=() below, same as a real job name.
+          ;;
+        variables|default|workflow|include|stages)
+          # GitLab's fixed top-level (non-job) keywords: legitimate content
+          # once a fragment needs a shared `variables:`/`default:` block
+          # etc., not a job to namespace — exempt from the namespace
+          # requirement for the same reason as above.
+          #
+          # Unlike a hidden job, two fragments each wanting their own
+          # `variables:` (or any of the other four) is not itself a
+          # "clash" of intent — it is a legitimate thing to want. But this
+          # splice mechanism is a verbatim concatenation, never a
+          # YAML-mapping merge (deliberately — see the module's own
+          # docs/reference.md), so it cannot actually serve two fragments
+          # defining the same one of these keys: the second occurrence would
+          # not merge into the first once parsed, it would silently replace
+          # it. A case this mechanism cannot serve must fail loudly rather
+          # than pick a silent winner, so it is treated exactly like the
+          # hidden-job case below: still falls through to
+          # CI_FRAGMENT_JOBS_ALL+=(), still hard-stops on a second
+          # occurrence — just never on the namespace shape.
+          ;;
+        "$base"-*) ;;
+        *)
+          rm -f "$frag_tmp"
+          echo "ERROR: $path (layer '$layer') defines job '$job', which is not namespaced" >&2
+          echo "       '$base-*' — every top-level job in a layer's CI fragment must start" >&2
+          echo "       with '$base-' (its layer's own basename); nothing has been written to $TARGET" >&2
+          exit 1
+          ;;
+      esac
+      CI_FRAGMENT_JOBS_ALL+=("$job")
+    done < <(grep -E '^[A-Za-z0-9_.-]+:' "$frag_tmp" | sed -E 's/:.*$//')
+    rm -f "$frag_tmp"
+  done
+
+  if [ "${#CI_FRAGMENT_JOBS_ALL[@]}" -gt 1 ]; then
+    local dup_jobs
+    dup_jobs="$(printf '%s\n' "${CI_FRAGMENT_JOBS_ALL[@]}" | sort | uniq -d)"
+    if [ -n "$dup_jobs" ]; then
+      # Covers all three classes alike (real job, dot-prefixed hidden job,
+      # GitLab global keyword): whichever it is, the spliced YAML would end
+      # up with the same top-level key twice, and a mapping parser keeps only
+      # the last occurrence — silently dropping the first. Refuse instead of
+      # guessing which one "wins".
+      echo "ERROR: top-level key(s) defined by more than one layer CI fragment: $(printf '%s' "$dup_jobs" | tr '\n' ' ')— this would splice into a .gitlab-ci.yml with a duplicate top-level key (a job/hidden-job name clash, or a GitLab global keyword no fragment can safely share) — nothing has been written to $TARGET" >&2
+      exit 1
+    fi
+  fi
+}
+validate_ci_fragment_jobs
+
+# Same hard stop preflight_tooling() already applies to the two fixed managed
+# job names (instructions-drift, sync-instructions), extended to every
+# fragment top-level key just validated above (real job, hidden job or global
+# keyword alike — CI_FRAGMENT_JOBS_ALL carries all three) — checked here,
+# once fragment discovery is done, rather than inside preflight_tooling()
+# itself, since that function runs before $TAG/$LAYER_ARR are resolved.
+preflight_ci_fragment_collisions() {
+  local ci_abs="$TARGET/.gitlab-ci.yml" remainder job
+
+  [ "${#CI_FRAGMENT_JOBS_ALL[@]}" -gt 0 ] || return 0
+  [ -f "$ci_abs" ] || return 0
+
+  remainder="$(mktemp)"
+  ci_strip_managed_block "$ci_abs" "$remainder"
+  for job in "${CI_FRAGMENT_JOBS_ALL[@]}"; do
+    if tr -d '\r' < "$remainder" | grep -qE "^${job}:"; then
+      rm -f "$remainder"
+      echo "ERROR: $ci_abs already defines its own top-level '$job' key outside the" >&2
+      echo "       agent-core managed block. GitLab would silently keep only one of the two" >&2
+      echo "       definitions, so this sync refuses to guess and has written nothing." >&2
+      echo "       Remove (or rename) the consumer's own '$job' — the managed block replaces it" >&2
+      echo "       with a vendored layer CI fragment — and re-run." >&2
+      exit 1
+    fi
+  done
+  rm -f "$remainder"
+}
+preflight_ci_fragment_collisions
+
 # Deliberately NOT `git -C "$SOURCE_REPO" remote get-url origin`: an `origin`
 # remote can carry embedded credentials or a rewritten in-network host alias,
 # and that must never reach a file a consumer commits. The manifest must
@@ -508,10 +717,16 @@ HEADER_TEXT="VENDORED from agent-core@$TAG — do not edit here; open a task in 
 # when read verbatim into a live session's stdout (see the header comment at
 # the top of this script), so header_for() deliberately returns an EMPTY
 # string for them rather than inventing one — the caller below skips stamping
-# entirely on an empty result.
+# entirely on an empty result. `.yml`/`.yaml` gets its own case for the same
+# reason as `.sh`: YAML has no `<!-- -->` comment syntax, so a vendored CI job
+# fragment (`<layer>/ci/*.yml`, spliced into the consumer's `.gitlab-ci.yml`
+# verbatim by wire_gitlab_ci() below) must never be stamped with the default
+# HTML-comment header — that would land as invalid YAML the instant it is
+# vendored, whether or not it is ever spliced.
 header_for() {
   case "$1" in
     *.sh|*.bash) printf '# %s' "$HEADER_TEXT" ;;
+    *.yml|*.yaml) printf '# %s' "$HEADER_TEXT" ;;
     *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
     *) printf '<!-- %s -->' "$HEADER_TEXT" ;;
@@ -563,7 +778,22 @@ for LAYER in "${LAYER_ARR[@]}"; do
       # header_for() returned nothing (currently: .txt hook payloads) —
       # deliver the file byte-for-byte, no stamping of any kind.
       cat "$RAW_TMP" > "$DEST_ABS"
-    elif head -n1 "$RAW_TMP" | grep -q '^---$'; then
+    elif case "$SRC_PATH" in
+           # A `.yml`/`.yaml` CI job fragment never carries closing-delimited
+           # frontmatter in the SKILL.md/agents/<role>.md sense — it is
+           # idiomatic YAML for it to open with a bare, UNCLOSED document-start
+           # marker (`---` with no second `---` anywhere below). The frontmatter
+           # branch below only terminates on a SECOND '^---$'; fed such a
+           # fragment it never finds one, `in_fm` stays 1 through EOF, and the
+           # header line is never printed — the file vendors byte-identical to
+           # its header-less source. Exclude every `.yml`/`.yaml` fragment from
+           # this branch outright (regardless of its first line) so it always
+           # falls through to the shebang/else cases below, which prefix the
+           # header unconditionally instead of hunting for a closing marker
+           # that these files are never guaranteed to have.
+           *.yml|*.yaml) false ;;
+           *) head -n1 "$RAW_TMP" | grep -q '^---$' ;;
+         esac; then
       # Frontmatter file (SKILL.md / agents/<role>.md): the header goes
       # immediately AFTER the closing '---' — frontmatter must stay first or
       # the skill/agent loaders break.
@@ -804,6 +1034,29 @@ wire_gitlab_ci() {
     echo "  script:"
     echo "    - apk add --no-cache bash git coreutils diffutils nodejs curl >/dev/null"
     echo "    - bash .claude/tooling/sync-instructions.sh"
+
+    # Every selected layer's own CI job fragment (<layer>/ci/*.yml), spliced
+    # verbatim, in the deterministic order CI_FRAGMENT_LAYERS[]/CI_FRAGMENT_PATHS[]
+    # were populated in (layer order, then file name) by discover_ci_fragments()
+    # in the preflight above — namespacing and every collision were already
+    # validated there, before the first byte of this run was written anywhere.
+    # Re-reading the tag here (rather than caching content from the preflight
+    # pass) keeps this function self-contained; the tag's objects are
+    # immutable within one invocation, so the two reads always agree.
+    local frag_i frag_layer frag_path
+    for frag_i in "${!CI_FRAGMENT_PATHS[@]}"; do
+      frag_layer="${CI_FRAGMENT_LAYERS[$frag_i]}"
+      frag_path="${CI_FRAGMENT_PATHS[$frag_i]}"
+      echo ""
+      echo "# --- CI fragment from layer '$frag_layer': $frag_path (spliced verbatim) ---"
+      # $(...) strips only trailing newline characters (never other trailing
+      # whitespace), and printf then adds exactly one back — normalizing a
+      # fragment with no final newline without touching its content, so the
+      # next iteration's blank-line separator can never land glued onto the
+      # fragment's last line.
+      printf '%s\n' "$(git -C "$SOURCE_REPO" show "$TAG:$frag_path")"
+    done
+
     echo "$CI_END"
   } > "$new_file"
 
@@ -811,7 +1064,11 @@ wire_gitlab_ci() {
     echo "CI wiring: .gitlab-ci.yml already up to date (unchanged)"
   else
     cp "$new_file" "$ci_abs"
-    echo "CI wiring: instructions-drift + sync-instructions jobs written to .gitlab-ci.yml (stage: $stage)"
+    if [ "${#CI_FRAGMENT_PATHS[@]}" -gt 0 ]; then
+      echo "CI wiring: instructions-drift + sync-instructions jobs, plus ${#CI_FRAGMENT_PATHS[@]} layer CI fragment job(s), written to .gitlab-ci.yml (stage: $stage)"
+    else
+      echo "CI wiring: instructions-drift + sync-instructions jobs written to .gitlab-ci.yml (stage: $stage)"
+    fi
   fi
   rm -f "$remainder" "$new_file"
 }

@@ -17,21 +17,26 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 
 ## What this layer contains
 
-Five stack-specific content files, each an instance of a portable `core/` contract for one role, plus
-the two plug-in files this README belongs to:
+Six stack-specific content files, each an instance of a portable `core/` contract for one role; one
+executable CI job fragment (Task #105); plus the two plug-in files this README belongs to:
 
 | file | portable counterpart it instances |
 |---|---|
-| `testing.md` | the `qa`/`coder`/`reviewer` test-stack and execution-oracle facts |
-| `build-gates.md` | the `devops`/Architect compiler-gate and version-single-sourcing template |
+| `testing.md` | the `qa`/`coder`/`reviewer` test-stack, unit/integration split and execution-oracle contract |
+| `build-gates.md` | the `devops`/Architect compiler-gate, surefire/failsafe and version-single-sourcing template |
+| `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint (Task #107) |
 | `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics |
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |
 | `tech-writer.md` | the `tech-writer` role's doc-comment format and contract vocabulary |
+| `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`, Task #105) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
 
-No renames: the five content files keep the names and shapes they already have; `index.md` only routes
-to them.
+No renames: the six content files keep the names and shapes they already have (or, for `maven-parent.md`,
+the name it was created with); `index.md` only routes to them. `ci/java-verify.yml` is additionally
+discovered and spliced by `bootstrap.sh` itself (`docs/reference.md`, "The layer seam") — a mechanism
+that walks `<layer>/ci/*.yml` directly and does not go through `index.md` at all, so the `index.md` row
+for it is purely for a role's own reading, same as any other row.
 
 ## What stays project-specific
 

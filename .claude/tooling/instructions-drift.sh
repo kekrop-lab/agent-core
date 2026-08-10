@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.12.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -32,7 +32,8 @@
 #      .claude/stack/**, .claude/tooling/**, .claude/templates/**,
 #      .claude/commands/dispatch.md, .claude/commands/close.md,
 #      .claude/commands/turnkey.md, .claude/commands/create.md,
-#      .claude/commands/sync-instructions.md)
+#      .claude/commands/sync-instructions.md,
+#      .claude/commands/sync-instructions-turnkey.md)
 #      must equal exactly the manifest's file list. Catches an untracked/orphan
 #      vendored file that check 1 alone would never see (it only walks the
 #      manifest, not the disk). This destination set is enumerated by hand
@@ -43,9 +44,10 @@
 #      always-selected `core` layer — they land under `.claude/commands/` via
 #      the ordinary `core/*` prefix-strip mapping, same as any other `core/`
 #      file, not via the `tooling/commands/*` carve-out), OR whenever
-#      `tooling/commands/` grows a new file (today just `sync-instructions.md`,
-#      the one file still sourced from the optional `tooling` layer that also
-#      lands under `.claude/commands/`, see bootstrap.sh's destination mapping)
+#      `tooling/commands/` grows a new file (today `sync-instructions.md` and
+#      `sync-instructions-turnkey.md`, the two files sourced from the optional
+#      `tooling` layer that also land under `.claude/commands/`, see
+#      bootstrap.sh's destination mapping)
 #      (do NOT widen either case to a broad `find .claude -maxdepth 1 -name
 #      '*.md'` or `find .claude/commands -type f`: the former would sweep in
 #      non-vendored files that also live at .claude/*.md: agent_config.md,
@@ -214,15 +216,16 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-
   [ -f .claude/workflow.md ] && echo .claude/workflow.md
   [ -f .claude/module-lifecycle.md ] && echo .claude/module-lifecycle.md
   # dispatch.md/close.md/turnkey.md/create.md source from core/commands/ (the
-  # always-selected core layer); sync-instructions.md sources from the
-  # optional tooling/commands/ — all land under the same shared
-  # .claude/commands/ destination, so each needs its own guarded echo (see
-  # the note above).
+  # always-selected core layer); sync-instructions.md and
+  # sync-instructions-turnkey.md source from the optional tooling/commands/ —
+  # all land under the same shared .claude/commands/ destination, so each
+  # needs its own guarded echo (see the note above).
   [ -f .claude/commands/dispatch.md ] && echo .claude/commands/dispatch.md
   [ -f .claude/commands/close.md ] && echo .claude/commands/close.md
   [ -f .claude/commands/turnkey.md ] && echo .claude/commands/turnkey.md
   [ -f .claude/commands/create.md ] && echo .claude/commands/create.md
   [ -f .claude/commands/sync-instructions.md ] && echo .claude/commands/sync-instructions.md
+  [ -f .claude/commands/sync-instructions-turnkey.md ] && echo .claude/commands/sync-instructions-turnkey.md
   find .claude/skills -mindepth 2 -maxdepth 2 -name 'SKILL.md' 2>/dev/null || true
   find .claude/agents -mindepth 1 -maxdepth 1 -name '*.md' 2>/dev/null || true
   find .claude/stack -type f 2>/dev/null || true

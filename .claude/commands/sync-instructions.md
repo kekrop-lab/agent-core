@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v1.12.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -144,4 +144,6 @@ bash .claude/tooling/sync-instructions.sh
   see `tooling/sync-instructions.sh`'s own header).
 * **New sync** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch. **Review its
   diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
-  synced (see `.claude/instructions.yml`). This command never merges the MR for you.
+  synced (see `.claude/instructions.yml`). This command never merges the MR for you. For a variant
+  that also merges it and returns the working copy to the default branch, see
+  `/sync-instructions-turnkey`.

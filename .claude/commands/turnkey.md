@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the Architect to execute the agreed plan for a Task, a set of Tasks, or an Issue's open child Tasks through to close, without further per-gate confirmation. Combines /dispatch and /close into one decision.
 argument-hint: [task iid | task iid task iid ... | issue iid, required]
 ---
-<!-- VENDORED from agent-core@v1.12.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core -->
 
 # /turnkey
 
@@ -34,8 +34,11 @@ treat the gate as closed and ask — `manifesto.md` §3 (zero hallucination) gov
 three (the frontier, the round loop, admissibility, parallelism) are `.claude/workflow.md` §11's; this
 file references them, it does not restate them:
 
-* a single Task iid — e.g. `/turnkey 42`. Today's behaviour, unchanged.
-* several Task iids — e.g. `/turnkey 42 45 47` — executed as **one dependency graph**.
+* a single Task iid — e.g. `/turnkey 42` — Task mode; the run's own dispatch/close behaviour is
+  unchanged, and the close procedure's parent-issue closure sweep (`.claude/task-close.md`) is not
+  skipped for this mode.
+* several Task iids — e.g. `/turnkey 42 45 47` — executed as **one dependency graph**; each Task's close
+  runs the same sweep individually.
 * a single Issue iid — e.g. `/turnkey 30` — all of its **open child Tasks**, executed as one dependency
   graph. See "Issue mode" below for the specifics unique to this form.
 
@@ -71,9 +74,12 @@ the bare argument alone cannot say which was meant:
 * **Already-closed children are skipped**, and named as skipped in the run report.
 * **An Issue with no open child Tasks is a planning gap, not an empty run: STOP and report that
   planning comes first** — precondition 1 above, applied to this argument form.
-* **Closing the Issue is part of this run.** Once every child Task the run admitted has closed, add
-  `issue::resolved` and close the Issue itself. If any child was parked or reported not-run
-  (`.claude/workflow.md` §11), the Issue stays open — report which child, and why.
+* **Closing the Issue follows the close procedure's parent-issue closure sweep**
+  (`.claude/task-close.md`), the same step every Task close runs — applied here at the run's own
+  natural moment: once every child Task the run admitted has closed, that sweep finds no open children
+  left and closes the parent. What is genuinely specific to Issue mode is the run's own boundary: the
+  run does not end while any admitted child was **parked** or reported **not-run**
+  (`.claude/workflow.md` §11) — the Issue stays open, and the run report says which child, and why.
 * A release-readiness flag (`architect/SKILL.md` §7) may fire afterwards as a **suggestion** — closing
   the Issue is never itself a trigger to also propose a release cut inside the same turn.
 

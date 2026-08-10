@@ -1,0 +1,42 @@
+<!--
+  ci-maven-settings.xml — auth-only Maven settings for publishing pom.xml (Task #107).
+
+  Project-specific to THIS repository's own CI, like scripts/publish-release.sh — never vendored to a
+  consumer (a Java-stack consumer writes its own settings.xml per stack/java/maven-parent.md, with its
+  own credential; this file is agent-core's OWN publish-side credential wiring).
+
+  Used only by the `publish-maven-parent` CI job (.gitlab-ci.yml) via `mvn -s
+  scripts/ci-maven-settings.xml`. The server id below ("gitlab-maven") MUST match pom.xml's own
+  <distributionManagement><repository><id> exactly — Maven selects credentials by matching this id
+  against the repository id being deployed to, nothing else.
+
+  The header name/value are left as build-time properties (never hardcoded here) so the SAME file
+  serves two credential shapes without change:
+    - CI (the publish-maven-parent job): -Dmaven.auth.header.name=Job-Token
+                                          -Dmaven.auth.header.value=$CI_JOB_TOKEN
+    - a manual rehearsal outside CI:      -Dmaven.auth.header.name=Private-Token
+                                          -Dmaven.auth.header.value=<a personal/project access token>
+  Maven's settings.xml interpolates ${...} properties from the same sources as the command line (-D)
+  and the environment (env.*), exactly like pom.xml does — this is the same mechanism
+  distributionManagement's URL in pom.xml already relies on for env.CI_API_V4_URL/env.CI_PROJECT_ID.
+
+  Never echo either property's resolved value; CI_JOB_TOKEN and any rehearsal token stay out of job
+  logs by not being printed anywhere in the job script that uses this file.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 http://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <servers>
+    <server>
+      <id>gitlab-maven</id>
+      <configuration>
+        <httpHeaders>
+          <property>
+            <name>${maven.auth.header.name}</name>
+            <value>${maven.auth.header.value}</value>
+          </property>
+        </httpHeaders>
+      </configuration>
+    </server>
+  </servers>
+</settings>

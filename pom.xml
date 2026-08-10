@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Published parent POM for agent-core's stack/java layer (Task #107).
+
+  This repository's product is still text (core/, stack/, bootstrap.sh) — this pom.xml is the ONE
+  exception, and it exists for exactly one reason: a Java-stack consumer resolves the build
+  configuration `stack/java/build-gates.md` describes (compiler gate, surefire/failsafe, JaCoCo,
+  the `${revision}`/flatten-maven-plugin version convention) as a `pom`-packaging artifact instead of
+  hand-transcribing it. See `stack/java/maven-parent.md` for the consumer-facing contract this file
+  implements (how to set <parent>, how to resolve the registry, the Spring Boot constraint), and
+  `stack/java/build-gates.md` for the template this configuration instances.
+
+  This pom is never built as part of a normal repo checkout: it is published only by the
+  `publish-maven-parent` CI job on a vX.Y.Z tag pipeline (.gitlab-ci.yml), with `-Drevision`
+  overridden to the tag's version — never bumped by hand in this file.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.kekrop-lab.agent-core</groupId>
+  <artifactId>agent-core-parent</artifactId>
+  <!-- Never a literal version here — see the "Version single-sourcing" note below. -->
+  <version>${revision}</version>
+  <packaging>pom</packaging>
+
+  <name>agent-core-parent</name>
+  <description>
+    Parent POM published by kekrop-lab/agent-core/instructions: a Java-stack consumer inherits the
+    build-gate configuration stack/java/build-gates.md documents (maven-compiler-plugin with
+    -Xlint:all,-processing plus -Werror, surefire, failsafe, JaCoCo, and the flatten-maven-plugin /
+    revision-property version convention) as a resolvable artifact instead of transcribing it by
+    hand. NOTE for maintainers: this text deliberately avoids the literal "dollar-brace-revision"
+    property-reference syntax anywhere outside a comment or the actual version element above — Maven
+    interpolates that syntax in EVERY text node, including this description, so writing it literally
+    here once silently rewrote this sentence to the resolved version string instead of the property
+    name.
+  </description>
+  <url>https://gitlab.com/kekrop-lab/agent-core/instructions</url>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!--
+      Version single-sourcing (stack/java/build-gates.md): the reactor version lives in this ONE
+      property. It is NEVER edited by hand for a release — the publish-maven-parent CI job passes
+      "-Drevision=<tag-without-v>" on a vX.Y.Z tag pipeline, so the published artifact version always
+      equals the tag version, one numbering scheme, never a second one. The 0-SNAPSHOT default below
+      is what a plain, un-parameterized `mvn` invocation resolves to; it is never itself published,
+      because the publish job always overrides it.
+    -->
+    <revision>0-SNAPSHOT</revision>
+
+    <!--
+      Default Java release level a consumer inherits. Overridable per-consumer by redefining this
+      SAME property (not by re-declaring the compiler plugin) in the consumer's own <properties>.
+    -->
+    <maven.compiler.release>17</maven.compiler.release>
+
+    <!-- Plugin versions, single-sourced here so every managed plugin below shares one place to bump. -->
+    <version.maven-compiler-plugin>3.15.0</version.maven-compiler-plugin>
+    <version.maven-surefire-plugin>3.5.6</version.maven-surefire-plugin>
+    <version.maven-failsafe-plugin>3.5.6</version.maven-failsafe-plugin>
+    <version.jacoco-maven-plugin>0.8.15</version.jacoco-maven-plugin>
+    <version.flatten-maven-plugin>1.8.0</version.flatten-maven-plugin>
+  </properties>
+
+  <!--
+    Publish target: THIS GitLab instance's own Maven Package Registry, for the project the
+    publish-maven-parent CI job runs in (env.CI_API_V4_URL / env.CI_PROJECT_ID are set by GitLab CI
+    on every job of a project — see .gitlab-ci.yml and stack/java/maven-parent.md). Consumers resolve
+    from the SAME coordinates for reading; see maven-parent.md for the exact <repository> entry and
+    credentials a consumer's own settings.xml needs.
+  -->
+  <distributionManagement>
+    <repository>
+      <id>gitlab-maven</id>
+      <name>GitLab Maven Package Registry (project ${env.CI_PROJECT_ID})</name>
+      <url>${env.CI_API_V4_URL}/projects/${env.CI_PROJECT_ID}/packages/maven</url>
+    </repository>
+  </distributionManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <!--
+          Compiler gate (stack/java/build-gates.md): -Xlint:all,-processing plus -Werror, in the pom
+          — never on the command line (-DcompilerArgument / -Dmaven.compiler.compilerArgs do not
+          work; see build-gates.md for why). maven-compiler-plugin is bound to the default jar-packaging
+          lifecycle automatically, so a consumer inherits this gate with no further declaration needed.
+        -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>${version.maven-compiler-plugin}</version>
+          <configuration>
+            <compilerArgs>
+              <arg>-Xlint:all,-processing</arg>
+              <arg>-Werror</arg>
+            </compilerArgs>
+          </configuration>
+        </plugin>
+
+        <!--
+          Surefire is bound to the default lifecycle automatically (mvn test / mvn verify runs it);
+          this entry only pins the version so JUnit 5 (Jupiter) auto-detection is guaranteed available.
+        -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>${version.maven-surefire-plugin}</version>
+        </plugin>
+
+        <!--
+          Failsafe is NOT bound to the default lifecycle — a consumer module that has integration
+          tests opts in with a bare <plugin> declaration (groupId+artifactId only) in its own
+          <build><plugins>; that inherits the goal bindings below with no further configuration.
+        -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-failsafe-plugin</artifactId>
+          <version>${version.maven-failsafe-plugin}</version>
+          <executions>
+            <execution>
+              <id>integration-tests</id>
+              <goals>
+                <goal>integration-test</goal>
+                <goal>verify</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+
+        <!--
+          JaCoCo, likewise opt-in per consumer module (bare <plugin> declaration). prepare-agent wires
+          the coverage javaagent into surefire/failsafe; report renders the coverage data after tests
+          run. No coverage threshold is enforced here — that is a separate concern (the "coverage
+          Task" build-gates.md refers to), not this parent's job to decide for every consumer.
+        -->
+        <plugin>
+          <groupId>org.jacoco</groupId>
+          <artifactId>jacoco-maven-plugin</artifactId>
+          <version>${version.jacoco-maven-plugin}</version>
+          <executions>
+            <execution>
+              <id>jacoco-prepare-agent</id>
+              <goals>
+                <goal>prepare-agent</goal>
+              </goals>
+            </execution>
+            <execution>
+              <id>jacoco-report</id>
+              <phase>test</phase>
+              <goals>
+                <goal>report</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+
+    <!--
+      flatten-maven-plugin is declared here directly (not in pluginManagement) and is therefore
+      ACTIVE and INHERITED: every consumer that takes this pom as <parent> gets the ${revision}
+      convention applied automatically, with no per-module opt-in — this pom's own publish (above)
+      relies on the exact same binding to flatten its own ${revision} before deploy.
+    -->
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>flatten-maven-plugin</artifactId>
+        <version>${version.flatten-maven-plugin}</version>
+        <configuration>
+          <flattenMode>resolveCiFriendliesOnly</flattenMode>
+          <updatePomFile>true</updatePomFile>
+        </configuration>
+        <executions>
+          <execution>
+            <id>flatten</id>
+            <phase>process-resources</phase>
+            <goals>
+              <goal>flatten</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>flatten-clean</id>
+            <phase>clean</phase>
+            <goals>
+              <goal>clean</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

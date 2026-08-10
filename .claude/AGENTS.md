@@ -54,15 +54,26 @@ a markdown + bash project, no stack layer applies.
 
 **1. GLOBAL DIRECTIVES**
 * **Domain:** this repository IS the portable, layered instructions source for the kekrop agent
-  ecosystem (`core/` + `stack/<name>/` + `bootstrap.sh`). It has no application code, no build system,
-  no compiled artifacts. Its "product" is markdown text plus one bash script, consumed by other
-  repositories via `bootstrap.sh`. This repository carries no list of its consumers — that
-  information lives in each consumer's own docs, never here.
+  ecosystem (`core/` + `stack/<name>/` + `bootstrap.sh`). It has no application code and no compiled
+  artifacts of its own logic. Its "product" is still overwhelmingly markdown text plus one bash script,
+  consumed by other repositories via `bootstrap.sh`. **The one deliberate exception, since Task #107:**
+  a single `pom.xml` at the repository root — a `pom`-packaging **parent POM**, published to this
+  GitLab instance's own Maven Package Registry by the `publish-maven-parent` CI job on a `vX.Y.Z` tag
+  pipeline — so a Java-stack consumer on the same instance resolves the build configuration
+  `stack/java/build-gates.md` documents (compiler gate, surefire/failsafe, JaCoCo, the
+  `${revision}`/flatten-maven-plugin convention) as an artifact instead of transcribing it by hand
+  (`stack/java/maven-parent.md` is the consumer-facing contract). **The boundary stays exact:** this
+  repository has no Java *source code*, no reactor, no per-module package-naming rule of its own — the
+  parent POM is markdown-adjacent tooling for a layer this repo *authors for others*, published the
+  same way `install.sh` is (a generated artifact of the release pipeline, not hand-maintained state).
+  This repository carries no list of its consumers — that information lives in each consumer's own
+  docs, never here.
 * **STRICT LANGUAGE CONTRACT:** unchanged from the portable core (manifesto §0) — English only for
   every file, commit message, and doc comment. There is no project-specific exception here.
-* **Stack:** Markdown (the instruction content itself) + Bash (`bootstrap.sh`, `tooling/*.sh`). No
-  Java, no Maven, no per-module package-naming rules — those facts belong to `stack/java/`, a layer
-  THIS repo authors for others to vendor, not a fact about this repo's own code.
+* **Stack:** Markdown (the instruction content itself) + Bash (`bootstrap.sh`, `tooling/*.sh`), plus the
+  one published `pom.xml` above. No Java source, no multi-module reactor, no per-module
+  package-naming rule — those facts belong to `stack/java/`, a layer THIS repo authors for others to
+  vendor, not a fact about this repo's own (non-Java) code.
 * **Contribution rule (pointer, do not restate):** instructions are never edited inside a consumer;
   a fix lands here, in `core/` or `stack/<name>/`, and reaches consumers only through a deliberate
   `bootstrap.sh` re-run at a new pinned tag. Full text: `README.md` "Contribution rule".

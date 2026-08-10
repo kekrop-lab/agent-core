@@ -8,6 +8,9 @@
 | reviewer | testing.md | always |
 | devops | build-gates.md | always |
 | architect | build-gates.md | always |
+| devops | maven-parent.md | always |
+| architect | maven-parent.md | always |
+| devops | ci/java-verify.yml | always |
 | devops | qodana.md | on-demand: at the merge/freeze inspection checkpoint |
 | architect | qodana.md | on-demand: at the merge/freeze inspection checkpoint |
 | devops | devops.md | always |

@@ -1,0 +1,110 @@
+# java-verify — this layer's own CI verify-gate job (Task #105).
+#
+# Runs `mvn ... verify`, deliberately NOT `test`: `verify` is the phase that
+# also runs failsafe's integration tests (`*IT`, stack/java/testing.md) —
+# stopping at `test` would silently leave them out of the pipeline. See
+# stack/java/build-gates.md for the surefire/failsafe configuration this job
+# exercises (inherited automatically from the published parent POM, or pasted
+# from that file's fallback snippet by a project that cannot re-parent) and
+# stack/java/testing.md for what counts as green.
+#
+# Coverage surfaces (Task #106) — two, deliberately, and no more:
+#   * the JaCoCo HTML report, published as a job artifact and browsable from
+#     the pipeline page (`artifacts:` below, globbed so it finds the report
+#     under a single module or under every module of a reactor build alike);
+#   * an aggregate instruction-coverage percentage, extracted from every
+#     generated `jacoco.csv` and surfaced through the job's `coverage:`
+#     regex — GitLab renders that on both the pipeline page and the merge
+#     request widget with no further wiring.
+# The JaCoCo plugin itself is configured in the published parent POM
+# (stack/java/maven-parent.md, Task #107) and is opt-in per module, same
+# shape as failsafe above: a module that never declares it produces no
+# `jacoco.csv` at all, and the extraction step below reports that plainly
+# rather than failing the job. There is deliberately NO coverage threshold
+# here or anywhere in this stack layer — stack/java/testing.md states why.
+# In-diff coverage visualization in the merge request (per-line highlighting,
+# GitLab's `artifacts: reports: coverage_report`) is explicitly out of scope
+# for this job: it needs converting the report to another format, extra
+# machinery beyond the two surfaces above.
+#
+# Parameterization. Every variable part below — the build image, the Maven
+# invocation flags, and the ~/.m2 dependency cache — is a job-level
+# `variables:`/`cache:` DEFAULT, never a hardcoded value: a consumer
+# overrides one by setting a CI/CD variable of the SAME NAME (project
+# Settings > CI/CD > Variables, a pipeline schedule, or a manual/API pipeline
+# run — GitLab treats all three as "the project's own CI/CD variables", one
+# precedence tier). Editing inside the agent-core managed block itself is
+# never an option: the whole block, this fragment included, is regenerated
+# verbatim on every sync (docs/reference.md, "Wiring").
+#
+# This ordering — a consumer's own CI/CD variable wins over this job's own
+# YAML-level default, never the reverse — is NOT asserted from memory: it was
+# verified with a live pipeline run on this GitLab CE (Task #105), on a
+# disposable, non-task scratch branch deleted after the check. A minimal
+# probe job declared `variables: { PROBE_VAR: "yaml-default" }` and echoed
+# it: a plain run printed the YAML default, and a run of the SAME ref
+# triggered with a pipeline-supplied `PROBE_VAR=override-from-pipeline` (the
+# `POST /pipeline` `variables[]` API — the same mechanism a "Run pipeline"
+# button or a pipeline schedule uses to inject a variable) printed the
+# override — confirming a runtime-supplied CI/CD variable overrides this
+# job's own `variables:` default on this instance, matching GitLab's
+# documented precedence (project/schedule/trigger variables outrank
+# YAML-defined job-level variables). A second probe confirmed a job-level
+# `variables:` default is itself usable inside that same job's `image:` line
+# (`image: $PROBE_IMAGE` resolved and pulled the expected image) — the
+# mechanism `image: $JAVA_VERIFY_IMAGE` below relies on. A persisted
+# Settings-level project variable specifically was not reachable for this
+# probe (it needs a higher project role than the Developer-scoped token
+# under test held — a live 403 confirmed the boundary, not assumed) but sits
+# ABOVE YAML-defined variables in the same documented precedence chain the
+# tested channel already confirmed wins, so the override direction
+# documented here holds for that channel too.
+java-verify:
+  stage: verify
+  image: $JAVA_VERIFY_IMAGE
+  variables:
+    # Build image: a JDK + Maven image matching this repository's own
+    # published parent POM default Java release (pom.xml,
+    # maven.compiler.release=17). Override to change the JDK version/vendor.
+    JAVA_VERIFY_IMAGE: "maven:3.9-eclipse-temurin-17"
+    # Maven invocation flags: -B (batch, no interactive prompts) and -e
+    # (full stack traces on failure) are the two this layer's own Task #105
+    # names explicitly; --no-transfer-progress silences the download
+    # progress noise that otherwise floods a CI log line-by-line
+    # (stack/java/testing.md, "CI reproducibility"). Override to add/replace
+    # flags (e.g. a `-s` pointing at a custom settings.xml).
+    MAVEN_CLI_OPTS: "-B -e --no-transfer-progress"
+    # Dependency cache location: redirected under $CI_PROJECT_DIR so
+    # GitLab's own `cache:` key below (scoped to the runner, not the image)
+    # can actually persist it between pipeline runs. Override only together
+    # with the matching `paths:` entry if you also override this.
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  cache:
+    key: java-verify-$CI_COMMIT_REF_SLUG
+    paths:
+      - .m2/repository
+  # HTML report: globbed to cover both a single-module project (report under
+  # the root target/) and a reactor (one report per module) with the same
+  # pattern. GitLab does not fail the job when an artifacts path matches
+  # nothing (a module that never opted JaCoCo in) — it just uploads no
+  # report, which is exactly the "opt-in, no failure" shape this stack
+  # already uses for failsafe.
+  artifacts:
+    paths:
+      - "**/target/site/jacoco/"
+  # Coverage percentage: parsed from the aggregate line the script step
+  # below prints, never from the report file itself — GitLab's `coverage:`
+  # key only ever reads the job's own log output.
+  coverage: '/Total.*?([0-9]{1,3}(?:\.[0-9]+)?)%/'
+  script:
+    - mvn $MAVEN_CLI_OPTS verify
+    - |
+      JACOCO_CSVS=$(find . -name jacoco.csv)
+      if [ -n "$JACOCO_CSVS" ]; then
+        awk -F',' 'FNR==1{next} { missed+=$4; covered+=$5 } END {
+          if (missed+covered>0) printf "Total %.2f%% instructions covered\n", 100*covered/(missed+covered);
+          else print "Total 0% instructions covered";
+        }' $JACOCO_CSVS
+      else
+        echo "No jacoco.csv found (no module opted jacoco-maven-plugin in) - coverage: n/a"
+      fi

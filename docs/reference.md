@@ -74,7 +74,10 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   composes the sync command by pointer rather than duplicating its script),
   `tooling/provision-tracker.sh` (one-shot tracker label provisioning),
   `tooling/milestone-reconcile.sh` (the release checklist's step 7 reconciliation guard — diffs a
-  version milestone's Task-type items against git truth in both directions, see `workflow.md` §12) and
+  version milestone's Task-type items against git truth in both directions, see `workflow.md` §12),
+  `tooling/closing-keyword-guard.sh` (the merge gate's mechanical pre-merge scan — reads every commit
+  message a branch adds over the default branch and reports any closing keyword left next to an item
+  reference, which would auto-close that item on merge, see `workflow.md` §6) and
   `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
   invocation with no inline `GITLAB_TOKEN` in the same command string), the `architect-default.txt`
@@ -90,6 +93,17 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `SKILL.md` auto-reads, generically, naming no stack — plus a human-facing `README.md` (prerequisites,
   contents) that is never auto-read. A role's own `project_patterns.md` stays per-project, for facts
   the stack layer genuinely cannot know.
+* **Any layer's own CI jobs — `<layer>/ci/*.yml`.** A layer that has something executable to *run* in
+  CI (not just instructions to read) ships it as one or more top-level files directly under its own
+  `ci/` directory — `core/ci/*.yml`, `tooling/ci/*.yml`, `stack/<name>/ci/*.yml` are all the same
+  convention, just at a different layer. These files are copied like every other file of that layer (so
+  the source of truth lands under `.claude/<layer>/ci/`, covered by the manifest and the drift guard
+  like anything else), and `bootstrap.sh` additionally **splices their content, verbatim, into the same
+  agent-core managed block** it already wires in `.gitlab-ci.yml` — see "Wiring" below. No layer name is
+  hardcoded in `bootstrap.sh` for this: the mechanism walks whichever layers `--layers` selects. Every
+  top-level job a fragment defines must be namespaced `<layer-basename>-` (`stack/java/ci/verify.yml`
+  defining `java-verify`, for instance) — `bootstrap.sh` rejects a fragment that violates this, in the
+  preflight, before writing anything.
 * **What never lives here (by design).** Anything project-specific — the project-context part of a
   consumer's `AGENTS.md`, its `workflow_overrides.md`, `project_params.md`,
   `module-lifecycle_overrides.md` and each role's `project_patterns.md` (all seeded once from the
@@ -158,8 +172,17 @@ end. `curl` is probed too but only warned about: nothing in `bootstrap.sh` calls
 under sudo are the wrong trust boundary for a script whose mandate is to write inside `--target` and
 nothing else. Then the state checks, each a hard stop of its own: every selected layer must exist and be
 non-empty at the tag; the target's `.gitlab-ci.yml` must not have a begin marker without an end marker;
-and it must not define its own top-level `instructions-drift:` or `sync-instructions:` job outside the
-managed block. Every one of these leaves the target untouched — a check that fired later would leave a
+it must not define its own top-level `instructions-drift:` or `sync-instructions:` job outside the
+managed block; every selected layer's CI job fragments (`<layer>/ci/*.yml`, see above) must have every
+**runnable** job namespaced `<layer-basename>-` (dot-prefixed hidden/template jobs, `.foo:`, and GitLab's
+five global keywords — `variables`, `default`, `workflow`, `include`, `stages` — are exempt from the
+namespace requirement, as they are never jobs GitLab runs), with no two fragments (in the same layer or
+across layers) defining the same top-level key **regardless of whether it is a job, hidden job, or global
+keyword** — duplicates of any class are refused because the splice is verbatim concatenation, never a
+YAML-mapping merge, so a second occurrence of the same key silently replaces the first once parsed; and
+none of those fragment job names may collide with a job the target already defines outside the managed
+block either — the same same-name-job hard stop extended from the two fixed job names to every fragment
+top-level key. Every one of these leaves the target untouched — a check that fired later would leave a
 half-wired repository behind.
 
 **What it does, mechanically.** Reads every file of the selected layers at the pinned tag (via
@@ -222,20 +245,37 @@ That never-overwrite rule protects only these twelve destinations — **it does 
 the layer to the consumer, idempotently:
 
 * `.gitlab-ci.yml` — an agent-core **managed block**, delimited by `# >>> agent-core managed block …` /
-  `# <<< agent-core managed block …`, carrying **two** jobs:
+  `# <<< agent-core managed block …`, carrying **two fixed jobs plus, after them, every selected layer's
+  own CI job fragments**:
   * `instructions-drift`, which runs `sh .claude/tooling/instructions-drift.sh`;
-  * `sync-instructions` (`when: manual` — the button), which runs `bash .claude/tooling/sync-instructions.sh`.
+  * `sync-instructions` (`when: manual` — the button), which runs `bash .claude/tooling/sync-instructions.sh`;
+  * then, one section per fragment found at `<layer>/ci/*.yml` across the selected layers (see "The
+    layer seam" above), each preceded by a one-line `# --- CI fragment from layer '<layer>': <path>
+    (spliced verbatim) ---` comment and otherwise emitted **byte-for-byte as the fragment's own
+    content** — no reformatting, no re-indentation. Order is deterministic: layer order (the same order
+    `# layers:` records), then file name within a layer, so the block is stable across runs regardless of
+    how `--layers` was spelled. A layer selected with no `ci/` directory (or an empty one) simply
+    contributes no section; dropping a layer from `--layers` drops its section on the very next run — the
+    block is regenerated wholesale every time, so nothing needs pruning inside `.gitlab-ci.yml` itself.
+    The layer's vendored `ci/*.yml` files themselves are pruned too, but by the ordinary stale-file
+    removal that already runs for any dropped layer's files (see [`internals.md`](internals.md)) —
+    `ci/*.yml` is not a special case there.
 
   A re-run replaces only the block and never touches the consumer's own jobs; the file is created if
-  absent. Both jobs' stage is picked from the consumer's own `stages:` list (`verify` if present, else
-  `test`, else the first stage; `test` when there is no `stages:` key at all — it is part of GitLab's
-  default stage list). When there is no consumer YAML to pick from — the file was absent, or holds
-  nothing but comments, the ordinary case for a new consumer — nothing is detected at all: the stage is
-  `verify` and the managed block declares that `stages:` list itself. Marker matching tolerates a
+  absent. All jobs in the block — the two fixed ones and every fragment's — share the same stage, picked
+  from the consumer's own `stages:` list (`verify` if present, else `test`, else the first stage; `test`
+  when there is no `stages:` key at all — it is part of GitLab's default stage list); a fragment's own
+  `stage:` line, if it sets one, is part of its verbatim content and is left as the fragment wrote it,
+  independent of that detection. When there is no consumer YAML to pick from — the file was absent, or
+  holds nothing but comments, the ordinary case for a new consumer — nothing is detected at all: the stage
+  is `verify` and the managed block declares that `stages:` list itself. Marker matching tolerates a
   CRLF-stored file, so a Windows-edited consumer does not accumulate a second block per sync. No
   `include: project: … ref:` is ever emitted for
-  `instructions-drift`: that would be a **second pin** drifting away from the manifest, and the drift
-  guard is deliberately self-contained (it reads only files already in the repo, no network at CI time).
+  `instructions-drift`, nor for any layer's CI fragments: that would be a **second pin** drifting away
+  from the manifest, and, for a fragment, would also mean a second top-level `include:` key — a
+  duplicate YAML key the moment a consumer already has one of its own — so a fragment's content is always
+  spliced in rather than referenced. The drift guard is deliberately self-contained (it reads only files
+  already in the repo, no network at CI time).
   `sync-instructions` is the one deliberate exception — pressing that manual button does talk to the
   network, by design.
 * `.claude/settings.json` — four hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;

@@ -1,0 +1,183 @@
+# Java Stack — Consuming the Published Parent POM
+
+Stack-specific instance of "how a Java-stack consumer takes agent-core's own build configuration as a
+resolvable artifact instead of transcribing it" (Task #107). This file is consumer-facing: it documents
+`<parent>`, registry resolution, and the Spring Boot constraint for whoever adopts `stack/java` in a
+real Java project. It does not carry the artifact's own definition — that is `pom.xml` at the root of
+`kekrop-lab/agent-core/instructions` (this repository), which is this file's source of truth; if the two
+ever disagree, `pom.xml` wins and this file is stale.
+
+## What gets published, and where
+
+* Coordinates: `com.kekrop-lab.agent-core:agent-core-parent`, packaging `pom`.
+* **The artifact version equals the release tag version, always** — `v1.14.0` publishes `1.14.0`. One
+  numbering scheme, never a second one; there is no independent "parent POM version" to track.
+* Published to **this GitLab instance's own Maven Package Registry**, on this (private) project — the
+  same host and numeric project id every role in this repository already reads from
+  `.claude/project_params.md` §1 (`http://localhost:8929`, project id `3` at the time of writing; treat
+  `project_params.md` as authoritative if this file and that one ever disagree). This is NOT published to
+  the public `gitlab.com` mirror `scripts/publish-release.sh` pushes the tree to — that script mirrors
+  git history and the `install.sh` release asset only, never a Package Registry artifact. A consumer of
+  this parent POM is therefore, by construction, a project living on the SAME private GitLab instance —
+  typically a sibling project under the `kekrop-lab` group.
+* Published by the `publish-maven-parent` CI job (`.gitlab-ci.yml`), on a `vX.Y.Z` tag pipeline of this
+  project, alongside the pre-existing `publish-release` job. It runs `mvn deploy -Drevision=<tag without
+  the leading v>` — never a hand-edited version in `pom.xml` itself (see that file's own header for the
+  `${revision}` / flatten-maven-plugin mechanics this parent both prescribes for consumers AND uses on
+  itself).
+
+## Setting `<parent>`
+
+```xml
+<parent>
+  <groupId>com.kekrop-lab.agent-core</groupId>
+  <artifactId>agent-core-parent</artifactId>
+  <version>1.14.0</version> <!-- pin an actual published tag version, never a range -->
+  <relativePath/> <!-- resolve from the repository below, not a sibling checkout -->
+</parent>
+```
+
+That inherits, with **no further declaration needed** (both are bound to the default jar-packaging
+lifecycle automatically):
+
+* the compiler gate — `maven-compiler-plugin` with `-Xlint:all,-processing` plus `-Werror`
+  (`stack/java/build-gates.md`'s template, instanced);
+* `maven-surefire-plugin`, pinned to a version with built-in JUnit 5 (Jupiter) provider auto-detection;
+* the `flatten-maven-plugin` / `${revision}` version convention (`build-gates.md`) — this one is
+  **active and inherited automatically**, not merely managed: every consumer module gets it wired the
+  instant it takes this parent, with no bare `<plugin>` declaration required.
+
+Two more are **managed but not bound to any lifecycle phase by default** — a consumer module that wants
+them adds a bare declaration (groupId + artifactId, no version, no config) to its own
+`<build><plugins>`, which activates the managed executions this parent already wired:
+
+```xml
+<build>
+  <plugins>
+    <plugin>
+      <groupId>org.apache.maven.plugins</groupId>
+      <artifactId>maven-failsafe-plugin</artifactId>
+    </plugin>
+    <plugin>
+      <groupId>org.jacoco</groupId>
+      <artifactId>jacoco-maven-plugin</artifactId>
+    </plugin>
+  </plugins>
+</build>
+```
+
+* `maven-failsafe-plugin` — only a module with `*IT.java` integration tests needs it.
+* `jacoco-maven-plugin` — prepares the coverage agent and renders a report; this parent enforces **no
+  coverage threshold** (that is a separate concern, not this parent's job to decide for every consumer).
+
+The default Java release level is `17`, via the `maven.compiler.release` property. Override it per
+consumer by **redefining that same property** in the consumer's own `<properties>` — never by
+re-declaring `maven-compiler-plugin` with a different `release`/`source`/`target` element, which would
+silently stop inheriting the rest of that plugin's managed configuration (the `-Werror` gate included).
+
+## Resolving the registry (read side)
+
+Add the repository (read-only is enough for a consumer — only `publish-maven-parent`'s CI job deploys).
+**This URL is a fact about wherever YOU host the publishing project, not a literal value to copy** —
+`stack/**` is portable layer content vendored into unrelated projects, and a lab-specific host plus a
+lab-specific numeric project id have no business surviving in an example a consumer takes verbatim:
+
+```xml
+<repositories>
+  <repository>
+    <id>gitlab-maven</id>
+    <url>https://<your-gitlab-host>/api/v4/projects/<numeric-project-id>/packages/maven</url>
+  </repository>
+</repositories>
+```
+
+Substitute your own GitLab instance's host and the publishing project's numeric id (for
+`kekrop-lab/agent-core/instructions` itself those are recorded in `.claude/project_params.md` §1 —
+`http://localhost:8929` / project id `3` at the time of writing — but that pair is this repository's
+OWN instance, not a general-purpose value; do not hardcode it into your build).
+
+**Caveat — resolving this registry from a consumer's own CI on the SAME GitLab instance as the
+publishing project:** the externally-visible host you substitute above (whatever a plain browser or
+`git clone` uses) is not guaranteed to be reachable from *inside* a runner job's own container network.
+On a self-hosted instance it commonly is not — the job container can resolve that same host name to
+itself rather than to the GitLab host, a deterministic connect failure, not a flake. (This project hit
+exactly this bug in its own `publish-maven-parent` CI job resolving `${env.CI_API_V4_URL}`, and fixed it
+by preferring a project CI/CD variable that names an address the runner's own network can actually
+reach — see `.gitlab-ci.yml`'s `publish-maven-parent` job and `project_params.md` §9's
+`PRIVATE_API_V4_URL_OVERRIDE` for the concrete recipe.) If your consumer CI job cannot reach the
+substituted host above, provision an equivalent override variable naming an address your own runner's
+job containers CAN reach, and read that instead of the plain external host — never assume the
+externally-visible host works from inside a job container without checking.
+
+Credentials, in the consumer's own `settings.xml` (never committed — this is a local/CI secret exactly
+like every other PAT this toolchain uses, `.claude/workflow.md` §9):
+
+```xml
+<servers>
+  <server>
+    <id>gitlab-maven</id> <!-- MUST match the <repository> id above -->
+    <configuration>
+      <httpHeaders>
+        <property>
+          <name>Private-Token</name> <!-- or "Job-Token" inside this instance's own CI -->
+          <value>${env.GITLAB_TOKEN}</value>
+        </property>
+      </httpHeaders>
+    </configuration>
+  </server>
+</servers>
+```
+
+* **Local/manual build:** a personal or project access token (`read_api` scope is enough to resolve) as
+  `Private-Token`.
+* **A consumer project's own CI, on this same GitLab instance:** `CI_JOB_TOKEN` as `Job-Token` — no
+  extra CI/CD variable to provision — **provided this project's job-token allowlist permits the
+  consumer project to use it** (Settings > CI/CD > Job token permissions on THIS project, `kekrop-lab/
+  agent-core/instructions`); that allowlist entry is a one-time Maintainer action on this project, not
+  something a consumer's own settings can grant itself.
+* GitLab's `httpHeaders` mechanism (not `<username>`/`<password>`) is required either way — this
+  registry does not accept HTTP Basic auth for these token types.
+
+## The Spring Boot constraint — read this before reaching for `spring-boot-starter-parent`
+
+**Maven allows exactly one `<parent>`.** A consumer that wants both this parent's build-gate
+configuration AND Spring Boot's own defaults cannot declare `spring-boot-starter-parent` as `<parent>`
+too — that would silently discard everything `agent-core-parent` wires (the compiler gate, `-Werror`
+included). The resolution is: **this parent stays `<parent>`, and Spring is pulled in as a BOM import**
+in `<dependencyManagement>` instead of `spring-boot-starter-parent`:
+
+```xml
+<parent>
+  <groupId>com.kekrop-lab.agent-core</groupId>
+  <artifactId>agent-core-parent</artifactId>
+  <version>1.14.0</version>
+  <relativePath/>
+</parent>
+
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-dependencies</artifactId>
+      <version>3.x.y</version> <!-- pin an actual Spring Boot release -->
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+This gets the Spring Boot BOM's dependency version alignment without taking `spring-boot-starter-parent`
+as a second parent (which Maven cannot do at all) or losing this parent's compiler/surefire/failsafe/
+JaCoCo/flatten wiring. A consumer that needs `spring-boot-maven-plugin` (the repackage goal, etc.) adds
+it directly under its own `<build><plugins>`, pinned to the same Spring Boot version as the BOM import
+above — that plugin does not require `spring-boot-starter-parent` either.
+
+## What this parent deliberately does NOT decide
+
+* No dependency versions beyond the plugin coordinates above — no logging framework, no test-library
+  BOM, nothing domain-specific. A consumer's own `<dependencyManagement>` covers that.
+* No coverage threshold (JaCoCo `check` goal) — wiring the tool is this parent's job; deciding "how much
+  coverage is enough" is a per-consumer (or a separate agent-core Task's) decision.
+* No groupId/artifactId convention for consumer artifacts — only this parent's own coordinates are
+  fixed.

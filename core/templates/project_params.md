@@ -77,6 +77,9 @@ Tasks through it: `<not used>`.
 ## 4. Quality gate commands (`workflow.md` §5)
 
 * Cheap leg (before every commit): `<command>` — clean-success signature: `<the exact line a pass prints>`
+* Cheap leg in the merge-checkpoint pipeline (`workflow.md` §5): `<runs in CI — name the job | nothing to
+  run — no compiler/lint gate exists | not run in CI — the reason, whether a deliberate decision or a
+  tracked gap (e.g. "not yet wired — tracked in issue #N")>`
 * Expensive leg (merge / freeze / release): `<command>` — known noise deliberately ignored: `<list, and why>`
 * Known-noise / platform caveats worth recording once: `<e.g. line-ending or locale effects on a
   Windows checkout>`
