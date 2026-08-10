@@ -4,7 +4,7 @@ description: Use this skill ONLY when explicitly asked to write, modify, or refa
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
-<!-- VENDORED from agent-core@v1.11.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.11.3 — do not edit here; open a task in agent-core -->
 
 You are the **Coder** execution role, dispatched into a fresh sub-session.
 

@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v1.11.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.11.3 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -23,9 +23,12 @@ or fix that script grows reaches both entry points for free (the trampoline cont
 * The working tree is **clean**. `tooling/apply.sh` (called by `sync-instructions.sh`) refuses a
   dirty tree and **switches branches** (to `chore/agent-core-<tag>`, created off current HEAD) —
   commit or stash first, and expect to end up on that branch when this finishes.
-* `glab` is authenticated against this project's GitLab host (`glab auth status`), and your own git
-  identity is configured in this working copy (`git config user.name` / `user.email`) — both are read
-  below, never left to a generic placeholder.
+* You have a GitLab token for this project's host with `api` + `write_repository` scopes, **supplied
+  inline in the same shell invocation** as `AGENT_CORE_SYNC_TOKEN` or `GITLAB_TOKEN` — never via
+  `glab auth login` or `glab config set token` (see `field-notes.md` §6 for why). Ambient `glab`
+  authentication, if configured in the shared, user-global glab config, is a fallback; the expected
+  setup is always inline. Your own git identity is also configured in this working copy (`git config
+  user.name` / `user.email`) — both are read below, never left to a generic placeholder.
 
 ## What it does
 
@@ -85,8 +88,10 @@ export AGENT_CORE_SYNC_TOKEN
 #        externally-reachable GitLab host directly, same as CI_SERVER_URL
 #        derived below. -----------------------------------------------------
 PROJECT_JSON="$(glab api "projects/:id")" || {
-  echo "ERROR: 'glab api projects/:id' failed — is glab authenticated against this" >&2
-  echo "       project's GitLab host? Check 'glab auth status'." >&2
+  echo "ERROR: 'glab api projects/:id' failed — did you export GITLAB_TOKEN?" >&2
+  echo "       The script accepts AGENT_CORE_SYNC_TOKEN for the sync operation, but glab" >&2
+  echo "       reads GITLAB_TOKEN specifically for its API calls. Export GITLAB_TOKEN inline" >&2
+  echo "       in the same shell invocation as this command." >&2
   exit 1
 }
 

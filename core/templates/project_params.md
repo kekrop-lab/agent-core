@@ -65,6 +65,14 @@ Tasks through it: `<not used>`.
 * Release branch pattern: `chore/release-v<X.Y.Z>`
 * Concurrency model: **serialized dispatches, one shared working copy** (the default). If you run
   dispatches in parallel, say so here and record that each gets its own git worktree.
+* Parallel dispatch cap (`workflow.md` §11): the maximum number of sub-sessions in flight at once —
+  default **3** (one CI runner and the orchestrating session's own context each bind before the machine
+  does). Record your project's value here if it differs from the default.
+* Worktree preparation (`workflow.md` §11, `field-notes.md` §7): a worktree is a fresh checkout — it
+  carries none of this repository's git-ignored files. Whoever prepares a worktree for a parallel
+  dispatch copies in the files the dispatched role reads (its PAT, the local agent config) **before**
+  dispatching into it; name which files those are for your project: `<e.g. .claude/secrets/ and
+  .claude/agent_config.md>`.
 
 ## 4. Quality gate commands (`workflow.md` §5)
 

@@ -357,6 +357,24 @@ the manual `/clear`-per-role flow stays valid.
   it in `workflow_overrides.md` §11.
 * **Escalation.** A sub-session that hits an ambiguity STOPS, mutates nothing on the tracker, and returns
   its question. The Architect parks the Task and surfaces the question.
+* **The run.** A gate (`/dispatch`, `/close`, or `/turnkey`) authorizes a **run** over the work item(s) it
+  names — the unit the authorization is scoped to, not a turn, not a round, not a single dispatch batch.
+  The authorization holds for the run's entire duration, however many turns that takes.
+* **A park is a suspension of the run, not its end.** When a sub-session escalates and the Architect parks
+  the item at `status::awaiting-answer` and surfaces the question (the bullet above), the run stays open.
+  The user's answer to *that* question resumes the run from the parked stage automatically — with no
+  re-invocation of the gate. The same holds for the **rework-cap park**: an answer that says how to
+  proceed resumes the run.
+* **What ends a run** — stated explicitly, or the rule above degenerates into "the gate never closes":
+  * the authorized work reaches its close (the normal end);
+  * the user's reply is not an answer to the surfaced question but **new scope or a changed plan** — the
+    run ends, `manifesto.md` §1 planning mode resumes, and a fresh gate is required for whatever is
+    agreed next;
+  * the user aborts explicitly;
+  * the surfaced question is itself about scope, so that any answer necessarily re-plans — the run ends
+    the moment the question is asked, and the question says so.
+  Ambiguity about which of these applies is resolved by asking, never by assuming either way
+  (`manifesto.md` §3).
 * **Dispatch prompt language.** A dispatch prompt is agent-to-agent plumbing, not a
   `communication_language` surface (`manifesto.md` §0): write it in English regardless of the project's
   configured language, except for a verbatim quote of the user's own wording or requirement text, which
@@ -365,6 +383,47 @@ the manual `/clear`-per-role flow stays valid.
   dispatch a role at all, or that binds a role to a particular `stack/<name>/` layer, records that in
   `workflow_overrides.md` §11 — and note that a role not dispatched still needs an explicit
   `project_patterns.md` stub saying so, or its own fail-stop halts it.
+* **Dependency-aware parallel runs — scheduling unit.** Within a run (above), the unit of scheduling is a
+  **stage, not a Task**: every `status::*` transition is the Architect's alone (§3), so a single Task's
+  own pipeline cannot fit inside one sub-session. Parallelism is therefore *across* Tasks, at stage
+  granularity — Task A can be in review while Task B is still in impl.
+* **The round loop.** Compute the **frontier** — the next pending stage of every in-flight Task, plus
+  every newly admissible Task (below) — and dispatch the whole frontier as **one parallel batch**
+  (several `Agent` calls in a single message); wait for all of them; apply each Task's coupled
+  `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below);
+  recompute the frontier. Repeat until it is empty. **The round barrier is accepted and named:** a slow
+  stage holds its round — continuous, per-Task scheduling is out of scope.
+* **Admissibility.** A Task is admissible when every iid named in its `depends-on:` field is **closed**.
+  `blocked` (§3) stays a derived, orthogonal visual marker; the description field is authoritative. The
+  field's machine-readable form is fixed: its first line is either `depends-on: #12, #15` or
+  `depends-on: none` — free prose is allowed only on the lines that follow it. An unparseable or absent
+  value is **HALT-and-ask**, never a guess (`manifesto.md` §3).
+* **An overlapping file surface is a dependency**, recorded with an explicit `depends-on` at planning
+  time. The scheduler never infers one — a gate does not plan — so an un-recorded overlap is a planning
+  defect, and a run is entitled to assume the graph it was handed is complete. **A cycle in the graph
+  HALTs before anything is dispatched.**
+* **Parallel dispatch requires recorded worktree isolation** (§4). Where a project has not recorded it in
+  `project_params.md` ("Branching & concurrency"), a multi-item run **degrades to serial silently** —
+  parallelism is never assumed. A worktree is a fresh checkout (`field-notes.md` §7): the git-ignored
+  files a dispatched role reads (its PAT, the local agent config) are absent from it, and whoever
+  prepares the worktree copies them in **before** dispatching into it — a harness-provided "run this
+  agent in a fresh worktree" option leaves no such moment and cannot be used for this purpose. The number
+  of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`
+  ("Branching & concurrency").
+* **Parking is per Task**, distinct from the run-level suspension above: a parked Task suspends itself
+  and its dependents while the rest of the run continues.
+* **Merges are serial**, in dependency order and then iid order; after each merge, re-check the next
+  MR's pipeline and mergeability against the moved target branch. A merge conflict parks that Task — the
+  Architect does not resolve it (`architect/SKILL.md` §1) — and the run continues with the rest.
+* **Nothing is silently dropped.** A Task whose dependencies never close within the run is reported as
+  *not run*, by iid, with the dependency that held it. The rework cap above stays per Task, unchanged.
+* **Durable run state.** The graph, the current round and each Task's stage are written to a git-ignored
+  scratch file under `temp_md/`, re-read after any compaction — this reinforces, and does not replace,
+  "re-read the Task on every transition" above; the tracker stays the source of truth
+  (`field-notes.md` §9).
+* **Notification duty scales, it does not multiply.** One push when the run ends, and one per park —
+  never one per merged Task; each still fires as the turn's final action, per the notification-duty rule
+  above.
 
 ## 12. Release & Versioning Checklist **(referenced by number — keep)**
 

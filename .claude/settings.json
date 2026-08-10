@@ -11,6 +11,17 @@
             "statusMessage": "Session-hygiene guard (one session = one role)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/glab-identity.cjs\"",
+            "statusMessage": "glab-identity guard (inline GITLAB_TOKEN required)"
+          }
+        ]
       }
     ],
     "SessionStart": [

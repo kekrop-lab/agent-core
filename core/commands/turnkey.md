@@ -1,17 +1,17 @@
 ---
 model: opus
-description: Human gate — authorize the Architect to execute the agreed plan for a Task through to close, without further per-gate confirmation. Combines /dispatch and /close into one decision.
-argument-hint: [task iid, required]
+description: Human gate — authorize the Architect to execute the agreed plan for a Task, a set of Tasks, or an Issue's open child Tasks through to close, without further per-gate confirmation. Combines /dispatch and /close into one decision.
+argument-hint: [task iid | task iid task iid ... | issue iid, required]
 ---
 
 # /turnkey
 
 **This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
 contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). It is a combined gate: one invocation
-authorizes **both** `/dispatch` and `/close` for the Task named in `$ARGUMENTS`, with no pause between
-them.
+authorizes **both** `/dispatch` and `/close` for the work named in `$ARGUMENTS` — a Task, a set of
+Tasks, or an Issue's open child Tasks (see "Argument forms" below) — with no pause between them.
 
-Invoking it means, exactly: **"the plan we have just agreed for this Task is approved — execute it
+Invoking it means, exactly: **"the plan we have just agreed for this work is approved — execute it
 through to close."** It authorizes nothing else: not new work, not scope invention, and certainly not
 planning (that must happen *before* this gate is opened).
 
@@ -27,37 +27,85 @@ It is **NOT** open on: a bare "ok"/"yes" answering some other question, a reacti
 argument, a request to *plan*, or the user merely not objecting. When the intent is not unambiguous,
 treat the gate as closed and ask — `manifesto.md` §3 (zero hallucination) governs here.
 
+## Argument forms
+
+`$ARGUMENTS` names the work this run covers, in one of three forms — the scheduling semantics for all
+three (the frontier, the round loop, admissibility, parallelism) are `.claude/workflow.md` §11's; this
+file references them, it does not restate them:
+
+* a single Task iid — e.g. `/turnkey 42`. Today's behaviour, unchanged.
+* several Task iids — e.g. `/turnkey 42 45 47` — executed as **one dependency graph**.
+* a single Issue iid — e.g. `/turnkey 30` — all of its **open child Tasks**, executed as one dependency
+  graph. See "Issue mode" below for the specifics unique to this form.
+
+**Detection is by label, never by number.** Issues and Tasks share one iid sequence on this tracker, so
+the bare argument alone cannot say which was meant:
+
+* the item carries an `issue::*` label → **Issue mode**;
+* the item carries a `status::*` label and a parent → **Task mode**;
+* neither, or both → **HALT** and ask.
+
+**Mixing an Issue iid with Task iids in one invocation → HALT.** One run, one shape.
+
 ## Preconditions (verify before dispatching anything)
 
 1. **A plan exists and the user has seen it** — concrete Tasks, their route, and the role per stage.
    No plan on screen means there is nothing this command could have approved. If no agreed plan exists
-   for the Task, **STOP and report that planning comes first** — planning never happens inside the
-   turnkey turn.
+   for the named work, **STOP and report that planning comes first** — planning never happens inside
+   the turnkey turn.
 2. **The role is Architect.** Dispatch is the Architect's act. If this session carries another role's
    `[Claude Log | <Role>]` banner, refuse per `manifesto.md` §8 and do not dispatch.
-3. **The Task exists in the tracker** with its branch and `status::*` set. Creating it was its own
-   gated step (`.claude/workflow.md` §7).
-4. **`$ARGUMENTS`** must name the Task by iid (required) — e.g. `/turnkey 42`.
+3. **Every named Task exists in the tracker** (for an Issue argument: every one of its open child
+   Tasks), each with its branch and `status::*` set. Creating it was its own gated step
+   (`.claude/workflow.md` §7).
+4. **`$ARGUMENTS`** must name the work by iid (required), in one of the forms above — e.g. `/turnkey 42`,
+   `/turnkey 42 45 47`, or `/turnkey 30`.
+
+## Issue mode — additional specifics
+
+* **Enumerate the Issue's children via the hierarchy widget, not REST links:**
+  `workItems(iids:[…]){nodes{widgets{…on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`.
+  REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children
+  (`field-notes.md` §1).
+* **Already-closed children are skipped**, and named as skipped in the run report.
+* **An Issue with no open child Tasks is a planning gap, not an empty run: STOP and report that
+  planning comes first** — precondition 1 above, applied to this argument form.
+* **Closing the Issue is part of this run.** Once every child Task the run admitted has closed, add
+  `issue::resolved` and close the Issue itself. If any child was parked or reported not-run
+  (`.claude/workflow.md` §11), the Issue stays open — report which child, and why.
+* A release-readiness flag (`architect/SKILL.md` §7) may fire afterwards as a **suggestion** — closing
+  the Issue is never itself a trigger to also propose a release cut inside the same turn.
 
 ## What the Architect does once the gate is open
 
-The authorization combines the `/dispatch` and `/close` gates: execute the plan as dispatched sub-sessions,
-then close the Task without stopping for a `/close` confirmation. Follow `.claude/workflow.md` §11 and
-the respective steps in `architect/SKILL.md` §6 and the close procedure (`.claude/task-close.md`):
+The authorization combines the `/dispatch` and `/close` gates: execute the plan as dispatched
+sub-sessions, then close the work without stopping for a `/close` confirmation. Follow
+`.claude/workflow.md` §11 and the respective steps in `architect/SKILL.md` §6 and the close procedure
+(`.claude/task-close.md`):
 
 * Dispatch execution roles as usual via the `Agent` tool to `subagent_type` roles, one per sub-session,
   blocking by default: spawn, wait for the final message, then drive status transitions. The agent-def
   pins model, tools and the auth boilerplate — a self-decided `model` override is prohibited; a
   suspected need for a different model is an escalation (`.claude/workflow.md` §11).
-* On a sub-session escalation (the role hits an ambiguity): **park at `status::awaiting-answer`** and
-  **surface the question** — do not re-dispatch around it, and do not proceed to close. A later
-  `/turnkey <iid>` re-invocation is a fresh authorization for the remainder.
-* Once the Task's MR satisfies the merge gate of `.claude/workflow.md` §6 (the same legs `.claude/commands/close.md`
-  precondition 2 lists — this gate authorizes the close, it does not waive the gate): **merge it
-  immediately** — this gate removes the human pause between dispatch and close.
-* Finalize the execution report and close the Task — read `.claude/commands/close.md` "What the Architect does
-  once the gate is open" and follow its steps: mined fields, blocked-label sweep, task close and
-  close report. The gate removes the human pause, not the procedure.
+* For several Tasks or an Issue's open children, scheduling follows the round loop of
+  `.claude/workflow.md` §11 in full — the frontier, admissibility, per-Task parking, merge ordering —
+  not restated here.
+* On a sub-session escalation (the role hits an ambiguity): **park the affected Task at
+  `status::awaiting-answer`** and **surface the question** — do not re-dispatch around it, and do not
+  proceed to close that Task. The run stays open (`.claude/workflow.md` §11): the user's answer to that
+  question resumes it at the parked stage automatically, with no re-invocation of this gate. A
+  `/turnkey` re-invocation is needed only to restart a run that has genuinely ended — e.g. the answer
+  turns out to be new scope or a changed plan, or the surfaced question was itself about scope (§11's
+  run-ending cases).
+* As each Task's MR satisfies the merge gate of `.claude/workflow.md` §6 (the same legs
+  `.claude/commands/close.md` precondition 2 lists — this gate authorizes the close, it does not waive
+  the gate): **merge it immediately** — this gate removes the human pause between dispatch and close.
+  Merges within a multi-item run are serial, per §11.
+* Finalize the execution report and close each Task — read `.claude/commands/close.md` "What the
+  Architect does once the gate is open" and follow its steps: mined fields, blocked-label sweep, task
+  close and close report. The gate removes the human pause, not the procedure. **For an Issue
+  argument**, once every child Task the run admitted has closed, also close the Issue per "Issue mode"
+  above.
 
 **The rework cap and all §11 invariants are unchanged** — if a slice needs rework, the same 3-round cap
 and escalation rule apply; exceeding it parks at `status::awaiting-answer`.
@@ -66,4 +114,8 @@ and escalation rule apply; exceeding it parks at `status::awaiting-answer`.
 gate, the execution report, the blocked-label sweep and the task close all follow the full,
 non-abbreviated path.
 
-**The gate does not stay open.** It authorizes this one combined round. The next Task needs its own.
+**The gate is run-scoped, not turn-scoped (`.claude/workflow.md` §11).** It stays open for the whole run
+over the named work — including through a park-and-resume on the question that parked one of its Tasks —
+until the run ends: close (of every named Task, and of the Issue itself in Issue mode), new scope or a
+changed plan in the user's reply, an explicit abort, or a surfaced question that was itself about scope
+(§11's run-ending cases). A different Task, set of Tasks, or Issue needs its own gate.
