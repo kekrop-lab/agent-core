@@ -12,7 +12,7 @@ copy**, never a hand-edited fork.
 | [2. Getting to a working setup](#2-getting-to-a-working-setup) | Someone installing it. **Everything mandatory, in mandatory order** — Step 1 to Step 8, then an explicit "this works now". Read only this chapter to install. |
 | [3. The CI sync button](#3-the-ci-sync-button) | Someone who wants re-vendoring to happen from a button in GitLab instead of a local command. One optional capability; skippable in full. |
 | [4. What now happens by itself](#4-what-now-happens-by-itself) | Someone who has installed it and wants to know what the machinery will do unprompted — the red pipeline that is a feature, the stale-pin warning, the refused second role. Nothing to set up here. |
-| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
+| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the six vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
 | [6. Contribution rule](#6-contribution-rule) | Anyone who found a broken or ambiguous instruction while working in a consumer project. |
 | [7. License](#7-license) | — |
 
@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.12.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.13.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -534,7 +534,8 @@ is no `status::closed` in the set.
 
 With Steps 1-8 done you have a working setup: the vendored contract in place and verified, a filled
 parameter set, seven roles that will start work, provisioned identities, and a tracker whose labels
-match what the instructions assume. Open a Claude Code session and dispatch.
+match what the instructions assume. Open a Claude Code session and dispatch. The [command index](#command-index)
+in chapter 5 lists what you can actually run.
 
 **Nothing below this line is required to start.** Chapter 3 adds one optional capability, chapter 4
 describes what the machinery already does on its own, and chapter 5 points at the reference material
@@ -640,7 +641,13 @@ scopes, discovered from an exported `AGENT_CORE_SYNC_TOKEN`/`GITLAB_TOKEN` or vi
 `git config user.name`/`user.email` set in this working copy; (d) a clean working tree — the command
 refuses a dirty one, and on success leaves you switched to `chore/agent-core-<tag>`.
 
-Mechanics of both are in [`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics).
+A turnkey variant, **`/sync-instructions-turnkey`**, runs the same sync and then merges the resulting
+bump-MR itself — no review pause — and returns the working copy to the default branch afterwards. It
+composes `/sync-instructions` by pointer rather than duplicating its script; see
+[`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics) for what that pause buys you and
+what you give up skipping it.
+
+Mechanics of all three are in [`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics).
 
 ---
 
@@ -661,12 +668,12 @@ path set** that the manifest does not list. That set is enumerated by hand in th
 .claude/task-close.md           .claude/commands/turnkey.md
 .claude/workflow.md             .claude/commands/create.md
 .claude/module-lifecycle.md     .claude/commands/sync-instructions.md
-.claude/stack/**                .claude/skills/*/SKILL.md
-.claude/agents/*.md             .claude/tooling/**
-                                .claude/templates/**
+.claude/stack/**                .claude/commands/sync-instructions-turnkey.md
+.claude/agents/*.md             .claude/skills/*/SKILL.md
+.claude/tooling/**              .claude/templates/**
 ```
 
-Read the five `.claude/commands/` entries literally: the guard covers **exactly those five file
+Read the six `.claude/commands/` entries literally: the guard covers **exactly those six file
 names, never that directory**. Unlike `.claude/tooling/**` and `.claude/templates/**`, which are
 vendored-only and guarded whole, `.claude/commands/` is a shared namespace — any other command file you
 keep there stays yours.
@@ -710,18 +717,7 @@ needs one.
 
 ### The human gates are already there
 
-`/dispatch`, `/close`, and `/turnkey` are vendored slash commands, shipped with the always-selected
-`core` layer. They carry no mechanics of their own: each **is** the human authorization for one step
-of the orchestrated-dispatch contract. The Architect stays in "Analysis and Plan" mode until you run
-`/dispatch`; closes a Task only with `/close` or as part of a `/turnkey`; and never closes without a
-human gate. `/dispatch` and `/close` are independent — each authorizes one dispatch round, or one
-close. `/turnkey` combines both into one unpaused round for an already-agreed plan.
-
-A fourth gate, **`/create`**, authorizes a different step: creating the Issues/Tasks/labels already
-named/agreed in the current session immediately, skipping the `temp_md/` staging draft
-(`workflow.md` §7). It is not part of the orchestrated-dispatch pipeline the other three cover — it
-fires earlier, before there is anything to dispatch — but it is the same kind of one-shot human
-authorization, defined by the same written semantics rather than a magic phrase.
+These are vendored slash commands, shipped with the always-selected `core` layer. See the [command index](#command-index) for what each authorizes. The Architect will not dispatch or close a Task without invoking a gate first — the commands are the only path to those actions.
 
 Making the gates commands rather than magic phrases is deliberate. A gate keyed on a literal phrase is a
 gate only its author can open, and — being a literal — it cannot be translated without silently becoming
@@ -752,6 +748,19 @@ worth reporting.
 * [The layer seam: which files are mine](docs/reference.md#the-layer-seam-which-files-are-mine)
 * [`bootstrap.sh` — flag reference and mechanics](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)
 * [The `tooling` layer — mechanics](docs/reference.md#the-tooling-layer--mechanics)
+
+### Command index
+
+The six vendored slash commands you can run. Four gates come from the always-selected `core` layer; the two sync commands come from the optional `tooling` layer (a consumer that did not select `tooling` has only the four):
+
+* **`/dispatch`** — authorize a dispatch round over already-agreed work.
+* **`/close`** — authorize closing a Task after it is complete.
+* **`/turnkey`** — combine dispatch and close into one round, removing the human pause between dispatch and close.
+* **`/create`** — immediately create the Issues, Tasks and labels already named in the current session, without staging them to `temp_md/` first.
+* **`/sync-instructions`** — re-vendor this project's agent-core instructions at a newer tag, opening a bump merge request.
+* **`/sync-instructions-turnkey`** — sync instructions and merge the bump MR automatically, returning the working copy to the default branch.
+
+Each command is a written gate — its file states what it authorizes. Details on usage and preconditions live in each command file itself.
 
 ---
 

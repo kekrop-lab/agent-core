@@ -4,7 +4,7 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
-<!-- VENDORED from agent-core@v1.11.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.12.0 — do not edit here; open a task in agent-core -->
 
 You are the **DevOps** execution role, dispatched into a fresh sub-session.
 

@@ -56,7 +56,7 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
     same behavior contract the rest of `core/` carries, and what the `manifesto.md` §1/§9 texts point
     at — not machinery. Landing at `.claude/commands/` uses the ordinary `core/*` prefix-strip mapping,
     the same one every other `core/` file uses — no separate carve-out is needed for these, unlike
-    `tooling/commands/sync-instructions.md` below.
+    `tooling/commands/sync-instructions.md` and `tooling/commands/sync-instructions-turnkey.md` below.
   * `core/commands/create.md` — a fourth human gate, same family and same `core/*` prefix-strip
     mapping as the three above, but for a different step: the `workflow.md` §7 creation gate (staging
     Issues/Tasks/labels in `temp_md/` before creating them). Invoking it authorizes creating the items
@@ -69,6 +69,9 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   point every consumer trampoline calls), `tooling/instructions-drift.sh` (the CI drift guard),
   `tooling/sync-instructions.sh` (the CI sync button), `tooling/commands/sync-instructions.md` (its
   local slash-command counterpart — the one destination-mapping carve-out described below),
+  `tooling/commands/sync-instructions-turnkey.md` (the turnkey variant that also merges the resulting
+  bump-MR and returns the working copy to the default branch — same destination-mapping carve-out,
+  composes the sync command by pointer rather than duplicating its script),
   `tooling/provision-tracker.sh` (one-shot tracker label provisioning),
   `tooling/milestone-reconcile.sh` (the release checklist's step 7 reconciliation guard — diffs a
   version milestone's Task-type items against git truth in both directions, see `workflow.md` §12) and
@@ -383,6 +386,25 @@ differences from the button, all by design:
   branch switch the button does inside its throwaway CI checkout, but visible here because this working
   copy is the one being synced. It never merges the resulting bump-MR; review its diff first, same as the
   button.
+
+**The turnkey sync command (`/sync-instructions-turnkey`).** Composes `/sync-instructions` by pointer —
+reads `.claude/commands/sync-instructions.md` and runs its bash block exactly as written, never a
+copied duplicate, the same composition `/turnkey` uses for `/close` (`core/commands/turnkey.md`) — then
+merges the resulting bump-MR and returns the working copy to the default branch. Three deltas from the
+plain sync command, all by design:
+
+* **The review pause is gone.** `/sync-instructions` stops at the bump-MR precisely so its `.claude/`
+  diff can be looked at before it lands; this command merges it unreviewed. Legitimate only because the
+  diff is a mechanical, tag-pinned vendor of a tag the operator already chose — a project where a sync
+  can change agent behaviour in a way worth a human look should use the plain command instead.
+* **All three of the sync script's exit paths are handled**, because two of them say nothing about an
+  MR: a freshly opened MR, an already-open MR from an idempotent re-press, and "already up to date" —
+  which exits *before* any MR lookup, yet an MR from an earlier press may still be open, so this command
+  looks one up regardless.
+* **The merge itself needs the MR's own `sha`** — this GitLab CE rejects a merge call without an
+  explicit, full 40-character `sha=` (`field-notes.md` §5) — and tolerates a brief delay before
+  `head_pipeline` appears, since GitLab creates the MR pipeline asynchronously; a consumer with no
+  runner at all falls back to a plain merge instead of waiting on a pipeline that will never exist.
 
 **Tracker provisioning.** `tooling/provision-tracker.sh` creates the label taxonomy the vendored
 instructions assume (README Step 8), with colors and descriptions baked in:

@@ -100,6 +100,26 @@ This traversal is **link-discipline-independent and self-auditing**: an open ite
 `blocked` whose dependencies are all closed is by definition a procedure violation, not a lookup miss.
 The global-query form removes the dependence on remembering to start the walk from the right node.
 
+## Parent-Issue Closure Sweep (Part of Every Task Close)
+
+After the Task is closed, the Architect checks whether it was its parent Issue's **last open child**.
+If so, the Architect adds `issue::resolved` — the classifier the project's `issue::*` vocabulary
+provides for a resolved Issue — to the parent, closes it too, and **names that closure explicitly in
+the close report**.
+
+* **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`**
+  (`field-notes.md` §1) — the REST link endpoint returns only `RELATED` links, never hierarchy
+  children.
+* **A Task with no parent, or a parent that still has open children left, means this step does nothing
+  — silently.** That is the ordinary outcome for most Task closes, not a warning to raise.
+* The label mutation is additive/subtractive only, like every other (`.claude/workflow.md` §3): add
+  `issue::resolved`, never a full-set label replacement.
+
+This sweep runs on **every** Task close, regardless of which gate closed it (`/close` or `/turnkey`) or
+which argument shape that gate was given — it is a step of the close procedure itself, not a behaviour
+owned by any one gate or mode. A gate's own file states only that it authorizes this consequence; the
+mechanics live here, once.
+
 ## Per-Project Parameters
 
 The following are defined in each consumer's own documentation, not here:

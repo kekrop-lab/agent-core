@@ -143,4 +143,6 @@ bash .claude/tooling/sync-instructions.sh
   see `tooling/sync-instructions.sh`'s own header).
 * **New sync** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch. **Review its
   diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
-  synced (see `.claude/instructions.yml`). This command never merges the MR for you.
+  synced (see `.claude/instructions.yml`). This command never merges the MR for you. For a variant
+  that also merges it and returns the working copy to the default branch, see
+  `/sync-instructions-turnkey`.
