@@ -555,6 +555,34 @@ the manual `/clear`-per-role flow stays valid.
      the reviewed text is what `git tag -a` is created with — never appended to an already-created tag
      afterward, since rewriting a pushed tag needs a force-push, which is not a step of this checklist
      to take without the explicit authorization `AGENTS.md` §7 requires.
+
+     **The same step also settles a project's adoption-notes channel, where it keeps one — a second,
+     narrower artifact, never a rename of the first.** Such a channel is one file per release, named for
+     its tag (e.g. `v<X.Y.Z>.md`), inside whatever directory the project designates for the purpose
+     (recorded in `project_params.md`), holding one entry per shipped item that gives a consumer
+     something to actively decide — a value to set, a hook to fill in, a default that changed under
+     them — never a restatement of what merely changed. Where a project keeps one, walk the same
+     reconciled milestone's closed Tasks and read each one's closing report (`task-close.md`) for its
+     recorded adoption-entry answer: a Task that introduced a consumer-facing knob records, at its own
+     close, either the entry text already drafted in the project's own fixed shape for such entries, or
+     an explicit "no entry needed" with its reason. This step **collects** those recorded answers; it
+     never authors an entry from the diff or the milestone list itself — the knowledge belongs to the
+     Task that shipped the knob, not to whoever runs this checklist, and re-deriving it here would be
+     archaeology, not collection. Where at least one collected entry is non-empty, create (or extend)
+     this release's file from them; where none is, the file stays absent — a missing file is the normal,
+     majority case for most releases, not a gap to explain away. No CI job needs to assert that a release
+     has such a file: a missing one is legitimate and common, so a presence-only check would just be
+     noise that gets disabled; this numbered step is the enforcement a project that keeps the channel
+     accepts instead.
+     **Keep the two artifacts distinguishable in the text, never merge them back into one:** release
+     notes are prose written for a human reader about what changed — one line per shipped item, grouped
+     for readability, no action implied. An adoption entry is a decision a consumer must make, written to
+     be read equally by a human and by an agent, with an explicit consequence stated for ignoring it.
+     Assembly of both is the same **Tech-Writer** dispatch, from the same reconciled milestone, in the
+     same pass; review of both is the **Architect's**, before either is published, on the same release
+     branch as the rest of this checklist's work. A project that keeps no such channel skips this
+     paragraph entirely, same as any other step this checklist names that does not apply
+     (`workflow_overrides.md` §12).
   9. publish/deploy, per `project_params.md`
 * Steps that do not apply to the project (no version file, nothing to build, nothing to publish, no
   milestones in use) are recorded as such in `workflow_overrides.md` §12 — skipped silently, they turn

@@ -27,15 +27,50 @@
 # for this job: it needs converting the report to another format, extra
 # machinery beyond the two surfaces above.
 #
-# Parameterization. Every variable part below — the build image, the Maven
-# invocation flags, and the ~/.m2 dependency cache — is a job-level
-# `variables:`/`cache:` DEFAULT, never a hardcoded value: a consumer
-# overrides one by setting a CI/CD variable of the SAME NAME (project
-# Settings > CI/CD > Variables, a pipeline schedule, or a manual/API pipeline
-# run — GitLab treats all three as "the project's own CI/CD variables", one
-# precedence tier). Editing inside the agent-core managed block itself is
-# never an option: the whole block, this fragment included, is regenerated
-# verbatim on every sync (docs/reference.md, "Wiring").
+# Two parameterization channels, deliberately kept apart (Task #121 split
+# this job in two to make BOTH channels actually work — see below):
+#
+#   1. A project's own CI/CD variable (project Settings > CI/CD > Variables, a
+#      pipeline schedule, or a manual/API pipeline run — GitLab treats all
+#      three as "the project's own CI/CD variables", one precedence tier).
+#      This channel can only ever ADD/REPLACE the *value* of a variable this
+#      job already declares by name (`JAVA_VERIFY_IMAGE`, `MAVEN_CLI_OPTS`,
+#      `MAVEN_OPTS`) — it cannot add a new top-level key such as `services:`
+#      or `rules:`, and it cannot touch `cache:` (a job-level mapping, not a
+#      variable). Use it for a one-off or per-pipeline-run value; it needs no
+#      edit to any YAML file at all.
+#   2. The project-owned hook `.java-verify-project` (Task #120's seeding
+#      mechanism: `bootstrap.sh` appends an empty
+#      `.java-verify-project:` / `  variables: {}` stub outside the managed
+#      block on first sync, once, and never touches it again — see
+#      docs/reference.md, "The layer seam", and docs/internals.md,
+#      "Project-owned CI hooks"). Use it for anything durable that channel 1
+#      cannot express: a `services:` entry, `rules:`, `tags:`,
+#      `before_script:`, or an OVERRIDE (not just a value substitution) of
+#      `image`, `variables:` or `cache:` — the hook is a real `extends:`
+#      target, so it can replace a whole key, not just widen a variable's
+#      value. **The hook's name is part of this layer's contract**: renaming
+#      it here detaches every consumer's already-filled hook — their stub
+#      keeps the old name, `bootstrap.sh` seeds a second, differently-named
+#      one on the next sync, and the two silently diverge. Never rename it
+#      without a breaking-change note.
+#
+# Why the job had to be split in two to make channel 2 actually override
+# anything (Task #121). `extends:` is a reverse deep merge: a job's own keys
+# win over the keys of what it extends, and — see the live-probe findings
+# below — of two extends: targets, the LAST one listed wins on a colliding
+# key. With the whole job body defined directly on `java-verify` (as it was
+# through Task #106), a hook extended from it could only ever ADD keys; it
+# could never override `JAVA_VERIFY_IMAGE`, `MAVEN_CLI_OPTS`, `MAVEN_OPTS` or
+# `cache:`, because those already live in `java-verify`'s OWN body, and a
+# job's own keys always outrank anything it extends. So everything legitimately
+# overridable now lives in a separate vendored hidden job, `.java-verify-defaults`,
+# and `java-verify` extends it FIRST and the project hook SECOND — in that
+# order, so the hook wins on any key both define. What the layer owns and
+# never lets a hook touch — the `mvn verify` invocation, the JaCoCo artifact
+# glob, the coverage regex — stays directly on `java-verify` itself, which
+# extends nothing there and so outranks both by construction (a job's own key
+# always wins over anything it extends, unconditionally).
 #
 # This ordering — a consumer's own CI/CD variable wins over this job's own
 # YAML-level default, never the reverse — is NOT asserted from memory: it was
@@ -59,8 +94,42 @@
 # ABOVE YAML-defined variables in the same documented precedence chain the
 # tested channel already confirmed wins, so the override direction
 # documented here holds for that channel too.
-java-verify:
-  stage: verify
+#
+# The `extends:` ordering above (defaults first, project hook second) is
+# ALSO NOT asserted from memory — it was checked against this GitLab CE's own
+# CI Lint API (`POST /projects/:id/ci/lint`), the same live-instance-check
+# posture as Task #105/#120, since a merge decision like this is visible in
+# the returned `merged_yaml` without needing a real pipeline run (Task #121):
+#   * a minimal probe (`.test-defaults` declaring `FOO: "default-value"`,
+#     `.test-project` declaring `FOO: "override-value"`, a job
+#     `extends: [.test-defaults, .test-project]`) lint-merged to
+#     `FOO: override-value` — the LAST-listed extends: target won;
+#   * the same probe with the list reversed
+#     (`extends: [.test-project, .test-defaults]`) lint-merged to
+#     `FOO: default-value` — confirming the direction, not just one data point;
+#   * a probe hook adding `services: [{name: postgres:15}]` (no colliding key
+#     at all) lint-merged with that `services:` entry present on the job,
+#     confirming a hook can genuinely ADD a key the defaults never declared;
+#   * a probe hook of exactly the seeded shape (`variables: {}`, nothing
+#     else) lint-merged BYTE-IDENTICAL (modulo the harmless extra empty
+#     `.test-project:` block above the job) to the same job with no hook
+#     override at all — confirming an unfilled, freshly-seeded hook changes
+#     nothing.
+# A live pipeline run (same disposable, non-task scratch branch precedent,
+# deleted after the check) then confirmed the LINT finding actually holds at
+# RUNTIME, not just in the merged YAML text: a probe job extending
+# `.probe-defaults` (`image: $PROBE_IMAGE`, `PROBE_IMAGE: "alpine:3.20"`)
+# THEN a project-hook-shaped job setting `PROBE_IMAGE:
+# "alpine:3.20-does-not-exist-121"` failed to start with `failed to resolve
+# reference "docker.io/library/alpine:3.20-does-not-exist-121": ... not
+# found` — the exact, distinctive string the hook set, proving the
+# hook-supplied variable really did reach the `image:` line the runner
+# pulled, not merely the lint-time merge preview. The paired probe — the
+# same defaults, extended by an EMPTY hook (`variables: {}`, the exact seeded
+# shape) — pulled `alpine:3.20` (the default) and completed successfully,
+# confirming the unfilled/seeded case reproduces today's job unchanged, live,
+# not just in a lint preview.
+.java-verify-defaults:
   image: $JAVA_VERIFY_IMAGE
   variables:
     # Build image: a JDK + Maven image matching this repository's own
@@ -83,6 +152,16 @@ java-verify:
     key: java-verify-$CI_COMMIT_REF_SLUG
     paths:
       - .m2/repository
+
+java-verify:
+  # Defaults first, project hook second: the LAST-listed extends: target
+  # wins on a colliding key (confirmed live, see the header above) — this
+  # order is what lets `.java-verify-project` actually override
+  # `.java-verify-defaults` rather than just add to it. Reversing this list
+  # silently flips back to the pre-#121 "hook can only add, never override"
+  # behavior with no error from GitLab either way — do not reorder it.
+  extends: [.java-verify-defaults, .java-verify-project]
+  stage: verify
   # HTML report: globbed to cover both a single-module project (report under
   # the root target/) and a reactor (one report per module) with the same
   # pattern. GitLab does not fail the job when an artifacts path matches

@@ -120,8 +120,8 @@ commands themselves:
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
-* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-10
-  (re-checked at the `v1.14.1` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-11
+  (re-checked at the `v1.15.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -257,6 +257,10 @@ project's default interactive role is **Architect**, which is what `architect-de
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.
+* Adoption notes channel (`workflow.md` §12 step 8): `adoption/` at the repository root — deliberately
+  outside every layer's own tree (`core/`, `tooling/`, `stack/<name>/`), which is what makes it
+  unvendored by construction rather than by convention; full account in `docs/reference.md`'s
+  "`adoption/`" bullet.
 * **Milestones** — in use, one per release. Backfilled milestones v1.1.0–v1.9.0 exist (closed, Task #76,
   2026-08-07); the release checklist's milestone step (`workflow.md` §12) creates/sweeps/closes the next
   one at the next tag cut — in `.claude/workflow.md` itself that step lands only after the next

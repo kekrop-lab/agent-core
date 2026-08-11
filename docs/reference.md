@@ -104,6 +104,62 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   top-level job a fragment defines must be namespaced `<layer-basename>-` (`stack/java/ci/verify.yml`
   defining `java-verify`, for instance) — `bootstrap.sh` rejects a fragment that violates this, in the
   preflight, before writing anything.
+* **A fragment's job may `extends:` a project-owned hook — `.<job>-project` (Task #120).** A job-level
+  `variables:` default (the only parameterization channel a spliced fragment otherwise has, since the
+  managed block regenerates the fragment verbatim on every sync) cannot express a `services:` entry, an
+  extra `rules:`/`tags:` list, or anything else that is not a plain string. The layer contract's answer is
+  GitLab's own `extends:` keyword: a fragment's job extends a hook named `.<job>-project` for its own job
+  `<job>` — a hidden job (GitLab never runs a dot-prefixed key on its own) that lives **outside** the
+  managed block, in the consumer's own part of `.gitlab-ci.yml`, where it is genuinely theirs to fill in.
+  `bootstrap.sh` seeds that hook — as a `.<job>-project:` / `  variables: {}` stub, the minimal value
+  confirmed live to lint clean AND merge as a genuine no-op (a bare `.<job>-project: {}` is REJECTED by
+  this GitLab CE's CI Lint, "config can't be blank", even though the hook is never run standalone) — the
+  first time a selected layer's fragment references one, and **never again**: seeding is "only when
+  absent", exactly like the project-owned seam files below, so a repeat run never duplicates it and a
+  hand-filled hook survives verbatim. The hook name is read back out of whatever the fragment's own
+  `extends:` line actually names (recognizing only the dot-prefixed `-project` suffix shape — no layer or
+  job name is ever hardcoded for this either), and presence is checked **only in the consumer's own
+  `.gitlab-ci.yml`**, deliberately never
+  resolving an `include:` chain: a consumer who moves the hook into an included file gets re-seeded, and
+  the resulting duplicate top-level key is a loud GitLab CI lint failure — accepted on purpose rather than
+  this script (or the drift guard) having to keep resolving an include chain forever. The mechanics —
+  discovery, the awk-based `extends:` parsing, exactly where in `wire_gitlab_ci()` the seed happens relative
+  to stage detection — are maintainer-grade detail: see
+  [`docs/internals.md`](internals.md#project-owned-ci-hooks-job-project). Renaming a hook later is a breaking
+  change to the layer's own contract: it silently detaches every consumer's already-filled-in hook, and the
+  failure GitLab then reports (an unresolved `extends:` target) is loud, not silent — acceptable, but only
+  because it is written down here. `stack/java/ci/java-verify.yml` is this mechanic's first consumer
+  (Task #121): its `java-verify` job extends `.java-verify-project` as its own project-owned hook.
+* **`adoption/` — not a layer, deliberately never vendored (#115, parent Issue #114).** One file per
+  release that actually asks something of a consumer, `adoption/v<X.Y.Z>.md`, named for the release
+  tag it belongs to; a missing file means that release asks nothing of a consumer, and is the normal
+  case. `adoption/README.md` is the format spec (one section per item: what appeared, who it concerns —
+  which layer, so a reader can skip what they have not vendored — what to decide, and what happens if
+  it is ignored). It sits at the **repository root**, outside every layer's own tree (`core/`,
+  `tooling/`, `stack/<name>/`) — deliberately: `bootstrap.sh`'s copy loop maps every file of a selected
+  layer to `.claude/<layer-path>` unconditionally, with no path-level exclusion, so a directory placed
+  *under* any layer would be vendored into every consumer's `.claude/`, entered into
+  `instructions.yml` and drift-guarded regardless of intent — the opposite of what this directory is
+  for. Living outside every layer is what makes "not vendored" true **by construction** rather than a
+  promise the script has to keep on request: the copy loop never walks this directory at all, so there
+  is nothing to exclude and `bootstrap.sh` needed no change to keep the property. It is read directly
+  from the tag's own tree instead, which the sync path already has on disk before it does anything
+  else — the trampoline (or `sync-instructions.sh`, which performs the actual
+  `git clone --depth 1 --branch <tag> …`, see "The `tooling` layer — mechanics" below) clones this
+  repository at the target tag before handing off to `apply.sh`, which in turn delegates to
+  `bootstrap.sh`. A vendored copy would only accumulate a duplicate under every consumer's
+  `.claude/adoption/` and sit in the drift guard for no gain, since the same content already exists,
+  unrequested, in the clone the sync step made anyway. **Collecting the range and printing it (#116)
+  is implemented in `apply.sh` itself** — every `adoption/vX.Y.Z.md` strictly newer than the target's
+  previous pin and up to and including the tag being applied, oldest first, between the stable
+  `ADOPTION_NOTES_BEGIN_MARKER`/`ADOPTION_NOTES_END_MARKER` delimiters, printed to stdout only once
+  there is something to commit (a first vendor with no previous pin, and an idempotent re-press where
+  the pin already equals the tag, both stay silent by construction). `sync-instructions.sh` scrapes
+  that exact output and splices it into the bump-MR description under its own heading, since the
+  CI-button path is the one place nothing else surfaces it — the range/selection logic lives once, in
+  `apply.sh`, per the trampoline contract. This repository only defines the format and ships the files
+  (`adoption/v1.15.0.md` the first of them); nothing under `adoption/` is ever vendored, or read except
+  from the tag's own tree as above.
 * **What never lives here (by design).** Anything project-specific — the project-context part of a
   consumer's `AGENTS.md`, its `workflow_overrides.md`, `project_params.md`,
   `module-lifecycle_overrides.md` and each role's `project_patterns.md` (all seeded once from the
@@ -278,6 +334,16 @@ the layer to the consumer, idempotently:
   already in the repo, no network at CI time).
   `sync-instructions` is the one deliberate exception — pressing that manual button does talk to the
   network, by design.
+  * **Outside the managed block, in the consumer's own part of the file:** any project-owned hook a
+    spliced fragment's `extends:` references (see "the layer seam" above) is seeded there, once, as a
+    `.<job>-project:` / `  variables: {}` stub with a `# project-owned - edit freely; agent-core never
+    regenerates this` comment — and only when that exact key is not already present. That specific value
+    (not a bare `{}`) is deliberate: confirmed live via this GitLab CE's CI Lint API, a dot-prefixed
+    hidden job whose value is a bare empty mapping is REJECTED ("config can't be blank") even though the
+    hook itself is never run standalone, while `variables: {}` lints clean and merges as a genuine no-op.
+    Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
+    seeded on an earlier run,
+    both survive byte-for-byte.
 * `.claude/settings.json` — four hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; SessionStart `architect-default.txt` with no
   matcher; SessionStart `version-check.cjs` on the `startup` matcher) pointing at the vendored

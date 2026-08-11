@@ -73,7 +73,23 @@
 #      rejected. This is validated, together with the existing same-name-job
 #      hard stop (now extended to fragment job names), entirely in the
 #      preflight, BEFORE the first byte is written into the target — same
-#      discipline as every other preflight check below. Dropping a layer from
+#      discipline as every other preflight check below. A fragment's own job
+#      may ALSO `extends:` a PROJECT-OWNED HOOK named `.<job>-project` (Task
+#      #120) — the channel a fragment has for anything a job-level
+#      `variables:` string cannot express (a `services:` entry, extra
+#      `rules:`/`tags:`, ...). Whichever such hooks the selected layers'
+#      fragments actually reference (read back out of their own `extends:`
+#      lines — no layer or job name hardcoded for this either) are seeded, as
+#      a `.<job>-project:` / `  variables: {}` stub — the minimal value that
+#      lints clean AND merges as a genuine no-op, confirmed live (Task #120):
+#      a bare `.<job>-project: {}` is REJECTED by this GitLab CE's CI Lint
+#      ("config can't be blank") even though the hook is never run as a
+#      standalone job — OUTSIDE the managed block, in the consumer's OWN part
+#      of `.gitlab-ci.yml` — and ONLY when that exact key is not already
+#      there: a repeat run never duplicates it, and a hand-filled hook
+#      survives verbatim. Presence detection reads nothing
+#      but the consumer's own `.gitlab-ci.yml`; an `include:`d hook is never
+#      resolved, by design. Dropping a layer from
 #      --layers removes its jobs for free (the block is regenerated wholesale
 #      on every run) and prunes its vendored `ci/*.yml` files for free too
 #      (step 3's ordinary stale-file removal, same as any other file of a
@@ -569,6 +585,86 @@ discover_ci_fragments() {
 }
 discover_ci_fragments
 
+# ---------------------------------------------------------------------------
+# Project-owned CI hooks (Task #120): a fragment's own job may `extends:` a
+# hook meant to be filled in BY THE CONSUMER, outside the managed block — the
+# channel a fragment has for anything a job-level `variables:` string cannot
+# express (a `services:` entry, extra `rules:`, `tags:`, ...). The naming
+# convention this pins, once and for all, as part of the layer contract:
+# such a hook is named `.<job>-project` for the fragment's own job `<job>`.
+# Nothing about WHICH job or WHICH layer is ever hardcoded below — only the
+# dot-prefixed "-project" SUFFIX shape is recognized, read back out of
+# whatever the fragment's own `extends:` line(s) actually name, so any future
+# layer's fragment gets the same treatment for free the moment it starts
+# extending a hook shaped this way (`core`, `tooling` and stack/java alike —
+# stack/java itself does not use this yet; that is #121). Populates
+# CI_PROJECT_HOOKS (deduplicated, first-seen order — layer order, then file
+# name, same order CI_FRAGMENT_PATHS was populated in) for
+# seed_ci_project_hooks() to seed later, inside wire_gitlab_ci().
+# ---------------------------------------------------------------------------
+CI_PROJECT_HOOKS=()
+
+discover_ci_fragment_hooks() {
+  local i path frag_tmp target
+
+  for i in "${!CI_FRAGMENT_PATHS[@]}"; do
+    path="${CI_FRAGMENT_PATHS[$i]}"
+    frag_tmp="$(mktemp)"
+    git -C "$SOURCE_REPO" show "$TAG:$path" > "$frag_tmp"
+
+    # Same flat-YAML awk idiom detect_ci_stage() already uses elsewhere in
+    # this script: an `extends:` value can be a bare scalar on the same line
+    # (`extends: .foo`), a bracketed inline list (`extends: [.foo, .bar]`),
+    # or a block list (`extends:` alone, followed by indented `- .foo`
+    # items) — the three shapes GitLab's own `extends:` keyword accepts, and
+    # this reads all three without a yq/python dependency anywhere.
+    while IFS= read -r target; do
+      [ -n "$target" ] || continue
+      case "$target" in
+        .*-project)
+          case " ${CI_PROJECT_HOOKS[*]} " in
+            *" $target "*) ;; # already recorded — dedup, first-seen order kept
+            *) CI_PROJECT_HOOKS+=("$target") ;;
+          esac
+          ;;
+        *) ;; # an extends: target of any other shape is not a project-owned
+               # hook by this convention (e.g. a fragment extending a hidden
+               # job it defines itself) — ignored, not an error.
+      esac
+    done < <(awk '
+      { sub(/\r$/, "") }
+      /^[[:space:]]*extends:[[:space:]]*\[/ {
+        line = $0
+        sub(/^[[:space:]]*extends:[[:space:]]*\[/, "", line)
+        sub(/\].*$/, "", line)
+        n = split(line, a, ",")
+        for (i = 1; i <= n; i++) { gsub(/[ \t"\047]/, "", a[i]); if (a[i] != "") print a[i] }
+        next
+      }
+      /^[[:space:]]*extends:[[:space:]]*$/ { inb = 1; next }
+      inb && /^[[:space:]]*#/ { next }
+      inb && /^[[:space:]]*-/ {
+        s = $0
+        sub(/^[[:space:]]*-[[:space:]]*/, "", s)
+        sub(/[[:space:]]*#.*$/, "", s)
+        gsub(/["\047]/, "", s)
+        if (s != "") print s
+        next
+      }
+      inb && /^[^[:space:]]/ { inb = 0 }
+      /^[[:space:]]*extends:[[:space:]]*[^[:space:]#]/ {
+        line = $0
+        sub(/^[[:space:]]*extends:[[:space:]]*/, "", line)
+        sub(/[[:space:]]*#.*$/, "", line)
+        gsub(/["\047]/, "", line)
+        if (line != "") print line
+      }
+    ' "$frag_tmp")
+    rm -f "$frag_tmp"
+  done
+}
+discover_ci_fragment_hooks
+
 # Every top-level key every fragment defines, in discovery order — real job
 # names, dot-prefixed hidden job names and GitLab's own global keywords
 # (`variables`/`default`/`workflow`/`include`/`stages`) alike; the three
@@ -659,6 +755,49 @@ validate_ci_fragment_jobs() {
   fi
 }
 validate_ci_fragment_jobs
+
+# A narrower, purely fragment-internal collision that preflight_ci_fragment_collisions()
+# below cannot see (it only ever reads the CONSUMER's own .gitlab-ci.yml, never a
+# fragment's content): a project-owned hook (CI_PROJECT_HOOKS[], discovered above
+# from some fragment's own `extends:` line) that some fragment — the very one that
+# extends: it, or a different one entirely — ALSO defines as its own top-level key
+# (now sitting in CI_FRAGMENT_JOBS_ALL[], just populated by validate_ci_fragment_jobs()
+# above). That combination is never caught by anything already in this script:
+# CI_PROJECT_HOOKS[] only ever holds an `extends:` VALUE, never a key any fragment
+# DEFINES, and validate_ci_fragment_jobs()'s own dup-key check only compares
+# CI_FRAGMENT_JOBS_ALL against itself, never against CI_PROJECT_HOOKS. Left
+# unchecked it still produces a real duplicate top-level key once wired, exactly
+# the failure mode preflight_ci_fragment_collisions() exists to refuse on: the
+# project-owned stub seed_ci_project_hooks() would write OUTSIDE the managed
+# block, and the fragment's own definition of that same key spliced verbatim
+# INSIDE it. Checked here — once both arrays are populated — rather than folded
+# into discover_ci_fragment_hooks() (which runs before CI_FRAGMENT_JOBS_ALL exists
+# at all) or into validate_ci_fragment_jobs() itself (whose dup-key check is
+# fragment-vs-fragment, a different comparison). Same refuse-rather-than-guess
+# posture as preflight_ci_fragment_collisions() below, just for a
+# fragment-vs-fragment clash instead of a fragment-vs-consumer one.
+preflight_ci_fragment_hook_collisions() {
+  local hook
+
+  [ "${#CI_PROJECT_HOOKS[@]}" -gt 0 ] || return 0
+  [ "${#CI_FRAGMENT_JOBS_ALL[@]}" -gt 0 ] || return 0
+
+  for hook in "${CI_PROJECT_HOOKS[@]}"; do
+    case " ${CI_FRAGMENT_JOBS_ALL[*]} " in
+      *" $hook "*)
+        echo "ERROR: '$hook' is extended (as a project-owned '.<job>-project' hook) by a" >&2
+        echo "       layer CI fragment, but ALSO defined as a top-level key by a layer CI" >&2
+        echo "       fragment (the same one or a different one). This sync refuses to guess" >&2
+        echo "       whether the seeded consumer stub or the fragment's own definition should" >&2
+        echo "       win once both land in $TARGET/.gitlab-ci.yml — one outside the managed" >&2
+        echo "       block, one spliced inside it — so nothing has been written to $TARGET." >&2
+        echo "       Rename the hook, or stop the fragment from defining it itself, and re-run." >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+preflight_ci_fragment_hook_collisions
 
 # Same hard stop preflight_tooling() already applies to the two fixed managed
 # job names (instructions-drift, sync-instructions), extended to every
@@ -962,9 +1101,90 @@ detect_ci_stage() {
   fi
 }
 
+# Seed every hook named in CI_PROJECT_HOOKS (discovered above, from the
+# spliced fragments' own `extends:` lines) into $1 — the consumer's OWN
+# content, i.e. $TARGET/.gitlab-ci.yml minus the agent-core managed block —
+# but ONLY when that exact hook name is not already a top-level key there.
+# Appends only, never rewrites a line already present: a hand-filled hook, or
+# one this same function seeded on an earlier run, survives byte-for-byte —
+# the identical "seed only when absent, never overwrite" contract Step 5
+# below already applies to project_params.md et al., just on a fragment
+# inside a file this script also rewrites wholesale elsewhere, rather than on
+# a whole file. Presence detection is scoped to THIS FILE alone, deliberately
+# never resolving an `include:` chain (decided in session, Task #120): a
+# consumer who moves the hook into an included file gets re-seeded here, and
+# the resulting duplicate top-level key is a loud GitLab CI lint failure the
+# consumer sees immediately — accepted deliberately rather than this script
+# (or the drift guard) having to keep resolving an include chain forever.
+# A copy of $1 with every top-level block belonging to a project-owned hook
+# (CI_PROJECT_HOOKS — whether still the bare stub seed_ci_project_hooks()
+# itself wrote, or since hand-filled by the consumer) removed: the key line
+# and every more-indented line beneath it, up to the next line that starts
+# at column 0. Written to $2. A hook is never a runnable job — GitLab only
+# ever reaches it via `extends:` — so its mere presence must never count as
+# "the consumer has real content of their own" for the stage-detection check
+# below (emit_stages/stage): without this filter, the SECOND bootstrap run
+# against the same target would see the FIRST run's own seeded stub sitting
+# in $remainder and flip the managed block's stage from "verify" (nothing of
+# the consumer's own yet) to "test" (detect_ci_stage()'s no-`stages:`
+# fallback) — a self-inflicted, non-idempotent side effect of seeding, not a
+# genuine change in what the consumer wrote. Filtering out exactly the hook
+# blocks (never anything else) keeps that decision identical whether this is
+# the first run (no hook written yet) or the Nth (hook already there).
+ci_content_without_project_hooks() {
+  local src="$1" dest="$2" hook work
+  work="$(mktemp)"
+  cp "$src" "$work"
+
+  for hook in "${CI_PROJECT_HOOKS[@]}"; do
+    [ -n "$hook" ] || continue
+    awk -v key="${hook}:" '
+      { line = $0; sub(/\r$/, "", line) }
+      {
+        if (substr(line, 1, length(key)) == key) { skip = 1; next }
+        if (skip && (line ~ /^[[:space:]]/)) { next }
+        skip = 0
+        print
+      }
+    ' "$work" > "$work.next"
+    mv "$work.next" "$work"
+  done
+
+  mv "$work" "$dest"
+}
+
+seed_ci_project_hooks() {
+  local remainder="$1" hook
+
+  [ "${#CI_PROJECT_HOOKS[@]}" -gt 0 ] || return 0
+
+  for hook in "${CI_PROJECT_HOOKS[@]}"; do
+    if [ -s "$remainder" ] && tr -d '\r' < "$remainder" | grep -qE "^${hook}:"; then
+      continue
+    fi
+    {
+      [ -s "$remainder" ] && echo ""
+      echo "# project-owned - edit freely; agent-core never regenerates this"
+      # NOT "${hook}: {}" — confirmed live on this GitLab CE (Task #120,
+      # scratch branch scratch/120-ci-hook-probe, CI Lint API): a
+      # dot-prefixed hidden job whose entire value is an empty mapping is
+      # REJECTED ("jobs:<hook> config can't be blank"), even though GitLab
+      # never runs it as a standalone job. "variables: {}" is the minimal
+      # value that lints clean AND merges into the extending job as a
+      # genuine no-op (an empty variables map adds nothing) — confirmed by
+      # the same live check: merged_yaml for a job extending this hook is
+      # identical, modulo the added empty `variables: {}` key, to the same
+      # job with no `extends:` at all.
+      echo "${hook}:"
+      echo "  variables: {}"
+    } >> "$remainder"
+    echo "CI wiring: seeded project-owned hook '$hook' outside the managed block (edit freely; never regenerated)"
+  done
+}
+
 wire_gitlab_ci() {
   local ci_abs="$TARGET/.gitlab-ci.yml"
-  local remainder new_file has_content stage emit_stages
+  local remainder new_file has_content stage emit_stages stage_probe
   remainder="$(mktemp)"
   new_file="$(mktemp)"
 
@@ -972,20 +1192,36 @@ wire_gitlab_ci() {
   # preflight_tooling(), before anything was written into the target.
   ci_strip_managed_block "$ci_abs" "$remainder"
 
-  # Two separate questions. "Is there anything to keep?" decides whether the
-  # consumer's own lines are re-emitted (a comments-only file is still the
-  # consumer's file — never silently dropped). "Is there any real YAML?"
-  # decides the stage: only a file with no jobs of its own may have `stages:`
-  # declared by the managed block.
-  if [ -s "$remainder" ]; then has_content=1; else has_content=0; fi
-
-  if grep -qE '^[[:space:]]*[^[:space:]#]' "$remainder"; then
+  # Stage detection reads a COPY of the remainder with every project-owned
+  # hook block filtered out (ci_content_without_project_hooks() above) —
+  # never $remainder itself, and regardless of whether a hook is present yet
+  # this run or not: a hook is a hidden job nothing ever runs on its own, so
+  # its presence (whether seed_ci_project_hooks() below wrote it on THIS run,
+  # an earlier run, or the consumer filled it in by hand) must never flip the
+  # "does the consumer have any real content of their own?" decision. Without
+  # this filter, the run right after the one that first seeds a hook would
+  # see that hook sitting in $remainder and flip stage from "verify" (nothing
+  # of the consumer's own yet) to "test" (detect_ci_stage()'s no-`stages:`
+  # fallback) — a self-inflicted, non-idempotent side effect of seeding, not
+  # a genuine change in what the consumer wrote.
+  stage_probe="$(mktemp)"
+  ci_content_without_project_hooks "$remainder" "$stage_probe"
+  if grep -qE '^[[:space:]]*[^[:space:]#]' "$stage_probe"; then
     emit_stages=0
-    stage="$(detect_ci_stage "$remainder")"
+    stage="$(detect_ci_stage "$stage_probe")"
   else
     emit_stages=1
     stage="verify"
   fi
+  rm -f "$stage_probe"
+
+  # Seed any project-owned hook a spliced fragment references, THEN decide
+  # "is there anything to keep?" — deliberately in that order, so a consumer
+  # that had nothing of its own yet still gets its freshly seeded hook
+  # printed as "consumer content" ahead of the managed block, with the same
+  # blank-line separator any other consumer content gets.
+  seed_ci_project_hooks "$remainder"
+  if [ -s "$remainder" ]; then has_content=1; else has_content=0; fi
 
   {
     if [ "$has_content" -eq 1 ]; then

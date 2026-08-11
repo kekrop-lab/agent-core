@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.14.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are

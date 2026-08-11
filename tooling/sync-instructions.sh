@@ -102,12 +102,16 @@
 # apply.sh (step 3 below), from the predefined GITLAB_USER_NAME /
 # GITLAB_USER_EMAIL job variables, so apply.sh's commit (step 5 of its own
 # contract) never fails on a bare/unidentified container. Any value this
-# script passes across the curl/git argv boundary (MR title/description,
-# branch names, URLs) must stay pure ASCII: on a Windows host a non-ASCII
-# argv value handed to the native curl binary gets transcoded to ANSI,
-# producing invalid UTF-8 in the request body that GitLab rejects outright
-# (field-notes.md §2, the argv-boundary trap) — CI runs on Linux and never
-# sees this, so it only surfaces when this script is run/tested locally.
+# script passes across the curl/git argv boundary (MR title, branch names,
+# URLs) must stay pure ASCII: on a Windows host a non-ASCII argv value handed
+# to the native curl binary gets transcoded to ANSI, producing invalid UTF-8
+# in the request body that GitLab rejects outright (field-notes.md §2, the
+# argv-boundary trap) — CI runs on Linux and never sees this, so it only
+# surfaces when this script is run/tested locally. The MR **description** is
+# the one value here that routinely carries non-ASCII text (spliced-in
+# adoption-note prose) — it is therefore never passed via argv at all: see
+# MR_DESC_FILE below, passed as --data-urlencode description@<file>, the same
+# idiom apply.sh already uses for its commit message.
 #
 # Self-overwrite hazard: on a consumer that vendors the `tooling` layer, THIS
 # file is itself the vendored copy running under bash — and step 3 below
@@ -352,8 +356,39 @@ git config user.email "${GITLAB_USER_EMAIL:-agent-core-sync@noreply.invalid}"
 
 BEFORE_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || git rev-parse HEAD)"
 
+# Captured (not just streamed) so the adoption-notes block apply.sh prints
+# between its own stable delimiters (see apply.sh's header, step 6) can be
+# scraped below and spliced into the bump-MR description — the only place a
+# CI-button run (no agent, no human, in the loop at sync time) surfaces it at
+# all. This still lands the same lines in this job's own log, just after
+# apply.sh finishes rather than streamed live. The marker strings are a
+# stable cross-file contract, not logic: the range/selection logic itself
+# lives once, in apply.sh, per the trampoline contract in its header.
+# The awk scraper below relies on apply.sh's own delimiter-collision guard
+# (see apply.sh's header, step 6, and its collect_adoption_notes()) to keep
+# the block between the markers well-formed — this script does not need its
+# own copy of that check. A note whose own text quotes one of the two marker
+# strings verbatim would otherwise reach this awk and silently truncate the
+# block it builds; apply.sh no longer aborts on that collision (the sync
+# commit already landed by the time collect_adoption_notes runs — see its
+# header, step 5 vs step 6) — instead it prints a loud OMITTED placeholder
+# line between the real markers and returns 0. That placeholder is itself
+# ordinary marker-safe content, so this awk scrapes it like any other note
+# text: it lands verbatim under "## Adoption notes for this sync" in the
+# bump-MR description below, so a reader of the MR sees the OMITTED warning
+# there, not a silently truncated block.
+ADOPTION_NOTES_BEGIN_MARKER="=== agent-core adoption notes ==="
+ADOPTION_NOTES_END_MARKER="=== end agent-core adoption notes ==="
+
 echo "== running agent-core@$TAG's own tooling/apply.sh =="
-bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL"
+APPLY_OUTPUT="$(bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL")"
+printf '%s\n' "$APPLY_OUTPUT"
+
+ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGIN_MARKER" -v e="$ADOPTION_NOTES_END_MARKER" '
+  $0 == e { flag = 0 }
+  flag { print }
+  $0 == b { flag = 1 }
+')"
 
 AFTER_SHA="$(git rev-parse --verify "refs/heads/$BRANCH")"
 
@@ -381,13 +416,37 @@ MR_DESC="$(printf '%s\n' \
   "Pin bump to agent-core@$TAG. Review the diff under .claude/ before merging -" \
   "instructions are never hand-edited in the consumer, see .claude/instructions.yml.")"
 
+# ADOPTION_BLOCK is empty when apply.sh printed no markers at all (a first
+# vendor with no previous pin, or an idempotent re-press already caught by
+# the BEFORE_SHA/AFTER_SHA check above) — those stay silent here too, exactly
+# as apply.sh itself stays silent for them (see its header, step 6).
+if [ -n "$ADOPTION_BLOCK" ]; then
+  MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$ADOPTION_BLOCK")"
+fi
+
+# Written to a file and sent as --data-urlencode description@<file>, never
+# description=$MR_DESC: $MR_DESC now routinely carries non-ASCII adoption
+# prose (an em dash in the format's own heading is enough — see the adoption
+# note template itself), and a native curl binary on a Windows host
+# transcodes an argv value to the system ANSI codepage before sending it,
+# corrupting the UTF-8 and getting a flat HTTP 400 back from GitLab
+# (field-notes.md §2, the argv-boundary trap named in this script's own
+# header). @<file> bypasses argv entirely — the same pattern this file
+# already applies to the commit message via apply.sh's own MSG_FILE. CI runs
+# on Linux and never hits the underlying trap either way; this fix removes
+# the need to know that to run this script safely on a local/manual
+# rehearsal, which is the only place it was ever hit in practice.
+MR_DESC_FILE="$(mktemp)"
+trap 'rm -rf "$CLONE_DIR" "$MR_DESC_FILE"' EXIT
+printf '%s' "$MR_DESC" > "$MR_DESC_FILE"
+
 echo "== opening bump-MR $BRANCH -> $CI_DEFAULT_BRANCH =="
 curl --fail -sS -X POST \
   --header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN" \
   --data-urlencode "source_branch=$BRANCH" \
   --data-urlencode "target_branch=$CI_DEFAULT_BRANCH" \
   --data-urlencode "title=chore: sync agent-core instructions to $TAG" \
-  --data-urlencode "description=$MR_DESC" \
+  --data-urlencode "description@$MR_DESC_FILE" \
   --data-urlencode "remove_source_branch=true" \
   "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
 

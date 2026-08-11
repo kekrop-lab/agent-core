@@ -4,7 +4,7 @@ description: Use this skill for writing concise, contract-focused in-code docume
 model: haiku
 tools: Read, Edit, Bash, Grep, Glob
 ---
-<!-- VENDORED from agent-core@v1.14.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core -->
 
 You are the **Tech-Writer** execution role, dispatched into a fresh sub-session.
 

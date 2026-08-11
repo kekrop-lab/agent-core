@@ -25,7 +25,41 @@
 #   4. Verifies the result with the vendored drift guard (when the `tooling`
 #      layer is part of the sync), so a broken sync is caught here rather than
 #      in the consumer's pipeline.
-#   5. Commits the result on that branch, with an English commit message.
+#   5. Commits the result on that branch, with an English commit message. Only
+#      reached once there is something to commit — an already-up-to-date
+#      target exits earlier, silently (see step 6 below).
+#   6. Prints, to stdout, the agent-core adoption notes (adoption/vX.Y.Z.md,
+#      never vendored — see docs/reference.md) covering the range just
+#      applied: every version strictly greater than the target's previous pin
+#      and up to and including this tag, oldest first, between the stable
+#      ADOPTION_NOTES_BEGIN_MARKER/ADOPTION_NOTES_END_MARKER delimiters
+#      defined below. Nothing is printed — not even the markers — when there
+#      was no previous pin (a first vendor) or the previous pin already
+#      equals this tag (an idempotent re-press): both are silent by design.
+#      Deliberately runs AFTER step 5, not before: this step is purely
+#      informational (`sync-instructions.sh`, the CI-side entry point, scrapes
+#      this exact stdout for the delimiters and splices the block into the
+#      bump-MR description — the range/selection logic lives here once, not
+#      in it) and must never hold the already-committed, already-validated
+#      vendoring result hostage.
+#      DELIMITER-COLLISION CONTRACT: because the splice is a literal `cat` of
+#      each note's own text between those two marker lines, a note that itself
+#      contains a line identical to ADOPTION_NOTES_END_MARKER (or, for
+#      symmetry, ADOPTION_NOTES_BEGIN_MARKER) would make sync-instructions.sh's
+#      awk scraper treat that line as the real marker and stop right there —
+#      silently truncating everything after it, no pipeline error, no
+#      warning. `collect_adoption_notes()` below still refuses to splice a
+#      colliding note — before printing anything it greps every note file in
+#      range for a line matching either marker verbatim — but, because it now
+#      runs after the sync is already committed, a collision no longer aborts
+#      this script: it prints an explicit OMITTED placeholder between the
+#      markers instead of the notes, and reports the offending file in detail
+#      on stderr, so both the sync log and the bump-MR description itself say
+#      loudly what happened instead of silently having nothing. This is not
+#      hypothetical — an adoption note documenting this very mechanism (e.g.
+#      this task's own) would naturally quote those marker strings. The fix is
+#      to reword the offending line in the note so it no longer matches a
+#      marker exactly, then re-run to get its notes spliced.
 #
 # What it deliberately does NOT do: no `git push`, no merge-request creation,
 # no tracker mutation. Those stay in the entry points (the CI sync-button job
@@ -125,6 +159,112 @@ if [ -f "$MANIFEST" ]; then
   PREVIOUS_TAG="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
 fi
 
+# --- Adoption notes for the range being applied ---------------------------
+# Delimiters are a stable, cross-file contract: sync-instructions.sh scrapes
+# this script's own stdout for them (see this script's header, step 6). Do
+# not rename without checking that file too.
+ADOPTION_NOTES_BEGIN_MARKER="=== agent-core adoption notes ==="
+ADOPTION_NOTES_END_MARKER="=== end agent-core adoption notes ==="
+
+# True when version $1 sorts strictly after version $2 (both "vX.Y.Z"
+# strings), via sort -V — no other dependency, per this task's constraints.
+version_gt() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]
+}
+
+# True when version $1 sorts at or before version $2.
+version_le() {
+  [ "$1" = "$2" ] || [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$2" ]
+}
+
+# Prints the adoption/vX.Y.Z.md files of $SOURCE_REPO (the agent-core clone
+# at the tag being applied) whose version is in (PREVIOUS_TAG, TAG], oldest
+# first, between the stable markers above — or nothing at all (not even the
+# markers) when the range is degenerate: no previous pin, or previous == TAG.
+# A non-degenerate range with no matching file still prints the markers, with
+# a plain one-line "nothing found" body — never an empty block. Called AFTER
+# the sync commit (see this script's header, step 6): a delimiter collision
+# in one of the note files therefore never blocks or unwinds the commit — it
+# prints an explicit OMITTED placeholder between the markers instead (loud,
+# not silent — both here on stderr and inline in the printed block itself, so
+# a reader of the bump-MR description sees it too) and always returns 0, so
+# this script still exits successfully once the sync itself has landed.
+collect_adoption_notes() {
+  [ -n "$PREVIOUS_TAG" ] || return 0
+  [ "$PREVIOUS_TAG" != "$TAG" ] || return 0
+
+  local dir="$SOURCE_REPO/adoption"
+  local file version found=0
+  local versions=()
+
+  if [ -d "$dir" ]; then
+    for file in "$dir"/v*.md; do
+      [ -e "$file" ] || continue
+      version="$(basename "$file" .md)"
+      if version_gt "$version" "$PREVIOUS_TAG" && version_le "$version" "$TAG"; then
+        versions+=("$version")
+      fi
+    done
+  fi
+
+  # Delimiter-collision guard (see this script's header, step 6). Checked
+  # for every in-range note BEFORE anything is printed, so a hit refuses
+  # loudly with nothing spliced at all rather than emitting a partially
+  # printed, silently truncated block. Only the END marker can actually
+  # break sync-instructions.sh's awk scraper (a line matching BEGIN inside a
+  # note's own text lands after BEGIN has already fired once and has no
+  # effect on it), but both are checked for symmetry and because the same
+  # scraping idiom could grow a second consumer that does care about BEGIN.
+  # Unlike round 1, this no longer exits the script: the sync commit has
+  # already landed by the time this function runs (step 5 above), so a
+  # formatting problem in this orthogonal, purely informational step must
+  # not hold that already-successful, already-validated result hostage.
+  for version in "${versions[@]}"; do
+    if grep -qxF "$ADOPTION_NOTES_BEGIN_MARKER" "$dir/$version.md" \
+      || grep -qxF "$ADOPTION_NOTES_END_MARKER" "$dir/$version.md"; then
+      echo "ERROR: $dir/$version.md contains a line identical to the adoption-notes" >&2
+      echo "       delimiter (\"$ADOPTION_NOTES_BEGIN_MARKER\" or" >&2
+      echo "       \"$ADOPTION_NOTES_END_MARKER\")." >&2
+      echo "       Splicing that note verbatim would let sync-instructions.sh's awk" >&2
+      echo "       scraper match the offending line as the real marker and silently" >&2
+      echo "       truncate the spliced block in the bump-MR description." >&2
+      echo "       The sync commit itself is unaffected — it already landed on" >&2
+      echo "       $BRANCH before this check ran. Omitting the adoption-notes block" >&2
+      echo "       instead of splicing it; reword the offending line in" >&2
+      echo "       $dir/$version.md so it no longer matches the marker exactly, then" >&2
+      echo "       re-run this script to get the notes spliced." >&2
+      echo "$ADOPTION_NOTES_BEGIN_MARKER"
+      echo
+      echo "Adoption notes for ($PREVIOUS_TAG, $TAG] OMITTED: $dir/$version.md contains" \
+        "a line identical to the adoption-notes delimiter. The sync commit itself is" \
+        "unaffected; see the sync log for detail."
+      echo
+      echo "$ADOPTION_NOTES_END_MARKER"
+      return 0
+    fi
+  done
+
+  echo "$ADOPTION_NOTES_BEGIN_MARKER"
+  if [ "${#versions[@]}" -gt 0 ]; then
+    found=1
+    while IFS= read -r version; do
+      [ -n "$version" ] || continue
+      echo
+      echo "---"
+      echo
+      echo "**Adoption notes -- $version** (\`adoption/$version.md\`)"
+      echo
+      cat "$dir/$version.md"
+    done < <(printf '%s\n' "${versions[@]}" | sort -V)
+  fi
+  if [ "$found" = 0 ]; then
+    echo
+    echo "No adoption notes in ($PREVIOUS_TAG, $TAG]."
+  fi
+  echo
+  echo "$ADOPTION_NOTES_END_MARKER"
+}
+
 # --- 2. Branch ------------------------------------------------------------
 BRANCH="chore/agent-core-$TAG"
 CURRENT_BRANCH="$(git -C "$TARGET" rev-parse --abbrev-ref HEAD)"
@@ -177,6 +317,8 @@ if git -C "$TARGET" diff --cached --quiet; then
   exit 0
 fi
 
+# Only reached once there is something to commit, so the already-up-to-date
+# path above stays exactly as silent as it was before this step existed.
 MSG_FILE="$(mktemp)"
 trap 'rm -f "$MSG_FILE"' EXIT
 {
@@ -196,4 +338,11 @@ trap 'rm -f "$MSG_FILE"' EXIT
 
 git -C "$TARGET" commit -F "$MSG_FILE" --quiet
 echo "Committed on $BRANCH: $(git -C "$TARGET" log -1 --format=%s)"
+
+# --- 6. Adoption notes (informational only, see this script's header) -----
+# Deliberately AFTER the commit above: a delimiter collision in a note file
+# must not hold an already-committed, already-validated vendoring result
+# hostage. See collect_adoption_notes()'s own comment for the collision path.
+collect_adoption_notes
+
 echo "No push and no merge request were created — that is the entry point's job."

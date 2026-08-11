@@ -83,3 +83,89 @@ regenerated from scratch on every run (same as the two fixed jobs always were), 
 `--layers` simply stops contributing a section — no separate removal logic is needed inside
 `.gitlab-ci.yml`, mirroring how its vendored `ci/*.yml` files are pruned by the ordinary stale-file
 removal described above rather than by anything fragment-specific.
+
+## Project-owned CI hooks (`.<job>-project`)
+
+Cut from `docs/reference.md`'s "The layer seam" and "Wiring" sections, the implementation detail behind
+Task #120.
+
+**Discovery.** `discover_ci_fragment_hooks()` runs right after `discover_ci_fragments()`, over the same
+`CI_FRAGMENT_PATHS[]` it just populated, and reads each fragment's raw content again (`git show
+$TAG:$path` — a second read of the same immutable tag object, same idiom `validate_ci_fragment_jobs()`
+already uses for the same reason: reading twice from an immutable tag can never disagree). For each
+fragment it extracts every `extends:` **value**, in any of the three shapes GitLab's own `extends:`
+keyword accepts — an inline scalar (`extends: .foo`), an inline bracketed list
+(`extends: [.foo, .bar]`), or a block list (`extends:` alone, followed by indented `- .foo` items) — with
+the same flat-YAML `awk` idiom `detect_ci_stage()` already uses for `stages:` (no `yq`/`python`
+anywhere on this path either). Every extracted value matching the shape `.*-project` (a leading dot, a
+`-project` suffix — nothing else about it, no layer or job name, is ever pattern-matched) is recorded into
+`CI_PROJECT_HOOKS[]`, deduplicated, in first-seen order (layer order, then file name — the same order
+`CI_FRAGMENT_PATHS[]` was populated in). An `extends:` value of any other shape (e.g. a fragment
+extending a hidden job it defines within itself) is silently ignored — not every `extends:` target is a
+project-owned hook, only the ones matching this one pinned suffix convention are.
+
+**Seeding.** `seed_ci_project_hooks()` is called from inside `wire_gitlab_ci()`, given `$remainder` (the
+consumer's own `.gitlab-ci.yml` content, i.e. minus the agent-core managed block, already computed by
+`ci_strip_managed_block()`). For each hook in `CI_PROJECT_HOOKS[]` it checks `$remainder` alone —
+deliberately never resolving an `include:` chain (decided in session, Task #120) — for an existing
+top-level key of that exact name (`grep -qE "^${hook}:"`, the same pattern-based presence test
+`preflight_ci_fragment_collisions()` already uses for fragment job names, tolerant of a trailing CRLF the
+same way). Absent, it appends (never rewrites — this file already exists on disk by the time
+`wire_gitlab_ci()` runs) a three-line stub: a `# project-owned - edit freely; agent-core never regenerates
+this` comment, `<hook>:`, then an indented `  variables: {}`. Present — whether hand-filled or seeded by
+an earlier run — nothing is written; the existing line(s) survive byte-for-byte. This is the same "seed
+only when absent, never overwrite" contract Step 5 (further down this script) already applies to
+`project_params.md` and its siblings, just operating on a fragment inside a file `wire_gitlab_ci()` also
+rewrites wholesale elsewhere in the same call, rather than on a whole file.
+
+**Why `variables: {}` and not a bare `{}` — a live finding, not a stylistic choice.** The obvious minimal
+stub, `<hook>: {}`, is what the Task itself illustrated, and it parses as valid YAML — but it is REJECTED
+by this GitLab CE's own CI Lint API (`POST /projects/:id/ci/lint`) with `jobs:<hook> config can't be
+blank`, even though the hook is a dot-prefixed hidden job GitLab never runs as a standalone job. This was
+found live, on the same disposable scratch branch the Task's proof of work required
+(`scratch/120-ci-hook-probe`), not reasoned from the GitLab docs: linting `.probe-project: {}` (extended
+by a real job) failed with that error, while `.probe-project:` / `  variables: {}` passed, and the
+`merged_yaml` the Lint API returned for a job extending it was identical — modulo the harmless added empty
+`variables: {}` — to the same job with no `extends:` at all. `variables: {}` is therefore the seed value:
+the minimal one that both lints clean and merges as a genuine no-op.
+
+**Ordering inside `wire_gitlab_ci()` — load-bearing, not incidental.** Two passes read the consumer's own
+content, and they must NOT read the same copy of it:
+
+1. Stage detection (`emit_stages`/`detect_ci_stage()`) reads a copy of `$remainder` run through
+   `ci_content_without_project_hooks()` — never `$remainder` itself — computed **before**
+   `seed_ci_project_hooks()` ever touches `$remainder`. That helper strips out every top-level block whose
+   key is one of `CI_PROJECT_HOOKS[]` (the key line plus every more-indented line beneath it), so a project
+   hook — whether freshly seeded, seeded on an earlier run, or hand-filled by the consumer — never counts as
+   "the consumer has real content of their own" for this decision. Without it, the run right after the one
+   that first seeds a hook would see that hook already sitting in `$remainder` (it is on disk now) and the
+   broad "any non-comment, non-blank line at all" check `emit_stages` is based on would flip from "nothing
+   of the consumer's own yet" (`stage: verify`) to "the consumer has content, but no explicit `stages:`"
+   (`detect_ci_stage()`'s fallback, `stage: test`) — a self-inflicted, non-idempotent side effect of seeding
+   itself, not a genuine change in what the consumer wrote. This was caught live, by the Task's own
+   two-run idempotence check, before it ever reached a real consumer.
+2. `seed_ci_project_hooks()` runs next, appending any still-missing hook straight into `$remainder`
+   (unfiltered) — the file this function's own presence check and the final splice both read.
+3. `has_content` (whether the consumer's own content is printed at all ahead of the managed block, and
+   whether a blank-line separator follows it) is computed **after** step 2, from the unfiltered
+   `$remainder` — so a consumer that had genuinely nothing yet still sees its freshly seeded hook printed
+   as ordinary consumer content, exactly like any other.
+
+Swapping any of these three relative to each other reopens either the non-idempotence above or the
+"nothing printed" case; both are exercised by the Task's own proof of work (seed once, re-run twice
+byte-identical, hand-edit survives a third run, all three checked against a real GitLab CE instance).
+
+**Collision check: a hook a fragment also defines itself.** A project-owned hook name
+(`CI_PROJECT_HOOKS[]`) is a value some fragment's `extends:` line **references** — but nothing stops a
+fragment (the same one, or a different one entirely) from ALSO **defining** that exact name as its own
+top-level key, which lands the ordinary way in `CI_FRAGMENT_JOBS_ALL[]` via `validate_ci_fragment_jobs()`.
+Left unchecked, that combination still produces a real duplicate top-level key once wired — the same
+failure mode `preflight_ci_fragment_collisions()` exists to refuse on, just via two different code paths
+instead of one: the stub `seed_ci_project_hooks()` writes OUTSIDE the managed block, and the fragment's
+own definition of that same key, spliced verbatim INSIDE it. `preflight_ci_fragment_hook_collisions()` —
+run right after `validate_ci_fragment_jobs()`, once both `CI_PROJECT_HOOKS[]` and
+`CI_FRAGMENT_JOBS_ALL[]` are populated, and before `preflight_ci_fragment_collisions()` — hard-stops on
+exactly this, same refuse-rather-than-guess posture, for a fragment-vs-fragment clash this function
+cannot see (it only ever reads the consumer's own `.gitlab-ci.yml`, never a fragment's content). The
+only presence check that applies to a hook name against the *consumer's* file is the "already seeded?"
+one inside `seed_ci_project_hooks()` itself, described above.
