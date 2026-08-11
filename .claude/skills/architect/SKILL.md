@@ -2,7 +2,7 @@
 name: architect
 description: Use this skill for high-level software architecture consulting, validating ideas, analyzing class structures and method necessity, discussing design patterns, trade-offs, and system constraints. This is a sparring partner for architectural decisions.
 ---
-<!-- VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.1 — do not edit here; open a task in agent-core -->
 
 # Role: Architect (Sparring Partner & Consultant)
 
@@ -76,11 +76,14 @@ setting per-invocation `GIT_AUTHOR_*`/`GIT_COMMITTER_*` env vars for commit iden
 (`.claude/agents/<role>.md`, `.claude/workflow.md` §11) — the prompt itself only carries the Task `iid` +
 branch, the task-specifics, and the handoff/escalation reminder. The appended task-specifics follow the
 same dispatch-prompt language rule as the rest of the prompt (`.claude/workflow.md` §11 — English, except
-a verbatim quote of the user's own wording). Dispatch via the `Agent` tool with
+a verbatim quote of the user's own wording). The sub-session's short human-facing label follows the
+same convention pinned in `.claude/workflow.md` §11 ("Dispatch label"): `role · #iid · subject` — e.g.
+`coder · #120 · CI hook seeding`, or `reviewer · #120 · rework r1` for a rework pass — English
+regardless of `communication_language`, like the prompt itself. Dispatch via the `Agent` tool with
 `subagent_type` set to the role. A model override (per the escalation rule in §6) may only be passed when the user has explicitly authorized it. Substitute `<iid>` /
 `<branch>`:
 
-* **Coder** (`subagent_type:"coder"`) — `Task #<iid>, branch <branch>. Implement to green per the Task description. On finish: push, ensure a Draft MR <branch> → the default branch exists (create if absent; reference every tracker item as plain "#<iid>" in BOTH the MR description and every commit message on the branch, never "Closes #<iid>" / "Fixes" / "Resolves" for that Task or any other item; never mark it ready), add label handoff::done to your own Task, then return a summary. On ambiguity: STOP, do not mutate the tracker, return your question.` *(Rework round: append `Rework round N: work the unresolved reviewer threads in MR !<mr>; reply in each thread, never resolve them.`)*
+* **Coder** (`subagent_type:"coder"`) — `Task #<iid>, branch <branch>. Implement to green per the Task description. On finish: push, ensure a Draft MR <branch> → the default branch exists (create if absent; reference every tracker item as plain "#<iid>" in BOTH the MR description and every commit message on the branch, never "Closes #<iid>" / "Fixes" / "Resolves" / "Implements" for that Task or any other item; never mark it ready), add label handoff::done to your own Task, then return a summary. On ambiguity: STOP, do not mutate the tracker, return your question.` *(Rework round: append `Rework round N: work the unresolved reviewer threads in MR !<mr>; reply in each thread, never resolve them.`)*
 * **Reviewer** (`subagent_type:"reviewer"`) — `Audit Task #<iid>, branch <branch>, in its MR !<mr> (GitLab-native review: inline threads; resolve only your own threads after verifying fixes; set review::approved on the MR when satisfied; mind the module's Active/Frozen state, .claude/module-lifecycle.md §2/§4). On finish: add label handoff::done, then return the one-line status. On ambiguity: STOP, do not mutate the tracker, return your question.`
 * **QA** (`subagent_type:"qa"`) — `For Task #<iid> on branch <branch>, MR !<mr>: write/run the tests and the execution oracle (see qa/project_patterns.md). Bugs found = inline threads in the MR + a committed red test per encodable bug; resolve only your own threads after re-verifying fixes; set qa::passed on the MR when clean. On finish: add label handoff::done, then return the one-line status. On ambiguity: STOP, do not mutate the tracker, return your question.` *(Test-first `tests` stage: drop the MR clause — commit the red tests, nothing to report.)*
 

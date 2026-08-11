@@ -106,11 +106,42 @@ commands themselves:
   every other vendored file (`workflow_overrides.md` §12). Note which copy and which tree a proof quotes
   — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
   so readers can tell what the output evidences.
-* CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always) and `sync-instructions`
-  (`when: manual`, the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z`
-  tag (stage `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM
-  artifact, to this project's own Maven Package Registry; see `stack/java/maven-parent.md` for the
-  consumer-facing contract and §9 below for the registry coordinates.
+* CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always), `closing-keyword-guard`
+  (always, Task #128 — see below) and `sync-instructions` (`when: manual`, the sync button); plus
+  `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage `publish`) — the latter (Task
+  #107) publishes `pom.xml`, this repository's parent-POM artifact, to this project's own Maven
+  Package Registry; see `stack/java/maven-parent.md` for the consumer-facing contract and §9 below for
+  the registry coordinates.
+* **`closing-keyword-guard` job (Task #128).** `.gitlab-ci.yml` `closing-keyword-guard` job, stage
+  `verify`, `rules: $CI_PIPELINE_SOURCE == "merge_request_event"` (every MR pipeline): runs the
+  vendored copy, `.claude/tooling/closing-keyword-guard.sh` — never the source copy under `tooling/` —
+  the same way `instructions-drift` runs the vendored drift guard. It scans the commit range
+  `origin/<target-branch>..HEAD` (an explicit `git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"`
+  plus `GIT_DEPTH: "0"` first, since the pipeline's default shallow merge-ref checkout does not carry
+  the target branch's history locally) and fails the job on any hit, exactly like `workflow.md` §6
+  describes.
+* **The MR title/description channel is NOT wired for `closing-keyword-guard` — established live, not
+  from documentation, and recorded here rather than left implicit (the #115 failure mode Task #128
+  exists to close):** a job's own `CI_JOB_TOKEN` on this instance/version CAN read the merge request its
+  pipeline belongs to (`GET projects/:id/merge_requests/:iid` returns HTTP 200 with the full MR body,
+  including title/description) — but only when sent with the `JOB-TOKEN` header. The vendored script's
+  `--host`/`--project`/`--mr-iid` path hardcodes a `PRIVATE-TOKEN` header instead; the SAME
+  `CI_JOB_TOKEN` sent that way gets HTTP 404. Probed empirically on pipeline 1286, job 2888 (MR !138),
+  both raw responses in that job's trace. Since the script is vendored and off limits to edit, this
+  mismatch cannot be closed from this project's side: wiring `GITLAB_TOKEN="$CI_JOB_TOKEN"` with those
+  three flags would not degrade to "scans and finds nothing" — it would hard-fail the job on HTTP 404
+  every run, keyword or not. **Consequence: the MR title/description channel stays a manual pre-merge
+  check** — the Architect (or whoever is about to mark an MR ready) runs the guard by hand with a
+  personal PAT (`--host http://localhost:8929 --project kekrop-lab/agent-core/instructions --mr-iid
+  <iid>`, `GITLAB_TOKEN` exported inline per `field-notes.md` §6) before un-Drafting, same as any other
+  manual leg of the merge gate (§5 above, "Merge strategy"). Wiring a stored PAT as a project CI/CD
+  variable to close this gap instead of a manual step is a separate, heavier decision (a new secret,
+  Maintainer-provisioned) — not made here, and not in this Task's scope.
+* **Known-noise / clean-success signature for `closing-keyword-guard`:** a clean run prints `OK: no
+  closing-keyword references found in <N> commit(s) in <range> — MR title/description was NOT scanned
+  (no --host/--project/--mr-iid given)` — the qualifier is the script's own, unedited output; the job
+  adds nothing on top of it. A hit prints one `FOUND: commit <sha> carries a closing-keyword reference:`
+  block per offending commit and exits non-zero.
 * Proof of work beyond the portable minimum: nothing extra — the MR iid, the pipeline id and its
   status, and the drift-guard output line for any change touching `.claude/`.
 
@@ -121,7 +152,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-11
-  (re-checked at the `v1.15.1` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.15.2` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here

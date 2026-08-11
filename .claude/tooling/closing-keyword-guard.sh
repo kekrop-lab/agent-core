@@ -1,25 +1,45 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.15.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # closing-keyword guard — the mechanical pre-merge check behind
 # core/workflow.md §6 / core/field-notes.md §5: a closing keyword ("Closes
-# #N", "Fixes #N", "Resolves #N", ...) auto-closes whatever tracker item it
-# names the moment it lands on the default branch, through EITHER of the two
-# channels GitLab scans independently — the MR's title/description, and any
-# commit message merged onto that branch. The merge commit's own
-# `%{issues}` template placeholder only *displays* references already found
-# this way; it is not itself the channel through which closing happens. A
-# description-only check is not enough on its own: a run that checks the MR
-# description faithfully can still ship a closing keyword that was copied
-# into a commit message instead — the failure mode this script exists to
-# stop from recurring as a matter of habit rather than a mechanical check.
+# #N", "Fixes #N", "Resolves #N", "Implements #N", ...) auto-closes whatever
+# tracker item it names the moment it lands on the default branch, through
+# EITHER of the two channels GitLab scans independently — the MR's own
+# title/description, and any commit message merged onto that branch. The
+# merge commit's own `%{issues}` template placeholder only *displays*
+# references already found this way; it is not itself the channel through
+# which closing happens. A description-only check is not enough on its own:
+# a run that checks the MR description faithfully can still ship a closing
+# keyword that was copied into a commit message instead — the failure mode
+# this script exists to stop from recurring as a matter of habit rather than
+# a mechanical check. Conversely (the incident that widened this script,
+# core/workflow.md §6 / the Task that added this paragraph): a run that only
+# ever scanned commits can still ship a closing keyword left in the MR's own
+# description — a habit/eyeball check on the description is not a mechanical
+# guarantee either. This script therefore covers BOTH channels: the commit
+# range unconditionally, and the MR title/description when a caller supplies
+# enough to reach the API for it (--host/--project/--mr-iid, below). A run
+# that was NOT given those three always says so in its own output, in both
+# the OK and the FOUND cases — it never prints an unqualified "OK" that could
+# be read as "both channels are clean" when only one was actually scanned;
+# that silent overclaim is exactly what let the MR-description hit through
+# undetected once already.
 #
-# This script covers the commit-message channel only (a habit/eyeball check
-# already covers the MR description, and a description is a single string a
-# human reads in one place anyway). It is deliberately independent of any
-# tracker/API call — pure `git log` plus a keyword+reference regex — so it
-# runs identically for any consumer of this vendored `tooling/` layer,
-# against any git host.
+# Keyword-list provenance (decided and recorded here, not left unstated):
+# a script vendored into an arbitrary consumer's repository cannot assume
+# that consumer's operator holds Admin on their own GitLab instance — reading
+# the live admin setting (`issue_closing_pattern`, Admin Area > Settings >
+# General > Issue closing pattern) needs Admin Area access, a capability most
+# consumers of this vendored `tooling/` layer will not have. KEYWORD_RE below
+# is therefore pinned to GitLab's documented, out-of-the-box default pattern
+# instead: the four verb families close/fix/resolve/implement, each in its
+# four inflections (bare/-s/-ed/-ing) — see
+# https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically
+# ("Default closing pattern"). A project whose instance has a customized
+# `issue_closing_pattern` (a real possibility this pin does not detect) needs
+# a project-specific override of KEYWORD_RE — out of scope for this portable
+# script, same as every other project fact.
 #
 # What it is NOT: a re-implementation of GitLab's own closing-keyword parser
 # (the exact keyword list, cross-project "group/project#N" refs, "and"/comma
@@ -30,10 +50,14 @@
 # an optional "owner/repo" prefix on the reference. A hit is always worth a
 # human look; the absence of a hit is not a formal proof that no exotic
 # GitLab-recognized phrasing exists, and the script's own header says so
-# rather than overclaiming.
+# rather than overclaiming. The commit-range scan is pure `git log` plus this
+# regex — deliberately independent of any tracker/API call — so it runs
+# identically for any consumer of this vendored `tooling/` layer, against any
+# git host, even with no MR reference supplied at all.
 #
 # Usage:
-#   sh tooling/closing-keyword-guard.sh --default-branch <branch> [--ref <ref>] [--repo <path>]
+#   sh tooling/closing-keyword-guard.sh --default-branch <branch> [--ref <ref>]
+#       [--repo <path>] [--host <base-url> --project <full-path> --mr-iid <iid>]
 #
 #   --default-branch  required. The branch closing keywords must never
 #                      target early — normally the repository's own default
@@ -47,23 +71,51 @@
 #                      copy instead of the current directory (e.g. a scratch
 #                      clone used to rehearse the guard without touching a
 #                      real, pushed branch).
+#   --host              GitLab base URL, e.g. https://gitlab.example.com (no
+#                      trailing /api). Enables the MR title/description
+#                      channel; must be given together with --project and
+#                      --mr-iid, or not at all.
+#   --project           The project's full path, e.g. my-group/my-project (NOT
+#                      url-encoded, NOT the numeric id). Percent-encoded
+#                      internally for the REST `projects/:id` path segment.
+#                      Must be given together with --host and --mr-iid, or
+#                      not at all.
+#   --mr-iid             The merge request iid to fetch title+description
+#                      from, via REST `GET projects/:id/merge_requests/:iid`.
+#                      Must be given together with --host and --project, or
+#                      not at all.
+#
+#   GITLAB_TOKEN — required only when --host/--project/--mr-iid are given (a
+#   PAT with `api` scope on the target project). Never pass it on the command
+#   line; export it, or inline it in front of the call. Sent as an HTTP
+#   header via a curl -K config read from stdin, never as a curl argument —
+#   argv is world-readable on the host. Not needed, and not read, for a
+#   commits-only run.
 #
 # Scans every commit reachable from --ref but not from --default-branch
 # (`git log <default-branch>..<ref>`) — i.e. exactly the commits the branch
 # would contribute if merged — for a closing keyword followed, within the
-# same line, by an item reference. Prints every hit (short sha + the
-# offending line) and exits non-zero if any are found; prints a single OK
-# line and exits 0 on a clean range, including the degenerate case of zero
-# commits in range.
+# same line, by an item reference. When --host/--project/--mr-iid are also
+# given, additionally fetches that MR's title and description and scans both
+# the same way (with JSON string escapes decoded first, so a multi-line
+# description is scanned line-by-line same as a commit body). Prints every
+# hit (channel, and either the short sha + offending line, or "MR title"/"MR
+# description" + the offending line) and exits non-zero if any are found.
+# Prints a single OK line and exits 0 on a clean scan, including the
+# degenerate case of zero commits in range — but that OK line always names
+# which channel(s) were actually scanned, never an unqualified "OK".
 # ---------------------------------------------------------------------------
 set -eu
 
 DEFAULT_BRANCH=""
 REF="HEAD"
 REPO="."
+HOST=""
+PROJECT=""
+MR_IID=""
 
 usage() {
-  echo "Usage: $0 --default-branch <branch> [--ref <ref>] [--repo <path>]" >&2
+  sed -n '/^# Usage:/,/^# Scans every commit/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -72,6 +124,9 @@ while [ $# -gt 0 ]; do
     --default-branch) DEFAULT_BRANCH="$2"; shift 2 ;;
     --ref) REF="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
+    --host) HOST="$2"; shift 2 ;;
+    --project) PROJECT="$2"; shift 2 ;;
+    --mr-iid) MR_IID="$2"; shift 2 ;;
     -h|--help) usage ;;
     *) echo "ERROR: unrecognized argument '$1'" >&2; usage ;;
   esac
@@ -87,9 +142,34 @@ if [ ! -d "$REPO" ]; then
   exit 1
 fi
 
-# GitLab's own closing-keyword vocabulary (case-insensitive): the three verb
-# families it recognizes (close/fix/resolve), each in its four inflections.
-KEYWORD_RE='(close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves|resolved|resolving)'
+# --host/--project/--mr-iid gate the MR title/description channel: all three
+# together, or none — a partial set is a usage error, not "scan what you
+# can", since a caller that meant to enable the channel and mistyped one flag
+# must not silently fall back to a commits-only run that still prints OK.
+MR_FLAG_COUNT=0
+[ -n "$HOST" ] && MR_FLAG_COUNT=$((MR_FLAG_COUNT + 1))
+[ -n "$PROJECT" ] && MR_FLAG_COUNT=$((MR_FLAG_COUNT + 1))
+[ -n "$MR_IID" ] && MR_FLAG_COUNT=$((MR_FLAG_COUNT + 1))
+
+SCAN_MR=0
+if [ "$MR_FLAG_COUNT" -eq 3 ]; then
+  SCAN_MR=1
+elif [ "$MR_FLAG_COUNT" -ne 0 ]; then
+  echo "ERROR: --host, --project and --mr-iid must be given together (or not at all) to also scan the MR title/description" >&2
+  exit 1
+fi
+
+TOKEN=""
+if [ "$SCAN_MR" -eq 1 ]; then
+  TOKEN="${GITLAB_TOKEN:-}"
+  [ -n "$TOKEN" ] || { echo "ERROR: GITLAB_TOKEN is not set (required to fetch MR !$MR_IID via --host/--project/--mr-iid)" >&2; exit 1; }
+fi
+
+# GitLab's documented default closing-keyword vocabulary (case-insensitive):
+# the four verb families it recognizes (close/fix/resolve/implement), each in
+# its four inflections. See the header comment above for the provenance
+# decision behind pinning this instead of reading a live instance setting.
+KEYWORD_RE='(close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves|resolved|resolving|implement|implements|implemented|implementing)'
 # An item reference: a plain "#123", optionally prefixed with a cross-project
 # "owner/repo" path (GitLab's own cross-project closing-reference form).
 REF_RE='([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+'
@@ -102,8 +182,10 @@ HIT_RE="\\b${KEYWORD_RE}\\b.{0,20}${REF_RE}"
 
 RANGE="${DEFAULT_BRANCH}..${REF}"
 
-COMMITS_FILE="$(mktemp 2>/dev/null || echo /tmp/closing-keyword-guard-commits.$$)"
-trap 'rm -f "$COMMITS_FILE"' EXIT
+WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/closing-keyword-guard.$$)"
+[ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
+trap 'rm -rf "$WORK_DIR"' EXIT
+COMMITS_FILE="$WORK_DIR/commits"
 
 if ! git -C "$REPO" log --format=%H "$RANGE" > "$COMMITS_FILE" 2>/dev/null; then
   echo "ERROR: 'git log $RANGE' failed in '$REPO' — check that both --default-branch and --ref resolve there" >&2
@@ -112,30 +194,92 @@ fi
 
 COMMIT_COUNT="$(wc -l < "$COMMITS_FILE" | tr -d ' ')"
 
-if [ "$COMMIT_COUNT" -eq 0 ]; then
-  echo "OK: no commits in $RANGE — nothing to scan"
-  exit 0
+HIT_COUNT=0
+
+if [ "$COMMIT_COUNT" -gt 0 ]; then
+  while IFS= read -r sha; do
+    [ -z "$sha" ] && continue
+    # Scan line-by-line: a hit requires the keyword and the reference on the
+    # SAME line, matching how this pattern actually appears in a real commit
+    # message subject/body line.
+    MATCHES="$(git -C "$REPO" log -1 --format=%B "$sha" | grep -inE "$HIT_RE" || true)"
+    if [ -n "$MATCHES" ]; then
+      HIT_COUNT=$((HIT_COUNT + 1))
+      SHORT="$(git -C "$REPO" rev-parse --short "$sha")"
+      echo "FOUND: commit $SHORT carries a closing-keyword reference:"
+      printf '%s\n' "$MATCHES" | sed 's/^/    /'
+    fi
+  done < "$COMMITS_FILE"
 fi
 
-HIT_COUNT=0
-while IFS= read -r sha; do
-  [ -z "$sha" ] && continue
-  # Scan line-by-line: a hit requires the keyword and the reference on the
-  # SAME line, matching how this pattern actually appears in a real commit
-  # message subject/body line.
-  MATCHES="$(git -C "$REPO" log -1 --format=%B "$sha" | grep -inE "$HIT_RE" || true)"
-  if [ -n "$MATCHES" ]; then
-    HIT_COUNT=$((HIT_COUNT + 1))
-    SHORT="$(git -C "$REPO" rev-parse --short "$sha")"
-    echo "FOUND: commit $SHORT carries a closing-keyword reference:"
-    printf '%s\n' "$MATCHES" | sed 's/^/    /'
+MR_HIT_COUNT=0
+if [ "$SCAN_MR" -eq 1 ]; then
+  HOST_TRIMMED="${HOST%/}"
+  PROJECT_ENC="$(printf '%s' "$PROJECT" | sed 's#/#%2F#g')"
+  MR_BODY_FILE="$WORK_DIR/mr-body.json"
+
+  # The PAT is handed to curl through a config read from STDIN, never as an
+  # argument: argv is world-readable on the host (`ps -ef`,
+  # /proc/<pid>/cmdline). Same rule and same mechanic as
+  # tooling/milestone-reconcile.sh's curl_auth().
+  HTTP_CODE="$(printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" \
+    | curl -K - -sS -o "$MR_BODY_FILE" -w '%{http_code}' \
+      "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/merge_requests/$MR_IID")"
+  if [ "$HTTP_CODE" != "200" ]; then
+    echo "ERROR: GET merge_requests/$MR_IID on $PROJECT failed with HTTP $HTTP_CODE" >&2
+    cat "$MR_BODY_FILE" >&2
+    exit 1
   fi
-done < "$COMMITS_FILE"
+
+  MR_JSON="$(cat "$MR_BODY_FILE")"
+
+  # Extracts a top-level "key":"..." JSON string value, respecting embedded
+  # escaped quotes/backslashes (title/description CAN contain both, unlike a
+  # plain git ref name). Prints "" when the key is absent or its value is
+  # JSON null.
+  extract_json_str() {
+    KEY="$2"
+    printf '%s' "$1" | grep -oE "\"${KEY}\":\"(\\\\.|[^\"\\\\])*\"" | head -1 \
+      | sed "s/^\"${KEY}\"://; s/^\"//; s/\"\$//"
+  }
+
+  TITLE_RAW="$(extract_json_str "$MR_JSON" title)"
+  DESC_RAW="$(extract_json_str "$MR_JSON" description)"
+
+  # printf '%b' expands the JSON escapes still present in the raw extracted
+  # text (\n, \t, \\, ...) so a multi-line description is scanned line-by-
+  # line same as a commit body, instead of staying one giant literal-
+  # backslash-n string that HIT_RE's same-line window would treat as
+  # ordinary filler characters.
+  MR_TEXT_FILE="$WORK_DIR/mr-text"
+  {
+    echo "MR title:"
+    printf '%b\n' "$TITLE_RAW"
+    echo "MR description:"
+    printf '%b\n' "$DESC_RAW"
+  } > "$MR_TEXT_FILE"
+
+  MR_MATCHES="$(grep -inE "$HIT_RE" "$MR_TEXT_FILE" || true)"
+  if [ -n "$MR_MATCHES" ]; then
+    MR_HIT_COUNT=1
+    HIT_COUNT=$((HIT_COUNT + 1))
+    echo "FOUND: MR !$MR_IID title/description carries a closing-keyword reference:"
+    printf '%s\n' "$MR_MATCHES" | sed 's/^/    /'
+  fi
+fi
 
 if [ "$HIT_COUNT" -gt 0 ]; then
   echo ""
-  echo "ERROR: $HIT_COUNT commit(s) in $RANGE carry a closing-keyword reference — rewrite the offending message(s) (reference the item as plain #N instead) before this branch may merge." >&2
+  if [ "$SCAN_MR" -eq 1 ]; then
+    echo "ERROR: closing-keyword reference(s) found ($COMMIT_COUNT commit(s) scanned in $RANGE, MR !$MR_IID title/description scanned) — rewrite the offending text(s) (reference the item as plain #N instead) before this branch may merge." >&2
+  else
+    echo "ERROR: closing-keyword reference(s) found ($COMMIT_COUNT commit(s) scanned in $RANGE; MR title/description NOT scanned — no --host/--project/--mr-iid given) — rewrite the offending text(s) (reference the item as plain #N instead) before this branch may merge." >&2
+  fi
   exit 1
 fi
 
-echo "OK: no closing-keyword references found in $COMMIT_COUNT commit(s) in $RANGE"
+if [ "$SCAN_MR" -eq 1 ]; then
+  echo "OK: no closing-keyword references found — scanned $COMMIT_COUNT commit(s) in $RANGE AND the title/description of MR !$MR_IID"
+else
+  echo "OK: no closing-keyword references found in $COMMIT_COUNT commit(s) in $RANGE — MR title/description was NOT scanned (no --host/--project/--mr-iid given)"
+fi

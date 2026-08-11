@@ -53,6 +53,42 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
+### How `extends:` actually merges the hook and the job body
+
+The hook works because `extends:` performs a **deep merge** into hash-valued keys. A job's own key wins
+**only on an exact colliding path** — not on the whole mapping. So when the job body declares
+`artifacts: paths:` and the hook adds `artifacts: reports: junit:`, both sibling keys merge into a
+single `artifacts:` mapping on the final job; the hook does not erase the `paths:` glob, and the job's
+own key does not block the `reports:` entry (per the six-probe table in #126, which verifies this for
+`artifacts:`). The same deep-merge applies to `variables:`, `cache:` and any other hash-valued key
+(verified through live probes against this GitLab CE's CI Lint API: a job extending parent hooks that
+declare `variables: {FOO: a}` while the job itself declares `variables: {BAZ: c}` merges to
+`variables: {FOO: a, BAZ: c}`, and the same holds for `cache:` with its nested keys merged intact
+rather than clobbered). This means a hook seeded empty, or a hook that never declares a given key,
+changes nothing — the job reads exactly as it does today.
+
+### Recipe: Adopting `java-verify` without losing the Tests tab
+
+If you have your own `verify` job and want to replace it with `java-verify`, you can add a `junit`
+report entry under `artifacts: reports:` through the hook to keep the merge request's Tests tab working. Start by filling the
+`.java-verify-project` hook that `bootstrap.sh` seeded:
+
+```yaml
+.java-verify-project:
+  variables: {}
+  artifacts:
+    reports:
+      junit: **/target/surefire-reports/TEST-*.xml
+    when: always
+    expire_in: 30 days
+```
+
+The `when: always` is **critical**: the vendored job body declares no `when:`, so its default is
+`on_success` — test reports will only upload on a passing job. A hook supplying only `reports: junit:`
+therefore publishes nothing when the job fails, exactly when the Tests tab is most useful. `when: always`
+uploads the JUnit report regardless of job status. `expire_in:` is a sibling key in the same `artifacts:`
+mapping and merges in the same way — you can set your own retention window.
+
 **The hook's name is part of this layer's contract.** `java-verify.yml`'s own extends: list names it
 literally, `.java-verify-project`; renaming it in a future edit here detaches every consumer that has
 already filled in their stub under the old name — their file keeps the old key, `bootstrap.sh` seeds a

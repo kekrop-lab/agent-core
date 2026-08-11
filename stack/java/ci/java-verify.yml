@@ -62,15 +62,23 @@
 # key. With the whole job body defined directly on `java-verify` (as it was
 # through Task #106), a hook extended from it could only ever ADD keys; it
 # could never override `JAVA_VERIFY_IMAGE`, `MAVEN_CLI_OPTS`, `MAVEN_OPTS` or
-# `cache:`, because those already live in `java-verify`'s OWN body, and a
-# job's own keys always outrank anything it extends. So everything legitimately
-# overridable now lives in a separate vendored hidden job, `.java-verify-defaults`,
-# and `java-verify` extends it FIRST and the project hook SECOND — in that
-# order, so the hook wins on any key both define. What the layer owns and
-# never lets a hook touch — the `mvn verify` invocation, the JaCoCo artifact
-# glob, the coverage regex — stays directly on `java-verify` itself, which
-# extends nothing there and so outranks both by construction (a job's own key
-# always wins over anything it extends, unconditionally).
+# `cache:`, because those already live in `java-verify`'s OWN body. A job's
+# own key wins only on an EXACT COLLIDING PATH: extends: deep-merges hashes,
+# so a hook MAY add sibling keys inside `artifacts:` even when the job body
+# declares that mapping itself (per the six-probe table in #126, which verifies
+# this for `artifacts:`). The same deep-merge applies to `variables:`, `cache:`,
+# and any other hash-valued key (verified with live-probe checks against this
+# GitLab CE's CI Lint API, described below after the extends: ordering section).
+# So everything legitimately overridable now lives in a separate
+# vendored hidden job, `.java-verify-defaults`, and `java-verify` extends it
+# FIRST and the project hook SECOND — in that order, so the hook wins on any
+# key both define. What the layer owns and never lets a hook touch — the `mvn
+# verify` invocation (the `script:` step), the JaCoCo artifact glob
+# (`artifacts: paths:`), the coverage regex — stays directly on `java-verify`
+# itself. For this job specifically: `artifacts: paths:` (the JaCoCo glob)
+# cannot be replaced by a hook (exact collision, job's own key wins), while
+# `artifacts: reports:`, `artifacts: when:`, and `artifacts: expire_in:` can
+# be added as sibling keys by the hook.
 #
 # This ordering — a consumer's own CI/CD variable wins over this job's own
 # YAML-level default, never the reverse — is NOT asserted from memory: it was
@@ -129,6 +137,20 @@
 # shape) — pulled `alpine:3.20` (the default) and completed successfully,
 # confirming the unfilled/seeded case reproduces today's job unchanged, live,
 # not just in a lint preview.
+# The deep-merge behavior for hash-valued keys beyond `artifacts:` (Task #129):
+# `variables:` and `cache:` also deep-merge on `extends:`, allowing a hook to add
+# sibling keys to job-declared mappings without erasing them:
+#   * a minimal probe with `.probe2-defaults` declaring `variables: {FOO: a}` and
+#     `.probe2-project` declaring `variables: {BAR: b}`, and a job extending both
+#     (`extends: [.probe2-defaults, .probe2-project]`), lint-merged to
+#     `variables: {FOO: a, BAR: b}` — sibling keys in `variables:` preserved and
+#     merged, not clobbered;
+#   * a probe job declaring its own `variables: {BAZ: c}` and `cache: {paths:
+#     [.m2]}`, extending `.probe3-hook` which declares `variables: {QUX: d}` and
+#     `cache: {key: hookkey}`, lint-merged to `variables: {QUX: d, BAZ: c}` and
+#     `cache: {key: hookkey, paths: [.m2]}` — all keys from both the hook and the
+#     job's own declarations merged into both mappings, with no clobbering of either
+#     side's existing keys.
 .java-verify-defaults:
   image: $JAVA_VERIFY_IMAGE
   variables:
