@@ -1,8 +1,8 @@
 ---
-description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end.
+description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -15,6 +15,11 @@ pause — nobody reviews the diff before it merges. That is a deliberate simplif
 tag-pinned vendor diff of a tag you already chose to sync to; it is not a substitute for review on a
 project where a `.claude/` sync can genuinely change agent behaviour in a way worth a human look. If
 that is your project, use `/sync-instructions` and merge by hand instead.
+
+**Mandatory pause when adoption notes are present.** If the sync range includes adoption notes, the
+command stops at Step B to let you review them before proceeding to merge. A documented pause on a
+decision is correct; if you do not want to accept a note's changes, you can abort here and investigate
+further. Only when adoption notes are absent does the command run completely unpaused end to end.
 
 ## Preconditions
 
@@ -39,9 +44,34 @@ or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
 * If it reports "Already up to date ... — nothing to push, nothing to open" and exits, **still proceed
   to Step B**: that path exits *before* any MR lookup, yet an MR opened by an earlier press (of this
   command or of plain `/sync-instructions`) may still be open and unmerged. Only "no open MR for this
-  branch" (checked in Step B itself) means there is genuinely nothing left to do.
+  branch" (checked in Step C itself) means there is genuinely nothing left to do.
 
-### Step B — merge the bump-MR
+### Step B — review and confirm adoption notes
+
+If Step A printed adoption notes between `=== agent-core adoption notes ===` and `=== end agent-core
+adoption notes ===` markers, **you must review them before proceeding to merge.** Each note describes a
+change that may require a decision on your part:
+
+* Read each section (each note is normally prefixed `**Adoption notes -- vX.Y.Z**`; if a version's
+  adoption-notes file contains a line identical to the delimiter marker itself, you will see instead
+  a one-line `... OMITTED: ...` placeholder, indicating that the notes for that range could not be
+  safely included).
+* For items where "What happens if it is ignored" says the default is safe, you can accept the default
+  by moving forward.
+* For items that describe a choice (e.g. a hook to fill, a variable to set), the note says exactly
+  what to do. Decisions are made in your project's own, non-vendored files — `.claude/workflow_overrides.md`,
+  `.claude/project_params.md`, CI hooks, CI variables, or other project-owned settings — never by
+  hand-editing the vendored `.claude/` files themselves.
+
+If you see an adoption note that you **do not want to accept**, **stop here and abort this command** —
+do not proceed to Step C. The sync commit has already landed on the `chore/agent-core-<tag>` branch, but
+the bump-MR is not yet merged, so the default branch is unaffected. You can review the commit and make
+any required decisions in your project-owned configuration, or use `/sync-instructions` for the paused
+variant where you have more time to review before merge.
+
+**No adoption notes means nothing in this range requires a decision** — proceed to Step C.
+
+### Step C — merge the bump-MR
 
 Run the following via the Bash tool, with `TAG` set to the value noted in Step A:
 
@@ -112,7 +142,7 @@ else
 fi
 ```
 
-### Step C — return the working copy
+### Step D — return the working copy
 
 The bump-MR is opened with `remove_source_branch=true`, so GitLab deletes the remote
 `chore/agent-core-<tag>` branch on merge — but this working copy still sits on that local branch (Step
@@ -131,15 +161,26 @@ git pull
 # GitLab already deleted the remote branch itself (remove_source_branch=true
 # on the bump-MR) — never `git push origin --delete`, it fails with "remote
 # ref does not exist" (field-notes.md §5). Only the local branch needs
-# cleanup, and only if it is still there (e.g. Step B found nothing to merge).
+# cleanup, and only if it is still there (e.g. Step C found nothing to merge).
 git branch -d "chore/agent-core-${TAG}" 2>/dev/null || true
 ```
 
 ## After it runs
 
+### When adoption notes are present
+
+Step B surfaces them to you; review them carefully before proceeding to Step C. The notes describe
+changes that may affect your project. If you decide you do not want to accept a note's changes, stop
+before Step C — the sync commit exists on the branch but the default branch is untouched, so you can
+investigate further or use `/sync-instructions` for the non-automated variant instead. If you proceed
+with Steps C and D, you have accepted the sync and must address the adoption items afterward (though
+most are safe to ignore, as their notes say).
+
+### Results
+
 * **Merged** — the working copy is back on the default branch, up to date, with the merged
   `chore/agent-core-<tag>` branch deleted both locally and remotely.
 * **Queued** — the MR will merge itself once its pipeline goes green (`merge_when_pipeline_succeeds`);
-  re-run Step B later (or just re-invoke this command) to finish returning the working copy once it has.
+  re-run Step C later (or just re-invoke this command) to finish returning the working copy once it has.
 * **Refused** — GitLab's own reason is printed verbatim; the working copy is left as Step A produced it,
   nothing force-merged.

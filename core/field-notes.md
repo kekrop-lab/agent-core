@@ -108,7 +108,7 @@ consumer's own docs. Everything below is true regardless of which project you ar
   setting, not a GitLab CE invariant), GitLab deletes the remote branch itself: do not also try
   `git push origin --delete`, it will fail with "remote ref does not exist". Check the flag/remote-branch
   state after merging rather than assuming either way; the local branch always needs its own cleanup.
-* **A closing keyword ("Closes #N", "Fixes #N", "Resolves #N") auto-closes whatever item it names —
+* **A closing keyword ("Closes #N", "Fixes #N", "Resolves #N", "Implements #N") auto-closes whatever item it names —
   not necessarily the Task the branch itself belongs to — the instant that wording lands on the
   default branch, through EITHER of two channels GitLab scans independently: the MR itself (its title
   and description together) and the messages of the commits it merges onto that branch. GitLab

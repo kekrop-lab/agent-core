@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -139,11 +139,37 @@ bash .claude/tooling/sync-instructions.sh
 
 ## After it runs
 
+### Adoption notes — if present
+
+If the sync range includes adoption notes (one or more versions with changes requiring your decision),
+they are printed above between `=== agent-core adoption notes ===` and `=== end agent-core adoption
+notes ===` markers. Each note is normally prefixed with `**Adoption notes -- vX.Y.Z**` and contains sections
+describing what changed, who it affects, what you can decide, and what happens if you skip it. If a
+version's adoption-notes file contains a line identical to the delimiter marker itself, you will see
+instead a one-line `... OMITTED: ...` placeholder indicating that the notes for that range could not be
+safely included (see the sync log detail); consult `adoption/vX.Y.Z.md` directly in the agent-core
+source to see what you need to decide.
+
+**Read each adoption note carefully.** For each item:
+* If "What happens if it is ignored" says "nothing changes" or equivalent, you can safely skip acting on it.
+* If it describes a choice (e.g. a hook to fill in, a setting to add), decide whether your project needs
+  it. The note tells you exactly what to do.
+* **No adoption notes means nothing in this range requires a decision** — the sync is mechanical only.
+
+You must review and make decisions on all adoption items **before merging the bump-MR** — once it merges,
+the decisions are already in the default branch and changes are harder to reason about.
+
+### Results
+
 * **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
   left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —
-  see `tooling/sync-instructions.sh`'s own header).
-* **New sync** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch. **Review its
-  diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
+  see `tooling/sync-instructions.sh`'s own header). No adoption notes to review (already at that tag).
+* **New sync with no adoption notes** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch.
+  **Review its diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
   synced (see `.claude/instructions.yml`). This command never merges the MR for you. For a variant
   that also merges it and returns the working copy to the default branch, see
   `/sync-instructions-turnkey`.
+* **New sync with adoption notes** — a bump-MR was opened with adoption notes printed above. Read them
+  (required, see "Adoption notes — if present" above), make your decisions, review the diff under
+  `.claude/`, then manually merge the MR in GitLab. Use `/sync-instructions-turnkey` if you want a variant
+  that surfaces adoption notes and merges all in one step.

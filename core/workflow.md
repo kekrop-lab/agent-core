@@ -217,8 +217,8 @@ item.
   **Draft** merge request from the task branch to the **default branch** exists. The implementing role
   creates it (`glab mr create --draft`) and is its author. The MR is where the Reviewer and QA work.
 * **Reference every tracker item as plain `#<iid>`** — in the MR description AND in every commit
-  message on the branch — never `Closes #<iid>` / `Fixes` / `Resolves`, whether the item named is the
-  Task the branch belongs to or any other item. A closing keyword in either channel auto-closes
+  message on the branch — never `Closes #<iid>` / `Fixes` / `Resolves` / `Implements`, whether the item
+  named is the Task the branch belongs to or any other item. A closing keyword in either channel auto-closes
   whatever item it names the instant that wording lands on the default branch: GitLab scans the MR's
   title/description and the messages of the commits it merges independently of each other, so a
   commit message closes just as readily as the description — the merge commit's own `%{issues}`
@@ -424,6 +424,12 @@ the manual `/clear`-per-role flow stays valid.
   `communication_language` surface (`manifesto.md` §0): write it in English regardless of the project's
   configured language, except for a verbatim quote of the user's own wording or requirement text, which
   keeps its original language.
+* **Dispatch label.** The short human-facing label of a dispatched sub-session follows `role · #iid ·
+  subject` — role first, then the Task iid, then a few words of subject — so a watcher can tell which
+  role is running and on what without opening the session. A rework pass names its round:
+  `reviewer · #120 · rework r1`. Worked examples: `coder · #120 · CI hook seeding`,
+  `devops · #121 · java-verify split`. Like the dispatch prompt itself (the bullet above), the label is
+  agent-to-agent plumbing: English regardless of `communication_language`.
 * **Routing.** By default every one of the six execution roles is dispatchable. A project that does not
   dispatch a role at all, or that binds a role to a particular `stack/<name>/` layer, records that in
   `workflow_overrides.md` §11 — and note that a role not dispatched still needs an explicit

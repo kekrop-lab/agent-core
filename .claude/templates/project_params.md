@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -162,6 +162,7 @@ lives.
 * Other version-referencing prose that must be actualized by hand at a release: `<list, or "none">`
 * Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
 * Publish/deploy steps after the tag: `<list, or "none">`
+* Adoption notes channel (`workflow.md` §12 step 8): `<none | directory path, e.g. adoption/>`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
 * **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.14.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.0 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -88,6 +88,41 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 * **The close does NOT trigger any dashboard rebuild.** Posting the finalized report is the last step
   of the close. Dashboard and reporting tooling mine the reports on their own schedule/trigger,
   independently of this procedure.
+
+## Adoption-Entry Recording (Part of Every Task Close)
+
+Where a project keeps a per-release adoption-notes channel (`workflow.md` §12, step 8 — one file per
+release naming what that release asks a consumer to decide, distinct from the prose release notes; a
+project that keeps no such channel has nothing to record here and skips this section silently, same as a
+project with no version file skips a checklist step it does not need), closing a Task asks one more
+question before the JSON report is finalized: **did this Task introduce a consumer-facing knob** — a
+value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer now face a
+choice they did not face before, or a default that changed under them? The answer, either way, is
+recorded in the closing comment itself, outside the JSON fence, **because this is where the knowledge
+actually exists**: the release checklist's release-notes step (`workflow.md` §12, step 8) later
+**collects** this answer across every Task the reconciled milestone closed, it never re-derives it from a
+diff or a tracker title — collection, not archaeology, is only possible if the answer is already written
+down here, at the one moment someone actually knows it.
+
+* **If yes,** the closing comment carries the entry text itself, already in the project's own fixed shape
+  for such entries (typically: what appeared / who it concerns / what to decide / what happens if it is
+  ignored) — drafted from whatever already documents the knob (the Coder's summary, the MR description,
+  the Reviewer's approval thread), not invented fresh from a stale diff at release time, and not left as a
+  title for the release step to expand later.
+* **If no,** the closing comment states so explicitly, in one line, with the reason (e.g. "no adoption
+  entry: internal refactor, no consumer-facing knob introduced"). An omitted line reads as "not checked",
+  not as "not needed" — the negative answer is written down exactly like the positive one, or the release
+  step cannot tell a deliberate "none" from a skipped check.
+* A Task with no merged MR — a pure tracker chore — carries neither line: the same rule as the milestone
+  assignment it also skips (`workflow.md` §12), since nothing shipped for a consumer to face a choice
+  about.
+
+This is a **separate artifact from the JSON schema above by design, not an omission from it**: the schema
+is mined mechanically and holds only raw counts and per-event records (Data Principles, above); an
+adoption entry is authored prose, and the schema's raw-first principle does not apply to it — the same
+distinction the release-notes step draws between the two artifacts it produces (`workflow.md` §12, step
+8): release notes are prose for a reader about what changed, an adoption entry is a decision a consumer
+must make.
 
 ## Blocked-Label Sweep (Part of Every Task Close)
 
