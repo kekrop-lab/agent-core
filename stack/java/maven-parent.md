@@ -10,7 +10,7 @@ ever disagree, `pom.xml` wins and this file is stale.
 ## What gets published, and where
 
 * Coordinates: `com.kekrop-lab.agent-core:agent-core-parent`, packaging `pom`.
-* **The artifact version equals the release tag version, always** — `v1.14.0` publishes `1.14.0`. One
+* **The artifact version equals the release tag version, always** — `vX.Y.Z` publishes `X.Y.Z`. One
   numbering scheme, never a second one; there is no independent "parent POM version" to track.
 * Published to **this GitLab instance's own Maven Package Registry**, on this (private) project — the
   same host and numeric project id every role in this repository already reads from

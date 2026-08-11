@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.14.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -68,10 +68,13 @@ not an override.
 
 ## 2. Work-Item Taxonomy **(referenced by number — keep)**
 
-* **Issue** — a large step / boxed feature. Carries `issue::<...>`, `kind::<...>`, `repo::<...>`.
+* **Issue** — a large step / boxed feature. Carries `issue::<...>`, `kind::<...>`, `repo::<...>`, and
+  `depends-on` (§7, §11) — **every** work-item kind carries that field, an Issue exactly like a Task:
+  an Issue can depend on another Issue or on a Task.
 * **Task** — an executable slice of an Issue, parented to it. A Task is the unit an agent is
   dispatched on, and the unit that owns a branch (§4) and a merge request (§6). Carries
-  `kind::<...>`, `status::<...>` (§3), `module::<...>` where applicable, and `repo::<...>` as well:
+  `kind::<...>`, `status::<...>` (§3), `module::<...>` where applicable, `depends-on` (§7, §11), and
+  `repo::<...>` as well:
   `repo::` is a group-level label whose whole point is filtering on group-wide boards, and the Task —
   not the Issue — is the unit actually dispatched and worked, so a board that cannot attribute it to a
   repository loses most of its filtering value. Where a project has Tasks without the marker, the
@@ -88,7 +91,9 @@ not an override.
   * `repo::<...>` — group-level repository marker, shared across the projects in the group. Deliberately
     **not** provisioned per project: creating a project-level copy would shadow the shared group label.
   * `status::<...>` — the lifecycle, §3.
-  * `handoff::done`, `review::approved`, `qa::passed`, `blocked` — the signalling labels, §3/§6.
+  * `handoff::done`, `review::approved`, `qa::passed`, `blocked` — the signalling labels. `blocked`'s
+    lifecycle — who adds it and when, who removes it and when — is §3 and §7 (creation), plus
+    `task-close.md`'s sweep, never §6: §6 never mentions it.
 * **Which of those the project actually carries** — the exact `kind::*`/`issue::*`/`status::*` spellings
   in use, and any label the project omits or adds — is recorded in `project_params.md`
   ("Label vocabulary"). Renaming any label above means auditing every reference to it in `.claude/`.
@@ -129,8 +134,12 @@ its own Task.
   a label anyway — if the project genuinely uses one, it is recorded in `project_params.md`.)
 * `status::awaiting-answer` is **load-bearing**: the portable layer parks Tasks there on an escalation
   and on a rework-cap breach (§11). Do not drop it.
-* `blocked` is an orthogonal visual marker, added and removed while a Task waits on a dependency; the
-  authoritative source stays the `depends-on` line in the description.
+* **`blocked` is a rule, not a description.** The **Architect** adds it to a work item at
+  creation/planning time whenever that item's `depends-on` (§2, §7) names at least one dependency still
+  open at that moment. It is removed in exactly two places, never anywhere else: the Blocked-Label
+  Sweep run on every Task close (`task-close.md`), and the §11 round loop's frontier recompute, for a
+  Task that just became admissible mid-run. The `depends-on` line in the description stays the
+  authoritative source; `blocked` is always derived from it, never set or left off independently.
 * A stage the project never uses (e.g. `status::verify` where QA is not dispatched) is *available*, not
   part of the route — do not send a Task through it without an explicit Architect decision.
 
@@ -176,6 +185,19 @@ item.
   before **every** commit; the **expensive leg** (full static analysis / IDE inspection) runs at the
   merge, freeze and release checkpoints — the freeze one being an entry criterion of
   `module-lifecycle.md` §3, not an optional extra.
+* **The cheap leg also runs in the merge-checkpoint pipeline** — it stays a pre-commit obligation as
+  well; a developer running it locally before each commit does not prove the tree the pipeline actually
+  merges is clean, so the same cheap leg is required there too. Each project records which of three
+  states it is in next to the pre-commit gate command, in `project_params.md` ("Quality gate commands"):
+  **runs in CI** (the merge-checkpoint pipeline actually executes it), **nothing to run** (no
+  compiler/lint gate exists at all, so there is nothing for the pipeline to run either), or **not run in
+  CI, with the reason written next to it** — and that reason is either an explicit decision (the project
+  has chosen not to wire it) or a tracked gap (the leg exists and runs locally, but the CI job to run it
+  has not been wired yet — e.g. "not yet wired — tracked in issue #N"). A consumer must never be forced
+  to write down a gap it never decided on as though it were a decision. **This is not the same
+  three-state shape as §6's platform-enforced legs**: §6's middle state is about a leg the *host* cannot
+  structurally enforce, while the gap named here is a project simply not having wired its own pipeline
+  job yet — a different kind of absence, not a host limitation.
 * **The gate commands themselves are project facts** — the exact command, its clean-success signature,
   the known-noise list — and live in `project_params.md` ("Quality gate commands"). A project whose gate
   has a different *shape* (no compiler at all, a leg scoped to part of the tree) records that deviation
@@ -195,9 +217,22 @@ item.
 * **Draft MR on handoff.** An implementation step is not handed off until the branch is pushed and a
   **Draft** merge request from the task branch to the **default branch** exists. The implementing role
   creates it (`glab mr create --draft`) and is its author. The MR is where the Reviewer and QA work.
-* **Reference the Task as plain `#<iid>`** in the MR description — never `Closes #<iid>` / `Fixes` /
-  `Resolves`. A closing keyword auto-closes the Task the instant the MR merges, before the orderly close
-  procedure can run.
+* **Reference every tracker item as plain `#<iid>`** — in the MR description AND in every commit
+  message on the branch — never `Closes #<iid>` / `Fixes` / `Resolves`, whether the item named is the
+  Task the branch belongs to or any other item. A closing keyword in either channel auto-closes
+  whatever item it names the instant that wording lands on the default branch: GitLab scans the MR's
+  title/description and the messages of the commits it merges independently of each other, so a
+  commit message closes just as readily as the description — the merge commit's own `%{issues}`
+  placeholder only displays references already found this way, it is not the channel through which
+  closing happens — before the orderly close procedure can run.
+* **Mechanical pre-merge scan for closing keywords, not a habit.** A description-only check has
+  already missed this once: a run that read the MR description faithfully still shipped a closing
+  keyword that had been copied into a commit message instead. Before marking an MR ready, run the
+  vendored `tooling/closing-keyword-guard.sh` (lands at `.claude/tooling/closing-keyword-guard.sh`)
+  against the branch's own commits — it scans every commit message reachable from the branch tip but
+  not from the default branch for a closing keyword next to an item reference, and reports each hit; a
+  clean run prints a single OK line. Any hit is treated exactly like a description hit: the offending
+  commit message must be rewritten before the branch may merge.
 * **MR titles and descriptions stay English-only.** The §2 description-language rule applies to
   Issue/Task descriptions, not to merge requests.
 * **GitLab-native review and verify.** Review findings and QA bug reports are **inline discussion
@@ -208,7 +243,9 @@ item.
 * **Sign-off labels (on the MR, not the Task):** the Reviewer adds `review::approved`; QA adds
   `qa::passed`.
 * **Merge gate — ALL of:** green MR pipeline **+** `review::approved` (when the route includes review)
-  **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads. The MR is
+  **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads. A green MR
+  pipeline counts toward this leg only when that pipeline actually runs the cheap leg (§5) — a pipeline
+  that never compiles or tests the project is not a green leg, whatever color the job shows. The MR is
   marked **ready** (un-Draft) only at merge time. Marking ready and merging are the **Architect's**
   actions — no execution role does either.
 * **Let the platform enforce what it can.** Wherever the hosting platform can block a merge on a leg of
@@ -233,6 +270,14 @@ item.
   (`.claude/commands/create.md`) — invoking it authorizes creating the items already named/agreed in
   the current session immediately, with no scratch file in between. Everything else in this section
   stands unchanged: `temp_md/` stays git-ignored, and the default no-command path still stages a draft.
+* **`depends-on` is staged in the same machine-readable form it is later read in (§11), not left
+  formless or written as free prose (e.g. a bold "Depends on:" sentence).** Its first line is either
+  `depends-on: #12, #15` or `depends-on: none`; free prose is allowed only on the lines that follow it.
+  This applies to every work item staged here, an Issue exactly like a Task (§2).
+* **Creation-time consequence.** An item staged with `depends-on` naming at least one dependency that is
+  still open at staging time is created carrying the `blocked` label (§3) — the Architect adds it as
+  part of the same creation step, never as a follow-up. An item whose `depends-on: none`, or whose named
+  dependencies are all already closed, is created without it.
 * **Where the project uses milestones** (`project_params.md`, "Milestones"; a project whose slot there
   records `none: this project cuts no releases` has no such field, and this bullet does not bind it —
   no override needed for that one field alone), **the staged item list carries a mandatory `milestone`
@@ -392,13 +437,17 @@ the manual `/clear`-per-role flow stays valid.
   every newly admissible Task (below) — and dispatch the whole frontier as **one parallel batch**
   (several `Agent` calls in a single message); wait for all of them; apply each Task's coupled
   `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below);
-  recompute the frontier. Repeat until it is empty. **The round barrier is accepted and named:** a slow
-  stage holds its round — continuous, per-Task scheduling is out of scope.
+  recompute the frontier — including removing `blocked` (§3) from any Task that just became admissible.
+  Repeat until it is empty. **The round barrier is accepted and named:** a slow stage holds its round —
+  continuous, per-Task scheduling is out of scope.
 * **Admissibility.** A Task is admissible when every iid named in its `depends-on:` field is **closed**.
-  `blocked` (§3) stays a derived, orthogonal visual marker; the description field is authoritative. The
-  field's machine-readable form is fixed: its first line is either `depends-on: #12, #15` or
-  `depends-on: none` — free prose is allowed only on the lines that follow it. An unparseable or absent
-  value is **HALT-and-ask**, never a guess (`manifesto.md` §3).
+  `blocked` (§3) stays a derived, orthogonal marker — *derived* means mechanically computed from
+  `depends-on` on the fixed rule of §3/§7 (added at creation when a named dependency is still open,
+  removed by the close sweep or this round's frontier recompute), never optional decoration and never
+  set or left off at an acting role's discretion. The description field is authoritative. The field's
+  machine-readable form is fixed: its first line is either `depends-on: #12, #15` or `depends-on: none`
+  — free prose is allowed only on the lines that follow it. An unparseable or absent value is
+  **HALT-and-ask**, never a guess (`manifesto.md` §3).
 * **An overlapping file surface is a dependency**, recorded with an explicit `depends-on` at planning
   time. The scheduler never infers one — a gate does not plan — so an un-recorded overlap is a planning
   defect, and a run is entitled to assume the graph it was handed is complete. **A cycle in the graph

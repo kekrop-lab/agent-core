@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.14.0 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -91,15 +91,24 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 
 ## Blocked-Label Sweep (Part of Every Task Close)
 
-Closing a Task, the Architect runs a single global query — every **open** item carrying the `blocked`
-label (exact query per the consumer's `.claude/project_params.md` label vocabulary, e.g.,
-`state=opened&labels=blocked`)
-— and re-reads each one's `depends-on:` field in the description; the Architect removes the `blocked`
-label from an item only where **every** referenced dependency is now closed.
+Closing a Task, the Architect audits `blocked` in **both directions**, each its own single global
+query — neither walk follows a link graph, and neither depends on remembering which item to start the
+walk from:
 
-This traversal is **link-discipline-independent and self-auditing**: an open item still carrying
-`blocked` whose dependencies are all closed is by definition a procedure violation, not a lookup miss.
-The global-query form removes the dependence on remembering to start the walk from the right node.
+* **Stuck-label skew.** Query every **open** item carrying the `blocked` label (exact query per the
+  consumer's `.claude/project_params.md` label vocabulary, e.g., `state=opened&labels=blocked`) and
+  re-read each one's `depends-on:` field in the description; remove `blocked` from an item only where
+  **every** referenced dependency is now closed.
+* **Missing-label skew.** Query every **open** item with no label filter — a label-scoped query cannot
+  see this skew by construction — and read its `depends-on:` field; where at least one referenced
+  dependency is still open and the item does not already carry `blocked`, add the label (§3, §7 of
+  `.claude/workflow.md`). This is the skew a stuck-label-only sweep leaves invisible: an item whose
+  `blocked` was never applied at creation has no label for a label-scoped query to find.
+
+This traversal is **link-discipline-independent and self-auditing on both skews**: an open item still
+carrying `blocked` whose dependencies are all closed, or an open item with a live dependency and no
+`blocked` label, is by definition a procedure violation, not a lookup miss. The global-query form
+removes the dependence on remembering to start the walk from the right node, in either direction.
 
 ## Parent-Issue Closure Sweep (Part of Every Task Close)
 

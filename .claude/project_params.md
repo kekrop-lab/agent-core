@@ -121,7 +121,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-10
-  (re-checked at the `v1.14.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.14.1` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -212,6 +212,10 @@ project's default interactive role is **Architect**, which is what `architect-de
   (step 1) — named here without quoting its current value, since a copy would be stale the moment the
   next tag is cut. The `agent-core@<tag>` mention inside `.gitlab-ci.yml`'s managed block is regenerated
   by `bootstrap.sh` and is never hand-edited.
+* **No other hand-written current-version claim is permitted anywhere in prose** — the current version
+  is quoted nowhere except that one `TAG=` line. A machine-written `VENDORED from agent-core@vX.Y.Z`
+  header and a historical mention (a backfilled milestone, "since the `v1.7.0` re-vendor", the
+  patch-bump list below) are not claims about the *current* state and stay untouched (Task #119).
 * Release-verification recipe at the target version: **none — there is nothing to build.**
 * Publish/deploy after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
   `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.

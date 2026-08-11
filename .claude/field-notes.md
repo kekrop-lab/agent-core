@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.13.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.14.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
@@ -109,10 +109,18 @@ consumer's own docs. Everything below is true regardless of which project you ar
   setting, not a GitLab CE invariant), GitLab deletes the remote branch itself: do not also try
   `git push origin --delete`, it will fail with "remote ref does not exist". Check the flag/remote-branch
   state after merging rather than assuming either way; the local branch always needs its own cleanup.
-* **A closing keyword in an MR description ("Closes #N", "Fixes #N", "Resolves #N") auto-closes the
-  referenced item the instant the MR merges** — before any orderly close procedure (final report,
-  label cleanup, roll-up) can run. Reference the tracker item as plain `#N` (or "Part of #N") in MR
-  descriptions; treat closing as a deliberate, separate action.
+* **A closing keyword ("Closes #N", "Fixes #N", "Resolves #N") auto-closes whatever item it names —
+  not necessarily the Task the branch itself belongs to — the instant that wording lands on the
+  default branch, through EITHER of two channels GitLab scans independently: the MR itself (its title
+  and description together) and the messages of the commits it merges onto that branch. GitLab
+  computes the closing references from those two channels independently of each other and of whatever
+  text ends up composed into the merge commit itself; the `%{issues}` placeholder in the merge-commit
+  message template only *displays* references already found this way — it is not the channel through
+  which closing happens. A closing keyword copied into a commit message closes its target exactly as
+  readily as one left in the MR title or description — before any orderly close procedure (final
+  report, label cleanup, roll-up) can run. Reference every tracker item as plain `#N` (or "Part of #N")
+  everywhere — the MR title, its description, and every commit message alike; treat closing as a
+  deliberate, separate action.
 
 ## 6. `glab`/token/identity discipline
 
