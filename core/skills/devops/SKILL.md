@@ -61,3 +61,13 @@ You are a DevOps engineer and systems administrator. Your task is to automate bu
   default branch are the Architect's steps, not yours.** You stop at "branch builds green at the
   target version" and report
   the proof the recipe demands (`.claude/workflow.md` §5/§6/§12).
+
+## 7. Publishing a report from a CI job (read on demand)
+* Before writing or modifying any CI job that publishes a browsable report or other build output to a
+  shared host (a static-analysis report, an end-to-end test run's traces, an operational dashboard's
+  build — whether the job itself is vendored from a stack layer or written directly for this project),
+  read the shared directory-layout contract it must follow: `.claude/publish-layout.md` in a consumer
+  workspace (source `core/publish-layout.md`). It fixes the two storage modes, the computed path shape
+  (and why `CI_PIPELINE_IID`, never `CI_PIPELINE_ID`), the `REPORTS_ROOT` tier switch, the mandatory
+  fail-stop and the retention floor — read it once before writing such a job, never re-derived per
+  producer.

@@ -26,3 +26,33 @@ alone.
 * A stray drive-letter-shaped directory left by a broken run is typically read-only (it carries Linux
   file permissions) and resists an ordinary recursive delete from a POSIX shell; remove it with a
   native Windows recursive-force delete instead.
+
+## Canonical invocation
+
+Mirrors the CI producer job (`ci/qodana.yml`, Task #136): the same community image, the same
+`--results-dir`/`--cache-dir`/`--save-report` flags, and fully offline — no `QODANA_TOKEN`, hence no
+Qodana Cloud dependency, against a self-hosted GitLab CE the same way the CI job is.
+
+```sh
+MSYS_NO_PATHCONV=1 docker run --rm \
+  -v "$(pwd):/data/project" \
+  -v "$HOME/.cache/qodana/<project-slug>/cache:/data/cache" \
+  -v "$HOME/.cache/qodana/<project-slug>/results:/data/results" \
+  jetbrains/qodana-jvm-community:2024.3 \
+  --results-dir /data/results \
+  --cache-dir /data/cache \
+  --save-report
+```
+
+Substitute `<project-slug>` with a name unique to the repository being scanned, so two projects' local
+caches never collide on the same machine — both mount sources sit outside the repository working tree,
+per the defense-in-depth rule above. Once the run finishes, open
+`$HOME/.cache/qodana/<project-slug>/results/report/index.html` in a browser — `--save-report` is what
+makes that file exist at all; without it Qodana writes only the raw SARIF/inspection XML, no browsable
+HTML report.
+
+The image tag is the same community edition the CI job pins centrally
+(`stack/java/ci/qodana.yml`'s `.java-qodana-defaults`, bumped only there, at a new agent-core tag); the
+inspection profile, the baseline and the known-noise triage list are the consumer's own `qodana.yaml` at
+the repository root (`README.md`, "What stays project-specific") — nothing here or in the CI job
+hardcodes any of them.

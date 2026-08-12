@@ -572,14 +572,18 @@ the manual `/clear`-per-role flow stays valid.
      its tag (e.g. `v<X.Y.Z>.md`), inside whatever directory the project designates for the purpose
      (recorded in `project_params.md`), holding one entry per shipped item that gives a consumer
      something to actively decide — a value to set, a hook to fill in, a default that changed under
-     them — never a restatement of what merely changed. Where a project keeps one, walk the same
-     reconciled milestone's closed Tasks and read each one's closing report (`task-close.md`) for its
-     recorded adoption-entry answer: a Task that introduced a consumer-facing knob records, at its own
-     close, either the entry text already drafted in the project's own fixed shape for such entries, or
-     an explicit "no entry needed" with its reason. This step **collects** those recorded answers; it
-     never authors an entry from the diff or the milestone list itself — the knowledge belongs to the
-     Task that shipped the knob, not to whoever runs this checklist, and re-deriving it here would be
-     archaeology, not collection. Where at least one collected entry is non-empty, create (or extend)
+     them — never a restatement of what merely changed. **Where the decision an entry describes can only
+     be acted on by running something, the entry carries that command itself, verbatim and ready to
+     run — never a description of it:** an entry that says a new capability is available and leaves the
+     reader to reconstruct the invocation has not been written, it has been announced. Where a project
+     keeps one, walk the same reconciled milestone's closed Tasks and read each one's closing report
+     (`task-close.md`) for its recorded adoption-entry answer: a Task that introduced a consumer-facing
+     knob records, at its own close, either the entry text already drafted in the project's own fixed
+     shape for such entries, or an explicit "no entry needed" with its reason. This step **collects**
+     those recorded answers; it never authors an entry from the diff or the milestone list itself — the
+     knowledge belongs to the Task that shipped the knob, not to whoever runs this checklist, and
+     re-deriving it here would be archaeology, not collection. Where at least one collected entry is
+     non-empty, create (or extend)
      this release's file from them; where none is, the file stays absent — a missing file is the normal,
      majority case for most releases, not a gap to explain away. No CI job needs to assert that a release
      has such a file: a missing one is legitimate and common, so a presence-only check would just be

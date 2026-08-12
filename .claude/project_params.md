@@ -41,11 +41,15 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
   **Not provisioned** by `provision-tracker.sh` (its own "WHAT IS DELIBERATELY NOT PROVISIONED" block
   excludes `repo::*`, since a project-level copy would shadow the shared group label); it exists here
   because the group carries it.
-* Closing is a *state*, not a label — but `status::closed` and `status::in-progress` nevertheless exist
-  on project `3` as GitLab auto-created artifacts. This project **does** route Tasks to
-  `status::closed` as the terminal stage, so it is present here by accident of history and a freshly
-  provisioned project would not have it. Recorded as the discrepancy it is; resolving it (drop it from
-  the route, or add it to the script) is a separate decision.
+* Closing is a *state*, not a label, and — since the `v1.16.0` adoption of the vendored terminal step
+  (`workflow_overrides.md` §3) — no terminal `status::*` label exists on this project at all: closing an
+  Issue/Task now removes its current `status::*` label and adds none. `status::closed` and
+  `status::in-progress` (both GitLab auto-created artifacts; `status::in-progress` was never used here —
+  see the `status::` bullet above) were swept off every Issue and Task and then deleted from project `3`
+  at that same adoption. Deleting a label anonymizes its history rather than erasing it: every surviving
+  `resource_label_events` row that named either label now reads `label: null` (`field-notes.md` §1) — a
+  cost accepted deliberately, on the record, in exchange for the vocabulary no longer contradicting the
+  vendored model.
 
 ## 3. Branching & concurrency (`workflow.md` §4)
 
@@ -154,7 +158,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-12
-  (re-checked at the `v1.16.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.17.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here

@@ -11,14 +11,27 @@ Cut from `docs/reference.md`, `## bootstrap.sh — flag reference and mechanics`
 mechanically."
 
 The **VENDORED header** is written in each file's own comment syntax — an HTML comment for markdown, `#`
-for shell **and for YAML** (a layer's own `ci/*.yml` CI job fragment, see "CI job fragments" below — YAML
+for shell, **for YAML** (a layer's own `ci/*.yml` CI job fragment, see "CI job fragments" below — YAML
 has no `<!-- -->` syntax, so the default HTML-comment case would land invalid YAML the instant such a file
-is vendored), `//` for JavaScript — and placed after a shebang line or a markdown frontmatter block when
-there is one, so a vendored script stays executable and a vendored `SKILL.md` keeps its frontmatter
-first. One carve-out: a `.txt` hook payload (e.g. `tooling/hooks/architect-default.txt`) gets no header
-at all, because that file is read verbatim into a live session's stdout (a SessionStart hook) and there
-is no plain-text comment syntax that would stay invisible there — it is still hashed as-is into the
-manifest and stays covered by the drift guard, so nothing is lost; the header was informational only.
+is vendored) **and for `.conf`** (the `# ` case exists for any `.conf` this script vendors, e.g. an nginx
+config — nginx has no `<!-- -->` syntax either, and stamping one does not merely fail to parse as some
+other format: the daemon refuses to start outright on the resulting "unknown directive" the moment the
+file is actually used; the case was added for `reports-host/nginx.conf`, Task #137, and stays generic and
+correct now that that file is gone, Task #140 — see the "worked example" paragraph below for why the case
+list works this way in general), `//` for
+JavaScript — and placed after a shebang line or a markdown frontmatter block when there is one, so a
+vendored script stays executable and a vendored `SKILL.md` keeps its frontmatter first. One carve-out: a
+`.txt` hook payload (e.g. `tooling/hooks/architect-default.txt`) gets no header at all, because that file
+is read verbatim into a live session's stdout (a SessionStart hook) and there is no plain-text comment
+syntax that would stay invisible there — it is still hashed as-is into the manifest and stays covered by
+the drift guard, so nothing is lost; the header was informational only.
+
+`header_for()`'s case list is therefore not "every extension not named falls back safely to HTML
+comments" — the default case is only correct for formats that genuinely understand `<!-- -->` (markdown
+being the common one). Adding a new vendored file of some other format means checking, before relying on
+the default, whether that format's own comment syntax needs its own case here first — `.conf` is the
+worked example: it silently produced an invalid file (confirmed empirically, not merely by reading the
+`case` statement) until its own `# ` case was added.
 
 The **executable bit** is carried across both ways for files that have it at the tag: a filesystem
 `chmod +x`, and — when the target is a git working tree — an explicit `git add --chmod=+x` **in the

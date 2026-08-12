@@ -1,0 +1,176 @@
+# java-qodana — this layer's own Qodana (JetBrains IDE-inspection) producer
+# job for stack/java (Task #136). It is the EXPENSIVE leg of the two-tier
+# quality gate (manifesto.md, commit & push discipline): `java-verify`
+# (ci/java-verify.yml) runs on every commit, this job runs only on
+# merge-request pipelines (`rules:` below) — a multi-minute static-analysis
+# pass demanded on every push is not honoured in practice and would be
+# neutralised with `allow_failure: true` within a week, the unmeasurable-gate
+# failure mode the two-tier split exists to avoid.
+#
+# What this job deliberately does NOT carry (stack/java/README.md, "What
+# stays project-specific"): the inspection profile, the baseline, and the
+# known-noise triage list. Qodana's own config file, `qodana.yaml` at the
+# consumer's repository root, is where those live — auto-discovered by the
+# `qodana` CLI with no flag from this job. A consumer that vendors this
+# fragment and writes no `qodana.yaml` simply gets Qodana's own defaults (no
+# baseline, no excludes); that is the consumer's choice, never this layer's.
+#
+# Community linter image, pinned centrally so a consumer only ever picks up
+# a bump by re-vendoring at a new agent-core tag — never a floating
+# `:latest`, which would make "which Qodana version actually ran"
+# unrecoverable from the pipeline alone. "Community" is a real, distinct
+# edition: jetbrains/qodana-jvm-community carries no license-key requirement
+# and no paid tier — a markdown layer must not carry a licensing obligation
+# into every consumer that vendors it. Never repoint QODANA_IMAGE at a paid
+# linter image through either parameterization channel below.
+#
+# No Qodana Cloud dependency: QODANA_TOKEN is never declared anywhere in
+# this fragment. The `qodana` CLI only attempts a Cloud upload when that
+# token is present — simply never wiring it keeps this job fully offline,
+# against a self-hosted GitLab CE, the same way stack/java/qodana.md's local
+# recipe is.
+#
+# The image is run AS the job's own `image:` (entrypoint overridden to a
+# no-op so GitLab's own command dispatch runs `script:` below instead of the
+# image's default analysis-on-container-start behaviour) — the same
+# two-hidden-job split (`.java-qodana-defaults` + a project-owned hook) and
+# the same `extends: [defaults, project]` ordering `ci/java-verify.yml`
+# already established and verified live on this GitLab CE (Task #121, see
+# that file's own header for the proof): the LAST-listed extends: target
+# wins on a colliding key, which is what lets a filled-in
+# `.java-qodana-project` hook actually override `QODANA_IMAGE` /
+# `QODANA_REPORTS_PUBLIC_URL` rather than only add to them.
+#
+# Publish-layout contract (core/publish-layout.md, vendored twin
+# .claude/publish-layout.md): this job is a PER-RUN producer under the fixed
+# <tool> name "qodana" — one directory per pipeline
+# ($REPORTS_ROOT/qodana/$CI_PROJECT_PATH/pipeline-$CI_PIPELINE_IID/), a
+# `latest/` refreshed alongside it, retention keeping the last N per (tool,
+# project) with the mandatory floor that the newest publish is never itself
+# pruned, and the mandatory loud fail-stop when REPORTS_ROOT is set but not
+# actually mounted. REPORTS_ROOT unset (no report host set up on this
+# instance) costs a consumer nothing extra: the publish step below simply
+# does not run, and the report still ships as an ordinary job artifact
+# (below) — that is the whole of the tier switch, no second variable, no
+# per-producer opt-out.
+#
+# CI_PIPELINE_IID, never CI_PIPELINE_ID, in the publish path, the
+# environment name AND the environment url alike — CI_PIPELINE_ID resolves
+# to nothing inside `environment:name`, silently collapsing every pipeline's
+# environment onto the same empty-segment name (core/publish-layout.md,
+# "Use CI_PIPELINE_IID, never CI_PIPELINE_ID").
+#
+# The retention count (N) is deliberately NOT a job-level `variables:` key:
+# core/publish-layout.md is explicit that N is a per-tool default, set once
+# for every project that vendors this job, never a per-repository knob — a
+# value living in `variables:` would be reachable through the ordinary
+# CI/CD-variable channel and stop being that. It is a literal inside the
+# script below instead; bump it here, in this vendored fragment, the same
+# way the pinned image is bumped, never per-consumer.
+#
+# The report is ALWAYS a job artifact (`artifacts: when: always`, so a
+# fail-threshold breach — should a consumer's own qodana.yaml declare one —
+# still uploads the report instead of discarding it), with its own
+# `expire_in:` — the transport's backstop, never the archive of record
+# (core/publish-layout.md, "Artifact expire_in"). Where REPORTS_ROOT is set,
+# the publishing host's own copy is the durable one; the two lifetimes are
+# independent, exactly as that section describes.
+.java-qodana-defaults:
+  image:
+    name: $QODANA_IMAGE
+    entrypoint: [""]
+  variables:
+    # Community edition, JVM linter (Java/Kotlin/Groovy) — see the header
+    # above for why this is the only image family this job may ever pin.
+    QODANA_IMAGE: "jetbrains/qodana-jvm-community:2024.3"
+    # Base URL of the consumer's own report host (a separate instance
+    # prerequisite, never vendored here — docs/reports-host.md in the
+    # agent-core source; see this job's own `environment:` block below).
+    # Empty by default: a consumer whose instance has no report host set up
+    # gets a View button whose link does not resolve — harmless, and the
+    # honest state for "nothing is published anywhere public yet". Set
+    # through either parameterization channel once a report host exists.
+    QODANA_REPORTS_PUBLIC_URL: ""
+
+java-qodana:
+  # Defaults first, project hook second — see the header above; reversing
+  # this list silently flips back to "hook can only add, never override",
+  # exactly the trap ci/java-verify.yml's own header documents for the same
+  # ordering. Do not reorder it.
+  extends: [.java-qodana-defaults, .java-qodana-project]
+  stage: verify
+  rules:
+    # Merge-request pipelines only, never every push — the two-tier gate
+    # this job's own header explains. Any other pipeline source (an
+    # ordinary branch push, a schedule, a tag) simply does not run this job
+    # at all; java-verify's cheap leg still runs regardless.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  environment:
+    # Dynamic, one environment per pipeline — CI_PIPELINE_IID in the name
+    # and the url alike, exactly like the publish directory in `script:`
+    # below, so the three always agree (core/publish-layout.md).
+    name: qodana/$CI_PROJECT_PATH/pipeline-$CI_PIPELINE_IID
+    url: $QODANA_REPORTS_PUBLIC_URL/qodana/$CI_PROJECT_PATH/pipeline-$CI_PIPELINE_IID/report/index.html
+  artifacts:
+    # Always — see the header above. GitLab does not fail the job when an
+    # artifacts path matches nothing (the same "opt-in, no failure" shape
+    # ci/java-verify.yml already relies on for its own JaCoCo glob): a run
+    # that crashed before writing anything under `qodana/` simply uploads
+    # no artifact, silently, rather than failing the upload step itself.
+    when: always
+    expire_in: "14 days"
+    paths:
+      - qodana/
+  script:
+    - |
+      # --results-dir/--cache-dir kept OUTSIDE the repository working tree
+      # (the same defense-in-depth rule stack/java/qodana.md states for the
+      # local recipe) even though the MSYS mount-rewriting trap that rule
+      # exists for is Windows/Git-Bash-specific and does not apply to this
+      # Linux job container. --save-report is what makes the browsable
+      # `report/index.html` this job's `environment:url` above points at
+      # actually exist — without it Qodana writes only the raw
+      # SARIF/inspection XML. QODANA_TOKEN is never set (see the header
+      # above): the run stays fully offline.
+      set +e
+      qodana \
+        --results-dir "$CI_PROJECT_DIR/qodana" \
+        --cache-dir /tmp/qodana-cache \
+        --save-report
+      QODANA_EXIT=$?
+      set -e
+    - |
+      # Publish step — conditional on REPORTS_ROOT alone (the tier switch,
+      # core/publish-layout.md). Runs regardless of QODANA_EXIT: a
+      # fail-threshold breach (should the consumer's own qodana.yaml
+      # declare one) still produced a report worth publishing.
+      if [ -n "$REPORTS_ROOT" ]; then
+        if [ ! -d "$REPORTS_ROOT" ] || [ ! -w "$REPORTS_ROOT" ]; then
+          echo "ERROR: REPORTS_ROOT=$REPORTS_ROOT is set but not mounted (or not writable) in this job - refusing to report success having published nothing" >&2
+          exit 1
+        fi
+        if [ -d qodana/report ]; then
+          PARENT="$REPORTS_ROOT/qodana/$CI_PROJECT_PATH"
+          DEST="$PARENT/pipeline-$CI_PIPELINE_IID"
+          LATEST="$PARENT/latest"
+          mkdir -p "$DEST"
+          cp -r qodana/. "$DEST/"
+          rm -rf "$LATEST"
+          mkdir -p "$LATEST"
+          cp -r qodana/. "$LATEST/"
+          # Retention: keep the last N pipeline-* directories for this
+          # (tool, project) pair, newest first — N is a per-tool default
+          # (see the header above), not a per-repository knob. The
+          # mandatory floor (core/publish-layout.md: the newest publish is
+          # never itself pruned) holds structurally here: `ls -t` always
+          # lists the directory just written first, and pruning only ever
+          # removes entries AFTER the first N.
+          N=10
+          ls -1dt "$PARENT"/pipeline-*/ 2>/dev/null | tail -n "+$((N + 1))" | while IFS= read -r old; do
+            rm -rf -- "$old"
+          done
+        else
+          echo "WARNING: no qodana/report directory found (the scan produced nothing publishable this run) - nothing copied to REPORTS_ROOT" >&2
+        fi
+      fi
+    - exit $QODANA_EXIT

@@ -94,6 +94,17 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `SKILL.md` auto-reads, generically, naming no stack — plus a human-facing `README.md` (prerequisites,
   contents) that is never auto-read. A role's own `project_patterns.md` stays per-project, for facts
   the stack layer genuinely cannot know.
+* **The report-publishing host is not a layer at all, unlike everything above.** It used to be —
+  `reports-host/`, vendored once per GitLab instance rather than into a project repository — but that
+  shape forced a question with no good answer (which repository owns infrastructure vendored nowhere in
+  particular), and was retired (Task #140): a report host is now documented as an **instance
+  prerequisite**, the same category as the runner's own `config.toml`, never vendored anywhere — see
+  [`docs/reports-host.md`](reports-host.md) for the host contract, a self-contained compose block and
+  verification steps. One mechanical trace of the deleted layer survives on purpose, unrelated to its
+  removal: `bootstrap.sh`'s `header_for()` still carries the `*.conf` VENDORED-header case the layer's
+  `nginx.conf` needed (nginx has no `<!-- -->` comment syntax) — see
+  [`docs/internals.md`](internals.md#vendoring-mechanics); that fix is generic and correct independently
+  of the layer that prompted it.
 * **Any layer's own CI jobs — `<layer>/ci/*.yml`.** A layer that has something executable to *run* in
   CI (not just instructions to read) ships it as one or more top-level files directly under its own
   `ci/` directory — `core/ci/*.yml`, `tooling/ci/*.yml`, `stack/<name>/ci/*.yml` are all the same

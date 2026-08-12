@@ -861,11 +861,21 @@ HEADER_TEXT="VENDORED from agent-core@$TAG — do not edit here; open a task in 
 # fragment (`<layer>/ci/*.yml`, spliced into the consumer's `.gitlab-ci.yml`
 # verbatim by wire_gitlab_ci() below) must never be stamped with the default
 # HTML-comment header — that would land as invalid YAML the instant it is
-# vendored, whether or not it is ever spliced.
+# vendored, whether or not it is ever spliced. `.conf` gets the same `# `
+# syntax as `.sh`/`.yml` for the same reason again: an nginx config file has
+# no `<!-- -->` comment syntax either, and stamping one would make the
+# daemon refuse to start on "unknown directive" the moment the file is
+# actually used, not merely fail to parse as some other format (the case was
+# added for reports-host/nginx.conf, Task #137; that file is gone since Task
+# #140, but the rule stays — it is generic and applies to any `.conf` this
+# script vendors, not to one file in particular). Add a case here, never let
+# a new extension fall through to the HTML-comment default without checking
+# first whether that target format understands `<!-- -->` at all.
 header_for() {
   case "$1" in
     *.sh|*.bash) printf '# %s' "$HEADER_TEXT" ;;
     *.yml|*.yaml) printf '# %s' "$HEADER_TEXT" ;;
+    *.conf) printf '# %s' "$HEADER_TEXT" ;;
     *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
     *) printf '<!-- %s -->' "$HEADER_TEXT" ;;

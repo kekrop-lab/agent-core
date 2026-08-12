@@ -158,17 +158,42 @@ source to see what you need to decide.
 You must review and make decisions on all adoption items **before merging the bump-MR** — once it merges,
 the decisions are already in the default branch and changes are harder to reason about.
 
+### New layers — if present (Task #139)
+
+If a layer became available somewhere in the sync range and this working copy has not vendored it, and
+had not vendored it before that range began either, it is printed above between `=== agent-core new
+layers ===` and `=== end agent-core new layers ===` markers — one `**New layer -- <name>**` section per
+layer, naming the tag it first appeared at and carrying the exact, runnable `bootstrap.sh` invocation
+that adopts it (your current `--target`/`--tag`/`--source-url` plus your full existing `--layers` set
+with the new one added — `--layers` is a **set**, not an addition, so this printed command is already
+complete; never hand-shorten it to just the new layer name, that would prune every layer you already
+vendor).
+
+**A layer you already had the option to vendor and did not take is never reported again** — only a layer
+that is genuinely new since your last sync appears here. Seeing nothing between these markers does not
+mean no optional layers exist; it means none of them are *new*.
+
+**This command never runs the printed command for you.** Presenting the option and letting you decide is
+the whole point — read what the layer is for (follow `docs/reference.md`'s "The layer seam" in the
+agent-core source, or the layer's own `README.md`, e.g. `stack/java/README.md`), then run the command
+yourself, in a separate step, only if you want it.
+
+You must review any reported new layer **before merging the bump-MR**, same as an adoption note — once it
+merges, the decision has already been skipped past rather than made.
+
 ### Results
 
 * **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
   left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —
-  see `tooling/sync-instructions.sh`'s own header). No adoption notes to review (already at that tag).
-* **New sync with no adoption notes** — a bump-MR was opened, `chore/agent-core-<tag>` → the default branch.
-  **Review its diff under `.claude/` before merging** — instructions are never hand-edited in a consumer, only
-  synced (see `.claude/instructions.yml`). This command never merges the MR for you. For a variant
-  that also merges it and returns the working copy to the default branch, see
+  see `tooling/sync-instructions.sh`'s own header). No adoption notes and no new-layer report to review
+  (already at that tag).
+* **New sync with no adoption notes and no new layers** — a bump-MR was opened, `chore/agent-core-<tag>`
+  → the default branch. **Review its diff under `.claude/` before merging** — instructions are never
+  hand-edited in a consumer, only synced (see `.claude/instructions.yml`). This command never merges the
+  MR for you. For a variant that also merges it and returns the working copy to the default branch, see
   `/sync-instructions-turnkey`.
-* **New sync with adoption notes** — a bump-MR was opened with adoption notes printed above. Read them
-  (required, see "Adoption notes — if present" above), make your decisions, review the diff under
-  `.claude/`, then manually merge the MR in GitLab. Use `/sync-instructions-turnkey` if you want a variant
-  that surfaces adoption notes and merges all in one step.
+* **New sync with adoption notes and/or new layers** — a bump-MR was opened with adoption notes and/or a
+  new-layer report printed above. Read them (required, see "Adoption notes — if present" and "New layers
+  — if present" above), make your decisions, review the diff under `.claude/`, then manually merge the MR
+  in GitLab. Use `/sync-instructions-turnkey` if you want a variant that surfaces both and merges all in
+  one step.

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.15.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -132,6 +132,11 @@ its own Task.
 * **Closing is a *state* of the work item, not a label.** A finished Task is closed in the tracker; the
   lifecycle above deliberately has no `status::done`/`status::closed`. (Some instances auto-create such
   a label anyway — if the project genuinely uses one, it is recorded in `project_params.md`.)
+  **The terminal step this implies: at close, the item's current `status::*` is removed and no new one
+  is added.** A closed item carries no stage label at all — leaving the last one on makes a
+  status-filtered board keep reading a finished Task as still in flight. A project that deliberately
+  routes closed items to a terminal status label instead records that choice, and its reason, in
+  `workflow_overrides.md` §3.
 * `status::awaiting-answer` is **load-bearing**: the portable layer parks Tasks there on an escalation
   and on a rework-cap breach (§11). Do not drop it.
 * **`blocked` is a rule, not a description.** The **Architect** adds it to a work item at

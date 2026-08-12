@@ -36,7 +36,11 @@ its question on its own:
   section does not apply to them and move on without reading the rest of it.
 * **What to decide** — the concrete action available: a value to set, a hook to fill in, a file to
   create, a setting to flip. Phrased as something the reader actually does, not as a restatement of
-  "what appeared".
+  "what appeared". **Where the only way to act on it is to run something, this field carries that
+  command itself, verbatim and ready to paste** — never a description the reader has to turn back into
+  an invocation (`workflow.md` §12 step 8 and `task-close.md`'s adoption-entry section state the same
+  requirement for the entry this field belongs to). An entry that says a new capability is available and
+  stops there has not told the reader what to decide; it has only told them something happened.
 * **What happens if it is ignored** — load-bearing, never omitted. This is what separates "must act"
   from "safe to skip": for most items, ignoring it is completely safe and this line should say so
   plainly (e.g. "nothing changes; the previous behavior is preserved") — silence here would leave a

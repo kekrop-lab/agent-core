@@ -35,12 +35,18 @@ live in `project_params.md` §2.
 
 ## 3. Status Lifecycle — override
 
-The observed route here, without exception, is
-`status::backlog` → `status::impl` → `status::review` → `status::closed`. `status::planning` and
-`status::awaiting-answer` are legitimate stops on it; the latter is load-bearing, exactly as the
-vendored §3 says. `status::tests` and `status::verify` are never entered — QA is not dispatched (§11) —
-and `status::closed` is used as the terminal stage despite the vendored §3's "closing is a state, not a
-label", for the historical reason recorded in `project_params.md` §2.
+The observed route here is `status::backlog` → `status::impl` → `status::review`, ending with the
+vendored terminal step applied exactly as written: at close, the item's current `status::*` label is
+removed and no new one is added. `status::planning` and `status::awaiting-answer` are legitimate stops
+on it; the latter is load-bearing, exactly as the vendored §3 says. `status::tests` and `status::verify`
+are never entered — QA is not dispatched (§11).
+
+Until the `v1.16.0` self-re-vendor this project deviated here, routing Tasks to `status::closed` as a
+terminal label instead of following the vendored terminal step. That deviation was retired at the
+`v1.16.0` adoption: `status::closed` and the dead `status::in-progress` were both swept off every
+Issue/Task and deleted from the project (`project_params.md` §2 records the label-vocabulary end state
+and the history-anonymization cost that deletion accepted). This project now follows the vendored
+terminal step with no deviation.
 
 Ownership, the handoff mechanic and the additive-only label rule are NOT overridden: vendored §3 applies
 in full.

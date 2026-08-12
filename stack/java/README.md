@@ -17,26 +17,27 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 
 ## What this layer contains
 
-Six stack-specific content files, each an instance of a portable `core/` contract for one role; one
-executable CI job fragment (Task #105); plus the two plug-in files this README belongs to:
+Six stack-specific content files, each an instance of a portable `core/` contract for one role; two
+executable CI job fragments (Task #105, Task #136); plus the two plug-in files this README belongs to:
 
 | file | portable counterpart it instances |
 |---|---|
 | `testing.md` | the `qa`/`coder`/`reviewer` test-stack, unit/integration split and execution-oracle contract |
 | `build-gates.md` | the `devops`/Architect compiler-gate, surefire/failsafe and version-single-sourcing template |
 | `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint (Task #107) |
-| `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics |
+| `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics, canonical local invocation |
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |
 | `tech-writer.md` | the `tech-writer` role's doc-comment format and contract vocabulary |
 | `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`, Task #105) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
+| `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`, Task #136), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
 
 No renames: the six content files keep the names and shapes they already have (or, for `maven-parent.md`,
-the name it was created with); `index.md` only routes to them. `ci/java-verify.yml` is additionally
+the name it was created with); `index.md` only routes to them. Every `ci/*.yml` file here is additionally
 discovered and spliced by `bootstrap.sh` itself (`docs/reference.md`, "The layer seam") — a mechanism
 that walks `<layer>/ci/*.yml` directly and does not go through `index.md` at all, so the `index.md` row
-for it is purely for a role's own reading, same as any other row.
+for each of them is purely for a role's own reading, same as any other row.
 
 ## Parameterizing `java-verify` (Task #121)
 
@@ -99,6 +100,23 @@ See `ci/java-verify.yml`'s own header comment for why the job had to be split in
 `.java-verify-defaults` plus the job body itself for the hook to be able to override anything at all
 (rather than only add to it), and for the live-instance proof of the `extends:` precedence this relies
 on.
+
+## Parameterizing `java-qodana` (Task #136)
+
+Same two channels as `java-verify` above, same non-interchangeable split: a project CI/CD variable can
+only substitute the *value* of `QODANA_IMAGE` or `QODANA_REPORTS_PUBLIC_URL`; the project-owned hook,
+`.java-qodana-project` (seeded the same "only when absent" way as `.java-verify-project`), can do
+anything durable the variable channel cannot — add `rules:`, `tags:`, `before_script:`, or replace
+`image`/`variables:`/`cache:` wholesale, per the same `extends:` deep-merge mechanics `ci/java-verify.yml`
+already documents and this job reuses unchanged.
+
+`java-qodana` additionally reads `REPORTS_ROOT` — not a job-declared variable at all, but the tier switch
+`core/publish-layout.md` defines: unset, the publish step simply does not run and the report still ships
+as an ordinary job artifact; set, the report is also copied into `$REPORTS_ROOT` under that document's
+path shape, with `latest/` refreshed and retention pruned. Which value a given GitLab instance's
+`REPORTS_ROOT` actually holds, and the report host set up on that instance to mount it, are
+project/instance facts this layer carries no opinion on — see `core/publish-layout.md` for the full
+contract.
 
 ## What stays project-specific
 

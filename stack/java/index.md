@@ -11,6 +11,7 @@
 | devops | maven-parent.md | always |
 | architect | maven-parent.md | always |
 | devops | ci/java-verify.yml | always |
+| devops | ci/qodana.yml | always |
 | devops | qodana.md | on-demand: at the merge/freeze inspection checkpoint |
 | architect | qodana.md | on-demand: at the merge/freeze inspection checkpoint |
 | devops | devops.md | always |
