@@ -99,11 +99,13 @@ commands themselves:
   exits 0 straight through to the clean-success line `OK: vendored hashes and file list match
   .claude/instructions.yml` — no bare `FAILED` wall standing in for "nothing is wrong" that a reader has
   to already know to discount. Immediately after a `bootstrap.sh` re-vendor the same files are LF and
-  check 1 passes outright on its first pass, same as always. **This behaviour lives in the source copy,
-  `tooling/instructions-drift.sh`, only** — the vendored copy the CI `instructions-drift` job actually
-  runs, `.claude/tooling/instructions-drift.sh`, keeps the old undiagnosed behaviour (a CRLF tree still
-  prints the bare `FAILED` wall there) until the next release's self-re-vendor lands it, exactly like
-  every other vendored file (`workflow_overrides.md` §12). Note which copy and which tree a proof quotes
+  check 1 passes outright on its first pass, same as always. **Both copies carry this behaviour now** —
+  it reached the vendored copy the CI `instructions-drift` job actually runs,
+  `.claude/tooling/instructions-drift.sh`, at the `v1.15.1` self-re-vendor (`workflow_overrides.md`
+  §12), one release after it landed in the source copy. This paragraph said the opposite until the
+  `v1.15.2` cut, when the claim was checked against the vendored file rather than carried forward: a
+  "not yet vendored" note is true only until the next re-vendor, and stops being true without anything
+  editing it. Note which copy and which tree a proof quotes
   — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
   so readers can tell what the output evidences.
 * CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always), `closing-keyword-guard`
@@ -151,8 +153,8 @@ commands themselves:
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
-* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-11
-  (re-checked at the `v1.15.2` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-12
+  (re-checked at the `v1.15.3` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.15.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.2 — do not edit here; open a task in agent-core -->
 # Coder — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into

@@ -109,9 +109,15 @@
 # argv-boundary trap) — CI runs on Linux and never sees this, so it only
 # surfaces when this script is run/tested locally. The MR **description** is
 # the one value here that routinely carries non-ASCII text (spliced-in
-# adoption-note prose) — it is therefore never passed via argv at all: see
-# MR_DESC_FILE below, passed as --data-urlencode description@<file>, the same
-# idiom apply.sh already uses for its commit message.
+# adoption-note prose) — it is therefore never passed via argv at all: see the
+# --data-urlencode "description@-" call below, which pipes it through curl's
+# stdin instead of argv. Stdin, not a temp file, is deliberate: a POSIX
+# `mktemp` path (the idiom apply.sh's own MSG_FILE uses for its commit
+# message) is unreadable by the native curl.exe actually invoked from Git
+# Bash on a Windows host — exit 26, no MR created (Task #131). `@-` sidesteps
+# both the argv-transcoding trap and the POSIX-path trap at once, on every
+# platform, which is why it replaces the temp-file idiom outright rather than
+# special-casing Windows.
 #
 # Self-overwrite hazard: on a consumer that vendors the `tooling` layer, THIS
 # file is itself the vendored copy running under bash — and step 3 below
@@ -424,29 +430,29 @@ if [ -n "$ADOPTION_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$ADOPTION_BLOCK")"
 fi
 
-# Written to a file and sent as --data-urlencode description@<file>, never
-# description=$MR_DESC: $MR_DESC now routinely carries non-ASCII adoption
-# prose (an em dash in the format's own heading is enough — see the adoption
-# note template itself), and a native curl binary on a Windows host
-# transcodes an argv value to the system ANSI codepage before sending it,
-# corrupting the UTF-8 and getting a flat HTTP 400 back from GitLab
-# (field-notes.md §2, the argv-boundary trap named in this script's own
-# header). @<file> bypasses argv entirely — the same pattern this file
-# already applies to the commit message via apply.sh's own MSG_FILE. CI runs
-# on Linux and never hits the underlying trap either way; this fix removes
-# the need to know that to run this script safely on a local/manual
-# rehearsal, which is the only place it was ever hit in practice.
-MR_DESC_FILE="$(mktemp)"
-trap 'rm -rf "$CLONE_DIR" "$MR_DESC_FILE"' EXIT
-printf '%s' "$MR_DESC" > "$MR_DESC_FILE"
-
+# Piped into curl via --data-urlencode "description@-" below, never
+# description=$MR_DESC and never a temp-file path: $MR_DESC now routinely
+# carries non-ASCII adoption prose (an em dash in the format's own heading is
+# enough — see the adoption note template itself), and a native curl binary
+# on a Windows host transcodes an argv value to the system ANSI codepage
+# before sending it, corrupting the UTF-8 and getting a flat HTTP 400 back
+# from GitLab (field-notes.md §2, the argv-boundary trap named in this
+# script's own header) — that rules out description=$MR_DESC. A POSIX temp
+# path (the previous MR_DESC_FILE/mktemp idiom, description@<file>) does not
+# work either on that same host: Git Bash's mktemp returns a path inside
+# MSYS's virtual mount namespace that the actually-invoked native curl.exe
+# cannot open — exit 26, no MR created (Task #131). `@-` sidesteps both traps
+# at once: curl reads the value from stdin, so it never touches argv (the
+# transcoding trap) and never touches a filesystem path at all (the
+# POSIX-path trap) — on every platform, not just Windows, which is why this
+# replaces the temp-file idiom outright rather than special-casing it.
 echo "== opening bump-MR $BRANCH -> $CI_DEFAULT_BRANCH =="
-curl --fail -sS -X POST \
+printf '%s' "$MR_DESC" | curl --fail -sS -X POST \
   --header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN" \
   --data-urlencode "source_branch=$BRANCH" \
   --data-urlencode "target_branch=$CI_DEFAULT_BRANCH" \
   --data-urlencode "title=chore: sync agent-core instructions to $TAG" \
-  --data-urlencode "description@$MR_DESC_FILE" \
+  --data-urlencode "description@-" \
   --data-urlencode "remove_source_branch=true" \
   "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
 

@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the Architect to create the Issues/Tasks/labels already named/agreed in this session immediately, skipping the temp_md/ staging draft.
 argument-hint: [none]
 ---
-<!-- VENDORED from agent-core@v1.15.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.15.2 — do not edit here; open a task in agent-core -->
 
 # /create
 
