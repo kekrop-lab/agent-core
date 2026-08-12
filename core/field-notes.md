@@ -34,6 +34,12 @@ consumer's own docs. Everything below is true regardless of which project you ar
   PUT) or the equivalent additive GraphQL. NEVER a full-set `labels=` replacement (REST `labels=` field
   or a GraphQL mutation setting `labelIds` wholesale) — it silently clobbers every other label already
   on the item, including ones you didn't mean to touch.
+* **Deleting a project label anonymizes its entire history — renaming it rewrites that history live.**
+  A label's `resource_label_events` rows survive the label's own deletion, but each row's `label` object
+  becomes `null`: the name is gone from every past add/remove event, so anything that mines history by
+  matching on label name silently stops finding those events. The reference is live, not a snapshot, so
+  renaming a label likewise changes what its historical events display, retroactively. Verified
+  empirically on this GitLab CE instance.
 * **REST `PUT --input body.json` silently no-ops.** The call returns success but the description/labels
   are not applied — confirmed only by re-fetching. Use scalar `-f`/`-F` fields instead (see below for
   the non-ASCII case).
