@@ -17,12 +17,47 @@ URL.** That is the whole of it. `core/publish-layout.md` owns everything about t
 path shape, the tier switch, the retention semantics — and has no opinion on how the serving side is
 implemented. If this instance already runs its own static file host that satisfies the sentence above,
 it already satisfies this document and needs none of what follows; the compose block below is one way
-to stand one up, not the definition of what "satisfies it" means.
+to stand one up, not the definition of what "satisfies it" means. **You can verify the contract with
+the probes in the section immediately below** — testing that directory listing and no surprises are in
+place takes under a minute.
 
 **Out of scope, on purpose.** Publishing a prebuilt image instead of the compose block below is the
 nicer shape, and is the deliberate next step — but this instance's container registry is not configured
 today, and standing one up would add its own prerequisite. The contract above is written so that
 swapping the compose block for an image later changes this document, not any producer's job.
+
+## Verifying an existing host
+
+If a host already exists on this instance, test whether it satisfies the contract before proceeding
+with the sections below. A host that fails any of these does **not** satisfy the contract, however well
+its deep links work — that is exactly the state that can go unnoticed.
+
+1. Root path serves directory listing without redirect:
+   ```sh
+   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' http://<host>:<port>/
+   ```
+   Expected: `200` with an empty redirect URL. A `302` means a single-tenant shortcut is in the way.
+
+2. Directory listing is actually shown:
+   ```sh
+   curl -s http://<host>:<port>/ | head
+   ```
+   Expected: lines showing `Index of /` autoindex listing. If it shows "Welcome to nginx!" instead,
+   the volume root holds an auto-populated `index.html` (see "Migrating a host stood up before this document" below).
+
+3. Mount target is correct:
+   ```sh
+   docker inspect <container> --format '{{range .Mounts}}{{.Destination}}{{end}}'
+   ```
+   Expected: `/srv/reports`, not `/usr/share/nginx/html`. The latter triggers Docker's auto-populate
+   of the image's own files into the volume.
+
+4. Volume root contains only tenant data:
+   ```sh
+   docker run --rm -v <volume>:/r alpine ls -1 /r
+   ```
+   Expected: only tenant directories (e.g. `qodana/`, `e2e-tests/`). No `index.html`, no `50x.html`,
+   no image-shipped files.
 
 ## Compose block — self-contained
 
@@ -163,6 +198,39 @@ the same directory listing next to the first — no new container, no new volume
 edit. This is the whole point of naming the service after the shape (above) instead of after whichever
 producer happened to need this host first.
 
+## Migrating a host stood up before this document
+
+If a host already exists on this instance and fails any of the verification probes above, migrate it to
+satisfy the contract. The changes are to the serving side only; producer jobs and runner configuration
+stay unchanged.
+
+1. **Mount target:** change the volume mount to `/srv/reports` and add `nocopy: true` to the compose
+   block (see the compose example above for the syntax). The volume itself is unchanged; no data moves.
+
+2. **Clear auto-populated files:** delete `index.html` and `50x.html` from the volume root. They are
+   image-shipped placeholders, not actual data — they were put there by mounting at
+   `/usr/share/nginx/html` instead of `/srv/reports`.
+   ```sh
+   docker run --rm -v <volume>:/r alpine rm -f /r/index.html /r/50x.html
+   ```
+
+3. **Remove single-tenant redirect:** if the nginx configuration (compose `command:` or a bind-mounted
+   config file) redirects `/` to `/latest/` or any other fixed path, remove that redirect entirely.
+   A redirect that worked as a shortcut when there was one producer becomes a blindfold the moment a
+   second tenant publishes.
+
+4. **Remove dead bind-mounted config file:** if the configuration was previously bind-mounted from a
+   file next to the compose file, that file is now dead — the documented shape writes the config inline
+   in the compose `command:`. Remove it to avoid confusion.
+
+Bring the service up with the updated compose block:
+```sh
+docker compose up -d <REPORTS_HOST_SERVICE>
+```
+
+Verify the migration with the probes in "Verifying an existing host" above — all four must pass. The
+runner-side mount and every consumer's `REPORTS_ROOT` CI/CD variable are untouched by this migration.
+
 ## Migrating an existing single-tenant container
 
 If this instance already runs a plain static-file container named after its first tenant (a name like
@@ -176,6 +244,12 @@ in-place volume rename, so it means create the new volume, copy every byte acros
 before the new mount is confirmed live (Verify it, above) — removing it earlier destroys the
 last-successful-output floor `core/publish-layout.md`'s retention semantics guarantee. Budget the copy
 proportionally to what the old volume already holds.
+
+This section applies to an instance where the container and/or volume themselves carry a single-tenant
+name (e.g. `qodana-reports`). The previous section, "Migrating a host stood up before this document",
+applies when the serving setup itself does not match this document's contract (wrong mount target,
+auto-populated files, or redirect shortcuts). Both may apply: follow the order, serve at the correct
+target `/srv/reports`, and ensure the root listing is clean before renaming the container/volume.
 
 This is deliberately not spelled out step-by-step here, unlike the rest of this document: it is a
 one-time migration for an instance that already made the single-tenant naming mistake, not part of

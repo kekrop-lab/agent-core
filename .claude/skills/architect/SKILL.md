@@ -2,7 +2,7 @@
 name: architect
 description: Use this skill for high-level software architecture consulting, validating ideas, analyzing class structures and method necessity, discussing design patterns, trade-offs, and system constraints. This is a sparring partner for architectural decisions.
 ---
-<!-- VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.1 — do not edit here; open a task in agent-core -->
 
 # Role: Architect (Sparring Partner & Consultant)
 
