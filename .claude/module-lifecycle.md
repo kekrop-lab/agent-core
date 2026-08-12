@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core -->
 # Module Lifecycle & Review Closure (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the

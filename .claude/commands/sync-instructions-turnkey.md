@@ -1,8 +1,8 @@
 ---
-description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes.
+description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -16,10 +16,13 @@ tag-pinned vendor diff of a tag you already chose to sync to; it is not a substi
 project where a `.claude/` sync can genuinely change agent behaviour in a way worth a human look. If
 that is your project, use `/sync-instructions` and merge by hand instead.
 
-**Mandatory pause when adoption notes are present.** If the sync range includes adoption notes, the
-command stops at Step B to let you review them before proceeding to merge. A documented pause on a
-decision is correct; if you do not want to accept a note's changes, you can abort here and investigate
-further. Only when adoption notes are absent does the command run completely unpaused end to end.
+**Mandatory pause when adoption notes are present, or a layer newly available in the sync range is not
+yet vendored here (Task #139).** If the sync range includes adoption notes and/or such a new-layer
+report, the command stops at Step B to let you review them before proceeding to merge — a newly
+available layer is a decision exactly like an adoption note, and this command never adopts one on its
+own judgment. A documented pause on a decision is correct; if you do not want to accept a note's changes,
+or do not want the new layer, you can abort here and investigate further. Only when both are absent does
+the command run completely unpaused end to end.
 
 ## Preconditions
 
@@ -46,7 +49,7 @@ or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
   command or of plain `/sync-instructions`) may still be open and unmerged. Only "no open MR for this
   branch" (checked in Step C itself) means there is genuinely nothing left to do.
 
-### Step B — review and confirm adoption notes
+### Step B — review and confirm adoption notes and new layers
 
 If Step A printed adoption notes between `=== agent-core adoption notes ===` and `=== end agent-core
 adoption notes ===` markers, **you must review them before proceeding to merge.** Each note describes a
@@ -69,7 +72,26 @@ the bump-MR is not yet merged, so the default branch is unaffected. You can revi
 any required decisions in your project-owned configuration, or use `/sync-instructions` for the paused
 variant where you have more time to review before merge.
 
-**No adoption notes means nothing in this range requires a decision** — proceed to Step C.
+**Likewise, if Step A printed a new-layer report** between `=== agent-core new layers ===` and `=== end
+agent-core new layers ===` markers (Task #139), **you must review it before proceeding to merge.** Each
+section names a layer that became available somewhere in this sync range and that this working copy has
+not vendored (and had not had the option to vendor before the range began — a layer you already declined
+earlier is never reported again, see `tooling/sync-instructions.sh`'s own header for the exact bound),
+together with the exact, runnable `bootstrap.sh` command that adopts it. This command **never runs that
+adopt command for you** — presenting it and letting you decide is the whole point, same as for an
+adoption note. Read what the layer is for (its own `README.md`, or `docs/reference.md`'s "The layer
+seam" in the agent-core source) and decide:
+
+* If you do not want the layer, do nothing — proceeding to Step C merges the sync without it, exactly as
+  if the layer did not exist. Nothing about declining it here changes how it is (or is not) reported on a
+  future sync: it is not reported again either way, because by the time of your next sync it will no
+  longer be new-in-range.
+* If you want it, you may run the printed `bootstrap.sh` command yourself, in a separate step, either
+  before or after proceeding to Step C — adopting the layer is never bundled into this command's own
+  merge.
+
+**No adoption notes and no new-layer report means nothing in this range requires a decision** — proceed
+to Step C.
 
 ### Step C — merge the bump-MR
 
@@ -167,14 +189,17 @@ git branch -d "chore/agent-core-${TAG}" 2>/dev/null || true
 
 ## After it runs
 
-### When adoption notes are present
+### When adoption notes and/or a new-layer report are present
 
-Step B surfaces them to you; review them carefully before proceeding to Step C. The notes describe
-changes that may affect your project. If you decide you do not want to accept a note's changes, stop
-before Step C — the sync commit exists on the branch but the default branch is untouched, so you can
-investigate further or use `/sync-instructions` for the non-automated variant instead. If you proceed
-with Steps C and D, you have accepted the sync and must address the adoption items afterward (though
-most are safe to ignore, as their notes say).
+Step B surfaces them to you; review them carefully before proceeding to Step C. The adoption notes
+describe changes that may affect your project; a new-layer report names a layer that became available in
+this sync range and offers the runnable command to adopt it, without ever running it for you. If you
+decide you do not want to accept a note's changes, or do not want a reported layer, stop before Step C —
+the sync commit exists on the branch but the default branch is untouched, so you can investigate further
+or use `/sync-instructions` for the non-automated variant instead. If you proceed with Steps C and D, you
+have accepted the sync: address the adoption items afterward (though most are safe to ignore, as their
+notes say), and separately run the printed `bootstrap.sh` command later if you decide you want a reported
+layer after all — declining it now does not foreclose adopting it in a later, deliberate step.
 
 ### Results
 

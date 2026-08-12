@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -30,6 +30,34 @@
 #      this consumer and opens a bump-MR via the REST API, skipping MR
 #      creation gracefully if one is already open for that branch (idempotent
 #      re-press — see the branch-continuation step below).
+#
+# New-layer surfacing (Task #139). `--layers` only ever ADDS a layer, and only
+# when a human types it — nothing in this script (or bootstrap.sh) ever
+# vendors a layer a consumer did not already select. That means a layer that
+# starts existing after a consumer's last sync (e.g. a new `stack/<name>`)
+# never reaches that consumer at all unless someone happens to already know it
+# exists and hand-writes the invocation. So, right after cloning the target
+# tag (step 3 above) and BEFORE running apply.sh, this script also clones the
+# consumer's OWN previous pin (read from the manifest's `# tag:` line, before
+# apply.sh/bootstrap.sh gets to rewrite it) and diffs the two clones' top-level
+# layer shape (see discover_layers()/discover_new_layers() below): a layer
+# reported here exists at the target tag, is NOT already part of this
+# consumer's own `# layers:` set, and — the load-bearing bound, the whole
+# point of comparing against the previous pin rather than just "am I missing
+# it" — did NOT already exist at the consumer's previous pin either. A layer
+# that was already there and simply never taken is a settled decision and is
+# never raised again, so a consumer that deliberately skips e.g. `stack/java`
+# is not asked about it on every sync forever. Printed between
+# NEW_LAYERS_BEGIN_MARKER/NEW_LAYERS_END_MARKER, the same delimiter idiom
+# apply.sh's own adoption notes use (see below) — silent (not even the
+# markers) when there is nothing new-in-range to report — and, exactly like
+# the adoption-notes block, spliced into the bump-MR description so the CI
+# button's reader sees it without having to read the job log, in addition to
+# being visible in this script's own stdout for the local slash-command path.
+# The printed adopt command is complete and copy-pasteable on its own: the
+# consumer's real `--target`/`--tag`/`--source-url` plus its FULL current
+# effective layer set with the new layer added — `--layers` is a set, not an
+# addition, so a partial invocation would prune every layer already vendored.
 #
 # Credentials: the masked, group-level CI/CD variable AGENT_CORE_SYNC_TOKEN
 # (Developer, scopes `api` + `write_repository`, provisioned once on the group
@@ -158,6 +186,18 @@ MANIFEST=".claude/instructions.yml"
 
 SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
 [ -n "$SOURCE_URL" ] || { echo "ERROR: no '# source:' line found in $MANIFEST" >&2; exit 1; }
+
+# This consumer's OWN layer set and OWN previous pin, read from the manifest
+# BEFORE apply.sh/bootstrap.sh gets anywhere near it (both rewrite the
+# manifest as part of vendoring). Used only by the new-layer check (Task
+# #139, discover_new_layers() further down) — never fed to apply.sh itself,
+# which reads its own copy of the `# layers:` line from the (still
+# pre-sync-here, but possibly stale-by-the-time-it-runs) manifest on its own.
+# Either line can legitimately be empty (a manifest predating one of these
+# lines) — that is not an error here, it just leaves the new-layer check with
+# no usable baseline, so it stays silent (see discover_new_layers()).
+LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
 
 # Inserts oauth2:<token>@ as basic-auth userinfo right after the scheme. The
 # manifest's own `# source:` line never carries credentials (bootstrap.sh
@@ -351,6 +391,162 @@ trap 'rm -rf "$CLONE_DIR"' EXIT
 echo "== cloning agent-core@$TAG =="
 git clone --depth 1 --branch "$TAG" "$AUTH_SOURCE_URL" "$CLONE_DIR"
 
+# --- New-layer surfacing (Task #139) --------------------------------------
+# See this script's own header for the full contract. Delimiters are a
+# stable, cross-file contract exactly like apply.sh's ADOPTION_NOTES_*
+# markers — the command docs (tooling/commands/sync-instructions*.md) scan
+# for them too. Do not rename without checking those files as well.
+NEW_LAYERS_BEGIN_MARKER="=== agent-core new layers ==="
+NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
+
+# Lists the "layer" directories present in a checked-out agent-core working
+# tree $1, in the same shape docs/reference.md's "The layer seam" section
+# documents: `stack/<name>/` (one layer per stack subdirectory), and — per
+# bootstrap.sh's own destination-mapping `case`, which special-cases only
+# `core/*` and `tooling/commands/*` — any other top-level directory would
+# equally be its own standalone `--layers` value, the same way `stack/<name>/`
+# is per-stack, if this repository ever grows one again (it does not carry one
+# today; `reports-host/` was retired as a layer, Task #140). `core` and
+# `tooling` are excluded outright — they are vendored unconditionally on every
+# consumer, so they can never be "new" in the sense this feature cares about.
+# `.claude`, `adoption`, `docs` and `scripts` are this repository's OWN
+# authoring content, never a `--layers` value, and are excluded by name
+# because there is no formal layer registry to read instead. A blacklist is
+# the only workable direction here, not a shortcut: a whitelist would have to
+# be updated every time a real layer is added, which defeats the
+# auto-detection this feature exists for.
+#
+# INSTRUCTION, not just an inventory — read this before adding a new
+# top-level directory to THIS repository: if it is NOT meant to be a
+# vendorable `--layers` value (another `docs`/`scripts`-shaped thing, say),
+# add its name to the `case` below in the SAME commit. Forgetting this is not
+# a cosmetic miss: bootstrap.sh accepts ANY existing top-level directory name
+# as a `--layers` value and will actually vendor it, so an unlisted
+# non-layer directory gets discovered here, offered to every consumer as
+# "New layer -- <name>", and its exact, runnable `--layers ...,<name>`
+# command WOULD WORK if pasted — silently vendoring content that was never
+# meant to leave this repository into every consumer that takes the bait,
+# with no error anywhere in the chain to catch the mistake.
+discover_layers() {
+  local dir="$1" entry base
+  if [ -d "$dir/stack" ]; then
+    for entry in "$dir"/stack/*/; do
+      [ -d "$entry" ] || continue
+      printf 'stack/%s\n' "$(basename "$entry")"
+    done
+  fi
+  for entry in "$dir"/*/; do
+    [ -d "$entry" ] || continue
+    base="$(basename "$entry")"
+    case "$base" in
+      core|tooling|stack|.claude|adoption|docs|scripts) continue ;;
+    esac
+    printf '%s\n' "$base"
+  done
+}
+
+# Prints the NEW_LAYERS_BEGIN_MARKER/END_MARKER block — or nothing at all,
+# not even the markers, same "silent on a degenerate range" contract as
+# apply.sh's own collect_adoption_notes() — describing every layer that (a)
+# exists at $TAG (in the just-cloned $1), (b) is NOT already part of this
+# consumer's own effective layer set ($LAYERS_LINE, read from the manifest
+# before this sync touched it), and (c) did NOT already exist at
+# $PREVIOUS_TAG_LINE either. (c) is the whole point, not a refinement: a
+# layer that was already there and simply not taken is a settled decision,
+# never reported again. Silent — no markers at all — in TWO cases, and the
+# second is load-bearing, not a refinement of the first (MR !152, blocker):
+#   * no usable baseline (no recorded previous tag, no recorded layer set, or
+#     the tag did not actually change — same three guards apply.sh's
+#     collect_adoption_notes() checks before it prints anything), and
+#   * a usable baseline that genuinely has nothing new-in-range — the common
+#     case on almost every ordinary sync. The marker pair wraps ONLY the
+#     per-layer body: it is never emitted around an empty body, because
+#     scraping an unconditional "nothing new" placeholder into
+#     NEW_LAYERS_BLOCK (see the awk scraper right after this function is
+#     called) would grow every future bump-MR a spurious "New layers
+#     available" section and fire the turnkey command's Step B pause on
+#     every single sync — the exact per-sync nag this feature exists to
+#     prevent, only moved up a level (a reviewer reproduced this standalone
+#     against the first version of this function). A "nothing new" line is
+#     still printed for a human reading this script's own stdout/log, but
+#     strictly OUTSIDE the markers, so it can never be scraped into the block
+#     or the MR description. A clone failure for the previous tag (e.g. a
+#     deleted ref) degrades to a loud warning and an empty result rather than
+#     failing the whole sync: like the adoption-notes block, this is purely
+#     informational and must never hold an otherwise-good sync hostage.
+# Every printed command is complete: this consumer's own `--target .`,
+# `--tag $TAG`, `--source-url $SOURCE_URL`, and the FULL current effective
+# layer set plus the new layer — `--layers` is a set, not an addition, so
+# printing anything less would have the reader prune every layer they
+# already vendored.
+discover_new_layers() {
+  local new_tag_dir="$1" old_dir new_layers old_layers layer body
+
+  [ -n "$PREVIOUS_TAG_LINE" ] || return 0
+  [ "$PREVIOUS_TAG_LINE" != "$TAG" ] || return 0
+  [ -n "$LAYERS_LINE" ] || return 0
+
+  old_dir="$(mktemp -d)"
+  if ! git clone --quiet --depth 1 --branch "$PREVIOUS_TAG_LINE" "$AUTH_SOURCE_URL" "$old_dir" >/dev/null 2>&1; then
+    echo "WARNING: could not clone agent-core@$PREVIOUS_TAG_LINE to check for layers new in this" >&2
+    echo "         sync range — skipping the new-layer check (Task #139); the sync itself is" >&2
+    echo "         unaffected." >&2
+    rm -rf "$old_dir"
+    return 0
+  fi
+
+  new_layers="$(discover_layers "$new_tag_dir")"
+  old_layers="$(discover_layers "$old_dir")"
+  rm -rf "$old_dir"
+
+  # Built FIRST, entirely before anything is printed: the marker pair below
+  # is emitted only once we know whether this capture is empty, which is
+  # exactly the fix for the blocker on MR !152 (see this function's own
+  # header) — an unconditional marker pair around a possibly-empty body was
+  # the bug.
+  body="$(
+    while IFS= read -r layer; do
+      [ -n "$layer" ] || continue
+      case ",$LAYERS_LINE," in *",$layer,"*) continue ;; esac
+      printf '%s\n' "$old_layers" | grep -qxF "$layer" && continue
+      echo
+      echo "---"
+      echo
+      echo "**New layer -- $layer** (first available in agent-core@$TAG; not present at your" \
+        "previous pin, $PREVIOUS_TAG_LINE)."
+      echo
+      echo "Nothing vendors this on its own — \`--layers\` is a SET, not an addition, so adopting it" \
+        "means re-running bootstrap.sh with your full current layer set PLUS this one:"
+      echo
+      echo '```'
+      echo "./bootstrap.sh --target . --tag $TAG --source-url $SOURCE_URL --layers $LAYERS_LINE,$layer"
+      echo '```'
+    done <<< "$new_layers"
+  )"
+
+  if [ -z "$body" ]; then
+    # Deliberately OUTSIDE the marker pair — see this function's own header.
+    # Never scraped into NEW_LAYERS_BLOCK or the bump-MR description.
+    echo "No new layers in ($PREVIOUS_TAG_LINE, $TAG]."
+    return 0
+  fi
+
+  echo "$NEW_LAYERS_BEGIN_MARKER"
+  printf '%s\n' "$body"
+  echo
+  echo "$NEW_LAYERS_END_MARKER"
+}
+
+echo "== checking for layers new in this sync range (Task #139) =="
+NEW_LAYERS_OUTPUT="$(discover_new_layers "$CLONE_DIR")"
+printf '%s\n' "$NEW_LAYERS_OUTPUT"
+
+NEW_LAYERS_BLOCK="$(printf '%s\n' "$NEW_LAYERS_OUTPUT" | awk -v b="$NEW_LAYERS_BEGIN_MARKER" -v e="$NEW_LAYERS_END_MARKER" '
+  $0 == e { flag = 0 }
+  flag { print }
+  $0 == b { flag = 1 }
+')"
+
 # The GitLab Runner configures credential.helper / http.extraheader for the
 # push, but never a git identity — a bare CI image (e.g. alpine:3.20) has no
 # user.name/user.email and apply.sh's own commit (its step 5) fails with
@@ -429,6 +625,15 @@ MR_DESC="$(printf '%s\n' \
 # as apply.sh itself stays silent for them (see its header, step 6).
 if [ -n "$ADOPTION_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$ADOPTION_BLOCK")"
+fi
+
+# NEW_LAYERS_BLOCK (Task #139) is empty when discover_new_layers() printed no
+# markers at all (no usable baseline, or nothing new in range) — same silent
+# posture as ADOPTION_BLOCK above. Spliced as its own section, never merged
+# into the adoption-notes one: a new layer is not an adoption note (it has no
+# adoption/vX.Y.Z.md entry), it is this feature's own, narrower thing.
+if [ -n "$NEW_LAYERS_BLOCK" ]; then
+  MR_DESC="$(printf '%s\n\n## New layers available in this sync\n%s\n' "$MR_DESC" "$NEW_LAYERS_BLOCK")"
 fi
 
 # Piped into curl via --data-urlencode "description@-" below, never

@@ -30,6 +30,21 @@
 # against a self-hosted GitLab CE, the same way stack/java/qodana.md's local
 # recipe is.
 #
+# HTML-report relocation (Task #141/#142): the linter honours
+# `--results-dir` for the SARIF and the logs but NOT for the browsable
+# HTML report — `--save-report` always writes `report/index.html` under
+# the image's own internal default, `$QODANA_DATA/results/report`
+# (`$QODANA_DATA=/data` on this pinned image — confirmed empirically
+# against `$QODANA_IMAGE` itself, not inherited from a sibling project's
+# comment: a real `qodana --results-dir "$CI_PROJECT_DIR/qodana"
+# --save-report` run leaves `/data/results/report/index.html` and nothing
+# under the results dir). Before Task #142 this meant the publish step's
+# `[ -d qodana/report ]` guard below was never true for anyone. The
+# relocation script between the scan and the publish step fixes this up —
+# deliberately never in `after_script`, which runs AFTER publishing and so
+# could not help — and is a no-op should a future linter version honour
+# `--results-dir` for the report too.
+#
 # The image is run AS the job's own `image:` (entrypoint overridden to a
 # no-op so GitLab's own command dispatch runs `script:` below instead of the
 # image's default analysis-on-container-start behaviour) — the same
@@ -140,6 +155,36 @@ java-qodana:
       QODANA_EXIT=$?
       set -e
     - |
+      # Relocation step (Task #141/#142) — see the header above for why
+      # this exists and where the source path comes from. Runs
+      # unconditionally on QODANA_EXIT, under its own set +e exactly like
+      # the scan above: a fail-threshold breach still produced a report
+      # worth publishing, so relocation must not be skipped just because
+      # QODANA_EXIT is non-zero. Checks the CONSUMER's own results dir
+      # FIRST, so a future linter version that starts honouring
+      # --results-dir for the report makes this whole step a no-op rather
+      # than overwriting a report that is already in the right place.
+      set +e
+      if [ -f "$CI_PROJECT_DIR/qodana/report/index.html" ]; then
+        echo "Qodana HTML report already at $CI_PROJECT_DIR/qodana/report/index.html (results-dir honoured it directly) - nothing to relocate."
+      elif [ -f /data/results/report/index.html ]; then
+        mkdir -p "$CI_PROJECT_DIR/qodana/report" && cp -a /data/results/report/. "$CI_PROJECT_DIR/qodana/report/"
+        RELOCATE_EXIT=$?
+        if [ "$RELOCATE_EXIT" -ne 0 ]; then
+          # A relocation that fails is a hard failure, not a warning
+          # (Architect note on #142): falling through to "nothing
+          # publishable" here would be indistinguishable from the bug
+          # this step exists to fix.
+          echo "ERROR: found the Qodana HTML report at /data/results/report but failed to copy it into $CI_PROJECT_DIR/qodana/report (cp exit $RELOCATE_EXIT) - refusing to continue as if nothing were publishable" >&2
+          exit 1
+        fi
+        echo "Relocated the Qodana HTML report from /data/results/report to $CI_PROJECT_DIR/qodana/report (the image writes it outside --results-dir regardless of that flag)."
+      else
+        echo "No Qodana HTML report found at $CI_PROJECT_DIR/qodana/report or at /data/results/report - listing what IS there for diagnosis:" >&2
+        find /data "$CI_PROJECT_DIR/qodana" -maxdepth 5 -name index.html 2>/dev/null >&2
+      fi
+      set -e
+    - |
       # Publish step — conditional on REPORTS_ROOT alone (the tier switch,
       # core/publish-layout.md). Runs regardless of QODANA_EXIT: a
       # fail-threshold breach (should the consumer's own qodana.yaml
@@ -170,7 +215,12 @@ java-qodana:
             rm -rf -- "$old"
           done
         else
-          echo "WARNING: no qodana/report directory found (the scan produced nothing publishable this run) - nothing copied to REPORTS_ROOT" >&2
+          # Names what was actually looked for and where, rather than
+          # attributing a path problem to the scan (the misdiagnosis
+          # #141 records): the relocation step above already checked both
+          # $CI_PROJECT_DIR/qodana/report and the image default
+          # /data/results/report and found neither.
+          echo "WARNING: no HTML report found at $CI_PROJECT_DIR/qodana/report, nor was one found at the image default /data/results/report (see the relocation step's log above) - nothing copied to REPORTS_ROOT" >&2
         fi
       fi
     - exit $QODANA_EXIT

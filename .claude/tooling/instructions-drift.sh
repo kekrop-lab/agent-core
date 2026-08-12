@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -25,47 +25,53 @@
 #   1. `sha256sum -c --strict` — every listed file's on-disk content still
 #      matches its recorded hash (header included); a missing file also
 #      fails here ("No such file or directory").
-#   2. A file-list diff — the set of files actually vendored on disk (under
-#      the fixed destination set: .claude/manifesto.md, .claude/field-notes.md,
-#      .claude/task-close.md, .claude/workflow.md, .claude/module-lifecycle.md,
-#      .claude/skills/*/SKILL.md, .claude/agents/*.md,
-#      .claude/stack/**, .claude/tooling/**, .claude/templates/**,
-#      .claude/commands/dispatch.md, .claude/commands/close.md,
-#      .claude/commands/turnkey.md, .claude/commands/create.md,
-#      .claude/commands/sync-instructions.md,
-#      .claude/commands/sync-instructions-turnkey.md)
-#      must equal exactly the manifest's file list. Catches an untracked/orphan
+#   2. A file-list diff — the set of files actually vendored on disk must
+#      equal exactly the manifest's file list. Catches an untracked/orphan
 #      vendored file that check 1 alone would never see (it only walks the
-#      manifest, not the disk). This destination set is enumerated by hand
-#      below, point by point — it must be extended with one more guarded
-#      `echo` line whenever `core/` grows a new top-level file (this includes
-#      `core/commands/`: `dispatch.md`, `close.md`, `turnkey.md` and
-#      `create.md` live there so those human gates ship with the
-#      always-selected `core` layer — they land under `.claude/commands/` via
-#      the ordinary `core/*` prefix-strip mapping, same as any other `core/`
-#      file, not via the `tooling/commands/*` carve-out), OR whenever
-#      `tooling/commands/` grows a new file (today `sync-instructions.md` and
-#      `sync-instructions-turnkey.md`, the two files sourced from the optional
-#      `tooling` layer that also land under `.claude/commands/`, see
-#      bootstrap.sh's destination mapping)
-#      (do NOT widen either case to a broad `find .claude -maxdepth 1 -name
-#      '*.md'` or `find .claude/commands -type f`: the former would sweep in
-#      non-vendored files that also live at .claude/*.md: agent_config.md,
-#      plus four of the twelve project-owned files bootstrap.sh seeds —
-#      AGENTS.md and the three seam files (workflow_overrides.md,
-#      project_params.md, module-lifecycle_overrides.md). The other eight
-#      (the seven role project_patterns.md files, and the root CLAUDE.md) sit
-#      deeper or outside .claude/ and are out of this glob's reach anyway;
-#      all twelve are deliberately outside the guard, since a consumer is
-#      expected to edit them; the latter would sweep in a consumer's own
-#      hand-written slash commands, since .claude/commands/ is a shared
-#      namespace, not a vendored-only directory). `.claude/templates/`, by
-#      contrast, is vendored-only (same safety argument as `.claude/tooling/`
-#      above — a consumer has no reason to hand-write files there), so it is
-#      safe to enumerate with an unqualified `find .claude/templates -type f`
-#      rather than a per-file `echo`; no further extension is needed there
-#      when `core/templates/` merely grows another file, only when a wholly
-#      new vendored top-level destination directory is introduced.
+#      manifest, not the disk).
+#
+#      Since Task #138, the on-disk half of this comparison is built as an
+#      EXCLUSION, not an inclusion: every regular file under .claude/ counts
+#      as vendored EXCEPT an explicit, commented set of project-owned paths
+#      (see is_project_owned() in check 2's own code below). The previous
+#      shape did the opposite — a hand-enumerated destination set (named
+#      `echo` lines for the top-level .claude/*.md files, plus `find` over
+#      exactly five directories: skills, agents, stack, tooling, templates)
+#      that had to be extended by hand every time `core/` grew a new
+#      top-level file or a new vendored destination directory. That shape
+#      failed in exactly the direction that makes a guard untrustworthy: a
+#      vendored file the enumeration did not yet know about was reported as
+#      file-list drift on a tree that was in fact correct — the guard cried
+#      wolf about itself. Two such files already existed on `master` before
+#      this fix, neither reachable by the old enumeration: `core/publish-layout.md`
+#      (a new top-level `core/` document, landing at `.claude/publish-layout.md`)
+#      and the new `reports-host` layer (`.claude/reports-host/**`, outside
+#      the old five `find` roots). The fix inverts which side has to be
+#      remembered: the set of project-owned paths that must NOT be reported as
+#      vendored changes about once a year (a new seam file, a new role), while
+#      the set of vendored destinations changes on every `core/`/`stack/<name>`/
+#      `tooling/` commit that adds a file — so the side that actually needs
+#      maintaining from now on is the short one.
+#
+#      `.claude/commands/` is the one directory this inversion deliberately
+#      does NOT cover: it is a SHARED namespace — Claude Code discovers slash
+#      commands at the fixed path `.claude/commands/*.md`, so a consumer's own
+#      hand-written command lives at exactly the same path shape as a vendored
+#      one (`dispatch.md`, `close.md`, `turnkey.md`, `create.md` from
+#      `core/commands/`, landing there via the ordinary `core/*` prefix-strip
+#      mapping; `sync-instructions.md` and `sync-instructions-turnkey.md` from
+#      `tooling/commands/`, the one `tooling/` subpath that also drops its
+#      layer prefix — see bootstrap.sh's destination mapping). Excluding the
+#      whole directory would misreport a genuinely vendored command file as
+#      missing from disk; including it wholesale would misreport a consumer's
+#      own hand-written command as an orphan. Neither inversion direction is
+#      safe here, so `.claude/commands/` keeps the INCLUSION shape the whole
+#      check used to have everywhere: the six vendored command files are
+#      enumerated by name in the code below, and every other file under
+#      `.claude/commands/` is left alone (excluded from the sweep, not
+#      reported either way). This is the one place left in this script where a
+#      new vendored command file — `core/commands/` or `tooling/commands/`
+#      gaining a file — must still be added by hand.
 #
 # Check 1's own false-positive problem, and how it is told apart from the
 # real thing it exists to catch: on a Windows checkout with
@@ -199,46 +205,139 @@ echo "== verifying the vendored file set matches $MANIFEST (no orphan/untracked 
 
 awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-drift-manifest.txt
 
-# Every `find` below ends in `|| true`: a missing directory makes find exit
-# non-zero, and under `set -e` that would abort the whole enumeration group
-# silently, truncating the "actual" list at that point (a consumer that vendors
-# no stack layer would then look like it had lost its tooling files). An absent
-# directory simply contributes nothing here — the manifest comparison below is
-# what decides whether that is drift.
+# Paths under .claude/ that must NEVER be reported as vendored, however the
+# blanket `find .claude -type f` below enumerates the tree. This is the "once
+# a year" side of the inversion described in the header comment above.
+# Matched with `case`, not one combined regex, so each line stays
+# independently readable, greppable and diffable. Grouped into three
+# DIFFERENT categories, deliberately kept apart rather than flattened into one
+# alphabetical list, because each answers a different question about why the
+# path is here and collapsing them invites a later reader to "simplify" one
+# category's reasoning into another's:
+is_project_owned() {
+  case "$1" in
+    # --- 1. Project-owned instances of the two vendored seams ------------
+    # Seeded ONCE by bootstrap.sh (Step 5) and then owned by the consumer;
+    # NEVER listed in instructions.yml. Verified against bootstrap.sh's own
+    # seeding step (the three seam files, .claude/AGENTS.md and each role's
+    # project_patterns.md are all created ONLY when absent) and against
+    # .claude/skills/coder/project_patterns.md's own "editable under
+    # .claude/" list. The manifest itself belongs in this category too: it is
+    # generated by bootstrap.sh, never hand-edited, and (by construction)
+    # never lists itself. The VENDORED halves of the two seams
+    # (.claude/workflow.md, .claude/module-lifecycle.md, and every
+    # .../SKILL.md next to a project_patterns.md) carry no "_overrides"
+    # suffix and are deliberately NOT excluded here, so they stay in "actual"
+    # and are checked against the manifest like any other vendored file.
+    .claude/instructions.yml) return 0 ;;
+    .claude/AGENTS.md) return 0 ;;
+    .claude/workflow_overrides.md) return 0 ;;
+    .claude/project_params.md) return 0 ;;
+    .claude/module-lifecycle_overrides.md) return 0 ;;
+    # NOT a plain `return 0` on the case pattern alone: in POSIX sh `case`
+    # matching, `*` matches `/` too — unlike pathname/glob expansion, where a
+    # bare `*` stops at a `/`. `.claude/skills/*/project_patterns.md` as a
+    # case pattern therefore matches project_patterns.md at ANY depth under
+    # skills/, not just exactly one role directory down — so an orphan
+    # planted at .claude/skills/coder/sneaky/project_patterns.md would match
+    # this pattern and be silently excluded from "actual", never reported as
+    # drift. That is exactly the failure mode this whole function exists to
+    # avoid, so the case pattern here is a pre-filter only: strip the fixed
+    # prefix and suffix and reject anything that still contains a `/` — only
+    # a SINGLE path segment (one role's directory name) may remain.
+    .claude/skills/*/project_patterns.md)
+      mid="${1#.claude/skills/}"
+      mid="${mid%/project_patterns.md}"
+      case "$mid" in
+        */*) return 1 ;; # nested — a genuine orphan, report it as such
+        *) return 0 ;;   # exactly one role directory — the real thing
+      esac
+      ;;
+    # A genuine per-project file bootstrap.sh creates/merges (hook wiring,
+    # permissions, ...) but never lists in the manifest — consumer-owned from
+    # the moment it exists. Same "seeded, then owned" shape as the seam files
+    # above, so it belongs in this category even though bootstrap.sh's own
+    # comments call it wiring rather than seeding.
+    .claude/settings.json) return 0 ;;
+
+    # --- 2. Git-ignored local configuration --------------------------------
+    # Not seeded by bootstrap.sh at all — a consumer creates these by hand,
+    # on their own machine, and this repository's own committed .gitignore
+    # already documents both as never committed (lines 17-18: never
+    # vendored, never tracked, present on disk only when a consumer has
+    # actually configured one).
+    .claude/agent_config.md) return 0 ;;
+    .claude/settings.local.json) return 0 ;;
+    # Git-ignored PAT storage — never vendored, never committed. Same
+    # category (a consumer's own local secret material), just a directory
+    # instead of a single file. Audited for the same class of bug the
+    # skills/*/project_patterns.md fix above closes: here `*` matching `/`
+    # (matching at ANY depth under secrets/, e.g.
+    # .claude/secrets/gitlab/devops.pat) is the INTENDED behavior, not an
+    # accident — this is a genuine whole-subtree exclusion (arbitrarily
+    # nested per-role/per-host token files), unlike the single-segment
+    # project_patterns.md case, so no prefix/suffix tightening is applied
+    # here.
+    .claude/secrets/*) return 0 ;;
+
+    # --- 3. The tool's own local runtime state ------------------------------
+    # Written by Claude Code itself (the CLI, not agent-core's instructions
+    # model) as it runs against a working checkout — a session lock file,
+    # here specifically. Neither vendored nor project-owned in the
+    # instructions sense: it names no project fact, answers to no seam, and
+    # is not what "project-owned" in categories 1-2 above means. It exists
+    # only on a machine where a live (or recently live) Claude Code session
+    # has touched this checkout, NEVER in a fresh clone/CI checkout, and is
+    # never in the manifest by construction (nothing ever vendors it). Left
+    # unexcluded, a human running the cheap leg by hand on such a machine
+    # gets a false red on an otherwise clean tree — precisely the
+    # unmeasurable-gate failure mode this project's own rules warn against
+    # (a false red teaches a reader to ignore the guard). Excluding it here
+    # costs nothing on the CI runner, which never has the file to begin with.
+    .claude/scheduled_tasks.lock) return 0 ;;
+
+    # --- 4. The one SHARED (mixed vendored + project-owned) namespace ------
+    # .claude/commands/ is neither category above: Claude Code discovers
+    # slash commands at the fixed path .claude/commands/*.md, so a
+    # consumer's own hand-written command lives at exactly the same path
+    # shape as a vendored one (see the header comment above for the full
+    # reasoning). Excluded here wholesale; the six vendored command files
+    # are added back explicitly below, by name, same as the old enumeration
+    # always did. Audited for the same class of bug as
+    # skills/*/project_patterns.md above: `*` matching `/` here means this
+    # pattern excludes .claude/commands/ at ANY depth, not just its direct
+    # children — a DELIBERATE, whole-subtree exclusion (same reasoning as
+    # secrets/* above), not a single-segment case, so no tightening applies.
+    # This is also the accepted seam this Task leaves as-is (tracked
+    # separately, not a regression: the old hand-enumeration was equally
+    # blind inside .claude/commands/, since it only ever checked the six
+    # fixed vendored names and never looked at what else the directory held).
+    .claude/commands/*) return 0 ;;
+
+    *) return 1 ;;
+  esac
+}
+
 {
-  [ -f .claude/manifesto.md ] && echo .claude/manifesto.md
-  [ -f .claude/field-notes.md ] && echo .claude/field-notes.md
-  [ -f .claude/task-close.md ] && echo .claude/task-close.md
-  # The vendored halves of the two seams. Their project-owned counterparts
-  # (.claude/workflow_overrides.md, .claude/project_params.md,
-  # .claude/module-lifecycle_overrides.md) are NOT listed here on purpose —
-  # they are seeded once and then owned by the consumer.
-  [ -f .claude/workflow.md ] && echo .claude/workflow.md
-  [ -f .claude/module-lifecycle.md ] && echo .claude/module-lifecycle.md
-  # dispatch.md/close.md/turnkey.md/create.md source from core/commands/ (the
-  # always-selected core layer); sync-instructions.md and
-  # sync-instructions-turnkey.md source from the optional tooling/commands/ —
-  # all land under the same shared .claude/commands/ destination, so each
-  # needs its own guarded echo (see the note above).
+  # Everything else under .claude/ counts as vendored by default — this is
+  # what makes a NEW vendored destination (a new core/*.md file, a new
+  # tooling/ subpath, a new stack layer, or a wholly new top-level layer
+  # directory should this repository ever grow one again) covered
+  # automatically, with nothing to remember to extend here.
+  find .claude -type f 2>/dev/null | while IFS= read -r f; do
+    is_project_owned "$f" || printf '%s\n' "$f"
+  done || true
+  # The one inclusion-shaped exception (see the header comment above): the
+  # vendored command files, enumerated by name exactly as this check has
+  # always enumerated the .claude/commands/ destination. Extend this list by
+  # hand whenever core/commands/ or tooling/commands/ gains a new file — the
+  # only maintenance this check still asks for.
   [ -f .claude/commands/dispatch.md ] && echo .claude/commands/dispatch.md
   [ -f .claude/commands/close.md ] && echo .claude/commands/close.md
   [ -f .claude/commands/turnkey.md ] && echo .claude/commands/turnkey.md
   [ -f .claude/commands/create.md ] && echo .claude/commands/create.md
   [ -f .claude/commands/sync-instructions.md ] && echo .claude/commands/sync-instructions.md
   [ -f .claude/commands/sync-instructions-turnkey.md ] && echo .claude/commands/sync-instructions-turnkey.md
-  find .claude/skills -mindepth 2 -maxdepth 2 -name 'SKILL.md' 2>/dev/null || true
-  find .claude/agents -mindepth 1 -maxdepth 1 -name '*.md' 2>/dev/null || true
-  find .claude/stack -type f 2>/dev/null || true
-  # The whole vendored `tooling/` layer (drift guard, hooks, onboarding
-  # scripts) lands under .claude/tooling/ — a directory that holds nothing but
-  # vendored files, so an unqualified `find` is safe here (unlike .claude/*.md,
-  # see the note above).
-  find .claude/tooling -type f 2>/dev/null || true
-  # .claude/templates/ is likewise vendored-only (the seeds for the
-  # project-owned workflow files and the per-role project_patterns.md) — no
-  # consumer hand-writes files there, so an unqualified `find` is safe here
-  # too.
-  find .claude/templates -type f 2>/dev/null || true
   true
 } | sort > /tmp/instructions-drift-actual.txt
 

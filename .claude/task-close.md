@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.16.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.0 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -108,7 +108,11 @@ down here, at the one moment someone actually knows it.
   for such entries (typically: what appeared / who it concerns / what to decide / what happens if it is
   ignored) — drafted from whatever already documents the knob (the Coder's summary, the MR description,
   the Reviewer's approval thread), not invented fresh from a stale diff at release time, and not left as a
-  title for the release step to expand later.
+  title for the release step to expand later. **Where "what to decide" is only actionable by running
+  something, that field carries the command itself, verbatim and ready to run — never a description of
+  it** (the same requirement `workflow.md` §12 step 8 states for the release step's own collected
+  entries): a field that says a new capability is available and leaves the reader to reconstruct the
+  invocation has not been written, it has been announced.
 * **If no,** the closing comment states so explicitly, in one line, with the reason (e.g. "no adoption
   entry: internal refactor, no consumer-facing knob introduced"). An omitted line reads as "not checked",
   not as "not needed" — the negative answer is written down exactly like the positive one, or the release
