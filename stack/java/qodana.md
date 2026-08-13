@@ -29,7 +29,7 @@ alone.
 
 ## Canonical invocation
 
-Mirrors the CI producer job (`ci/qodana.yml`, Task #136): the same community image, the same
+Mirrors the CI producer job (`ci/qodana.yml`, Task #136): the same community image family, the same
 `--results-dir`/`--cache-dir`/`--save-report` flags, and fully offline — no `QODANA_TOKEN`, hence no
 Qodana Cloud dependency, against a self-hosted GitLab CE the same way the CI job is.
 
@@ -38,7 +38,7 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$(pwd):/data/project" \
   -v "$HOME/.cache/qodana/<project-slug>/cache:/data/cache" \
   -v "$HOME/.cache/qodana/<project-slug>/results:/data/results" \
-  jetbrains/qodana-jvm-community:2024.3 \
+  jetbrains/qodana-jvm-community:<tag> \
   --results-dir /data/results \
   --cache-dir /data/cache \
   --save-report
@@ -51,8 +51,11 @@ per the defense-in-depth rule above. Once the run finishes, open
 makes that file exist at all; without it Qodana writes only the raw SARIF/inspection XML, no browsable
 HTML report.
 
-The image tag is the same community edition the CI job pins centrally
-(`stack/java/ci/qodana.yml`'s `.java-qodana-defaults`, bumped only there, at a new agent-core tag); the
+Substitute `<tag>` with **the same value your project has pinned in its own `.gitlab-ci.yml`**
+(the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same
+name — `stack/java/README.md`, "Parameterizing `java-qodana`") — since Task #152, this layer no
+longer pins a default centrally, so there is no single tag this document can hardcode without going
+stale the same way the old one did. Community edition only, never `:latest`, same as the CI job. The
 inspection profile, the baseline and the known-noise triage list are the consumer's own `qodana.yaml` at
 the repository root (`README.md`, "What stays project-specific") — nothing here or in the CI job
 hardcodes any of them.

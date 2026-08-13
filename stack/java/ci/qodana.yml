@@ -15,14 +15,27 @@
 # fragment and writes no `qodana.yaml` simply gets Qodana's own defaults (no
 # baseline, no excludes); that is the consumer's choice, never this layer's.
 #
-# Community linter image, pinned centrally so a consumer only ever picks up
-# a bump by re-vendoring at a new agent-core tag — never a floating
-# `:latest`, which would make "which Qodana version actually ran"
-# unrecoverable from the pipeline alone. "Community" is a real, distinct
-# edition: jetbrains/qodana-jvm-community carries no license-key requirement
-# and no paid tier — a markdown layer must not carry a licensing obligation
-# into every consumer that vendors it. Never repoint QODANA_IMAGE at a paid
-# linter image through either parameterization channel below.
+# Community linter image — pinned by the CONSUMER, not by this layer
+# (Task #152; see stack/java/README.md's "Parameterizing java-qodana" and
+# the placeholder default in .java-qodana-defaults' own variables: block
+# below). agent-core has no mechanism to track JetBrains' Qodana releases —
+# no dependency bot, no scheduled job, nothing: this is markdown vendored at
+# pinned tags — so a dated tag written here rots the moment JetBrains ships
+# the next one, which is exactly what happened before this Task. Pinning
+# ITSELF still matters,
+# for two reasons that do NOT include recoverability (the engine version
+# that actually ran is recorded in the SARIF and in the HTML report
+# regardless of which tag produced them): a merge-blocking job's verdict
+# must be a deterministic function of the code under review, not of
+# whichever image JetBrains happened to publish overnight; and a consumer's
+# own known-noise triage list is only valid against the one engine it was
+# written against — a silent bump invalidates it without notice. "Community"
+# is a real, distinct edition: jetbrains/qodana-jvm-community carries no
+# license-key requirement and no paid tier — a markdown layer must not carry
+# a licensing obligation into every consumer that vendors it. Whatever value
+# the consumer sets QODANA_IMAGE to, it must stay in that family — never a
+# paid linter image, and never a floating `:latest` tag, through either
+# parameterization channel below.
 #
 # No Qodana Cloud dependency: QODANA_TOKEN is never declared anywhere in
 # this fragment. The `qodana` CLI only attempts a Cloud upload when that
@@ -95,9 +108,33 @@
     name: $QODANA_IMAGE
     entrypoint: [""]
   variables:
-    # Community edition, JVM linter (Java/Kotlin/Groovy) — see the header
-    # above for why this is the only image family this job may ever pin.
-    QODANA_IMAGE: "jetbrains/qodana-jvm-community:2024.3"
+    # Deliberately NOT empty (Task #152, rework round 1). An empty string
+    # here is `image: {name: ""}` on the job body below, and GitLab Runner
+    # resolves `image.name` by string value BEFORE any `script:` line runs
+    # — an empty value is the same code path as no `image:` key at all, so
+    # the runner falls back to whatever default image its own `config.toml`
+    # names, if any, and only THEN, if there is no such default, fails at
+    # image resolution with an opaque runner-level error that never reaches
+    # the fail-fast message the job's script: used to rely on. This
+    # placeholder is instead a self-documenting, syntactically valid image
+    # reference that no registry will ever serve: `docker pull
+    # "set-qodana-image-in-your-java-qodana-project-hook"` fails
+    # deterministically with "pull access denied for
+    # set-qodana-image-in-your-java-qodana-project-hook, repository does not
+    # exist or may require 'docker login'" — on ANY runner, config.toml
+    # default or not, and the string itself is echoed verbatim into that
+    # error, so an unpinned consumer reads the instruction straight out of
+    # the runner's own log. Keep it lowercase and a valid docker reference:
+    # an uppercase/invalid variant (tested and rejected, e.g.
+    # "ERROR-set-QODANA_IMAGE-...") still gets echoed into the error, but
+    # the error reads as "your CI config is malformed" and points the
+    # reader at this vendored file instead of at the value they must set.
+    # agent-core cannot keep a dated real tag current here (see the header
+    # above), so the consumer pins the real value — via this hook's
+    # variables: block or a CI/CD variable of the same name. Community
+    # edition, JVM linter (Java/Kotlin/Groovy) only — see the header above
+    # for why this is the only image family this job may ever pin.
+    QODANA_IMAGE: "set-qodana-image-in-your-java-qodana-project-hook"
     # Base URL of the consumer's own report host (a separate instance
     # prerequisite, never vendored here — docs/reports-host.md in the
     # agent-core source; see this job's own `environment:` block below).
@@ -137,6 +174,23 @@ java-qodana:
     paths:
       - qodana/
   script:
+    - |
+      # In-script guard (Task #152, rework round 1) — normally UNREACHABLE,
+      # not the primary mechanism: GitLab Runner resolves `image.name`
+      # before any script: line runs, and .java-qodana-defaults' own
+      # variables: block now pins QODANA_IMAGE to a non-empty,
+      # never-resolvable placeholder (see that block's own comment), so an
+      # unpinned consumer's job normally dies at image resolution, before
+      # this line ever executes, with the runner's own image-pull error
+      # naming the placeholder. What it still covers: a consumer explicitly
+      # overriding QODANA_IMAGE to whitespace/empty through the same
+      # channels, or a runner/executor whose image resolution behaves
+      # differently from the docker executor this job was verified
+      # against and lets an empty value reach script: unblocked.
+      if [ -z "$QODANA_IMAGE" ]; then
+        echo "ERROR: QODANA_IMAGE is not set. Edit .gitlab-ci.yml: fill the .java-qodana-project hook's variables: block, e.g. variables: {QODANA_IMAGE: \"jetbrains/qodana-jvm-community:2026.2\"} (or set QODANA_IMAGE as a project/group CI/CD variable of the same name instead). Current tags: https://hub.docker.com/r/jetbrains/qodana-jvm-community/tags. Community edition only, never :latest." >&2
+        exit 1
+      fi
     - |
       # --results-dir/--cache-dir kept OUTSIDE the repository working tree
       # (the same defense-in-depth rule stack/java/qodana.md states for the

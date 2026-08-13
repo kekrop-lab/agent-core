@@ -101,7 +101,7 @@ See `ci/java-verify.yml`'s own header comment for why the job had to be split in
 (rather than only add to it), and for the live-instance proof of the `extends:` precedence this relies
 on.
 
-## Parameterizing `java-qodana` (Task #136)
+## Parameterizing `java-qodana` (Task #136, Task #152)
 
 Same two channels as `java-verify` above, same non-interchangeable split: a project CI/CD variable can
 only substitute the *value* of `QODANA_IMAGE` or `QODANA_REPORTS_PUBLIC_URL`; the project-owned hook,
@@ -109,6 +109,30 @@ only substitute the *value* of `QODANA_IMAGE` or `QODANA_REPORTS_PUBLIC_URL`; th
 anything durable the variable channel cannot — add `rules:`, `tags:`, `before_script:`, or replace
 `image`/`variables:`/`cache:` wholesale, per the same `extends:` deep-merge mechanics `ci/java-verify.yml`
 already documents and this job reuses unchanged.
+
+**`QODANA_IMAGE` is not optional — the consumer MUST set it.** Since Task #152 this layer ships no real
+default: `.java-qodana-defaults` pins `QODANA_IMAGE` to the placeholder string
+`"set-qodana-image-in-your-java-qodana-project-hook"` — never a dated real tag, because agent-core has
+no mechanism to track JetBrains' own Qodana releases, and a dated tag written into this layer rots the
+moment JetBrains ships the next one, which is what happened to the old central pin. GitLab Runner
+resolves `image.name` by its string value before any `script:` line runs at all, so leaving the
+placeholder in place fails the job at **image resolution**, before the scan is even attempted, with the
+runner's own image-pull error naming the placeholder verbatim (`docker pull
+"set-qodana-image-in-your-java-qodana-project-hook"` → `Error response from daemon: pull access denied
+for set-qodana-image-in-your-java-qodana-project-hook, repository does not exist or may require 'docker
+login'`) — deterministic on any runner, with or without a configured default image in its own
+`config.toml`. Set the real value through the `.java-qodana-project` hook that `bootstrap.sh` seeded,
+ready to paste (swap in whichever current community tag you want pinned — see
+[the tag list](https://hub.docker.com/r/jetbrains/qodana-jvm-community/tags)):
+
+```yaml
+.java-qodana-project:
+  variables:
+    QODANA_IMAGE: "jetbrains/qodana-jvm-community:2026.2"
+```
+
+Community edition only, and never a floating `:latest` tag — same two constraints `ci/qodana.yml`'s own
+header states and the fail-fast message repeats.
 
 `java-qodana` additionally reads `REPORTS_ROOT` — not a job-declared variable at all, but the tier switch
 `core/publish-layout.md` defines: unset, the publish step simply does not run and the report still ships
