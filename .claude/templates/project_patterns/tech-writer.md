@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.17.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.4 — do not edit here; open a task in agent-core -->
 # Tech-Writer — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into

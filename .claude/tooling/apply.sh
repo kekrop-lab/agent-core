@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.17.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.17.4 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.

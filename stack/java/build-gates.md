@@ -93,12 +93,12 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>3.5.6</version> <!-- pin an actual current release -->
+          <version>X.Y.Z</version> <!-- pin an actual current release, from https://search.maven.org/artifact/org.apache.maven.plugins/maven-surefire-plugin -->
         </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-failsafe-plugin</artifactId>
-          <version>3.5.6</version> <!-- pin an actual current release -->
+          <version>X.Y.Z</version> <!-- pin an actual current release, from https://search.maven.org/artifact/org.apache.maven.plugins/maven-failsafe-plugin -->
           <executions>
             <execution>
               <id>integration-tests</id>

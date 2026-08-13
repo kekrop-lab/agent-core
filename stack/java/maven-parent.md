@@ -32,7 +32,7 @@ ever disagree, `pom.xml` wins and this file is stale.
 <parent>
   <groupId>com.kekrop-lab.agent-core</groupId>
   <artifactId>agent-core-parent</artifactId>
-  <version>1.14.0</version> <!-- pin an actual published tag version, never a range -->
+  <version>X.Y.Z</version> <!-- the SAME vX.Y.Z tag you vendored stack/java at, WITHOUT the leading v (tag vX.Y.Z publishes artifact version X.Y.Z) — never a range — the parent POM is published by that tag's own pipeline, so tying the two together is the one substitution that cannot go stale -->
   <relativePath/> <!-- resolve from the repository below, not a sibling checkout -->
 </parent>
 ```
@@ -159,7 +159,7 @@ in `<dependencyManagement>` instead of `spring-boot-starter-parent`:
 <parent>
   <groupId>com.kekrop-lab.agent-core</groupId>
   <artifactId>agent-core-parent</artifactId>
-  <version>1.14.0</version>
+  <version>X.Y.Z</version> <!-- the SAME vX.Y.Z tag you vendored stack/java at, WITHOUT the leading v (tag vX.Y.Z publishes artifact version X.Y.Z), per the note above -->
   <relativePath/>
 </parent>
 

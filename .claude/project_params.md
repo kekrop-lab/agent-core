@@ -253,6 +253,19 @@ project's default interactive role is **Architect**, which is what `architect-de
   is quoted nowhere except that one `TAG=` line. A machine-written `VENDORED from agent-core@vX.Y.Z`
   header and a historical mention (a backfilled milestone, "since the `v1.7.0` re-vendor", the
   patch-bump list below) are not claims about the *current* state and stay untouched (Task #119).
+* **The same rule extends to a copy-paste example (Task #155): a snippet a reader substitutes into
+  their own project carries a placeholder (`X.Y.Z`, `vX.Y.Z`), never a concrete current-ish literal that
+  goes stale the moment a newer release ships** — `stack/java/build-gates.md`'s surefire/failsafe pins
+  and `stack/java/maven-parent.md`'s `<parent>` version are the worked examples; the latter's placeholder
+  is glossed with the instruction to use the same `vX.Y.Z` tag the reader vendored `stack/java` at, since
+  this repository's own parent POM is published by that tag's own pipeline. A **statement about the
+  past** — a historical mention, a backfilled milestone, a "since vX.Y.Z" note, `adoption/`'s own
+  per-release files and the filename-format example in `adoption/README.md` — is not a current-version
+  claim and stays untouched, exactly like the bullet above. The operative test is one sentence: **a line
+  needs fixing when it both rots (the substituted value goes stale over time) and is copy-pasted (a
+  reader is meant to paste it into their own project) — a line that only does one of the two, or is
+  itself the actively-maintained single source the value comes from (the `TAG=` line two bullets above,
+  the one deliberate exception the bullet above already carves out), stays as it is.**
 * Release-verification recipe at the target version: **none — there is nothing to build.**
 * Publish/deploy after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
   `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.
