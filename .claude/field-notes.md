@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.17.4 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.5 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —

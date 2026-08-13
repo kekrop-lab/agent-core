@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v1.17.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v1.17.5 — do not edit here; open a task in agent-core
 /*
  * glab-identity guard — a PreToolUse hook on the Bash tool. It denies a
  * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`,

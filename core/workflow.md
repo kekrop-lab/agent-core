@@ -310,6 +310,12 @@ item.
 * Four documents are part of that set in **every** project, by construction: `.claude/AGENTS.md`
   (Parts 1-3, always loaded), this file, `.claude/workflow_overrides.md` and
   `.claude/project_params.md`.
+* **A durable document states what has been verified, and how — never a guarantee nobody actually
+  tested.** A copy-paste example carries a placeholder, never a concrete value that will go stale the
+  moment it is superseded; a statement about the past is not a claim about the present and needs no
+  maintenance. The operative test: a line needs fixing when it **both** rots **and** is copy-pasted —
+  one of the two alone does not. Which single file, if any, carries this project's own permitted
+  current-version claim is a project fact, recorded in `project_params.md` ("Release & versioning").
 
 ## 9. Agent Identities **(referenced by number — keep; read by every `agents/<role>.md` loader)**
 
