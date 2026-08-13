@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.17.2 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.17.3 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -138,15 +138,43 @@
 # argv-boundary trap) — CI runs on Linux and never sees this, so it only
 # surfaces when this script is run/tested locally. The MR **description** is
 # the one value here that routinely carries non-ASCII text (spliced-in
-# adoption-note prose) — it is therefore never passed via argv at all: see the
-# --data-urlencode "description@-" call below, which pipes it through curl's
-# stdin instead of argv. Stdin, not a temp file, is deliberate: a POSIX
-# `mktemp` path (the idiom apply.sh's own MSG_FILE uses for its commit
-# message) is unreadable by the native curl.exe actually invoked from Git
-# Bash on a Windows host — exit 26, no MR created (Task #131). `@-` sidesteps
-# both the argv-transcoding trap and the POSIX-path trap at once, on every
-# platform, which is why it replaces the temp-file idiom outright rather than
-# special-casing Windows.
+# adoption-note prose) — it is therefore never passed via argv, and never via
+# an env var either: an env var crosses the exact same ANSI-transcoding
+# boundary argv does the instant a native Windows process is spawned from Git
+# Bash, so it is no safer a channel for this value than argv is. It is fed to
+# `node` on stdin instead — see the block right above the MR-creation POST
+# call further down for the full mechanics. Stdin, not a temp file, is
+# deliberate: a POSIX `mktemp` path (the idiom apply.sh's own MSG_FILE uses
+# for its commit message) is unreadable by the native curl.exe actually
+# invoked from Git Bash on a Windows host — exit 26, no MR created
+# (Task #131). An earlier revision of this script sent the MR body as
+# `application/x-www-form-urlencoded` fields via multiple `--data-urlencode`
+# flags, with the description alone piped in via `--data-urlencode
+# "description@-"`, and this same header comment claimed `@-` "sidesteps both
+# traps at once ... on every platform, not just Windows" — a platform
+# guarantee that was never actually verified on the platform it was written
+# for. It was false there: reproduced on a consumer's Windows 11 + Git Bash
+# host syncing v1.15.2 -> v1.17.2 (Task #146) as `curl: option
+# --data-urlencode: error encountered when reading a file`, exit 26 — the
+# native curl.exe on that path does not consume `--data-urlencode`'s stdin
+# form the way it does on Linux. The current shape instead sends the WHOLE MR
+# body as a single JSON document (`node -e`, reading the description on
+# stdin, its three env-read fields — source/target branch and title —
+# required to stay pure ASCII, the same precondition named above at the
+# argv-boundary sentence, from its own environment, plus a hardcoded
+# remove_source_branch) piped into curl's stdin via `--data-binary @-` with
+# `Content-Type: application/json` (Task #147). The requirement is enforced,
+# not merely stated, since Task #150 — see assert_pure_ascii() and its call
+# sites further down. This form — `--data-binary @-`, not `--data-urlencode
+# "...@-"` — is the one
+# actually verified working on this platform: live, on the authoring lab's
+# own Windows 11 + Git Bash host (mingw64 curl 8.7.1, x86_64-w64-mingw32), a
+# scratch GitLab issue was created through this exact idiom with a
+# description carrying an em dash and Cyrillic text, fetched back and
+# decoded explicitly as UTF-8
+# (field-notes.md §3 — never trust a terminal's own rendering of the
+# round-trip), matched the original byte-for-byte, and the scratch issue was
+# then deleted.
 #
 # Self-overwrite hazard: on a consumer that vendors the `tooling` layer, THIS
 # file is itself the vendored copy running under bash — and step 3 below
@@ -198,6 +226,36 @@ SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:
 # no usable baseline, so it stays silent (see discover_new_layers()).
 LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
 PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+
+# Fails loudly if $2 (the value of $1, named for the error message rather than
+# re-dereferencing a variable) is not pure printable ASCII: byte range
+# 0x20-0x7E (space through tilde) only — no control character (a bare
+# embedded newline or tab included) and no byte above 0x7F. This is the
+# enforcement side of the precondition this file's own header states for
+# $TAG and $CI_DEFAULT_BRANCH (Task #150, closing the gap #147 only
+# documented): both reach the native `node` process through its environment
+# further down (MR_SOURCE_BRANCH/MR_TARGET_BRANCH/MR_TITLE), crossing the
+# same ANSI-transcoding boundary a non-ASCII curl/git argv value crosses on a
+# Windows host (see the header). Deliberately does NOT check $TAG against a
+# release-tag format (`^v[0-9]+\.[0-9]+\.[0-9]+$`) — that would reject a
+# legitimate explicit pin such as a release-candidate tag; out of scope by
+# the Architect's own call (Task #150), not an oversight.
+#
+# Run in a subshell with LC_ALL exported to C: bash's own glob character-class
+# matching for a byte range like this one is locale-aware, and a UTF-8 locale
+# can reinterpret a space-tilde range across a multi-byte sequence instead of
+# matching it byte-wise — forcing C here keeps the check exactly "one byte,
+# 0x20-0x7E" regardless of the calling shell's own locale (a CI runner vs.
+# Git Bash on Windows). The exported LC_ALL is local to the subshell and never
+# leaks into the rest of this script.
+assert_pure_ascii() {
+  local name="$1" value="$2"
+  if ! ( export LC_ALL=C; case "$value" in *[!\ -~]*) exit 1 ;; esac ); then
+    echo "ERROR: $name must be pure printable ASCII (no control characters, no byte above 0x7F)." >&2
+    echo "       got: $value" >&2
+    exit 1
+  fi
+}
 
 # Inserts oauth2:<token>@ as basic-auth userinfo right after the scheme. The
 # manifest's own `# source:` line never carries credentials (bootstrap.sh
@@ -342,6 +400,13 @@ else
   [ -n "$TAG" ] || { echo "ERROR: could not resolve a latest RELEASE tag (vX.Y.Z) from $SOURCE_URL (no matching tags found)" >&2; exit 1; }
   echo "Tag: $TAG (latest tag of $SOURCE_URL)"
 fi
+
+# Validated right here, immediately after resolution — covers BOTH the
+# AGENT_CORE_TAG pipeline-variable path (unfiltered above) and the
+# auto-detected path (already filtered by the ^vX.Y.Z$ grep above, so this is
+# redundant-but-cheap for that path) — before $BRANCH derives from $TAG below
+# and before anything is cloned, fetched, or pushed (Task #150).
+assert_pure_ascii "TAG" "$TAG"
 
 BRANCH="chore/agent-core-$TAG"
 CONSUMER_PUSH_URL="$(auth_url "$NETWORK_CI_SERVER_URL")/${CI_PROJECT_PATH}.git"
@@ -636,30 +701,77 @@ if [ -n "$NEW_LAYERS_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## New layers available in this sync\n%s\n' "$MR_DESC" "$NEW_LAYERS_BLOCK")"
 fi
 
-# Piped into curl via --data-urlencode "description@-" below, never
-# description=$MR_DESC and never a temp-file path: $MR_DESC now routinely
-# carries non-ASCII adoption prose (an em dash in the format's own heading is
-# enough — see the adoption note template itself), and a native curl binary
-# on a Windows host transcodes an argv value to the system ANSI codepage
-# before sending it, corrupting the UTF-8 and getting a flat HTTP 400 back
-# from GitLab (field-notes.md §2, the argv-boundary trap named in this
-# script's own header) — that rules out description=$MR_DESC. A POSIX temp
-# path (the previous MR_DESC_FILE/mktemp idiom, description@<file>) does not
-# work either on that same host: Git Bash's mktemp returns a path inside
-# MSYS's virtual mount namespace that the actually-invoked native curl.exe
-# cannot open — exit 26, no MR created (Task #131). `@-` sidesteps both traps
-# at once: curl reads the value from stdin, so it never touches argv (the
-# transcoding trap) and never touches a filesystem path at all (the
-# POSIX-path trap) — on every platform, not just Windows, which is why this
-# replaces the temp-file idiom outright rather than special-casing it.
+# Validated here, at the point the script first depends on its value (this
+# is also its first reference anywhere in the script — see the echo right
+# below) — well before the node/curl call further down that would otherwise
+# embed a corrupted value in the MR request body (Task #150).
+assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
+
+# $MR_DESC is fed to `node` on STDIN ONLY — never argv, never an env var —
+# because it now routinely carries non-ASCII adoption prose (an em dash in
+# the format's own heading is enough — see the adoption note template
+# itself), and on a Windows host BOTH argv and the environment block cross
+# the same ANSI-transcoding boundary when a native process is spawned from
+# Git Bash, corrupting UTF-8 before GitLab ever sees it (field-notes.md §2,
+# the argv-boundary trap named in this script's own header) — that rules out
+# both description=$MR_DESC and an env-var handoff equally. A POSIX temp path
+# (the earlier MR_DESC_FILE/mktemp idiom, description@<file>) does not work
+# either: Git Bash's mktemp returns a path inside MSYS's virtual mount
+# namespace that the actually-invoked native curl.exe cannot open — exit 26,
+# no MR created (Task #131). `node` here builds the WHOLE MR request body —
+# source_branch, target_branch and title, read from its own environment
+# (MR_SOURCE_BRANCH/MR_TARGET_BRANCH/MR_TITLE, set below) — plus the fixed
+# remove_source_branch literal and the stdin-read description — as one JSON
+# document. The three env-read fields are pure printable ASCII — the same
+# precondition the file header states for the curl/git argv boundary, now
+# ENFORCED via assert_pure_ascii() (Task #150) rather than merely assumed:
+# MR_SOURCE_BRANCH ($BRANCH) and MR_TITLE (built from $TAG just below) are
+# both covered by the $TAG check run right after $TAG is resolved, further
+# up this file; MR_TARGET_BRANCH ($CI_DEFAULT_BRANCH) is checked immediately
+# above this comment block, at the point the script first depends on its
+# value — before the env handoff to node crosses that exact transcoding
+# boundary the header names, which is precisely why the check runs there and
+# not after. remove_source_branch never
+# crosses that boundary at all — it is a hardcoded JS `true` literal, never
+# read from process.env, so the ASCII question does not arise for it. That
+# document is then piped into curl's OWN stdin, never a temp file, via
+# `--data-binary @-`
+# with `Content-Type: application/json`. This replaces the earlier
+# `--data-urlencode "description@-"` call (Task #131), whose comment here
+# claimed `@-` "sidesteps both traps at once ... on every platform" without
+# ever verifying that on the platform it names — false there (Task #146:
+# `curl: option --data-urlencode: error encountered when reading a file`,
+# exit 26, on a consumer's Windows 11 + Git Bash host). `--data-binary @-` is
+# the stdin form actually verified working on that platform: live, on the
+# authoring lab's own Windows 11 + Git Bash host (mingw64 curl 8.7.1,
+# x86_64-w64-mingw32), a scratch GitLab issue was created through this exact
+# node-JSON + `curl --data-binary @-` shape with a description carrying an em
+# dash and Cyrillic text, fetched back and decoded explicitly as UTF-8
+# (field-notes.md §3), matched byte-for-byte, then the scratch issue was
+# deleted (Task #147).
 echo "== opening bump-MR $BRANCH -> $CI_DEFAULT_BRANCH =="
-printf '%s' "$MR_DESC" | curl --fail -sS -X POST \
+MR_BODY_JSON="$(printf '%s' "$MR_DESC" \
+  | MR_SOURCE_BRANCH="$BRANCH" \
+    MR_TARGET_BRANCH="$CI_DEFAULT_BRANCH" \
+    MR_TITLE="chore: sync agent-core instructions to $TAG" \
+    node -e '
+      let description = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (chunk) => { description += chunk; });
+      process.stdin.on("end", () => {
+        process.stdout.write(JSON.stringify({
+          source_branch: process.env.MR_SOURCE_BRANCH,
+          target_branch: process.env.MR_TARGET_BRANCH,
+          title: process.env.MR_TITLE,
+          description,
+          remove_source_branch: true,
+        }));
+      });
+    ')"
+printf '%s' "$MR_BODY_JSON" | curl --fail -sS -X POST \
   --header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN" \
-  --data-urlencode "source_branch=$BRANCH" \
-  --data-urlencode "target_branch=$CI_DEFAULT_BRANCH" \
-  --data-urlencode "title=chore: sync agent-core instructions to $TAG" \
-  --data-urlencode "description@-" \
-  --data-urlencode "remove_source_branch=true" \
+  --header "Content-Type: application/json" \
+  --data-binary @- \
   "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
 
 echo "Opened bump-MR: $BRANCH -> $CI_DEFAULT_BRANCH"

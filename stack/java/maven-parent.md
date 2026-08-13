@@ -75,6 +75,15 @@ consumer by **redefining that same property** in the consumer's own `<properties
 re-declaring `maven-compiler-plugin` with a different `release`/`source`/`target` element, which would
 silently stop inheriting the rest of that plugin's managed configuration (the `-Werror` gate included).
 
+**This property is one half of a coupling; the other half is the CI build image.** The compiler cannot
+enforce a release level higher than the JDK actually running it — `stack/java/ci/java-verify.yml`'s
+`JAVA_VERIFY_IMAGE` (a value the consumer MUST set, `stack/java/README.md`'s "Parameterizing
+`java-verify`") is the image whose JDK actually compiles this artifact, and it must be at least as new as
+whatever `maven.compiler.release` resolves to here. Neither document is the sole source of "which Java
+version this project builds on": this file states the compiler-side property, `ci/java-verify.yml` and
+`stack/java/README.md` state the image, and keeping the two in agreement is the consumer's own
+obligation — no mechanism in this layer checks it (Issue #153).
+
 ## Resolving the registry (read side)
 
 Add the repository (read-only is enough for a consumer — only `publish-maven-parent`'s CI job deploys).

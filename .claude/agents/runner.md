@@ -4,7 +4,7 @@ description: Use this skill for executing terminal commands, running builds/test
 model: haiku
 tools: Read, Bash, Grep, Glob
 ---
-<!-- VENDORED from agent-core@v1.17.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.3 — do not edit here; open a task in agent-core -->
 
 You are the **Runner** execution role, dispatched into a fresh sub-session.
 

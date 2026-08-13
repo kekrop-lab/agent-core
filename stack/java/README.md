@@ -54,6 +54,39 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
+**`JAVA_VERIFY_IMAGE` is not optional — the consumer MUST set it (Task #154).** This layer ships no real
+default: `.java-verify-defaults` pins `JAVA_VERIFY_IMAGE` to the placeholder string
+`"set-java-verify-image-in-your-java-verify-project-hook"` — never a real image, and never empty. Which
+JDK a project builds on is a project coordinate this layer cannot know; the previous silent default
+(`maven:3.9-eclipse-temurin-17`) let a consumer building on a different JDK override it through a project
+CI/CD variable, so the repository alone read as "17" while the build actually ran on something else, with
+no visible trace of that fact anywhere a reader could see it. GitLab Runner resolves `image.name` by its
+string value before any `script:` line runs at all, so leaving the placeholder in place fails the job at
+**image resolution**, before `mvn verify` is ever invoked, with the runner's own image-pull error naming
+the placeholder verbatim (`docker pull "set-java-verify-image-in-your-java-verify-project-hook"` →
+`Error response from daemon: pull access denied for
+set-java-verify-image-in-your-java-verify-project-hook, repository does not exist or may require 'docker
+login'`) — deterministic on any runner, with or without a configured default image in its own
+`config.toml`.
+
+**Set it through the hook, not the CI/CD variable, even though the variable channel could technically do
+it too.** Prefer `.java-verify-project` here: the hook lives in the repository and is visible to a reader
+of the source tree, while a Settings-UI CI/CD variable is not — and which JDK an artifact is actually
+compiled against is exactly the kind of fact that belongs where a reader can find it, not hidden behind a
+GitLab Settings page only the project's own maintainers can open. Ready to paste (swap in whichever image
+your project actually builds on):
+
+```yaml
+.java-verify-project:
+  variables:
+    JAVA_VERIFY_IMAGE: "maven:3.9-eclipse-temurin-21"
+```
+
+The image's JDK must be at least the project's effective `maven.compiler.release` (`maven-parent.md`,
+"Setting `<parent>`") — an obligation on the consumer to keep the two in agreement, not a check this job
+performs; see `ci/java-verify.yml`'s own comment on `JAVA_VERIFY_IMAGE` for the same statement kept next
+to the value itself.
+
 ### How `extends:` actually merges the hook and the job body
 
 The hook works because `extends:` performs a **deep merge** into hash-valued keys. A job's own key wins
