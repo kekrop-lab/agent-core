@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.17.5 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.17.6 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -159,7 +159,16 @@ lives.
 
 * Version single-source: `<the one file and key that holds the version — or "none: the annotated git tag
   IS the release">`
+* This project's one permitted hand-written current-version claim (`workflow.md` §8 — a durable document
+  states what has been verified, never a guarantee nobody tested, and a copy-paste example carries a
+  placeholder, not a value that goes stale): `<the single file and line allowed to name the current
+  version in prose — e.g. a "TAG=" line in a README quick-start — or "none: no file states the current
+  version in prose">`. Every other version-referencing mention in this project's docs stays a
+  placeholder or a statement about the past — never a second concrete literal.
 * Other version-referencing prose that must be actualized by hand at a release: `<list, or "none">`
+  (this is not a second place to answer the bullet above: whatever is listed here must itself be a
+  placeholder or a statement about the past, never a second concrete current-version literal — that
+  single permitted claim belongs in the slot above, and only one file is allowed to hold one)
 * Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
 * Publish/deploy steps after the tag: `<list, or "none">`
 * Adoption notes channel (`workflow.md` §12 step 8): `<none | directory path, e.g. adoption/>`

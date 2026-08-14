@@ -157,8 +157,8 @@ commands themselves:
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
-* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-12
-  (re-checked at the `v1.17.2` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-14
+  (re-checked at the `v1.18.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -218,7 +218,7 @@ commands themselves:
   `.claude/secrets/gitlab/architect.pat` — the interactive session authenticates as it. It is listed
   separately because the portable loaders cover only the six execution roles above; there is no
   `.claude/agents/architect.md`.
-* Project role: `kekrop-architect` is **Maintainer (50)** on project `3`; every execution role is
+* Project role: `kekrop-architect` is **Owner (50)** on project `3`; every execution role is
   **Developer (30)**.
 * Token scopes: `api` + `write_repository`; each token in its PAT file with a trailing newline and
   nothing else.
@@ -288,16 +288,16 @@ project's default interactive role is **Architect**, which is what `architect-de
     instance's external URL) when the script reads back this project's own private Release object,
     because `localhost` inside the `local-docker-runner` job container resolves to the container
     itself, not the GitLab host — a deterministic connect failure (exit 7), not a flake (Task #84).
-    `http://gitlab:8929/api/v4` is the address empirically confirmed reachable: the runner's own
-    `network_mode = "gitlab_default"` (`docker exec gitlab-runner cat /etc/gitlab-runner/config.toml`)
-    puts every job container on the same Docker network as the `gitlab-ce` container, which carries
-    the network alias `gitlab` — confirmed live with `docker run --rm --network gitlab_default
-    alpine:3.20 curl http://gitlab:8929/api/v4/version` (401, i.e. reached and answered, not a
-    connect failure) and again with a valid token against `projects/3` (200). **Wired** — the
-    Architect (Maintainer) added it as a project CI/CD variable on project `3` after Task #84
-    determined the value; creating/updating a project CI/CD variable needs Maintainer (50), and every
-    execution role, including DevOps, is Developer (30) on this project (§7 above), so DevOps only
-    determines and records the value while the Architect wires it.
+    `http://gitlab:8929/api/v4` is the address empirically confirmed reachable: it answered — 401
+    without a token, then 200 with a valid token against `projects/3` — rather than failing to
+    connect. The runner-side mechanism that makes that address reachable (the shared Docker network
+    and the runner's own network configuration) is this instance's infrastructure, not this project's
+    to state: it is recorded in `kekrop-lab/infra` (`runner/config.toml`). **Wired** — the
+    Architect added it as a project CI/CD variable on project `3` after Task #84 determined the
+    value. Creating/updating a project CI/CD variable needs Maintainer (40+, GitLab's documented
+    minimum). This project's Architect holds Owner (50), clearing that requirement with room to
+    spare; every execution role, including DevOps, holds only Developer (30) (§7 above) and does
+    not clear it. So DevOps only determines and records the value while the Architect wires it.
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.
