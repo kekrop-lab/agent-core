@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.17.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
@@ -148,6 +148,15 @@ consumer's own docs. Everything below is true regardless of which project you ar
   glab calls run under, including an orchestrating session that assumes it is still itself. Authenticate
   exclusively via an inline `GITLAB_TOKEN` env var; never mutate the shared config from an
   automated/dispatched session.
+* **Managing a project's CI/CD variables needs a project role above Developer — and the API gives no
+  hint why.** Both `GET` and `POST projects/:id/variables` return a bare `403 Forbidden` for an identity
+  provisioned at Developer, on read and write alike; nothing in the response names the role level as the
+  cause, so it reads like a generic permission failure rather than an RBAC floor. Measured: `403` at
+  Developer, success at project role 50 — no level in between was exercised, so "above Developer" is the
+  measured floor, not a specific one. GitLab's own documentation names **Maintainer** as the minimum
+  role for CI/CD variables — cite that as documented, not as independently confirmed here. The token's
+  scope does not change any of this: `api` does not grant the operation, because GitLab gates this
+  endpoint by project role, not by token scope.
 
 ## 7. Git identity & workdir isolation across parallel/dispatched sessions
 
@@ -166,6 +175,16 @@ consumer's own docs. Everything below is true regardless of which project you ar
   push origin <branch>` — this pushes through the named `origin` remote (tracking ref updates, status
   reads clean) while writing nothing to `.git/config`; the `-c` value lives only for that one process.
   This is the mechanic the agent-defs already wire.
+* **A configured `credential.helper` can override that inline URL's own credentials and make the push
+  above fail with `HTTP Basic: Access denied` even though the token is valid.** The symptom is
+  misleading: it reads exactly like a bad or expired token, so the natural next moves — re-check the
+  token, re-read the PAT file, suspect the role's permissions — all cost time and change nothing,
+  because none of them is the cause. The actual cause is a credential helper (Git Credential Manager is
+  the common case on a Git-for-Windows install, but any `credential.helper` entry can do it)
+  intercepting the authentication and supplying its own stored credential instead of the userinfo
+  carried in the push URL. Fix by disabling the helper for that one invocation, alongside the inline
+  push URL, writing nothing to any config: `git -c credential.helper= -c
+  remote.origin.pushurl='http://<user>:<token>@<host>/<path>.git' push origin <branch>`.
 * **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
   the checked-out branch and uncommitted edits of one session can be clobbered by another. Isolate each
   concurrent repo-writing session with its own worktree, or serialize the dispatches; a single

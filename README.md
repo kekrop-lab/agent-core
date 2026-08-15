@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.18.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.19.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -276,11 +276,11 @@ git check-ignore -v .claude/secrets/ .claude/agent_config.md temp_md/
 Read the output as a checklist: one line per protected path, naming the file, line number and rule that
 matched it — **all three paths must appear**. Ask git about the *rules* rather than about the working
 tree, because at this moment none of the three paths exists yet: the secrets directory arrives in
-Step 7, `agent_config.md` in Step 6's optional tail, and `temp_md/` the first time an Architect stages
-tracker items. Any check that inspects the working tree therefore has nothing to look at and reports
-success just as happily on an empty `.gitignore` — it cannot fail, so it confirms nothing. A path
-missing from the output has no rule behind it; if none of the three matched, the command prints nothing
-at all and exits `1`.
+Step 7, `agent_config.md` in Step 6's optional tail, and `temp_md/` the first time an Architect writes
+durable run-state for a dispatch. Any check that inspects the working tree therefore has nothing to look
+at and reports success just as happily on an empty `.gitignore` — it cannot fail, so it confirms nothing.
+A path missing from the output has no rule behind it; if none of the three matched, the command prints
+nothing at all and exits `1`.
 
 What each line protects — worth knowing, because a line nobody can explain is a line somebody deletes:
 
@@ -288,8 +288,8 @@ What each line protects — worth knowing, because a line nobody can explain is 
   first time you stage `.claude`.
 * `/.claude/agent_config.md` — machine-local preferences (Step 6's optional tail); every machine has
   its own.
-* `temp_md/` — the Architect's scratch area for staging tracker items before creating them
-  (`workflow.md` §7).
+* `temp_md/` — the git-ignored scratch area for a dispatch run's durable state (the graph, the current
+  round, each Task's stage), re-read after compaction (`workflow.md` §7, §11).
 
 **If you vendored by hand** — the clone + `bootstrap.sh` path in Step 2 — then nothing added anything:
 `bootstrap.sh` never touches `.gitignore`, deliberately. Add the three lines yourself (that note prints
@@ -523,9 +523,9 @@ GITLAB_TOKEN=<your-pat> .claude/tooling/provision-tracker.sh \
 ```
 
 Review the printed delta, then drop `--dry-run` to create the missing labels. The set is `kind::chore`,
-`kind::constraint`; `status::backlog|planning|tests|impl|review|verify|awaiting-answer`;
+`kind::constraint`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
 `issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `qa::passed`,
-`review::approved`, `blocked`.
+`review::approved`, `blocked`, `follow-up`.
 
 It only ever **creates** an absent label — never edits or deletes one — so re-running it later, or after
 a partial first run, is always safe. It deliberately does **not** create `module::*` labels (those
@@ -669,7 +669,7 @@ path set** that the manifest does not list. That set is enumerated by hand in th
 .claude/manifesto.md            .claude/commands/dispatch.md
 .claude/field-notes.md          .claude/commands/close.md
 .claude/task-close.md           .claude/commands/turnkey.md
-.claude/workflow.md             .claude/commands/create.md
+.claude/workflow.md             .claude/commands/release-turnkey.md
 .claude/module-lifecycle.md     .claude/commands/sync-instructions.md
 .claude/stack/**                .claude/commands/sync-instructions-turnkey.md
 .claude/agents/*.md             .claude/skills/*/SKILL.md
@@ -759,7 +759,7 @@ The six vendored slash commands you can run. Four gates come from the always-sel
 * **`/dispatch`** — authorize a dispatch round over already-agreed work.
 * **`/close`** — authorize closing a Task after it is complete.
 * **`/turnkey`** — combine dispatch and close into one round, removing the human pause between dispatch and close.
-* **`/create`** — immediately create the Issues, Tasks and labels already named in the current session, without staging them to `temp_md/` first.
+* **`/release-turnkey vX.Y.Z`** — run a milestone's remaining open work to completion, then drive the release checklist and cut the tag, unless anything is left parked (stop) or a follow-up surfaced mid-run (ask).
 * **`/sync-instructions`** — re-vendor this project's agent-core instructions at a newer tag, opening a bump merge request.
 * **`/sync-instructions-turnkey`** — sync instructions and merge the bump MR automatically, returning the working copy to the default branch.
 

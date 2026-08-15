@@ -49,18 +49,16 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
     bindings (tracker host/project id in `.claude/project_params.md`, route/status taxonomy in
     `.claude/workflow.md` §3 plus any `workflow_overrides.md` delta) live in the consumer, while
     severity thread-tag conventions live in `project_patterns.md`.
-  * `core/commands/dispatch.md`, `core/commands/close.md`, and `core/commands/turnkey.md` — the three
-    human gates of the orchestrated-dispatch contract (README chapter 4). They ship with `core`, not
-    with the executable `tooling` layer, because they are portable prose about how a role is
-    dispatched, how a Task is closed, and how to combine both into one unpaused authorization — the
-    same behavior contract the rest of `core/` carries, and what the `manifesto.md` §1/§9 texts point
-    at — not machinery. Landing at `.claude/commands/` uses the ordinary `core/*` prefix-strip mapping,
-    the same one every other `core/` file uses — no separate carve-out is needed for these, unlike
-    `tooling/commands/sync-instructions.md` and `tooling/commands/sync-instructions-turnkey.md` below.
-  * `core/commands/create.md` — a fourth human gate, same family and same `core/*` prefix-strip
-    mapping as the three above, but for a different step: the `workflow.md` §7 creation gate (staging
-    Issues/Tasks/labels in `temp_md/` before creating them). Invoking it authorizes creating the items
-    already named/agreed in the current session immediately, skipping the `temp_md/` draft.
+  * `core/commands/dispatch.md`, `core/commands/close.md`, `core/commands/turnkey.md`, and
+    `core/commands/release-turnkey.md` — the four human gates of the orchestrated-dispatch contract
+    (README chapter 4). They ship with `core`, not with the executable `tooling` layer, because they are
+    portable prose about how a role is dispatched, how a Task is closed, how to combine both into one
+    unpaused authorization, and how to run a whole milestone plus the `workflow.md` §12 release checklist
+    as one further-combined authorization — the same behavior contract the rest of `core/` carries, and
+    what the `manifesto.md` §1/§9 texts point at — not machinery. Landing at `.claude/commands/` uses the
+    ordinary `core/*` prefix-strip mapping, the same one every other `core/` file uses — no separate
+    carve-out is needed for these, unlike `tooling/commands/sync-instructions.md` and
+    `tooling/commands/sync-instructions-turnkey.md` below.
 * **`tooling/`** — the executable layer, vendored unconditionally alongside `core/`: the machinery a
   consumer needs to *keep* its vendored instructions honest and in sync, plus the hooks that enforce the
   contract `core/` states. Unlike `core/` and `stack/<name>/` it ships scripts, not prose, but it

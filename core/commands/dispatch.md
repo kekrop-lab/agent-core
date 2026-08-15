@@ -6,13 +6,17 @@ argument-hint: [task iid | task iid task iid ... | issue iid, optional]
 
 # /dispatch
 
-**This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
+**This command IS the authorization.** It is one of the four human gates of the orchestrated-dispatch
 contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). Until it is invoked, the Architect
 stays in "Analysis and Plan" mode (`manifesto.md` §1): it proposes, it does not start.
 
 Invoking it means, exactly: **"the plan we have just agreed in this session is approved — dispatch
 it."** It authorizes nothing else. In particular it does **not** authorize closing a Task (that is
-`/close`), inventing scope that was never discussed, or dispatching a plan the user has not seen.
+`/close`), inventing scope that was never discussed, or dispatching a plan the user has not seen. Like
+`/turnkey`, this gate does not refuse the whole invocation over one unprepared item: the readiness
+pre-pass of `.claude/workflow.md` §11 admits what is already `status::ready` (or later) and parks the
+rest at `status::awaiting-answer` — see precondition 1 below. The two commands share this entry step
+because both authorize a **run** in the §11 sense; they differ only in whether the run also closes.
 
 ## What counts as this authorization
 
@@ -39,8 +43,12 @@ semantics for all three (the frontier, the round loop, admissibility, parallelis
   dependency graph. Enumerate them via the hierarchy widget, not REST links:
   `workItems(iids:[…]){nodes{widgets{…on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`
   — REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children
-  (`field-notes.md` §1); already-closed children are skipped. An Issue with no open child Tasks is a
-  planning gap, not an empty run: **STOP** and report that planning comes first.
+  (`field-notes.md` §1); already-closed children are skipped. **An Issue with no open child Tasks is
+  itself the pre-pass's "not ready" case for this argument form, not an empty run** — there is nothing
+  to walk, so the pre-pass reports it as parked (there is no Task to carry `status::awaiting-answer`,
+  so nothing is mutated on the tracker) and surfaces the planning question in the opening report;
+  nothing is dispatched. Where the Issue already has open children, each is walked individually and a
+  child missing `status::ready` is parked without holding back its ready siblings.
 
 **Detection is by label, never by number.** Issues and Tasks share one iid sequence on this tracker, so
 the bare argument alone cannot say which was meant:
@@ -58,8 +66,13 @@ Issue itself; only `/close` (via the coupled `/turnkey`) does, per `.claude/comm
 
 ## Preconditions (verify before dispatching anything)
 
-1. **A plan exists and the user has seen it** — concrete Tasks, their route, and the role per stage.
-   No plan on screen means there is nothing this command could have approved.
+1. **Readiness is per item, not per invocation — the readiness pre-pass decides it.** Before the first
+   dispatch, `.claude/workflow.md` §11's readiness pre-pass walks every item `$ARGUMENTS` names (or the
+   agreed plan as a whole, when `$ARGUMENTS` is empty): an item already carrying `status::ready` (or
+   already in flight at a later stage) is admitted and dispatched; anything else is parked at
+   `status::awaiting-answer` with the question stated, and the run continues without it. If **no** named
+   item is admissible, the opening report says so and nothing is dispatched — no plan on screen for any
+   of the named work still means there is nothing this command could have approved.
 2. **The role is Architect.** Dispatch is the Architect's act. If this session carries another role's
    `[Claude Log | <Role>]` banner, refuse per `manifesto.md` §8 and do not dispatch.
 3. **Every named Task exists in the tracker** (for an Issue argument: every one of its open child
@@ -80,9 +93,11 @@ Follow `architect/SKILL.md` §6 and `.claude/workflow.md` §11 — this file add
 * for several Tasks or an Issue's open children, follow the round loop of `.claude/workflow.md` §11 in
   full — not restated here;
 * record the dispatch in each Task's live execution report (`.claude/task-close.md`);
-* on a sub-session escalation: park the affected Task at the project's awaiting-answer status and
-  surface the question — do not re-dispatch around it (`.claude/workflow.md` §11 on what a park does to
-  the run, and to a multi-item graph in particular);
+* on a sub-session escalation: park the affected Task at the project's awaiting-answer status, surface
+  the question, and record it as a comment on the Task per `.claude/workflow.md` §11's comment channel —
+  do not re-dispatch around it (`.claude/workflow.md` §11 on what a park does to the run, to a
+  multi-item graph in particular, and on the mid-run re-check that admits the Task once the answer
+  lands);
 * the rework cap (`.claude/workflow.md` §11) still applies, per Task; this gate does not raise it.
 
 **The gate does not stay open.** It authorizes this dispatch round, over the named work as a whole. A

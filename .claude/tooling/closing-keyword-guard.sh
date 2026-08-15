@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.17.6 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # closing-keyword guard — the mechanical pre-merge check behind
 # core/workflow.md §6 / core/field-notes.md §5: a closing keyword ("Closes

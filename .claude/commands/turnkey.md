@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the Architect to execute the agreed plan for a Task, a set of Tasks, or an Issue's open child Tasks through to close, without further per-gate confirmation. Combines /dispatch and /close into one decision.
 argument-hint: [task iid | task iid task iid ... | issue iid, required]
 ---
-<!-- VENDORED from agent-core@v1.17.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
 
 # /turnkey
 

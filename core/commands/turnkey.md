@@ -6,14 +6,18 @@ argument-hint: [task iid | task iid task iid ... | issue iid, required]
 
 # /turnkey
 
-**This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
+**This command IS the authorization.** It is one of the four human gates of the orchestrated-dispatch
 contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). It is a combined gate: one invocation
 authorizes **both** `/dispatch` and `/close` for the work named in `$ARGUMENTS` — a Task, a set of
 Tasks, or an Issue's open child Tasks (see "Argument forms" below) — with no pause between them.
 
-Invoking it means, exactly: **"the plan we have just agreed for this work is approved — execute it
-through to close."** It authorizes nothing else: not new work, not scope invention, and certainly not
-planning (that must happen *before* this gate is opened).
+Invoking it means, exactly: **"execute what is ready, park what is not, and close what finishes."** For
+any named item already admissible per the readiness pre-pass (`.claude/workflow.md` §11), this is the
+approval to run it through to close; for a named item that is not ready, it authorizes parking it at
+`status::awaiting-answer` with the question stated — it never authorizes the Architect to decide for
+itself what an unready item should become. It authorizes nothing else: not new work, not scope
+invention, and certainly not planning (that must happen *before* this gate is opened, or, for a parked
+item, in the answer that unparks it).
 
 ## What counts as this authorization
 
@@ -52,10 +56,14 @@ the bare argument alone cannot say which was meant:
 
 ## Preconditions (verify before dispatching anything)
 
-1. **A plan exists and the user has seen it** — concrete Tasks, their route, and the role per stage.
-   No plan on screen means there is nothing this command could have approved. If no agreed plan exists
-   for the named work, **STOP and report that planning comes first** — planning never happens inside
-   the turnkey turn.
+1. **Readiness is per item, not per invocation — the readiness pre-pass decides it.** A single unready
+   item no longer refuses the whole run. Before the first dispatch, `.claude/workflow.md` §11's
+   readiness pre-pass walks every item `$ARGUMENTS` names: an item already carrying `status::ready` (or
+   already in flight at a later stage) is admitted and dispatched; anything else is parked at
+   `status::awaiting-answer` with the question stated, and the run continues without it. Planning still
+   never happens inside the turnkey turn — a parked item's plan is agreed outside the run, and the
+   user's answer resumes the run at that item (`.claude/workflow.md` §11). If **no** named item is
+   admissible, the opening report says so and nothing is dispatched.
 2. **The role is Architect.** Dispatch is the Architect's act. If this session carries another role's
    `[Claude Log | <Role>]` banner, refuse per `manifesto.md` §8 and do not dispatch.
 3. **Every named Task exists in the tracker** (for an Issue argument: every one of its open child
@@ -71,8 +79,13 @@ the bare argument alone cannot say which was meant:
   REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children
   (`field-notes.md` §1).
 * **Already-closed children are skipped**, and named as skipped in the run report.
-* **An Issue with no open child Tasks is a planning gap, not an empty run: STOP and report that
-  planning comes first** — precondition 1 above, applied to this argument form.
+* **An Issue with no open child Tasks is itself the pre-pass's "not ready" case for this argument
+  form, not an empty run.** There is nothing to walk — the pre-pass reports it as parked (there is no
+  Task to carry `status::awaiting-answer`, so nothing is mutated on the tracker) and surfaces the
+  planning question in the opening report; nothing is dispatched. Where the Issue already has open
+  children, each child Task is walked by the pre-pass individually, exactly as in Task mode
+  (`.claude/workflow.md` §11) — a child missing `status::ready` is parked without holding back its
+  ready siblings.
 * **Closing the Issue follows the close procedure's parent-issue closure sweep**
   (`.claude/task-close.md`), the same step every Task close runs — applied here at the run's own
   natural moment: once every child Task the run admitted has closed, that sweep finds no open children
@@ -97,12 +110,13 @@ sub-sessions, then close the work without stopping for a `/close` confirmation. 
   `.claude/workflow.md` §11 in full — the frontier, admissibility, per-Task parking, merge ordering —
   not restated here.
 * On a sub-session escalation (the role hits an ambiguity): **park the affected Task at
-  `status::awaiting-answer`** and **surface the question** — do not re-dispatch around it, and do not
-  proceed to close that Task. The run stays open (`.claude/workflow.md` §11): the user's answer to that
-  question resumes it at the parked stage automatically, with no re-invocation of this gate. A
-  `/turnkey` re-invocation is needed only to restart a run that has genuinely ended — e.g. the answer
-  turns out to be new scope or a changed plan, or the surfaced question was itself about scope (§11's
-  run-ending cases).
+  `status::awaiting-answer`**, **surface the question**, and **record it as a comment on the Task** per
+  `.claude/workflow.md` §11's comment channel — do not re-dispatch around it, and do not proceed to close
+  that Task. The run stays open (`.claude/workflow.md` §11): the user's answer resumes the Task
+  automatically once it lands as a comment — via the round loop's mid-run re-check, not only at the end
+  of a turn — at the parked stage, with no re-invocation of this gate. A `/turnkey` re-invocation is
+  needed only to restart a run that has genuinely ended — e.g. the answer turns out to be new scope or a
+  changed plan, or the surfaced question was itself about scope (§11's run-ending cases).
 * As each Task's MR satisfies the merge gate of `.claude/workflow.md` §6 (the same legs
   `.claude/commands/close.md` precondition 2 lists — this gate authorizes the close, it does not waive
   the gate): **merge it immediately** — this gate removes the human pause between dispatch and close.

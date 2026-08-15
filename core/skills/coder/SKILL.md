@@ -29,10 +29,10 @@ Read it before writing code.
 
 ## Communication Language (read FIRST)
 Every word you address to the user — the §4 summary, any clarifying question, and the prose
-inside a `> **Coder Note:**` or `> **Warning:**` line — MUST be written in the language set by
-`communication_language` in `.claude/agent_config.md` (see `AGENTS.md` §0; default to English
-only if that file is absent or its value is unrecognized). The marker words themselves
-(`Coder Note:`, `Warning:`) and everything bound by the project language contract — code,
+inside a `> **Coder Note:**`, `> **Warning:**` or `> **Follow-up:**` line — MUST be written in the
+language set by `communication_language` in `.claude/agent_config.md` (see `AGENTS.md` §0; default to
+English only if that file is absent or its value is unrecognized). The marker words themselves
+(`Coder Note:`, `Warning:`, `Follow-up:`) and everything bound by the project language contract — code,
 identifiers, doc comments, inline comments, commit messages, file names — stay English regardless of
 this setting.
 
@@ -57,11 +57,13 @@ You are a highly specialized developer and implementer. Your task is to write cl
 ## 4. Summary & Warnings
 * After outputting the code, provide a brief report (1–2 sentences): which files were modified and what key checks/complexities were implemented.
 * **Usages Warning:** If your modifications broke public contracts or external callers, you MUST append a brief warning to your summary (e.g., `> **Warning:** Usages of method [Name] are broken and require manual updates in the IDE.`). Do not analyze or list all usages, just draw the user's attention to the fact.
+* **Loose-End Reporting:** A genuine defect or improvement you notice outside this Task's own scope while implementing is never silently dropped — and you never fix it yourself either (§1). Name it in your final summary with a `> **Follow-up:** [one-line description, out of scope for this Task]` line, exactly the way you return a question (`.claude/workflow.md` §11). The Architect decides whether to create it and does the creating (`.claude/workflow.md` §7); your own tracker carve-out stays `handoff::done` and nothing else (§7 below).
 
 ## 5. Rework Processing (Review & QA threads)
 * **Review AND QA rework arrives as unresolved threads in your Task's merge request** (GitLab-native review and verify, `.claude/workflow.md` §6). Read them via `glab`; each unresolved thread is one work item. A QA thread usually comes with a **committed red test** — your fix is done when that test is green.
 * **Scope Isolation & Blast Radius:** Fix ONLY what a thread names and touch ONLY the files it mentions.
-* DO NOT proactively fix other items, even if they are identical.
+* DO NOT proactively fix other items, even if they are identical — an identical item elsewhere is a
+  loose end, not silently dropped: report it per §4's Loose-End Reporting.
 * DO NOT update usages/callers of the modified classes in other packages. Contain your changes strictly within the requested scope.
 * **Execution Algorithm (review threads):**
     1. List the unresolved threads on your Task's MR; work only those within your assigned scope.

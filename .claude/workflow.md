@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.17.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -347,6 +347,32 @@ user (solo mode); one personal access token per user, scopes `api` + `write_repo
 file with a trailing newline and nothing else. The project role each user needs, and the token
 expiry/rotation policy, are recorded in `project_params.md`. **`.claude/secrets/` MUST be git-ignored**
 before the first `git add .claude`, or the tokens are committed into the repository (§7).
+
+**Privileged operations above the execution level.** Some platform operations sit above the project
+role any execution identity holds, whatever its token scope — managing a project's CI/CD variables is
+one measured case (`field-notes.md` §6). An execution role that hits such a wall escalates, exactly as
+it would for any other ambiguity (§11); the point of recording the class here, rather than leaving each
+occurrence to be rediscovered, is that it is expected and can be planned for at dispatch time. These
+operations are the **Architect's** to perform, using its own, more-privileged identity.
+
+**Rejected: provisioning execution roles at a level that clears this wall.** The obvious fix —
+provision the affected role at Maintainer instead of Developer — is deliberately not the rule, for
+reasons worth keeping on record so they are not re-litigated per project:
+
+* GitLab CE has no "manage CI/CD variables" permission separable from Maintainer — there is no scalpel,
+  only the whole role.
+* Maintainer also grants push/merge to protected branches. A project whose protected default branch
+  relies on "only a higher-privileged identity clears that bar" as a platform-enforced leg of its merge
+  gate (§6 — "let the platform enforce what it can") would silently convert that leg back into human
+  discipline the moment an execution role is raised to clear it.
+* It also opens the secrets: the endpoint that returns a CI/CD variable's value is gated at the same
+  level as managing them, and masking affects job-log output, not API reads. An execution identity
+  provisioned at that level would hold standing read access to every masked variable in the project, not
+  just the ability to manage them.
+
+This follows from a fact `project_params.md` ("Agent identities") already has to record — the project
+role each identity holds — so no new slot is added there, and no per-project restatement is required:
+a consumer that provisions its roles differently is already covered by that existing record.
 
 **Fail-stop.** A loader HALTs with "agent identity not configured" only once **both** its own role's PAT
 file and the shared `agent.pat` fallback are missing or empty — it never falls back further, to the
