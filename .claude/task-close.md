@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -127,6 +127,25 @@ adoption entry is authored prose, and the schema's raw-first principle does not 
 distinction the release-notes step draws between the two artifacts it produces (`workflow.md` §12, step
 8): release notes are prose for a reader about what changed, an adoption entry is a decision a consumer
 must make.
+
+## Follow-Ups Recording (Part of Every Task Close)
+
+Closing a Task, the Architect records the follow-ups the Task produced during its run — Tasks created
+directly, mid-run, via `workflow.md` §7's follow-up path (marker label, no milestone, `status::backlog`
++ `depends-on: none`, no invented label) and naming this Task as their origin. The answer, either way, is
+recorded in the closing comment itself, outside the JSON fence, next to the adoption-entry answer above
+— the same reasoning applies verbatim: the knowledge belongs to the Task that hit the loose end, and the
+run-end collection (`workflow.md` §11) or a later release pass only **collects** what is written down
+here, it never re-derives a follow-up list from a diff or the tracker's creation log.
+
+* **If at least one follow-up was created,** the closing comment lists each by iid and a one-line
+  subject.
+* **If none was created,** the closing comment states so explicitly, in one line (e.g. "no follow-ups").
+  An omitted line reads as "not checked", not as "none created" — the negative answer is written down
+  exactly like the positive one, the same explicit-none rule the adoption-entry answer above already
+  follows, or a later collection pass cannot tell a deliberate "none" from a skipped check.
+* A Task with no dispatched execution role — a pure tracker chore closed by the Architect alone — carries
+  no line either way: there was no run in which a loose end could have surfaced.
 
 ## Blocked-Label Sweep (Part of Every Task Close)
 

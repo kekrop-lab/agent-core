@@ -3,18 +3,22 @@ model: opus
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core -->
 
 # /close
 
-**This command IS the authorization.** It is one of the three human gates of the orchestrated-dispatch
+**This command IS the authorization.** It is one of the four human gates of the orchestrated-dispatch
 contract (`.claude/workflow.md` §11, `architect/SKILL.md` §6). The Architect reports a Task as
 **ready** and stops there; closing is never self-authorized, however obviously finished the work
 looks. (For an unpaused authorization of both dispatch and close together, use `/turnkey` instead.)
 
 Invoking it means, exactly: **"the Task reported ready is approved — close it."** It authorizes
-nothing else: not new work, not a follow-up Task, not a release cut (that is its own decision,
-`architect/SKILL.md` §7).
+nothing else: not new work, not a release cut (that is its own decision, `architect/SKILL.md` §7). A
+follow-up Task the closing report names (`.claude/task-close.md`, "Follow-Ups Recording") is not an
+exception to that — it needed no authorization from this gate in the first place, because it was
+already created, immediately and under the Architect's ordinary creation authority
+(`.claude/workflow.md` §7), the moment the loose end surfaced during the run. This gate only covers the
+report entry that records it, never its creation.
 
 ## What counts as this authorization
 

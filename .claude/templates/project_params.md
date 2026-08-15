@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -51,8 +51,8 @@ provisioned something else.
 
 * `kind::` — `chore`, `constraint`
 * `issue::` — `backlog`, `planned`, `resolved`
-* `status::` — `backlog`, `planning`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
-* signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`
+* `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
+* signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up`
 * `module::` — created organically, one per module, by the Architect only. Currently in use: `<none yet>`
 * `repo::` — group-level, shared across the group. This project's marker: `<repo::your-repo>`
 
@@ -144,7 +144,7 @@ per-role = one PAT file and one GitLab user per role. Both are permanent, legiti
 The **Architect** is not dispatched as a sub-agent (there is no `agents/architect.md`); the interactive
 session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/architect.pat`.
 
-* Project role each user needs: `<Developer (30) for execution roles, Maintainer (50) for the Architect>`
+* Project role each user needs: `<Developer (30) for execution roles, Maintainer (40) for the Architect>`
 * Token scopes: `api` + `write_repository`
 * Token rotation: `<who rotates, on what cadence, and how a rotation is verified — or an honest "none">`
 * `.claude/secrets/` is git-ignored: `<verified — before the first git add .claude>`

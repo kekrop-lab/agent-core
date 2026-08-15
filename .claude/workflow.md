@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -91,9 +91,10 @@ not an override.
   * `repo::<...>` — group-level repository marker, shared across the projects in the group. Deliberately
     **not** provisioned per project: creating a project-level copy would shadow the shared group label.
   * `status::<...>` — the lifecycle, §3.
-  * `handoff::done`, `review::approved`, `qa::passed`, `blocked` — the signalling labels. `blocked`'s
-    lifecycle — who adds it and when, who removes it and when — is §3 and §7 (creation), plus
-    `task-close.md`'s sweep, never §6: §6 never mentions it.
+  * `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up` — the signalling labels.
+    `blocked`'s lifecycle — who adds it and when, who removes it and when — is §3 and §7 (creation),
+    plus `task-close.md`'s sweep, never §6: §6 never mentions it. `follow-up`'s lifecycle is §7 alone —
+    it marks a Task created directly, mid-run, as a loose end.
 * **Which of those the project actually carries** — the exact `kind::*`/`issue::*`/`status::*` spellings
   in use, and any label the project omits or adds — is recorded in `project_params.md`
   ("Label vocabulary"). Renaming any label above means auditing every reference to it in `.claude/`.
@@ -123,11 +124,12 @@ its own Task.
 |---|---|---|
 | `status::backlog` | accepted, not started | Architect |
 | `status::planning` | design being agreed with the user | Architect |
+| `status::ready` | discussed and sliced, admissible for dispatch without further planning (§11 pre-pass) | Architect |
 | `status::impl` | dispatched to an execution role | Architect |
 | `status::tests` | tests being written for the implemented slice | Architect |
 | `status::review` | in the Reviewer's hands, MR open | Architect |
 | `status::verify` | in QA's hands | Architect |
-| `status::awaiting-answer` | parked on a question for the user | Architect |
+| `status::awaiting-answer` | parked on a question for the user — the question, and later the answer, are recorded as comments on the Task (§11's comment channel) | Architect |
 
 * **Closing is a *state* of the work item, not a label.** A finished Task is closed in the tracker; the
   lifecycle above deliberately has no `status::done`/`status::closed`. (Some instances auto-create such
@@ -139,6 +141,12 @@ its own Task.
   `workflow_overrides.md` §3.
 * `status::awaiting-answer` is **load-bearing**: the portable layer parks Tasks there on an escalation
   and on a rework-cap breach (§11). Do not drop it.
+* `status::ready` is **load-bearing in the same sense**: the §11 readiness pre-pass admits an item to a
+  run only when it already carries `status::ready` (or a later stage) — drop the label from the
+  lifecycle and the pre-pass has nothing left to check admissibility against. `backlog` cannot carry
+  this meaning because it says nothing about whether the item has been thought through, and `planning`
+  means a design conversation is open right now; neither doubles as "discussed, sliced, ready to
+  dispatch without further planning".
 * **`blocked` is a rule, not a description.** The **Architect** adds it to a work item at
   creation/planning time whenever that item's `depends-on` (§2, §7) names at least one dependency still
   open at that moment. It is removed in exactly two places, never anywhere else: the Blocked-Label
@@ -266,40 +274,67 @@ item.
   project fact: `project_params.md` ("Merge strategy"). It changes the cleanup steps — see
   `field-notes.md` §5, and note that this GitLab CE requires an explicit `sha=` on the merge call.
 
-## 7. Scratch Files & the Creation Gate **(referenced by number — keep)**
+## 7. Creating Work Items **(referenced by number — keep)**
 
-* Issues, Tasks and labels are **never created directly**. The Architect stages them in a `temp_md/`
-  scratch file (names + parent + `depends-on` + intended status + milestone — see below) and creates
-  them in the tracker **only after an explicit user command**; the scratch file is deleted once creation
-  is confirmed. **The sanctioned bypass of the `temp_md/` staging step is the `/create` slash command**
-  (`.claude/commands/create.md`) — invoking it authorizes creating the items already named/agreed in
-  the current session immediately, with no scratch file in between. Everything else in this section
-  stands unchanged: `temp_md/` stays git-ignored, and the default no-command path still stages a draft.
-* **`depends-on` is staged in the same machine-readable form it is later read in (§11), not left
+* Creation authority is unchanged from §3: the Architect is the **only** role that creates Issues, Tasks
+  and labels. There is no mandatory staged draft and no separate bypass command for it: the Architect
+  names what it is about to create — titles, parent, `depends-on`, intended status, milestone — and
+  creates it once the user agrees, in the same exchange, with no intermediate file. `manifesto.md` §1's
+  default analysis-and-plan mode already governs that agreement moment; this section does not invent a
+  second one. A project that wants the old staged-draft ceremony back records that choice in
+  `workflow_overrides.md` §7.
+* **`depends-on` is recorded in the same machine-readable form it is later read in (§11), not left
   formless or written as free prose (e.g. a bold "Depends on:" sentence).** Its first line is either
   `depends-on: #12, #15` or `depends-on: none`; free prose is allowed only on the lines that follow it.
-  This applies to every work item staged here, an Issue exactly like a Task (§2).
-* **Creation-time consequence.** An item staged with `depends-on` naming at least one dependency that is
-  still open at staging time is created carrying the `blocked` label (§3) — the Architect adds it as
+  This applies to every work item created here, an Issue exactly like a Task (§2).
+* **Creation-time consequence.** An item created with `depends-on` naming at least one dependency that is
+  still open at creation time is created carrying the `blocked` label (§3) — the Architect adds it as
   part of the same creation step, never as a follow-up. An item whose `depends-on: none`, or whose named
   dependencies are all already closed, is created without it.
 * **Where the project uses milestones** (`project_params.md`, "Milestones"; a project whose slot there
   records `none: this project cuts no releases` has no such field, and this bullet does not bind it —
-  no override needed for that one field alone), **the staged item list carries a mandatory `milestone`
-  field, one per item — including on the `/create` bypass**, which has no scratch file to write it into:
-  the milestone value must be among the things "already named/agreed in the current session" that gate
-  requires (`.claude/commands/create.md`). Its value is either the open upcoming milestone (the default
-  proposal for an item scoped to the next release; **if none is open yet, the Architect opens one at
-  staging time** — a best-guess `v<X.Y.Z>`, renamed at the cut if the actual bump differs, without
-  disturbing assignments already made — rather than leaving the field with no value to record) or an
-  explicit `none` (backlog items; a pure tracker chore never carries one at all, per §12). The Architect
-  asks and records the value at staging time — it is never silently auto-assigned; making the field
-  mandatory is what forces the question to be asked, not what answers it.
-* `temp_md/` MUST be git-ignored, together with `.claude/agent_config.md` (machine-local) and
-  `.claude/secrets/` (tokens — §9). Nothing under those paths is ever committed. Verify this **before**
-  the first `git add .claude`.
-* Staged `temp_md/` scratch drafts carry the same description-language format as §2: the summary
-  block, when applicable, is written at drafting time, not bolted on after creation.
+  no override needed for that one field alone), **every created item carries a mandatory `milestone`
+  value**, asked and recorded at creation time — it is never silently auto-assigned; making the value
+  mandatory is what forces the question to be asked, not what answers it. Its value is either the open
+  upcoming milestone (the default proposal for an item scoped to the next release; **if none is open yet,
+  the Architect opens one at creation time** — a best-guess `v<X.Y.Z>`, renamed at the cut if the actual
+  bump differs, without disturbing assignments already made — rather than leaving the field with no value
+  to record) or an explicit `none` (backlog items; a pure tracker chore never carries one at all, per
+  §12).
+* `temp_md/` itself stays, and stays git-ignored, together with `.claude/agent_config.md`
+  (machine-local) and `.claude/secrets/` (tokens — §9). Nothing under those paths is ever committed.
+  Verify this **before** the first `git add .claude`. Its surviving use is §11's durable run state — the
+  graph, the current round and each Task's stage, re-read after compaction — it is no longer a required
+  staging step for creating work items.
+* **Follow-ups — a named case of direct creation.** A loose end surfaced mid-run — an out-of-scope
+  review/QA finding, something adjacent a Coder notices while implementing, an answer to a parked
+  question that turns out to be new scope (§11), or a rework-cap breach whose real fix belongs in a
+  separate Task — is created immediately, exactly like any other item this section covers: no
+  confirmation beyond the ordinary creation authority above, no staged draft. Four constraints keep it
+  from turning the backlog into noise indistinguishable from agreed-and-planned work:
+  * a **marker label** — the project's own spelling, provisioned by `tooling/provision-tracker.sh` and
+    recorded in `project_params.md` — so the set of follow-ups is filterable in one query, the user's
+    way of reviewing in bulk what was created on their behalf;
+  * **no milestone** — a follow-up is by definition unscheduled; assigning one would be a guess wearing
+    the shape of a decision, not the mandatory-milestone bullet above applied honestly;
+  * **`status::backlog` and `depends-on: none`** — never `status::ready` (nobody has agreed it yet) and
+    never an inferred dependency;
+  * **no invented label** — a `module::*`, or a `kind::*` the project does not already carry, stays the
+    user's call exactly as §2/§3 already say; a follow-up that would need one is described in prose
+    instead of blocked on a new label.
+
+  Its origin — the Task or MR discussion it came out of — is named in its description as a plain `#N`
+  reference, never a closing keyword (`field-notes.md` §5).
+* **Who creates one.** The Architect, like every other work item named in this section — never the
+  execution role that found the loose end. An execution role that surfaces one returns it in its final
+  message, exactly the way it returns a question (§11); it does not create the item itself, because its
+  tracker carve-out is `handoff::done` and nothing else (§3). "Created immediately" describes *when*,
+  never *by whom*.
+* **Recorded at the source, collected later.** The originating Task's closing report (`task-close.md`)
+  records the follow-ups it produced — their iids, or an explicit "none" — the same mechanic already
+  used there for the adoption-entry answer: the knowledge belongs to the Task that hit the loose end,
+  not to whoever later collects the list, and re-deriving it afterward from a diff would be archaeology,
+  not collection.
 
 ## 8. Durable Documentation **(referenced by number — keep)**
 
@@ -407,12 +442,13 @@ state and writing it swaps the identity of every other concurrent session.
 The binding contract for dispatching execution roles into fresh sub-sessions. Dispatch is an **option**;
 the manual `/clear`-per-role flow stays valid.
 
-* **Human gates — three slash commands.** Dispatch is authorized by the **`/dispatch`** slash command;
-  the final close by **`/close`**; or both together by **`/turnkey`** for a single unpaused round. See
-  `.claude/commands/dispatch.md`, `.claude/commands/close.md` and `.claude/commands/turnkey.md` for
-  exactly what each authorizes. Before any gate: plan and agree the plan (`manifesto.md` §1 default
-  mode). The Architect never closes a Task without a human gate — `/close`, or a `/turnkey` that
-  authorized the close in advance.
+* **Human gates — four slash commands.** Dispatch is authorized by the **`/dispatch`** slash command;
+  the final close by **`/close`**; both together by **`/turnkey`** for a single unpaused round; or a whole
+  release — a milestone's remaining work plus §12's checklist — by **`/release-turnkey vX.Y.Z`** (§12).
+  See `.claude/commands/dispatch.md`, `.claude/commands/close.md`, `.claude/commands/turnkey.md` and
+  `.claude/commands/release-turnkey.md` for exactly what each authorizes. Before any gate: plan and agree
+  the plan (`manifesto.md` §1 default mode). The Architect never closes a Task without a human gate —
+  `/close`, or a `/turnkey` that authorized the close in advance.
 * **Mechanic.** One role per sub-session, spawned **fresh and non-inheriting** via the `Agent` tool with
   `subagent_type:"<role>"` (`coder` | `qa` | `devops` | `reviewer` | `runner` | `tech-writer`).
   Inheritance is forbidden, so an execution role never drags in the Architect's context. The agent-def at
@@ -439,10 +475,67 @@ the manual `/clear`-per-role flow stays valid.
   park at `status::awaiting-answer` and escalate to the user. A project that sets a different cap records
   it in `workflow_overrides.md` §11.
 * **Escalation.** A sub-session that hits an ambiguity STOPS, mutates nothing on the tracker, and returns
-  its question. The Architect parks the Task and surfaces the question.
+  its question. The Architect parks the Task, surfaces the question, and records it as a comment on the
+  Task — the comment channel below. The execution role's own tracker stance is unchanged by this: it
+  still stops, mutates nothing, and returns its question in its final message; writing the comment is
+  the Architect's act, because the tracker-mutation carve-out for an execution role is `handoff::done`
+  and nothing else (§3).
+* **The comment channel.** A parked Task's question and its answer are both durable comments on the Task
+  itself — the trace that survives a session ending or being compacted, and that the user can write to
+  from the browser at any moment while a run is live, without interrupting it. Every park this section
+  names — a sub-session escalation, a rework-cap breach, or the readiness pre-pass's "not ready" case —
+  writes this comment as part of the park itself. One recognizable shape covers both directions, so a
+  reader cannot tell, and does not need to tell, whether an answer came through the browser or through
+  chat — modeled on the structured-comment mechanic `.claude/task-close.md` already uses for the
+  execution report, reused rather than reinvented: a short human-readable line followed by a fenced JSON
+  block, schema `kekrop-task-park/1`:
+
+  ```json
+  {"schema": "kekrop-task-park/1", "kind": "question", "task": 42, "role": "coder",
+   "stage": "impl", "asked": "<ISO8601>", "text": "<the question>"}
+  ```
+
+  `role` names who asked — the execution role for a sub-session escalation, `architect` for a park raised
+  with no sub-session involved (a rework-cap breach, a readiness pre-pass "not ready" park). `stage` is
+  the `status::*` the Task was parked from, so the mid-run re-check below knows where to restore it.
+
+  An answer is a comment too, same schema, `"kind": "answer"`. Either the user writes it directly — a
+  plain-language reply needs no JSON of its own, it is still recognized as the answer: the newest comment
+  on the Task after the question — or the Architect records it from the chat transcript on the user's
+  behalf, using the same shape and an explicit `"recorded_from_chat": true`:
+
+  ```json
+  {"schema": "kekrop-task-park/1", "kind": "answer", "task": 42,
+   "answered": "<ISO8601>", "recorded_from_chat": true, "text": "<the answer>"}
+  ```
+
+  so a reader can always tell the two apart, and an Architect-authored answer is never presented as the
+  user's own words.
 * **The run.** A gate (`/dispatch`, `/close`, or `/turnkey`) authorizes a **run** over the work item(s) it
   names — the unit the authorization is scoped to, not a turn, not a round, not a single dispatch batch.
-  The authorization holds for the run's entire duration, however many turns that takes.
+  The authorization holds for the run's entire duration, however many turns that takes. **A
+  milestone-wide run names its work differently, without changing anything else in this section:**
+  `/release-turnkey`'s phase 1 (`.claude/commands/release-turnkey.md`) takes every **open** item —
+  Issue and Task alike — carrying the named milestone as the run's initial item set, in place of an
+  explicit Task/Tasks/Issue argument. Every mechanic below — the readiness pre-pass, the frontier, the
+  round loop, admissibility, per-Task parking and the comment channel, the mid-run re-check, follow-up
+  handling — applies to that set unchanged; only where the work list comes from differs.
+* **Readiness pre-pass — the run's entry step.** Before the first dispatch of a run, walk every item the
+  invoking gate names (a Task, several Tasks, or an Issue's open children) exactly once. **For a Task:**
+  one already carrying `status::ready` (or already in flight at a later stage) is **admitted** to the
+  round loop below, subject to the unchanged admissibility rule (every `depends-on` closed); a Task that
+  is not ready — no `status::ready`, a missing or unparseable `depends-on`, a slice too vague to dispatch
+  — is **parked** at `status::awaiting-answer` with the question stated, and the run continues without
+  it; its dependents are held exactly as any parked Task's are (below). **For an Issue argument with no
+  open child Tasks:** there is no Task to carry `status::awaiting-answer` on, so this produces **no
+  tracker mutation at all** — it is reported in the opening report as having nothing to run, and the run
+  continues without it. One unprepared item never refuses the whole run — that is the entire point of
+  the pre-pass existing as a distinct step ahead of the round loop, rather than folded into it. **Opening
+  report:** before any dispatch, the run states in one line how many items were walked, how many were
+  parked (waiting on an answer) or reported as having nothing to run, and what is being executed — not a
+  table, not a per-item essay; the parked items' questions are surfaced alongside it. **A cycle in the
+  dependency graph still HALTs the whole run before anything is dispatched** (below) — that is a defect
+  in the input, not an item that can be parked around.
 * **A park is a suspension of the run, not its end.** When a sub-session escalates and the Architect parks
   the item at `status::awaiting-answer` and surfaces the question (the bullet above), the run stays open.
   The user's answer to *that* question resumes the run from the parked stage automatically — with no
@@ -452,7 +545,9 @@ the manual `/clear`-per-role flow stays valid.
   * the authorized work reaches its close (the normal end);
   * the user's reply is not an answer to the surfaced question but **new scope or a changed plan** — the
     run ends, `manifesto.md` §1 planning mode resumes, and a fresh gate is required for whatever is
-    agreed next;
+    agreed next. The scope itself is not lost in the meantime: before returning to planning, the
+    Architect creates a follow-up (§7) naming it, so a run that ends this way still leaves a trace in
+    the tracker rather than only in the transcript;
   * the user aborts explicitly;
   * the surfaced question is itself about scope, so that any answer necessarily re-plans — the run ends
     the moment the question is asked, and the question says so.
@@ -480,9 +575,23 @@ the manual `/clear`-per-role flow stays valid.
   every newly admissible Task (below) — and dispatch the whole frontier as **one parallel batch**
   (several `Agent` calls in a single message); wait for all of them; apply each Task's coupled
   `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below);
-  recompute the frontier — including removing `blocked` (§3) from any Task that just became admissible.
-  Repeat until it is empty. **The round barrier is accepted and named:** a slow stage holds its round —
-  continuous, per-Task scheduling is out of scope.
+  recompute the frontier — including removing `blocked` (§3) from any Task that just became admissible,
+  and re-checking every Task this run parked at `status::awaiting-answer` for an answer (the mid-run
+  re-check, below). Repeat until it is empty. **The round barrier is accepted and named:** a slow stage
+  holds its round — continuous, per-Task scheduling is out of scope.
+* **The mid-run re-check.** The frontier recompute above gains one step: re-read every Task this run
+  parked at `status::awaiting-answer` and admit any that has been answered (per the comment channel
+  above) — remove `status::awaiting-answer`, restore the `status::*` its question comment named as
+  `stage`, and let it re-enter the frontier from there. It runs at both points the frontier is already
+  recomputed: at the end of each round, and additionally the moment a dispatch slot frees while a round
+  is still in flight — so an answer does not sit idle behind the round's slowest Task, waiting for the
+  round barrier above. Stated as a cost, not hidden: this is one tracker read per parked Task per
+  recompute — the run is already re-reading Tasks on every transition (the invariant above), so the
+  shape is not new. **A parked Task whose answer turns out to be new scope or a changed plan is NOT
+  admitted by this step** — the run-ending cases above still govern it exactly as if the answer had
+  arrived at any other point: in a single-item run this ends the run and returns to planning; within a
+  multi-item run, that Task and its dependents stay held and are reported as not-run while the rest of
+  the run continues, per the per-Task parking rule above.
 * **Admissibility.** A Task is admissible when every iid named in its `depends-on:` field is **closed**.
   `blocked` (§3) stays a derived, orthogonal marker — *derived* means mechanically computed from
   `depends-on` on the fixed rule of §3/§7 (added at creation when a named dependency is still open,
@@ -510,6 +619,9 @@ the manual `/clear`-per-role flow stays valid.
   Architect does not resolve it (`architect/SKILL.md` §1) — and the run continues with the rest.
 * **Nothing is silently dropped.** A Task whose dependencies never close within the run is reported as
   *not run*, by iid, with the dependency that held it. The rework cap above stays per Task, unchanged.
+* **Follow-ups are reported once, at run end.** Every follow-up created during the run — via §7's
+  direct-creation path, whichever Task or park produced it — is listed together, by iid and a one-line
+  subject, as part of the run's closing report: one place to look, rather than a notification per item.
 * **Durable run state.** The graph, the current round and each Task's stage are written to a git-ignored
   scratch file under `temp_md/`, re-read after any compaction — this reinforces, and does not replace,
   "re-read the Task on every transition" above; the tracker stays the source of truth
@@ -522,6 +634,15 @@ the manual `/clear`-per-role flow stays valid.
 
 * **The Architect owns releases** and flags a release-worthy state **proactively**. The cut itself is the
   user's call.
+* **Driving the checklist.** The steps below can be run by hand, one at a time, or driven end-to-end by
+  the **`/release-turnkey vX.Y.Z`** command (`.claude/commands/release-turnkey.md`) — the fourth human
+  gate of the orchestrated-dispatch contract (§11, `architect/SKILL.md` §6-§7). It runs the named
+  milestone's still-open work to completion first (phase 1, the milestone-wide run named in §11 above),
+  then this checklist, unabbreviated, as phase 2 — but only when phase 1 finishes with nothing parked,
+  nothing not-run, and no unresolved follow-up; any of those instead stops the command before this
+  checklist starts at all, cutting nothing. Its argument names an **open** milestone by shape (a version
+  string, never a bare iid) — one that does not exist, or is already closed, is a HALT: this command
+  never creates, reopens, or guesses at a milestone on its own initiative.
 * **Version single-sourcing:** the version lives in exactly one place, recorded in `project_params.md`
   ("Release & versioning"), together with any publish/deploy steps and the project's SemVer policy. A
   version string copied into a second file is stale the moment the next tag is cut.
@@ -532,11 +653,11 @@ the manual `/clear`-per-role flow stays valid.
   the release whose MR merged it; an Issue carries the milestone of the release that closed it (the
   release of its last Task). An item with no merged MR — a pure tracker chore — carries no milestone.
   **Mid-cycle assignment is a plan hypothesis, never a shipped fact.** §7 makes the **field** mandatory
-  at staging time: the upcoming milestone MAY be created ahead of the cut (a best-guess next version,
+  at creation time: the upcoming milestone MAY be created ahead of the cut (a best-guess next version,
   renamed at the cut if the actual bump differs — renaming preserves every assignment already made), and
-  every staged item is assigned **that milestone** or explicitly `none`, so the tracker reads by version
-  mid-cycle. **Already-open Tasks/Issues MAY likewise be assigned the upcoming milestone at any
-  moment** — that is the same plan hypothesis as a staged item's, reconciled at the cut by step 7 below
+  every newly created item is assigned **that milestone** or explicitly `none`, so the tracker reads by
+  version mid-cycle. **Already-open Tasks/Issues MAY likewise be assigned the upcoming milestone at any
+  moment** — that is the same plan hypothesis as a newly created item's, reconciled at the cut by step 7 below
   exactly the same way. That hypothesis is never a substitute for step 7 below: git truth is established
   only at the cut, by the release-checklist's reconciliation sweep, which corrects the hypothesis in both
   directions — adding what shipped and undoing what didn't. Milestone create/rename/close/assign is

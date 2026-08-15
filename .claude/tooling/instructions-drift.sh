@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -57,21 +57,24 @@
 #      does NOT cover: it is a SHARED namespace — Claude Code discovers slash
 #      commands at the fixed path `.claude/commands/*.md`, so a consumer's own
 #      hand-written command lives at exactly the same path shape as a vendored
-#      one (`dispatch.md`, `close.md`, `turnkey.md`, `create.md` from
-#      `core/commands/`, landing there via the ordinary `core/*` prefix-strip
-#      mapping; `sync-instructions.md` and `sync-instructions-turnkey.md` from
-#      `tooling/commands/`, the one `tooling/` subpath that also drops its
-#      layer prefix — see bootstrap.sh's destination mapping). Excluding the
-#      whole directory would misreport a genuinely vendored command file as
-#      missing from disk; including it wholesale would misreport a consumer's
-#      own hand-written command as an orphan. Neither inversion direction is
+#      one (`dispatch.md`, `close.md`, `turnkey.md`, `release-turnkey.md`
+#      from `core/commands/`, landing there via the ordinary `core/*`
+#      prefix-strip mapping; `sync-instructions.md` and
+#      `sync-instructions-turnkey.md` from `tooling/commands/`, the one
+#      `tooling/` subpath that also drops its layer prefix — see
+#      bootstrap.sh's destination mapping). Excluding the whole directory
+#      would misreport a genuinely vendored command file as missing from
+#      disk; including it wholesale would misreport a consumer's own
+#      hand-written command as an orphan. Neither inversion direction is
 #      safe here, so `.claude/commands/` keeps the INCLUSION shape the whole
-#      check used to have everywhere: the six vendored command files are
-#      enumerated by name in the code below, and every other file under
-#      `.claude/commands/` is left alone (excluded from the sweep, not
-#      reported either way). This is the one place left in this script where a
-#      new vendored command file — `core/commands/` or `tooling/commands/`
-#      gaining a file — must still be added by hand.
+#      check used to have everywhere: six currently-shipped vendored command
+#      files are enumerated by name in the code below, PLUS one retired
+#      legacy entry (`create.md`, see the `[ -f ... ]` line and its own
+#      comment below for why it stays) — seven lines total — and every other
+#      file under `.claude/commands/` is left alone (excluded from the sweep,
+#      not reported either way). This is the one place left in this script
+#      where a new vendored command file — `core/commands/` or
+#      `tooling/commands/` gaining a file — must still be added by hand.
 #
 # Check 1's own false-positive problem, and how it is told apart from the
 # real thing it exists to catch: on a Windows checkout with
@@ -301,9 +304,11 @@ is_project_owned() {
     # slash commands at the fixed path .claude/commands/*.md, so a
     # consumer's own hand-written command lives at exactly the same path
     # shape as a vendored one (see the header comment above for the full
-    # reasoning). Excluded here wholesale; the six vendored command files
-    # are added back explicitly below, by name, same as the old enumeration
-    # always did. Audited for the same class of bug as
+    # reasoning). Excluded here wholesale; the six currently-shipped
+    # vendored command files, plus the one retired legacy entry kept
+    # deliberately (see its own comment below), are added back explicitly
+    # below, by name, same as the old enumeration always did. Audited for the
+    # same class of bug as
     # skills/*/project_patterns.md above: `*` matching `/` here means this
     # pattern excludes .claude/commands/ at ANY depth, not just its direct
     # children — a DELIBERATE, whole-subtree exclusion (same reasoning as
@@ -335,6 +340,27 @@ is_project_owned() {
   [ -f .claude/commands/dispatch.md ] && echo .claude/commands/dispatch.md
   [ -f .claude/commands/close.md ] && echo .claude/commands/close.md
   [ -f .claude/commands/turnkey.md ] && echo .claude/commands/turnkey.md
+  # #167: /release-turnkey, the fourth core/commands/ human gate (milestone
+  # -> §11 run -> §12 checklist). Added per this enumeration's own
+  # maintenance rule: entries are ADDED when a vendored command file
+  # appears, never removed when one is retired (see the legacy-retention
+  # comment on create.md below).
+  [ -f .claude/commands/release-turnkey.md ] && echo .claude/commands/release-turnkey.md
+  # LEGACY RETENTION, KEPT DELIBERATELY (#163): create.md was retired in
+  # v1.19.0 (core/commands/create.md deleted, /create decommissioned — see
+  # this repo's own workflow.md §7 / architect/SKILL.md §5). This line is
+  # NOT a leftover to clean up: every entry in this enumeration is already
+  # guarded by `[ -f ... ]`, so a retained entry for a file no longer shipped
+  # simply never matches on a tree that no longer carries it — it costs one
+  # line and nothing else, forever. Removing it instead breaks the guard on
+  # ANY .claude/ tree that still carries commands/create.md — this
+  # repository's own, pinned to v1.18.0 until its next self-re-vendor, but
+  # also any consumer that re-vendors the `tooling` layer without
+  # re-vendoring `core`, whose manifest still lists the file: a permanent
+  # supported configuration, not a transitional lag. Maintenance rule for
+  # this whole enumeration, made explicit here: entries are ADDED when a
+  # vendored command file appears, and are NEVER removed when one is
+  # retired.
   [ -f .claude/commands/create.md ] && echo .claude/commands/create.md
   [ -f .claude/commands/sync-instructions.md ] && echo .claude/commands/sync-instructions.md
   [ -f .claude/commands/sync-instructions-turnkey.md ] && echo .claude/commands/sync-instructions-turnkey.md

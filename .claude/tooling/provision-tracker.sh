@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.18.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -12,18 +12,18 @@
 # spellings), it needs an API token at onboarding time anyway, and a script is
 # reviewable and re-runnable — an instructed agent step is neither.
 #
-# WHAT IS PROVISIONED (16 project-level labels; colors/descriptions baked in
+# WHAT IS PROVISIONED (18 project-level labels; colors/descriptions baked in
 # from the reference project):
 #   kind::chore, kind::constraint
-#   status::backlog|planning|tests|impl|review|verify|awaiting-answer
-#           (the seven states of the Task lifecycle — closing is a STATE of the
+#   status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer
+#           (the eight states of the Task lifecycle — closing is a STATE of the
 #            work item, not a label, so there is no status::closed here, and no
 #            status::in-progress: both exist on the reference project only as
 #            auto-created artifacts, with a default color and no description,
 #            and provisioning them would legitimise statuses the lifecycle
 #            contract does not define)
 #   issue::backlog|planned|resolved
-#   handoff::done, qa::passed, review::approved, blocked
+#   handoff::done, qa::passed, review::approved, blocked, follow-up
 #
 # `review::approved` is provisioned here (an Architect decision) because it is
 # a PROJECT-level label on the reference project, not the group-level one it
@@ -31,6 +31,11 @@
 # the Reviewer's sign-off label. It sits alongside its symmetric counterpart
 # `qa::passed`. Creating it at group level instead was rejected — that would
 # require a group-owner token at onboarding time.
+#
+# `follow-up` marks a Task created directly, mid-run, as a loose end
+# (`workflow.md` §7): a marker label, never a milestone, always
+# `status::backlog` + `depends-on: none` — the user's one-click filter for
+# what was created on their behalf, distinct from work they agreed to plan.
 #
 # WHAT IS DELIBERATELY NOT PROVISIONED:
 #   * module::*        — created by the agents during real work, as modules
@@ -100,8 +105,9 @@ kind::chore|#777777|Housekeeping work outside a code module
 kind::constraint|#8E44AD|Records a durable constraint rather than work to close
 status::backlog|#95A5A6|Created, not started
 status::planning|#428BCA|Architect: plan + contracts
-status::tests|#E9967A|QA: failing (red) tests, test-first
+status::ready|#16A085|Architect: discussed and sliced, ready to dispatch without further planning
 status::impl|#F0AD4E|Coder: implementation to green
+status::tests|#E9967A|QA: failing (red) tests, test-first
 status::review|#AD4363|Reviewer: audit
 status::verify|#5CB85C|QA/Runner: run + adversarial edge-case tests, execution oracle
 status::awaiting-answer|#ED9121|Parked: sub-session escalation or rework cap hit; awaiting user decision
@@ -112,6 +118,7 @@ handoff::done|#5cb85c|Completion flag set by the finishing execution role on its
 qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
 blocked|#D9534F|Visual marker: this task has at least one open dependency (authoritative source stays the depends-on line in the description)
+follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on: none. Filter to review in bulk what was created on your behalf
 EOF
 )
 
