@@ -48,7 +48,7 @@ the project's **Settings → General** page.
 Default: exactly what the `tooling` layer's `provision-tracker.sh` creates. Edit only if your project
 provisioned something else.
 
-* `kind::` — `chore`, `constraint`
+* `kind::` — `chore`, `feature`, `bug`
 * `issue::` — `backlog`, `planned`, `resolved`
 * `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
 * signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up`

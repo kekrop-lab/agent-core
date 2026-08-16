@@ -28,8 +28,12 @@ is a publication target, not a tracker: no Issue, Task or MR ever lives there.
 
 Provisioned by `tooling/provision-tracker.sh`, except where a line records otherwise.
 
-* `kind::` — `chore`, `constraint`. **These two only** — there is no `kind::feature` / `kind::bug` on
-  this project; do not use a kind that does not exist.
+* `kind::` — `chore`, `feature`, `bug`. `feature` is provisioned but so far unused in this repository
+  (this project's work has all been `chore`-shaped so far); `bug` is used (#110). `kind::constraint` was
+  deleted from project `3` (the minimal-mandatory-set decision, Task #171) — the same history-anonymization
+  cost already documented above for `status::closed` applies: every surviving `resource_label_events` row
+  that named it now reads `label: null` (`field-notes.md` §1), a cost accepted deliberately, on the
+  record, in exchange for the vocabulary no longer carrying a kind the vendored model dropped.
 * `issue::` — `backlog`, `planned`, `resolved`
 * `status::` — `backlog`, `planning`, `impl`, `review`, `awaiting-answer` are the states actually used.
   `status::tests` and `status::verify` exist on the instance but have never been used here (QA is not
@@ -158,7 +162,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-14
-  (re-checked at the `v1.19.1` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.20.0` cut, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here

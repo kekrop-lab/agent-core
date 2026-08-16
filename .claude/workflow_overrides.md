@@ -29,9 +29,9 @@ Active/Frozen model off wholesale ("not applicable — no modules here"). The
 vendored §2 bullet about creating one organically per module therefore does not apply: an agent that
 believes it needs a `module::*` label here has misread the repository, not found a gap.
 
-Everything else in §2 stands. The concrete label spellings actually provisioned (two `kind::*` only, the
-`repo::agent-core` marker, the auto-created `status::closed` artifact) are values, not deviations, and
-live in `project_params.md` §2.
+Everything else in §2 stands. The concrete label spellings actually provisioned are values, not
+deviations — they live in `project_params.md` §2, the single place that enumerates them, and are not
+repeated here to avoid the two places drifting apart again.
 
 ## 3. Status Lifecycle — override
 

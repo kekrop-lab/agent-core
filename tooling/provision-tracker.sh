@@ -11,9 +11,12 @@
 # spellings), it needs an API token at onboarding time anyway, and a script is
 # reviewable and re-runnable — an instructed agent step is neither.
 #
-# WHAT IS PROVISIONED (18 project-level labels; colors/descriptions baked in
+# WHAT IS PROVISIONED (19 project-level labels; colors/descriptions baked in
 # from the reference project):
-#   kind::chore, kind::constraint
+#   kind::chore, kind::feature, kind::bug — the minimal, mandatory kind::
+#           vocabulary. It is not closed: a consumer MAY add its own kind::*
+#           where its domain needs one, with the user's approval and a record
+#           in its own project_params.md §2 (workflow.md §2).
 #   status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer
 #           (the eight states of the Task lifecycle — closing is a STATE of the
 #            work item, not a label, so there is no status::closed here, and no
@@ -101,7 +104,8 @@ fi
 # baked in from the reference project so every consumer's board reads the same.
 LABELS=$(cat <<'EOF'
 kind::chore|#777777|Housekeeping work outside a code module
-kind::constraint|#8E44AD|Records a durable constraint rather than work to close
+kind::feature|#1F75CB|New user-facing capability
+kind::bug|#B03A2E|A defect found outside an active Task run (a defect found inside one is an MR thread, not an item)
 status::backlog|#95A5A6|Created, not started
 status::planning|#428BCA|Architect: plan + contracts
 status::ready|#16A085|Architect: discussed and sliced, ready to dispatch without further planning

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.19.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.19.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -132,8 +132,23 @@ curl_auth() {
 
 # --- Existing labels (read-only) -------------------------------------------
 EXISTING_FILE="$(mktemp)"
-trap 'rm -f "$EXISTING_FILE" "$EXISTING_FILE.page" "$EXISTING_FILE.body"' EXIT
+# Scratch file that carries one label's description across into curl, by path
+# rather than by argv (see DESC_DIR/DESC_BASE below for why).
+DESC_FILE="$(mktemp)"
+trap 'rm -f "$EXISTING_FILE" "$EXISTING_FILE.page" "$EXISTING_FILE.body" "$DESC_FILE"' EXIT
 : > "$EXISTING_FILE"
+# curl reads DESC_FILE via `--data-urlencode field@path`, split into directory
+# + bare filename so the curl invocation below never carries an absolute path
+# as part of that flag's value: a native Windows curl build (as shipped by
+# Git for Windows / MSYS2) fails to open an absolute POSIX-style path passed
+# this way ("error encountered when reading a file") because MSYS's argv path
+# auto-translation only rewrites a whole standalone argument, never a path
+# embedded inside a compound flag value like `field@/tmp/...`. `cd`-ing into
+# the directory first and passing just the bare filename sidesteps the
+# translation gap entirely and is a no-op on a POSIX host, where relative
+# paths already just work.
+DESC_DIR="$(dirname "$DESC_FILE")"
+DESC_BASE="$(basename "$DESC_FILE")"
 
 if [ -n "$TOKEN" ]; then
   PAGE=1
@@ -175,6 +190,7 @@ label_exists() {
 CREATED=0
 SKIPPED=0
 PLANNED=0
+FAILED=0
 
 while IFS='|' read -r NAME COLOR DESCRIPTION; do
   [ -n "$NAME" ] || continue
@@ -191,11 +207,22 @@ while IFS='|' read -r NAME COLOR DESCRIPTION; do
     continue
   fi
 
-  HTTP_CODE="$(curl_auth -sS -o "$EXISTING_FILE.body" -w '%{http_code}' -X POST \
-    --data-urlencode "name=$NAME" \
-    --data-urlencode "color=$COLOR" \
-    --data-urlencode "description=$DESCRIPTION" \
-    "$API")"
+  # The description travels to curl by file (`field@path`), never by `field=$VAR`:
+  # a shell variable substituted straight into argv mangles non-ASCII content —
+  # confirmed here to be the same trap `field-notes.md` §2 already names for
+  # `glab -f`, just in curl's own costume (a native Windows curl build silently
+  # collapses a multi-byte UTF-8 character to a single mangled byte when it
+  # arrives via argv; reading the same bytes from a file is unaffected because
+  # it never goes through argv/codepage conversion at all). `cd` into DESC_DIR
+  # so the flag's value is a bare filename (see the comment at DESC_DIR above).
+  printf '%s' "$DESCRIPTION" > "$DESC_FILE"
+  HTTP_CODE="$(
+    cd "$DESC_DIR" && curl_auth -sS -o "$EXISTING_FILE.body" -w '%{http_code}' -X POST \
+      --data-urlencode "name=$NAME" \
+      --data-urlencode "color=$COLOR" \
+      --data-urlencode "description@$DESC_BASE" \
+      "$API"
+  )"
 
   case "$HTTP_CODE" in
     201)
@@ -209,9 +236,14 @@ while IFS='|' read -r NAME COLOR DESCRIPTION; do
       echo "exists : $NAME"
       ;;
     *)
+      # Report and keep going: one label that GitLab rejects must not stop the
+      # rest of the table from being provisioned. The final exit status still
+      # has to be honest about it (below) — a provisioning tool that reports
+      # success while leaving the tracker incomplete is the unmeasurable-gate
+      # shape manifesto.md §7 warns about.
+      FAILED=$((FAILED + 1))
       echo "ERROR: creating label '$NAME' failed with HTTP $HTTP_CODE" >&2
       cat "$EXISTING_FILE.body" >&2
-      exit 1
       ;;
   esac
 done <<< "$LABELS"
@@ -224,5 +256,6 @@ if [ "$DRY_RUN" -eq 1 ]; then
   echo "-- dry run: $PLANNED label(s) would be created, $SKIPPED already present."
   echo "   No write call was made against $HOST."
 else
-  echo "-- done: $CREATED label(s) created, $SKIPPED already present, project $PROJECT on $HOST."
+  echo "-- done: $CREATED label(s) created, $SKIPPED already present, $FAILED failed, project $PROJECT on $HOST."
+  [ "$FAILED" -eq 0 ] || exit 1
 fi
