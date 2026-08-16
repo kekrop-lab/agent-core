@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.19.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.20.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -81,8 +81,10 @@ not an override.
   Architect backfills it at the next tracker pass — a routine catch-up, not a data migration.
 * **The label vocabulary** is fixed and mechanical — the roles' behavior depends on the exact
   spellings. The `tooling` layer's `provision-tracker.sh` creates it:
-  * `kind::<...>` — what kind of work item this is (e.g. `chore`, `constraint`, and whatever else the
-    project provisions).
+  * `kind::<...>` — what kind of work item this is. The provisioned set is **minimal and mandatory,
+    not closed**: `chore`, `feature`, `bug`. A consumer MAY add its own `kind::<...>` where its domain
+    needs one, with the user's approval and a record of the addition in its own `project_params.md`
+    ("Label vocabulary") — but MUST NOT invent one silently (§3, §7's "no invented label" bullet).
   * `issue::<...>` — the Issue-level classifiers (e.g. `backlog`, `planned`, `resolved`).
   * `module::<...>` — one per module of the codebase; created organically as modules appear. **An agent
     MUST NOT invent one** — the Architect creates it, after asking the user (§3). What a module is, and
@@ -335,6 +337,21 @@ item.
   used there for the adoption-entry answer: the knowledge belongs to the Task that hit the loose end,
   not to whoever later collects the list, and re-deriving it afterward from a diff would be archaeology,
   not collection.
+* **A second named case of direct creation: bugs — two channels, kept deliberately apart.** Which of the
+  two a defect goes through turns on where it was found, not on how serious it is:
+  * **Found outside an active Task run** — after a Task has already closed, in production, or reported
+    from a sibling project — is filed as an ordinary Task carrying `kind::bug` (§2), created by the
+    Architect under this section's creation authority above. No new ceremony beyond what this section
+    already asks of any directly created item: `depends-on`, milestone and status rules apply unchanged.
+  * **Found inside an active Task run is not a work item at all.** It never leaves that Task: an inline
+    MR thread plus a committed red test per encodable bug (§6), fixed by the same Task that found it —
+    filing a second Task for it would only split one fix across two places to track it.
+  * **No route is prescribed for a `kind::bug` Task.** It is dispatched and routed exactly like any
+    other Task — no mandatory red-test-first, no forced QA stage. A project that wants a stricter route
+    for its bugs records that choice in `workflow_overrides.md`.
+  * **`follow-up` and `kind::bug` are orthogonal and may sit on the same Task.** `follow-up` marks *how*
+    an item was created (an unplanned, mid-run addition, §7 above); `kind::bug` marks *what* it is (a
+    defect, §2). Neither implies the other.
 
 ## 8. Durable Documentation **(referenced by number — keep)**
 

@@ -84,7 +84,7 @@ consumer's own docs. Everything below is true regardless of which project you ar
   command-substitution syntax** — a body containing Markdown code spans can silently lose chunks while
   the command still reports success. Write the script to a file and run it, don't inline it.
 
-## 4. Inline (positioned) MR discussion threads
+## 4. Inline (positioned) MR discussion threads — the proven byte-safe recipe
 
 * **`glab api -f "position[...]=..."` on the MR discussions endpoint does NOT error — it silently
   posts a plain, unpositioned note instead of an inline DiffNote.** For a real inline thread anchored
@@ -93,6 +93,57 @@ consumer's own docs. Everything below is true regardless of which project you ar
   `diff_refs`, `new_path`, `new_line`). Verify the created note's type is DiffNote. Plain (unpositioned)
   threads via `glab api -f` are fine for file-level findings; resolving an existing thread
   (`PUT .../discussions/<id>?resolved=true`) works fine either way.
+
+* **A note body can be silently corrupted on the way in — an implicit-encoding boundary the caller
+  never sees — while the API still answers 201 Created.** This happens in the shell/argv layer, not
+  the HTTP layer: a body built inline in a shell argument or passed through a process boundary without
+  explicit byte-level discipline can lose content or gain mojibake, and a `201` response is never
+  evidence the reviewer's or QA's words actually reached the human they were written for. The proven
+  recipe is implemented in `tooling/post-mr-note.sh` — use that, or if implementing your own, adhere
+  to its five invariants:
+
+  1. **Body lives in a UTF-8 no-BOM file, never built inline.** It must not contain a NUL byte (0x00):
+     a POSIX shell cannot carry a NUL byte through command substitution unchanged — it is silently
+     dropped, splicing what follows it onto what precedes it with no trace. A body containing NUL is
+     rejected up front with ERROR + exit; it is not a use case worth supporting.
+
+  2. **Body is normalized to LF before it is used to build EITHER the request payload or the post-verify
+     comparison baseline.** Every CR byte is stripped — the CR half of a CRLF line ending, and any bare
+     CR elsewhere alike — using a byte-oriented tool (e.g. `tr`), never awk's own line-splitting. Awk
+     reads a file in text mode on Windows and silently drops CR bytes before the script body even runs,
+     which would make a CRLF body compare "equal" to a version awk had already mangled — a vacuous pass.
+     Normalizing up front, the same way on every platform, means the bytes actually sent and the bytes
+     compared against are always the same ones.
+
+  3. **Bytes reach the API without crossing an implicit-encoding boundary.** The whole JSON request body
+     (including the body field and the position object) is written to a file and sent with `curl
+     --data-binary @file`, never interpolated into a curl argument. Escaping is done byte-wise so a
+     multi-byte UTF-8 sequence's continuation bytes — none of which can collide with the ASCII bytes
+     being escaped — pass through unchanged. EVERY C0 control byte (0x00-0x1F) the body still contains
+     is escaped: backslash/quote/tab/backspace/form-feed/CR use their short JSON form, every other C0
+     byte uses \u00XX. A hand-built JSON string left with a raw, unescaped control byte is invalid per
+     RFC 8259 and produces a real HTTP 400.
+
+  4. **MANDATORY post-verify — not optional, and a 201/200 alone is not enough.** The created note is
+     re-fetched by id and its stored body is compared byte-for-byte to the normalized (invariant 2)
+     source, after accounting for EXACTLY these two server-side transformations and nothing else:
+     GitLab strips **ALL of the body's trailing newlines** (not only one), and strips **every CR byte
+     anywhere in the body** (not only ones adjacent to trailing whitespace). Because invariant 2 already
+     normalizes the body to LF before anything is sent, the second transformation never actually removes
+     anything in correct traffic — but it is still what GitLab does, so the comparison accounts for it.
+     A mismatch reports what differed and exits non-zero; the assertion never passes silently by
+     loosening the comparison into a substring match. A stored body that comes back readable via
+     `stored.encode("cp1251").decode("utf-8")` was mis-decoded on the write path — that reversibility
+     identifies this defect class (write-side twin of the read-side trap in §3) rather than being
+     coincidence, and such a body always fails the post-verify.
+
+  5. **When an inline anchor was requested, the created note's `type` is asserted to be `DiffNote`.** A
+     plain unpositioned note (`type: null`) would mean the anchor was silently dropped.
+
+  Use `tooling/post-mr-note.sh` with the interface documented in its usage block; do not restate those
+  flags here — the script's own usage block is their single source. A consumer's Reviewer or QA
+  `project_patterns.md` should reference the script by name and version (a vendored `tooling/` file) rather
+  than pasting a skeleton that drifts.
 
 ## 5. Merging & closing
 

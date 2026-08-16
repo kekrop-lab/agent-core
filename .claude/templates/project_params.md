@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.19.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.20.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -49,7 +49,7 @@ the project's **Settings → General** page.
 Default: exactly what the `tooling` layer's `provision-tracker.sh` creates. Edit only if your project
 provisioned something else.
 
-* `kind::` — `chore`, `constraint`
+* `kind::` — `chore`, `feature`, `bug`
 * `issue::` — `backlog`, `planned`, `resolved`
 * `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
 * signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up`

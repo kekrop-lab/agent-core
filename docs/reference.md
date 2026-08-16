@@ -76,7 +76,9 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `tooling/closing-keyword-guard.sh` (the merge gate's mechanical pre-merge scan — reads every commit
   message a branch adds over the default branch, and optionally the MR's own title/description via the
   API, and reports any closing keyword left next to an item reference, which would auto-close that item
-  on merge, see `workflow.md` §6) and
+  on merge, see `workflow.md` §6),
+  `tooling/post-mr-note.sh` (sh + curl poster for a GitLab MR discussion note — plain or inline DiffNote — with
+  mandatory byte-for-byte post-verify, implementing the proven recipe `field-notes.md` §4 documents) and
   `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
   invocation with no inline `GITLAB_TOKEN` in the same command string), the `architect-default.txt`
