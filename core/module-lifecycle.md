@@ -86,8 +86,9 @@ not a ban on touching the code; it is where review stops.
 
 1. Every Task carrying that `module::<name>` is closed.
 2. The **expensive leg** of the quality gate has been run *at the freeze checkpoint* and is clean
-   (`manifesto.md` §7, `workflow.md` §5) — the freeze is one of the three moments that leg fires at,
-   precisely so a module is never frozen on the cheap leg alone.
+   (`manifesto.md` §7, `workflow.md` §5) — the freeze is one of the checkpoints that leg fires at (see
+   those two sections for the current, authoritative set), precisely so a module is never frozen on the
+   cheap leg alone.
 3. The module has an **oracle**: the invariant tests that define "still correct" exist and are green.
    A module with no oracle **cannot be frozen** — narrowing review to an empty bucket is not narrowing,
    it is disabling review.

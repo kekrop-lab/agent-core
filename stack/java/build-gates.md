@@ -6,7 +6,7 @@ mechanics (which pom, which module map, the exact release-verification recipe) s
 own `project_patterns.md` and its release rules — this file carries only the Maven-generic template.
 
 **agent-core (this repository) now publishes this exact configuration as a resolvable `pom`-packaging
-parent POM** (Task #107) — a consumer on the same GitLab instance can inherit it via `<parent>` instead
+parent POM** — a consumer on the same GitLab instance can inherit it via `<parent>` instead
 of transcribing the recipe below by hand. See `maven-parent.md` for `<parent>`, registry resolution and
 the Spring Boot constraint; the recipe below stays the authoritative template either way (the parent's
 own `pom.xml`, at this repository's root, is one concrete instance of it, publishing itself).
@@ -18,7 +18,7 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   plain `mvn test` measures the bar, and a warning **fails** the build instead of merely printing — the
   compiler leg is machine-enforced locally, before every commit, not read by eye. Making it enforced in
   the merge-checkpoint pipeline as well is a separate, project-side obligation (`workflow.md` §5): since
-  Task #105 this stack layer ships that CI job itself — `stack/java/ci/java-verify.yml` (see below) runs
+  this stack layer ships that CI job itself — `stack/java/ci/java-verify.yml` (see below) runs
   `mvn verify`, which measures this gate too — so a consumer vendoring `stack/java` gets **runs in CI**
   by construction, with nothing further to wire; record that state (or a deliberate deviation from it)
   in `project_params.md` ("Quality gate commands").
@@ -37,14 +37,82 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   * Every other lint category is live — verify with a positive control (a deliberately dirty input),
     never assume zero from a quiet build.
 * **The IDE-inspection leg is a separate, heavier gate** (a full static-analysis / "Inspect Code" run)
-  that fires at merge/freeze/release checkpoints, not per commit — a multi-minute analysis demanded
-  on every commit is not honoured in practice, and an unmeasurable gate is worse than no gate. Wire it
-  into CI on the merge-request pipeline; the exact tool/command and known-noise triage list are
-  project-specific and live in the consumer's own docs.
+  that fires at the release checkpoint only, not on task-branch MRs or per commit — a multi-minute
+  analysis demanded on every commit is not honoured in practice, and an unmeasurable gate is worse than
+  no gate. This layer ships `java-qodana` (see `ci/qodana.yml`) as the IDE-inspection
+  producer; a consumer's own release-verification recipe stays project-specific and lives in the
+  consumer's own docs. **`java-qodana` is this layer's entire expensive tier — it ships no dedicated
+  SAST, DAST or end-to-end check:** Qodana carries some security-flavoured inspections as part of its
+  general static analysis, but that is not the same as a dedicated security or end-to-end gate, and a
+  consumer must not read "the expensive tier is covered" as "security scanning is covered".
+  
+  **Three-case rule.** The expensive tier runs on exactly three pipelines (see `ci/qodana.yml`'s header
+  for the full reasoning): (1) the release branch's own push pipeline — fires at cut time, before any MR
+  exists, giving the release lead time to absorb findings; (2) that release branch's merge-request
+  pipeline to the default branch — the one that `only_allow_merge_if_pipeline_succeeds` gates the merge
+  on; (3) the release tag's own pipeline — where publish/deploy runs (workflow.md §12 step 10), so a red
+  expensive-tier result blocks shipping by gating the publish/deploy job's `needs:`. Case 3 is not
+  redundant with case 2: the default branch can move between the release MR landing and the tag being cut,
+  so other merges can ship in that window without running through this job unless case 3 exists. An
+  MR-pipelines-only consumer (one that does not wire branch-creation pipelines in `.gitlab-ci.yml`) has
+  cases 2 and 3; a full consumer has all three.
+  
+  **Operational consequence of case 3.** If the expensive tier is red on the tag pipeline, publishing is
+  blocked (the publish/deploy job's `needs:` prevents it from starting) and the tag already exists in git.
+  This leaves a recoverable but visible state: "tag cut, nothing published". Recovery requires fixing the
+  underlying issue and committing that fix to the release branch. Re-using the same tag requires either
+  force-pushing the tag or deleting it, both of which are destructive operations needing explicit
+  authorization (`manifesto.md` §7, "Commit & Push Discipline"); they are not routine steps of this gate.
+  The authorized paths are: (1) get explicit authorization, push a fix commit to the release branch
+  normally, then force-push (or delete and re-create) the tag to point at the new commit, and re-cut the
+  tag pipeline — or (2) leave this tag as a stopped state and cut the next tag at your next release cycle
+  (possibly with a patch version bump, per your SemVer policy). Authorization applies only to the tag
+  operation, which is the destructive step; the fix commit itself is a routine push. This document records
+  what state is possible and will be observed, never that it automatically resolves.
+
+## Consumer Platform Prerequisites (for the IDE-inspection gate)
+
+The release-checkpoint gate is only enforceable through three platform settings, all required for the gate to be genuine — without them, a red expensive-leg result blocks nothing and the whole design degrades to "someone will notice". Each is recorded with what breaks if it is skipped:
+
+### 1. Require passing pipeline before merge (`only_allow_merge_if_pipeline_succeeds`)
+
+**What breaks if skipped:** the release MR merges even if its pipeline is red.
+
+The release branch's MR-to-default pipeline is wired by the `java-qodana` rule (case 2 in `ci/qodana.yml`) to include the expensive leg. GitLab's `only_allow_merge_if_pipeline_succeeds` setting gates the merge on that pipeline's status: a red pipeline blocks the merge with a `405` response; a green one allows it (measured on GitLab CE 19.2.0 — behaviour keyed on the MR's HEAD pipeline). An MR-pipelines-only consumer (no branch-creation pipelines wired in `.gitlab-ci.yml`) only sees case 2, deferring the expensive tier to MR-open time; the platform gate still applies.
+
+**API call:**
+
+```bash
+glab api --method PUT "projects/<project-id>" \
+  -f "only_allow_merge_if_pipeline_succeeds=true"
+```
+
+### 2. Protect the release tag pattern
+
+**What breaks if skipped:** a dispatched execution identity can cut a release, bypassing your role-based access controls.
+
+Execution identities in dispatched sessions run at Developer role by design (`workflow.md` §9, "Privileged operations above the execution level"). Creating a tag requires that identity to have "Maintainer or above" on the repository itself (measured on this GitLab CE, tested by creating a `v*`-patterned tag as Developer and receiving "403 Forbidden"). Protecting the `v*` pattern to "Maintainer and above" completes the access control — one part via the role level, one part via the tag pattern. An unprotected tag pattern silently allows a Developer to create it anyway.
+
+**API call:**
+
+```bash
+glab api projects/<project-id>/protected_tags -f name='v*' \
+  -f create_access_level=40
+```
+
+(Access level 40 = Maintainer. See [GitLab member roles](https://docs.gitlab.com/ee/user/permissions.html) for other levels if needed.)
+
+### 3. Wire publish/deploy `needs:` the expensive jobs
+
+**What breaks if skipped:** a red expensive-leg result still ships.
+
+The release MR gate gating the merge does not prevent a tag pipeline's publish/deploy from running — the tag could have been created against a red pipeline (if tag protection is not in place) or the merge could have happened before the gate existed (if a legacy workflow predates this architecture). A second, independent rubric ensures nothing ships on red: your publish or deploy job explicitly `needs:` the expensive jobs and waits for their success before starting. Test this by forcing an expensive job to fail on your release branch and verifying that your publish does not run (because the `needs:` dependency prevents it from starting), not "waiting for upstream pipeline".
+
+No code example needed — this is a standard GitLab `needs:` feature. Record which expensive jobs your own pipeline includes and `needs:` them in your publish/deploy job (for `java-qodana`, the job name is `java-qodana`).
 
 ## CI job: `stack/java/ci/java-verify.yml`
 
-* This layer ships its own CI verify-gate job, `java-verify` (Task #105), spliced by `bootstrap.sh`
+* This layer ships its own CI verify-gate job, `java-verify`, spliced by `bootstrap.sh`
   into the consumer's `.gitlab-ci.yml` managed block exactly like any other `<layer>/ci/*.yml` fragment
   (`docs/reference.md`, "The layer seam"). It runs `mvn -B -e verify`, closing both the compiler gate
   above and the surefire/failsafe test gate below in one job — see `stack/java/testing.md` for what
@@ -56,11 +124,22 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   GitLab treats all three as one precedence tier, above a job's own YAML-level `variables:`). Editing
   inside the managed block itself is never an option — it is regenerated verbatim on every sync.
 * **This override direction was verified with a live pipeline run on this GitLab CE**, not asserted from
-  memory (a project constraint of Task #105) — see `stack/java/ci/java-verify.yml`'s own header comment
+  memory — see `stack/java/ci/java-verify.yml`'s own header comment
   for the exact probe (disposable scratch branch, `POST /pipeline` `variables[]`, before/after job
   traces) and its one caveat (a persisted Settings-level project variable specifically wasn't reachable
   from a Developer-scoped token; the tested channel sits in the same documented precedence tier, above
   YAML defaults, as that one).
+
+## CI jobs: `java-qodana` and the branch-pipeline dependency
+
+The `java-qodana` job (see `ci/qodana.yml`) implements the three-case rule above. Case 1
+depends on a consumer wiring **branch-creation pipelines** in its own `.gitlab-ci.yml` — i.e. a top-level
+`workflow:` block that includes `push` events on branches (not only MR pipelines). A consumer with
+MR-pipelines-only setup has case 1 silently absent from its lifecycle: no branch pipeline fires when the
+release branch is cut, and the first expensive-tier run does not occur until case 2 — the release MR
+opens. This is a valid configuration, just one the consumer should be aware of. An MR-pipelines-only
+consumer still gets cases 2 and 3: the merge gate (case 2) and the publish/deploy blocker (case 3) both
+hold.
 
 ## Test-execution gate: surefire (unit) + failsafe (integration)
 
@@ -76,7 +155,7 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   failsafe's `integration-test`/`verify` goals ever run, so a pipeline gated on `test` alone silently
   never runs the `*IT` suite even where one is opted in. `stack/java/ci/java-verify.yml` runs `verify`
   for exactly this reason.
-* **Inherited automatically from the published parent POM** (`stack/java/maven-parent.md`, Task #107):
+* **Inherited automatically from the published parent POM** (`stack/java/maven-parent.md`):
   a consumer that takes `agent-core-parent` as `<parent>` gets both plugins' version pins and
   failsafe's goal bindings with no further declaration beyond the bare opt-in above — see that file
   for the exact `<parent>` block and registry resolution.

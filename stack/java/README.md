@@ -10,7 +10,7 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 * **Maven or Gradle**, plus a JDK — the reactor/module layout and which build tool is a
   project-specific choice, but a Java-stack project needs one of them (`devops.md`).
 * **Docker**, plus the **Qodana linter image** the project pins — required only for the IDE-inspection
-  gate at merge/freeze/release checkpoints, not for everyday work (`qodana.md`, `build-gates.md`).
+  gate at the release checkpoint, not for everyday work (`qodana.md`, `build-gates.md`).
 * **JUnit 5 (Jupiter) and AssertJ** as project test dependencies — the testing constraints in
   `testing.md` assume both are on the classpath; Mockito is assumed available too, for the narrow
   infrastructure-boundary mocking it permits.
@@ -18,18 +18,18 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 ## What this layer contains
 
 Six stack-specific content files, each an instance of a portable `core/` contract for one role; two
-executable CI job fragments (Task #105, Task #136); plus the two plug-in files this README belongs to:
+executable CI job fragments; plus the two plug-in files this README belongs to:
 
 | file | portable counterpart it instances |
 |---|---|
 | `testing.md` | the `qa`/`coder`/`reviewer` test-stack, unit/integration split and execution-oracle contract |
 | `build-gates.md` | the `devops`/Architect compiler-gate, surefire/failsafe and version-single-sourcing template |
-| `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint (Task #107) |
+| `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint |
 | `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics, canonical local invocation |
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |
 | `tech-writer.md` | the `tech-writer` role's doc-comment format and contract vocabulary |
-| `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`, Task #105) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
-| `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`, Task #136), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
+| `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
 
@@ -39,7 +39,7 @@ discovered and spliced by `bootstrap.sh` itself (`docs/reference.md`, "The layer
 that walks `<layer>/ci/*.yml` directly and does not go through `index.md` at all, so the `index.md` row
 for each of them is purely for a role's own reading, same as any other row.
 
-## Parameterizing `java-verify` (Task #121)
+## Parameterizing `java-verify`
 
 Two channels, and they are NOT interchangeable — each can do something the other cannot:
 
@@ -49,12 +49,12 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   cannot add a new top-level key (`services:`, `rules:`, `tags:`, `before_script:`) and it cannot touch
   `cache:` at all — that is a job-level mapping, not a variable.
 * **The project-owned hook, `.java-verify-project`** — seeded once, empty, outside the agent-core managed
-  block on first sync (Task #120's mechanism; `bootstrap.sh` never touches it again after that). It is a
+  block on first sync (the seeding mechanism; `bootstrap.sh` never touches it again after that). It is a
   real `extends:` target, so it can do everything the variable channel cannot: add `services:`, `rules:`,
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
-**`JAVA_VERIFY_IMAGE` is not optional — the consumer MUST set it (Task #154).** This layer ships no real
+**`JAVA_VERIFY_IMAGE` is not optional — the consumer MUST set it.** This layer ships no real
 default: `.java-verify-defaults` pins `JAVA_VERIFY_IMAGE` to the placeholder string
 `"set-java-verify-image-in-your-java-verify-project-hook"` — never a real image, and never empty. Which
 JDK a project builds on is a project coordinate this layer cannot know; the previous silent default
@@ -93,8 +93,16 @@ The hook works because `extends:` performs a **deep merge** into hash-valued key
 **only on an exact colliding path** — not on the whole mapping. So when the job body declares
 `artifacts: paths:` and the hook adds `artifacts: reports: junit:`, both sibling keys merge into a
 single `artifacts:` mapping on the final job; the hook does not erase the `paths:` glob, and the job's
-own key does not block the `reports:` entry (per the six-probe table in #126, which verifies this for
-`artifacts:`). The same deep-merge applies to `variables:`, `cache:` and any other hash-valued key
+own key does not block the `reports:` entry (confirmed live against this GitLab CE's CI Lint API with
+six probes, all `valid: true`: a hook declaring `artifacts: reports: junit:` merged into the job's own
+`artifacts: paths:` with both present in the compiled `merged_yaml`, and on TODAY'S job a hook declaring
+a genuinely colliding `artifacts: paths:` left the vendored `paths` in place — the job's own key won,
+confirming a job's own key wins only on that exact collision, never on the whole `artifacts:` mapping. A
+separate, rejected proposal to move `artifacts:` itself into the hidden-defaults job showed the opposite
+outcome under the same kind of colliding hook: with no job-level key of its own left to collide with,
+the hook's `artifacts: paths:` won instead — exactly why that proposal was rejected, since it would have
+converted a protected key into one a hook could override).
+The same deep-merge applies to `variables:`, `cache:` and any other hash-valued key
 (verified through live probes against this GitLab CE's CI Lint API: a job extending parent hooks that
 declare `variables: {FOO: a}` while the job itself declares `variables: {BAZ: c}` merges to
 `variables: {FOO: a, BAZ: c}`, and the same holds for `cache:` with its nested keys merged intact
@@ -134,7 +142,7 @@ See `ci/java-verify.yml`'s own header comment for why the job had to be split in
 (rather than only add to it), and for the live-instance proof of the `extends:` precedence this relies
 on.
 
-## Parameterizing `java-qodana` (Task #136, Task #152)
+## Parameterizing `java-qodana`
 
 Same two channels as `java-verify` above, same non-interchangeable split: a project CI/CD variable can
 only substitute the *value* of `QODANA_IMAGE` or `QODANA_REPORTS_PUBLIC_URL`; the project-owned hook,
@@ -143,7 +151,7 @@ anything durable the variable channel cannot — add `rules:`, `tags:`, `before_
 `image`/`variables:`/`cache:` wholesale, per the same `extends:` deep-merge mechanics `ci/java-verify.yml`
 already documents and this job reuses unchanged.
 
-**`QODANA_IMAGE` is not optional — the consumer MUST set it.** Since Task #152 this layer ships no real
+**`QODANA_IMAGE` is not optional — the consumer MUST set it.** This layer ships no real
 default: `.java-qodana-defaults` pins `QODANA_IMAGE` to the placeholder string
 `"set-qodana-image-in-your-java-qodana-project-hook"` — never a dated real tag, because agent-core has
 no mechanism to track JetBrains' own Qodana releases, and a dated tag written into this layer rots the

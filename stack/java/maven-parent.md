@@ -1,7 +1,7 @@
 # Java Stack — Consuming the Published Parent POM
 
 Stack-specific instance of "how a Java-stack consumer takes agent-core's own build configuration as a
-resolvable artifact instead of transcribing it" (Task #107). This file is consumer-facing: it documents
+resolvable artifact instead of transcribing it". This file is consumer-facing: it documents
 `<parent>`, registry resolution, and the Spring Boot constraint for whoever adopts `stack/java` in a
 real Java project. It does not carry the artifact's own definition — that is `pom.xml` at the root of
 `kekrop-lab/agent-core/instructions` (this repository), which is this file's source of truth; if the two
@@ -82,7 +82,7 @@ enforce a release level higher than the JDK actually running it — `stack/java/
 whatever `maven.compiler.release` resolves to here. Neither document is the sole source of "which Java
 version this project builds on": this file states the compiler-side property, `ci/java-verify.yml` and
 `stack/java/README.md` state the image, and keeping the two in agreement is the consumer's own
-obligation — no mechanism in this layer checks it (Issue #153).
+obligation — no mechanism in this layer checks it.
 
 ## Resolving the registry (read side)
 

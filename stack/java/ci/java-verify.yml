@@ -1,4 +1,4 @@
-# java-verify — this layer's own CI verify-gate job (Task #105).
+# java-verify — this layer's own CI verify-gate job.
 #
 # Runs `mvn ... verify`, deliberately NOT `test`: `verify` is the phase that
 # also runs failsafe's integration tests (`*IT`, stack/java/testing.md) —
@@ -8,7 +8,7 @@
 # from that file's fallback snippet by a project that cannot re-parent) and
 # stack/java/testing.md for what counts as green.
 #
-# Coverage surfaces (Task #106) — two, deliberately, and no more:
+# Coverage surfaces — two, deliberately, and no more:
 #   * the JaCoCo HTML report, published as a job artifact and browsable from
 #     the pipeline page (`artifacts:` below, globbed so it finds the report
 #     under a single module or under every module of a reactor build alike);
@@ -17,7 +17,7 @@
 #     regex — GitLab renders that on both the pipeline page and the merge
 #     request widget with no further wiring.
 # The JaCoCo plugin itself is configured in the published parent POM
-# (stack/java/maven-parent.md, Task #107) and is opt-in per module, same
+# (stack/java/maven-parent.md) and is opt-in per module, same
 # shape as failsafe above: a module that never declares it produces no
 # `jacoco.csv` at all, and the extraction step below reports that plainly
 # rather than failing the job. There is deliberately NO coverage threshold
@@ -27,8 +27,8 @@
 # for this job: it needs converting the report to another format, extra
 # machinery beyond the two surfaces above.
 #
-# Two parameterization channels, deliberately kept apart (Task #121 split
-# this job in two to make BOTH channels actually work — see below):
+# Two parameterization channels, deliberately kept apart (this job was split
+# in two to make BOTH channels actually work — see below):
 #
 #   1. A project's own CI/CD variable (project Settings > CI/CD > Variables, a
 #      pipeline schedule, or a manual/API pipeline run — GitLab treats all
@@ -39,7 +39,7 @@
 #      or `rules:`, and it cannot touch `cache:` (a job-level mapping, not a
 #      variable). Use it for a one-off or per-pipeline-run value; it needs no
 #      edit to any YAML file at all.
-#   2. The project-owned hook `.java-verify-project` (Task #120's seeding
+#   2. The project-owned hook `.java-verify-project` (the seeding
 #      mechanism: `bootstrap.sh` appends an empty
 #      `.java-verify-project:` / `  variables: {}` stub outside the managed
 #      block on first sync, once, and never touches it again — see
@@ -56,17 +56,28 @@
 #      without a breaking-change note.
 #
 # Why the job had to be split in two to make channel 2 actually override
-# anything (Task #121). `extends:` is a reverse deep merge: a job's own keys
+# anything. `extends:` is a reverse deep merge: a job's own keys
 # win over the keys of what it extends, and — see the live-probe findings
 # below — of two extends: targets, the LAST one listed wins on a colliding
 # key. With the whole job body defined directly on `java-verify` (as it was
-# through Task #106), a hook extended from it could only ever ADD keys; it
+# before the split below), a hook extended from it could only ever ADD keys; it
 # could never override `JAVA_VERIFY_IMAGE`, `MAVEN_CLI_OPTS`, `MAVEN_OPTS` or
 # `cache:`, because those already live in `java-verify`'s OWN body. A job's
 # own key wins only on an EXACT COLLIDING PATH: extends: deep-merges hashes,
 # so a hook MAY add sibling keys inside `artifacts:` even when the job body
-# declares that mapping itself (per the six-probe table in #126, which verifies
-# this for `artifacts:`). The same deep-merge applies to `variables:`, `cache:`,
+# declares that mapping itself (confirmed live against this GitLab CE's CI
+# Lint API with six probes, all `valid: true`: a hook declaring
+# `artifacts: reports: junit:` merged into the job's own `artifacts: paths:`
+# with BOTH present in the compiled `merged_yaml`, and on TODAY'S job a hook
+# declaring a genuinely COLLIDING `artifacts: paths:` left the vendored
+# `paths` in place — the job's own key won, confirming a job's own key wins
+# only on that exact collision, never on the whole `artifacts:` mapping. A
+# separate, rejected proposal to move `artifacts:` itself into the
+# hidden-defaults job showed the opposite outcome under the same kind of
+# colliding hook: with no job-level key of its own left to collide with, the
+# hook's `artifacts: paths:` won instead — exactly why that proposal was
+# rejected, since it would have converted a protected key into one a hook
+# could override). The same deep-merge applies to `variables:`, `cache:`,
 # and any other hash-valued key (verified with live-probe checks against this
 # GitLab CE's CI Lint API, described below after the extends: ordering section).
 # So everything legitimately overridable now lives in a separate
@@ -82,7 +93,7 @@
 #
 # This ordering — a consumer's own CI/CD variable wins over this job's own
 # YAML-level default, never the reverse — is NOT asserted from memory: it was
-# verified with a live pipeline run on this GitLab CE (Task #105), on a
+# verified with a live pipeline run on this GitLab CE, on a
 # disposable, non-task scratch branch deleted after the check. A minimal
 # probe job declared `variables: { PROBE_VAR: "yaml-default" }` and echoed
 # it: a plain run printed the YAML default, and a run of the SAME ref
@@ -106,8 +117,8 @@
 # The `extends:` ordering above (defaults first, project hook second) is
 # ALSO NOT asserted from memory — it was checked against this GitLab CE's own
 # CI Lint API (`POST /projects/:id/ci/lint`), the same live-instance-check
-# posture as Task #105/#120, since a merge decision like this is visible in
-# the returned `merged_yaml` without needing a real pipeline run (Task #121):
+# posture used elsewhere in this file, since a merge decision like this is
+# visible in the returned `merged_yaml` without needing a real pipeline run:
 #   * a minimal probe (`.test-defaults` declaring `FOO: "default-value"`,
 #     `.test-project` declaring `FOO: "override-value"`, a job
 #     `extends: [.test-defaults, .test-project]`) lint-merged to
@@ -137,7 +148,7 @@
 # shape) — pulled `alpine:3.20` (the default) and completed successfully,
 # confirming the unfilled/seeded case reproduces today's job unchanged, live,
 # not just in a lint preview.
-# The deep-merge behavior for hash-valued keys beyond `artifacts:` (Task #129):
+# The deep-merge behavior for hash-valued keys beyond `artifacts:`:
 # `variables:` and `cache:` also deep-merge on `extends:`, allowing a hook to add
 # sibling keys to job-declared mappings without erasing them:
 #   * a minimal probe with `.probe2-defaults` declaring `variables: {FOO: a}` and
@@ -155,8 +166,8 @@
   image: $JAVA_VERIFY_IMAGE
   variables:
     # Build image: a JDK + Maven image. Deliberately NOT a real image and
-    # NOT empty (Task #154; same reasoning ci/qodana.yml's own
-    # .java-qodana-defaults already applies to QODANA_IMAGE, Task #152, and
+    # NOT empty (same reasoning ci/qodana.yml's own
+    # .java-qodana-defaults already applies to QODANA_IMAGE, and
     # for the same reason: GitLab Runner resolves `image.name` by its string
     # value BEFORE any `script:` line runs, so an empty value here is the
     # same code path as no `image:` key at all — the runner would fall back
@@ -168,34 +179,37 @@
     # deterministically with "Error response from daemon: pull access
     # denied for set-java-verify-image-in-your-java-verify-project-hook,
     # repository does not exist or may require 'docker login'" (run for
-    # real against this exact string, Task #154) — on ANY runner,
+    # real against this exact string) — on ANY runner,
     # config.toml default or not, and the string itself is echoed verbatim
     # into that error, so an unpinned consumer reads the instruction
     # straight out of the runner's own log. Keep it lowercase and a valid
     # docker reference: an uppercase/invalid variant still gets echoed into
     # the error, but the error reads as "your CI config is malformed" and
     # points the reader at this vendored file instead of at the value they
-    # must set themselves (verified for QODANA_IMAGE, Task #152; the
-    # mechanism is identical here).
+    # must set themselves (the same behavior was tested and confirmed for
+    # QODANA_IMAGE in ci/qodana.yml — an uppercase/invalid variant such as
+    # "ERROR-set-QODANA_IMAGE-..." still gets echoed into the daemon's
+    # error rather than being rejected earlier; the mechanism is identical
+    # here).
     #
     # The value itself is a PROJECT COORDINATE — which JDK the consumer
     # actually builds on — and this layer has no way to know it; it is
-    # never something agent-core can default sanely (Issue #153). This
+    # never something agent-core can default sanely. This
     # repository's own published parent POM (stack/java/maven-parent.md)
     # defaults `maven.compiler.release` to 17 — still true, and worth
     # keeping in view here since the two facts are related — but matching
     # the two is the CONSUMER's obligation, not a guarantee this file
     # enforces: the image's JDK must be at least the project's effective
     # `maven.compiler.release`, and this file performs NO check of that
-    # coupling (deliberately out of scope — Issue #153, Task #154). Set the
+    # coupling (deliberately out of scope). Set the
     # real value through the `.java-verify-project` hook — see
     # stack/java/README.md, "Parameterizing java-verify", for the
     # ready-to-paste snippet and why the hook is preferred over a project
     # CI/CD variable for this particular value.
     JAVA_VERIFY_IMAGE: "set-java-verify-image-in-your-java-verify-project-hook"
     # Maven invocation flags: -B (batch, no interactive prompts) and -e
-    # (full stack traces on failure) are the two this layer's own Task #105
-    # names explicitly; --no-transfer-progress silences the download
+    # (full stack traces on failure) are the two flags this stack layer
+    # specifies explicitly; --no-transfer-progress silences the download
     # progress noise that otherwise floods a CI log line-by-line
     # (stack/java/testing.md, "CI reproducibility"). Override to add/replace
     # flags (e.g. a `-s` pointing at a custom settings.xml).
@@ -215,7 +229,7 @@ java-verify:
   # wins on a colliding key (confirmed live, see the header above) — this
   # order is what lets `.java-verify-project` actually override
   # `.java-verify-defaults` rather than just add to it. Reversing this list
-  # silently flips back to the pre-#121 "hook can only add, never override"
+  # silently flips back to the earlier "hook can only add, never override"
   # behavior with no error from GitLab either way — do not reorder it.
   extends: [.java-verify-defaults, .java-verify-project]
   stage: verify
@@ -234,7 +248,7 @@ java-verify:
   coverage: '/Total.*?([0-9]{1,3}(?:\.[0-9]+)?)%/'
   script:
     - |
-      # In-script guard (Task #154, rework round 1) — normally UNREACHABLE,
+      # In-script guard — normally UNREACHABLE,
       # not the primary mechanism: GitLab Runner resolves `image.name`
       # before any script: line runs, and .java-verify-defaults' own
       # variables: block already pins JAVA_VERIFY_IMAGE to a non-empty,

@@ -38,8 +38,10 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 * `status::` — `backlog`, `planning`, `impl`, `review`, `awaiting-answer` are the states actually used.
   `status::tests` and `status::verify` exist on the instance but have never been used here (QA is not
   dispatched — `workflow_overrides.md` §11).
-* signalling — `handoff::done`, `review::approved`, `blocked`. `qa::passed` exists and is unused
-  (same reason).
+* signalling — `handoff::done`, `review::approved`, `blocked`, `follow-up`. `qa::passed` exists and is
+  unused (same reason). `follow-up` (id `109`, colour `#F39C12`, description matching
+  `tooling/provision-tracker.sh`'s own) marks a work item created directly, mid-run, as a loose end —
+  `workflow.md` §7's "Follow-ups" bullet.
 * `module::` — **none, and none may be invented.** See `workflow_overrides.md` §2.
 * `repo::` — group-level, shared across the `kekrop-lab` group. This project's marker: `repo::agent-core`.
   **Not provisioned** by `provision-tracker.sh` (its own "WHAT IS DELIBERATELY NOT PROVISIONED" block
@@ -162,7 +164,7 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-14
-  (re-checked at the `v1.21.0` cut on 2026-08-17, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
+  (re-checked at the `v1.22.0` cut on 2026-08-17, `workflow.md` §12 step 2 — all three values unchanged since 2026-08-04):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here

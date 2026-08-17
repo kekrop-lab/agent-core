@@ -90,7 +90,7 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 
 ## Adoption-Entry Recording (Part of Every Task Close)
 
-Where a project keeps a per-release adoption-notes channel (`workflow.md` §12, step 8 — one file per
+Where a project keeps a per-release adoption-notes channel (`workflow.md` §12, step 9 — one file per
 release naming what that release asks a consumer to decide, distinct from the prose release notes; a
 project that keeps no such channel has nothing to record here and skips this section silently, same as a
 project with no version file skips a checklist step it does not need), closing a Task asks one more
@@ -98,7 +98,7 @@ question before the JSON report is finalized: **did this Task introduce a consum
 value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer now face a
 choice they did not face before, or a default that changed under them? The answer, either way, is
 recorded in the closing comment itself, outside the JSON fence, **because this is where the knowledge
-actually exists**: the release checklist's release-notes step (`workflow.md` §12, step 8) later
+actually exists**: the release checklist's release-notes step (`workflow.md` §12, step 9) later
 **collects** this answer across every Task the reconciled milestone closed, it never re-derives it from a
 diff or a tracker title — collection, not archaeology, is only possible if the answer is already written
 down here, at the one moment someone actually knows it.
@@ -109,7 +109,7 @@ down here, at the one moment someone actually knows it.
   the Reviewer's approval thread), not invented fresh from a stale diff at release time, and not left as a
   title for the release step to expand later. **Where "what to decide" is only actionable by running
   something, that field carries the command itself, verbatim and ready to run — never a description of
-  it** (the same requirement `workflow.md` §12 step 8 states for the release step's own collected
+  it** (the same requirement `workflow.md` §12 step 9 states for the release step's own collected
   entries): a field that says a new capability is available and leaves the reader to reconstruct the
   invocation has not been written, it has been announced.
 * **If no,** the closing comment states so explicitly, in one line, with the reason (e.g. "no adoption
@@ -124,7 +124,7 @@ This is a **separate artifact from the JSON schema above by design, not an omiss
 is mined mechanically and holds only raw counts and per-event records (Data Principles, above); an
 adoption entry is authored prose, and the schema's raw-first principle does not apply to it — the same
 distinction the release-notes step draws between the two artifacts it produces (`workflow.md` §12, step
-8): release notes are prose for a reader about what changed, an adoption entry is a decision a consumer
+9): release notes are prose for a reader about what changed, an adoption entry is a decision a consumer
 must make.
 
 ## Follow-Ups Recording (Part of Every Task Close)

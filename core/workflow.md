@@ -182,7 +182,13 @@ item.
 ## 4. Branch per Task
 
 * One Task = one branch, named **`task/<iid>-<slug>`**, cut from the repository's default branch by the
-  Architect. A release uses **`chore/release-v<X.Y.Z>`** instead (§12). A project that names branches
+  Architect — **except a `kind::bug` Task filed against a red release-checkpoint run (§12), which is cut
+  from the current release branch instead**, since it exists to turn that branch's own pipeline green,
+  not the trunk's (§6's Draft-MR exception is the same rule stated from the MR side). A release uses
+  **`chore/release-v<X.Y.Z>`** instead (§12), and that branch stays open — long-lived, not a same-day
+  branch — for as long as the release is being hardened: it receives every such fix branch, re-runs its
+  own pipeline on each merge into it (that re-run is the hardening loop §12 describes, not an extra
+  step), and itself merges to the default branch only once green. A project that names branches
   differently records the pattern in `project_params.md` ("Branching & concurrency").
 * An execution role works **only** on its own Task's branch — never on the default branch, never on
   another Task's branch.
@@ -196,9 +202,23 @@ item.
 ## 5. Commit Discipline & Proof of Work **(referenced by number — keep)**
 
 * The two-tier quality gate of `manifesto.md` §7 applies: the **cheap leg** (compiler/lint clean) runs
-  before **every** commit; the **expensive leg** (full static analysis / IDE inspection) runs at the
-  merge, freeze and release checkpoints — the freeze one being an entry criterion of
-  `module-lifecycle.md` §3, not an optional extra.
+  before **every** commit; the **expensive leg** runs at the **freeze and release checkpoints only** —
+  the freeze one being an entry criterion of `module-lifecycle.md` §3, not an optional extra. **It is
+  deliberately not a merge gate for an ordinary task branch, and a task-branch pipeline that never runs
+  it is not missing a leg** (§6 says so explicitly). In the workflow this contract prescribes, the MR is
+  opened at the first handoff (§6) and lives through every review round; "before merge" is therefore not
+  one event, it is one per round, and an agent's rework loop (§11's cap of 3) runs more rounds than a
+  human review typically would. That is the same argument that keeps a multi-minute leg off a per-commit
+  cadence in the first place (`manifesto.md` §7), applied one level up: running the expensive leg on
+  every round would reintroduce the exact cost it was carved out to avoid, under a different name.
+* **What belongs to the expensive tier is a category, not a fixed product list.** Static analysis / SAST,
+  DAST and end-to-end tests are examples of it, explicitly not a closed set — a project adds whatever
+  else of its own meets the criterion below. The criterion is not cost, it is **what a red result tells
+  you**: a check whose finding names its own address — a file and a line, as static analysis, SAST and
+  dependency scanning all do — can be answered late, because the finding does not decay before someone
+  looks at it. A check that only reports a broken behaviour (end-to-end) cannot: answering late means
+  debugging a symptom against every change the batch has accumulated since. This distinction is not
+  academic — it is what decides whether a red finding may be deferred at all (§12).
 * **The cheap leg also runs in the merge-checkpoint pipeline** — it stays a pre-commit obligation as
   well; a developer running it locally before each commit does not prove the tree the pipeline actually
   merges is clean, so the same cheap leg is required there too. Each project records which of three
@@ -213,10 +233,18 @@ item.
   structurally enforce, while the gap named here is a project simply not having wired its own pipeline
   job yet — a different kind of absence, not a host limitation.
 * **The gate commands themselves are project facts** — the exact command, its clean-success signature,
-  the known-noise list — and live in `project_params.md` ("Quality gate commands"). A project whose gate
-  has a different *shape* (no compiler at all, a leg scoped to part of the tree) records that deviation
-  in `workflow_overrides.md` §5. **Do not invent a gate command**: asserting a gate that does not run is
-  worse than admitting there is none.
+  the known-noise list — and live in `project_params.md` ("Quality gate commands"), for **both** legs:
+  **the same section also records which of the project's checks belong to the expensive tier and
+  therefore run at the release checkpoint (§12) instead of on any task-branch MR** — there is no separate
+  slot for this, the existing one already scopes each check to where it runs. A project whose cheap-leg
+  gate has a different *shape* (no compiler at all, a leg scoped to part of the tree) records that
+  deviation in `workflow_overrides.md` §5. **Do not invent a gate command**: asserting a gate that does
+  not run is worse than admitting there is none.
+* **Classifying a check is a per-check obligation, not a one-time policy statement.** A project adding a
+  check of its own decides which tier it belongs to using the criterion above, records that decision in
+  the same `project_params.md` slot just described, and runs every check that lands in the expensive
+  tier only at the freeze and release checkpoints already named above (§12) — with no per-check
+  exception.
 * **Escalate on warnings — do NOT auto-commit.** Any warning: STOP, list them, hand the decision to the
   user (`manifesto.md` §7). Never suppress a warning to make the gate pass.
 * **Proof of work.** When a role reports a step complete it MUST report evidence, never "it works". The
@@ -231,6 +259,10 @@ item.
 * **Draft MR on handoff.** An implementation step is not handed off until the branch is pushed and a
   **Draft** merge request from the task branch to the **default branch** exists. The implementing role
   creates it (`glab mr create --draft`) and is its author. The MR is where the Reviewer and QA work.
+  **One exception:** a `kind::bug` Task filed against a red release-checkpoint run (§12) targets the
+  **release branch** instead (`chore/release-v<X.Y.Z>`, §4) — it exists to turn that branch's own
+  pipeline green, and a fix that lands on the default branch instead never reaches it. Every other rule
+  in this section applies to that MR unchanged.
 * **Reference every tracker item as plain `#<iid>`** — in the MR description AND in every commit
   message on the branch — never `Closes #<iid>` / `Fixes` / `Resolves` / `Implements`, whether the item
   named is the Task the branch belongs to or any other item. A closing keyword in either channel auto-closes
@@ -259,9 +291,11 @@ item.
 * **Merge gate — ALL of:** green MR pipeline **+** `review::approved` (when the route includes review)
   **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads. A green MR
   pipeline counts toward this leg only when that pipeline actually runs the cheap leg (§5) — a pipeline
-  that never compiles or tests the project is not a green leg, whatever color the job shows. The MR is
-  marked **ready** (un-Draft) only at merge time. Marking ready and merging are the **Architect's**
-  actions — no execution role does either.
+  that never compiles or tests the project is not a green leg, whatever color the job shows. **The
+  expensive tier (§5) is deliberately absent from a task-branch pipeline; its absence there does not
+  weaken this leg** — it is not expected to appear until the release checkpoint (§12), so a pipeline is
+  never read as incomplete for lacking it. The MR is marked **ready** (un-Draft) only at merge time.
+  Marking ready and merging are the **Architect's** actions — no execution role does either.
 * **Let the platform enforce what it can.** Wherever the hosting platform can block a merge on a leg of
   that gate by configuration — a passing pipeline, every discussion thread resolved — **turn it on**: a
   leg left to a human remembering to look is the unmeasurable gate §5 warns about, one layer up. Every
@@ -673,11 +707,25 @@ the manual `/clear`-per-role flow stays valid.
   renamed at the cut if the actual bump differs — renaming preserves every assignment already made), and
   every newly created item is assigned **that milestone** or explicitly `none`, so the tracker reads by
   version mid-cycle. **Already-open Tasks/Issues MAY likewise be assigned the upcoming milestone at any
-  moment** — that is the same plan hypothesis as a newly created item's, reconciled at the cut by step 7 below
-  exactly the same way. That hypothesis is never a substitute for step 7 below: git truth is established
+  moment** — that is the same plan hypothesis as a newly created item's, reconciled at the cut by step 8 below
+  exactly the same way. That hypothesis is never a substitute for step 8 below: git truth is established
   only at the cut, by the release-checklist's reconciliation sweep, which corrects the hypothesis in both
   directions — adding what shipped and undoing what didn't. Milestone create/rename/close/assign is
   Architect-only, the same authority family as `status::*` (§3).
+* **Release-branch hardening — what a project records, not what this file decides for it.** Once cut,
+  the release branch is not a same-day branch (§4): it stays open, receiving `kind::bug` fix branches
+  (§6's Draft-MR exception), and its own pipeline re-runs the expensive tier (§5) on every such merge
+  until it is green. Two platform-enforced rubrics follow from "let the platform enforce what it can"
+  (§6) and are recorded here rather than re-argued: **the release MR's own merge is blocked by the host
+  wherever the host can do that** — the same mechanism §6 already asks a project to turn on for a
+  task-branch MR, applied to the release MR instead of assumed away because it is the last one; and
+  **the publish/deploy step (step 10 below) is wired to depend on the expensive tier's own jobs
+  succeeding**, so nothing ships on a red result even if the first rubric were somehow bypassed. This
+  second rubric presupposes the expensive tier's own jobs actually exist on whichever pipeline performs
+  publish/deploy — a `needs:` naming a job that pipeline never creates has nothing to attach to. Both,
+  plus whether the release tag pattern is a **protected** ref (so an execution identity cannot cut a
+  release on its own), are recorded in `project_params.md` the same way §6's other platform-enforced legs
+  already are — **enforced**, **not enforceable here**, or **deliberately off** — never left implicit.
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document — and re-check the merge-gate
@@ -686,15 +734,31 @@ the manual `/clear`-per-role flow stays valid.
   3. set the single-source version to `X.Y.Z` — dispatched to **DevOps** (skip where there is no
      version file to set)
   4. run the release-verification recipe at the target version — **DevOps** reports the proof (§5)
-  5. open the MR and merge it to the default branch — **Architect**
-  6. tag `v<X.Y.Z>` — **Architect**
-  7. create the milestone `v<X.Y.Z>` — or rename the best-guess pre-created one, which preserves its
+  5. the release branch's own pipeline runs the expensive tier (§5) — this is a **discovery, not a
+     confirmation**, so the branch is cut (step 1) with enough lead time to absorb what it finds. Read a
+     red result and file each finding as an ordinary `kind::bug` Task, per §7's "found outside an active
+     Task run" path; triage every one into exactly one of:
+     * **fix now** — assigned this release's milestone, on a branch cut from the release branch (§4's
+       exception) and merged back into it once its own MR is green;
+     * **accept for now** — filed the same way, **and** recorded in the check's own baseline /
+       known-issues set, so the gate still fails on anything not already in that set. This is never
+       "merge past a red pipeline" — it is an explicit, reviewable act that leaves a tracker item behind,
+       and closing the Task removes the baseline entry. It is available only to a check whose finding
+       names its own address (§5); a failing end-to-end test has no honest baseline of this kind — the
+       only way to defer one is disabling it, a visibly different and much worse act, and it must be
+       marked as such, with the Task that justifies it referenced at the disable site;
+     * **defer to a later release** — next milestone, or none.
+     Re-run the release branch's pipeline after every such merge; this step is not done while it is red —
+     the release MR (step 6) does not open on a red release branch.
+  6. open the MR and merge it to the default branch — **Architect**
+  7. tag `v<X.Y.Z>` — **Architect**
+  8. create the milestone `v<X.Y.Z>` — or rename the best-guess pre-created one, which preserves its
      existing assignments — then **reconcile** it against git truth, in both directions: sweep-assign it
      to every Task whose MR merged since the previous tag and every Issue whose last Task shipped in
      this release (see the milestone bullet above), **and** sweep off every item that was assigned it
      mid-cycle but did not ship in this release — remove it outright, or move it to the next milestone
      if the item is still open and carried over. **The sweep is confirmed mechanically, not by
-     recollection**: an incomplete milestone reads exactly like a complete one, and step 8 below trusts
+     recollection**: an incomplete milestone reads exactly like a complete one, and step 9 below trusts
      whatever this step leaves behind — so run the `tooling/` layer's reconciliation script (vendored to
      `.claude/tooling/milestone-reconcile.sh`) against the milestone title and the previous tag before
      closing it. It derives git truth from the GitLab merge-request API, not from merge-commit subject
@@ -717,12 +781,12 @@ the manual `/clear`-per-role flow stays valid.
      that shipped but is missing the milestone: the exact failure mode this step exists to catch),
      **milestoned but not merged** (a mid-cycle plan hypothesis that did not ship and must be removed or
      moved to the next milestone), and **unattributable** as defined above — exiting non-zero while any of
-     the three is non-empty (the excluded count/list is reported alongside but never blocks). Step 7 is not
+     the three is non-empty (the excluded count/list is reported alongside but never blocks). Step 8 is not
      done while any of those three lists is non-empty, unless every remaining entry is explicitly justified
      (e.g. a Task closed with no MR at all, which correctly carries no milestone and so never appears in
      git truth to begin with). Then close the milestone — **Architect**
-  8. write release notes for `v<X.Y.Z>`. Source is the version milestone's closed items as reconciled
-     by step 7 — the complete and exact content of the release, by construction **once step 7's three
+  9. write release notes for `v<X.Y.Z>`. Source is the version milestone's closed items as reconciled
+     by step 8 — the complete and exact content of the release, by construction **once step 8's three
      blocking lists are confirmed empty (or every remaining entry explicitly justified) — never on an unreconciled
      milestone, which is a guess wearing the shape of a source of truth**; no commit-log mining,
      no memory. Assembly is dispatched to **Tech-Writer**: one line per shipped item, rewritten for the
@@ -730,9 +794,9 @@ the manual `/clear`-per-role flow stays valid.
      own layer/module structure, internal housekeeping (self-maintenance chores) collapsed into a single
      line or omitted, no tracker iid links (the items are internal to this tracker); the SemVer bump and
      its one-line rationale lead the text. The **Architect** reviews the draft and records it as the
-     platform's Release object on the tag, where the host has one — in the order above, once step 6's
+     platform's Release object on the tag, where the host has one — in the order above, once step 7's
      tag already exists. **Where the host has none, the annotated tag message is the only channel, and
-     the order above does not hold for that case:** assembly and review happen before step 6 instead, so
+     the order above does not hold for that case:** assembly and review happen before step 7 instead, so
      the reviewed text is what `git tag -a` is created with — never appended to an already-created tag
      afterward, since rewriting a pushed tag needs a force-push, which is not a step of this checklist
      to take without the explicit authorization `AGENTS.md` §7 requires.
@@ -768,7 +832,8 @@ the manual `/clear`-per-role flow stays valid.
      branch as the rest of this checklist's work. A project that keeps no such channel skips this
      paragraph entirely, same as any other step this checklist names that does not apply
      (`workflow_overrides.md` §12).
-  9. publish/deploy, per `project_params.md`
+  10. publish/deploy, per `project_params.md` — the expensive-tier dependency named above ("Release-branch
+      hardening") gates this step
 * Steps that do not apply to the project (no version file, nothing to build, nothing to publish, no
   milestones in use) are recorded as such in `workflow_overrides.md` §12 — skipped silently, they turn
   into an unmeasurable checklist nobody follows.

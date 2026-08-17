@@ -96,7 +96,7 @@ compress into a bare list:
 * **Anything parked, or anything `.claude/workflow.md` §11 reports as not-run** (a dependency that never
   closed within the run) → **stop.** Report which item, and the question or the unmet dependency holding
   it. **No release branch is cut, and no tag is created.** A release cut over a milestone that is not
-  actually finished would be a lie about what shipped — the very thing `.claude/workflow.md` §12's step 7
+  actually finished would be a lie about what shipped — the very thing `.claude/workflow.md` §12's step 8
   reconciliation exists to catch after the fact; this gate exists to never let it happen in the first
   place.
 * **Nothing parked or not-run, but one or more follow-ups were created during the run** (`.claude/workflow.md`
@@ -116,13 +116,14 @@ Read `.claude/workflow.md` §12 and follow it exactly as written, step by step, 
 command removes the human pause between the phases, never the procedure itself, exactly as `/turnkey`
 removes the pause between `/dispatch` and `/close` without touching either one's own steps. That includes
 step 3's DevOps dispatch (version single-sourcing), step 4's DevOps-reported release-verification proof,
-step 8's Tech-Writer dispatch (release notes and, where the project keeps one, the adoption-notes
-collection) and — **non-negotiable, never shortened** — step 7's mechanically-confirmed milestone
-reconciliation: an incomplete milestone reads exactly like a complete one, which is the whole reason step
-7 runs a script instead of trusting recollection. **Composition, not duplication:** this command
-references `.claude/workflow.md` §12 for every one of its nine steps and restates none of them — the same
-pointer-composition `.claude/commands/sync-instructions-turnkey.md` uses for `/sync-instructions` ("Do
-not copy that block into this file — a second copy is a second thing to fix").
+step 5's expensive-tier triage on the release branch, step 9's Tech-Writer dispatch (release notes and,
+where the project keeps one, the adoption-notes collection) and — **non-negotiable, never shortened** —
+step 8's mechanically-confirmed milestone reconciliation: an incomplete milestone reads exactly like a
+complete one, which is the whole reason step 8 runs a script instead of trusting recollection.
+**Composition, not duplication:** this command references `.claude/workflow.md` §12 for every one of its
+ten steps and restates none of them — the same pointer-composition
+`.claude/commands/sync-instructions-turnkey.md` uses for `/sync-instructions` ("Do not copy that block
+into this file — a second copy is a second thing to fix").
 
 A project that skips a §12 step outright (no version file, nothing to build, no adoption-notes channel —
 `workflow_overrides.md` §12) skips it here too, for the same recorded reason; this command does not
@@ -139,7 +140,7 @@ contract can authorize:
 * **It never force-pushes or rewrites an existing tag.** A tag once created by phase 2 is final for this
   run; fixing a mistake after the fact is its own, separately authorized action, not something this
   command does to recover.
-* **It never skips step 7's reconciliation, and it never skips step 2's re-check of the platform-enforced
+* **It never skips step 8's reconciliation, and it never skips step 2's re-check of the platform-enforced
   merge-gate states** recorded in `project_params.md` ("Merge strategy") against what the host actually
   answers (`.claude/workflow.md` §6, §12).
 * **It never merges an MR that fails any leg of the `.claude/workflow.md` §6 merge gate** — green
