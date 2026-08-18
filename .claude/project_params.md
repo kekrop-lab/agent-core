@@ -163,11 +163,11 @@ commands themselves:
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
-* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on 2026-08-14
-  (re-checked at the `v1.22.0` cut on 2026-08-17 and the `v1.23.0` cut on 2026-08-18,
-  `workflow.md` §12 step 2 — all three live-setting values below unchanged since 2026-08-04; the
-  fourth entry, added by Task #194, is a structural fact about GitLab CE rather than a live toggle,
-  so there is nothing on it to re-read at that step):
+* Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
+  2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17 and the `v1.23.0` and `v1.24.0`
+  cuts on 2026-08-18, `workflow.md` §12 step 2 — all three live-setting values below unchanged
+  since 2026-08-04; the fourth entry, added by Task #194, is a structural fact about GitLab CE
+  rather than a live toggle, so there is nothing on it to re-read at that step):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -184,11 +184,10 @@ commands themselves:
     added by Task #194): **not enforceable** here either, for the same structural reason as the other
     two — plain GitLab CE has no merged-results pipelines or merge trains to bind this leg to, unlike a
     host that offers them. Checked by hand, at merge time, by the Architect:
-    `git merge-base --is-ancestor origin/master origin/<branch>`. **One-tag lag, noted rather than
-    hidden:** this repository's own vendored `.claude/workflow.md` (pinned at `v1.22.0` as of this
-    writing) only carries this fifth leg after the next self-re-vendor picks it up from `core/`; this
-    file is project-owned, not vendored, so it records the state — and the manual check — starting now,
-    ahead of that re-vendor.
+    `git merge-base --is-ancestor origin/master origin/<branch>`. This repository's own vendored
+    `.claude/workflow.md` has carried this fifth leg since the `v1.23.0` self-re-vendor picked it up
+    from `core/`; this file is project-owned, not vendored, and continues to record the state — and the
+    manual check — regardless.
 * This project re-checks the three live-setting values against the live project settings whenever it
   actualizes its documents at the release checklist's actualization step (`workflow.md` §12, step 2) —
   a Maintainer can flip either toggle at any time, and a stale "enforced" here would make the merge gate

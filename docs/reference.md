@@ -82,7 +82,9 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   recipe `field-notes.md` §4 documents) and
   `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
-  invocation with no inline `GITLAB_TOKEN` in the same command string), the `architect-default.txt`
+  invocation with no inline `GITLAB_TOKEN` in the same command string), the `bash-host-guard.cjs`
+  PreToolUse guard (Windows-only: denies an unscoped `find` walk of the MSYS root, e.g. `find /` or
+  `find /proc`), the `architect-default.txt`
   SessionStart text, the `version-check.cjs` SessionStart pin-vs-latest warning, and
   `subagent-status-line.cjs`, the `subagentStatusLine` renderer — role/model/effort/colored context-fill
   per dispatched subagent, zero LLM-token cost).
@@ -357,13 +359,14 @@ the layer to the consumer, idempotently:
     Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
     seeded on an earlier run,
     both survive byte-for-byte.
-* `.claude/settings.json` — four hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
-  PreToolUse `glab-identity.cjs` on the `Bash` matcher; SessionStart `architect-default.txt` with no
-  matcher; SessionStart `version-check.cjs` on the `startup` matcher) pointing at the vendored
-  `.claude/tooling/hooks/` paths, PLUS the top-level `subagentStatusLine`
+* `.claude/settings.json` — five hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+  PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
+  matcher; SessionStart `architect-default.txt` with no matcher; SessionStart `version-check.cjs` on the
+  `startup` matcher) pointing at the vendored `.claude/tooling/hooks/` paths, PLUS the top-level
+  `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the four hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the five hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and

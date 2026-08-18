@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.22.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # post-mr-note — sh + curl poster for a GitLab merge-request discussion note
 # (plain, or inline/anchored as a real DiffNote), with a MANDATORY
@@ -86,6 +86,16 @@
 # and exits non-zero, the same way it would if a real corruption had slipped
 # through invariant 3. It never posts anything.
 #
+# --discussion-id <id> is a third mode: reply into an EXISTING discussion
+# (POST projects/:id/merge_requests/:iid/discussions/<id>/notes) instead of
+# creating a new top-level one. Mutually exclusive with --new-path/--new-line
+# (a reply carries no "position" object — only a brand-new top-level
+# discussion can be anchored) and with --verify-existing (that mode only
+# re-checks an already-created note, it does not post). Invariants 1-4 apply
+# unchanged; invariant 5 (the DiffNote type assertion) never fires for a
+# reply — the mutual exclusivity above keeps ANCHOR structurally 0 whenever
+# --discussion-id is given.
+#
 # Why sh + curl, not a language with a real JSON parser: this script is part
 # of the vendorable `tooling/` layer, which keeps an explicit
 # "sh + coreutils, no jq/python/yq" dependency stance (see
@@ -107,7 +117,8 @@
 # Usage:
 #   GITLAB_TOKEN=<pat> post-mr-note.sh --host <base-url> --project <full-path> \
 #       --mr-iid <iid> --body-file <path> \
-#       [--new-path <path> --new-line <n>] [--verify-existing <note-id>]
+#       [--new-path <path> --new-line <n>] [--verify-existing <note-id>] \
+#       [--discussion-id <id>]
 #
 #   --host              GitLab base URL, e.g. https://gitlab.example.com (no
 #                        trailing /api).
@@ -140,6 +151,14 @@
 #                        (invariant 4 above) against this already-existing
 #                        one. Cannot be combined with --new-path/--new-line
 #                        (the anchor, if any, was fixed at creation time).
+#   --discussion-id       Optional. An existing discussion id: instead of
+#                        creating a new top-level discussion, POST a reply
+#                        into it (.../discussions/<id>/notes). The reply
+#                        carries no "position" object — only a brand-new
+#                        top-level discussion can be anchored. Cannot be
+#                        combined with --new-path/--new-line, or with
+#                        --verify-existing (that mode only re-checks an
+#                        already-created note's body, it never posts).
 #
 #   GITLAB_TOKEN — required (a PAT with the `api` scope on the target
 #   project). Never pass it on the command line; export it, or inline it in
@@ -164,6 +183,7 @@ BODY_FILE=""
 NEW_PATH=""
 NEW_LINE=""
 VERIFY_EXISTING=""
+DISCUSSION_ID=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -174,6 +194,7 @@ while [ $# -gt 0 ]; do
     --new-path) NEW_PATH="$2"; shift 2 ;;
     --new-line) NEW_LINE="$2"; shift 2 ;;
     --verify-existing) VERIFY_EXISTING="$2"; shift 2 ;;
+    --discussion-id) DISCUSSION_ID="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -230,6 +251,28 @@ if [ -n "$VERIFY_EXISTING" ]; then
   esac
   if [ "$ANCHOR" -eq 1 ]; then
     echo "ERROR: --verify-existing cannot be combined with --new-path/--new-line — it only re-verifies an already-created note's body; any anchor was fixed at creation time" >&2
+    exit 1
+  fi
+fi
+
+# --discussion-id: reply into an EXISTING discussion instead of creating a
+# new one. Mutually exclusive with --new-path/--new-line (a reply carries no
+# "position" object — only a brand-new top-level discussion can be anchored)
+# and with --verify-existing (that mode only re-checks an already-created
+# note's body, it never posts). Rejecting the anchor combination here is also
+# what structurally guarantees invariant 5 (the DiffNote type assertion)
+# never fires for a reply: that assertion is gated on ANCHOR -eq 1 below, and
+# ANCHOR can never be 1 in the same run as --discussion-id.
+if [ -n "$DISCUSSION_ID" ]; then
+  case "$DISCUSSION_ID" in
+    ''|*[!0-9a-fA-F]*) echo "ERROR: --discussion-id must be a hex discussion id, got '$DISCUSSION_ID'" >&2; exit 1 ;;
+  esac
+  if [ "$ANCHOR" -eq 1 ]; then
+    echo "ERROR: --discussion-id cannot be combined with --new-path/--new-line — a reply carries no position; only a brand-new top-level discussion can be anchored" >&2
+    exit 1
+  fi
+  if [ -n "$VERIFY_EXISTING" ]; then
+    echo "ERROR: --discussion-id cannot be combined with --verify-existing — a reply creates a new note in an existing discussion, --verify-existing only re-checks an already-created note's body" >&2
     exit 1
   fi
 fi
@@ -511,14 +554,14 @@ json_unescape_file() {
   ' "$1"
 }
 
-# Computed once, used by both modes: the LF-normalized source (BODY_LF_FILE,
-# invariant 2 — never BODY_FILE directly) split into its trailing real
-# newlines (counted) and a "core" with none, then escaped — see
-# split_trailing_newlines/json_escape_file above for why the split happens
-# before escaping rather than after. ESCAPED_CORE_FILE IS invariant 4's
-# "source's trailing newlines stripped, CR already gone via normalization"
-# comparison value, with no separate stripping step needed for either
-# transformation.
+# Computed once, used by all three modes: the LF-normalized source
+# (BODY_LF_FILE, invariant 2 — never BODY_FILE directly) split into its
+# trailing real newlines (counted) and a "core" with none, then escaped —
+# see split_trailing_newlines/json_escape_file above for why the split
+# happens before escaping rather than after. ESCAPED_CORE_FILE IS
+# invariant 4's "source's trailing newlines stripped, CR already gone via
+# normalization" comparison value, with no separate stripping step needed
+# for either transformation.
 BODY_CORE_FILE="$WORK_DIR/body-core.txt"
 TRAILING_NL_COUNT="$(split_trailing_newlines "$BODY_LF_FILE" "$BODY_CORE_FILE")"
 ESCAPED_CORE_FILE="$WORK_DIR/escaped-core.txt"
@@ -527,6 +570,47 @@ json_escape_file "$BODY_CORE_FILE" > "$ESCAPED_CORE_FILE"
 if [ -n "$VERIFY_EXISTING" ]; then
   NOTE_ID="$VERIFY_EXISTING"
   echo "== --verify-existing: skipping creation, re-verifying note $NOTE_ID on MR !$MR_IID against '$BODY_FILE' (normalized to LF) =="
+elif [ -n "$DISCUSSION_ID" ]; then
+  # Reply mode: POST straight to the existing discussion's own notes
+  # endpoint. Payload is just {"body":"..."} — no "position" object, a reply
+  # is never anchored on its own (it lives inside a discussion that may
+  # already be anchored, but that anchor was fixed at the discussion's
+  # creation, not at this note's). Invariants 1-4 (body-from-file, LF
+  # normalization, byte-wise escaping via --data-binary, mandatory
+  # post-verify below) are reused unchanged from the create-new-discussion
+  # path; invariant 5 does not apply here (ANCHOR is structurally 0, see the
+  # validation above) and is correctly skipped by the same "if [ "$ANCHOR"
+  # -eq 1 ]" guard the create-new-discussion path already uses.
+  echo "== posting reply to discussion $DISCUSSION_ID on MR !$MR_IID =="
+  PAYLOAD_FILE="$WORK_DIR/payload.json"
+  {
+    printf '{"body":"'
+    cat "$ESCAPED_CORE_FILE"
+    # Re-append exactly as many literal \n escapes as the LF-normalized
+    # source's own trailing real newlines — same rationale as the
+    # create-new-discussion path below.
+    N=0
+    while [ "$N" -lt "$TRAILING_NL_COUNT" ]; do printf '\\n'; N=$((N + 1)); done
+    printf '"}'
+  } > "$PAYLOAD_FILE"
+
+  RESPONSE_FILE="$WORK_DIR/response.json"
+  HTTP_CODE="$(curl_auth -sS -o "$RESPONSE_FILE" -w '%{http_code}' -X POST --data-binary @"$PAYLOAD_FILE" "$BASE/discussions/$DISCUSSION_ID/notes")"
+  if [ "$HTTP_CODE" != "201" ]; then
+    echo "ERROR: POST discussions/$DISCUSSION_ID/notes on MR !$MR_IID failed with HTTP $HTTP_CODE" >&2
+    cat "$RESPONSE_FILE" >&2
+    exit 1
+  fi
+
+  # A reply's response is the note object itself (not wrapped in a
+  # discussion object with its own hex "id"), so the same unquoted-digits
+  # "id" pattern the create-new-discussion path uses below is exactly right
+  # here too, with no discussion-id false match to guard against.
+  NOTE_ID="$(grep -oE '"id":[0-9]+' "$RESPONSE_FILE" | head -1 | grep -oE '[0-9]+')"
+  [ -n "$NOTE_ID" ] || { echo "ERROR: could not read the created reply note's id from the response" >&2; cat "$RESPONSE_FILE" >&2; exit 1; }
+  NOTE_TYPE="$(grep -oE '"type":("[A-Za-z]*"|null)' "$RESPONSE_FILE" | head -1 | sed 's/^"type"://; s/^"//; s/"$//')"
+
+  echo "-- created reply note $NOTE_ID in discussion $DISCUSSION_ID, type ${NOTE_TYPE:-<unknown>} (HTTP $HTTP_CODE)"
 else
   BASE_SHA=""
   START_SHA=""

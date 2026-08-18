@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.22.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -289,14 +289,28 @@ item.
   The implementing role replies in threads, never resolves them. An unresolved thread = an open finding.
 * **Sign-off labels (on the MR, not the Task):** the Reviewer adds `review::approved`; QA adds
   `qa::passed`.
+* **The branch must still carry the default branch's current tip at merge time.** A green pipeline
+  attests to the tree it ran on, not to the tree that results once the target has moved past it: two
+  branches can each merge cleanly and each stay individually green while the *combination* never
+  built — no text-level conflict, nothing either pipeline could have caught on its own. Check with
+  `git merge-base --is-ancestor origin/<default> origin/<branch>`; if it fails, another merge request
+  has landed on the default branch since this branch's last pipeline ran, and the fix is to merge the
+  default branch into this one and let the pipeline re-run before merging. **This cannot be a CI job:**
+  a job running on the MR pipeline attests at the same moment the pipeline itself does — the instant
+  a later merge lands on the default branch, that attestation is exactly as stale as the pipeline's own
+  green result would be without a re-run. The check carries meaning only when it is run at merge time,
+  by the merging role, not baked into a pipeline that necessarily ran earlier. A host offering
+  merged-results pipelines or merge trains can enforce this leg instead of checking it by hand; plain
+  GitLab CE cannot, so it falls to the three-state recording below like any other unenforceable leg.
 * **Merge gate — ALL of:** green MR pipeline **+** `review::approved` (when the route includes review)
-  **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads. A green MR
-  pipeline counts toward this leg only when that pipeline actually runs the cheap leg (§5) — a pipeline
-  that never compiles or tests the project is not a green leg, whatever color the job shows. **The
-  expensive tier (§5) is deliberately absent from a task-branch pipeline; its absence there does not
-  weaken this leg** — it is not expected to appear until the release checkpoint (§12), so a pipeline is
-  never read as incomplete for lacking it. The MR is marked **ready** (un-Draft) only at merge time.
-  Marking ready and merging are the **Architect's** actions — no execution role does either.
+  **+** `qa::passed` (when the route includes a QA verify pass) **+** zero unresolved threads **+** the
+  branch still carries the default branch's current tip (above). A green MR pipeline counts toward
+  this leg only when that pipeline actually runs the cheap leg (§5) — a pipeline that never compiles or
+  tests the project is not a green leg, whatever color the job shows. **The expensive tier (§5) is
+  deliberately absent from a task-branch pipeline; its absence there does not weaken this leg** — it is
+  not expected to appear until the release checkpoint (§12), so a pipeline is never read as incomplete
+  for lacking it. The MR is marked **ready** (un-Draft) only at merge time. Marking ready and merging
+  are the **Architect's** actions — no execution role does either.
 * **Let the platform enforce what it can.** Wherever the hosting platform can block a merge on a leg of
   that gate by configuration — a passing pipeline, every discussion thread resolved — **turn it on**: a
   leg left to a human remembering to look is the unmeasurable gate §5 warns about, one layer up. Every

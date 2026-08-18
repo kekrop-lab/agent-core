@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.22.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
@@ -140,6 +140,12 @@ consumer's own docs. Everything below is true regardless of which project you ar
 
   5. **When an inline anchor was requested, the created note's `type` is asserted to be `DiffNote`.** A
      plain unpositioned note (`type: null`) would mean the anchor was silently dropped.
+
+  **Replying into an existing discussion** (`POST .../discussions/<id>/notes`, instead of creating a new
+  top-level one) reuses invariants 1-4 unchanged — same body-from-file, LF normalization, byte-wise
+  escaping and mandatory post-verify. The payload is `{"body":"..."}` with no `position` object, and
+  invariant 5's `DiffNote` assertion does not apply to a reply and must not fire for it — a reply is
+  never anchored on its own, only the discussion it replies into can be.
 
   Use `tooling/post-mr-note.sh` with the interface documented in its usage block; do not restate those
   flags here — the script's own usage block is their single source. A consumer's Reviewer or QA

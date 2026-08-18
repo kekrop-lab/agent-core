@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.23.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v1.24.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -320,7 +320,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — four hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — five hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
@@ -717,6 +717,18 @@ still succeeds, silently, under the ambient shared `glab` config, misattributing
 that config belongs to instead of the acting role. Local-inspection forms that never reach the API
 (`glab --version`, `glab --help`/`-h`, `glab config get ...`) are allowed with no token; everything else
 needs one.
+
+### An unscoped `find /` is blocked
+
+A `PreToolUse` hook (`bash-host-guard.cjs`, matched on the `Bash` tool, **Windows-only**) **denies the
+tool call outright** — not a warning — when the command performs an unscoped walk of the MSYS root:
+`find /`, `find /proc` (including `/proc/registry*`), or the indirect `cd / && find .` shape. On
+Git-for-Windows, `/proc/registry*` maps onto the live Windows registry, so an unscoped walk from `/` runs
+for a very long time, pins a CPU core, and can be left running as an orphaned process after the session
+ends. The guard only ever fires on `process.platform === 'win32'`; on a POSIX host it exits clean
+immediately and never denies anything. There is no deny-without-a-replacement: the denial message points
+at a scoped path (`find /c/dev/<project> -name "*.md"`) or at `rg --files` / the Glob and Grep tools,
+none of which touch the registry mapping.
 
 ### The human gates are already there
 
