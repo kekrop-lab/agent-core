@@ -71,14 +71,15 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   bump-MR and returns the working copy to the default branch — same destination-mapping carve-out,
   composes the sync command by pointer rather than duplicating its script),
   `tooling/provision-tracker.sh` (one-shot tracker label provisioning),
-  `tooling/milestone-reconcile.sh` (the release checklist's step 7 reconciliation guard — diffs a
+  `tooling/milestone-reconcile.sh` (the release checklist's milestone-reconciliation step — diffs a
   version milestone's Task-type items against git truth in both directions, see `workflow.md` §12),
   `tooling/closing-keyword-guard.sh` (the merge gate's mechanical pre-merge scan — reads every commit
   message a branch adds over the default branch, and optionally the MR's own title/description via the
   API, and reports any closing keyword left next to an item reference, which would auto-close that item
   on merge, see `workflow.md` §6),
-  `tooling/post-mr-note.sh` (sh + curl poster for a GitLab MR discussion note — plain or inline DiffNote — with
-  mandatory byte-for-byte post-verify, implementing the proven recipe `field-notes.md` §4 documents) and
+  `tooling/post-mr-note.sh` (sh + curl poster for a GitLab MR discussion note — plain, inline DiffNote, or a
+  reply into an existing discussion — with mandatory byte-for-byte post-verify, implementing the proven
+  recipe `field-notes.md` §4 documents) and
   `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
   invocation with no inline `GITLAB_TOKEN` in the same command string), the `architect-default.txt`
@@ -537,8 +538,9 @@ record them during real work, as modules actually appear — and neither are the
 labels shared across the group.
 
 **Milestone reconciliation.** `tooling/milestone-reconcile.sh` is the mechanical confirmation of the
-release checklist's step 7 (`workflow.md` §12): it diffs a version milestone's Task-type items against
-git truth and exits non-zero while any of three blocking lists is non-empty (see below):
+release checklist's milestone-reconciliation step (`workflow.md` §12): it diffs a version
+milestone's Task-type items against git truth and exits non-zero while any of three blocking
+lists is non-empty (see below):
 
 ```sh
 GITLAB_TOKEN=<pat> tooling/milestone-reconcile.sh \

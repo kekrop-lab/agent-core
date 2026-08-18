@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.21.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.22.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -81,7 +81,10 @@ Tasks through it: `<not used>`.
 * Cheap leg in the merge-checkpoint pipeline (`workflow.md` §5): `<runs in CI — name the job | nothing to
   run — no compiler/lint gate exists | not run in CI — the reason, whether a deliberate decision or a
   tracked gap (e.g. "not yet wired — tracked in issue #N")>`
-* Expensive leg (merge / freeze / release): `<command>` — known noise deliberately ignored: `<list, and why>`
+* Expensive leg (freeze / release checkpoints — never a merge gate for a task branch, `workflow.md` §5):
+  `<command(s)>` — which category each belongs to (static analysis / SAST / DAST / e2e / other) and why,
+  known noise deliberately ignored: `<list, and why>`, baseline / known-issues mechanism if the check
+  supports deferral: `<name it, or "none">`
 * Known-noise / platform caveats worth recording once: `<e.g. line-ending or locale effects on a
   Windows checkout>`
 * Proof of work this project demands, beyond the portable minimum (gate result line + MR iid + pipeline
@@ -100,6 +103,10 @@ answer, and put the shape of the deviation in `workflow_overrides.md` §5.
   * green pipeline required before merge: `<on | off — and if off, why>`
   * all discussion threads resolved before merge: `<on | off — and if off, why>`
   * any other leg the host enforces: `<name it, or "none">`
+* Release-branch hardening rubrics (`workflow.md` §12 — same three states as above):
+  * green pipeline required before the release MR merges: `<on | off — and if off, why>`
+  * publish/deploy wired to depend on the expensive tier's jobs: `<on | off — and if off, why>`
+  * release tag pattern (`v*`) protected against an execution identity: `<on | off — and if off, why>`
 
 A leg left `off` is not a gap to hide: it is one of the three states §6 names — the host cannot enforce
 it, or it could and this project deliberately has not turned it on. Either way the leg stays a check the
@@ -171,7 +178,7 @@ lives.
   single permitted claim belongs in the slot above, and only one file is allowed to hold one)
 * Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
 * Publish/deploy steps after the tag: `<list, or "none">`
-* Adoption notes channel (`workflow.md` §12 step 8): `<none | directory path, e.g. adoption/>`
+* Adoption notes channel (`workflow.md` §12 step 9): `<none | directory path, e.g. adoption/>`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
 * **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at

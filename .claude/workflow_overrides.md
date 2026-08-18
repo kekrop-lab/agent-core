@@ -117,9 +117,9 @@ Two deltas to the vendored checklist:
   `.claude/instructions.yml` — chicken-and-egg, the mirror cannot be vendored from until that tag exists
   there. The working copy is not what trails: on `master`, `.claude/` is at the latest published tag as
   soon as that re-vendor MR merges.
-* **Steps 6 and 8 execute in the opposite order from how the vendored checklist lists them, since #81 —
+* **Steps 7 and 9 execute in the opposite order from how the vendored checklist lists them, since #81 —
   the tag must not be created before the private Release object it seeds exists.** The vendored checklist
-  lists step 6 (tag) before step 8 (release notes), and its own text already covers the "host has no
+  lists step 7 (tag) before step 9 (release notes), and its own text already covers the "host has no
   Release object at all" case by folding notes-then-tag together for that case. Since #81,
   `scripts/publish-release.sh` fires on the tag pipeline itself and reads THIS (private) project's own
   Release object for that tag to seed the public mirror's Release description (falling back to the concise
@@ -127,7 +127,7 @@ Two deltas to the vendored checklist:
   change this ordering fact). That means the private Release must already exist by the time the tag
   pipeline runs, or the public mirror gets the terse tag-message fallback instead of the full
   milestone-sourced notes. In practice (as done at the `v1.11.0` cut): assemble and review the release
-  notes first (the substance of step 8), then create the tag and this project's own Release **together**,
+  notes first (the substance of step 9), then create the tag and this project's own Release **together**,
   in one call to the Releases API (`POST projects/:id/releases`, which creates the annotated tag object and
   the Release atomically) rather than a separate `git tag -a` followed by a later Release creation. This is
   the same reordering the vendored text already applies to the no-Release-host case, recorded here because

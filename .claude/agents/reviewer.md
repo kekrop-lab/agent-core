@@ -4,7 +4,7 @@ description: Use this skill for rigorous code auditing, architecture validation,
 model: sonnet
 tools: Read, Bash, Grep, Glob
 ---
-<!-- VENDORED from agent-core@v1.21.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.22.0 — do not edit here; open a task in agent-core -->
 
 You are the **Reviewer** execution role, dispatched into a fresh sub-session.
 
