@@ -172,12 +172,19 @@ KEYWORD_RE='(close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves
 # An item reference: a plain "#123", optionally prefixed with a cross-project
 # "owner/repo" path (GitLab's own cross-project closing-reference form).
 REF_RE='([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+'
-# Keyword, then up to 20 characters of connective filler ("the ", ": ", ",
-# and " ...) on the SAME line, then a reference. The short window is what
+# Keyword, then an optional colon and AT LEAST ONE whitespace character —
+# mirroring the shape of GitLab's own ISSUE_CLOSING_REGEX, which requires
+# whitespace immediately (modulo one optional colon) after the keyword — then
+# up to 20 characters of connective filler ("the ", "issue ", ", and " ...)
+# on the SAME line, then a reference. Requiring the whitespace is what keeps
+# a conventional-commit prefix like "fix(#270): ..." from tripping this
+# guard the way GitLab itself never would — no whitespace directly follows
+# the keyword there, so GitLab computes no closing reference from it either.
+# The short, still-bounded window after the mandatory whitespace is what
 # keeps this a "keyword directly targeting a reference" check rather than a
 # match on any commit that happens to mention both a verb and a hash number
 # somewhere in an unrelated sentence.
-HIT_RE="\\b${KEYWORD_RE}\\b.{0,20}${REF_RE}"
+HIT_RE="\\b${KEYWORD_RE}\\b:? +.{0,20}${REF_RE}"
 
 RANGE="${DEFAULT_BRANCH}..${REF}"
 

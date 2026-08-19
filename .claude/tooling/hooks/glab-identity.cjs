@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v1.24.0 — do not edit here; open a task in agent-core
 /*
  * glab-identity guard — a PreToolUse hook on the Bash tool. It denies a
  * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`,
@@ -243,11 +243,32 @@ function tokenize(command) {
     }
 
     if (c === '\\' && i + 1 < n) {
+      if (command[i + 1] === '\n') {
+        // POSIX line continuation: `\` immediately followed by a newline is
+        // elided entirely outside quotes — neither character contributes to
+        // the current word (unlike every other backslash-escape below,
+        // which makes the next char literal). Getting this wrong is exactly
+        // the bug this branch existed to reintroduce: without this special
+        // case, `\n` would be appended literally into the word ahead of the
+        // `c === '\n'` check further down, corrupting the following token
+        // (`\nglab` instead of `glab`) and reopening the multi-line bypass
+        // via the extremely common `cmd && \` line-continuation idiom.
+        i += 2;
+        continue;
+      }
       // Backslash-escape outside quotes: the next char is literal.
       appendToWord(command[i + 1]);
       i += 2;
       continue;
     }
+
+    // `\n` is checked BEFORE the generic whitespace test below: `\s` in a JS
+    // regex matches `\n` too, so testing whitespace first would swallow a
+    // line break as an ordinary word-separator and never reach the `pushOp`
+    // that turns it into a genuine segment-terminating operator token — the
+    // same way `;`/`&&`/`|` are. A line break is not a word-separator here;
+    // it is a command boundary, exactly like a POSIX shell treats it.
+    if (c === '\n') { pushOp('\n', 1); continue; }
 
     if (/\s/.test(c)) {
       flushWord();
@@ -277,7 +298,6 @@ function tokenize(command) {
     // whole span before control reaches this point). Two-char forms are
     // checked before their single-char prefix so `&&`/`||` are not
     // mistaken for `&`/`|`.
-    if (c === '\n') { pushOp('\n', 1); continue; }
     if (c === ';') { pushOp(';', 1); continue; }
     if (c === '&' && c2 === '&') { pushOp('&&', 2); continue; }
     if (c === '&') { pushOp('&', 1); continue; }

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.24.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -158,9 +158,9 @@ session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/archi
 
 ## 8. Project-specific hooks (`workflow.md` §10)
 
-**None** beyond the four `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
-`architect-default.txt`, `version-check.cjs`). For each one you add, record what it blocks and where it
-lives.
+**None** beyond the five `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
+`bash-host-guard.cjs`, `architect-default.txt`, `version-check.cjs`). For each one you add, record what
+it blocks and where it lives.
 
 ## 9. Release & versioning (`workflow.md` §12)
 

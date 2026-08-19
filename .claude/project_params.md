@@ -119,11 +119,15 @@ commands themselves:
   — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
   so readers can tell what the output evidences.
 * CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always), `closing-keyword-guard`
-  (always, Task #128 — see below) and `sync-instructions` (`when: manual`, the sync button); plus
-  `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage `publish`) — the latter (Task
-  #107) publishes `pom.xml`, this repository's parent-POM artifact, to this project's own Maven
-  Package Registry; see `stack/java/maven-parent.md` for the consumer-facing contract and §9 below for
-  the registry coordinates.
+  (always, Task #128 — see below), `closing-keyword-guard-test` (always on an MR pipeline, Task #201 —
+  runs `tests/closing-keyword-guard.test.sh`, the repository's own table-driven oracle for
+  `tooling/closing-keyword-guard.sh` added by Task #200, from the working tree rather than a vendored
+  copy; clean-success signature: `OK: all closing-keyword-guard.sh table-driven cases passed
+  (commit-message channel + MR title/description channel)`) and `sync-instructions` (`when: manual`,
+  the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage
+  `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM artifact, to
+  this project's own Maven Package Registry; see `stack/java/maven-parent.md` for the consumer-facing
+  contract and §9 below for the registry coordinates.
 * **`closing-keyword-guard` job (Task #128).** `.gitlab-ci.yml` `closing-keyword-guard` job, stage
   `verify`, `rules: $CI_PIPELINE_SOURCE == "merge_request_event"` (every MR pipeline): runs the
   vendored copy, `.claude/tooling/closing-keyword-guard.sh` — never the source copy under `tooling/` —
@@ -164,10 +168,11 @@ commands themselves:
   never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
-  2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17 and the `v1.23.0` and `v1.24.0`
-  cuts on 2026-08-18, `workflow.md` §12 step 2 — all three live-setting values below unchanged
-  since 2026-08-04; the fourth entry, added by Task #194, is a structural fact about GitLab CE
-  rather than a live toggle, so there is nothing on it to re-read at that step):
+  2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17, the `v1.23.0` and `v1.24.0`
+  cuts on 2026-08-18, and the `v1.25.0` cut on 2026-08-19, `workflow.md` §12 step 2 — all three
+  live-setting values below unchanged since 2026-08-04; the fourth entry, added by Task #194, is a
+  structural fact about GitLab CE rather than a live toggle, so there is nothing on it to re-read at
+  that step):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced** — on since 2026-08-04. The "zero unresolved threads" leg is blocked by GitLab itself,
     and — only because this setting is on — the MR's `blocking_discussions_resolved` is truthful here
@@ -317,6 +322,10 @@ project's default interactive role is **Architect**, which is what `architect-de
     minimum). This project's Architect holds Owner (50), clearing that requirement with room to
     spare; every execution role, including DevOps, holds only Developer (30) (§7 above) and does
     not clear it. So DevOps only determines and records the value while the Architect wires it.
+* **Release-branch hardening — protected tags (`workflow.md` §12):** a protected-tag rule for pattern
+  `v*` exists on project `3` with `create_access_levels` = access level 30 ("Developers + Maintainers").
+  Tag creation is **not** restricted to the Architect — every execution identity (all Developer per §7)
+  clears the bar and could create a release tag on its own. Recorded at the v1.25.0 cut, 2026-08-19.
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.

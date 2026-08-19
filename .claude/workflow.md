@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.24.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -498,7 +498,16 @@ state and writing it swaps the identity of every other concurrent session.
   allows, with no token, the local-inspection forms that cannot reach the API (`glab --version`,
   `glab --help`/`-h`, `glab config get ...`) — everything else needs the token. Fails open (allows) on any
   unexpected payload, same discipline as `session-hygiene.cjs`.
-* Those four are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`bash-host-guard.cjs`** (PreToolUse, matcher `Bash`) **denies** a `Bash` invocation that performs an
+  unscoped walk of the MSYS root — `find /`, `find /proc` (including `/proc/registry*`), and the
+  `cd / && find .` shape — because Git-for-Windows' MSYS layer maps `/proc/registry*` onto the live
+  Windows registry, so an unscoped `find /` walks the whole registry tree through that mapping and can
+  run for a very long time. It fires **only on a Windows host** (`process.platform === 'win32'`); on a
+  POSIX host it exits clean, before even reading stdin, since no registry mapping exists there and
+  denying the same command would be a behavioural change no POSIX consumer asked for. Fails open (allows)
+  on any unexpected payload — wrong platform, malformed stdin, an exception anywhere in its matching
+  logic — same discipline as `session-hygiene.cjs` and `glab-identity.cjs`.
+* Those five are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any **project-specific** hook beyond them is recorded in `project_params.md`
   ("Project-specific hooks"), including what it blocks.
 

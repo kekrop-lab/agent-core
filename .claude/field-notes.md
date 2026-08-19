@@ -1,11 +1,12 @@
-<!-- VENDORED from agent-core@v1.23.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.24.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
 not project facts. Every consumer of this stack re-learns the same handful of silent traps (wrong
 API shape returns 200 but does nothing, shell quoting eats a subject line, a shared credential file
 gets clobbered by a parallel session); this file exists so nobody re-learns them per project. It is a
-mandatory read before any tracker mutation or git/glab CLI work (manifesto.md §9, the field-notes read
+mandatory read before any tracker mutation, any git/glab CLI operation, or the first potentially
+long-running or filesystem-wide shell command of a session (manifesto.md §9, the field-notes read
 gate) — read it once per session, not once per call.
 
 Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
@@ -280,3 +281,35 @@ consumer's own docs. Everything below is true regardless of which project you ar
 * **A push/desktop notification signaling "done" or "parked" is the LAST action of a turn** — after
   every follow-up step (report text, cleanup) is already complete, never before. A notification that
   fires before the work it announces is actually finished defeats its own purpose.
+
+## 10. Git-Bash `find /` on a Windows host — unbounded registry walk, orphaned handles
+
+* **`find /` cannot reach a project file at all — it is not merely slow, it searches the wrong tree.**
+  In Git Bash (MSYS), `/` is the Git installation root (`C:\Program Files\Git`); each drive is a
+  *mount-table* entry (`C: on /c`, `G: on /g`), not a child of `/` — `ls -la /` never lists them. A
+  search rooted at `/` cannot descend into `/c/...` regardless of how long it is left running.
+* **`/` also contains `/proc/registry`, `/proc/registry32` and `/proc/registry64` — three full mirrors
+  of the Windows registry**, including the synthetic `HKEY_PERFORMANCE_DATA`, which is generated on
+  read and effectively unbounded. `find` descends into them and does not terminate on its own.
+* **Every registry key `find` opens along the way is a kernel handle held in paged pool, not
+  user-mode memory.** That is why the leak shows against no process in Task Manager and reads as
+  "Windows lost 8 GB" — the per-process accounting a human normally checks never covers paged-pool
+  kernel handles.
+* **The orphan half: ending a Claude Code session from the IntelliJ IDEA plugin's UI does not
+  terminate the process tree it spawned.** The parent shell exits; `find` does not. The runaway
+  process is then invisible to the plugin — its session may already have been closed hours earlier —
+  and keeps running, and leaking, until something else kills it or the host reboots.
+* **Measured, maintainer's machine, 2026-08-18, Windows 11, 32 GB RAM, 32 logical cores:** seven
+  orphaned `find.exe`, launched between 13:24 and 18:07, all with dead parents — 30,870,379 handles
+  held, `\Memory\Pool Paged Bytes` at 9.85 GB, 1.9 GB free physical memory, six of 32 cores pinned at
+  100%, 17.2 cumulative CPU-hours (oldest process: 4.8 CPU-hours). After killing them: paged pool
+  1.11 GB, free physical memory 6.2 GB, zero cores pinned. **The trap recurs — it is not a one-off
+  episode:** later the same day, around 19:00, while this entry was being planned, four further
+  orphaned `find.exe` were found and killed on the same machine — 2.85 million handles between them;
+  paged pool went from 1.82 GB to 1.25 GB and free physical memory returned to 7.2 GB.
+* **Replacement:** scope the path explicitly (`/c/dev/...`, never a bare `/`); prefer `rg --files` or
+  the harness's own Glob/Grep tools over `find` for file lookup; bound anything that can still run
+  long with `timeout`.
+* **Diagnostic (after the fact):** `Get-CimInstance Win32_Process -Filter "Name='find.exe'"`, compare
+  each result's `ParentProcessId` against the live process list, and kill every one whose parent
+  process no longer exists.

@@ -22,6 +22,17 @@
             "statusMessage": "glab-identity guard (inline GITLAB_TOKEN required)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/bash-host-guard.cjs\"",
+            "statusMessage": "bash-host-guard (deny unscoped MSYS-root find on Windows)"
+          }
+        ]
       }
     ],
     "SessionStart": [
