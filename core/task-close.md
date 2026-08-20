@@ -35,11 +35,11 @@ schema reserves `"backfill": true` for a possible later change of mind, but the 
   ],
   "review": {"cap": 3, "rounds": [
     {"round": 1, "threads": 7, "rejected": 1,
-     "by_severity": {"blocker": 0, "major": 2, "minor": 5}}
+     "by_severity": {"blocker": 0, "critical": 1, "major": 2, "minor": 4}}
   ]},
   "qa": {"cap": 3, "rounds": [
     {"round": 1, "bugs": 2, "red_tests": 2, "rejected": 0,
-     "by_severity": {"blocker": 0, "major": 1, "minor": 1}}
+     "by_severity": {"blocker": 0, "critical": 0, "major": 1, "minor": 1}}
   ]},
   "pipelines": [
     {"id": 1, "kind": "branch", "status": "success", "seconds": 59},
@@ -61,8 +61,11 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 * **Mined at close, from the tracker itself — nothing tracked live for these.** When the Task closes,
   the Architect pulls:
   * MR discussions → per-round review/QA thread counts and `by_severity`, via severity thread-tag
-    conventions (e.g., `[Blocker]` / `[Major]` / `[Minor]` for review, with project-specific bindings
-    in the consumer's reviewer/QA `project_patterns.md`); threads are bucketed into `review.rounds` /
+    conventions. The mined shapes are the canonical `[Severity: Blocker | Critical | Major | Minor]`
+    and the bare `[Blocker]` / `[Critical]` / `[Major]` / `[Minor]` form, either one optionally carrying
+    a `[bug]` prefix for QA; the level word is matched case-insensitively, not against one exact
+    literal. Project-specific bindings (which of these forms a project's roles actually emit) live in
+    the consumer's reviewer/QA `project_patterns.md`. Threads are bucketed into `review.rounds` /
     `qa.rounds` entries by their creation timestamps against the reviewer/QA dispatch windows already
     recorded live in `dispatches` (one round per dispatch window, never a total).
   * Pipelines API → the `pipelines` list, one record per run (`id`/`kind`/`status`/`seconds`), never
@@ -155,17 +158,29 @@ walk from:
 * **Stuck-label skew.** Query every **open** item carrying the `blocked` label (exact query per the
   consumer's `.claude/project_params.md` label vocabulary, e.g., `state=opened&labels=blocked`) and
   re-read each one's `depends-on:` field in the description; remove `blocked` from an item only where
-  **every** referenced dependency is now closed.
+  **every** referenced **bare iid** is now closed **and** the item names **no opaque reference**
+  (`.claude/workflow.md` §7). The sweep never removes the label on account of an opaque reference — it
+  cannot know whether that upstream has actually shipped, and guessing would silently mark a live
+  cross-project dependency resolved.
 * **Missing-label skew.** Query every **open** item with no label filter — a label-scoped query cannot
   see this skew by construction — and read its `depends-on:` field; where at least one referenced
-  dependency is still open and the item does not already carry `blocked`, add the label (§3, §7 of
+  **bare iid** is still open and the item does not already carry `blocked`, add the label (§3, §7 of
   `.claude/workflow.md`). This is the skew a stuck-label-only sweep leaves invisible: an item whose
-  `blocked` was never applied at creation has no label for a label-scoped query to find.
+  `blocked` was never applied at creation has no label for a label-scoped query to find. **Consider only
+  bare iids here.** TRAP: an open item that names an opaque reference and carries no `blocked` label is
+  **not** a skew — it is the Architect having cleared it deliberately (`.claude/workflow.md` §3's
+  hand-clear). A sweep that re-added the label there would undo that manual clear on every subsequent
+  Task close, which is the same class of silent erasure this Task exists to remove, only mirrored.
 
-This traversal is **link-discipline-independent and self-auditing on both skews**: an open item still
-carrying `blocked` whose dependencies are all closed, or an open item with a live dependency and no
-`blocked` label, is by definition a procedure violation, not a lookup miss. The global-query form
-removes the dependence on remembering to start the walk from the right node, in either direction.
+This traversal is **link-discipline-independent and self-auditing on the bare-iid half of both skews**:
+an open item still carrying `blocked` whose bare-iid dependencies are all closed and which names no
+opaque reference, or an open item with a live bare-iid dependency and no `blocked` label, is by
+definition a procedure violation, not a lookup miss. The global-query form removes the dependence on
+remembering to start the walk from the right node, in either direction. **The opaque half is not covered
+by this general invariant:** an open item that names an opaque reference and carries no `blocked` label
+is never itself a procedure violation by this sentence's logic — whether it is a genuine skew or the
+Architect's deliberate hand-clear is exactly what the Missing-label skew's TRAP paragraph above already
+distinguishes, not something this closing sentence re-derives.
 
 ## Parent-Issue Closure Sweep (Part of Every Task Close)
 
@@ -193,9 +208,11 @@ The following are defined in each consumer's own documentation, not here:
 
 * **Tracker project ID and host** — the GitLab instance and project where Tasks live
   (`.claude/project_params.md`).
-* **Severity thread-tag wiring** — the exact tag convention used in MR discussion threads to mark review
-  and QA findings by severity (e.g., `[Blocker]`, `[Major]`, `[Minor]` for review; `[bug][Blocker]`
-  for QA). Pinned in the Reviewer and QA `project_patterns.md` respectively.
+* **Severity thread-tag wiring** — which of the canonical `[Severity: Blocker | Critical | Major |
+  Minor]` and bare `[Blocker]` / `[Critical]` / `[Major]` / `[Minor]` (optionally `[bug]`-prefixed for
+  QA) forms a project's roles actually emit in MR discussion threads. A consumer pins the form its
+  roles write, but mining accepts either shape — the binding narrows what is written, it does not
+  define what is accepted. Pinned in the Reviewer and QA `project_patterns.md` respectively.
 * **Route and status taxonomy** — the ordered stages a Task traverses (`status::*` labels, allowed
   transitions), documented in `.claude/workflow.md` §3 plus any deviation in
   `.claude/workflow_overrides.md`.

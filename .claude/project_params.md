@@ -135,7 +135,24 @@ commands themselves:
   use, `git` deliberately not installed since this oracle makes no scratch git repository of its own;
   clean-success signature: `OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs
   + bash-host-guard.cjs, shared shell-tokenize.cjs, host platform: <platform>)`, where `<platform>` is
-  Node's own `process.platform` on the runner, e.g. `linux` on the GitLab CE shared/local runner) and
+  Node's own `process.platform` on the runner, e.g. `linux` on the GitLab CE shared/local runner),
+  `sync-instructions-layers-test` (always on an MR pipeline, Task #214 — runs
+  `tests/sync-instructions-layers.test.sh`, the repository's own table-driven oracle for
+  `discover_layers()` in `tooling/sync-instructions.sh` (the new-layer detector, Task #139; the
+  exclusion-`case` gap it closes was Task #213), from the working tree rather than a vendored copy.
+  Unlike its two siblings the test's own shebang is `#!/usr/bin/env bash` (it sources the extracted
+  `discover_layers()` function body, which uses `local` and bash here-strings), so the job installs
+  `bash` alongside `git` (needed for the test's real-repository case, `git ls-tree -d --name-only -r
+  HEAD`) on the same `alpine:3.20` base and runs `bash tests/sync-instructions-layers.test.sh`; no
+  Node, no network, no secret; clean-success signature: `OK: all sync-instructions-layers table-driven
+  cases passed (discover_layers() vs. exclusion case + literal genuine-layer set)`),
+  `mine-severity-test` (always on an MR pipeline, Task #220 — wiring the job; the oracle and matcher
+  themselves are Task #219, on the canonical four-level severity scale from Task #218 — runs
+  `tests/mine-severity.test.sh`, the repository's own table-driven oracle for
+  `tooling/mine-severity.cjs`, from the working tree rather than a vendored copy; needs Node — `apk add
+  --no-cache nodejs` on the same `alpine:3.20` base the other jobs already use, same as
+  `hook-tokenizers-test`, `git` not installed since this oracle makes no scratch git repository of its
+  own; clean-success signature: `OK: all mine-severity.cjs table-driven cases passed`) and
   `sync-instructions` (`when: manual`,
   the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage
   `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM artifact, to
@@ -182,8 +199,8 @@ commands themselves:
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
   2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17, the `v1.23.0` and `v1.24.0`
-  cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, and the `v1.26.0` cut on 2026-08-20 per
-  `workflow.md` §12 step 2 — all three
+  cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, the `v1.26.0` cut on 2026-08-20, and the `v1.27.0`
+  cut on 2026-08-20 per `workflow.md` §12 step 2 — all three
   live-setting values below unchanged since 2026-08-04; the fourth entry, added by Task #194, is a
   structural fact about GitLab CE rather than a live toggle, so there is nothing on it to re-read at
   that step):

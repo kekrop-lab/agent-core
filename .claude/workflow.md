@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.25.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -196,7 +196,9 @@ item.
 * **Concurrency.** Two repo-writing sessions sharing one working copy will clobber each other
   (`field-notes.md` §7). The default is therefore to **serialize dispatches** — one execution
   sub-session at a time, sharing the single working copy; a project that runs them in parallel MUST
-  isolate each with its own git worktree and record that in `project_params.md`.
+  isolate each with its own git worktree and record that in `project_params.md` — the worktree is the
+  filesystem half of isolation; whatever else a concurrent run shares (§11) is recorded in the same
+  place.
 * Either way, `field-notes.md` §7's shared-`.git/config` traps apply in full: never `git config
   user.*`, never `git remote set-url`. Identity and the push credential go inline, per invocation.
 
@@ -674,16 +676,23 @@ the manual `/clear`-per-role flow stays valid.
   machine-readable form is fixed: its first line is either `depends-on: #12, #15` or `depends-on: none`
   — free prose is allowed only on the lines that follow it. An unparseable or absent value is
   **HALT-and-ask**, never a guess (`manifesto.md` §3).
-* **An overlapping file surface is a dependency**, recorded with an explicit `depends-on` at planning
-  time. The scheduler never infers one — a gate does not plan — so an un-recorded overlap is a planning
-  defect, and a run is entitled to assume the graph it was handed is complete. **A cycle in the graph
-  HALTs before anything is dispatched.**
-* **Parallel dispatch requires recorded worktree isolation** (§4). Where a project has not recorded it in
-  `project_params.md` ("Branching & concurrency"), a multi-item run **degrades to serial silently** —
-  parallelism is never assumed. A worktree is a fresh checkout (`field-notes.md` §7): the git-ignored
-  files a dispatched role reads (its PAT, the local agent config) are absent from it, and whoever
-  prepares the worktree copies them in **before** dispatching into it — a harness-provided "run this
-  agent in a fresh worktree" option leaves no such moment and cannot be used for this purpose. The number
+* **An overlapping resource surface is a dependency**, recorded with an explicit `depends-on` at
+  planning time — a file surface, a database, a fixed host port, a build cache, a licence server, a
+  shared test tenant are a dependency in exactly the same sense and are recorded the same way. The file
+  case stays named because it is the common one; it is no longer the whole rule. The scheduler
+  never infers one — a gate does not plan — so an un-recorded overlap is a planning defect, and a
+  run is entitled to assume the graph it was handed is complete. **A cycle in the graph HALTs
+  before anything is dispatched.**
+* **Parallel dispatch requires recorded isolation of every resource a concurrent run touches, worktree
+  included** (§4). Where a project has not recorded it in `project_params.md` ("Branching &
+  concurrency"), a multi-item run **degrades to serial silently** — parallelism is never assumed. A
+  worktree is a fresh checkout (`field-notes.md` §7): the git-ignored files a dispatched role reads (its
+  PAT, the local agent config) are absent from it, and whoever prepares the worktree copies them in
+  **before** dispatching into it — a harness-provided "run this agent in a fresh worktree" option leaves
+  no such moment and cannot be used for this purpose. Where a project's gate command is broader than a
+  Task's own surface — a reactor-wide build, a full test suite — every item in a run contends for
+  whatever that gate touches, including a Task that changed nothing near it; this is the common case,
+  not an exotic one, and it is what turns a narrow rig limitation into a run-wide constraint. The number
   of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`
   ("Branching & concurrency").
 * **Parking is per Task**, distinct from the run-level suspension above: a parked Task suspends itself

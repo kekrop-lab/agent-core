@@ -55,8 +55,7 @@ Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workf
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented
    (`manifesto.md` §3).
-4. Run the **blocked-label sweep** (`.claude/task-close.md`): re-read every open item carrying
-   `blocked` and clear the label wherever all its `depends-on` items are now closed.
+4. Run the **blocked-label sweep**, exactly as `.claude/task-close.md` defines it — not restated here.
 5. Close the Task, and only then report the close.
 6. This authorization extends to the close procedure's **parent-issue closure sweep**
    (`.claude/task-close.md`): when the Task just closed was its parent Issue's last open child, the

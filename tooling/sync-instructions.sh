@@ -475,10 +475,13 @@ NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
 # consumer, so they can never be "new" in the sense this feature cares about.
 # `.claude`, `adoption`, `docs` and `scripts` are this repository's OWN
 # authoring content, never a `--layers` value, and are excluded by name
-# because there is no formal layer registry to read instead. A blacklist is
-# the only workable direction here, not a shortcut: a whitelist would have to
-# be updated every time a real layer is added, which defeats the
-# auto-detection this feature exists for.
+# because there is no formal layer registry to read instead. `tests` is
+# excluded for a related but distinct reason: it is this repository's OWN
+# oracle suite, proving its hooks and guards against themselves — a consumer
+# vendors the hooks and guards, never the tests that check them. A
+# blacklist is the only workable direction here, not a shortcut: a whitelist
+# would have to be updated every time a real layer is added, which defeats
+# the auto-detection this feature exists for.
 #
 # INSTRUCTION, not just an inventory — read this before adding a new
 # top-level directory to THIS repository: if it is NOT meant to be a
@@ -490,7 +493,17 @@ NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
 # "New layer -- <name>", and its exact, runnable `--layers ...,<name>`
 # command WOULD WORK if pasted — silently vendoring content that was never
 # meant to leave this repository into every consumer that takes the bait,
-# with no error anywhere in the chain to catch the mistake.
+# with no error anywhere in the chain to catch the mistake. **This
+# instruction is now mechanically enforced, not merely asked for:** it was
+# already written when this function was first added, and was still not
+# followed the next time a genuinely non-layer top-level directory landed
+# here — see the `tests` entry just above, added late, by hand, after the
+# fact. Every top-level directory this repository actually carries is now
+# asserted, by a real test, to be either excluded by the `case` below or a
+# member of a literal known-genuine-layers list:
+# `tests/sync-instructions-layers.test.sh` fails the moment a new one lands
+# in neither — a reader can no longer forget this instruction unnoticed, the
+# way it was forgotten once already.
 discover_layers() {
   local dir="$1" entry base
   if [ -d "$dir/stack" ]; then
@@ -503,7 +516,7 @@ discover_layers() {
     [ -d "$entry" ] || continue
     base="$(basename "$entry")"
     case "$base" in
-      core|tooling|stack|.claude|adoption|docs|scripts) continue ;;
+      core|tooling|stack|.claude|adoption|docs|scripts|tests) continue ;;
     esac
     printf '%s\n' "$base"
   done

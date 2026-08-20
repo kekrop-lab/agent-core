@@ -48,8 +48,10 @@ The mechanical check that decides "the system actually works", beyond assertions
   `position` object (`position_type`, `base_sha`/`head_sha`/`start_sha` from the MR's `diff_refs`,
   `new_path`, `new_line`) — `glab api -f "position[...]=..."` silently posts an unpositioned note
   instead (`field-notes.md` §4). Verify the created note's type is `DiffNote`.
-* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): `<[bug][Blocker]>` /
-  `<[bug][Major]>` / `<[bug][Minor]>`. Keep these exact — the report tooling matches on them.
+* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): the canonical form is
+  `[bug][Severity: Blocker | Critical | Major | Minor]`; the bare `[bug][Blocker]` / `[bug][Critical]` /
+  `[bug][Major]` / `[bug][Minor]` form mines to the same bucket. `<confirm which form this project's QA
+  actually emits>`.
 * One bug = one thread **+ a committed red test** wherever the bug is encodable as one. Never park a
   failing test as disabled/skipped.
 * Sign-off: `qa::passed` on the **MR** (`.claude/workflow.md` §6).

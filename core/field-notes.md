@@ -213,7 +213,9 @@ consumer's own docs. Everything below is true regardless of which project you ar
   measured floor, not a specific one. GitLab's own documentation names **Maintainer** as the minimum
   role for CI/CD variables — cite that as documented, not as independently confirmed here. The token's
   scope does not change any of this: `api` does not grant the operation, because GitLab gates this
-  endpoint by project role, not by token scope.
+  endpoint by project role, not by token scope. Hitting this floor is a permission floor, not a missing
+  credential: a dispatched role escalates instead of reaching for a stronger token (`agents/*.md`, the
+  identity fail-stop step).
 
 ## 7. Git identity & workdir isolation across parallel/dispatched sessions
 

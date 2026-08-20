@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v1.25.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core
 /*
  * bash-host-guard — a PreToolUse hook on the Bash tool. On a Windows host
  * ONLY, it denies a `find` invocation that performs an unscoped walk of the
@@ -26,9 +26,22 @@
  * before writing anything), and a bash hook would not run on a Windows
  * consumer in the first place.
  *
+ * Tokenizer — SHARED with glab-identity.cjs (#204; was two independently
+ * maintained copies before it, and #203's here-doc defect is exactly the
+ * kind of thing that drifting apart cost double to fix). Loaded from
+ * `./shell-tokenize.cjs`, INSIDE a try/catch that fails open: if the module
+ * is missing or throws at require time, this hook allows the call rather
+ * than crashing — a guard that dies at load time would break every Bash
+ * call in a consumer's session, strictly worse than the orphaned-process
+ * trap it exists to prevent. See that module's own header for the full
+ * tokenizer contract, including its here-doc awareness (closing #203: a
+ * prose line inside a here-doc that merely BEGINS with `find /` is no
+ * longer misread as an invocation of it).
+ *
  * Matching contract — same quote-aware, order-sensitive tokenizer/segment
- * pipeline `glab-identity.cjs` uses (see that file's header for the full
- * rationale), applied to two independent conditions instead of one:
+ * pipeline `glab-identity.cjs` uses (see `shell-tokenize.cjs`'s header for
+ * the full rationale), applied to two independent conditions instead of
+ * one:
  *
  *   1. Direct: a `find` segment whose search-root argument(s) — the leading
  *      non-option arguments, skipping only a leading `-H`/`-L`/`-P` — include
@@ -53,17 +66,26 @@
  * mechanical check. Known, accepted gaps, same family as `glab-identity.cjs`
  * lists for itself: no variable expansion, no alias/function resolution, a
  * `find` call hidden inside a script this hook cannot see, or nested inside
- * a `$(...)`/backtick command substitution, is invisible to it.
+ * a `$(...)`/backtick command substitution, is invisible to it. (Here-docs
+ * are no longer on this list — #204 closed that gap; see
+ * shell-tokenize.cjs's header.)
  *
  * Fail-open by design, on every unexpected path: wrong platform, malformed
- * stdin, an exception anywhere in the matching logic. A guard that can
- * itself block every Bash call is worse than the orphaned-process trap it
- * exists to prevent.
+ * stdin, an exception anywhere in the matching logic, or the shared
+ * tokenizer module failing to load. A guard that can itself block every
+ * Bash call is worse than the orphaned-process trap it exists to prevent.
  */
 
 'use strict';
 
 const fs = require('fs');
+
+let shellTokenize;
+try {
+  shellTokenize = require('./shell-tokenize.cjs');
+} catch {
+  shellTokenize = null;
+}
 
 function allow() {
   process.exit(0);
@@ -88,184 +110,6 @@ function readStdin() {
   } catch {
     return '';
   }
-}
-
-/**
- * Consumes a `$(...)`/backtick command-substitution span starting at
- * `startIdx` (the character right after the opening `$(`/backtick),
- * matching nested parens (for `$(...)`) and skipping over nested quotes so
- * an unmatched delimiter inside a quote inside the substitution does not
- * end it prematurely. Returns the index just past the matching closer, or
- * `command.length` if the span is unterminated (best-effort: never throws,
- * never loops forever — `i` strictly advances every iteration).
- */
-function consumeParenSubstitution(command, startIdx) {
-  let i = startIdx;
-  let depth = 1;
-  const n = command.length;
-  while (i < n && depth > 0) {
-    const c = command[i];
-    if (c === '"' || c === "'") {
-      const q = c;
-      i++;
-      while (i < n && command[i] !== q) {
-        if (q === '"' && command[i] === '\\' && i + 1 < n) {
-          i += 2;
-          continue;
-        }
-        i++;
-      }
-      i++; // skip closing quote if present
-      continue;
-    }
-    if (c === '(') { depth++; i++; continue; }
-    if (c === ')') { depth--; i++; continue; }
-    i++;
-  }
-  return i;
-}
-
-function consumeBacktickSubstitution(command, startIdx) {
-  let i = startIdx;
-  const n = command.length;
-  while (i < n && command[i] !== '`') {
-    if (command[i] === '\\' && i + 1 < n) {
-      i += 2;
-      continue;
-    }
-    i++;
-  }
-  if (i < n) i++; // include the closing backtick
-  return i;
-}
-
-/**
- * Quote-aware tokenizer — identical contract to `glab-identity.cjs`'s own
- * (see that file's header for the full rationale). Returns a flat array of
- * `{type: 'op', value}` / `{type: 'word', value}` entries.
- */
-function tokenize(command) {
-  const tokens = [];
-  let word = null; // string | null — null means "no word currently open"
-  const n = command.length;
-  let i = 0;
-
-  function flushWord() {
-    if (word !== null) {
-      tokens.push({ type: 'word', value: word });
-      word = null;
-    }
-  }
-  function appendToWord(s) {
-    word = (word === null ? '' : word) + s;
-  }
-  function pushOp(value, len) {
-    flushWord();
-    tokens.push({ type: 'op', value });
-    i += len;
-  }
-
-  while (i < n) {
-    const c = command[i];
-    const c2 = command[i + 1];
-
-    if (c === '"' || c === "'") {
-      const quote = c;
-      i++;
-      let content = '';
-      while (i < n && command[i] !== quote) {
-        if (quote === '"' && command[i] === '\\' && i + 1 < n) {
-          content += command[i + 1];
-          i += 2;
-          continue;
-        }
-        content += command[i];
-        i++;
-      }
-      i++; // skip the closing quote if present; harmless past-end if not
-      appendToWord(content);
-      continue;
-    }
-
-    if (c === '\\' && i + 1 < n) {
-      if (command[i + 1] === '\n') {
-        // POSIX line continuation: `\` immediately followed by a newline is
-        // elided entirely outside quotes — neither character contributes to
-        // the current word (unlike every other backslash-escape below,
-        // which makes the next char literal). Getting this wrong is exactly
-        // the bug this branch existed to reintroduce: without this special
-        // case, `\n` would be appended literally into the word ahead of the
-        // `c === '\n'` check further down, corrupting the following token
-        // (`\nfind` instead of `find`) and reopening the multi-line bypass
-        // via the extremely common `cmd && \` line-continuation idiom.
-        i += 2;
-        continue;
-      }
-      // Backslash-escape outside quotes: the next char is literal.
-      appendToWord(command[i + 1]);
-      i += 2;
-      continue;
-    }
-
-    // `\n` is checked BEFORE the generic whitespace test below: `\s` in a JS
-    // regex matches `\n` too, so testing whitespace first would swallow a
-    // line break as an ordinary word-separator and never reach the `pushOp`
-    // that turns it into a genuine segment-terminating operator token — the
-    // same way `;`/`&&`/`|` are. A line break is not a word-separator here;
-    // it is a command boundary, exactly like a POSIX shell treats it.
-    if (c === '\n') { pushOp('\n', 1); continue; }
-
-    if (/\s/.test(c)) {
-      flushWord();
-      i++;
-      continue;
-    }
-
-    if (c === '$' && c2 === '(') {
-      const end = consumeParenSubstitution(command, i + 2);
-      appendToWord(command.slice(i, end));
-      i = end;
-      continue;
-    }
-    if (c === '`') {
-      const end = consumeBacktickSubstitution(command, i + 1);
-      appendToWord(command.slice(i, end));
-      i = end;
-      continue;
-    }
-
-    if (c === ';') { pushOp(';', 1); continue; }
-    if (c === '&' && c2 === '&') { pushOp('&&', 2); continue; }
-    if (c === '&') { pushOp('&', 1); continue; }
-    if (c === '|' && c2 === '|') { pushOp('||', 2); continue; }
-    if (c === '|') { pushOp('|', 1); continue; }
-
-    appendToWord(c);
-    i++;
-  }
-  flushWord();
-  return tokens;
-}
-
-/** Cuts a token stream into "simple commands" (arrays of word strings) at each operator boundary. */
-function groupSegments(tokens) {
-  const segments = [];
-  let current = [];
-  for (const t of tokens) {
-    if (t.type === 'op') {
-      if (current.length) segments.push(current);
-      current = [];
-    } else {
-      current.push(t.value);
-    }
-  }
-  if (current.length) segments.push(current);
-  return segments;
-}
-
-/** Basename of a command token: strips a path prefix and a `.exe` suffix. */
-function commandBasename(token) {
-  return token.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
 }
 
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -326,13 +170,17 @@ function main() {
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
 
-  const segments = groupSegments(tokenize(command));
+  // The shared tokenizer failed to load at require time — fail open rather
+  // than crash (see the header comment and #204's scope point 3).
+  if (!shellTokenize) return allow();
+
+  const segments = shellTokenize.groupSegments(shellTokenize.tokenize(command));
 
   let cwdIsRoot = false;
   for (const segment of segments) {
     const { command: cmd, args } = commandAndArgs(segment);
     if (cmd === null) continue;
-    const base = commandBasename(cmd);
+    const base = shellTokenize.commandBasename(cmd);
 
     if (base === 'cd') {
       cwdIsRoot = args.length === 1 && args[0] === '/';

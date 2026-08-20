@@ -216,7 +216,10 @@ consumer's re-vendor fail — is a **major** version bump, never a quiet one.
   vendored files. The manifest keeps recording the full **effective** set, the two implicit layers
   included, so nothing that reads that line sees a format change. One consequence of the implicit `tooling`: the
   layer-existence preflight below now covers it on every run, so a tag predating that layer is rejected
-  rather than silently producing a consumer with no drift guard and no hooks.
+  rather than silently producing a consumer with no drift guard and no hooks. This drop-by-omission
+  mechanism is a general property of the flag, not limited to `stack/<name>` layers: naming any
+  currently-vendored layer out of a re-run's `--layers` value prunes it, whatever top-level directory it
+  is.
 * `--tag` — the pinned tag to vendor from. Required. Vendoring is **never** done off a branch tip —
   always a tag, so what a consumer runs under is explicit and changes only by a deliberate re-run, never
   silently under a running task. The tag must exist in `--source`'s history and must actually carry every

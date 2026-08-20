@@ -58,8 +58,11 @@ record below only what is specific to the Architect's use of it.
 
 ## Task-close parameters (`.claude/task-close.md`)
 
-* Severity thread-tag bindings: review — `<[Blocker] / [Major] / [Minor]>`; QA —
-  `<[bug][Blocker] / ...>`. (Authoritative copies live in the Reviewer/QA `project_patterns.md`.)
+* Severity thread-tag bindings: canonical form is `[Severity: Blocker | Critical | Major | Minor]`
+  (review) / `[bug][Severity: Blocker | Critical | Major | Minor]` (QA); the bare `[Blocker]` /
+  `[Critical]` / `[Major]` / `[Minor]` form (optionally `[bug]`-prefixed) mines to the same bucket.
+  `<confirm which form this project's Reviewer/QA actually emit>`. (Authoritative copies live in the
+  Reviewer/QA `project_patterns.md`.)
 * Route/status taxonomy: `.claude/workflow.md` §3.
 * Dashboard / reporting specifics: `<where reports are rendered, or "none">`.
 * Deltas from the portable procedure: `<list them, or "none">`.
