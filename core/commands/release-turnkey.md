@@ -1,6 +1,6 @@
 ---
 model: opus
-description: Human gate — run a milestone's remaining open work to completion by the existing dispatch/close machinery, then drive the §12 release checklist and cut the tag, in one authorization. Stops instead of cutting whenever anything is left parked, and asks instead of cutting whenever a follow-up surfaced during the run.
+description: Human gate — run a milestone's remaining open work to completion by the existing dispatch/close machinery, then drive the §12 release checklist and cut the tag, in one authorization. Stops instead of cutting whenever anything is left parked, and asks instead of cutting whenever a follow-up surfaced during the run or an item was added to the milestone mid-run.
 argument-hint: [vX.Y.Z milestone, required]
 ---
 
@@ -19,10 +19,11 @@ this run leaves unfinished.
 **What you give up, stated up front.** Driven by hand, a release is a chain of separate decisions: agree
 and dispatch what is left, close each Task, watch the milestone empty out, and only then separately
 decide to actually cut. This command collapses all of that into one authorization: on the **clean**
-path — phase 1 finishes with nothing parked, nothing not-run, and no follow-up left unresolved — it
-drives straight through phase 2 and creates the tag, with **no further pause**. That is the entire point
-of "turnkey", but it deserves saying plainly: pressing this command is deciding, in advance, that a clean
-finish is a cut you do not want to look at again before it happens. If you want a look at the milestone's
+path — phase 1 finishes with nothing parked, nothing not-run, no follow-up left unresolved, and nothing
+added to the milestone from outside the run — it drives straight through phase 2 and creates the tag,
+with **no further pause**. That is the entire point of "turnkey", but it deserves saying plainly:
+pressing this command is deciding, in advance, that a clean finish is a cut you do not want to look at
+again before it happens. If you want a look at the milestone's
 final state before the tag exists even on the clean path, drive `/turnkey` (or `/dispatch` + `/close`)
 over its remaining items by hand, then walk `.claude/workflow.md` §12 yourself.
 
@@ -87,28 +88,53 @@ open items legitimately mix open Issues and open standalone Tasks in the very sa
 ### The gate between the phases
 
 Phase 2 never runs on anything but a clean phase 1. There are exactly **three** outcomes, all reported
-explicitly — collapsing this into two (a hard "clean or stop") is a mistake, not a simplification, and
+explicitly — collapsing this into fewer (a hard "clean or stop") is a mistake, not a simplification, and
 the reasoning for each branch is written out below because a rule this consequential is not safe to
-compress into a bare list:
+compress into a bare list. **The three are checked in this fixed order, never in whatever order happens
+to be convenient, and the second check below is always a single combined check, never two separate ones
+run one after the other** — that combined shape is what keeps a run from ever having to choose which of
+two live questions gets asked: a run can produce a follow-up AND have an item added to the milestone
+mid-run in the very same pass, and answering one of those two questions must never be the thing that
+causes the other to go unasked.
 
-* **Nothing parked, nothing reported not-run, no follow-ups created** → proceed straight into phase 2 and
-  cut the release. This is the only path that skips the human pause — see "What you give up" above.
-* **Anything parked, or anything `.claude/workflow.md` §11 reports as not-run** (a dependency that never
-  closed within the run) → **stop.** Report which item, and the question or the unmet dependency holding
-  it. **No release branch is cut, and no tag is created.** A release cut over a milestone that is not
-  actually finished would be a lie about what shipped — the very thing `.claude/workflow.md` §12's step 8
-  reconciliation exists to catch after the fact; this gate exists to never let it happen in the first
-  place.
-* **Nothing parked or not-run, but one or more follow-ups were created during the run** (`.claude/workflow.md`
-  §7's direct-creation path, collected at run end per §11) → **stop and ask**, presenting the follow-up
-  list (iid + one-line subject each): fold them into this release, or cut as-is? This branch is
-  deliberately a **question, not a refusal**. A run of any real size will routinely produce at least one
-  follow-up — a review nit spun off, something adjacent a Coder noticed — and refusing to proceed on that
-  alone would mean this command never cuts a release in practice, turning the clean path above into dead
-  text nobody ever reaches. The user's answer resumes the command: "cut as-is" proceeds into phase 2
-  unchanged (the follow-ups stay open, unscheduled, exactly as §7 created them); "include them" ends this
-  run and returns to planning (`.claude/workflow.md` §11's run-ending cases) — those follow-ups need their
-  own dispatch and close before a later `/release-turnkey` invocation can reach the clean branch above.
+1. **Anything parked, or anything `.claude/workflow.md` §11 reports as not-run** (a dependency that never
+   closed within the run) → **stop, unconditionally, and stop first.** Report which item, and the
+   question or the unmet dependency holding it. **No release branch is cut, and no tag is created.** This
+   check runs before either of the other two and its stop is final — neither of them is ever evaluated
+   once it fires. A release cut over a milestone that is not actually finished would be a lie about what
+   shipped — the very thing `.claude/workflow.md` §12's step 8 reconciliation exists to catch after the
+   fact; this gate exists to never let it happen in the first place.
+2. **Only once check 1 finds nothing:** re-read two things together, in the same pass, right before phase
+   2 starts and therefore before any release branch or tag exists — whether the run produced any
+   follow-ups (`.claude/workflow.md` §7's direct-creation path, collected at run end per §11), and whether
+   the milestone's open items still match the run's initial item set (a fresh re-read compared against
+   what phase 1 enumerated at the start, catching anything added to the milestone from outside the run,
+   e.g. through the browser, while phase 1 was in flight). **If both come back empty** — no follow-ups,
+   and the milestone's open items are unchanged — proceed straight into phase 2 and cut the release. This
+   is the only path that skips the human pause — see "What you give up" above.
+3. **If either half of check 2 is non-empty — a follow-up, an added item, or both at once** → **stop and
+   ask, presenting whichever list(s) are non-empty in the same halt** (each entry iid + one-line subject,
+   labeled by which condition produced it: follow-up or added-to-milestone): fold them into this release,
+   or cut as-is? Because check 2 always evaluates both halves together, a run with both a follow-up and an
+   added item is never resolved by answering only one of the two questions — both are on the table at
+   once, in this one stop. This branch is deliberately a **question, not a refusal**. A run of any real
+   size will routinely produce at least one follow-up — a review nit spun off, something adjacent a Coder
+   noticed — and refusing to proceed on that alone would mean this command never cuts a release in
+   practice, turning the clean path above into dead text nobody ever reaches; the added-item half exists
+   for the mirror-image reason, new work a human added to the same milestone while the run was in flight
+   rather than new work the run itself produced. Asking, rather than silently executing either, matters
+   for two reasons already load-bearing elsewhere in this command: the gate "authorizes this one run, over
+   this one milestone", so executing work the user had not seen when they opened the gate would make that
+   authorization open-ended; and the phase gate's own predicate ("nothing parked, nothing not-run") is
+   only meaningful over a closed set, one that can keep growing from outside is not guaranteed to ever
+   reach it. The user's answer resumes the command and covers everything presented in this one stop —
+   there is no partial resolution where a follow-up is folded in while an added item is cut as-is, or vice
+   versa, within the same invocation: "cut as-is" proceeds into phase 2 unchanged for all of it (the
+   follow-ups stay open, unscheduled, exactly as §7 created them; the added items stay open, unscheduled,
+   and carry over to whatever picks up the milestone next); "include them" ends this run and returns to
+   planning (`.claude/workflow.md` §11's run-ending cases) for all of it — everything presented here needs
+   its own dispatch and close before a later `/release-turnkey` invocation can reach the clean branch
+   above.
 
 ### Phase 2 — the §12 checklist
 
@@ -155,10 +181,12 @@ contract can authorize:
 * **Stopped on something parked or not-run.** Nothing beyond phase 1's own tracker mutations happened;
   the milestone stays open, no release branch exists. Report the blocking item(s) and their question(s)
   — the same report a plain `/turnkey` run over that item would have produced.
-* **Stopped to ask about follow-ups.** Phase 1 is otherwise complete; the follow-up list is presented and
-  the run waits on the user's answer, exactly as any other `status::awaiting-answer` park
-  (`.claude/workflow.md` §11) — except here there is no single Task carrying the park, so the question is
-  surfaced directly in this command's own report rather than as a Task comment.
+* **Stopped to ask — follow-ups, items added mid-run, or both.** Phase 1 is otherwise complete; check 2
+  found a follow-up, an item on the milestone the run's initial enumeration never saw, or both at once,
+  and whichever list(s) apply are presented together in one report, exactly as any other
+  `status::awaiting-answer` park (`.claude/workflow.md` §11) — except here there is no single Task
+  carrying the park, so the question is surfaced directly in this command's own report rather than as a
+  Task comment. The run waits on one answer covering everything presented.
 
 **The gate does not stay open.** It authorizes this one run, over this one milestone. A different
-milestone, or a re-run after the follow-up question above, needs its own invocation.
+milestone, or a re-run after that question, needs its own invocation.

@@ -77,6 +77,10 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 * A worktree is a fresh checkout and therefore carries none of this repository's git-ignored files:
   copy `.claude/secrets/` and `.claude/agent_config.md` into it **before** dispatching a role there, or
   the role fail-stops on a missing PAT (`field-notes.md` §7).
+* Shared state outside the worktree (`workflow.md` §4, §11): **none — nothing is shared outside the
+  worktree.** The gate here is a local shell script (the drift guard, §4 below) — there is no database
+  or other rig, no fixed host port, no shared build cache, no licence server, no shared cloud tenant for
+  a concurrent run to contend over.
 
 ## 4. Quality gate commands (`workflow.md` §5)
 
@@ -123,7 +127,16 @@ commands themselves:
   runs `tests/closing-keyword-guard.test.sh`, the repository's own table-driven oracle for
   `tooling/closing-keyword-guard.sh` added by Task #200, from the working tree rather than a vendored
   copy; clean-success signature: `OK: all closing-keyword-guard.sh table-driven cases passed
-  (commit-message channel + MR title/description channel)`) and `sync-instructions` (`when: manual`,
+  (commit-message channel + MR title/description channel)`), `hook-tokenizers-test` (always on an MR
+  pipeline, Task #205 — runs `tests/hook-tokenizers.test.sh`, the repository's own table-driven oracle
+  for `tooling/hooks/shell-tokenize.cjs` (the shared here-doc-aware tokenizer added by Task #204) and
+  the two hooks that consume it, from the working tree rather than a vendored copy; the only `verify`
+  job needing Node — `apk add --no-cache nodejs` on the same `alpine:3.20` base the other jobs already
+  use, `git` deliberately not installed since this oracle makes no scratch git repository of its own;
+  clean-success signature: `OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs
+  + bash-host-guard.cjs, shared shell-tokenize.cjs, host platform: <platform>)`, where `<platform>` is
+  Node's own `process.platform` on the runner, e.g. `linux` on the GitLab CE shared/local runner) and
+  `sync-instructions` (`when: manual`,
   the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage
   `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM artifact, to
   this project's own Maven Package Registry; see `stack/java/maven-parent.md` for the consumer-facing
@@ -169,7 +182,8 @@ commands themselves:
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
   2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17, the `v1.23.0` and `v1.24.0`
-  cuts on 2026-08-18, and the `v1.25.0` cut on 2026-08-19, `workflow.md` §12 step 2 — all three
+  cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, and the `v1.26.0` cut on 2026-08-20 per
+  `workflow.md` §12 step 2 — all three
   live-setting values below unchanged since 2026-08-04; the fourth entry, added by Task #194, is a
   structural fact about GitLab CE rather than a live toggle, so there is nothing on it to re-read at
   that step):
@@ -325,7 +339,7 @@ project's default interactive role is **Architect**, which is what `architect-de
 * **Release-branch hardening — protected tags (`workflow.md` §12):** a protected-tag rule for pattern
   `v*` exists on project `3` with `create_access_levels` = access level 30 ("Developers + Maintainers").
   Tag creation is **not** restricted to the Architect — every execution identity (all Developer per §7)
-  clears the bar and could create a release tag on its own. Recorded at the v1.25.0 cut, 2026-08-19.
+  clears the bar and could create a release tag on its own. Recorded at the v1.26.0 cut, 2026-08-20.
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.

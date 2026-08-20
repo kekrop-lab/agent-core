@@ -73,6 +73,12 @@ Tasks through it: `<not used>`.
   dispatch copies in the files the dispatched role reads (its PAT, the local agent config) **before**
   dispatching into it; name which files those are for your project: `<e.g. .claude/secrets/ and
   .claude/agent_config.md>`.
+* Shared state outside the worktree (`workflow.md` §4, §11): the worktree only isolates the filesystem —
+  name every other resource a concurrent run touches, so parallel dispatch is not authorized on a
+  precondition that covers just one of the resources it actually shares (e.g. a database or other rig
+  started from a committed compose file, a fixed host port, a shared build cache, a licence server, a
+  shared tenant in a cloud service). `none — nothing is shared outside the worktree` is itself a
+  complete, legitimate answer where there is no such resource.
 
 ## 4. Quality gate commands (`workflow.md` §5)
 
