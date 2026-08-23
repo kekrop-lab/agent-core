@@ -1,0 +1,778 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# Oracle for the mr_* tool family (#255, child of the mcp-gitlab server Issue
+# #248): tools/mr-create.cjs, tools/mr-update.cjs, tools/mr-thread-create.cjs,
+# tools/mr-thread-reply.cjs, tools/mr-thread-resolve.cjs, tools/mr-get.cjs,
+# tools/mr-list.cjs, tools/mr-discussions.cjs, and their shared
+# tools/lib/mr-support.cjs + tools/lib/closing-keywords.cjs helpers. Same
+# shape and spirit as tests/mcp-gitlab-labels-provision.test.sh: deliberately
+# at the repository ROOT, outside every vendored layer (core/, tooling/,
+# stack/*) — nothing here is added to .claude/instructions.yml and the drift
+# manifest does not grow. Runs against the WORKING TREE copy of
+# tooling/mcp-gitlab/, not a vendored one. Picked up by the shared
+# mcp-gitlab-test CI job (#250) with no further wiring — this Task adds no CI
+# job and edits neither .gitlab-ci.yml nor .claude/project_params.md.
+#
+# Self-contained: NO real network call and NO real GitLab token — a stub
+# HTTP GitLab server is started in-process (Node stdlib `http`, loopback,
+# ephemeral port) and a throwaway PAT file is written into a scratch
+# directory, exactly like tests/mcp-gitlab-client.test.sh's own stub.
+#
+# Cases, per #255's own Oracle line:
+#   1. mr_create: draft enforced even when the caller asks otherwise
+#      (draft:false, an unprefixed title) — the stub still stores/returns a
+#      "Draft: "-prefixed title and draft:true.
+#   2. mr_create: refuses a closing keyword in the title, and separately in
+#      the description's "why" part — never reaching the stub's POST.
+#   3. mr_create: refuses a sourceBranch matching neither the task- nor the
+#      release-branch pattern; accepts a genuine task branch AND a genuine
+#      release branch.
+#   4. mr_update: content-only change succeeds and is verified; refuses a
+#      closing keyword introduced via a title-only change (checked against
+#      the FINAL combined title+description, i.e. the untouched description
+#      is still part of what gets scanned) and via a description-only
+#      change (checked against the untouched, already-clean title).
+#   5. mr_thread_create: a positioned thread whose stub response type is
+#      "DiffNote" succeeds; a positioned thread against a stub that
+#      (mis)behaves like the known failure mode and returns type:null FAILS
+#      the call even though the POST itself returned 201; a file-level
+#      (unpositioned) thread succeeds without ever asserting DiffNote.
+#   6. mr_thread_reply: never asserts DiffNote — succeeds against a stub
+#      note whose type is null.
+#   7. mr_discussions: computes the unresolved count correctly by counting
+#      threads, while the stub's own MR resource reports
+#      blocking_discussions_resolved:true regardless (this tool never even
+#      fetches the MR resource, so it cannot be fooled by that field).
+#   8. mr_thread_resolve and mr_get/mr_list smoke-tested for basic success.
+#   9. closing-keywords.cjs's buildHitRegex() fails CLOSED (throws
+#      ClosingKeywordSourceError naming the real file it read) rather than
+#      degrading into an empty, always-matches-nothing pattern, against an
+#      absent guard script, an unreadable-or-empty one (a directory, and an
+#      empty file, respectively), one present but with ONLY its KEYWORD_RE
+#      assignment reshaped, one present but with ONLY its REF_RE assignment
+#      reshaped (kept as two independent fixtures, never combined into one —
+#      #255 review round 2, MR !285 Major finding: a combined fixture let a
+#      REF_RE-only regression pass undetected because buildHitRegex's
+#      KEYWORD_RE lookup runs first and already throws), and one present,
+#      correctly shell-quoted and non-empty on BOTH variables but with
+#      semantically wrong or empty values that parse cleanly yet derive a
+#      pattern that cannot recognise its own canonical closing-keyword shape
+#      (#255 review round 2, MR !285 Major finding: this state let real
+#      closing-keyword text like "Closes #123" through completely unrefused).
+#
+# Usage: sh tests/mcp-gitlab-mr.test.sh
+# Exit: 0 and a single OK line on a clean run; a failure lists every failed
+# case and exits non-zero.
+# ---------------------------------------------------------------------------
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$SCRIPT_DIR/.."
+MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab"
+TOOLS_DIR="$MCP_DIR/tools"
+
+for f in mr-create.cjs mr-update.cjs mr-thread-create.cjs mr-thread-reply.cjs mr-thread-resolve.cjs mr-get.cjs mr-list.cjs mr-discussions.cjs; do
+  [ -f "$TOOLS_DIR/$f" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/$f" >&2; exit 1; }
+done
+[ -f "$TOOLS_DIR/lib/mr-support.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/mr-support.cjs" >&2; exit 1; }
+[ -f "$TOOLS_DIR/lib/closing-keywords.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/closing-keywords.cjs" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
+
+WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-mr-test.$$)"
+[ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+RUNNER="$WORK_DIR/run.cjs"
+
+# Written via a single-quoted heredoc so the shell performs NO expansion at
+# all on the Node source below (field-notes.md §3's "a python -c inside
+# double quotes lets the shell eat backtick syntax" trap, sidestepped the
+# same way every other tests/mcp-gitlab-*.test.sh runner already is).
+cat > "$RUNNER" <<'NODE_EOF'
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const toolsDir = process.env.TOOLS_DIR;
+const workDir = process.env.WORK_DIR;
+
+const mrCreate = require(path.join(toolsDir, 'mr-create.cjs'));
+const mrUpdate = require(path.join(toolsDir, 'mr-update.cjs'));
+const mrThreadCreate = require(path.join(toolsDir, 'mr-thread-create.cjs'));
+const mrThreadReply = require(path.join(toolsDir, 'mr-thread-reply.cjs'));
+const mrThreadResolve = require(path.join(toolsDir, 'mr-thread-resolve.cjs'));
+const mrGet = require(path.join(toolsDir, 'mr-get.cjs'));
+const mrList = require(path.join(toolsDir, 'mr-list.cjs'));
+const mrDiscussions = require(path.join(toolsDir, 'mr-discussions.cjs'));
+const closingKeywords = require(path.join(toolsDir, 'lib', 'closing-keywords.cjs'));
+
+const secretsDir = path.join(workDir, 'secrets');
+fs.mkdirSync(secretsDir, { recursive: true });
+const TOKEN = 'test-stub-token-do-not-use-1234567890';
+// A real policy.cjs ROLES value, never an invented one — this whole family
+// now resolves role/host/projectId/secretsDir from the session's own
+// environment (../context.cjs), exactly like every mr_* tool itself does
+// post-#258; there is no "tools/call" argument left to carry a role at all.
+const ROLE = 'architect';
+fs.writeFileSync(path.join(secretsDir, ROLE + '.pat'), TOKEN + '\n', 'utf8');
+
+let failCount = 0;
+const failures = [];
+
+function fail(label, detail) {
+  failCount += 1;
+  failures.push('FAIL [' + label + ']: ' + detail);
+}
+
+function assertTrue(label, cond, detail) {
+  if (!cond) fail(label, detail || 'assertion failed');
+}
+
+// ---- stub GitLab server -------------------------------------------------
+const PROJECT_ID = 1;
+// An MR iid on which the stub deliberately drops a requested position and
+// returns a plain (type:null) note anyway — modelling the exact known
+// failure mode field-notes.md §4 exists to close ("glab api -f
+// 'position[...]=...' ... silently posts a plain, unpositioned note").
+const DROP_ANCHOR_MR_IID = 999;
+
+let nextIid = 100;
+let nextDiscussionId = 1;
+const mrs = new Map(); // iid -> mr object
+const discussionsByMr = new Map(); // iid -> array of discussion objects
+
+function draftFromTitle(title) {
+  return /^draft:|^wip:/i.test(String(title || '').trim());
+}
+
+function makeDiscussion(body, position) {
+  const id = 'disc-' + nextDiscussionId;
+  nextDiscussionId += 1;
+  const note = {
+    id: nextDiscussionId,
+    body,
+    type: position ? 'DiffNote' : null,
+    resolvable: true,
+    resolved: false,
+  };
+  return { id, individual_note: !position, notes: [note] };
+}
+
+const server = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    let parsed = {};
+    try {
+      parsed = bodyText ? JSON.parse(bodyText) : {};
+    } catch (e) {
+      parsed = {};
+    }
+    const urlObj = new URL(req.url, 'http://127.0.0.1');
+    const pathname = urlObj.pathname;
+    const method = req.method;
+    const base = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
+
+    function json(status, obj) {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(obj));
+    }
+
+    // ---- create ------------------------------------------------------
+    if (method === 'POST' && pathname === base) {
+      const iid = nextIid;
+      nextIid += 1;
+      const mr = {
+        id: iid,
+        iid,
+        title: parsed.title,
+        description: parsed.description,
+        source_branch: parsed.source_branch,
+        target_branch: parsed.target_branch,
+        state: 'opened',
+        draft: draftFromTitle(parsed.title),
+        remove_source_branch: parsed.remove_source_branch === true,
+        diff_refs: { base_sha: 'base-sha-1', head_sha: 'head-sha-1', start_sha: 'start-sha-1' },
+        blocking_discussions_resolved: true, // deliberately misleading (field-notes.md §5) — see mr_discussions case
+        web_url: `http://127.0.0.1/mr/${iid}`,
+      };
+      mrs.set(iid, mr);
+      discussionsByMr.set(iid, []);
+      json(201, mr);
+      return;
+    }
+
+    // ---- list ----------------------------------------------------------
+    if (method === 'GET' && pathname === base) {
+      let list = Array.from(mrs.values());
+      const sb = urlObj.searchParams.get('source_branch');
+      const tb = urlObj.searchParams.get('target_branch');
+      const state = urlObj.searchParams.get('state');
+      if (sb) list = list.filter((m) => m.source_branch === sb);
+      if (tb) list = list.filter((m) => m.target_branch === tb);
+      if (state && state !== 'all') list = list.filter((m) => m.state === state);
+      json(200, list);
+      return;
+    }
+
+    const mrMatch = pathname.match(new RegExp('^' + base + '/(\\d+)$'));
+    if (mrMatch) {
+      const iid = Number(mrMatch[1]);
+      const mr = mrs.get(iid);
+      if (!mr) return json(404, { message: 'not found in stub' });
+      if (method === 'GET') return json(200, mr);
+      if (method === 'PUT') {
+        if (parsed.title !== undefined) {
+          mr.title = parsed.title;
+          mr.draft = draftFromTitle(parsed.title);
+        }
+        if (parsed.description !== undefined) mr.description = parsed.description;
+        if (parsed.remove_source_branch !== undefined) mr.remove_source_branch = parsed.remove_source_branch;
+        return json(200, mr);
+      }
+    }
+
+    const discussionsListMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/discussions$'));
+    if (discussionsListMatch) {
+      const iid = Number(discussionsListMatch[1]);
+      if (method === 'POST') {
+        const list = discussionsByMr.get(iid) || [];
+        const dropAnchor = iid === DROP_ANCHOR_MR_IID;
+        const discussion = makeDiscussion(parsed.body, parsed.position && !dropAnchor);
+        list.push(discussion);
+        discussionsByMr.set(iid, list);
+        return json(201, discussion);
+      }
+      if (method === 'GET') {
+        return json(200, discussionsByMr.get(iid) || []);
+      }
+    }
+
+    const discussionMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/discussions/([^/]+)$'));
+    if (discussionMatch) {
+      const iid = Number(discussionMatch[1]);
+      const discId = discussionMatch[2];
+      const list = discussionsByMr.get(iid) || [];
+      const discussion = list.find((d) => d.id === discId);
+      if (!discussion) return json(404, { message: 'not found in stub' });
+      if (method === 'GET') return json(200, discussion);
+      if (method === 'PUT') {
+        // "stubborn-*" discussion ids model a server response this tool must
+        // not silently trust: the PUT succeeds (200) but deliberately does
+        // NOT actually resolve the note, unlike every other discussion id.
+        if (parsed.resolved === true && !discId.startsWith('stubborn-')) {
+          discussion.notes.forEach((n) => {
+            if (n.resolvable) n.resolved = true;
+          });
+        }
+        return json(200, discussion);
+      }
+    }
+
+    const replyMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/discussions/([^/]+)/notes$'));
+    if (replyMatch && method === 'POST') {
+      const iid = Number(replyMatch[1]);
+      const discId = replyMatch[2];
+      const list = discussionsByMr.get(iid) || [];
+      const discussion = list.find((d) => d.id === discId);
+      if (!discussion) return json(404, { message: 'not found in stub' });
+      const note = { id: nextDiscussionId, body: parsed.body, type: null, resolvable: true, resolved: false };
+      nextDiscussionId += 1;
+      discussion.notes.push(note);
+      return json(201, note);
+    }
+
+    json(404, { message: 'not found in stub: ' + method + ' ' + pathname });
+  });
+});
+
+function listen() {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+
+async function main() {
+  const port = await listen();
+  const host = 'http://127.0.0.1:' + port;
+  // Connection facts go through the environment now (../context.cjs), never
+  // a "tools/call" argument (#258) — "base" stays an empty object purely so
+  // every existing "Object.assign({}, base, {...})" call site below keeps
+  // working unchanged.
+  process.env.MCP_GITLAB_HOST = host;
+  process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
+  process.env.MCP_GITLAB_ROLE = ROLE;
+  process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  const base = {};
+
+  // Seed the drop-anchor MR directly on the stub — it exists purely to model
+  // the server-side "position silently dropped" failure mode and is never
+  // created through mr_create.
+  mrs.set(DROP_ANCHOR_MR_IID, {
+    id: DROP_ANCHOR_MR_IID,
+    iid: DROP_ANCHOR_MR_IID,
+    title: 'Draft: pre-seeded for the dropped-anchor case',
+    description: 'n/a',
+    source_branch: 'task/999-drop-anchor',
+    target_branch: 'master',
+    state: 'opened',
+    draft: true,
+    diff_refs: { base_sha: 'base-sha-1', head_sha: 'head-sha-1', start_sha: 'start-sha-1' },
+    blocking_discussions_resolved: true,
+    web_url: 'http://127.0.0.1/mr/' + DROP_ANCHOR_MR_IID,
+  });
+  discussionsByMr.set(DROP_ANCHOR_MR_IID, []);
+
+  // =====================================================================
+  // Case 1: draft enforced even when the caller asks otherwise.
+  // =====================================================================
+  const createRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Add mr_* tools',
+      description: { why: 'Part of the mcp-gitlab MR/thread family.', refs: [255] },
+      draft: false, // "asks otherwise" — must be ignored, never trusted
+    }),
+  );
+  assertTrue('create-not-error', createRes.isError === false, 'unexpected refusal: ' + JSON.stringify(createRes));
+  const createdIidMatch = /!(\d+)/.exec(createRes.content[0].text);
+  const mrIid = createdIidMatch ? Number(createdIidMatch[1]) : null;
+  assertTrue('create-parsed-iid', mrIid !== null, 'could not parse created iid from: ' + createRes.content[0].text);
+  const storedMr = mrs.get(mrIid);
+  assertTrue('create-stub-title-draft-prefixed', /^draft:/i.test(storedMr.title), 'stub stored title: ' + storedMr.title);
+  assertTrue('create-stub-draft-true', storedMr.draft === true, 'stub stored draft=' + storedMr.draft);
+  assertTrue(
+    'create-description-has-refs',
+    storedMr.description.indexOf('Refs: #255') !== -1,
+    'stub stored description: ' + storedMr.description,
+  );
+  assertTrue(
+    'create-blocking-discussions-resolved-misleading',
+    storedMr.blocking_discussions_resolved === true,
+    'test setup: stub MR must report blocking_discussions_resolved:true regardless (field-notes.md §5)',
+  );
+
+  // =====================================================================
+  // Case 2: closing-keyword refusal at create — title, then description.
+  // =====================================================================
+  const mrCountBeforeKeywordCases = mrs.size;
+  const titleKeywordRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Closes #255 add mr tools',
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-refuses-title-closing-keyword', titleKeywordRes.isError === true, 'expected a refusal: ' + JSON.stringify(titleKeywordRes));
+  assertTrue(
+    'create-title-keyword-names-rule',
+    /closing-keyword/i.test(titleKeywordRes.content[0].text),
+    titleKeywordRes.content[0].text,
+  );
+
+  const descKeywordRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Add mr tools',
+      description: { why: 'This Fixes #12 as well.' },
+    }),
+  );
+  assertTrue('create-refuses-description-closing-keyword', descKeywordRes.isError === true, JSON.stringify(descKeywordRes));
+  assertTrue(
+    'create-no-mr-created-on-keyword-refusal',
+    mrs.size === mrCountBeforeKeywordCases,
+    'a refused create still created an MR on the stub',
+  );
+
+  // =====================================================================
+  // Case 3: source-branch naming — refused, task-branch accepted, and a
+  // release-branch accepted too.
+  // =====================================================================
+  const badBranchRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'totally-not-a-conventional-branch',
+      targetBranch: 'master',
+      title: 'Add mr tools',
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-refuses-bad-source-branch', badBranchRes.isError === true, JSON.stringify(badBranchRes));
+  assertTrue('create-bad-branch-names-rule', /source-branch/i.test(badBranchRes.content[0].text), badBranchRes.content[0].text);
+
+  const releaseBranchRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'chore/release-v1.2.3',
+      targetBranch: 'master',
+      title: 'Release v1.2.3',
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-accepts-release-branch', releaseBranchRes.isError === false, JSON.stringify(releaseBranchRes));
+
+  // =====================================================================
+  // Case 3b: NUL-byte rejection (field-notes.md §4 invariant 1) — each tool
+  // implements this check independently (no shared helper), so each is
+  // exercised on its own rather than assuming one covers the rest.
+  // =====================================================================
+  const NUL = String.fromCharCode(0);
+  const mrCountBeforeNulCase = mrs.size;
+  const nulTitleRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Bad title' + NUL,
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-refuses-nul-title', nulTitleRes.isError === true, JSON.stringify(nulTitleRes));
+  assertTrue('create-nul-names-invariant', /NUL byte/.test(nulTitleRes.content[0].text), nulTitleRes.content[0].text);
+  assertTrue('create-no-mr-created-on-nul-refusal', mrs.size === mrCountBeforeNulCase, 'a refused NUL create still created an MR');
+
+  // =====================================================================
+  // Case 4: mr_update — content-only success, and closing-keyword refusal
+  // checked against the FINAL combined title+description either way.
+  // =====================================================================
+  const updateOkRes = await mrUpdate.handler(
+    Object.assign({}, base, { mrIid, description: { why: 'Updated why text.', refs: [255, 262] } }),
+  );
+  assertTrue('update-ok', updateOkRes.isError === false, JSON.stringify(updateOkRes));
+  assertTrue(
+    'update-persisted',
+    mrs.get(mrIid).description.indexOf('Updated why text.') !== -1,
+    'stub description after update: ' + mrs.get(mrIid).description,
+  );
+  assertTrue('update-still-draft', mrs.get(mrIid).draft === true, 'draft flipped by a content-only update');
+
+  const beforeTitleKeywordUpdate = mrs.get(mrIid).title;
+  const updateTitleKeywordRes = await mrUpdate.handler(
+    Object.assign({}, base, { mrIid, title: 'Resolves #255 update' }),
+  );
+  assertTrue('update-refuses-title-closing-keyword', updateTitleKeywordRes.isError === true, JSON.stringify(updateTitleKeywordRes));
+  assertTrue(
+    'update-title-keyword-not-persisted',
+    mrs.get(mrIid).title === beforeTitleKeywordUpdate,
+    'a refused title update still changed the stub',
+  );
+
+  const updateDescKeywordRes = await mrUpdate.handler(
+    Object.assign({}, base, { mrIid, description: { why: 'Implements #12 right here.' } }),
+  );
+  assertTrue('update-refuses-description-closing-keyword', updateDescKeywordRes.isError === true, JSON.stringify(updateDescKeywordRes));
+
+  const updateNothingRes = await mrUpdate.handler(Object.assign({}, base, { mrIid }));
+  assertTrue('update-refuses-nothing-to-update', updateNothingRes.isError === true, JSON.stringify(updateNothingRes));
+  assertTrue('update-nothing-names-reason', /nothing to update/i.test(updateNothingRes.content[0].text), updateNothingRes.content[0].text);
+
+  const beforeNulTitleUpdate = mrs.get(mrIid).title;
+  const updateNulRes = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Bad' + NUL + 'title' }));
+  assertTrue('update-refuses-nul-title', updateNulRes.isError === true, JSON.stringify(updateNulRes));
+  assertTrue('update-nul-not-persisted', mrs.get(mrIid).title === beforeNulTitleUpdate, 'a refused NUL title update still changed the stub');
+
+  // =====================================================================
+  // Case 5: mr_thread_create — positioned success, dropped-anchor failure,
+  // file-level success.
+  // =====================================================================
+  const positionedRes = await mrThreadCreate.handler(
+    Object.assign({}, base, { mrIid, body: 'Please fix this line.', position: { newPath: 'src/foo.js', newLine: 12 } }),
+  );
+  assertTrue('thread-create-positioned-ok', positionedRes.isError === false, JSON.stringify(positionedRes));
+  const positionedDiscussions = discussionsByMr.get(mrIid);
+  const lastPositioned = positionedDiscussions[positionedDiscussions.length - 1];
+  assertTrue('thread-create-positioned-is-diffnote', lastPositioned.notes[0].type === 'DiffNote', JSON.stringify(lastPositioned));
+
+  const droppedAnchorRes = await mrThreadCreate.handler(
+    Object.assign({}, base, {
+      mrIid: DROP_ANCHOR_MR_IID,
+      body: 'This anchor will be silently dropped by the stub.',
+      position: { newPath: 'src/foo.js', newLine: 5 },
+    }),
+  );
+  assertTrue('thread-create-dropped-anchor-fails', droppedAnchorRes.isError === true, JSON.stringify(droppedAnchorRes));
+  assertTrue(
+    'thread-create-dropped-anchor-names-diffnote',
+    /DiffNote/.test(droppedAnchorRes.content[0].text),
+    droppedAnchorRes.content[0].text,
+  );
+
+  const fileLevelRes = await mrThreadCreate.handler(Object.assign({}, base, { mrIid, body: 'A file-level finding.' }));
+  assertTrue('thread-create-file-level-ok', fileLevelRes.isError === false, JSON.stringify(fileLevelRes));
+
+  const discussionCountBeforeNul = (discussionsByMr.get(mrIid) || []).length;
+  const nulThreadRes = await mrThreadCreate.handler(Object.assign({}, base, { mrIid, body: 'Bad' + NUL + 'body' }));
+  assertTrue('thread-create-refuses-nul-body', nulThreadRes.isError === true, JSON.stringify(nulThreadRes));
+  assertTrue(
+    'thread-create-no-discussion-on-nul-refusal',
+    (discussionsByMr.get(mrIid) || []).length === discussionCountBeforeNul,
+    'a refused NUL thread_create still created a discussion on the stub',
+  );
+
+  // =====================================================================
+  // Case 6: mr_thread_reply — never asserts DiffNote.
+  // =====================================================================
+  const discussionForReply = positionedDiscussions[0];
+  const replyRes = await mrThreadReply.handler(
+    Object.assign({}, base, { mrIid, discussionId: discussionForReply.id, body: 'Acknowledged, fixing now.' }),
+  );
+  assertTrue('thread-reply-ok', replyRes.isError === false, JSON.stringify(replyRes));
+  assertTrue(
+    'thread-reply-appended',
+    discussionForReply.notes[discussionForReply.notes.length - 1].body === 'Acknowledged, fixing now.',
+    JSON.stringify(discussionForReply),
+  );
+
+  const replyNoteCountBeforeNul = discussionForReply.notes.length;
+  const nulReplyRes = await mrThreadReply.handler(
+    Object.assign({}, base, { mrIid, discussionId: discussionForReply.id, body: 'Bad' + NUL + 'reply' }),
+  );
+  assertTrue('thread-reply-refuses-nul-body', nulReplyRes.isError === true, JSON.stringify(nulReplyRes));
+  assertTrue(
+    'thread-reply-no-note-on-nul-refusal',
+    discussionForReply.notes.length === replyNoteCountBeforeNul,
+    'a refused NUL thread_reply still appended a note on the stub',
+  );
+
+  // =====================================================================
+  // Case 7: mr_thread_resolve — success, and the "still open after resolve"
+  // refusal against a stub deliberately rigged to no-op on a specific
+  // discussion id (models a server response this tool must not silently
+  // trust).
+  // =====================================================================
+  const resolveRes = await mrThreadResolve.handler(Object.assign({}, base, { mrIid, discussionId: discussionForReply.id }));
+  assertTrue('thread-resolve-ok', resolveRes.isError === false, JSON.stringify(resolveRes));
+  assertTrue(
+    'thread-resolve-persisted',
+    discussionForReply.notes.every((n) => !n.resolvable || n.resolved === true),
+    JSON.stringify(discussionForReply),
+  );
+
+  const stubbornDiscussion = { id: 'stubborn-1', individual_note: true, notes: [{ id: 9001, body: 'stuck', type: null, resolvable: true, resolved: false }] };
+  discussionsByMr.get(mrIid).push(stubbornDiscussion);
+  const stuckResolveRes = await mrThreadResolve.handler(Object.assign({}, base, { mrIid, discussionId: 'stubborn-1' }));
+  assertTrue('thread-resolve-refuses-still-open', stuckResolveRes.isError === true, JSON.stringify(stuckResolveRes));
+  assertTrue(
+    'thread-resolve-still-open-names-reason',
+    /still has an unresolved note/.test(stuckResolveRes.content[0].text),
+    stuckResolveRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 8: mr_discussions — truthful count despite the misleading
+  // blocking_discussions_resolved:true on the MR resource itself.
+  // =====================================================================
+  const discussionsRes = await mrDiscussions.handler(Object.assign({}, base, { mrIid }));
+  assertTrue('discussions-ok', discussionsRes.isError === false, JSON.stringify(discussionsRes));
+  const reportLine = discussionsRes.content[0].text.split('\n')[1];
+  const report = JSON.parse(reportLine);
+  // At this point: discussionForReply is resolved; fileLevelRes's discussion
+  // and the earlier positioned one are still open — at least one unresolved.
+  assertTrue('discussions-unresolved-gt-zero', report.unresolvedCount > 0, JSON.stringify(report));
+  assertTrue(
+    'discussions-resolvable-includes-resolved-one',
+    report.resolvedCount >= 1,
+    JSON.stringify(report),
+  );
+  assertTrue(
+    'mr-still-reports-misleading-flag',
+    mrs.get(mrIid).blocking_discussions_resolved === true,
+    'test setup drifted: the stub MR must still report blocking_discussions_resolved:true',
+  );
+
+  // =====================================================================
+  // mr_get / mr_list smoke tests.
+  // =====================================================================
+  const getRes = await mrGet.handler(Object.assign({}, base, { mrIid }));
+  assertTrue('get-ok', getRes.isError === false, JSON.stringify(getRes));
+  assertTrue('get-returns-iid', JSON.parse(getRes.content[0].text).iid === mrIid, getRes.content[0].text);
+
+  const listRes = await mrList.handler(Object.assign({}, base, { state: 'all' }));
+  assertTrue('list-ok', listRes.isError === false, JSON.stringify(listRes));
+  assertTrue(
+    'list-includes-created-mr',
+    listRes.content[0].text.indexOf('"iid":' + mrIid) !== -1,
+    listRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 9: closing-keywords.cjs fails CLOSED — never silently degrades into
+  // an empty pattern that matches nothing — when the guard script it parses
+  // is absent, unreadable-or-empty, or present but reshaped (#255 review
+  // round 1, MR !285 Minor finding). Each sub-case calls buildHitRegex()
+  // directly with an `guardScriptPath` override (the function's own
+  // documented "oracle use only" escape hatch) so the fixture never touches
+  // the real closing-keyword-guard.sh, and asserts BOTH that it throws
+  // ClosingKeywordSourceError AND that the thrown message names the actual
+  // fixture path passed in — never the module-level GUARD_SCRIPT_PATH
+  // constant, which is exactly the bug the same review round's Minor
+  // finding fixed in extractShellVar.
+  // =====================================================================
+  const guardFixtureDir = path.join(workDir, 'guard-fixtures');
+  fs.mkdirSync(guardFixtureDir, { recursive: true });
+
+  function assertFailsClosed(label, scriptPath) {
+    let threw = null;
+    try {
+      closingKeywords.buildHitRegex(scriptPath);
+    } catch (e) {
+      threw = e;
+    }
+    assertTrue(label + '-throws', threw !== null, 'buildHitRegex(' + scriptPath + ') did not throw — fail-closed behaviour is missing');
+    if (threw === null) return;
+    assertTrue(
+      label + '-is-source-error',
+      threw instanceof closingKeywords.ClosingKeywordSourceError,
+      'wrong error type: ' + (threw && threw.constructor && threw.constructor.name),
+    );
+    assertTrue(
+      label + '-names-real-path',
+      threw.message.indexOf(scriptPath) !== -1,
+      'error did not name the actual fixture path (' + scriptPath + '): ' + threw.message,
+    );
+  }
+
+  // 9a. Absent — no file at all at the given path.
+  const missingGuardPath = path.join(guardFixtureDir, 'does-not-exist.sh');
+  assertFailsClosed('closing-keywords-guard-absent', missingGuardPath);
+
+  // 9b. Unreadable-or-empty — modelled two ways: a path that exists but is a
+  // directory (readFileSync always fails on it, on every platform this
+  // suite runs on, unlike a chmod-based permission case which behaves
+  // differently on Windows vs. POSIX and would not be portable), and a
+  // regular file that exists and reads fine but is empty (parses cleanly as
+  // UTF-8, then fails to find either shell variable — the "empty pattern"
+  // failure mode this whole Task exists to close, never degrading into a
+  // regex that matches nothing).
+  const guardIsADirectory = path.join(guardFixtureDir, 'guard-is-a-directory.sh');
+  fs.mkdirSync(guardIsADirectory, { recursive: true });
+  assertFailsClosed('closing-keywords-guard-unreadable', guardIsADirectory);
+
+  const emptyGuardPath = path.join(guardFixtureDir, 'empty-guard.sh');
+  fs.writeFileSync(emptyGuardPath, '', 'utf8');
+  assertFailsClosed('closing-keywords-guard-empty', emptyGuardPath);
+
+  // 9c. Present but reshaped — the file exists and reads fine, but one of
+  // KEYWORD_RE/REF_RE is not the single-quoted shell assignment
+  // extractShellVar looks for — closing-keyword-guard.sh's own format having
+  // changed underneath this module without a matching update here. Kept as
+  // TWO independent fixtures, each reshaping exactly ONE variable while
+  // leaving the other correct, rather than one fixture reshaping both at
+  // once (#255 review round 2, MR !285 Major finding): buildHitRegex looks
+  // up KEYWORD_RE before REF_RE, so a single combined fixture that broke
+  // both always throws on the KEYWORD_RE lookup and never actually reaches
+  // the REF_RE lookup — a REF_RE-only regression would pass the suite
+  // undetected. Each sub-case below is proven load-bearing on its own (see
+  // the mutation note in each).
+
+  // 9c1. ONLY KEYWORD_RE reshaped (double-quoted instead of single-quoted);
+  // REF_RE is left correct and single-quoted. Proves the KEYWORD_RE lookup's
+  // own throw path independently of REF_RE. Mutation proof: with
+  // extractShellVar's KEYWORD_RE branch changed to swallow the miss and
+  // return '' instead of throwing, this sub-case alone goes from throwing
+  // ClosingKeywordSourceError to returning a (degenerate but non-throwing)
+  // regex — i.e. it fails red the moment that specific branch stops
+  // fail-closing, with REF_RE's own branch untouched.
+  const reshapedKeywordGuardPath = path.join(guardFixtureDir, 'reshaped-keyword-guard.sh');
+  fs.writeFileSync(
+    reshapedKeywordGuardPath,
+    '#!/bin/sh\n' + 'KEYWORD_RE="closes|fixes|resolves|implements"\n' + "REF_RE='#[0-9]+'\n",
+    'utf8',
+  );
+  assertFailsClosed('closing-keywords-guard-reshaped-keyword', reshapedKeywordGuardPath);
+
+  // 9c2. ONLY REF_RE reshaped (renamed to REF_RE_RENAMED); KEYWORD_RE is
+  // left correct and single-quoted, so this fixture reaches the REF_RE
+  // lookup instead of failing earlier on KEYWORD_RE. Proves the REF_RE
+  // lookup's own throw path independently of KEYWORD_RE — the exact case
+  // 9c's combined fixture could not exercise. Mutation proof: with
+  // extractShellVar's REF_RE branch changed to swallow the miss and return
+  // '' instead of throwing, this sub-case alone goes from throwing
+  // ClosingKeywordSourceError to silently building a degenerate,
+  // REF_RE-less pattern (KEYWORD_RE untouched, so it would still parse and
+  // throw here only because of THIS branch specifically) — i.e. it fails
+  // red the moment the REF_RE branch stops fail-closing, exactly the branch
+  // 9c's old combined fixture never reached.
+  const reshapedRefGuardPath = path.join(guardFixtureDir, 'reshaped-ref-guard.sh');
+  fs.writeFileSync(
+    reshapedRefGuardPath,
+    '#!/bin/sh\n' +
+      "KEYWORD_RE='(close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves|resolved|resolving|implement|implements|implemented|implementing)'\n" +
+      "REF_RE_RENAMED='#[0-9]+'\n",
+    'utf8',
+  );
+  assertFailsClosed('closing-keywords-guard-reshaped-ref', reshapedRefGuardPath);
+
+  // =====================================================================
+  // Case 9d: a guard script that exists, reads fine, and is correctly
+  // shell-quoted on BOTH KEYWORD_RE and REF_RE — so extractShellVar finds
+  // both assignments and raises nothing — but whose values are wrong or
+  // empty. buildHitRegex must still refuse this: a pattern that parsed but
+  // cannot recognise its own canonical closing-keyword shape is not a
+  // pattern (#255 review round 2, MR !285 Major finding, confirmed live:
+  // before validateDerivedPattern existed, checkClosingKeywords({title:
+  // 'Closes #123'}) against this exact wrong-values fixture returned
+  // {ok:true} — a real closing keyword would have passed mr_create/
+  // mr_update completely unrefused). Two independent fixtures, mirroring
+  // 9b's own "unreadable-or-empty" pairing: values that are non-empty but
+  // semantically wrong, and values that are empty outright.
+  // =====================================================================
+
+  // 9d1. Well-formed but semantically wrong (non-empty) values.
+  const wrongValuesGuardPath = path.join(guardFixtureDir, 'wrong-values-guard.sh');
+  fs.writeFileSync(
+    wrongValuesGuardPath,
+    '#!/bin/sh\n' + "KEYWORD_RE='totally-unrelated-word'\n" + "REF_RE='xyz-not-a-ref-pattern'\n",
+    'utf8',
+  );
+  assertFailsClosed('closing-keywords-guard-wrong-values', wrongValuesGuardPath);
+  assertTrue(
+    'closing-keywords-guard-wrong-values-would-have-let-closing-text-through',
+    (function () {
+      // Proves this is the exact fail-open buildHitRegex now closes: without
+      // validateDerivedPattern's control check, this fixture's own KEYWORD_RE
+      // ('totally-unrelated-word') and REF_RE ('xyz-not-a-ref-pattern') parse
+      // fine and neither matches real closing-keyword text — i.e. the
+      // degenerate pattern this fixture would derive really does fail to
+      // recognise "Closes #123", which is exactly why buildHitRegex must
+      // refuse it up front rather than hand it back.
+      const degeneratePattern = '\\btotally-unrelated-word\\b:? +.{0,20}xyz-not-a-ref-pattern';
+      const degenerateRegex = new RegExp(degeneratePattern, 'i');
+      return degenerateRegex.test('Closes #123') === false;
+    })(),
+    'test setup drifted: the wrong-values fixture no longer models a pattern that misses real closing-keyword text',
+  );
+
+  // 9d2. Well-formed but empty values.
+  const emptyValuesGuardPath = path.join(guardFixtureDir, 'empty-values-guard.sh');
+  fs.writeFileSync(emptyValuesGuardPath, '#!/bin/sh\n' + "KEYWORD_RE=''\n" + "REF_RE=''\n", 'utf8');
+  assertFailsClosed('closing-keywords-guard-empty-values', emptyValuesGuardPath);
+
+  server.close();
+
+  if (failCount > 0) {
+    process.stderr.write(failures.join('\n') + '\n');
+    process.stderr.write('ERROR: ' + failCount + ' failing case(s)\n');
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    'OK: all mcp-gitlab-mr.test.sh cases passed (draft-enforced-regardless, closing-keyword refusal at ' +
+      'create+update, branch-naming validation, positioned-thread DiffNote assertion + dropped-anchor ' +
+      'failure, unpositioned thread success, reply never asserting DiffNote, thread resolve, truthful ' +
+      'unresolved-discussion count vs. misleading blocking_discussions_resolved, mr_get/mr_list smoke, ' +
+      'closing-keywords.cjs fails closed on an absent/unreadable-or-empty/reshaped-KEYWORD_RE/reshaped-REF_RE/ ' +
+      'wrong-or-empty-values guard script and names the real fixture path in each thrown error)\n',
+  );
+}
+
+main().catch((e) => {
+  process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
+  process.exitCode = 1;
+});
+NODE_EOF
+
+TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"

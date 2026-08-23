@@ -1,0 +1,170 @@
+/*
+ * tools/mr-create.cjs — the "mr_create" tool (#255, child of the mcp-gitlab
+ * server Issue #248). Creates one merge request.
+ *
+ * DRAFT IS SET BY THE SERVER, NEVER REQUESTED BY THE CALLER (#255's own
+ * Scope line). The `draft` input argument is advisory only and its value is
+ * completely IGNORED for behaviour: this tool ALWAYS prefixes the title with
+ * "Draft: " (unless already "Draft:"/"WIP:"-prefixed) before sending it to
+ * GitLab, and refuses to report success if the created MR does not actually
+ * come back marked `draft: true` — a caller cannot get a non-draft MR out of
+ * this tool by passing `draft:false`, by omitting `draft`, or by pre-writing
+ * a title GitLab would not itself recognize as a draft title.
+ *
+ * SOURCE/TARGET VALIDATED AGAINST THE BRANCH NAMING RULES: `sourceBranch`
+ * must match this project's task-branch or release-branch pattern
+ * (delegated to policy.cjs, never a second copy — see
+ * tools/lib/mr-support.cjs's own header).
+ *
+ * DESCRIPTION ASSEMBLED FROM PARTS, never accepted as a single opaque
+ * pre-rendered string — see tools/lib/mr-support.cjs's composeMrDescription
+ * for the shape and why it is NOT policy.cjs's Issue/Task-only
+ * renderDescription.
+ *
+ * CLOSING-KEYWORD REFUSAL on the FINAL title+description (after the Draft
+ * prefix is applied), reusing tooling/closing-keyword-guard.sh's own keyword
+ * rule (tools/lib/closing-keywords.cjs) rather than a second copy of the
+ * list — workflow.md §6: "Reference every tracker item as plain #<iid> ...
+ * never Closes/Fixes/Resolves/Implements."
+ *
+ * Byte safety and the mandatory post-write verification (field-notes.md §4
+ * invariants 2-4) are delegated to gitlab.cjs's own `verify` mechanic; this
+ * tool adds invariant 1 (refusing a NUL byte) itself, since gitlab.cjs's
+ * `verify` only compares text it is told to compare, and NUL is a use case
+ * nothing in this family supports.
+ *
+ * Connection facts (host/projectId/role/secretsDir) come from the session's
+ * own environment, via ../context.cjs — never a "tools/call" argument
+ * (#258, session identity). This tool's inputSchema carries no such
+ * property; a stray one in a caller's arguments object is simply unread.
+ */
+
+'use strict';
+
+const ctxLib = require('../context.cjs');
+const { composeMrDescription, validateSourceBranchName } = require('./lib/mr-support.cjs');
+const { checkClosingKeywords } = require('./lib/closing-keywords.cjs');
+
+const DRAFT_PREFIX_RE = /^(draft:|wip:)/i;
+
+function ensureDraftTitle(title) {
+  return DRAFT_PREFIX_RE.test(title.trim()) ? title : `Draft: ${title}`;
+}
+
+function containsNul(value) {
+  return typeof value === 'string' && value.indexOf(String.fromCharCode(0)) !== -1;
+}
+
+module.exports = {
+  name: 'mr_create',
+  description:
+    'Creates one merge request. The server ALWAYS creates it as a Draft, regardless of any "draft" ' +
+    'argument or of the caller\'s own title text — a caller cannot obtain a non-draft MR from this tool. ' +
+    'sourceBranch must match this project\'s task-branch or release-branch naming pattern. The ' +
+    'description is assembled from validated parts (why + optional refs), never accepted as a single ' +
+    'opaque string. Refuses if the final title or description carries a closing-keyword reference ' +
+    '(Closes/Fixes/Resolves/Implements #N) — reference tracker items as plain "#N" instead.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      sourceBranch: {
+        type: 'string',
+        description: 'Must match this project\'s task-branch or release-branch naming pattern.',
+      },
+      targetBranch: { type: 'string', description: 'Usually the repository\'s default branch.' },
+      title: {
+        type: 'string',
+        description: 'MR title, English only. The server always creates the MR as a Draft regardless of this value.',
+      },
+      description: {
+        type: 'object',
+        description: 'Description assembled from parts, English only — no language header, no depends-on block (MR-only rule, workflow.md §6).',
+        properties: {
+          why: { type: 'string', description: 'The required English body — why this MR exists.' },
+          refs: {
+            type: 'array',
+            items: { type: 'integer' },
+            description: 'Optional bare iids to mention, rendered as a trailing "Refs: #N, #M" line.',
+          },
+        },
+        required: ['why'],
+        additionalProperties: false,
+      },
+      draft: {
+        type: 'boolean',
+        description: 'Advisory only — its value is IGNORED. The server always creates this MR as a Draft regardless (workflow.md §6).',
+      },
+    },
+    required: ['sourceBranch', 'targetBranch', 'title', 'description'],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const a = args || {};
+
+    if (typeof a.sourceBranch !== 'string' || a.sourceBranch.trim() === '') return refusal('"sourceBranch" is required.');
+    if (typeof a.targetBranch !== 'string' || a.targetBranch.trim() === '') return refusal('"targetBranch" is required.');
+    if (typeof a.title !== 'string' || a.title.trim() === '') return refusal('"title" is required.');
+
+    const branchResult = validateSourceBranchName(a.sourceBranch);
+    if (!branchResult.ok) return refusal(`(${branchResult.rule}) ${branchResult.reason}`);
+
+    const descResult = composeMrDescription(a.description || {});
+    if (!descResult.ok) return refusal(`(${descResult.rule}) ${descResult.reason}`);
+
+    const finalTitle = ensureDraftTitle(a.title);
+
+    if (containsNul(finalTitle) || containsNul(descResult.text)) {
+      return refusal('title/description must not contain a NUL byte (field-notes.md §4 invariant 1).');
+    }
+
+    const closingResult = checkClosingKeywords({ title: finalTitle, description: descResult.text });
+    if (!closingResult.ok) return refusal(`(${closingResult.rule}) ${closingResult.reason}`);
+
+    return ctxLib.asToolResult(async () => {
+      const { client, projectId } = ctxLib.getClient();
+
+      const res = await client.rest({
+        method: 'POST',
+        path: ctxLib.projectPath(projectId, '/merge_requests'),
+        body: {
+          source_branch: a.sourceBranch,
+          target_branch: a.targetBranch,
+          title: finalTitle,
+          description: descResult.text,
+          remove_source_branch: true,
+        },
+        verify: {
+          expected: descResult.text,
+          refetch: {
+            method: 'GET',
+            path: (writeJson) => ctxLib.projectPath(projectId, `/merge_requests/${writeJson.iid}`),
+            extract: (json) => json.description,
+          },
+        },
+      });
+
+      if (res.json.draft !== true) {
+        return refusal(
+          `GitLab did not mark the created MR (!${res.json.iid}) as a draft — refusing to report success for a ` +
+            'non-draft MR (workflow.md §6: the implementing role MUST NOT mark an MR ready).',
+        );
+      }
+
+      return {
+        isError: false,
+        content: [
+          {
+            type: 'text',
+            text:
+              `OK: mr_create created !${res.json.iid} (draft) — ${res.json.web_url || ''}\n` +
+              JSON.stringify({ iid: res.json.iid, draft: res.json.draft, source_branch: res.json.source_branch, target_branch: res.json.target_branch }),
+          },
+        ],
+      };
+    });
+  },
+};
+
+function refusal(reason) {
+  return { isError: true, content: [{ type: 'text', text: `ERROR: mr_create refused: ${reason}` }] };
+}

@@ -158,7 +158,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v1.27.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.0.0    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -320,7 +320,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — five hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — six hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
@@ -729,6 +729,21 @@ ends. The guard only ever fires on `process.platform === 'win32'`; on a POSIX ho
 immediately and never denies anything. There is no deny-without-a-replacement: the denial message points
 at a scoped path (`find /c/dev/<project> -name "*.md"`) or at `rg --files` / the Glob and Grep tools,
 none of which touch the registry mapping.
+
+### Direct GitLab access is blocked
+
+A `PreToolUse` hook (`gitlab-fence.cjs`, matched on the `Bash` tool) **denies the tool call outright** —
+not a warning — for three things, in every session, the interactive one included: a `glab` invocation, a
+`curl`/`wget` call reaching the project's GitLab host directly (discovered from `.mcp.json`'s own
+`MCP_GITLAB_HOST` values — see [`docs/mcp-gitlab.md`](docs/mcp-gitlab.md) if you vendored the `mcp-gitlab`
+server), and a command that reads a PAT file under the secrets directory. Each refusal names the
+`mcp__mcp-gitlab-<role>__*` tool to use instead. The only carve-out is `git` itself — the MCP does not
+cover a real working tree, and the credential half of that is `tooling/git-credential-agent.sh`'s job, not
+this hook's. There is no session-type exemption, on purpose: a `PreToolUse` hook's payload carries no
+field identifying a sub-session in the first place, so there was nothing to carve an interactive session
+out with even if that were wanted. The only bypass is a human running the command by hand, in a genuinely
+external terminal — pasting it back into the session with `!` still goes through the Bash tool and is
+still denied.
 
 ### The human gates are already there
 

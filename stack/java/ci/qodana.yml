@@ -78,26 +78,34 @@
 # this design originally existed to cut.
 #
 # What this job deliberately does NOT carry (stack/java/README.md, "What
-# stays project-specific"): the inspection profile, the baseline, and the
-# known-noise triage list. Qodana's own config file, `qodana.yaml` at the
-# consumer's repository root, is where those live — auto-discovered by the
-# `qodana` CLI with no flag from this job, exactly as before.
+# stays project-specific"): the inspection profile and the known-noise
+# triage list. Qodana's own config file, `qodana.yaml` at the consumer's
+# repository root, is where those live — auto-discovered by the `qodana`
+# CLI with no flag from this job, exactly as before. The baseline is NOT on
+# that list any more (Task #223) — see the next paragraph for why.
 #
-# The baseline is load-bearing now, not flavour: workflow.md §12 step 5
-# makes it the formal deferral mechanism of the release-hardening triage — a
-# finding is postponed by filing a `kind::bug` Task AND recording it in the
-# check's own baseline, never by merging past a red pipeline. This job
-# supports that outcome through the SAME channel as the profile and the
-# known-noise list above, and deliberately no second one: a consumer records
-# its baseline (Qodana's own `baseline:` key, pointing at a stored
-# SARIF/inspection snapshot) in its own `qodana.yaml`, auto-discovered the
-# same way. No `--baseline` CLI flag is added to `script:` below, and no
-# `.java-qodana-project` variable threads one in — `qodana.yaml` already
-# carries this, and one baseline channel is the point, for the same reason
-# there is one place for the inspection profile rather than two that could
-# disagree about which findings are already deferred. A consumer that writes
-# no `qodana.yaml` gets no baseline (Qodana's own default), same as before —
-# that absence is the consumer's choice, never this job's.
+# The baseline deferral channel is a CLI flag threaded through an optional
+# job variable, NOT a `qodana.yaml` key (Task #223, superseding this job's
+# earlier "one baseline channel, and it isn't this one" stance). Measured
+# against jetbrains/qodana-jvm-community:2026.2 — the pinned image family
+# this job supports: `qodana.yaml`'s own `baseline:` key does not exist on
+# that image and hard-fails the run at config load, before a single
+# inspection runs (`Unexpected keys in qodana.yaml: [baseline]`) — strictly
+# worse than carrying no baseline channel at all. The channel the linter
+# actually reads is `qodana scan`'s own `--baseline <path>` CLI flag
+# (confirmed via `qodana scan --help` and verified end to end: `--baseline
+# <sarif>` against a SARIF already recording a finding reports `NEW: 0` for
+# it, on that same pinned image). This job threads that flag behind
+# QODANA_BASELINE (see `.java-qodana-defaults`' own `variables:` block
+# below): empty by default, so an unset value omits the flag entirely and
+# nothing changes for a consumer with no baseline — the same "absent costs
+# nothing" shape as QODANA_REPORTS_PUBLIC_URL above. workflow.md §12 step 5
+# still makes deferral formal: a finding is postponed by filing a
+# `kind::bug` Task AND pointing QODANA_BASELINE at a stored SARIF/inspection
+# snapshot recording it, never by merging past a red pipeline. A consumer
+# that sets no QODANA_BASELINE gets no baseline (Qodana's own default, flag
+# omitted), same as before — that absence is the consumer's choice, never
+# this job's.
 #
 # Community linter image — pinned by the CONSUMER, not by this layer
 # (see stack/java/README.md's "Parameterizing java-qodana" and
@@ -227,6 +235,15 @@
     # honest state for "nothing is published anywhere public yet". Set
     # through either parameterization channel once a report host exists.
     QODANA_REPORTS_PUBLIC_URL: ""
+    # Optional, empty by default (Task #223). Threads `qodana scan`'s own
+    # `--baseline` CLI flag — the deferral channel verified against
+    # jetbrains/qodana-jvm-community:2026.2, see the header above; a
+    # `qodana.yaml` `baseline:` key does NOT work on that image. Set to a
+    # path (inside the consumer's own repository checkout, e.g. a committed
+    # SARIF/inspection snapshot) to defer findings already recorded there;
+    # left empty, the flag is omitted from the `script:` invocation below
+    # entirely, so a consumer with no baseline sees no change at all.
+    QODANA_BASELINE: ""
 
 java-qodana:
   # Defaults first, project hook second — see the header above; reversing
@@ -313,11 +330,26 @@ java-qodana:
       # actually exist — without it Qodana writes only the raw
       # SARIF/inspection XML. QODANA_TOKEN is never set (see the header
       # above): the run stays fully offline.
+      #
+      # --baseline is appended only when QODANA_BASELINE is actually set
+      # (Task #223, see the header's baseline paragraph and
+      # .java-qodana-defaults' own variables: block for QODANA_BASELINE
+      # itself) — an unset/empty value must omit the flag entirely rather
+      # than pass `--baseline ""`, since a consumer with no baseline must
+      # see byte-for-byte the same invocation as before this flag existed.
       set +e
-      qodana \
-        --results-dir "$CI_PROJECT_DIR/qodana" \
-        --cache-dir /tmp/qodana-cache \
-        --save-report
+      if [ -n "$QODANA_BASELINE" ]; then
+        qodana \
+          --results-dir "$CI_PROJECT_DIR/qodana" \
+          --cache-dir /tmp/qodana-cache \
+          --save-report \
+          --baseline "$QODANA_BASELINE"
+      else
+        qodana \
+          --results-dir "$CI_PROJECT_DIR/qodana" \
+          --cache-dir /tmp/qodana-cache \
+          --save-report
+      fi
       QODANA_EXIT=$?
       set -e
     - |

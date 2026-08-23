@@ -36,8 +36,9 @@ next reader will "fix" it.
 ## No project-specific deviations
 
 This project has modules and follows the vendored model (`.claude/module-lifecycle.md` §0-§5) as
-written. Its module map and each module's Active/Frozen state are **not** deviations and are **not**
-recorded here — they live where `.claude/project_params.md` ("Document set of record") says.
+written. Its module map, each module's Active/Frozen state, and its Bucket-B decision ledger
+(`module-lifecycle.md` §4) are **not** deviations and are **not** recorded here — they live where
+`.claude/project_params.md` ("Document set of record") says, next to the module map they sit beside.
 
 Delete this section as soon as you write a real override below.
 
@@ -70,4 +71,16 @@ The freeze decision is recorded in `<which document>`.
 
 On a Frozen module, `<which class of Bucket-B finding>` blocks after all: `<why — e.g. it is the one
 judgment call this project cannot afford to defer>`.
+
+## 4. Review Closure: Bucket A / Bucket B — the ledger's location
+
+This project's Bucket-B decision ledger is kept `<where, if not where "Document set of record" already
+says — e.g. inline in this file, right below this line, when the project has no other module-map
+document to put it beside>`.
+
+### `<module::name>` ledger
+
+| Date | Finding | Decision | Rationale | Decided by |
+|---|---|---|---|---|
+| `<YYYY-MM-DD>` | `<one-line finding>` | closed-by-decision / WONTFIX | `<one-line reason>` | `<who>` |
 -->

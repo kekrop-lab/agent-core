@@ -93,6 +93,39 @@ not a ban on touching the code; it is where review stops.
    A module with no oracle **cannot be frozen** — narrowing review to an empty bucket is not narrowing,
    it is disabling review.
 4. Its public contract is documented where the document set of record says it belongs.
+5. **The last review recorded zero open Blocker and zero open Major findings**, on the canonical
+   four-level severity scale (`reviewer/SKILL.md` §5, `qa/SKILL.md` §5): Blocker / Critical / Major /
+   Minor. Of the criteria in this list, this is the one that can be **checked against a number** instead
+   of judged — it names an exact count, not a qualitative state.
+6. **The module's public API surface has been reviewed once, specifically for naming and contract
+   stability** — a distinct pass from criterion 4's documentation, and from the correctness-only pass
+   recommended below. Like its siblings in this list, this pass leaves a trace: recorded as a ledger
+   entry (§4) or a Task/MR reference on the freeze proposal.
+7. **Every remaining Bucket-B item is explicitly resolved** — either a `closed-by-decision` or a
+   `WONTFIX` entry in the module's decision ledger (§4), each carrying a one-line rationale. No open
+   Bucket-B item silently survives a freeze: an item nobody has closed either way is not evidence the
+   module is ready, it is evidence nobody has looked yet.
+
+**Freeze order — fixed, in this sequence, not left to the freezer's discretion:**
+
+1. Land the final batch resolving what is still open **by decision, not by another round of
+   iteration** — clearing remaining Bucket-B items into the ledger (§4) as `closed-by-decision` or
+   `WONTFIX` entries (criterion 7), not by re-reviewing them again hoping for a different verdict.
+2. Encode the recurring Bucket-A invariants as green tests — turning criterion 3's oracle from a
+   declared property into one that is actually exercised.
+3. Run the documentation pass over the module's public surface (criteria 4 and 6).
+4. Only then mark the module Frozen.
+
+**Why this order, and not some other order that touches the same four things.** Silencing the reviewer —
+landing the decision batch, step 1 — before the automated safety net of step 2 exists does not close
+Bucket A, it hides it: a Bucket-A finding with no oracle behind it yet is still open, whatever a
+reviewer was told to stop reporting.
+
+**Recommended: a correctness-only review pass immediately before freezing.** Ignore style and
+documentation for this one pass; hunt only for correctness defects against the module's contract. A
+clean pass is the evidence that what remains genuinely is Bucket B — judgment, not a correctness gap
+wearing Bucket B's label because nobody looked hard enough. This pass is recommended, not itself an
+entry criterion: a project that wants it as a hard gate says so in `module-lifecycle_overrides.md` §3.
 
 **Who.** The **Architect** proposes the freeze, and it is surfaced to the user like a release cut — a
 freeze is a deliberate, recorded decision, never a silent one. The new state goes on the module map
@@ -129,6 +162,31 @@ On a Frozen module the Reviewer still **opens** the Bucket-B thread — the trac
 immediately **self-resolves** it as non-blocking (`reviewer/SKILL.md` §5), then names it in the final
 summary to the Architect, who decides whether it earns its own Task. It never becomes a rework round
 against the current MR.
+
+**The Bucket-B decision ledger.** A Bucket-B finding closed **by decision** rather than by an oracle
+does not simply vanish once its thread is self-resolved — it is recorded, so a freeze can be audited
+later and the same finding is never re-reported against a module that has already settled it. Each
+entry names, at minimum:
+
+* the module and the finding, in one line — specific enough that a later reviewer recognizes it as the
+  same finding, not a fresh one that merely reads similarly;
+* the decision — **closed-by-decision** (accepted as-is, not going to change) or **`WONTFIX`** — and its
+  one-line rationale (§3's entry criterion 7);
+* who decided it, and when.
+
+**A re-open (§5) that touches the same module adds to the ledger; it never edits or removes an existing
+entry.** Where a re-open's own scope would otherwise call a prior decision back into question, the
+re-open states explicitly which entries it does **not** reopen — silence is not evidence a decision
+still holds, an explicit statement is.
+
+**A reviewer MUST NOT re-report a finding already present in the module's ledger against that module
+while it is Frozen** — checking the ledger before opening a Bucket-B thread is part of this section's
+Frozen-module review closure, exactly as checking the oracle is part of Bucket A's. This is the rule the
+ledger exists to buy: without it, the ledger is a diary nobody consults and every freeze re-litigates
+the findings the previous one already settled.
+
+**Where a project keeps its ledger is a project fact**, recorded in `module-lifecycle_overrides.md`,
+next to the module map it sits beside (§1).
 
 **Two rules that keep this honest:**
 

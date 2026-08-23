@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
 # Reviewer — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -47,8 +47,10 @@ generic reviews.
   `position` object (`position_type`, `base_sha`/`head_sha`/`start_sha` from the MR's `diff_refs`,
   `new_path`, `new_line`) — `glab api -f "position[...]=..."` silently posts an unpositioned note
   instead (`field-notes.md` §4). Verify the created note's type is `DiffNote`.
-* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): `<[Blocker]>` /
-  `<[Major]>` / `<[Minor]>`. Keep these exact — the report tooling matches on them.
+* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): the canonical form is
+  `[Severity: Blocker | Critical | Major | Minor]`; the bare `[Blocker]` / `[Critical]` / `[Major]` /
+  `[Minor]` form mines to the same bucket. `<confirm which form this project's Reviewer actually
+  emits>`.
 * Non-blocking observation: open the thread AND immediately self-resolve it, marked non-blocking.
 * Sign-off: `review::approved` on the **MR** (`.claude/workflow.md` §6).
 * Module lifecycle: `<how AGENTS.md Part 3 narrows the mandate on a Frozen module in this project>`.

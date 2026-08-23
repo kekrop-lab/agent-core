@@ -1,17 +1,28 @@
 # Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
 
 Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
-not project facts. Every consumer of this stack re-learns the same handful of silent traps (wrong
-API shape returns 200 but does nothing, shell quoting eats a subject line, a shared credential file
-gets clobbered by a parallel session); this file exists so nobody re-learns them per project. It is a
-mandatory read before any tracker mutation, any git/glab CLI operation, or the first potentially
-long-running or filesystem-wide shell command of a session (manifesto.md §9, the field-notes read
-gate) — read it once per session, not once per call.
+not project facts. When an agent is dispatched into a Claude Code session, it uses the MCP server
+(`tooling/mcp-gitlab/`, `docs/mcp-gitlab.md`) for all GitLab operations; the shell-based mechanics
+below are for humans at a terminal and for CI pipelines outside the MCP infrastructure. Every consumer
+of this stack re-learns the same handful of silent traps (wrong API shape returns 200 but does nothing,
+shell quoting eats a subject line, a shared credential file gets clobbered by a parallel session); this
+file exists so nobody re-learns them per project. It is a mandatory read before any terminal-based
+tracker mutation or git/glab CLI operation, or the first potentially long-running or filesystem-wide
+shell command of a session (manifesto.md §9, the field-notes read gate) — read it once per session, not
+once per call.
 
 Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
 consumer's own docs. Everything below is true regardless of which project you are working in.
 
 ## 1. GitLab work items (Issues/Tasks) via GraphQL
+
+**For agents dispatched into a session:** All of the mechanics below — GraphQL-only creation, hierarchy
+widget reads, `workItemCreate` details, label-mutation ordering — are handled by the MCP tools
+(**`work_item_create`**, **`work_item_update`**, **`work_item_children`**, **`item_close`**,
+**`label_add`**/**`label_remove`**, **`labels_ensure`**, **`status_transition`**). A role in Claude
+Code never reads these section's command-line details — it uses the tools instead. The bullets below
+explain why the server handles these operations the way it does, for understanding and for humans
+operating at a terminal outside the session.
 
 * **Tasks are GraphQL-only.** The REST issues API cannot create or move a work item of type Task
   ("Moving 'Task' is not supported") — use GraphQL `workItemCreate` (`workItemTypeId`, `hierarchyWidget:
@@ -46,6 +57,13 @@ consumer's own docs. Everything below is true regardless of which project you ar
   the non-ASCII case).
 
 ## 2. Non-ASCII / multiline content over `glab`
+
+**For agents dispatched into a session:** Content passed to MCP tools is handled through the tool's own
+input schema and is **guaranteed byte-safe** — the MCP server itself (**`mr_thread_create`**,
+**`comment_post`**, **`mr_update`**, etc.) manages the encoding boundaries and verifications this
+section describes. A dispatched role never assembles a `-f` argument or manages a body file; it simply
+calls the tool with the text it has. The bullets below explain the shell-level traps a human at a
+terminal must navigate, and why the MCP layer eliminates them.
 
 * **Prefer a POSIX shell (e.g. the Bash tool) over PowerShell for tracker mutations.** PowerShell's
   native-arg handling breaks multiline values — a description with newlines splits into several argv
@@ -87,21 +105,29 @@ consumer's own docs. Everything below is true regardless of which project you ar
 
 ## 4. Inline (positioned) MR discussion threads — the proven byte-safe recipe
 
-* **`glab api -f "position[...]=..."` on the MR discussions endpoint does NOT error — it silently
-  posts a plain, unpositioned note instead of an inline DiffNote.** For a real inline thread anchored
-  to a diff line, POST with `curl` (or an equivalent client that sends a real nested JSON body) with a
-  properly nested `position` object (`position_type`, `base_sha`/`head_sha`/`start_sha` from the MR's
-  `diff_refs`, `new_path`, `new_line`). Verify the created note's type is DiffNote. Plain (unpositioned)
-  threads via `glab api -f` are fine for file-level findings; resolving an existing thread
-  (`PUT .../discussions/<id>?resolved=true`) works fine either way.
+**For agents dispatched into a session:** MR discussion threads are created, replied to, and resolved
+via the MCP tools (**`mr_thread_create`**, **`mr_thread_reply`**, **`mr_thread_resolve`**). These tools
+REPLACE the shell mechanics below entirely — they handle positioning, the byte-safety invariants this
+section describes, and the DiffNote type verification that the shell path struggles with. An agent never
+reads the details below; it calls the tool. For human operations outside Claude Code, or for CI pipelines
+not using the MCP path, the mechanics here document what goes wrong and how to do it correctly.
+
+The shell-level story (kept for humans and historical context): **`glab api -f "position[...]=..."` on
+the MR discussions endpoint does NOT error — it silently posts a plain, unpositioned note instead of an
+inline DiffNote.** For a real inline thread anchored to a diff line, POST with `curl` (or an equivalent
+client that sends a real nested JSON body) with a properly nested `position` object (`position_type`,
+`base_sha`/`head_sha`/`start_sha` from the MR's `diff_refs`, `new_path`, `new_line`). Verify the
+created note's type is DiffNote. Plain (unpositioned) threads via `glab api -f` are fine for
+file-level findings; resolving an existing thread (`PUT .../discussions/<id>?resolved=true`) works fine
+either way.
 
 * **A note body can be silently corrupted on the way in — an implicit-encoding boundary the caller
   never sees — while the API still answers 201 Created.** This happens in the shell/argv layer, not
   the HTTP layer: a body built inline in a shell argument or passed through a process boundary without
   explicit byte-level discipline can lose content or gain mojibake, and a `201` response is never
-  evidence the reviewer's or QA's words actually reached the human they were written for. The proven
-  recipe is implemented in `tooling/post-mr-note.sh` — use that, or if implementing your own, adhere
-  to its five invariants:
+  evidence the reviewer's or QA's words actually reached the human they were written for. For humans
+  operating at a terminal (outside Claude Code), the proven recipe is implemented in
+  `tooling/post-mr-note.sh` — use that, or if implementing your own, adhere to its five invariants:
 
   1. **Body lives in a UTF-8 no-BOM file, never built inline.** It must not contain a NUL byte (0x00):
      a POSIX shell cannot carry a NUL byte through command substitution unchanged — it is silently
@@ -147,12 +173,18 @@ consumer's own docs. Everything below is true regardless of which project you ar
   invariant 5's `DiffNote` assertion does not apply to a reply and must not fire for it — a reply is
   never anchored on its own, only the discussion it replies into can be.
 
-  Use `tooling/post-mr-note.sh` with the interface documented in its usage block; do not restate those
-  flags here — the script's own usage block is their single source. A consumer's Reviewer or QA
-  `project_patterns.md` should reference the script by name and version (a vendored `tooling/` file) rather
-  than pasting a skeleton that drifts.
+  For humans and CI (outside Claude Code's session), use `tooling/post-mr-note.sh` with the interface
+  documented in its usage block; do not restate those flags here — the script's own usage block is their
+  single source. A consumer's own documentation should reference the script by name and version (a
+  vendored `tooling/` file) rather than pasting a skeleton that drifts. **Agents dispatched into a
+  session MUST use the MCP tools instead** — they are the only path where the shell/encoding hazards
+  this section describes are eliminated by design.
 
 ## 5. Merging & closing
+
+**For agents dispatched into a session:** Merging is handled by the MCP tool **`mr_merge`**, which
+manages the SHA requirement and the merge gate details this section describes. The bullets below explain
+the MR merge mechanics for humans and CI operating at a terminal outside the session infrastructure.
 
 * **The MR's REST `blocking_discussions_resolved` is truthful only where the project requires all
   threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`); with that setting
@@ -226,24 +258,35 @@ consumer's own docs. Everything below is true regardless of which project you ar
   Standing rule: never `git config user.*` and never `git remote set-url` in a shared checkout or
   linked worktree. Identity and the push credential go inline, per invocation, instead — export
   `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` in the same shell
-  invocation as each `git commit`. For each `git push`, do not push a bare credentialed URL
-  (`git push http://<user>:<token>@<host>/<path>.git <branch>`) — it sends the commits but does not
-  update the `origin/<branch>` remote-tracking ref, since no named remote maps an anonymous URL, so
-  `git status -sb` keeps reporting `[ahead N]` after a successful push. Instead set the push URL inline
-  for that one invocation only: `git -c remote.origin.pushurl='http://<user>:<token>@<host>/<path>.git'
-  push origin <branch>` — this pushes through the named `origin` remote (tracking ref updates, status
-  reads clean) while writing nothing to `.git/config`; the `-c` value lives only for that one process.
-  This is the mechanic the agent-defs already wire.
-* **A configured `credential.helper` can override that inline URL's own credentials and make the push
-  above fail with `HTTP Basic: Access denied` even though the token is valid.** The symptom is
-  misleading: it reads exactly like a bad or expired token, so the natural next moves — re-check the
-  token, re-read the PAT file, suspect the role's permissions — all cost time and change nothing,
-  because none of them is the cause. The actual cause is a credential helper (Git Credential Manager is
-  the common case on a Git-for-Windows install, but any `credential.helper` entry can do it)
-  intercepting the authentication and supplying its own stored credential instead of the userinfo
-  carried in the push URL. Fix by disabling the helper for that one invocation, alongside the inline
-  push URL, writing nothing to any config: `git -c credential.helper= -c
-  remote.origin.pushurl='http://<user>:<token>@<host>/<path>.git' push origin <branch>`.
+  invocation as each `git commit`.
+* **Never put the token on the `git push` command line, in ANY form — not a bare credentialed URL
+  (`git push http://<user>:<token>@<host>/<path>.git <branch>`), and not a `pushurl` carrying it either
+  (`git -c remote.origin.pushurl='http://<user>:<token>@<host>/<path>.git' push origin <branch>`).**
+  Either form puts the literal token in the session transcript and in the machine's process list,
+  where any other process on the host can read it (`ps`) — and the bare-URL form has a second, older
+  defect on top: it sends the commits but does not update the `origin/<branch>` remote-tracking ref,
+  since no named remote maps an anonymous URL, so `git status -sb` keeps reporting `[ahead N]` after a
+  successful push. Route the push through a **read-only git credential helper**
+  (`tooling/git-credential-agent.sh`) instead: it answers git's own `get` protocol on stdin/stdout by
+  reading the acting role's PAT file directly, and refuses `store`/`erase` outright (it is a view onto
+  an existing secret, never a credential manager) — the token never appears as a command-line argument
+  anywhere, on this process or its parent, because it is read from a file, not passed as one:
+  `git -c credential.helper= -c credential.helper='!"<absolute-path-to>/tooling/git-credential-agent.sh"
+  "<host>[:<port>]" "<pat-file>"' push origin <branch>` — this still pushes through the named `origin`
+  remote (tracking ref updates, status reads clean) while writing nothing to `.git/config`; the `-c`
+  values live only for that one process. The helper also refuses to answer for any host other than the
+  one it was invoked for, so a `credential.helper` entry that ends up applying more broadly than
+  intended can never leak the token to an unrelated remote.
+* **A pre-existing `credential.helper` can still intercept the request before this one runs, and
+  answer with its own stored credential instead**, making the push above fail with
+  `HTTP Basic: Access denied` even though the token is valid. The symptom is misleading: it reads
+  exactly like a bad or expired token, so the natural next moves — re-check the token, re-read the PAT
+  file, suspect the role's permissions — all cost time and change nothing, because none of them is the
+  cause. The actual cause is a credential helper (Git Credential Manager is the common case on a
+  Git-for-Windows install, but any pre-existing `credential.helper` entry can do it) answering first.
+  The leading `-c credential.helper=` in the invocation above is exactly the fix — it resets whatever
+  helper list is already configured before the second `-c` installs ours as the only entry for that one
+  process, writing nothing to any config either way.
 * **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
   the checked-out branch and uncommitted edits of one session can be clobbered by another. Isolate each
   concurrent repo-writing session with its own worktree, or serialize the dispatches; a single
@@ -253,11 +296,53 @@ consumer's own docs. Everything below is true regardless of which project you ar
 * **A linked worktree is a fresh checkout: the repository's git-ignored files are NOT in it.** `git
   worktree add` materializes tracked content only, so everything deliberately kept out of version
   control — credential/token files, the local agent configuration, caches — is simply absent from the
-  new directory. A role dispatched there then hits its own identity fail-stop ("agent identity not
-  configured") for a reason that has nothing to do with its token being wrong or expired: the file is
-  merely missing, and the honest response is never to fall through to an ambient shared credential.
-  Whoever creates the worktree copies the git-ignored files the dispatched roles read into it **before**
-  dispatching anything; which files those are is a project fact, recorded in `project_params.md`.
+  new directory. Whoever creates the worktree copies the git-ignored files the dispatched roles read
+  into it **before** dispatching anything; which files those are is a project fact, recorded in
+  `project_params.md`. **The PAT file(s) under `secrets/gitlab/` are the one deliberate exception** — see
+  the next bullet: a role resolves its own credential itself, from `git`, and needs nothing copied in
+  for that specifically.
+* **A role dispatched into a linked worktree needs no PAT file copied into it — resolve the secrets
+  directory itself, from `git`, instead of assuming a worktree-local copy.** `git rev-parse
+  --path-format=absolute --git-common-dir` names the SAME `.git` directory from the main checkout and
+  from every worktree linked to it alike (verified empirically: it equals `--git-dir` in the main
+  checkout, and still resolves to the main checkout's own `.git` — never the worktree's private
+  `.git/worktrees/<name>` administrative area — from a linked one) — its parent is therefore always the
+  main checkout's own root, one `dirname` away, regardless of which one the current process's own
+  working directory happens to be. Compute it once:
+  `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/secrets/gitlab"`,
+  then use `$SECRETS_DIR/<role>.pat` (falling back to `$SECRETS_DIR/agent.pat` per the two identity
+  shapes) — but ONLY inside a command already headed by `git` or `glab` (see the next bullet for why that
+  restriction is load-bearing, not stylistic). A GitLab MCP server built on this project's own
+  `tooling/mcp-gitlab/` conventions resolves the identical fallback automatically on the READ side (its
+  own `createClient()`), so nothing needs to be composed by hand there at all — this bullet is about the
+  shell/`git` side specifically, the one a role's own agent-def still composes by hand for `git push` and
+  (where no MCP server is adopted at all) for `glab`.
+* **`$SECRETS_DIR` is safe in this project's own two documented uses ONLY because each keeps it inside a
+  command a project's own fence (`gitlab-fence.cjs`, where adopted) already trusts wholesale — never
+  because the fence itself understands the variable.** That fence's secrets-path filter is a textual
+  match against `.claude/secrets` in a command's own tokens, with **no shell-variable expansion** — a
+  documented limit of the hook itself, not something specific to this recipe. A LITERAL path reference
+  (`cat .claude/secrets/gitlab/coder.pat`) is denied outright; a reference that only exists after
+  expanding a shell variable is invisible to it. Verified empirically, directly against
+  `tooling/hooks/gitlab-fence.cjs`: once `SECRETS_DIR` has been assigned (a bare `NAME=value` assignment
+  is itself allowed — there is no command to check yet), a **bare, standalone**
+  `cat "$SECRETS_DIR/coder.pat"` — no `git`, no `glab` in the same segment — is **allowed** and prints the
+  token straight into the session transcript; the same command written with the literal path instead is
+  denied. This project's two actually-documented uses never do that: a role's own agent-def "Push
+  credential" step embeds `<pat-file>` as one argument of a `-c credential.helper=...` value inside a
+  command whose resolved command word is `git` — the fence's one carve-out, which exempts the WHOLE
+  command, including every argument token, regardless of what any of them name; that same agent-def's
+  "Token" step embeds the identical resolution inside a command whose resolved command word is `glab` —
+  denied outright, unconditionally, by that command word alone, regardless of any preceding assignment or
+  argument, so that step's own example can never actually execute once a fence is armed in the first
+  place. **The restriction that
+  keeps both safe is discipline, not fence coverage: never read `$SECRETS_DIR/<role>.pat` (or reference it
+  at all) as a command whose own resolved command word is anything other than `git`/`glab` — and never in
+  a THIRD, otherwise-unrelated command sharing the same Bash tool call as either of those two.** A future
+  third use of this variable that is not itself headed by `git` or `glab` would reproduce the exact bypass
+  just described; there is no way to add one safely without that restriction, and no fence-side fix closes
+  it (matching variable expansion in a heuristic guard is undecidable in general, not merely unimplemented
+  here).
 
 ## 8. Commit-message mechanics (Bash tool)
 

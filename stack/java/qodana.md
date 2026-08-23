@@ -38,6 +38,8 @@ MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$(pwd):/data/project" \
   -v "$HOME/.cache/qodana/<project-slug>/cache:/data/cache" \
   -v "$HOME/.cache/qodana/<project-slug>/results:/data/results" \
+  -v "$HOME/.cache/qodana/<project-slug>/jdks:/root/.jdks" \
+  -e CI_PROJECT_DIR=/data/project \
   jetbrains/qodana-jvm-community:<tag> \
   --results-dir /data/results \
   --cache-dir /data/cache \
@@ -45,20 +47,60 @@ MSYS_NO_PATHCONV=1 docker run --rm \
 ```
 
 Substitute `<project-slug>` with a name unique to the repository being scanned, so two projects' local
-caches never collide on the same machine — both mount sources sit outside the repository working tree,
-per the defense-in-depth rule above. Once the run finishes, open
+caches never collide on the same machine — all three mount sources sit outside the repository working
+tree, per the defense-in-depth rule above. Once the run finishes, open
 `$HOME/.cache/qodana/<project-slug>/results/report/index.html` in a browser — `--save-report` is what
 makes that file exist at all; without it Qodana writes only the raw SARIF/inspection XML, no browsable
 HTML report.
+
+**`-e CI_PROJECT_DIR=/data/project` is not optional.** The CI job this recipe mirrors runs inside
+GitLab CI, where `CI_PROJECT_DIR` is always set; a local `docker run` has no such variable unless it is
+passed explicitly. A consumer's own `qodana.yaml` can carry a `bootstrap:` step that reads
+`$CI_PROJECT_DIR` — a natural thing to write, since it is the variable the mirrored CI job defines — and
+without this flag that variable is empty inside the container. The failure is silent: the bootstrap step
+then reads from a path that does not exist, an embedded dependency import never resolves, and the scan
+still completes, reporting a pile of phantom findings (measured on
+`jetbrains/qodana-jvm-community:2026.2`: ~177, `Maven Model Inspection` plus javadoc-reference noise on
+every type pulled from the unresolved dependency) that look exactly like a genuinely dirty tree. Passing
+the variable costs one line and is harmless for a consumer whose `qodana.yaml` has no `bootstrap:` step
+at all.
+
+**Persist `/root/.jdks` across runs, the same as the cache and results directories.** The JVM linter
+downloads the project's JDK into the container's `/root/.jdks` on first use; without the mount above,
+`--rm` discards that download and every run repeats it. Worse, a warm `--cache-dir` from a previous run
+can carry a stale SDK path that pointed into a container which no longer exists — measured on
+`jetbrains/qodana-jvm-community:2026.2`, that combination makes the run fail to configure the project
+while it still writes a SARIF report with an **empty `results` array**. An empty `results` array reads
+exactly like a clean scan by inspection alone; mounting `/root/.jdks` is what keeps the SDK path the
+cache remembers valid from one run to the next, closing that trap rather than merely working around it
+once it fires.
+
+**Read `invocations[].exitCode` in the report before trusting the finding count — every run, local or
+CI.** It is the one fact that tells a clean run (however many findings) apart from a broken one that
+happened to produce zero. The three cases below are scoped to
+`jetbrains/qodana-jvm-community:2026.2`, on the evidence of the task that added them (Task #224, filed
+from the consumer project `kekrop-lab/dnd-helper/back/core`'s #60/#61/#62 runs): that task's own
+preamble states every item below was measured on that image during those runs, not reasoned about.
+This paragraph reports that filing project's recorded observation, not a re-measurement performed for
+this document:
+
+* `0` — analysis completed; the `results` array, however long or short, reflects what was actually
+  found.
+* `255` — analysis completed and `failThreshold` tripped. This is an ordinary finding-gate result, **not**
+  an execution failure — treating it as a crash sends you looking for the wrong problem.
+* anything else — the run itself failed before or during analysis; the finding count (including an empty
+  `results` array, per the `/root/.jdks` trap above) is meaningless and must not be read as "clean".
 
 Substitute `<tag>` with **the same value your project has pinned in its own `.gitlab-ci.yml`**
 (the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same
 name — `stack/java/README.md`, "Parameterizing `java-qodana`") — since this layer no
 longer pins a default centrally, there is no single tag this document can hardcode without going
 stale the same way the old one did. Community edition only, never `:latest`, same as the CI job. The
-inspection profile, the baseline and the known-noise triage list are the consumer's own `qodana.yaml` at
-the repository root (`README.md`, "What stays project-specific") — nothing here or in the CI job
-hardcodes any of them.
+inspection profile and the known-noise triage list are the consumer's own `qodana.yaml` at the
+repository root (`README.md`, "What stays project-specific") — nothing here or in the CI job hardcodes
+either of them. The baseline is different: it is NOT a `qodana.yaml` key (see "How to defer a finding"
+below) — pass `--baseline <path>` directly to this local invocation the same way `QODANA_BASELINE`
+threads it through the CI job, if you need to reproduce a deferral locally.
 
 ## Release-Hardening Loop and the Deferral Mechanism
 
@@ -80,11 +122,21 @@ merged past by overriding the red gate. Instead:
 
 1. File a `kind::bug` Task (workflow.md §7's existing path for findings discovered outside an active
    Task run) — assign it a milestone for a future release or leave it unscheduled for triage.
-2. Record that finding in your `qodana.yaml`'s `baseline:` key (Qodana's own baseline configuration
-   — no CLI flag, no second channel, discovered the same way Qodana discovers the profile and the
-   known-noise list). The baseline is a SARIF snapshot (or inspection XML, depending on the tool) that
-   Qodana compares against; findings already in it do not fail the gate. This is the formal deferral
-   mechanism — files a work item and documents the reason in the baseline, never "merge it anyway".
+2. Record that finding in a baseline via the `QODANA_BASELINE` CI variable that `ci/qodana.yml`'s
+   `java-qodana` job threads to `qodana scan`'s own `--baseline <path>` CLI flag — set it (through the
+   `.java-qodana-project` hook's `variables:` block, or a project/group CI/CD variable of the same
+   name) to a path to a stored SARIF/inspection snapshot; findings already in it do not fail the gate.
+   This is the formal deferral mechanism — file a work item and point `QODANA_BASELINE` at the
+   snapshot recording the reason, never "merge it anyway". Left unset (the default), the flag is
+   omitted entirely and nothing changes for a consumer with no baseline.
+
+**This is NOT `qodana.yaml`'s own `baseline:` key.** That key does not exist and is rejected at
+config load: measured against `jetbrains/qodana-jvm-community:2026.2` — the pinned image family this
+layer supports — setting `baseline:` in `qodana.yaml` fails the run before a single inspection runs,
+with `Unexpected keys in qodana.yaml: [baseline]` (Task #223). An earlier version of this document told
+a consumer to record deferrals there; that guidance was wrong and is now withdrawn. **If your
+`qodana.yaml` still carries a `baseline:` key, remove it** — it does nothing but break the very next
+run at config load — and switch to `QODANA_BASELINE` above instead.
 
 When the deferred Task closes in a later release, remove it from the baseline (or `Qodana` will keep
 quiet about it forever). The baseline is load-bearing now, not optional — workflow.md §12's

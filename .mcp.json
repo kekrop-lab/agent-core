@@ -1,0 +1,74 @@
+{
+  "mcpServers": {
+    "mcp-gitlab-architect": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "architect",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-coder": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "coder",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-devops": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "devops",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-reviewer": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "reviewer",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-qa": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "qa",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-runner": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "runner",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    },
+    "mcp-gitlab-tech-writer": {
+      "command": "node",
+      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "env": {
+        "MCP_GITLAB_HOST": "http://localhost:8929",
+        "MCP_GITLAB_PROJECT_ID": "3",
+        "MCP_GITLAB_ROLE": "tech-writer",
+        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
+      }
+    }
+  }
+}

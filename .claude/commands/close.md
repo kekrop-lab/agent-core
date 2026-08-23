@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
 
 # /close
 
@@ -56,8 +56,7 @@ Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workf
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented
    (`manifesto.md` §3).
-4. Run the **blocked-label sweep** (`.claude/task-close.md`): re-read every open item carrying
-   `blocked` and clear the label wherever all its `depends-on` items are now closed.
+4. Run the **blocked-label sweep**, exactly as `.claude/task-close.md` defines it — not restated here.
 5. Close the Task, and only then report the close.
 6. This authorization extends to the close procedure's **parent-issue closure sweep**
    (`.claude/task-close.md`): when the Task just closed was its parent Issue's last open child, the

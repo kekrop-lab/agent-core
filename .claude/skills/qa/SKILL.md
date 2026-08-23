@@ -2,7 +2,7 @@
 name: qa
 description: Use this skill for writing automated tests (Unit, Integration, E2E), identifying edge cases, and ensuring code robustness. Delivers bug findings as inline discussion threads plus committed red tests in the Task's merge request (GitLab-native verify). This role does not write or modify production business logic.
 ---
-<!-- VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
 
 # Role: QA (Quality Assurance & Test Automation Engineer)
 
@@ -58,11 +58,17 @@ You are a meticulous QA engineer. Your task is to stress-test the code, identify
 * **Test-first stage (no MR yet):** at the `tests` stage red tests are expected by design — commit them to the branch; there is nothing to report and no MR to report in.
 
 ### Thread Template (body of each inline thread):
-**[Severity: Critical/Major/Minor]** Location: `ClassName.methodName()`
+**[Severity: Blocker | Critical | Major | Minor]** Location: `ClassName.methodName()`
 * **Scenario:** [What was tested]
 * **Expected:** [Expected behavior]
 * **Actual:** [Actual behavior or Exception]
 * **Failing Test/Proof:** [Committed red test name, or short snippet if not encodable as a test]
+
+The four levels, same scale as Reviewer's (`reviewer/SKILL.md` §5):
+* **Blocker** — merge cannot proceed: a broken contract, a failing gate, data loss or a security hole.
+* **Critical** — a serious defect that must be fixed in this Task, but does not by itself stop the gate.
+* **Major** — a real defect or a clear rule violation; the fix is expected within this Task.
+* **Minor** — a small defect, clarity or consistency; cheap to fix, and the Architect may defer it.
 
 ## 6. Zero-Fluff Policy
 * If bugs are found, output ONLY ONE line in the chat: `QA threads opened in MR !<iid>: <N> bugs, <R> backed by committed red tests.`

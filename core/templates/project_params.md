@@ -183,6 +183,11 @@ it blocks and where it lives.
   single permitted claim belongs in the slot above, and only one file is allowed to hold one)
 * Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
 * Publish/deploy steps after the tag: `<list, or "none">`
+* Publication channel(s) for step 9's release notes (`workflow.md` §12 step 9): `<list every host this
+  project publishes a Release/tag to, and for each one whether it has a genuine Release object or mints
+  its Release from the annotated tag message instead — a project naming more than one channel here, with
+  at least one of the latter shape, follows step 9's strictest-channel ordering for the whole release, not
+  per channel>`
 * Adoption notes channel (`workflow.md` §12 step 9): `<none | directory path, e.g. adoption/>`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`

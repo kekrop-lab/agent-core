@@ -1,0 +1,454 @@
+#!/usr/bin/env node
+/*
+ * mcp-gitlab/work-items.cjs — the GraphQL/REST plumbing shared by the five
+ * work-item tools (#252, child of the mcp-gitlab server Issue #248):
+ * work_item_create, work_item_update, work_item_get, work_item_children,
+ * work_item_list. Not a tool module itself — lives OUTSIDE tools/, a
+ * sibling of gitlab.cjs/policy.cjs/labels.cjs, exactly where a shared,
+ * non-tool module belongs (server.cjs auto-discovers every `*.cjs` file
+ * directly inside tools/ and would fail startup on a bare helper file
+ * dropped there — context.cjs's own header comment gives the full
+ * reasoning, not repeated here).
+ *
+ * WHY GraphQL for creation and hierarchy, REST for everything else
+ * (field-notes.md §1): "Tasks are GraphQL-only. The REST issues API cannot
+ * create or move a work item of type Task." Once created, a Task (like an
+ * Issue) is addressable via REST `projects/:id/issues/<iid>` for
+ * everything else — title, description, labels, milestone — so this module
+ * uses REST for those, and reserves GraphQL for exactly the two operations
+ * REST cannot do: creating a work item of an arbitrary type, and reading or
+ * changing its hierarchy (parent/children) widget. This keeps the GraphQL
+ * surface this module depends on as small as the methodology actually
+ * requires, rather than re-deriving every field through the newer,
+ * less-stable API for its own sake.
+ *
+ * Work-item type ids and this project's own GraphQL "full path" (its
+ * namespace/project path, required by `workItemCreate`'s `namespacePath`
+ * input, which is NOT the same as the numeric project id every other
+ * tool module in this family uses) are queried once and cached for the
+ * life of this process (server.cjs's own header sanctions this: "a future
+ * GitLab-specific tool module MAY cache something scoped to its own
+ * process lifetime, e.g. a work-item type id looked up once per run") —
+ * never hardcoded, and never re-fetched on every call.
+ *
+ * DERIVED, NOT DUPLICATED — every business rule (work-item type enum,
+ * kind:: enum, entry-status graphs, the depends-on schema, the two-part
+ * description schema, the structural label-set rule) lives once, in
+ * `policy.cjs`, and is required here rather than re-implemented. This
+ * module's own job is strictly "how the validated shape reaches GitLab and
+ * comes back", not "what shape is valid" — the same division gitlab.cjs
+ * (HOW) and policy.cjs (WHAT) already establish for the rest of this tool
+ * family.
+ */
+
+'use strict';
+
+const policy = require('./policy.cjs');
+const { GitlabRequestError } = require('./gitlab.cjs');
+
+// ---------------------------------------------------------------------------
+// Small refusal-shape helpers — same two-shape convention every validator in
+// this family uses (never a bare boolean).
+// ---------------------------------------------------------------------------
+
+function ok(rule, extra) {
+  return Object.assign({ ok: true, rule }, extra || {});
+}
+
+function refuse(rule, reason, extra) {
+  return Object.assign({ ok: false, rule, reason }, extra || {});
+}
+
+// ---------------------------------------------------------------------------
+// Per-process caches — full path and work-item type ids are per-instance
+// facts that never change within one server run (see file header).
+// ---------------------------------------------------------------------------
+
+const fullPathCache = new Map();
+const typeIdCache = new Map();
+
+/** Resets both per-process caches — test-only hook, never called by a tool handler. */
+function resetCachesForTest() {
+  fullPathCache.clear();
+  typeIdCache.clear();
+}
+
+/** Resolves and caches this project's own GraphQL "full path" (namespace/project), from its numeric id. */
+async function fetchProjectFullPath(client, projectId) {
+  if (fullPathCache.has(projectId)) return fullPathCache.get(projectId);
+  const res = await client.rest({ method: 'GET', path: `/projects/${projectId}` });
+  const fullPath = res.json && res.json.path_with_namespace;
+  if (typeof fullPath !== 'string' || fullPath.trim() === '') {
+    throw new Error(`mcp-gitlab/work-items: could not resolve a GraphQL full path for project id ${projectId}`);
+  }
+  fullPathCache.set(projectId, fullPath);
+  return fullPath;
+}
+
+const WORK_ITEM_TYPE_IDS_QUERY = `
+query WorkItemTypeIds($fullPath: ID!) {
+  project(fullPath: $fullPath) {
+    workItemTypes {
+      nodes { id name }
+    }
+  }
+}`;
+
+/** Resolves and caches {Issue: <gid>, Task: <gid>} for `fullPath` — queried per instance, never hardcoded (#252's own Scope line). */
+async function fetchWorkItemTypeIds(client, fullPath) {
+  if (typeIdCache.has(fullPath)) return typeIdCache.get(fullPath);
+  const res = await client.graphql({ query: WORK_ITEM_TYPE_IDS_QUERY, variables: { fullPath } });
+  const nodes = (res.data && res.data.project && res.data.project.workItemTypes && res.data.project.workItemTypes.nodes) || [];
+  const map = {};
+  for (const n of nodes) {
+    if (n && typeof n.name === 'string') map[n.name] = n.id;
+  }
+  for (const wanted of policy.WORK_ITEM_TYPES) {
+    if (!map[wanted]) {
+      throw new Error(`mcp-gitlab/work-items: GitLab reported no work-item type id for "${wanted}" on project "${fullPath}"`);
+    }
+  }
+  typeIdCache.set(fullPath, map);
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// Reading — one GraphQL query shared by get/children/create's own parent
+// validation/list's own parent filter. Widgets come back as a flat array of
+// objects, one per matched inline fragment; each widget's OWN fields are
+// unique across the four requested here, so presence of a field identifies
+// which widget it came from — no __typename discriminator needed.
+// ---------------------------------------------------------------------------
+
+const WORK_ITEM_QUERY = `
+query WorkItemByIid($fullPath: ID!, $iids: [String!]) {
+  project(fullPath: $fullPath) {
+    workItems(iids: $iids) {
+      nodes {
+        id
+        iid
+        title
+        state
+        workItemType { name }
+        widgets {
+          ... on WorkItemWidgetDescription { description }
+          ... on WorkItemWidgetLabels { labels { nodes { title } } }
+          ... on WorkItemWidgetMilestone { milestone { id iid title state } }
+          ... on WorkItemWidgetHierarchy {
+            parent { id iid title workItemType { name } }
+            children { nodes { id iid title state workItemType { name } } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+/** Fetches one work item's raw GraphQL node by iid, or null when GitLab has none by that iid. */
+async function fetchWorkItemNodeByIid(client, fullPath, iid) {
+  const res = await client.graphql({ query: WORK_ITEM_QUERY, variables: { fullPath, iids: [String(iid)] } });
+  const nodes = (res.data && res.data.project && res.data.project.workItems && res.data.project.workItems.nodes) || [];
+  return nodes[0] || null;
+}
+
+/** Pulls description/labels/milestone/hierarchy out of a raw node's flat `widgets` array (see query comment above). */
+function parseWidgets(node) {
+  const widgets = Array.isArray(node.widgets) ? node.widgets : [];
+  let description = null;
+  let labelTitles = [];
+  let milestone = null;
+  let parent = null;
+  let children = null;
+  for (const w of widgets) {
+    if (!w || typeof w !== 'object') continue;
+    if (Object.prototype.hasOwnProperty.call(w, 'description')) description = w.description;
+    if (w.labels && Array.isArray(w.labels.nodes)) labelTitles = w.labels.nodes.map((l) => l.title);
+    if (Object.prototype.hasOwnProperty.call(w, 'milestone')) milestone = w.milestone;
+    if (Object.prototype.hasOwnProperty.call(w, 'parent') || Object.prototype.hasOwnProperty.call(w, 'children')) {
+      parent = w.parent || null;
+      children = w.children && Array.isArray(w.children.nodes) ? w.children.nodes : [];
+    }
+  }
+  return { description, labelTitles, milestone, parent, children };
+}
+
+const REPO_LABEL_RE = /^repo::/;
+const KIND_LABEL_RE = /^kind::/;
+const STATUS_LABEL_RE = /^status::/;
+const ISSUE_STATUS_LABEL_RE = /^issue::/;
+
+/** Splits a flat label-title list into the families a read returns separately (#252's own Scope line: "labels split by family"). */
+function splitLabels(itemType, labelTitles) {
+  const list = Array.isArray(labelTitles) ? labelTitles : [];
+  const statusRe = itemType === 'Task' ? STATUS_LABEL_RE : ISSUE_STATUS_LABEL_RE;
+  const kind = list.find((l) => KIND_LABEL_RE.test(l)) || null;
+  const status = list.find((l) => statusRe.test(l)) || null;
+  const repo = list.find((l) => REPO_LABEL_RE.test(l)) || null;
+  const blocked = list.includes(policy.BLOCKED_LABEL);
+  const others = list.filter((l) => l !== kind && l !== status && l !== repo && l !== policy.BLOCKED_LABEL);
+  return { kind, status, repo, blocked, others };
+}
+
+/** Extracts the trailing numeric id out of a GraphQL gid string, e.g. "gid://gitlab/Milestone/136" -> 136. */
+function idFromGid(gid) {
+  if (typeof gid !== 'string') return null;
+  const m = /\/(\d+)$/.exec(gid);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Shapes one raw GraphQL node into the parsed structure every read tool
+ * returns (#252's own Scope line: "return parsed structure: description
+ * split into its two parts, depends-on as an array, labels split by
+ * family, parent, milestone. Children come from the hierarchy widget").
+ *
+ * Read is PERMANENTLY tolerant of the pre-#263 legacy description shapes —
+ * not a migration bridge to be deleted later (#263's own Task text) — via
+ * `policy.parseDescriptionLegacyTolerant`, never the strict
+ * `policy.parseDescription`. `description` never claims a language-header
+ * split it did not actually find (`description.noLanguageBlock` says so
+ * explicitly rather than silently defaulting to "en" as if that were
+ * known); `description.legacy` is `dependsOn.format !== 'new'`.
+ * `dependsOn` is no longer a bare array: it is `{format, entries, raw}`,
+ * where `format` is one of `'new'` (the fenced kekrop-depends-on/1 block,
+ * `entries` fully validated), `'legacy-list'` / `'legacy-none'` (a
+ * parseable pre-#263 line — bare-iid entries carry `kind:'unresolved'`,
+ * since resolving task-vs-issue needs a live lookup this offline function
+ * never makes), `'legacy-prose'` (a `depends-on:` value found but not
+ * mechanically parseable — `entries: null`), or `'absent'` (no depends-on
+ * text anywhere at all — also `entries: null`, and DELIBERATELY never the
+ * same value `legacy-none`'s genuine `entries: []` reports: "absent and
+ * empty are different facts", this Task's own spine). `description` is
+ * `null` only when GitLab's own description field was not a string at all
+ * (defensive — not observed on a real item).
+ */
+function shapeWorkItem(node) {
+  const type = node.workItemType && node.workItemType.name;
+  const { description, labelTitles, milestone, parent, children } = parseWidgets(node);
+  const descParts = typeof description === 'string' ? policy.parseDescriptionLegacyTolerant(description) : null;
+  return {
+    iid: Number(node.iid),
+    gid: node.id,
+    type,
+    title: node.title,
+    state: node.state,
+    description:
+      descParts && descParts.ok
+        ? {
+            summary: descParts.summary,
+            summaryLanguage: descParts.summaryLanguage,
+            english: descParts.english,
+            legacy: descParts.dependsOn.format !== 'new',
+            noLanguageBlock: descParts.noLanguageBlock,
+          }
+        : null,
+    dependsOn: descParts && descParts.ok ? descParts.dependsOn : { format: 'absent', entries: null, raw: null },
+    labels: splitLabels(type, labelTitles),
+    milestone: milestone
+      ? { id: idFromGid(milestone.id), iid: milestone.iid, title: milestone.title, state: milestone.state }
+      : null,
+    parent: parent
+      ? { iid: Number(parent.iid), title: parent.title, type: parent.workItemType && parent.workItemType.name }
+      : null,
+    children: Array.isArray(children)
+      ? children.map((c) => ({
+          iid: Number(c.iid),
+          title: c.title,
+          state: c.state,
+          type: c.workItemType && c.workItemType.name,
+        }))
+      : [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Milestone / depends-on existence checks — REST, shared by create and
+// update (#252's own Scope: "milestone must exist and be open"; "internal
+// depends-on links must resolve to existing items; external ones are
+// shape-checked only").
+// ---------------------------------------------------------------------------
+
+/** Resolves one milestone by its numeric project-level id (not iid — same convention milestone_get already uses). Refuses if absent or not "active" (open). */
+async function resolveOpenMilestone(client, projectId, milestoneId) {
+  let json;
+  try {
+    const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/milestones/${milestoneId}` });
+    json = res.json;
+  } catch (e) {
+    if (e instanceof GitlabRequestError && e.statusCode === 404) {
+      return refuse('milestone', `milestone ${milestoneId} does not exist`, { milestoneId });
+    }
+    throw e;
+  }
+  if (!json || json.state !== 'active') {
+    return refuse('milestone', `milestone ${milestoneId} is not open (state=${json && json.state})`, { milestoneId });
+  }
+  return ok('milestone', { milestone: json });
+}
+
+/** Checks every INTERNAL (task/issue) depends-on entry resolves to an existing item on this project. External entries are never probed (shape-checked only, policy.cjs's own doctrine). Returns the list of entries that did NOT resolve — empty means all good. */
+async function findUnresolvedInternalDependsOn(client, projectId, dependsOnList) {
+  const unresolved = [];
+  for (const entry of dependsOnList) {
+    if (!entry || entry.kind === 'external') continue;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- dependency existence checks are inherently sequential, one small list per call
+      await client.rest({ method: 'GET', path: `/projects/${projectId}/issues/${entry.link}` });
+    } catch (e) {
+      if (e instanceof GitlabRequestError && e.statusCode === 404) {
+        unresolved.push(entry);
+        continue;
+      }
+      throw e;
+    }
+  }
+  return unresolved;
+}
+
+/** Creates a plain `relates_to` link for every INTERNAL depends-on entry (#252's own Scope: "also create a plain related link for navigation" — decoration, not truth; this project's own depends-on field stays authoritative, GitLab CE has no blocking link type). */
+async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList) {
+  const created = [];
+  for (const entry of dependsOnList) {
+    if (!entry || entry.kind === 'external') continue;
+    // eslint-disable-next-line no-await-in-loop -- one small list per call, deliberately serial
+    await client.rest({
+      method: 'POST',
+      path: `/projects/${projectId}/issues/${sourceIid}/links`,
+      body: { target_project_id: projectId, target_issue_iid: entry.link, link_type: 'relates_to' },
+    });
+    created.push(entry.link);
+  }
+  return created;
+}
+
+// ---------------------------------------------------------------------------
+// Mutations — the two operations REST cannot do (field-notes.md §1).
+// ---------------------------------------------------------------------------
+
+const WORK_ITEM_CREATE_MUTATION = `
+mutation WorkItemCreate($input: WorkItemCreateInput!) {
+  workItemCreate(input: $input) {
+    workItem { id iid title }
+    errors
+  }
+}`;
+
+/**
+ * Creates a bare work item (type + title, optionally parented) via GraphQL
+ * — everything else (description, labels, milestone) is set by a follow-up
+ * REST PATCH (`patchIssue` below), never here. Returns `{ok:true, iid, gid,
+ * title}` or `{ok:false, errors}` — a GitLab-reported creation error (e.g.
+ * an invalid parent) is a business-level refusal, not a transport failure,
+ * so this function never throws for it (mirrors every other validator in
+ * this family: a refusal is data, not an exception).
+ */
+async function createWorkItem(client, { fullPath, typeId, title, parentGid }) {
+  const input = { title, workItemTypeId: typeId, namespacePath: fullPath };
+  if (parentGid) input.hierarchyWidget = { parentId: parentGid };
+  const res = await client.graphql({ query: WORK_ITEM_CREATE_MUTATION, variables: { input } });
+  const payload = res.data && res.data.workItemCreate;
+  const errors = (payload && payload.errors) || [];
+  if (errors.length > 0) {
+    return refuse('work-item-create', `GitLab refused workItemCreate: ${errors.join('; ')}`, { errors });
+  }
+  const workItem = payload && payload.workItem;
+  if (!workItem) {
+    return refuse('work-item-create', 'workItemCreate returned no workItem and no errors — unexpected GitLab response shape', {});
+  }
+  return ok('work-item-create', { iid: Number(workItem.iid), gid: workItem.id, title: workItem.title });
+}
+
+const WORK_ITEM_UPDATE_PARENT_MUTATION = `
+mutation WorkItemUpdateParent($input: WorkItemUpdateInput!) {
+  workItemUpdate(input: $input) {
+    workItem { id iid }
+    errors
+  }
+}`;
+
+/** Reassigns (or clears, when `parentGid` is null) one work item's parent via the hierarchy widget — the one hierarchy change REST cannot make (field-notes.md §1). */
+async function setWorkItemParent(client, { gid, parentGid }) {
+  const input = { id: gid, hierarchyWidget: { parentId: parentGid } };
+  const res = await client.graphql({ query: WORK_ITEM_UPDATE_PARENT_MUTATION, variables: { input } });
+  const payload = res.data && res.data.workItemUpdate;
+  const errors = (payload && payload.errors) || [];
+  if (errors.length > 0) {
+    return refuse('work-item-update-parent', `GitLab refused workItemUpdate: ${errors.join('; ')}`, { errors });
+  }
+  return ok('work-item-update-parent', {});
+}
+
+// ---------------------------------------------------------------------------
+// REST — every field a Task/Issue is addressable for once it exists
+// (field-notes.md §1).
+// ---------------------------------------------------------------------------
+
+/**
+ * Applies title/description/label-add/label-remove/milestone/state changes
+ * via one REST PUT. Every param is optional; an absent one is left
+ * untouched. Labels are ALWAYS additive/removal (add_labels/remove_labels),
+ * never the full-set `labels=` field (field-notes.md §1). `stateEvent`
+ * (#270, item_close/item_reopen) is GitLab's own `state_event` PUT field
+ * (`'close'`/`'reopen'`) — carried in the SAME request as any label change
+ * passed alongside it, which is what makes item_close/item_reopen's own
+ * "remove the status label AND close, together" coupling possible: this
+ * function already builds one request body from whichever fields are
+ * present, exactly like every other coupled caller in this family
+ * (status-transition.cjs, handoff-accept.cjs) already relies on.
+ */
+async function patchIssue(client, projectId, iid, { title, description, addLabels, removeLabels, milestoneId, stateEvent } = {}) {
+  const body = {};
+  if (typeof title === 'string') body.title = title;
+  if (typeof description === 'string') body.description = description;
+  if (Array.isArray(addLabels) && addLabels.length > 0) body.add_labels = addLabels.join(',');
+  if (Array.isArray(removeLabels) && removeLabels.length > 0) body.remove_labels = removeLabels.join(',');
+  if (typeof milestoneId === 'number') body.milestone_id = milestoneId;
+  if (typeof stateEvent === 'string' && stateEvent.trim() !== '') body.state_event = stateEvent;
+  const res = await client.rest({ method: 'PUT', path: `/projects/${projectId}/issues/${iid}`, body });
+  return res.json;
+}
+
+/** Lists issues (Issues and Tasks alike — field-notes.md §1) via REST, with the state/labels/milestone-title filters GitLab's own issues-list endpoint supports. */
+async function listIssues(client, projectId, { state, labels, milestoneTitle } = {}) {
+  const query = { per_page: 100 };
+  if (typeof state === 'string' && state.trim() !== '') query.state = state;
+  if (Array.isArray(labels) && labels.length > 0) query.labels = labels.join(',');
+  if (typeof milestoneTitle === 'string' && milestoneTitle.trim() !== '') query.milestone = milestoneTitle;
+  const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues`, query });
+  return Array.isArray(res.json) ? res.json : [];
+}
+
+/** Shapes one REST issue-list entry into the compact form work_item_list returns. */
+function shapeListEntry(issue) {
+  return {
+    iid: issue.iid,
+    title: issue.title,
+    state: issue.state,
+    type: issue.issue_type || issue.type,
+    labels: Array.isArray(issue.labels) ? issue.labels : [],
+    milestone: issue.milestone ? { id: issue.milestone.id, title: issue.milestone.title, state: issue.milestone.state } : null,
+  };
+}
+
+module.exports = {
+  resetCachesForTest,
+  fetchProjectFullPath,
+  fetchWorkItemTypeIds,
+  fetchWorkItemNodeByIid,
+  parseWidgets,
+  splitLabels,
+  idFromGid,
+  shapeWorkItem,
+  resolveOpenMilestone,
+  findUnresolvedInternalDependsOn,
+  createRelatesToLinks,
+  createWorkItem,
+  setWorkItemParent,
+  patchIssue,
+  listIssues,
+  shapeListEntry,
+  REPO_LABEL_RE,
+  KIND_LABEL_RE,
+  STATUS_LABEL_RE,
+  ISSUE_STATUS_LABEL_RE,
+};

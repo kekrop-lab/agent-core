@@ -214,3 +214,31 @@ hold.
   normal development.
 * A `-SNAPSHOT` version is **never tagged** — it is by definition mutable, still moving. Tag only a
   release commit that has dropped the `-SNAPSHOT` suffix.
+* **The trunk never sits on a released number, either.** The bullet above rules out tagging a moving
+  version; this one rules out the mirror mistake — leaving the trunk on the just-released, unsuffixed
+  number once the tag exists, which makes a jar built from the trunk version-indistinguishable from the
+  published release. The checklist step that keeps this true is a Java-stack addition, not a numbered
+  step of `workflow.md` §12 itself (see below), but the invariant belongs here, next to the convention
+  it protects.
+
+## Post-tag obligation (bound to `workflow.md` §12, not a numbered step there)
+
+* Once `workflow.md` §12 step 7 (the tag) exists — cut from a commit that already dropped the
+  `-SNAPSHOT` suffix, per the convention above — set the trunk's `<revision>` to the next
+  `X.Y.Z-SNAPSHOT`: one patch above the version just tagged, unless a different next bump was already
+  agreed. This is what puts the trunk back into development and restores the distinguishability the
+  bullet above names.
+* **A chore Task, created by the Architect once the tag exists; its `<revision>` bump implemented by
+  DevOps; merged by the Architect — the ordinary task-branch + MR mechanism, not a direct trunk
+  commit.** The Architect creates that chore Task and cuts its task branch from the freshly-tagged
+  trunk commit — Task and branch creation stay the Architect's exclusive authority (`workflow.md` §3,
+  §4), and this obligation creates no exception to it. DevOps implements the `<revision>` bump on that
+  branch, pushes it, and hands off — same as any other change (`workflow.md` §6); DevOps does not touch
+  the default branch. The Architect then merges that branch back onto the default branch, exactly as
+  `workflow.md` §12 assigns the rest of that checklist and as `core/skills/devops/SKILL.md` §5-§6 bar an
+  execution role from the default branch in general.
+* **Deliberately not a numbered step in `core/workflow.md` §12 itself:** a consumer with no build
+  system has no trunk version to bump, and that portable checklist must not grow a step most projects
+  skip. This obligation lives here, in the Java stack layer, and binds only a consumer that vendors it —
+  a project's own `workflow_overrides.md` §12 is where it records having adopted (or displaced) this
+  bullet, the same way it records any other stack-specific addition to that checklist.

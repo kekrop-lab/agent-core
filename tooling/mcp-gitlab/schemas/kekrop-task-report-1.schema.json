@@ -1,0 +1,141 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "kekrop-task-report/1",
+  "title": "kekrop-task-report/1 — Task execution report",
+  "description": "The fenced JSON block a Task's execution-report comment carries, as core/task-close.md documents. Ships alongside tooling/mcp-gitlab/server.cjs (#254) so the shape is defined once, in one file, rather than re-derived from prose in every consumer of the report. Hand-validated by tooling/mcp-gitlab/tools/lib/report-schema.cjs, not by a JSON Schema engine (this repository takes no runtime dependency, including a JSON Schema validator) — this document is the single source both that module and any external mining tool are kept consistent with.",
+  "type": "object",
+  "required": ["schema", "task", "issue", "branch", "mr", "dispatches", "draft"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "kekrop-task-report/1" },
+    "task": { "type": "integer", "minimum": 1, "description": "This Task's own iid." },
+    "issue": { "type": ["integer", "null"], "description": "The parent Issue's iid, or null if the Task is standalone." },
+    "branch": { "type": "string", "minLength": 1 },
+    "mr": { "type": ["integer", "null"], "description": "The Task's merge request iid, null until it exists." },
+    "route": {
+      "type": ["array", "null"],
+      "items": { "type": "string" },
+      "description": "The ordered status::* stages the Task actually traversed. Mined at close."
+    },
+    "timing": {
+      "type": ["object", "null"],
+      "description": "Mined at close from resource_label_events: created/closed timestamps, per-stage seconds, awaiting_answer parks/seconds.",
+      "properties": {
+        "created": { "type": "string" },
+        "closed": { "type": "string" },
+        "stage_seconds": { "type": "object" },
+        "awaiting_answer": {
+          "type": "object",
+          "properties": { "parks": { "type": "integer" }, "seconds": { "type": "integer" } }
+        }
+      },
+      "additionalProperties": false
+    },
+    "dispatches": {
+      "type": "array",
+      "description": "Recorded LIVE as each dispatch happens (report_open/report_append_dispatch), never mined.",
+      "items": {
+        "type": "object",
+        "required": ["seq", "role", "kind", "model", "started", "ended"],
+        "additionalProperties": false,
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "role": { "type": "string" },
+          "kind": { "type": "string", "enum": ["initial", "rework"] },
+          "model": {
+            "type": "object",
+            "required": ["family", "id"],
+            "additionalProperties": false,
+            "properties": {
+              "family": { "type": "string", "enum": ["sonnet", "opus", "haiku", "fable"] },
+              "id": { "type": "string", "minLength": 1 }
+            }
+          },
+          "started": { "type": "string" },
+          "ended": { "type": "string" },
+          "input": { "type": ["number", "null"] },
+          "output": { "type": ["number", "null"] },
+          "cache_read": { "type": ["number", "null"] },
+          "cache_write": { "type": ["number", "null"] },
+          "cache_write_1h": { "type": ["number", "null"] },
+          "tokens": {
+            "type": ["number", "null"],
+            "description": "Measured input+output+cache_read+cache_write when the split is present; null (never the old blended figure) when unmeasured."
+          }
+        }
+      }
+    },
+    "review": {
+      "type": ["object", "null"],
+      "properties": {
+        "cap": { "type": "integer" },
+        "rounds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "round": { "type": "integer" },
+              "threads": { "type": "integer" },
+              "rejected": { "type": "integer" },
+              "by_severity": {
+                "type": "object",
+                "properties": {
+                  "blocker": { "type": "integer" },
+                  "critical": { "type": "integer" },
+                  "major": { "type": "integer" },
+                  "minor": { "type": "integer" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "qa": {
+      "type": ["object", "null"],
+      "properties": {
+        "cap": { "type": "integer" },
+        "rounds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "round": { "type": "integer" },
+              "bugs": { "type": "integer" },
+              "red_tests": { "type": "integer" },
+              "rejected": { "type": "integer" },
+              "by_severity": { "type": "object" }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "pipelines": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer" },
+          "kind": { "type": "string", "enum": ["branch", "mr"] },
+          "status": { "type": "string" },
+          "seconds": { "type": "integer" }
+        }
+      }
+    },
+    "code": {
+      "type": ["object", "null"],
+      "properties": {
+        "commits": { "type": "integer" },
+        "files_changed": { "type": "integer" },
+        "loc_added": { "type": "integer" },
+        "loc_removed": { "type": "integer" },
+        "modules": { "type": "array", "items": { "type": "string" } },
+        "tests_added": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "draft": { "type": "boolean", "description": "true from report_open until report_finalize flips it." }
+  }
+}

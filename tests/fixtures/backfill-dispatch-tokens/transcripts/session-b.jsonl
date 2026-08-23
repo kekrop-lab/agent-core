@@ -1,0 +1,1 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-02-01T09:20:00.000Z","sessionId":"session-b","content":"<task-notification>\n<task-id>d3</task-id>\n<tool-use-id>toolu_4</tool-use-id>\n<status>completed</status>\n<summary>Agent \"coder · #200 · rework r2\" finished</summary>\n<note>fixture</note>\n</task-notification>"}

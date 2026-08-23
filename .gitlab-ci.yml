@@ -166,20 +166,25 @@ closing-keyword-guard-test:
 # counterpart to prefer, so this job runs the working-tree copy directly.
 # The test is self-contained: no token, no network, no GitLab API call —
 # every case runs the real hook script under `node`, feeding it a JSON
-# payload on stdin and inspecting stdout for the verdict. Unlike every
-# other job in this file, it needs Node (the hooks under test are `.cjs`
-# files) — installed via apk on the same alpine:3.20 base the other verify
-# jobs already use, rather than switching to a heavier node: image just for
-# this one job. `git` is NOT installed: unlike closing-keyword-guard-test,
-# this oracle makes no scratch git repository of its own (see the test
-# file's own header) — only `nodejs` is what it actually uses.
+# payload on stdin and inspecting stdout for the verdict. It needs Node
+# (the hooks under test are `.cjs` files) — installed via apk on the same
+# alpine:3.20 base the other verify jobs already use, rather than
+# switching to a heavier node: image just for this one job. `git` IS
+# installed here — unlike before #259 rework r1: tooling/hooks/gitlab-fence.cjs
+# now reads its `.mcp.json` configuration from git HEAD on purpose (`git
+# show HEAD:.mcp.json`), so a session it fences cannot disarm it by editing
+# an uncommitted working-tree copy, and this oracle's own rework r1 cases
+# build throwaway scratch git repositories to exercise that host-discovery
+# path (see that file's own header) — so `git` is a real dependency of this
+# job now, same as the sibling jobs that already install it for their own
+# reasons.
 hook-tokenizers-test:
   stage: verify
   image: alpine:3.20
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs >/dev/null
+    - apk add --no-cache nodejs git >/dev/null
     - sh tests/hook-tokenizers.test.sh
 
 # mine-severity-test (#220) — runs the table-driven oracle for
@@ -204,6 +209,86 @@ mine-severity-test:
   script:
     - apk add --no-cache nodejs >/dev/null
     - sh tests/mine-severity.test.sh
+
+# check-status-transitions-test (#240) — runs the table-driven oracle for
+# tooling/check-status-transitions.cjs (tests/check-status-transitions.test.sh,
+# added by #233, the mechanical checker that reads a Task's
+# resource_label_events against core/workflow.md §3's "Allowed transitions"
+# table) on every merge-request pipeline, so the oracle actually burns
+# rather than sitting unexecuted — same rationale as mine-severity-test
+# above, modeled on it directly. This is the repository's OWN test file, at
+# the repository root, not a vendored artifact — same as its siblings,
+# there is no `.claude/` counterpart to prefer, so this job runs the
+# working-tree copy directly. Needs Node (the checker under test is a
+# `.cjs` file) — installed via apk the same way mine-severity-test already
+# does. The test is self-contained: no token, no network, no GitLab API
+# call — every fixture is a small, hand-built resource_label_events
+# document. `git` is NOT installed: like mine-severity-test, this oracle
+# makes no scratch git repository of its own.
+check-status-transitions-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - sh tests/check-status-transitions.test.sh
+
+# mine-dispatch-tokens-test (#246) — runs the table-driven oracle for
+# tooling/mine-dispatch-tokens.cjs (tests/mine-dispatch-tokens.test.sh,
+# added by #246, the per-dispatch token-split miner behind the
+# dispatches[] token fields core/task-close.md's schema gained at #245) on
+# every merge-request pipeline, so the oracle actually burns rather than
+# sitting unexecuted — same rationale as mine-severity-test above, modeled
+# on it directly. This is the repository's OWN test file, at the
+# repository root, not a vendored artifact — same as its siblings, there
+# is no `.claude/` counterpart to prefer, so this job runs the
+# working-tree copy directly, against the committed SYNTHETIC fixture
+# transcripts under tests/fixtures/mine-dispatch-tokens/ (never real
+# session transcript data — nothing under this job reads
+# ~/.claude/projects). Needs Node (the miner under test is a `.cjs`
+# file) — installed via apk the same way mine-severity-test already does.
+# The test is self-contained: no token, no network, no GitLab API call.
+# `git` is NOT installed: like mine-severity-test, this oracle makes no
+# scratch git repository of its own.
+mine-dispatch-tokens-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - sh tests/mine-dispatch-tokens.test.sh
+
+# backfill-dispatch-tokens-test (#247) — runs the table-driven oracle for
+# tooling/backfill-dispatch-tokens.cjs (tests/backfill-dispatch-tokens.test.sh,
+# added by #247, the batch backfill runner that maps mine-dispatch-tokens.cjs's
+# per-session mining across MANY sessions onto an existing Task report's own
+# dispatches[] entries by the (role, kind, order) rule) on every merge-request
+# pipeline, so the oracle actually burns rather than sitting unexecuted — same
+# rationale as mine-dispatch-tokens-test above, modeled on it directly. This
+# is the repository's OWN test file, at the repository root, not a vendored
+# artifact — same as its siblings, there is no `.claude/` counterpart to
+# prefer, so this job runs the working-tree copy directly, against the
+# committed SYNTHETIC fixture transcripts AND report bodies under
+# tests/fixtures/backfill-dispatch-tokens/ (never real session transcript or
+# tracker data — this job never touches ~/.claude/projects or a real GitLab
+# API; every case runs the tool's OFFLINE mode only, --reports-file /
+# --write-out, never --host/--project). Needs Node (the runner under test is
+# a `.cjs` file, and it shells out to tooling/mine-dispatch-tokens.cjs itself
+# via `node`, also present in this image) — installed via apk the same way
+# mine-dispatch-tokens-test already does. The test is self-contained: no
+# token, no network, no GitLab API call. `git` is NOT installed: like
+# mine-dispatch-tokens-test, this oracle makes no scratch git repository of
+# its own.
+backfill-dispatch-tokens-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - sh tests/backfill-dispatch-tokens.test.sh
 
 # sync-instructions-layers-test (#214) — runs the table-driven oracle for
 # discover_layers() in tooling/sync-instructions.sh
@@ -233,9 +318,98 @@ sync-instructions-layers-test:
     - apk add --no-cache bash git >/dev/null
     - bash tests/sync-instructions-layers.test.sh
 
+# mcp-gitlab-test (#250) — ONE shared job for the whole tooling/mcp-gitlab/
+# server (#248's children): runs EVERY tests/mcp-gitlab-*.test.sh file the
+# repository holds, on every merge-request pipeline, so a later Task in the
+# same family only has to drop its own test file in and touch nothing here
+# — the exact same "add a file, not a job" reasoning already applied to the
+# tool-module registry itself (server.cjs's own header). This Task adds the
+# job AND its own first oracle, tests/mcp-gitlab-server.test.sh (the stdio
+# JSON-RPC skeleton, tooling/mcp-gitlab/server.cjs); every sibling module in
+# this family (policy.cjs, gitlab.cjs, and whatever follows) names its own
+# test file to the same tests/mcp-gitlab-*.test.sh pattern and is picked up
+# here automatically, per .claude/project_params.md §4.
+#
+# These are the repository's OWN test files, at the repository root, not a
+# vendored artifact — same as closing-keyword-guard-test and its siblings,
+# there is no `.claude/` counterpart to prefer, so this job runs the
+# working-tree copies directly. Needs Node (every module and test in this
+# family is a `.cjs` file) — installed via apk on the same alpine:3.20 base
+# every other verify job already uses. **`git` is now ALSO installed
+# (#272):** `tests/mcp-gitlab-client.test.sh` gained five cases for
+# `gitlab.cjs`'s `resolveMainWorktreeRoot()` + main-worktree PAT fallback,
+# which need a REAL scratch git repository with a linked worktree
+# (`git worktree add`), same spirit as `tests/hook-tokenizers.test.sh`'s own
+# `TAMPER_REPO`. No token, no network, no secret either way.
+mcp-gitlab-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache nodejs git >/dev/null
+    - |
+      set -eu
+      for t in tests/mcp-gitlab-*.test.sh; do
+        echo "=== running $t ==="
+        sh "$t"
+      done
+
+# git-credential-agent-test (#264) — runs the table-driven oracle for
+# tooling/git-credential-agent.sh (tests/git-credential-agent.test.sh, added
+# by #264, the read-only git credential helper that replaces pushing with
+# the token in the command line — field-notes.md §7's git-identity section)
+# on every merge-request pipeline, so the oracle actually burns rather than
+# sitting unexecuted — same rationale as its siblings above, modeled on
+# them directly. This is the repository's OWN test file, at the repository
+# root, not a vendored artifact — same as its siblings, there is no
+# `.claude/` counterpart to prefer, so this job runs the working-tree copy
+# directly. Needs BOTH `git` (the helper is exercised through real `git`
+# invocations, including a real `git push` over HTTP against a throwaway
+# bare repository the test builds itself) AND `nodejs` (the test's own
+# end-to-end case speaks git's smart-HTTP receive-pack protocol directly
+# against `git receive-pack --stateless-rpc`, tests/fixtures/
+# git-credential-agent/smart-http-bridge.cjs — test-only infrastructure,
+# not a shipped tool; deliberately NOT a CGI wrapper around the real
+# `git http-backend` binary, which this image's `git` apk package does not
+# provide, confirmed empirically) — installed via apk on the same
+# alpine:3.20 base every other verify job already uses. No token, no
+# network beyond 127.0.0.1, no real GitLab, no secret: every credential
+# the test exercises is a throwaway value it generates itself.
+git-credential-agent-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache git nodejs >/dev/null
+    - sh tests/git-credential-agent.test.sh
+
+# merge-gate-legs-test (#244) — runs the table-driven oracle for the pure
+# classification logic of tooling/merge-gate-legs.sh (tests/merge-gate-legs.test.sh,
+# added by #244, the Reviewer's closing recommendation on #235/MR !268) on
+# every merge-request pipeline, so the oracle actually burns rather than
+# sitting unexecuted — same rationale as mine-severity-test above, modeled
+# on it directly. This is the repository's OWN test file, at the repository
+# root, not a vendored artifact — same as its siblings, there is no
+# `.claude/` counterpart to prefer, so this job runs the working-tree copy
+# directly. The test is self-contained: no token, no network, no GitLab API
+# call (it stubs `curl` locally, on PATH, for the two GET calls the real
+# script under test makes) — no secret is provisioned for this job. No
+# Node needed (the script under test and its oracle are both POSIX sh); no
+# `git` needed either, since this oracle makes no scratch git repository of
+# its own — the bare alpine:3.20 image's own sh/sed/grep/mktemp are enough.
+merge-gate-legs-test:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - sh tests/merge-gate-legs.test.sh
+
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v1.26.0). Anything written INSIDE this block is
+# layer (currently agent-core@v1.27.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

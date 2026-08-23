@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -150,11 +150,20 @@ its own Task.
   means a design conversation is open right now; neither doubles as "discussed, sliced, ready to
   dispatch without further planning".
 * **`blocked` is a rule, not a description.** The **Architect** adds it to a work item at
-  creation/planning time whenever that item's `depends-on` (§2, §7) names at least one dependency still
-  open at that moment. It is removed in exactly two places, never anywhere else: the Blocked-Label
-  Sweep run on every Task close (`task-close.md`), and the §11 round loop's frontier recompute, for a
-  Task that just became admissible mid-run. The `depends-on` line in the description stays the
-  authoritative source; `blocked` is always derived from it, never set or left off independently.
+  creation/planning time whenever that item's `depends-on` (§2, §7) names at least one bare-iid
+  dependency still open at that moment, or at least one opaque reference (§7) — an opaque reference
+  always counts as open. For the **bare-iid half**, it is removed in exactly two places, never anywhere
+  else: the Blocked-Label Sweep run on every Task close (`task-close.md`), and the §11 round loop's
+  frontier recompute — its First step, for a Task whose bare-iid dependencies have all just closed,
+  stated on that closure alone and never on the word "admissible" (§11 has the reason). The
+  `depends-on` line in the description stays the authoritative source for that half; `blocked` is
+  always derived from it, never set or left off independently. **For the opaque half, there is a
+  third removal site, and it is human:** the Architect removes `blocked` by hand once the referenced
+  upstream has actually shipped, recording what resolved it in a prose line beneath the field (§7) —
+  the reference itself is never edited out. This is the **one** place an acting role's discretion
+  legitimately touches `blocked` at all; every other rule in this bullet, and in §11's admissibility
+  rule, still holds for the bare-iid half exactly
+  as written.
 * A stage the project never uses (e.g. `status::verify` where QA is not dispatched) is *available*, not
   part of the route — do not send a Task through it without an explicit Architect decision.
 
@@ -336,13 +345,27 @@ item.
   second one. A project that wants the old staged-draft ceremony back records that choice in
   `workflow_overrides.md` §7.
 * **`depends-on` is recorded in the same machine-readable form it is later read in (§11), not left
-  formless or written as free prose (e.g. a bold "Depends on:" sentence).** Its first line is either
-  `depends-on: #12, #15` or `depends-on: none`; free prose is allowed only on the lines that follow it.
-  This applies to every work item created here, an Issue exactly like a Task (§2).
-* **Creation-time consequence.** An item created with `depends-on` naming at least one dependency that is
-  still open at creation time is created carrying the `blocked` label (§3) — the Architect adds it as
-  part of the same creation step, never as a follow-up. An item whose `depends-on: none`, or whose named
-  dependencies are all already closed, is created without it.
+  formless or written as free prose (e.g. a bold "Depends on:" sentence).** Its first line is a
+  comma-separated list of tokens, or `depends-on: none`; free prose is allowed only on the lines that
+  follow it. This applies to every work item created here, an Issue exactly like a Task (§2). A token is
+  one of two kinds:
+  * **Bare iid** — `#12` — an item in this project's own tracker. Resolved mechanically: satisfied when
+    that item is closed.
+  * **Opaque reference** — any token that does not match the bare-iid form `#<n>`. The recommended shape
+    for an item in another GitLab project is `<group>/<project>#<iid>` (e.g.
+    `kekrop-lab/kekrop-framework/back/core#282`); a non-tracker upstream (a library release, a vendor
+    ship date) is written the same way, as free text. A token must not contain a comma, since the comma
+    is the separator. **It is never satisfied mechanically, under any condition, ever** — no sweep, no
+    frontier recompute, no run may treat it as closed, and nothing resolves it against another project's
+    API: no cross-project API call is ever introduced by this field. **It is never edited out of the
+    field** — `depends-on` is a permanent record of the dependency graph, including its cross-project
+    edges.
+* **Creation-time consequence.** An item created with `depends-on` naming at least one bare-iid
+  dependency that is still open at creation time, or at least one opaque reference, is created carrying
+  the `blocked` label (§3) — the Architect adds it as part of the same creation step, never as a
+  follow-up. An opaque reference always counts as open at creation, so an item naming one is always
+  created carrying `blocked`. An item whose `depends-on: none`, or whose named bare-iid dependencies are
+  all already closed and which names no opaque reference, is created without it.
 * **Where the project uses milestones** (`project_params.md`, "Milestones"; a project whose slot there
   records `none: this project cuts no releases` has no such field, and this bullet does not bind it —
   no override needed for that one field alone), **every created item carries a mandatory `milestone`
@@ -599,7 +622,8 @@ the manual `/clear`-per-role flow stays valid.
 * **Readiness pre-pass — the run's entry step.** Before the first dispatch of a run, walk every item the
   invoking gate names (a Task, several Tasks, or an Issue's open children) exactly once. **For a Task:**
   one already carrying `status::ready` (or already in flight at a later stage) is **admitted** to the
-  round loop below, subject to the unchanged admissibility rule (every `depends-on` closed); a Task that
+  round loop below, subject to the Admissibility rule below (every bare iid closed and the Task not
+  carrying `blocked`; the opaque half is governed by the label alone); a Task that
   is not ready — no `status::ready`, a missing or unparseable `depends-on`, a slice too vague to dispatch
   — is **parked** at `status::awaiting-answer` with the question stated, and the run continues without
   it; its dependents are held exactly as any parked Task's are (below). **For an Issue argument with no
@@ -649,12 +673,29 @@ the manual `/clear`-per-role flow stays valid.
   granularity — Task A can be in review while Task B is still in impl.
 * **The round loop.** Compute the **frontier** — the next pending stage of every in-flight Task, plus
   every newly admissible Task (below) — and dispatch the whole frontier as **one parallel batch**
-  (several `Agent` calls in a single message); wait for all of them; apply each Task's coupled
-  `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below);
-  recompute the frontier — including removing `blocked` (§3) from any Task that just became admissible,
-  and re-checking every Task this run parked at `status::awaiting-answer` for an answer (the mid-run
-  re-check, below). Repeat until it is empty. **The round barrier is accepted and named:** a slow stage
-  holds its round — continuous, per-Task scheduling is out of scope.
+  (several `Agent` calls in a single message); wait for all of them; **check the shared main checkout for
+  unexpected modifications** — `git status --porcelain` is the cheap form, run once per returned batch,
+  before the next step and before any `status::*` transition — and deal with anything it finds: discard
+  it when it duplicates what the Task's own branch already carries, escalate otherwise; never merge it in
+  silently and never leave it sitting on the default branch (the mechanics — one shared `.git/config`,
+  a second repo-writing session colliding with a worktree-isolated one — are `field-notes.md` §7, not
+  restated here; this check is the orchestrator's own mechanical half of the write-boundary rule stated
+  to each dispatched role in its own agent-def); apply each Task's coupled
+  `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below); recompute
+  the frontier in two ordered steps, never the reverse, because Admissibility (below) now reads `blocked`
+  as part of its own predicate — triggering the label's removal on "just became admissible" would check
+  that predicate against the very label the removal is about to change: a bare-iid Task still carrying
+  `blocked` could never clear it this way, since admissible requires the label already gone and the old
+  wording only removed the label once admissible, with no error raised on the resulting deadlock.
+  **First**, remove `blocked` (§3) from
+  any Task whose **bare-iid** dependencies have all just closed — a criterion stated on the bare-iid half
+  alone, never on the word "admissible" — but never for a Task whose `depends-on` names at least one
+  opaque reference (§7): this recompute has no way to know whether that reference has actually been
+  resolved, and removing the label there would be exactly the guess §3's hand-clear exists to prevent.
+  **Second**, only once that label update is applied, (re-)check each Task's admissibility (below) for
+  entry to the frontier, and re-check every Task this run parked at `status::awaiting-answer` for an
+  answer (the mid-run re-check, below). Repeat until it is empty. **The round barrier is accepted and
+  named:** a slow stage holds its round — continuous, per-Task scheduling is out of scope.
 * **The mid-run re-check.** The frontier recompute above gains one step: re-read every Task this run
   parked at `status::awaiting-answer` and admit any that has been answered (per the comment channel
   above) — remove `status::awaiting-answer`, restore the `status::*` its question comment named as
@@ -668,14 +709,23 @@ the manual `/clear`-per-role flow stays valid.
   arrived at any other point: in a single-item run this ends the run and returns to planning; within a
   multi-item run, that Task and its dependents stay held and are reported as not-run while the rest of
   the run continues, per the per-Task parking rule above.
-* **Admissibility.** A Task is admissible when every iid named in its `depends-on:` field is **closed**.
-  `blocked` (§3) stays a derived, orthogonal marker — *derived* means mechanically computed from
-  `depends-on` on the fixed rule of §3/§7 (added at creation when a named dependency is still open,
-  removed by the close sweep or this round's frontier recompute), never optional decoration and never
-  set or left off at an acting role's discretion. The description field is authoritative. The field's
-  machine-readable form is fixed: its first line is either `depends-on: #12, #15` or `depends-on: none`
-  — free prose is allowed only on the lines that follow it. An unparseable or absent value is
-  **HALT-and-ask**, never a guess (`manifesto.md` §3).
+* **Admissibility.** A Task is admissible when every **bare iid** named in its `depends-on:` field is
+  **closed** and the Task does not carry `blocked`. For a Task whose `depends-on` names only bare iids
+  this changes nothing observable — both legs derive from the same source — but for a Task naming at
+  least one **opaque reference** (§7) the label is the only signal that can exist, so it becomes
+  authoritative there: such a Task is never admissible while `blocked` is still on it, however its
+  bare-iid dependencies read. `blocked` (§3) stays a derived, orthogonal marker for the bare-iid half —
+  *derived* means mechanically computed from `depends-on` on the fixed rule of §3/§7 (added at creation
+  when a named dependency is still open, removed by the close sweep or this round's frontier recompute),
+  never optional decoration and never set or left off at an acting role's discretion there. For the
+  opaque half, §3 names the one legitimate exception to that same sentence: the Architect's hand-clear.
+  The description field is authoritative for the bare-iid half; `blocked` is authoritative for the
+  opaque half. The field's machine-readable form is fixed (§7): its first line is a comma-separated list
+  of bare-iid and/or opaque tokens, or `depends-on: none` — free prose is allowed only on the lines that
+  follow it. An unparseable or absent value is **HALT-and-ask**, never a guess (`manifesto.md` §3).
+  **Admissibility is project-local by construction: this rule and the run that applies it never make a
+  cross-project API call** — the opaque half is checked only by reading the label already on the Task,
+  never by resolving the reference itself.
 * **An overlapping resource surface is a dependency**, recorded with an explicit `depends-on` at
   planning time — a file surface, a database, a fixed host port, a build cache, a licence server, a
   shared test tenant are a dependency in exactly the same sense and are recorded the same way. The file
@@ -686,11 +736,15 @@ the manual `/clear`-per-role flow stays valid.
 * **Parallel dispatch requires recorded isolation of every resource a concurrent run touches, worktree
   included** (§4). Where a project has not recorded it in `project_params.md` ("Branching &
   concurrency"), a multi-item run **degrades to serial silently** — parallelism is never assumed. A
-  worktree is a fresh checkout (`field-notes.md` §7): the git-ignored files a dispatched role reads (its
-  PAT, the local agent config) are absent from it, and whoever prepares the worktree copies them in
-  **before** dispatching into it — a harness-provided "run this agent in a fresh worktree" option leaves
-  no such moment and cannot be used for this purpose. Where a project's gate command is broader than a
-  Task's own surface — a reactor-wide build, a full test suite — every item in a run contends for
+  worktree is a fresh checkout (`field-notes.md` §7): the git-ignored files a dispatched role reads are
+  absent from it, and whoever prepares the worktree copies them in **before** dispatching into it — but
+  the copied set is **the dispatched role's own credential** — `.claude/secrets/gitlab/<role>.pat`, or
+  the shared `agent.pat` where the project runs the solo-mode identity shape (§9) — plus the local agent
+  config, never the secrets directory wholesale: a directory copy hands every dispatched role every
+  other role's authority, exactly what per-role identities (§9) exist to prevent. A harness-provided
+  "run this agent in a fresh worktree" option leaves no such moment and cannot be used for this
+  purpose. Where a project's gate command is broader than a Task's own surface — a reactor-wide build,
+  a full test suite — every item in a run contends for
   whatever that gate touches, including a Task that changed nothing near it; this is the common case,
   not an exotic one, and it is what turns a narrow rig limitation into a run-wide constraint. The number
   of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`

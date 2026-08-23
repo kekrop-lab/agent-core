@@ -68,6 +68,27 @@ Do not invent a gate command to fill the gap. The commands, their clean-success 
 Windows CRLF known-noise caveat are in `project_params.md` §4; the escalate-on-warnings rule and the
 proof-of-work obligation of vendored §5 are not overridden.
 
+**The per-Task oracle statement (vendored §5, landing here at the next self-re-vendor after Task #238):
+this project's existing acceptance-criteria convention IS that statement.** In the record as it
+actually stands, a Task the Architect creates closes its description with a block naming the concrete
+condition that makes the Task finished — under one of two headings actually in use: a "Done when"
+block, or (one recent sibling family of Tasks) an explicit "## Oracle" section. Either shape **is** the
+per-Task oracle statement §5 requires — the same obligation already being met, in this project's own
+spelling of it, since before the vendored rule existed, whichever of the two spellings a given Task
+happens to use. This is decided once, here, and is neither a disclaimer sentence to start writing per
+Task, nor an exemption that waives the obligation (Task #241), nor a mandate to converge on a single one
+of the two spellings going forward — what §5 actually requires is the concrete, checkable completion
+condition itself, not either spelling of its heading, and a Task whose block is missing or too vague to
+serve as an oracle has not met §5 any more than a Task lacking the vendored rule's own sentence would,
+regardless of which of these two headings (or some future heading naming the same kind of condition) it
+was written under.
+**The honest limit, recorded rather than implied away:** §5 wires a role-level HALT for a Task found
+missing the statement, and that HALT is normally QA's to raise. QA is never dispatched in this
+repository (§11 above), so that HALT never fires here — writing this paragraph documents how the
+obligation is satisfied, it does not create a mechanical enforcer where none exists. A "Done when"
+block that is missing or unusable as an oracle is caught, if at all, by the Architect or the Reviewer
+reading the Task, not by an automated gate.
+
 ## 6. Merge Requests & the Merge Gate — override
 
 Two deltas, both consequences of QA not being dispatched here (§11):

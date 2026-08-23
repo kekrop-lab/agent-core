@@ -3,7 +3,10 @@
 # Table-driven oracle for tooling/closing-keyword-guard.sh — see #199 (the
 # defect analysis, the measured GitLab-vs-guard mismatch and the two case
 # lists this file encodes) and #200 (the fix this file is the proof of work
-# for).
+# for). Extended by #230: a coordinates-less invocation must never end in an
+# unqualified success, and the deliberate --commit-channel-only opt-out must
+# still work and name itself in the output (the "Default posture" cases
+# below).
 #
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
 # tooling/, stack/*) — the same way scripts/ and adoption/ are. Consumers
@@ -78,7 +81,7 @@ run_commit_case() {
   git -C "$SCRATCH_REPO" commit -q -m "$CASE_MSG"
 
   set +e
-  CASE_OUTPUT="$(sh "$GUARD" --repo "$SCRATCH_REPO" --default-branch base --ref case 2>&1)"
+  CASE_OUTPUT="$(sh "$GUARD" --repo "$SCRATCH_REPO" --default-branch base --ref case --commit-channel-only 2>&1)"
   CASE_RC=$?
   set -e
 
@@ -203,6 +206,68 @@ run_mr_case "desc-caught"       "an ordinary title"       "Closes #270"         
 run_mr_case "title-not-caught"  "fix(#270): subject"      "an ordinary description"   not-caught
 run_mr_case "desc-not-caught"   "an ordinary title"       "Part of #270"              not-caught
 
+# --- Default posture (#230): a coordinates-less invocation can never end in
+# an unqualified success. The commit range is clean (base..base, zero
+# commits) in every case below, so any "OK" that slips through here would be
+# the exact bare-success regression #230 exists to close.
+
+# posture_run <name> <extra-args...>
+# Runs the real guard over a clean, zero-commit range (base..base) with the
+# given extra flags and stashes rc/output in POSTURE_RC / POSTURE_OUTPUT for
+# the caller to assert against — the three cases below need different
+# assertions (hard-error vs. explicit-opt-out success), so this stays a thin
+# runner rather than folding into assert_case's caught/not-caught vocabulary.
+posture_run() {
+  POSTURE_NAME="$1"
+  shift
+  set +e
+  POSTURE_OUTPUT="$(sh "$GUARD" --repo "$SCRATCH_REPO" --default-branch base --ref base "$@" 2>&1)"
+  POSTURE_RC=$?
+  set -e
+}
+
+# Neither MR coordinates nor --commit-channel-only given: must be a hard,
+# non-silent error — no "OK:" line, non-zero exit, and the message must
+# actually name the missing opt-out so the caller knows what to pass.
+posture_run "no-coordinates-no-optout"
+POSTURE_SAW_OK=0
+printf '%s\n' "$POSTURE_OUTPUT" | grep -q '^OK:' && POSTURE_SAW_OK=1
+if [ "$POSTURE_RC" -eq 0 ] || [ "$POSTURE_SAW_OK" -eq 1 ] \
+   || ! printf '%s\n' "$POSTURE_OUTPUT" | grep -q -- '--commit-channel-only'; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [posture: no-coordinates-no-optout]: expected a non-zero, non-OK, --commit-channel-only-naming error; guard exited $POSTURE_RC:
+$(printf '%s\n' "$POSTURE_OUTPUT" | sed 's/^/    /')"
+fi
+
+# --commit-channel-only alone: the deliberate opt-out must still work, exit
+# 0, and its OK line must name the opt-out explicitly (never an unqualified
+# "OK").
+posture_run "commit-channel-only-explicit" --commit-channel-only
+POSTURE_SAW_OK=0
+printf '%s\n' "$POSTURE_OUTPUT" | grep -q '^OK:' && POSTURE_SAW_OK=1
+if [ "$POSTURE_RC" -ne 0 ] || [ "$POSTURE_SAW_OK" -ne 1 ] \
+   || ! printf '%s\n' "$POSTURE_OUTPUT" | grep -q -- '--commit-channel-only'; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [posture: commit-channel-only-explicit]: expected a clean, --commit-channel-only-naming OK; guard exited $POSTURE_RC:
+$(printf '%s\n' "$POSTURE_OUTPUT" | sed 's/^/    /')"
+fi
+
+# --commit-channel-only combined with full MR coordinates: mutually
+# exclusive postures, must be a hard usage error (no live curl call needed —
+# the guard must reject this before ever reaching the network).
+posture_run "commit-channel-only-conflicts-with-mr-coords" \
+  --commit-channel-only --host "http://fake-gitlab.invalid" --project "grp/proj" --mr-iid "1"
+POSTURE_SAW_OK=0
+printf '%s\n' "$POSTURE_OUTPUT" | grep -q '^OK:' && POSTURE_SAW_OK=1
+if [ "$POSTURE_RC" -eq 0 ] || [ "$POSTURE_SAW_OK" -eq 1 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [posture: commit-channel-only-conflicts-with-mr-coords]: expected a non-zero, non-OK conflict error; guard exited $POSTURE_RC:
+$(printf '%s\n' "$POSTURE_OUTPUT" | sed 's/^/    /')"
+fi
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -210,4 +275,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all closing-keyword-guard.sh table-driven cases passed (commit-message channel + MR title/description channel)"
+echo "OK: all closing-keyword-guard.sh table-driven cases passed (commit-message channel + MR title/description channel + default-posture / --commit-channel-only)"

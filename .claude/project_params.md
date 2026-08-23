@@ -67,7 +67,10 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
   `--exclude-branch-regex` does — this project has **two** non-task branch patterns (the release branch
   above and the self-re-vendor branch), while the vendored default only excludes the first. Pass
   `--exclude-branch-regex '^chore/(release|agent-core)-v[0-9]+\.[0-9]+\.[0-9]+$'` so a real run against
-  this project's own history does not report every self-re-vendor MR as unattributable.
+  this project's own history does not report every self-re-vendor MR as unattributable. `--release-branch`
+  (Task #225 — the script's second enumeration, over the release branch's own merged MRs, catching a
+  `kind::bug` Task fixed per §12 step 5) likewise needs no override here: its default,
+  `chore/release-<milestone>`, already matches this project's release-branch pattern above.
 * Concurrency model: **parallel dispatches, each isolated in its own git worktree.** A role that is not
   worktree-isolated is serialized instead — one repo-writing session at a time in the shared working
   copy. Every worktree shares this repository's single `.git/config`, so `field-notes.md` §7's traps
@@ -75,8 +78,55 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
   push credential go inline, per invocation.
 * Parallelism cap (`workflow.md` §11, "the number of sub-sessions in flight at once"): **3**.
 * A worktree is a fresh checkout and therefore carries none of this repository's git-ignored files:
-  copy `.claude/secrets/` and `.claude/agent_config.md` into it **before** dispatching a role there, or
-  the role fail-stops on a missing PAT (`field-notes.md` §7).
+  copy `.claude/agent_config.md` into it **before** dispatching a role there, or the role loses the
+  configured `communication_language` (`field-notes.md` §7; no fail-stop guards this one, it just
+  silently defaults to English — `manifesto.md` §0).
+* **`.claude/secrets/` itself is deliberately NOT part of that copy — as of Task #272, nothing needs
+  copying there at all, for either the MCP path or the shell path.** Before #272, this bullet instructed
+  a wholesale (later, a per-role-file) `cp` of `.claude/secrets/gitlab/` into the worktree, because
+  `gitlab.cjs`'s `createClient()`/`hasPatFile()` and each role's own `core/agents/<role>.md` fail-stop
+  step both resolved a PAT relative to the process's own `cwd` — which, for a role dispatched into a
+  worktree, is the worktree root, carrying no PAT file of its own. That `cp` stopped being available the
+  moment `gitlab-fence.cjs` is armed (`git` is its one carve-out; `cp`/`mv` of a path under
+  `.claude/secrets` is not — #259 rework r1), with nothing offered in its place — the gap this Task
+  closes. **The fix instead teaches both consumers to resolve the credential themselves, from `git`, so
+  no copy is ever needed, fence armed or not:**
+  * **MCP path:** `tooling/mcp-gitlab/gitlab.cjs`'s `readPatFileInternal()` now falls back to the MAIN
+    worktree's own `.claude/secrets/gitlab/<role>.pat` (via `git rev-parse --path-format=absolute
+    --git-common-dir`, a plain `child_process` call the MCP server makes itself — never through the Bash
+    tool `gitlab-fence.cjs` inspects, so it needs no carve-out and is simply invisible to that hook)
+    whenever the default `cwd`-relative candidate has no file for that role. Verified empirically (#272):
+    from a linked worktree, `--git-common-dir` still names the MAIN checkout's own `.git`, never the
+    worktree's private `.git/worktrees/<name>` area, so its parent is always the main checkout's root
+    regardless of which worktree the server process's own `cwd` is.
+  * **Shell/`git push` path:** each role's own `core/agents/<role>.md` fail-stop and push-credential
+    steps now compute `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute
+    --git-common-dir)")/.claude/secrets/gitlab"` themselves — a bare `NAME=value` assignment, which
+    `gitlab-fence.cjs` allows outright regardless of its own contents (there is no command word in that
+    segment for the fence to check at all) — instead of assuming a worktree-local copy. The resolved path
+    is then consumed only inside the credential helper's own `-c credential.helper=...` argument to
+    `git push`, a command whose resolved word is `git` — the fence's one carve-out, exempting the WHOLE
+    command regardless of what any argument names. **This ordering is load-bearing, not incidental:**
+    `$SECRETS_DIR` is a shell variable, and the fence's secrets-path filter has no variable expansion (a
+    documented limit of the hook itself, not specific to this recipe) — a bare, standalone
+    `cat "$SECRETS_DIR/<role>.pat"` in a command that is not itself headed by `git`/`glab` is allowed and
+    leaks the token straight into the transcript, verified empirically. See `field-notes.md` §7 for the
+    shared recipe every role's agent-def now points at, and for the explicit discipline (never reference
+    `$SECRETS_DIR` outside a command already headed by `git` or `glab`, never as a bare standalone read)
+    that is the actual protection here — the fence itself cannot see the variable at all.
+  * `glab` itself needs no such fix: once `gitlab-fence.cjs` is armed, a command whose resolved command
+    word is `glab` is denied outright regardless of how a token embedded in it was obtained — including a
+    preceding `NAME=$(cat "$SECRETS_DIR/<role>.pat")` assignment in the SAME command, which the fence never
+    even inspects once the command word itself matches `glab` — so the SHELL path's own PAT resolution
+    above is, in a fence-armed project, exercised by `git push` alone; the `Token:` bullet's own
+    `glab`-reveal example is documented for the unfenced case (no MCP server adopted) and can never
+    actually execute once the fence is armed, by design.
+  * Verified empirically against this repository's own worktree layout and against a scratch repo with
+    a linked worktree added the same way `git worktree add` produces one here — see this Task's own
+    commit/MR for the exact commands run and their output. **Rework round 1 (MR !300 review):**
+    `resolveMainWorktreeRoot()` and the fallback branch it feeds now also have a machine-checked,
+    table-driven oracle (five cases added to `tests/mcp-gitlab-client.test.sh`, §4 above) rather than
+    resting on the manual verification alone.
 * Shared state outside the worktree (`workflow.md` §4, §11): **none — nothing is shared outside the
   worktree.** The gate here is a local shell script (the drift guard, §4 below) — there is no database
   or other rig, no fixed host port, no shared build cache, no licence server, no shared cloud tenant for
@@ -129,13 +179,28 @@ commands themselves:
   copy; clean-success signature: `OK: all closing-keyword-guard.sh table-driven cases passed
   (commit-message channel + MR title/description channel)`), `hook-tokenizers-test` (always on an MR
   pipeline, Task #205 — runs `tests/hook-tokenizers.test.sh`, the repository's own table-driven oracle
-  for `tooling/hooks/shell-tokenize.cjs` (the shared here-doc-aware tokenizer added by Task #204) and
-  the two hooks that consume it, from the working tree rather than a vendored copy; the only `verify`
+  for `tooling/hooks/shell-tokenize.cjs` (the shared here-doc-aware tokenizer added by Task #204), the
+  three hooks that consume it (`glab-identity.cjs`, `bash-host-guard.cjs`, and — since Task #259 —
+  `gitlab-fence.cjs`, extending this same table rather than adding a sibling job/file: the fence denying
+  a `glab` invocation outright, a `curl`/`wget` call at the project's GitLab host (discovered from this
+  repository's own committed `.mcp.json`, never a real network call), and a command reading a PAT file
+  under the secrets directory — session-type-blind by design, `git` the one carve-out; see
+  `docs/mcp-gitlab.md`), and — since Task #273 — a FOURTH hook this same job now also tests,
+  `gitlab-secrets-file-fence.cjs` (the file-tool sibling of `gitlab-fence.cjs`'s own secrets-path leg,
+  a PreToolUse hook on Read/Write/Edit/Glob/Grep — it does NOT itself consume `shell-tokenize.cjs`, it
+  has no shell command to tokenize; every field it checks is a single well-defined path argument,
+  resolved against the real filesystem instead), extending this same table again rather than adding a
+  sibling job/file; from the working tree rather than a vendored copy; the only `verify`
   job needing Node — `apk add --no-cache nodejs` on the same `alpine:3.20` base the other jobs already
-  use, `git` deliberately not installed since this oracle makes no scratch git repository of its own;
+  use — and, since Task #259 rework r1, also `git`: `gitlab-fence.cjs` now reads its `.mcp.json`
+  configuration from git HEAD on purpose (`git show HEAD:.mcp.json`), so a session it fences cannot
+  disarm it by editing an uncommitted working-tree copy, and this oracle's own rework r1 cases build
+  throwaway scratch git repositories to exercise that host-discovery path — so the job installs
+  `apk add --no-cache nodejs git`;
   clean-success signature: `OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs
-  + bash-host-guard.cjs, shared shell-tokenize.cjs, host platform: <platform>)`, where `<platform>` is
-  Node's own `process.platform` on the runner, e.g. `linux` on the GitLab CE shared/local runner),
+  + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs, shared shell-tokenize.cjs,
+  host platform: <platform>)`, where `<platform>` is Node's own `process.platform` on the runner, e.g.
+  `linux` on the GitLab CE shared/local runner),
   `sync-instructions-layers-test` (always on an MR pipeline, Task #214 — runs
   `tests/sync-instructions-layers.test.sh`, the repository's own table-driven oracle for
   `discover_layers()` in `tooling/sync-instructions.sh` (the new-layer detector, Task #139; the
@@ -152,7 +217,101 @@ commands themselves:
   `tooling/mine-severity.cjs`, from the working tree rather than a vendored copy; needs Node — `apk add
   --no-cache nodejs` on the same `alpine:3.20` base the other jobs already use, same as
   `hook-tokenizers-test`, `git` not installed since this oracle makes no scratch git repository of its
-  own; clean-success signature: `OK: all mine-severity.cjs table-driven cases passed`) and
+  own; clean-success signature: `OK: all mine-severity.cjs table-driven cases passed`),
+  `check-status-transitions-test` (always on an MR pipeline, Task #240 — wiring the job; the checker
+  itself is Task #233 — runs `tests/check-status-transitions.test.sh`, the repository's own
+  table-driven oracle for `tooling/check-status-transitions.cjs` (the mechanical checker that reads a
+  Task's `resource_label_events` against `core/workflow.md` §3's "Allowed transitions" table), from the
+  working tree rather than a vendored copy; needs Node — `apk add --no-cache nodejs` on the same
+  `alpine:3.20` base the other jobs already use, same as `mine-severity-test`, `git` not installed
+  since this oracle makes no scratch git repository of its own; clean-success signature: `OK: all
+  check-status-transitions.cjs table-driven cases passed`),
+  `mine-dispatch-tokens-test` (always on an MR pipeline, Task #246 — runs
+  `tests/mine-dispatch-tokens.test.sh`, the repository's own table-driven oracle for
+  `tooling/mine-dispatch-tokens.cjs` (the per-dispatch token-split miner behind the `dispatches[]`
+  token fields `core/task-close.md`'s schema gained at #245), from the working tree rather than a
+  vendored copy, against the committed SYNTHETIC fixture transcripts under
+  `tests/fixtures/mine-dispatch-tokens/` (never real session transcript data — nothing under this job
+  reads `~/.claude/projects`); needs Node — `apk add --no-cache nodejs` on the same `alpine:3.20` base
+  the other jobs already use, `git` not installed since this oracle makes no scratch git repository of
+  its own; clean-success signature: `OK: all mine-dispatch-tokens.cjs table-driven cases passed`),
+  `backfill-dispatch-tokens-test` (always on an MR pipeline, Task #247 — runs
+  `tests/backfill-dispatch-tokens.test.sh`, the repository's own table-driven oracle for
+  `tooling/backfill-dispatch-tokens.cjs` (the batch backfill runner that maps
+  `mine-dispatch-tokens.cjs`'s per-session mining across many sessions onto an existing Task report's
+  own `dispatches[]` entries by the (role, kind, order) rule), from the working tree rather than a
+  vendored copy, against the committed SYNTHETIC fixture transcripts and report bodies under
+  `tests/fixtures/backfill-dispatch-tokens/` (never real session transcript or tracker data — every
+  case runs the tool's OFFLINE mode only, `--reports-file`/`--write-out`, never `--host`/`--project`);
+  needs Node — same `apk add --no-cache nodejs` on the same `alpine:3.20` base, `git` not installed
+  for the same reason as its sibling; clean-success signature: `OK: all backfill-dispatch-tokens.cjs
+  table-driven cases passed`),
+  `mcp-gitlab-test` (always on an MR pipeline, Task #250 — ONE shared job for the whole
+  `tooling/mcp-gitlab/` server family (#248's children): runs EVERY `tests/mcp-gitlab-*.test.sh` file
+  the repository holds, in a loop, from the working tree rather than a vendored copy. Wired and
+  documented **once**, by this Task, exactly as #248's children agreed: a later Task in the family
+  (`policy.cjs` — #249, `gitlab.cjs` — #251, and whatever follows) adds only its own
+  `tests/mcp-gitlab-*.test.sh` file and touches neither `.gitlab-ci.yml` nor this bullet — the same
+  "add a file, not a job" reasoning already applied to `server.cjs`'s own tool-module registry. This
+  Task's own first oracle is `tests/mcp-gitlab-server.test.sh`, for `tooling/mcp-gitlab/server.cjs` (the
+  hand-rolled, dependency-free line-delimited JSON-RPC-over-stdio skeleton: `initialize` / `tools/list`
+  / `tools/call`, a tool registry auto-discovered from `tooling/mcp-gitlab/tools/`, one trivial
+  GitLab-free `health` tool shipped for this Task's own test); it drives the server as a real Node
+  subprocess over stdio (a small Node harness under the test's own temp dir, never raw-text grepping of
+  JSON-RPC frames whose key order this test does not control) — handshake, `tools/list`, a successful
+  call, a refused call (a tool result, never a transport error), a malformed frame (a single JSON-RPC
+  parse-error frame, id `null`), a notification (`notifications/initialized`, gets no response frame,
+  per JSON-RPC 2.0), an unknown tool name (a transport-level error), and a missing/invalid tools
+  directory at startup (exits non-zero, one stderr line naming the offending path, stdout stays
+  completely empty) — plus the assertion that every non-blank line the subprocess ever wrote to stdout,
+  for the whole run, parses as JSON: the "stdout carries protocol frames only" invariant `server.cjs`'s
+  own header states. Needs Node (every module and test in this family is a `.cjs` file) — installed via
+  `apk add --no-cache nodejs` on the same `alpine:3.20` base every other verify job already uses.
+  **`git` is ALSO installed as of Task #272** (`apk add --no-cache nodejs git`): this job's own text
+  previously said `git` was not needed, since no oracle in the family built a scratch git repository of
+  its own — that stopped being true when `tests/mcp-gitlab-client.test.sh` gained the #272
+  main-worktree-fallback cases below, which build one (`git worktree add`), same spirit as
+  `tests/hook-tokenizers.test.sh`'s own `TAMPER_REPO`; no token, no network, no secret either way.
+  Clean-success signature: `OK: all mcp-gitlab-server.test.sh cases
+  passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only +
+  missing/invalid configuration)` (one such line per `tests/mcp-gitlab-*.test.sh` file the job runs, as
+  the family grows) and
+  `git-credential-agent-test` (always on an MR pipeline, Task #264 — runs
+  `tests/git-credential-agent.test.sh`, the repository's own table-driven oracle for
+  `tooling/git-credential-agent.sh` (the read-only git credential helper that replaces pushing with the
+  token in the command line — `field-notes.md` §7's git-identity section, and the `Push credential`
+  bullet of every `core/agents/<role>.md` that pushes), from the working tree rather than a vendored
+  copy: the `get`/`store`/`erase` protocol direct-invocation cases, the token's absence from a traced
+  command line for the real replacement invocation, and an end-to-end `git push` over HTTP against a
+  throwaway bare repository the test builds itself — served by
+  `tests/fixtures/git-credential-agent/smart-http-bridge.cjs` (test-only infrastructure, not a
+  shipped tool), a minimal Basic-Auth-gated implementation of git's smart-HTTP receive-pack protocol
+  directly against `git receive-pack --stateless-rpc` — deliberately NOT a CGI wrapper around the real
+  `git http-backend` binary, which the `alpine:3.20` image's `git` apk package does not provide
+  (confirmed empirically) — so the case proves both a wrong token is rejected and the tracking ref
+  updates on success, with no network beyond 127.0.0.1 and no real GitLab. Needs both `git` and
+  `nodejs` — `apk add --no-cache git nodejs` on the
+  same `alpine:3.20` base every other verify job already uses; no token, no secret, every credential
+  the test exercises is a throwaway value it generates itself; clean-success signature: `OK: all
+  git-credential-agent.sh cases passed (get/store/erase protocol + host refusal + token absent from
+  traced command line + end-to-end push against a local throwaway git repository)`),
+  `merge-gate-legs-test` (always on an MR pipeline, Task #244 — the Reviewer's closing recommendation
+  on #235/MR !268 — runs `tests/merge-gate-legs.test.sh`, the repository's own table-driven oracle for
+  the PURE classification logic of `tooling/merge-gate-legs.sh` (the read-only merge-gate-leg reporter
+  added by #235): `role_scoped_access_levels()` extracted out of the real script by text range and
+  sourced directly (the `sync-instructions-layers-test` technique) against role-only, user-scoped,
+  group-scoped, mixed, empty-list and missing-field input blocks; the `access_level: 0` ("No one")
+  sentinel versus an ordinary low role level, `--accept-discipline` validation (valid list, empty
+  value, unknown leg number, zero-padded and non-numeric malformed values, a repeated flag) and the
+  exit-code contract (an unnamed discipline-only leg keeps the run red, a named one does not on its
+  own) all exercised by running the real script end-to-end with a stub `curl` intercepting its two GET
+  calls (the `closing-keyword-guard-test` technique) — never a real network call, from the working
+  tree rather than a vendored copy. No Node needed (script and oracle are both POSIX sh); `git` is NOT
+  installed either, since this oracle makes no scratch git repository of its own — the bare
+  `alpine:3.20` image's own `sh`/`sed`/`grep`/`mktemp` are enough; no token, no network, no secret.
+  Clean-success signature: `OK: all merge-gate-legs.sh table-driven cases passed
+  (role_scoped_access_levels() + access_level:0 sentinel + --accept-discipline validation +
+  exit-code contract)`),
   `sync-instructions` (`when: manual`,
   the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage
   `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM artifact, to
@@ -199,8 +358,8 @@ commands themselves:
   (`field-notes.md` §5).
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
   2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17, the `v1.23.0` and `v1.24.0`
-  cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, the `v1.26.0` cut on 2026-08-20, and the `v1.27.0`
-  cut on 2026-08-20 per `workflow.md` §12 step 2 — all three
+  cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, the `v1.26.0` cut on 2026-08-20, the `v1.27.0`
+  cut on 2026-08-20, and the `v2.0.0` cut on 2026-08-23 per `workflow.md` §12 step 2 — all three
   live-setting values below unchanged since 2026-08-04; the fourth entry, added by Task #194, is a
   structural fact about GitLab CE rather than a live toggle, so there is nothing on it to re-read at
   that step):
@@ -241,6 +400,12 @@ commands themselves:
 * `docs/internals.md` — maintainer-grade `bootstrap.sh` mechanics split out of `docs/reference.md` (the
   VENDORED-header comment-syntax rules, the executable-bit/index-staging behavior, the prune internals) —
   owner: Architect.
+* `docs/mcp-gitlab.md` (Task #258) — the consumer-facing operational doc for `tooling/mcp-gitlab/`
+  itself: `.mcp.json` registration (one server per role), session-fixed role resolution, where the
+  server reads its PAT from and the narrower (one-file, not the whole directory) worktree copy the MCP
+  path needs, tool allowlisting per role, and lifetime/recovery ("no port, no daemon, no container") —
+  owner: Coder, since it documents `tooling/mcp-gitlab/` itself, a Coder-touchable root (§4 above),
+  rather than this project's own governance contract the other entries here document.
 * `.claude/AGENTS.md` — Parts 1-3, the always-loaded contract (portable manifesto + this project's
   context + the module-lifecycle override) — owner: Architect.
 * `.claude/workflow.md` (vendored, source copy `core/workflow.md`) + `.claude/workflow_overrides.md` +
@@ -292,9 +457,62 @@ commands themselves:
 
 ## 8. Project-specific hooks (`workflow.md` §10)
 
-**None** beyond the four `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
-`architect-default.txt`, `version-check.cjs`), all four present in `.claude/settings.json`. This
-project's default interactive role is **Architect**, which is what `architect-default.txt` announces.
+**None** beyond `bootstrap.sh`'s own wires. `bootstrap.sh` currently wires **seven** hook entries
+(`session-hygiene.cjs`, `glab-identity.cjs`, `bash-host-guard.cjs`, `gitlab-fence.cjs` — added by Task
+#259 — `gitlab-secrets-file-fence.cjs` — added by Task #273 — `architect-default.txt`,
+`version-check.cjs`) plus the top-level `subagentStatusLine` key
+(`subagent-status-line.cjs`). This bullet previously said "the four `bootstrap.sh` wires" and named only
+four, omitting `bash-host-guard.cjs`; that was a stale count, corrected here rather than carried forward.
+**`gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs` are both source-only as of this release: they
+live at `tooling/hooks/gitlab-fence.cjs` and `tooling/hooks/gitlab-secrets-file-fence.cjs` and are wired
+into `bootstrap.sh`'s managed block, but this repository's OWN `.claude/settings.json` and
+`.claude/tooling/hooks/` do not yet carry either** — per the Coder's own workflow contract
+(`skills/coder/project_patterns.md`), `.claude/` is never hand-edited; both hooks reach this repository's
+own working copy only at the next self-re-vendor after the release that ships Task #273
+(`workflow_overrides.md` §12), the normal one-tag lag already documented there. Until that re-vendor
+lands, this repository's own sessions (including the interactive Architect one) are NOT fenced by either —
+only a fresh consumer that vendors at or after the tag carrying #259/#273 is. This project's default
+interactive role is **Architect**, which is what `architect-default.txt` announces.
+
+**Wiring rule — the fence arms only where its replacement is actually present (#259 rework r2, Architect
+decision; extended unchanged to `gitlab-secrets-file-fence.cjs` at #273, since it has no replacement of
+its own either, beyond the same `tooling/mcp-gitlab/` adoption).** `gitlab-fence.cjs` denies
+`glab`/`curl`/`wget` and every secrets-path reference on `Bash`; `gitlab-secrets-file-fence.cjs` denies the
+same secrets-path reference on `Read`/`Write`/`Edit`/`Glob`/`Grep` — together they have NO replacement
+beyond `tooling/mcp-gitlab/`, a SEPARATE, manually adopted MCP server — unlike the other five
+hooks `bootstrap.sh` wires (none of which depends on a replacement a consumer might not have adopted
+yet), wiring either one unconditionally would arm a fence over operations with no replacement for a
+consumer that has re-vendored the `tooling` layer but never adopted the server: the same defect #270
+exists to prevent, one level up, at the consumer instead of the operation. `bootstrap.sh`'s
+`wire_settings_json()` (`mcpJsonCommitted()`, see its own header comment for the full rationale) now
+gates the `gitlab-fence.cjs` AND `gitlab-secrets-file-fence.cjs` entries — and ONLY those two entries, the
+other five stay unconditional — on the
+target having a **committed `.mcp.json` at its own git HEAD that names a determinable GitLab host**.
+**#259 rework r3 correction:** rework r2's own wording here previously said this was gated on "a
+committed, non-empty `mcpServers` `.mcp.json`" and called that "the EXACT mechanism `gitlab-fence.cjs`
+itself already uses for its own runtime host discovery" — that claim was false: a non-empty `mcpServers`
+object naming no usable `MCP_GITLAB_HOST` (or more than one distinct host) satisfied the OLD bootstrap
+check while the hook's own `discoverGitlabHostResult()` still returned `{known: false}` for the identical
+file, which the Reviewer proved empirically with a scratch repo. The mechanism is now genuinely, not
+merely descriptively, the same: `mcpJsonCommitted()` `require()`s the target's own freshly-vendored
+`.claude/tooling/hooks/gitlab-host-discovery.cjs` — the module `gitlab-fence.cjs` itself now imports for
+this exact function too (both extracted out of the hook file in this rework) — and calls its exported
+`discoverGitlabHostResult(dir)` directly, so there is one function body, not two independently-maintained
+checks that happen to agree in the common case. This is reused rather than a separately-diverging
+bootstrap-time check for the same reason that hook does not trust an uncommitted working-tree edit — an
+uncommitted `.mcp.json` does not arm the fence either. A target with no `.mcp.json`, an unparsable one,
+one with an empty `mcpServers`, or one whose `mcpServers` names no usable `MCP_GITLAB_HOST` (or more than
+one distinct host) is treated as "not adopted" and the fence is left un-wired (or actively un-wired if a
+previous run had armed it and the target has since lost its determinable host) — the fail-toward-
+NOT-arming direction, the opposite of that hook's own fail-closed leg, deliberately: an unconfigured
+consumer must never end up with `glab`/`curl`/`wget`/`Read`/`Write`/`Edit`/`Glob`/`Grep` denied and no
+replacement in reach. Every run
+reports which of the three states applied (`ARMED` / `NOT wired` / `DISARMED`) as a visible bootstrap log
+line, covering both hooks together — never silently. **This
+repository is itself such a consumer:** its own `.mcp.json` (Task #258, one entry per role) is already
+committed at HEAD, so the next self-re-vendor after the release that ships Task #273 arms both fences
+here too, in the same pass that first brings both hooks themselves into `.claude/tooling/hooks/` —
+intended, not an oversight.
 
 ## 9. Release & versioning (`workflow.md` §12)
 
@@ -356,7 +574,8 @@ project's default interactive role is **Architect**, which is what `architect-de
 * **Release-branch hardening — protected tags (`workflow.md` §12):** a protected-tag rule for pattern
   `v*` exists on project `3` with `create_access_levels` = access level 30 ("Developers + Maintainers").
   Tag creation is **not** restricted to the Architect — every execution identity (all Developer per §7)
-  clears the bar and could create a release tag on its own. Recorded at the v1.26.0 cut, 2026-08-20.
+  clears the bar and could create a release tag on its own. Recorded at the v1.26.0 cut, 2026-08-20;
+  re-read unchanged at the v2.0.0 cut, 2026-08-23.
 * Extra step this project owns, after the tag is published: re-vendor its own `.claude/` from the
   **public** mirror at that tag — see `workflow_overrides.md` §12 for why that step exists and why the
   one-tag lag it implies is normal.
@@ -370,9 +589,21 @@ project's default interactive role is **Architect**, which is what `architect-de
   re-vendor (`workflow_overrides.md` §12) — and a best-guess next version MAY be created ahead of the
   cut for mid-cycle assignment, per the same section.
 * **SemVer policy.** The "public API" of this repository is what a consumer's `.claude/` receives:
-  * **major** — a break in the vendoring mechanism itself: an incompatible change to `bootstrap.sh`'s
-    invocation contract, to the `.claude/instructions.yml` manifest format, or to a vendored destination
-    path, such that an existing consumer's re-vendor fails outright. None has been cut so far.
+  * **major** — either of two bases, and the second is a judgement, not a mechanical test:
+    * a **break in the vendoring mechanism itself**: an incompatible change to `bootstrap.sh`'s
+      invocation contract, to the `.claude/instructions.yml` manifest format, or to a vendored
+      destination path, such that an existing consumer's re-vendor fails outright. None has been cut on
+      this basis so far.
+    * a release the maintainer deliberately marks as **significant** — a decision to signal weight,
+      taken by the user at the cut, never derived from the diff. Recording it here rather than leaving
+      it unwritten is the point: a major nobody can find a rule for reads as a mistake, and this one is
+      not. The reason for a given cut belongs in that release's own milestone description, where it is
+      written when the milestone is created rather than reconstructed at the tag.
+    **`v2.0.0` is the first major, cut on the second basis.** Its milestone records the reason: the MCP
+    gateway to GitLab, and that every consumer must adopt the server, the rewritten instruction text and
+    the machine-readable `depends-on` format. By the first basis alone it would not have been one — a
+    consumer's re-vendor at `v2.0.0` succeeds and the new fences stay disarmed until that consumer
+    adopts the server.
   * **minor** — new or reshaped instruction content that a consumer picks up by re-vendoring: a new
     vendored file or layer, new role behavior, a new project-side stub the consumer must fill in. This
     is the normal bump (v1.1.0, v1.3.0, v1.4.0, v1.5.0, v1.6.0 were all of this shape).

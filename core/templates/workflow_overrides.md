@@ -50,6 +50,13 @@ required before a commit that touches `<subtree>` and is not run otherwise. A ch
 cheap leg. Reason: `<why — e.g. the repository ships prose and shell, there is no compiler>`.
 The expensive leg is N/A here: `<reason>`.
 
+Or, where there is no standing cheap leg at all — `<why — e.g. the repository ships prose and shell,
+there is no compiler>` — this override records only that absence; it does not, and cannot, waive
+`workflow.md` §5's per-Task obligation that follows from it. Each Task's own description still names
+its oracle (the command to run, the host to check, the file to diff) or states explicitly that no
+mechanical check exists and the Reviewer's read is the gate — dropping the standing gate must never
+drop proof of work along with it.
+
 ## 11. Orchestrated Dispatch — override
 
 Roles dispatched in this project: `<list>`. **`<role>` is not dispatched** — `<reason, e.g. there is

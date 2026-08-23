@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v1.26.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -121,7 +121,7 @@ issue::resolved|#1E8449|All child Tasks closed; Architect sets this on closing t
 handoff::done|#5cb85c|Completion flag set by the finishing execution role on its own Task: step done, ball in Architect's court. Orthogonal to status::*; read relative to it. A claim, not an oracle.
 qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
-blocked|#D9534F|Visual marker: this task has at least one open dependency (authoritative source stays the depends-on line in the description)
+blocked|#D9534F|Visual marker: this task has at least one open dependency (depends-on line stays authoritative for same-project deps; label is authoritative, hand-maintained, for cross-project ones)
 follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on: none. Filter to review in bulk what was created on your behalf
 EOF
 )

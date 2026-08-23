@@ -94,10 +94,19 @@
 #      on every run) and prunes its vendored `ci/*.yml` files for free too
 #      (step 3's ordinary stale-file removal, same as any other file of a
 #      dropped layer — no special-cased code needed for either), plus
-#      the five hook entries in <target>/.claude/settings.json pointing at the
-#      vendored .claude/tooling/hooks/ scripts, PLUS the top-level
+#      the seven hook entries in <target>/.claude/settings.json pointing at the
+#      vendored .claude/tooling/hooks/ scripts — EXCEPT gitlab-fence.cjs and
+#      its file-tool sibling gitlab-secrets-file-fence.cjs (#273), which are
+#      wired only when the target itself has a committed .mcp.json
+#      at its own git HEAD naming a determinable GitLab host (i.e. has
+#      adopted tooling/mcp-gitlab/), and actively un-wired otherwise (#259
+#      rework r2; the "determinable host" condition itself made exact, not
+#      merely a non-empty mcpServers object, in #259 rework r3 — see
+#      mcpJsonCommitted()'s own header comment in wire_settings_json() for
+#      the full rationale: the fence must never arm over an operation with
+#      no adopted replacement) — PLUS the top-level
 #      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the five hook entries,
+#      subagent-status-line.cjs renderer, same as the seven hook entries,
 #      unless the consumer has already pointed that key at a command of its
 #      own — that customization is left untouched), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
@@ -1342,7 +1351,9 @@ wire_settings_json() {
   cat > "$merge_js" <<'NODE_EOF'
 'use strict';
 const fs = require('fs');
+const path = require('path');
 const file = process.argv[2];
+const targetDir = process.argv[3];
 
 const PRE_TOOL_USE = {
   type: 'command',
@@ -1374,10 +1385,30 @@ const BASH_HOST_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/bash-host-guard.cjs"',
   statusMessage: 'bash-host-guard (deny unscoped MSYS-root find on Windows)',
 };
+const GITLAB_FENCE = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-fence.cjs"',
+  statusMessage: 'gitlab-fence (deny direct glab/curl/wget + PAT reads; use mcp-gitlab)',
+};
+// gitlab-secrets-file-fence.cjs (#273) — the file-tool sibling of
+// GITLAB_FENCE above: same secrets-path property, on the Read/Write/Edit/
+// Glob/Grep tools GITLAB_FENCE's own Bash matcher cannot see at all. A
+// SEPARATE script/canonical object/marker, not a second matcher group
+// pointed at gitlab-fence.cjs itself — see that hook's own header comment
+// ("Deliberately a SEPARATE script") for why reusing the same command
+// string (hence the same upsert() marker) would silently overwrite rather
+// than add a group.
+const GITLAB_SECRETS_FILE_FENCE = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-secrets-file-fence.cjs"',
+  statusMessage: 'gitlab-secrets-file-fence (deny secrets-path Read/Write/Edit/Glob/Grep; use mcp-gitlab)',
+};
 // Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
 // key (like `statusLine`), not an array a consumer could have several of.
 // Matched by the same "does the command mention our script" marker used for
-// the five hook entries above, so a consumer's own unrelated customization
+// the seven hook entries above, so a consumer's own unrelated customization
 // (a command that does NOT mention subagent-status-line.cjs) survives a
 // re-vendor untouched — only a key that is absent, or already points at OUR
 // script, gets (re)written to the canonical value below.
@@ -1407,6 +1438,131 @@ function upsert(groups, marker, canonical, matcher) {
   groups.push(matcher !== undefined ? Object.assign({ matcher }, fresh) : fresh);
 }
 
+/**
+ * Removes every hook entry matching `marker` from the given hook groups
+ * in place. Returns true when at least one entry was actually removed —
+ * used below to tell "was already absent" apart from "just disarmed" in
+ * the log line, so a re-run stays honest either way.
+ *
+ * #259 rework r3 (Item 3): a group left with an EMPTY `hooks` array after
+ * the filter (e.g. `{"matcher":"Bash","hooks":[]}`, the shape a
+ * `gitlab-fence.cjs`-only group collapses to once its one entry is
+ * removed) is now pruned from `groups` too, via `splice()` on the array
+ * `group()` returned — the SAME array object `data.hooks[key]` holds, so
+ * this mutates the settings.json structure the caller will serialize, not
+ * a detached copy. Without this, a target that repeatedly loses and
+ * regains a committed `.mcp.json` across re-vendors (ARM, DISARM, ARM,
+ * DISARM, ...) accumulates one empty group per DISARM, forever — `upsert()`
+ * only ever reuses or appends a group, it never notices a stale empty one
+ * sitting alongside the real ones. **Pruning is scoped exactly to a group
+ * that filtering left with NOTHING else in it** (`g.hooks.length === 0`,
+ * checked AFTER the filter above) — a group is never spliced out merely
+ * because IT was the one `marker` was found in; a group holding an
+ * unrelated hook survives untouched even when `marker`'s own entry was
+ * removed from that same group's `hooks` array (that entry's removal is
+ * still recorded via `removed`, but the group itself stays, containing
+ * only the survivor). Iterates backwards so `splice()` during the loop
+ * cannot skip the element that shifts into a just-spliced index.
+ */
+function removeMarker(groups, marker) {
+  let removed = false;
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i];
+    if (!g || !Array.isArray(g.hooks)) continue;
+    const before = g.hooks.length;
+    g.hooks = g.hooks.filter(
+      (h) => !(h && typeof h.command === 'string' && h.command.includes(marker)),
+    );
+    if (g.hooks.length !== before) removed = true;
+    if (g.hooks.length === 0) groups.splice(i, 1);
+  }
+  return removed;
+}
+
+/**
+ * `gitlab-fence.cjs` denies every direct `glab`/`curl`/`wget` call and every
+ * reference to a secrets-directory path, with NO replacement for any of
+ * those operations beyond `tooling/mcp-gitlab/` — a separate, manually
+ * adopted MCP server (`.mcp.json`, `docs/mcp-gitlab.md`). Its file-tool
+ * sibling `gitlab-secrets-file-fence.cjs` (#273, GITLAB_SECRETS_FILE_FENCE
+ * above) denies the SAME secrets-path reference on Read/Write/Edit/Glob/
+ * Grep and is gated on the IDENTICAL condition below for the identical
+ * reason — it has no replacement of its own either, beyond the same
+ * `tooling/mcp-gitlab/` adoption. Wiring either hook unconditionally, the
+ * same way as the other five (session-hygiene, glab-identity,
+ * bash-host-guard, architect-default, version-check — none of which
+ * depends on a replacement the consumer might not have adopted
+ * yet), would arm a fence over operations with no replacement for a
+ * consumer that has re-vendored the `tooling` layer but not yet adopted the
+ * MCP server — the same defect #270 exists to prevent, one level up: at the
+ * consumer instead of the operation. #259 rework r2 (Architect decision):
+ * the fence arms ONLY where its replacement is actually present.
+ *
+ * The signal used is whatever the target's OWN, just-vendored copy of
+ * `discoverGitlabHostResult()` (`.claude/tooling/hooks/gitlab-host-discovery.cjs`
+ * — the module `gitlab-fence.cjs` itself `require()`s for this exact
+ * function at runtime, see that hook's own "Host discovery, fail-closed"
+ * header section) reports for the target directory. **#259 rework r3
+ * correction:** an earlier version of this function re-implemented a
+ * WEAKER check of its own here — "is `.mcp.json`'s `mcpServers` committed
+ * and non-empty" — and claimed it was "the EXACT mechanism" the hook uses;
+ * it was not. That check could return true (arm the fence) for a
+ * `.mcp.json` with a non-empty `mcpServers` that named no usable
+ * `MCP_GITLAB_HOST` at all, or more than one distinct host — precisely the
+ * inputs for which the hook's OWN `discoverGitlabHostResult()` returns
+ * `{known: false}` and denies every `curl`/`wget`/`glab` call with no
+ * configured-host escape hatch: the exact unconfigured-consumer failure
+ * this gate exists to prevent, reached anyway because the two checks were
+ * separately maintained and had quietly drifted (found by the Reviewer
+ * with a scratch repo whose `.mcp.json` had a real, non-empty `mcpServers`
+ * object but no `MCP_GITLAB_HOST` anywhere in it).
+ *
+ * The fix below does not re-implement the check a second time, correctly
+ * this time — it makes correctness structural instead: this function
+ * `require()`s the copy of `.claude/tooling/hooks/gitlab-host-discovery.cjs`
+ * that Step 2 of THIS SAME `bootstrap.sh` run already wrote to the
+ * target's own `.claude/`, moments earlier in this same process (see the
+ * layer-copy loop above `wire_gitlab_ci`/`wire_settings_json`; `tooling` is
+ * an ALWAYS-selected layer, so that file is always present here on a git
+ * target), and calls its exported `discoverGitlabHostResult(dir)` —
+ * IDENTICAL bytes to what `gitlab-fence.cjs` calls at runtime, not a
+ * lookalike. There is now exactly one function body answering "does this
+ * target have a determinable GitLab host", read from exactly one file, and
+ * an edit to it is visibly an edit to BOTH call sites' behaviour at once.
+ * A target that is not a git repository yet, has no commits yet, whose
+ * `.mcp.json` is absent/malformed, or whose `mcpServers` names no usable
+ * `MCP_GITLAB_HOST` (or more than one distinct one) all collapse to the
+ * same `{known: false}` "not adopted" signal here — the fail-toward-
+ * NOT-arming direction, deliberately: an unconfigured consumer must never
+ * end up with `glab`/`curl`/`wget` denied and no replacement in reach,
+ * which is exactly the failure mode this gate exists to prevent, and the
+ * opposite failure direction from the hook's OWN fail-CLOSED
+ * host-discovery leg (there, "can't tell" already means "deny every
+ * curl/wget", because the replacement — the MCP tools — is assumed
+ * present; here, "can't tell" means "don't arm at all", because presence
+ * of the replacement is exactly the fact still in question). If a target's
+ * vendored copy of `gitlab-host-discovery.cjs` cannot be loaded at all
+ * (missing, unreadable, throws on require) this function falls back to
+ * `false` — the same not-armed direction, never a guess.
+ */
+let discoverGitlabHostResult = null;
+try {
+  ({ discoverGitlabHostResult } = require(
+    path.join(targetDir, '.claude', 'tooling', 'hooks', 'gitlab-host-discovery.cjs'),
+  ));
+} catch {
+  discoverGitlabHostResult = null;
+}
+
+function mcpJsonCommitted(dir) {
+  if (!dir || !discoverGitlabHostResult) return false;
+  try {
+    return discoverGitlabHostResult(dir).known === true;
+  } catch {
+    return false;
+  }
+}
+
 let original = null;
 let data = {};
 if (fs.existsSync(file)) {
@@ -1433,11 +1589,42 @@ const hooksBefore = JSON.stringify(data.hooks);
 upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Skill');
 upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
+
+// gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
+// header comment for the full rationale. Armed (upserted, canonicalized
+// exactly like every other hook entry) only when the target has adopted
+// tooling/mcp-gitlab/ (a committed .mcp.json at its own git HEAD naming a
+// determinable GitLab host — the SAME check gitlab-fence.cjs itself makes
+// at runtime, see mcpJsonCommitted()'s header); otherwise any
+// previously-wired entry is actively removed, so the property ("armed only
+// where the replacement is present") holds on every re-vendor, not only on
+// first adoption. gitlab-secrets-file-fence.cjs (#273) shares this exact
+// condition and is armed/removed alongside gitlab-fence.cjs, on its own
+// matcher ('Read|Write|Edit|Glob|Grep') and its own marker — see
+// GITLAB_SECRETS_FILE_FENCE's own comment above for why it is a distinct
+// upsert()/removeMarker() call rather than a second registration reusing
+// gitlab-fence.cjs's marker.
+const armGitlabFence = mcpJsonCommitted(targetDir);
+let gitlabFenceRemoved = false;
+if (armGitlabFence) {
+  upsert(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs', GITLAB_FENCE, 'Bash');
+  upsert(
+    group(data.hooks, 'PreToolUse'),
+    'gitlab-secrets-file-fence.cjs',
+    GITLAB_SECRETS_FILE_FENCE,
+    'Read|Write|Edit|Glob|Grep',
+  );
+} else {
+  const fenceRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs');
+  const fileFenceRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'gitlab-secrets-file-fence.cjs');
+  gitlabFenceRemoved = fenceRemoved || fileFenceRemoved;
+}
+
 upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START, undefined);
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
-// subagentStatusLine: same canonicalize-in-place contract as the five hook
+// subagentStatusLine: same canonicalize-in-place contract as the six hook
 // entries above (always kept pointing at OUR vendored script, not a
 // set-only-if-absent default like the notification/model keys below), but
 // on a single scalar key rather than an array, so there is nothing to push
@@ -1488,6 +1675,35 @@ for (const key of Object.keys(MODEL_DEFAULT)) {
   }
 }
 
+// gitlab-fence arm/skip/disarm is reported unconditionally, even when
+// nothing else in settings.json changed (the early exit right below) — a
+// consumer must always be able to tell whether the fence is armed and why,
+// not only on the run that first flips the decision. Covers BOTH hooks —
+// gitlab-fence.cjs (Bash) and gitlab-secrets-file-fence.cjs (#273,
+// Read/Write/Edit/Glob/Grep) — since they share the identical arming
+// condition and are always upserted/removed together above.
+if (armGitlabFence) {
+  console.log(
+    'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): ARMED — a determinable ' +
+      'GitLab host was found in the committed .mcp.json at ' +
+      targetDir,
+  );
+} else if (gitlabFenceRemoved) {
+  console.log(
+    'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): DISARMED — no determinable ' +
+      'GitLab host in a committed .mcp.json at ' +
+      targetDir +
+      '; a previously-wired entry was removed. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to arm it.',
+  );
+} else {
+  console.log(
+    'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): NOT wired — no determinable ' +
+      'GitLab host in a committed .mcp.json at ' +
+      targetDir +
+      '. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to arm it.',
+  );
+}
+
 const out = JSON.stringify(data, null, 2) + '\n';
 if (out === original) {
   console.log('hook wiring: .claude/settings.json already up to date (unchanged)');
@@ -1518,7 +1734,7 @@ if (modelAdded.length > 0) {
   console.log('model default: set ' + modelAdded.join(', ') + ' to "opus" (key was absent)');
 }
 NODE_EOF
-  node "$merge_js" "$settings_abs"
+  node "$merge_js" "$settings_abs" "$TARGET"
   rm -f "$merge_js"
 }
 

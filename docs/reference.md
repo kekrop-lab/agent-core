@@ -84,7 +84,13 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
   invocation with no inline `GITLAB_TOKEN` in the same command string), the `bash-host-guard.cjs`
   PreToolUse guard (Windows-only: denies an unscoped `find` walk of the MSYS root, e.g. `find /` or
-  `find /proc`), the `architect-default.txt`
+  `find /proc`), the `gitlab-fence.cjs` PreToolUse guard (denies a `glab` invocation outright, a
+  `curl`/`wget` call reaching the project's GitLab host directly, and a command referencing a path under
+  the secrets directory — session-type-blind by design, the only carve-out is `git` itself; see
+  `docs/mcp-gitlab.md`), its file-tool sibling `gitlab-secrets-file-fence.cjs` (#273 — PreToolUse on
+  `Read`/`Write`/`Edit`/`Glob`/`Grep`, closing the same secrets-path property on the tools
+  `gitlab-fence.cjs`'s own `Bash` matcher cannot see, wired on the same adopted-`tooling/mcp-gitlab/`
+  condition), the `architect-default.txt`
   SessionStart text, the `version-check.cjs` SessionStart pin-vs-latest warning, and
   `subagent-status-line.cjs`, the `subagentStatusLine` renderer — role/model/effort/colored context-fill
   per dispatched subagent, zero LLM-token cost).
@@ -362,14 +368,17 @@ the layer to the consumer, idempotently:
     Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
     seeded on an earlier run,
     both survive byte-for-byte.
-* `.claude/settings.json` — five hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — seven hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
-  matcher; SessionStart `architect-default.txt` with no matcher; SessionStart `version-check.cjs` on the
+  matcher; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
+  (#273) on the `Read|Write|Edit|Glob|Grep` matcher — the file-tool sibling of `gitlab-fence.cjs`'s own
+  secrets-path leg, wired on the identical condition; SessionStart `architect-default.txt` with
+  no matcher; SessionStart `version-check.cjs` on the
   `startup` matcher) pointing at the vendored `.claude/tooling/hooks/` paths, PLUS the top-level
   `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the five hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the seven hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
@@ -553,7 +562,8 @@ GITLAB_TOKEN=<pat> tooling/milestone-reconcile.sh \
     --host <base-url> --project <graphql-full-path> \
     --milestone <vX.Y.Z> --previous-tag <vX.Y.Z> \
     [--release-ref <git-ref>] [--repo <path>] [--task-branch-regex <ERE>] \
-    [--exclude-branch-regex <ERE>] [--target-branch <branch>]
+    [--exclude-branch-regex <ERE>] [--target-branch <branch>] \
+    [--release-branch <branch>]
 ```
 
 It queries the milestone's Task-type items over GraphQL — deliberately not the REST milestone-issues
@@ -562,17 +572,25 @@ grep/sed extraction ambiguous without a real JSON parser — validating that eve
 carries the `hasNextPage` field it queried for, rather than treating an unexpectedly shaped 200 response
 as "no more pages". Git truth, by contrast, is read from the GitLab REST merge-request list endpoint, not
 from merge-commit subject lines: it enumerates the project's merged MRs targeting the default branch
-(`--target-branch`, or the project's actual default branch when omitted), validating that each paginated
-page's body actually starts with `[` (a JSON array) and following GitLab's own `X-Next-Page` response
+(`--target-branch`, or the project's actual default branch when omitted) **and** the release branch this
+release was cut on (`--release-branch`, defaulting to `chore/release-<--milestone>`, `workflow.md` §4's
+pattern) — the second enumeration exists because `workflow.md` §12 step 5's "fix now" bucket prescribes
+fixing a release-checkpoint finding on a branch merged back into the release branch, never the default
+branch: without it, such a Task's landing commit is invisible to this script and it misreports the Task as
+"milestoned but not merged" on every release that fixed anything (pass `--release-branch ""` on a project
+that never cuts release branches, to skip this second, always-empty enumeration). Both enumerations
+validate that each paginated
+page's body actually starts with `[` (a JSON array) and follow GitLab's own `X-Next-Page` response
 header to decide when pagination ends — never inferring "end of results" from an empty parse, since a
 malformed-but-HTTP-200 page parses just as empty as a genuinely last page and must not be read as one — and
-decides range membership by commit ancestry of each MR's landing commit — its `merge_commit_sha`, or
+decide range membership by commit ancestry of each MR's landing commit — its `merge_commit_sha`, or
 `squash_commit_sha` where the project squashed — against `<previous-tag>` and `<release-ref>`
 (`--release-ref` defaults to `--milestone`'s value, since a milestone's title always matches its release
 tag). This holds under any merge strategy a project uses (merge commit, squash, or fast-forward), unlike
 scanning `git log --merges`, which finds nothing on a project that squashes or fast-forwards.
 
-Every in-range MR is then sorted into exactly one of three buckets by its source branch alone — there is
+Every in-range MR from either enumeration is then sorted into exactly one of three buckets by its source
+branch alone — there is
 no fallback to a `#<iid>` reference in the MR's description text, since a description routinely names
 other Tasks in prose, or an unrelated section-number cross-reference that happens to match the same
 shape, and a fallback that reads the first such number risks a silent, wrong attribution (confirmed on
@@ -583,10 +601,11 @@ this project's own history): **attributed** (the branch matches `--task-branch-r
 milestone, and are counted and listed but never block), or **unattributable** (neither regex matched, or
 the landing commit itself could not be pinned down with confidence) — reported in the third list, never
 silently dropped, so an API/parse gap or an unrecognized branch pattern can never read as a clean, empty
-diff. Both regexes are parameters, same portability stance as every other value here: a project whose
+diff. Both regexes, and the release-branch name itself, are parameters, same portability stance as every
+other value here: a project whose
 `project_params.md` records different branch-naming patterns (e.g. this project's own extra
 `chore/agent-core-v<X.Y.Z>` self-re-vendor branch — `project_params.md` §3) overrides them via
-`--task-branch-regex` / `--exclude-branch-regex`. Scope is Task-type items only — an Issue inherits its
+`--task-branch-regex` / `--exclude-branch-regex` / `--release-branch`. Scope is Task-type items only — an Issue inherits its
 milestone from its last Task rather than from a branch merge of its own (§12), so it has no git-truth
 counterpart to diff against. No project fact is hardcoded: host, project, milestone and previous tag are
 all parameters, same portability stance as every other file under `tooling/`.

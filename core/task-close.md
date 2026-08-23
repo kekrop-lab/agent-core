@@ -13,7 +13,14 @@ lifecycle themselves). Everything below is true regardless of which project you 
 ## Overview
 
 Closing a Task mints a **structured comment** on the Task itself, schema `kekrop-task-report/1`: a
-short human-readable summary (table) followed by a fenced JSON block. The report is **dashboard-first**
+short human-readable summary (table) followed by a fenced JSON block. **The JSON Schema for this
+document ships with the mcp-gitlab server** (`tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`,
+lands at `.claude/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json` in a consumer that has
+vendored the `tooling` layer, since `kekrop-lab/agent-core/instructions`'s own Task #254) — the shape
+below is illustrative prose, kept consistent with that file by hand; the schema file is the one place
+the shape is actually defined, not re-derived per consumer. A consumer that has not vendored the
+`tooling` layer has no such file and keeps reading the shape from this prose alone, exactly as before.
+The report is **dashboard-first**
 — it is built from the JSON blocks alone, never by parsing the prose. Every report carries the parent
 Issue identifier (or `null` if the Task is standalone) so per-Issue roll-ups need no guessing. The
 schema reserves `"backfill": true` for a possible later change of mind, but the standing stance is
@@ -30,8 +37,10 @@ schema reserves `"backfill": true` for a possible later change of mind, but the 
              "stage_seconds": {"impl": 2520, "review": 900},
              "awaiting_answer": {"parks": 1, "seconds": 5700}},
   "dispatches": [
-    {"seq": 1, "role": "coder", "kind": "initial", "model": "sonnet",
-     "started": "...", "ended": "...", "tokens": 180000}
+    {"seq": 1, "role": "coder", "kind": "initial", "model": {"family": "sonnet", "id": "sonnet-5"},
+     "started": "...", "ended": "...",
+     "input": 62, "output": 2794, "cache_read": 1944877, "cache_write": 76625,
+     "cache_write_1h": 0, "tokens": 2024358}
   ],
   "review": {"cap": 3, "rounds": [
     {"round": 1, "threads": 7, "rejected": 1,
@@ -50,6 +59,31 @@ schema reserves `"backfill": true` for a possible later change of mind, but the 
            "modules": ["<module>"], "tests_added": 7}
 }
 ```
+
+**`dispatches[]` token fields, since `kekrop-lab/agent-core/instructions`'s own Task #245.** `input`
+(fresh, uncached input tokens), `output`, `cache_read`, `cache_write` and `cache_write_1h` (the
+1-hour-TTL subset of `cache_write`, priced 2x against the 5-minute-TTL default's 1.25x — carried
+separately only because the source data has it and a local transcript does not survive forever; a
+consumer that does not care ignores it and reads `cache_write` alone) are **additive** to schema
+`kekrop-task-report/1` — no version bump, since a mining consumer already ignores fields it does not
+recognize. `tokens` itself is **redefined**, within the same schema version rather than a new one, as
+the measured total `input + output + cache_read + cache_write` (`cache_write` already includes
+`cache_write_1h`; it is not summed again). This is a deliberate change of `tokens`' own meaning, not a
+field added beside an unchanged one: the figure the schema recorded before this Task was never a billed
+volume — measured, on one real dispatch (`kekrop-lab/agent-core/instructions`'s own Task #239, coder,
+initial), at roughly 1/23rd of actual usage (`88,005` recorded vs. `2,024,358` measured: input 62,
+output 2,794, cache_read 1,944,877, cache_write 76,625 — API pricing charges these four populations at
+rates that differ by up to 50x, so a blended guess and a measured sum are not the same kind of number).
+**The redefinition therefore needs its own disambiguator, since the additive fields' "no version bump"
+rationale does not extend to it — an existing field a consumer already reads, not a new one it can
+choose to ignore:** a consumer tells which of the two meanings a given `dispatches[]` entry's `tokens`
+carries by checking whether the sibling `input`/`output`/`cache_read`/`cache_write` fields are present
+on that same entry at all — their total absence marks a report that predates this redefinition (the
+old, differently-scaled figure, never comparable to the new one); their presence — populated together,
+or `null` together per the rule below — marks a report already using the new, measured meaning. Where
+the split cannot be measured for a given dispatch, every one of these fields — including `tokens` — is
+`null`, never the old, differently-scaled figure: a field that silently carries two incommensurable
+meanings across entries is worse than an honest gap (`AGENTS.md` Part 1 §3, zero hallucination).
 
 ## Data Principles
 
@@ -75,14 +109,61 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   * Task's `resource_label_events` (status-change timestamps) → `stage_seconds` and `awaiting_answer`
     parks/`seconds`.
 
-* **Recorded live — only the `dispatches` list.** Role, `kind` (`initial`/`rework`), model and tokens
-  are known only to the orchestrating Architect at dispatch time, so they are captured **as they
-  happen**: at the Task's **first dispatch** the Architect creates a draft comment on the Task carrying
-  the schema with `"draft": true`; **every subsequent dispatch appends a new entry to `dispatches`**
-  (edit-in-place via the GitLab notes API). In the manual `/clear`-per-role flow (no orchestrating
-  session to observe tokens) `tokens` is `null` — an honest absence, never invented (see `AGENTS.md`
-  Part 1 §3 zero-hallucination). Legacy/manual gaps anywhere in the schema stay `null` for the same
-  reason.
+* **Recorded live — only `dispatches[]`'s `role`/`kind`/`model`/`started`/`ended`.** Role, `kind`
+  (`initial`/`rework`), model and the dispatch window are known only to the orchestrating Architect at
+  dispatch time, so they are captured **as they happen**: at the Task's **first dispatch** the Architect
+  creates a draft comment on the Task carrying the schema with `"draft": true`; **every subsequent
+  dispatch appends a new entry to `dispatches`** (edit-in-place via the GitLab notes API).
+
+* **The token fields are not part of that live capture — they are measured after the fact, from the
+  dispatched session's own local transcript.** The orchestrating Architect never observes the split at
+  dispatch time: the Agent tool result it receives carries no token accounting at all, only the
+  dispatched session's own text output. `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h` and
+  `tokens` (redefined above as their measured sum) are therefore populated by a separate, later
+  measurement step that reads the dispatched session's local transcript. Where no transcript can be
+  measured for a dispatch (a legacy entry predating this capability, the manual `/clear`-per-role flow,
+  a transcript that no longer exists locally), every one of these fields — including `tokens` — is
+  `null`, an honest absence, never invented (see `AGENTS.md` Part 1 §3 zero-hallucination) and never the
+  old, differently-scaled figure. Legacy/manual gaps anywhere else in the schema stay `null` for the
+  same reason.
+
+* **The measuring procedure — `tooling/mine-dispatch-tokens.cjs` (since
+  `kekrop-lab/agent-core/instructions`'s own Task #246).** This portable model defines only which
+  fields `dispatches[]` carries and where the values come from; a consumer that vendors the `tooling`
+  layer gets the miner itself, not a re-derivation of this procedure per project.
+  * **Attribution is EXACT, never time-window based.** The split lives in two LOCAL transcripts: the
+    orchestrating session's own **parent** transcript, which ties a dispatched agent's `agentId` to the
+    dispatch label the Architect actually used at dispatch time (`<role> · #<iid> · <subject>`,
+    including a `rework r<N>` subject for rework) via a `<task-notification>` block; and that agent's
+    own **sub-agent** transcript, keyed by the SAME `agentId`, which carries the token usage. A
+    time-window match (bucketing by wall-clock overlap instead of the exact `agentId` join) is
+    deliberately never used: a parallel dispatch round lands several different dispatches inside the
+    same window, which a window match cannot tell apart.
+  * **Dedup by `message.id`.** The same message can appear on more than one line of a sub-agent
+    transcript — a partial/streaming checkpoint, then the final line carrying the completed usage — and
+    summing every line inflates the totals. The miner keeps only the last usage record seen for a given
+    `message.id` (transcript file order is chronological), never sums duplicates.
+  * **Skip, never spread.** An agent the parent transcript's notifications cannot attribute to any
+    `<role> · #<iid> · <subject>` label (a plain research subagent, a notification that never fires, a
+    transcript the miner cannot find) is skipped for merging into a report — never folded into another
+    dispatch's totals as a guessed remainder, and never silently dropped either: the miner reports it as
+    a count (and lists its `agentId`), so an operator can see how much of the local transcript set was
+    left unattributed rather than assuming every agent was accounted for.
+  * **Raw counts only.** The miner emits `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h`
+    and each agent's own first/last timestamp — never a rate, a currency figure, or a cost estimate;
+    that downstream computation, like every other in this file's Data Principles, stays outside the
+    mined record.
+  * **Ordering onto an existing report's `dispatches[]`.** Where a Task has more than one dispatch
+    attributable to it in a session (an initial dispatch plus one or more reworks), the mined entries
+    map onto the report's own `dispatches[]` list by **(role, kind, order) within the Task** — not by
+    timestamp proximity to a guessed round boundary: the same `role`+`kind` pair can legitimately repeat
+    (e.g. two rework rounds by the same role), so the position within that Task's own dispatch sequence,
+    not a bare `role`+`kind` match, is what disambiguates which mined entry updates which existing
+    entry.
+  * **Machine-local, never a CI step.** These transcripts exist only on the machine that ran the
+    dispatch (`~/.claude/projects/...` locally) and are never present in a CI job's own filesystem — the
+    miner is a local, read-only, on-demand tool, run by the Architect on that machine at close time
+    (or, for a backfill, over many sessions on that machine at once), never wired into a pipeline.
 
 * **At close, the Architect finalizes** the draft into the closing report: fills in every mined field,
   sets `mr`, and flips `"draft": false`.
@@ -185,17 +266,26 @@ distinguishes, not something this closing sentence re-derives.
 ## Parent-Issue Closure Sweep (Part of Every Task Close)
 
 After the Task is closed, the Architect checks whether it was its parent Issue's **last open child**.
-If so, the Architect adds `issue::resolved` — the classifier the project's `issue::*` vocabulary
-provides for a resolved Issue — to the parent, closes it too, and **names that closure explicitly in
-the close report**.
+If so, the Architect **removes the parent's current `issue::*` classifier and adds `issue::resolved`** —
+the classifier the project's `issue::*` vocabulary provides for a resolved Issue — **in the same coupled
+call**, closes the Issue too, and **names that closure explicitly in the close report**.
 
 * **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`**
   (`field-notes.md` §1) — the REST link endpoint returns only `RELATED` links, never hierarchy
   children.
 * **A Task with no parent, or a parent that still has open children left, means this step does nothing
   — silently.** That is the ordinary outcome for most Task closes, not a warning to raise.
-* The label mutation is additive/subtractive only, like every other (`.claude/workflow.md` §3): add
-  `issue::resolved`, never a full-set label replacement.
+* **The label mutation is the same coupled remove+advance `.claude/workflow.md` §3's Task handoff
+  mechanic already prescribes for a status-family transition**, applied to the Issue's `issue::*`
+  family instead of a Task's `status::*` family: one call naming both a `remove_labels` value that is
+  the Issue's prior `issue::*` classifier and an `add_labels` value of `issue::resolved`. **This is not
+  the additive-only rule getting in the way:** that rule (`.claude/workflow.md` §3) forbids a full-set
+  `labels=` replacement, which silently clobbers every other label already on the item — it does not
+  forbid an explicit `remove_labels` naming exactly the classifier being superseded, which is exactly
+  what a status-family transition needs. Adding `issue::resolved` without removing the Issue's prior
+  `issue::backlog` / `issue::planned` leaves the Issue carrying two `issue::*` labels at once — the
+  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time. Never a full-set
+  label replacement either way.
 
 This sweep runs on **every** Task close, regardless of which gate closed it (`/close` or `/turnkey`) or
 which argument shape that gate was given — it is a step of the close procedure itself, not a behaviour
