@@ -139,6 +139,49 @@ EXPECTED_COUNTS='{"blocker":1,"critical":0,"major":1,"minor":1,"none":1}'
 ACTUAL_COUNTS="$(node "$SCRIPT" --counts "$DISC_JSON")"
 assert_eq "e2e: --counts" "$DISC_JSON" "$EXPECTED_COUNTS" "$ACTUAL_COUNTS"
 
+# =====================================================================
+# End-to-end: the mcp-gitlab mr_thread_list tool shape (#287) — same four
+# threads, same expected output, fed through the SECOND accepted input
+# shape (an object carrying a top-level "threads" array, auto-detected —
+# no flag) rather than GitLab's own bare-array shape above. Proves the
+# adapter (fromMcpThreadListShape()) reaches the exact same classification
+# result the raw path does, off the tool's own field names (createdAt,
+# author as a plain string, not author.username).
+# =====================================================================
+
+MR_THREAD_LIST_JSON="$WORK_DIR/mr-thread-list.json"
+cat > "$MR_THREAD_LIST_JSON" <<'JSON'
+{
+  "mrIid": 312,
+  "threads": [
+    {"id":"d1","notes":[{"author":"kekrop-reviewer","createdAt":"2026-08-01T10:00:00.000Z","body":"**[Severity: Major]**\n* Pattern Violated: ...","resolvable":true,"resolved":false,"position":null}]},
+    {"id":"d2","notes":[{"author":"kekrop-reviewer","createdAt":"2026-08-01T10:05:00.000Z","body":"**[Blocker]**\n* Pattern Violated: ...","resolvable":true,"resolved":false,"position":{"newPath":"a.js","newLine":10}}]},
+    {"id":"d3","notes":[{"author":"kekrop-qa","createdAt":"2026-08-01T10:10:00.000Z","body":"**[bug][Severity: Minor]** Location: X.y()","resolvable":true,"resolved":true,"position":null}]},
+    {"id":"d4","notes":[{"author":"kekrop-coder","createdAt":"2026-08-01T10:15:00.000Z","body":"Just a reply, no tag.","resolvable":false,"resolved":false,"position":null}]}
+  ]
+}
+JSON
+
+ACTUAL_LINES_MCP="$(node "$SCRIPT" "$MR_THREAD_LIST_JSON")"
+assert_eq "e2e: mr_thread_list shape, per-thread output" "$MR_THREAD_LIST_JSON" "$EXPECTED_LINES" "$ACTUAL_LINES_MCP"
+
+ACTUAL_COUNTS_MCP="$(node "$SCRIPT" --counts "$MR_THREAD_LIST_JSON")"
+assert_eq "e2e: mr_thread_list shape, --counts" "$MR_THREAD_LIST_JSON" "$EXPECTED_COUNTS" "$ACTUAL_COUNTS_MCP"
+
+# Neither accepted shape (a bare object with no "threads" array) is refused
+# up front, same as invalid JSON — never silently treated as zero threads.
+NEITHER_SHAPE_JSON="$WORK_DIR/neither-shape.json"
+printf '%s' '{"foo":"bar"}' > "$NEITHER_SHAPE_JSON"
+set +e
+NEITHER_SHAPE_OUTPUT="$(node "$SCRIPT" "$NEITHER_SHAPE_JSON" 2>&1)"
+NEITHER_SHAPE_STATUS=$?
+set -e
+assert_eq "neither-shape: exits non-zero" "$NEITHER_SHAPE_JSON" "1" "$NEITHER_SHAPE_STATUS"
+case "$NEITHER_SHAPE_OUTPUT" in
+  *"neither a JSON array of discussions"*) : ;;
+  *) fail "neither-shape: names the reason" "expected an error naming both rejected shapes, got: $NEITHER_SHAPE_OUTPUT" ;;
+esac
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""

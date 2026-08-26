@@ -27,8 +27,8 @@
  * list — workflow.md §6: "Reference every tracker item as plain #<iid> ...
  * never Closes/Fixes/Resolves/Implements."
  *
- * Byte safety and the mandatory post-write verification (field-notes.md §4
- * invariants 2-4) are delegated to gitlab.cjs's own `verify` mechanic; this
+ * Byte safety and the mandatory post-write verification (gitlab.cjs's own
+ * invariants 2-4) are delegated to its `verify` mechanic; this
  * tool adds invariant 1 (refusing a NUL byte) itself, since gitlab.cjs's
  * `verify` only compares text it is told to compare, and NUL is a use case
  * nothing in this family supports.
@@ -114,7 +114,7 @@ module.exports = {
     const finalTitle = ensureDraftTitle(a.title);
 
     if (containsNul(finalTitle) || containsNul(descResult.text)) {
-      return refusal('title/description must not contain a NUL byte (field-notes.md §4 invariant 1).');
+      return refusal('title/description must not contain a NUL byte.');
     }
 
     const closingResult = checkClosingKeywords({ title: finalTitle, description: descResult.text });
@@ -143,6 +143,9 @@ module.exports = {
         },
       });
 
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #289 rework r3, line 181.
       if (res.json.draft !== true) {
         return refusal(
           `GitLab did not mark the created MR (!${res.json.iid}) as a draft — refusing to report success for a ` +

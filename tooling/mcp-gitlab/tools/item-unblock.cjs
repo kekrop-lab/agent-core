@@ -51,6 +51,9 @@ const { GitlabRequestError } = require('../gitlab.cjs');
  */
 async function fetchIssueState(client, projectId, iid) {
   try {
+    // New field read here? scripts/contract-check.cjs's violationsForRest* /
+    // violationsForWorkItems* must be re-derived (see that file's own
+    // header) — #289 rework r3, line 181.
     const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues/${iid}` });
     return res.json && res.json.state;
   } catch (e) {

@@ -236,6 +236,15 @@ seed(64, 'Task', 'item_reopen: still open', ['kind::chore', 'status::impl', 'rep
 // that distinct shape end-to-end, not merely that policy.cjs's graph agrees
 // with itself offline.
 seed(65, 'Issue', 'item_close: Issue already resolved (terminal, no legal edge)', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
+
+// item_close handoff::done sweep fixture (#302 gap 2): a Task closed while
+// still carrying handoff::done (the state #300 actually hit) must have it
+// swept in the SAME coupled PUT — the terminal step has no other legal way
+// to remove it afterward (label_remove refuses the structural family;
+// handoff_accept needs a live status::* target to advance TO, which a
+// closed item no longer offers).
+seed(68, 'Task', 'item_close: handoff::done sweep (#302 gap 2)', ['kind::chore', 'status::review', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
+
 seed(66, 'Issue', 'item_reopen: Issue happy path', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
 items.get(66).state = 'closed';
 seed(67, 'Issue', 'item_reopen: Issue still open', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
@@ -244,12 +253,23 @@ seed(67, 'Issue', 'item_reopen: Issue still open', ['kind::chore', 'issue::backl
 const mergeRequests = new Map();
 mergeRequests.set(70, { iid: 70, labels: ['kind::chore'] });
 
+// Real GitLab's GraphQL WorkItemState enum is "OPEN"/"CLOSED" — a different
+// vocabulary from this fixture's own internal `item.state` ("opened"/
+// "closed", the REST vocabulary its REST handlers below respond with
+// verbatim). A GraphQL response fixture that echoed `item.state` unchanged
+// would itself agree with the very item-close.cjs/item-reopen.cjs bug this
+// file exists to catch (#286) — translate explicitly so the stub is honest
+// about what a GraphQL `workItems(iids:...)` query actually returns.
+function graphqlStateOf(item) {
+  return item.state === 'closed' ? 'CLOSED' : 'OPEN';
+}
+
 function shapeNode(item) {
   return {
     id: item.gid,
     iid: String(item.iid),
     title: item.title,
-    state: item.state,
+    state: graphqlStateOf(item),
     workItemType: { name: item.type },
     widgets: [{ description: item.description }, { labels: { nodes: Array.from(item.labels).map((t) => ({ title: t })) } }],
   };
@@ -593,6 +613,27 @@ async function main() {
   const closeAlready = await itemClose.handler({ iid: 61 });
   assertTrue('item-close-already-closed-refused', closeAlready.isError === true, JSON.stringify(closeAlready));
   assertEq('item-close-already-closed-no-put-sent', requestsMatching('PUT', /\/issues\/61$/).length, 0);
+
+  // item_close: Task arm sweeps handoff::done in the SAME coupled PUT, when
+  // present (#302 gap 2 — the exact state #300 hit: a Task closed while
+  // still carrying handoff::done, with no tool afterward able to remove it).
+  requestLog.length = 0;
+  const closeHandoffSweep = await itemClose.handler({ iid: 68 });
+  assertTrue('item-close-handoff-sweep-ok', closeHandoffSweep.isError === false, JSON.stringify(closeHandoffSweep));
+  const closeHandoffSweepPuts = requestsMatching('PUT', /\/issues\/68$/);
+  assertEq('item-close-handoff-sweep-exactly-one-put', closeHandoffSweepPuts.length, 1);
+  if (closeHandoffSweepPuts.length === 1) {
+    const removed = String(closeHandoffSweepPuts[0].body.remove_labels || '').split(',').sort();
+    assertEq('item-close-handoff-sweep-remove-labels', removed.join(','), ['handoff::done', 'status::review'].sort().join(','));
+    assertEq('item-close-handoff-sweep-state-event', closeHandoffSweepPuts[0].body.state_event, 'close');
+    assertTrue('item-close-handoff-sweep-no-add-labels', closeHandoffSweepPuts[0].body.add_labels === undefined, JSON.stringify(closeHandoffSweepPuts[0].body));
+  }
+  assertTrue('item-close-handoff-sweep-now-closed', items.get(68).state === 'closed', items.get(68).state);
+  // Mutation-proof: this assertion goes RED if the fix left handoff::done
+  // standing (the exact defect #302 gap 2 reports) — deleting the sweep
+  // would flip this from a fail back to a pass, proving it is a real check.
+  assertTrue('item-close-handoff-sweep-label-gone', !items.get(68).labels.has('handoff::done'), Array.from(items.get(68).labels).join(','));
+  assertTrue('item-close-handoff-sweep-status-gone', !items.get(68).labels.has('status::review'), Array.from(items.get(68).labels).join(','));
 
   // item_close: Issue arm happy path (#270 rework r1) — issue::resolved is
   // ADDED (and the prior issue::backlog classifier removed) in the SAME

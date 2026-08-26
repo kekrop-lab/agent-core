@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
 # release checklist's step 7 (core/workflow.md §12): the version milestone's
@@ -17,8 +17,11 @@
 #     `squash_commit_sha` where the project squashed (`git merge-base
 #     --is-ancestor` answers both halves of the ancestry test). This is read
 #     from every merged MR in this project targeting the default branch
-#     (--target-branch, or the project's actual default branch when omitted),
-#     fetched via the GitLab REST merge-requests list endpoint — deliberately
+#     (--target-branch, or the project's actual default branch when omitted)
+#     **and** every merged MR targeting the release branch this release was
+#     cut on (--release-branch, default `chore/release-<--milestone>`,
+#     workflow.md §4's pattern) — fetched via the GitLab REST merge-requests
+#     list endpoint — deliberately
 #     NOT `git log --merges` on merge-commit subject lines: that command finds
 #     nothing on a project whose merge strategy is squash-without-merge-commit
 #     or fast-forward, and merge strategy is an explicitly per-project fact
@@ -26,6 +29,21 @@
 #     script ships to every consumer must not depend on it. A merged MR exists
 #     under every strategy; its landing commit does not depend on how the
 #     subject line of any commit happens to be worded.
+#     **Why two target branches, not one:** core/workflow.md §12 step 5's
+#     "fix now" bucket prescribes fixing a release-checkpoint finding "on a
+#     branch cut from the release branch ... and merged back into it" — that
+#     Task's MR therefore targets the release branch, never the default
+#     branch. A script that only enumerated the default branch could never see
+#     that MR's landing commit, so a Task fixed exactly the way the checklist
+#     itself prescribes would land in the blocking "milestoned but not merged"
+#     bucket below on every release that fixed anything — a guaranteed false
+#     positive on the checklist's own prescribed path, not an edge case (the
+#     incident that motivated this second enumeration; see the Task that added
+#     it). The release branch's own MR to the default branch (step 6) is a
+#     separate MR, correctly sorted into the "excluded" bucket by
+#     --exclude-branch-regex exactly as before — this second enumeration adds
+#     a second SOURCE of candidate MRs, it does not change how any individual
+#     MR is classified once found.
 #     Each candidate MR's Task iid is read the ONE structural, Coder-authored
 #     signal the workflow contract actually mandates for it: its
 #     `task/<iid>-<slug>` source branch (workflow.md §4) — nothing else.
@@ -40,9 +58,9 @@
 #     number). A wrong attribution is strictly worse than none: it corrupts
 #     the "merged but unmilestoned" list with entries that are not the Task
 #     that actually shipped, and it is silent about it. Every merged MR in
-#     range is therefore sorted into exactly one of three buckets (see
-#     "Buckets" below), and all three are reported — never dropped, whichever
-#     one an MR falls into.
+#     range, from either target branch, is therefore sorted into exactly one
+#     of three buckets (see "Buckets" below), and all three are reported —
+#     never dropped, whichever one an MR falls into.
 #   * milestone truth — every Task-type item (GraphQL `types: [TASK]`)
 #     carrying the given milestone title, read from this project's own
 #     GitLab instance.
@@ -149,7 +167,8 @@
 #       --host <base-url> --project <full-path> \
 #       --milestone <vX.Y.Z> --previous-tag <vX.Y.Z> \
 #       [--release-ref <git-ref>] [--repo <path>] [--task-branch-regex <ERE>] \
-#       [--exclude-branch-regex <ERE>] [--target-branch <branch>]
+#       [--exclude-branch-regex <ERE>] [--target-branch <branch>] \
+#       [--release-branch <branch>]
 #
 #   --host              GitLab base URL, e.g. https://gitlab.example.com (no
 #                        trailing /api).
@@ -220,6 +239,27 @@
 #                        read from the REST project endpoint — pass this
 #                        explicitly only when the release does not target the
 #                        repository's own default branch.
+#   --release-branch    A SECOND target branch whose merged MRs are also
+#                        enumerated, classified and folded into the same three
+#                        buckets — see "Why two target branches, not one"
+#                        above. Default: `chore/release-<--milestone>`
+#                        (workflow.md §4's release-branch pattern, e.g.
+#                        `chore/release-v1.10.0` for --milestone v1.10.0).
+#                        Override (or $RELEASE_BRANCH) on a project whose
+#                        project_params.md records a different release-branch
+#                        naming pattern. Unlike --task-branch-regex /
+#                        --exclude-branch-regex, an EMPTY value
+#                        (--release-branch "", or $RELEASE_BRANCH set to "")
+#                        is NOT a usage error here — it deliberately DISABLES
+#                        the second enumeration (no release branch to check),
+#                        which only ever means "look at fewer MRs", never
+#                        "match every branch": the danger the other two
+#                        flags' empty-value guard exists to prevent (silently
+#                        matching everything) does not apply to a branch NAME
+#                        compared for exact equality by the GitLab API. Pass
+#                        an explicit empty value on a project that never cuts
+#                        release branches, to skip a REST call that would only
+#                        ever come back empty.
 #
 #   GITLAB_TOKEN — required (a PAT with `api` scope on the target project).
 #   Never pass it on the command line; export it, or inline it in front of
@@ -263,6 +303,23 @@ if [ "${EXCLUDE_BRANCH_REGEX+set}" = "set" ] && [ -z "$EXCLUDE_BRANCH_REGEX" ]; 
 fi
 EXCLUDE_BRANCH_REGEX="${EXCLUDE_BRANCH_REGEX:-^chore/release-v[0-9]+\.[0-9]+\.[0-9]+$}"
 TARGET_BRANCH=""
+# --release-branch's empty-value handling is the OPPOSITE of the two regexes
+# above (see its Usage entry): an empty value legitimately means "disable the
+# second enumeration", not "match everything", so there is no error gate to
+# mirror here — only a GIVEN/not-GIVEN distinction, since the *default* still
+# needs to be computed from --milestone below (after it is parsed and
+# validated), and `${VAR:-default}` cannot tell "unset" from "explicitly set
+# to empty, meaning disabled" apart. The `+set` test MUST run before this
+# script assigns anything to $RELEASE_BRANCH itself — assigning a value
+# first (even ""), the way TARGET_BRANCH="" does just above, would make the
+# test see "set" unconditionally and never observe the caller's own
+# unset/set state, silently defeating the whole GIVEN distinction.
+RELEASE_BRANCH_GIVEN=0
+if [ "${RELEASE_BRANCH+set}" = "set" ]; then
+  RELEASE_BRANCH_GIVEN=1
+else
+  RELEASE_BRANCH=""
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -275,6 +332,7 @@ while [ $# -gt 0 ]; do
     --task-branch-regex) TASK_BRANCH_REGEX="$2"; shift 2 ;;
     --exclude-branch-regex) EXCLUDE_BRANCH_REGEX="$2"; shift 2 ;;
     --target-branch) TARGET_BRANCH="$2"; shift 2 ;;
+    --release-branch) RELEASE_BRANCH="$2"; RELEASE_BRANCH_GIVEN=1; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -328,6 +386,16 @@ case "$MILESTONE" in
     exit 1
     ;;
 esac
+
+# --release-branch's default (workflow.md §4's release-branch pattern) can
+# only be computed now that --milestone is parsed and validated; neither
+# --release-branch nor $RELEASE_BRANCH was given at all, so this run gets the
+# release branch this milestone's own release was cut on. A GIVEN empty value
+# (--release-branch "" / $RELEASE_BRANCH="") is left as-is here — see its
+# Usage entry — and disables the second enumeration below.
+if [ "$RELEASE_BRANCH_GIVEN" -eq 0 ]; then
+  RELEASE_BRANCH="chore/release-$MILESTONE"
+fi
 
 HOST="${HOST%/}"
 GRAPHQL_URL="$HOST/api/graphql"
@@ -548,85 +616,107 @@ if [ -z "$TARGET_BRANCH" ]; then
   [ -n "$TARGET_BRANCH" ] || { echo "ERROR: could not read default_branch from the project endpoint — pass --target-branch explicitly" >&2; exit 1; }
 fi
 
+# Enumerates every merged MR targeting $1 (REST, paginated) and classifies
+# each one whose landing commit falls in $PREV_TAG..$RELEASE_REF into exactly
+# one of the three buckets (see header comment "Buckets"), appending into the
+# shared $GIT_IIDS_FILE / $EXCLUDED_FILE / $UNATTRIBUTABLE_FILE. Called once
+# per landing surface this script treats as git truth — see the header
+# comment's "Why two target branches, not one" for why a release-checkpoint
+# fix (core/workflow.md §12 step 5) needs a second call site here, targeting
+# the release branch, alongside the original call targeting the default
+# branch.
+enumerate_merged_mrs() {
+  TARGET="$1"
+  PAGE=1
+  while :; do
+    HTTP_CODE="$(rest_get "$HOST/api/v4/projects/$PROJECT_ENC/merge_requests" \
+      --data-urlencode "state=merged" \
+      --data-urlencode "target_branch=$TARGET" \
+      --data-urlencode "per_page=100" \
+      --data-urlencode "page=$PAGE")"
+    check_rest_ok "$HTTP_CODE" "GET merge_requests page $PAGE (target: $TARGET)"
+    # Shape check BEFORE treating an empty parse as "no more pages" (see the
+    # header comment's "false OK, one level below the request-failure case"):
+    # a malformed-but-200 body must never read the same as a genuinely empty
+    # `[]` page.
+    check_rest_list_shape "GET merge_requests page $PAGE (target: $TARGET)"
+    NEXT_PAGE="$(rest_next_page)"
+    split_mr_objects "$REST_BODY_FILE" > "$MR_OBJS_FILE"
+
+    while IFS= read -r OBJ; do
+      [ -n "$OBJ" ] || continue
+      MR_IID="$(mr_field_num "$OBJ" iid)"
+      BRANCH="$(mr_field_str "$OBJ" source_branch)"
+
+      # Landing-commit resolution and range membership come FIRST, before any
+      # branch-pattern classification: "classify every IN-RANGE merged MR"
+      # (see header comment) means range membership gates the bucketing, not
+      # the other way around. An MR whose landing commit cannot be pinned
+      # down at all is reported as unattributable unconditionally — we
+      # cannot rule out that it is in range, and silently treating "unknown"
+      # as "out of range" is exactly the false-OK failure mode this script
+      # exists to close.
+      SQUASH_SHA="$(mr_field_sha "$OBJ" squash_commit_sha)"
+      MERGE_SHA="$(mr_field_sha "$OBJ" merge_commit_sha)"
+      if [ -n "$SQUASH_SHA" ]; then
+        LANDING_SHA="$SQUASH_SHA"
+      else
+        LANDING_SHA="$MERGE_SHA"
+      fi
+
+      if [ -z "$LANDING_SHA" ]; then
+        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): no merge_commit_sha or squash_commit_sha recorded — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
+        continue
+      fi
+      if ! git -C "$REPO" cat-file -e "${LANDING_SHA}^{commit}" 2>/dev/null; then
+        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): landing commit $LANDING_SHA not found in $REPO — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
+        continue
+      fi
+
+      IN_RANGE=0
+      if git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$RELEASE_REF" 2>/dev/null; then
+        if ! git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$PREV_TAG" 2>/dev/null; then
+          IN_RANGE=1
+        fi
+      fi
+      # Landed before the previous tag, or not (yet) an ancestor of the
+      # release ref at all: out of scope for THIS window — a Task (or
+      # excluded/unattributable branch) that shipped in an earlier or later
+      # release never appears in this range's git truth.
+      [ "$IN_RANGE" -eq 1 ] || continue
+
+      # Now classify the in-range MR into exactly one of the three buckets
+      # (see header comment "Buckets"). The branch is the ONLY signal — no
+      # description-text fallback (see header comment for why that fallback
+      # was removed: it silently misattributed real merges on this project's
+      # own history).
+      if printf '%s' "$BRANCH" | grep -qE "$TASK_BRANCH_REGEX"; then
+        TASK_IID="$(printf '%s' "$BRANCH" | grep -oE "$TASK_BRANCH_REGEX" | grep -oE '[0-9]+' | head -1)"
+        echo "$TASK_IID" >> "$GIT_IIDS_FILE"
+      elif printf '%s' "$BRANCH" | grep -qE "$EXCLUDE_BRANCH_REGEX"; then
+        echo "!$MR_IID (branch: $BRANCH, target: $TARGET)" >> "$EXCLUDED_FILE"
+      else
+        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): matches neither --task-branch-regex nor --exclude-branch-regex" >> "$UNATTRIBUTABLE_FILE"
+      fi
+    done < "$MR_OBJS_FILE"
+
+    [ -n "$NEXT_PAGE" ] || break
+    PAGE="$NEXT_PAGE"
+  done
+}
+
 echo "== enumerating merged MRs targeting '$TARGET_BRANCH' (REST, paginated) and deriving git truth by commit ancestry in $PREV_TAG..$RELEASE_REF =="
 : > "$GIT_IIDS_FILE"
 : > "$UNATTRIBUTABLE_FILE"
 : > "$EXCLUDED_FILE"
-PAGE=1
-while :; do
-  HTTP_CODE="$(rest_get "$HOST/api/v4/projects/$PROJECT_ENC/merge_requests" \
-    --data-urlencode "state=merged" \
-    --data-urlencode "target_branch=$TARGET_BRANCH" \
-    --data-urlencode "per_page=100" \
-    --data-urlencode "page=$PAGE")"
-  check_rest_ok "$HTTP_CODE" "GET merge_requests page $PAGE"
-  # Shape check BEFORE treating an empty parse as "no more pages" (see the
-  # header comment's "false OK, one level below the request-failure case"):
-  # a malformed-but-200 body must never read the same as a genuinely empty
-  # `[]` page.
-  check_rest_list_shape "GET merge_requests page $PAGE"
-  NEXT_PAGE="$(rest_next_page)"
-  split_mr_objects "$REST_BODY_FILE" > "$MR_OBJS_FILE"
+enumerate_merged_mrs "$TARGET_BRANCH"
 
-  while IFS= read -r OBJ; do
-    [ -n "$OBJ" ] || continue
-    MR_IID="$(mr_field_num "$OBJ" iid)"
-    BRANCH="$(mr_field_str "$OBJ" source_branch)"
-
-    # Landing-commit resolution and range membership come FIRST, before any
-    # branch-pattern classification: "classify every IN-RANGE merged MR" (see
-    # header comment) means range membership gates the bucketing, not the
-    # other way around. An MR whose landing commit cannot be pinned down at
-    # all is reported as unattributable unconditionally — we cannot rule out
-    # that it is in range, and silently treating "unknown" as "out of range"
-    # is exactly the false-OK failure mode this script exists to close.
-    SQUASH_SHA="$(mr_field_sha "$OBJ" squash_commit_sha)"
-    MERGE_SHA="$(mr_field_sha "$OBJ" merge_commit_sha)"
-    if [ -n "$SQUASH_SHA" ]; then
-      LANDING_SHA="$SQUASH_SHA"
-    else
-      LANDING_SHA="$MERGE_SHA"
-    fi
-
-    if [ -z "$LANDING_SHA" ]; then
-      echo "!$MR_IID (branch: $BRANCH): no merge_commit_sha or squash_commit_sha recorded — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
-      continue
-    fi
-    if ! git -C "$REPO" cat-file -e "${LANDING_SHA}^{commit}" 2>/dev/null; then
-      echo "!$MR_IID (branch: $BRANCH): landing commit $LANDING_SHA not found in $REPO — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
-      continue
-    fi
-
-    IN_RANGE=0
-    if git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$RELEASE_REF" 2>/dev/null; then
-      if ! git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$PREV_TAG" 2>/dev/null; then
-        IN_RANGE=1
-      fi
-    fi
-    # Landed before the previous tag, or not (yet) an ancestor of the release
-    # ref at all: out of scope for THIS window — a Task (or excluded/
-    # unattributable branch) that shipped in an earlier or later release
-    # never appears in this range's git truth.
-    [ "$IN_RANGE" -eq 1 ] || continue
-
-    # Now classify the in-range MR into exactly one of the three buckets
-    # (see header comment "Buckets"). The branch is the ONLY signal — no
-    # description-text fallback (see header comment for why that fallback
-    # was removed: it silently misattributed real merges on this project's
-    # own history).
-    if printf '%s' "$BRANCH" | grep -qE "$TASK_BRANCH_REGEX"; then
-      TASK_IID="$(printf '%s' "$BRANCH" | grep -oE "$TASK_BRANCH_REGEX" | grep -oE '[0-9]+' | head -1)"
-      echo "$TASK_IID" >> "$GIT_IIDS_FILE"
-    elif printf '%s' "$BRANCH" | grep -qE "$EXCLUDE_BRANCH_REGEX"; then
-      echo "!$MR_IID (branch: $BRANCH)" >> "$EXCLUDED_FILE"
-    else
-      echo "!$MR_IID (branch: $BRANCH): matches neither --task-branch-regex nor --exclude-branch-regex" >> "$UNATTRIBUTABLE_FILE"
-    fi
-  done < "$MR_OBJS_FILE"
-
-  [ -n "$NEXT_PAGE" ] || break
-  PAGE="$NEXT_PAGE"
-done
+if [ -n "$RELEASE_BRANCH" ]; then
+  echo "== enumerating merged MRs targeting the release branch '$RELEASE_BRANCH' (REST, paginated) — core/workflow.md §12 step 5's release-checkpoint-fix path lands a Task's MR here, not on '$TARGET_BRANCH' =="
+  enumerate_merged_mrs "$RELEASE_BRANCH"
+else
+  echo "== --release-branch is explicitly empty — skipping the release-branch enumeration =="
+fi
 # Lexical sort — same rationale as the milestone-side sort above.
 sort -u "$GIT_IIDS_FILE" -o "$GIT_IIDS_FILE"
 
@@ -661,7 +751,7 @@ else
 fi
 
 echo
-echo "== unattributable — merged MRs targeting '$TARGET_BRANCH' in $PREV_TAG..$RELEASE_REF whose source branch matches neither --task-branch-regex nor --exclude-branch-regex, or whose landing commit could not be resolved with confidence =="
+echo "== unattributable — merged MRs targeting '$TARGET_BRANCH'${RELEASE_BRANCH:+ or '$RELEASE_BRANCH'} in $PREV_TAG..$RELEASE_REF whose source branch matches neither --task-branch-regex nor --exclude-branch-regex, or whose landing commit could not be resolved with confidence (each entry names its own target branch) =="
 if [ -s "$UNATTRIBUTABLE_FILE" ]; then
   sed 's/^/  /' "$UNATTRIBUTABLE_FILE"
 else
@@ -674,4 +764,4 @@ if [ -s "$MERGED_UNMILESTONED_FILE" ] || [ -s "$MILESTONED_UNMERGED_FILE" ] || [
   exit 1
 fi
 
-echo "OK: milestone '$MILESTONE' matches git truth exactly for $PREV_TAG..$RELEASE_REF (Task-type items only)."
+echo "OK: milestone '$MILESTONE' matches git truth exactly for $PREV_TAG..$RELEASE_REF (Task-type items only; target branches: '$TARGET_BRANCH'${RELEASE_BRANCH:+, '$RELEASE_BRANCH'})."

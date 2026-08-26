@@ -27,7 +27,22 @@ module.exports = {
       iid: { type: 'integer', description: 'The work item to update.' },
       title: { type: 'string' },
       kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug).' },
-      dependsOn: { type: 'array', items: { type: 'object' } },
+      dependsOn: {
+        type: 'array',
+        description: 'Required together with summary/summaryLanguage/english when a description update is given. Each entry: {"link": <iid or external ref>, "kind": "task"|"issue"|"external"}.',
+        items: {
+          type: 'object',
+          properties: {
+            // Same TYPE-only bound as work-item-create.cjs's own dependsOn
+            // items schema — see that file's comment for the reasoning and
+            // for the #304 gap this closes.
+            link: { type: ['string', 'integer'] },
+            kind: { type: 'string' },
+          },
+          required: ['link', 'kind'],
+          additionalProperties: false,
+        },
+      },
       summary: { type: 'string' },
       summaryLanguage: { type: 'string' },
       english: { type: 'string' },

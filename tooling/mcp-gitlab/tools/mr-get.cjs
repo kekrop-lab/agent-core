@@ -42,6 +42,9 @@ module.exports = {
 
       const res = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId, `/merge_requests/${a.mrIid}`) });
 
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #289 rework r3, line 181.
       return {
         isError: false,
         content: [{ type: 'text', text: JSON.stringify(res.json) }],

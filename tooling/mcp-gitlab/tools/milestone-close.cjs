@@ -34,6 +34,10 @@ module.exports = {
         path: ctxLib.projectPath(projectId, `/milestones/${milestoneId}/issues`),
       });
       const list = Array.isArray(itemsRes.json) ? itemsRes.json : [];
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #294 (this read is a subset of rest-issue's own checked
+      // fields: it.state/it.iid/it.title).
       const openItems = list.filter((it) => it.state === 'opened').map((it) => ({ iid: it.iid, title: it.title }));
       if (openItems.length > 0) {
         return ctxLib.refusedResult(
@@ -48,6 +52,9 @@ module.exports = {
         body: { state_event: 'close' },
       });
       const m = res.json || {};
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #294.
       return ctxLib.textResult({ id: m.id, iid: m.iid, title: m.title, state: m.state });
     });
   },

@@ -44,12 +44,22 @@ module.exports = {
         const shapedParent = wi.shapeWorkItem(parentNode);
         let children = shapedParent.children;
         if (typeof a.state === 'string' && a.state.trim() !== '') {
-          children = children.filter((c) => c.state === a.state);
+          // Children come from the hierarchy widget (GraphQL), so each
+          // child's own `state` carries GraphQL's WorkItemState enum
+          // ("OPEN"/"CLOSED") — never `a.state`'s REST vocabulary
+          // ("opened"/"closed", this tool's own documented input shape).
+          // Comparing them directly always disagreed and returned an empty
+          // list with no refusal (#286) — translate the filter value first.
+          const wantedState = wi.graphqlStateFromRestFilter(a.state);
+          if (!wantedState) {
+            return ctxLib.refusedResult(`"state" must be "opened" or "closed" when given, got ${JSON.stringify(a.state)}`);
+          }
+          children = children.filter((c) => c.state === wantedState);
         }
         if (Array.isArray(a.labels) && a.labels.length > 0) {
           // The hierarchy widget's own children payload carries no label list
-          // (field-notes.md §1's own point: children come from the hierarchy
-          // widget, which this project's queries deliberately keep minimal) —
+          // (children come from the hierarchy widget, which this project's
+          // queries deliberately keep minimal) —
           // a label-filtered parent-scoped read fetches each child's own
           // parsed labels via work_item_get's own primitive rather than
           // widening the shared hierarchy query for every other caller.

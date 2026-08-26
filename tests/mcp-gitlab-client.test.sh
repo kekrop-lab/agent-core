@@ -86,6 +86,13 @@
 #      `readPatFileInternal()` means this collapses to the ordinary
 #      cwd-relative fail-stop, not a self-referential "fall back to my own
 #      missing file" loop — regression lock for that guard specifically.
+#  14. (#282) `verify.checks` — the multi-field, one-re-fetch shape: both
+#      fields agreeing succeeds; mangling ONLY the title is still caught,
+#      naming "(field: title)"; mangling ONLY the description is the mirror
+#      case, naming "(field: description)" — neither field can hide behind
+#      the other passing; a per-check `transform` overriding the default
+#      note-body prediction is honoured (a field whose stored value does
+#      NOT get GitLab's trailing-newline-stripping still verifies clean).
 #
 # Usage: sh tests/mcp-gitlab-client.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -197,6 +204,14 @@ let storedNoteBody = null;
 let mangleNextEcho = false;
 let scrubCaseActive = false;
 
+// #282: `verify.checks` (multi-field, ONE re-fetch, several comparisons —
+// e.g. mr_update's combined title+description) — a resource with two
+// independently-mangleable text fields.
+let storedMultiTitle = null;
+let storedMultiDescription = null;
+let mangleMultiTitleOnRefetch = false;
+let mangleMultiDescriptionOnRefetch = false;
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -227,6 +242,30 @@ const server = http.createServer((req, res) => {
       const returned = mangleNextEcho ? storedNoteBody + ' MANGLED-ON-ECHO' : storedNoteBody;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ id: 1, body: returned }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url === '/api/v4/projects/1/multi/1') {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(bodyText);
+      } catch (e) {
+        parsed = {};
+      }
+      if (typeof parsed.title === 'string') storedMultiTitle = parsed.title;
+      if (typeof parsed.description === 'string') storedMultiDescription = parsed.description;
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ id: 1, title: storedMultiTitle, description: storedMultiDescription }));
+      return;
+    }
+
+    if (req.method === 'GET' && url === '/api/v4/projects/1/multi/1') {
+      const title = mangleMultiTitleOnRefetch ? storedMultiTitle + ' MANGLED-ON-ECHO' : storedMultiTitle;
+      const description = mangleMultiDescriptionOnRefetch ? storedMultiDescription + ' MANGLED-ON-ECHO' : storedMultiDescription;
+      mangleMultiTitleOnRefetch = false;
+      mangleMultiDescriptionOnRefetch = false;
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ id: 1, title, description }));
       return;
     }
 
@@ -676,6 +715,108 @@ async function main() {
     }
   }
 
+  // ---- Case 14 (#282): `verify.checks` — multi-field, ONE re-fetch, -----
+  // several comparisons (the shape mr_update's own combined title+
+  // description verify now uses instead of checking exactly one field).
+  {
+    const verifyMulti = {
+      refetch: { method: 'GET', path: '/projects/1/multi/1' },
+      checks: [
+        { field: 'title', expected: 'Multi title', extract: (json) => json.title },
+        { field: 'description', expected: 'Multi description — em dash.', extract: (json) => json.description },
+      ],
+    };
+
+    // 14a: both fields agree — succeeds, no throw.
+    try {
+      await client.rest({
+        method: 'PUT',
+        path: '/projects/1/multi/1',
+        body: { title: 'Multi title', description: 'Multi description — em dash.' },
+        verify: verifyMulti,
+      });
+    } catch (e) {
+      fail('multi-check-both-agree', 'unexpected throw: ' + (e && e.message));
+    }
+
+    // 14b: ONLY the title is mangled on re-fetch — must still be caught,
+    // and the thrown error must name the OFFENDING field, not a generic
+    // "some field mismatched" message a caller could not act on.
+    mangleMultiTitleOnRefetch = true;
+    let threwTitleMismatch = false;
+    let titleMismatchMsg = '';
+    try {
+      await client.rest({
+        method: 'PUT',
+        path: '/projects/1/multi/1',
+        body: { title: 'Multi title', description: 'Multi description — em dash.' },
+        verify: verifyMulti,
+      });
+    } catch (e) {
+      threwTitleMismatch = e instanceof GitlabVerificationError;
+      titleMismatchMsg = (e && e.message) || '';
+    }
+    assertTrue('multi-check-title-mismatch-throws', threwTitleMismatch, 'expected a GitlabVerificationError for a mangled title, none was thrown');
+    assertTrue(
+      'multi-check-title-mismatch-names-field',
+      titleMismatchMsg.indexOf('(field: title)') !== -1,
+      'error did not name the offending field: ' + titleMismatchMsg,
+    );
+
+    // 14c: ONLY the description is mangled on re-fetch — the mirror case,
+    // proving the title passing does not hide a description mismatch.
+    mangleMultiDescriptionOnRefetch = true;
+    let threwDescMismatch = false;
+    let descMismatchMsg = '';
+    try {
+      await client.rest({
+        method: 'PUT',
+        path: '/projects/1/multi/1',
+        body: { title: 'Multi title', description: 'Multi description — em dash.' },
+        verify: verifyMulti,
+      });
+    } catch (e) {
+      threwDescMismatch = e instanceof GitlabVerificationError;
+      descMismatchMsg = (e && e.message) || '';
+    }
+    assertTrue('multi-check-description-mismatch-throws', threwDescMismatch, 'expected a GitlabVerificationError for a mangled description, none was thrown');
+    assertTrue(
+      'multi-check-description-mismatch-names-field',
+      descMismatchMsg.indexOf('(field: description)') !== -1,
+      'error did not name the offending field: ' + descMismatchMsg,
+    );
+
+    // 14d: a field whose server behaviour does NOT follow the note-body
+    // default (established empirically, #282 — a Release description gets
+    // NEITHER transformation) passes its own `transform` and is predicted
+    // correctly even though the value ends in a trailing newline the
+    // DEFAULT prediction would have (wrongly) expected stripped.
+    storedMultiTitle = null;
+    storedMultiDescription = null;
+    const trailingNewlineBody = 'Body that keeps its trailing newline.\n\n\n';
+    try {
+      await client.rest({
+        method: 'PUT',
+        path: '/projects/1/multi/1',
+        body: { title: 'Multi title', description: trailingNewlineBody },
+        verify: {
+          refetch: { method: 'GET', path: '/projects/1/multi/1' },
+          checks: [
+            { field: 'title', expected: 'Multi title', extract: (json) => json.title },
+            {
+              field: 'description',
+              expected: trailingNewlineBody,
+              extract: (json) => json.description,
+              transform: (sent) => sent, // this field's server does not strip trailing newlines — identity
+            },
+          ],
+        },
+      });
+    } catch (e) {
+      fail('multi-check-custom-transform', 'unexpected throw with a custom (identity) transform: ' + (e && e.message));
+    }
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -689,7 +830,8 @@ async function main() {
       'missing-PAT fail-stop, token scrubbing, wire-payload CR normalization, Error cause-chain scrubbing ' +
       '(both directions), hasPatFile custody, main-worktree PAT fallback (#272): real linked worktree, ' +
       'explicit secretsDir stays fallback-free, non-git cwd fail-stop, no cross-role substitution, ' +
-      'main-repo self-reference)\n',
+      'main-repo self-reference, multi-field verify.checks (#282): both-agree success, per-field mismatch ' +
+      'detection in both directions, custom transform override)\n',
   );
 }
 

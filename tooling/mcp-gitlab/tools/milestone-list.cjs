@@ -7,6 +7,9 @@
 
 const ctxLib = require('../context.cjs');
 
+// New field read here? scripts/contract-check.cjs's violationsForRest* /
+// violationsForWorkItems* must be re-derived (see that file's own header) —
+// #289 rework r3, line 181.
 function shapeMilestone(m) {
   return {
     id: m.id,

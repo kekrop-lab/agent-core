@@ -154,8 +154,7 @@ function baseMr(iid, overrides) {
       head_pipeline: { id: 500 + iid, status: 'success' },
       sha: FULL_SHA,
       // Deliberately misleading everywhere except where a case relies on it
-      // being read (never — mr_merge must not read this field at all,
-      // field-notes.md §5).
+      // being read (never — mr_merge must not read this field at all).
       blocking_discussions_resolved: true,
       web_url: 'http://127.0.0.1/mr/' + iid,
     },

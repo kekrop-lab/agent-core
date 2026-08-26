@@ -180,12 +180,29 @@ seed(
 
 let putLog = [];
 
+// Real GitLab's GraphQL WorkItemState enum is "OPEN"/"CLOSED" — a different
+// vocabulary from this fixture's own internal `item.state` ("opened"/
+// "closed", the REST vocabulary this fixture's own REST handlers respond
+// with verbatim). A GraphQL response fixture that echoed `item.state`
+// unchanged would agree with the same class of GraphQL/REST state-vocabulary
+// mismatch #286 fixed in item-close.cjs/item-reopen.cjs/work-item-list.cjs
+// and in the sibling fixtures tests/mcp-gitlab-status.test.sh and
+// tests/mcp-gitlab-work-items.test.sh — translate explicitly so the stub is
+// honest about what a GraphQL `workItems(iids:...)` query actually returns.
+// Currently inert here: work-item-migrate-legacy.cjs never compares
+// node.state (it filters via REST's own state=opened instead), so this
+// fixture fix has no test that goes red on revert — see the commit message
+// for what would have to change in the tool for it to bite.
+function graphqlStateOf(item) {
+  return item.state === 'closed' ? 'CLOSED' : 'OPEN';
+}
+
 function shapeNode(item) {
   return {
     id: item.gid,
     iid: String(item.iid),
     title: item.title,
-    state: item.state,
+    state: graphqlStateOf(item),
     workItemType: { name: item.type },
     widgets: [
       { description: item.description },
@@ -249,7 +266,12 @@ const server = http.createServer((req, res) => {
         if (!item) {
           send(404, { message: '404 Issue Not Found' });
         } else {
-          send(200, { iid: item.iid, title: item.title, state: item.state });
+          // #282: patchIssue's own description post-write verify
+          // (gitlab.cjs's performVerification) re-fetches through THIS
+          // route right after a PUT carrying a description — `description`
+          // must be present here or every migrate-legacy write throws a
+          // spurious GitlabVerificationError against this stub.
+          send(200, { iid: item.iid, title: item.title, state: item.state, description: item.description });
         }
         return;
       }

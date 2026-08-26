@@ -1,0 +1,79 @@
+// VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
+/*
+ * tools/branch-create.cjs — creates a branch (#257, "branch_create (from the
+ * default branch, or a named ref for workflow.md §4's release-branch
+ * case)"). Refuses up front, with no network call at all, when the
+ * requested name matches neither this project's task-branch pattern
+ * (task/<iid>-<slug>) nor its release-branch pattern (chore/release-vX.Y.Z)
+ * — workflow.md §4's naming rule, checked via policy.cjs's own validators
+ * (validateTaskBranch/validateReleaseBranch), never re-encoded here.
+ *
+ * "ref" is the commit/branch/tag to cut from. When omitted, the branch is
+ * cut from this project's CURRENT default branch, looked up live via
+ * GET /projects/:id (never assumed/hardcoded) — the ordinary task-branch
+ * case. An explicit "ref" is how the release-branch case (and any other
+ * deliberate non-default cut point) is expressed.
+ */
+
+'use strict';
+
+const policy = require('../policy.cjs');
+const ctxLib = require('../context.cjs');
+
+module.exports = {
+  name: 'branch_create',
+  description:
+    'Creates a branch. "name" must match this project\'s task-branch pattern ' +
+    '(task/<iid>-<slug>) or its release-branch pattern (chore/release-vX.Y.Z) — ' +
+    'refused otherwise, with no network call. "ref" is the commit/branch/tag to ' +
+    'branch from; when omitted, the branch is cut from the project\'s current ' +
+    'default branch (looked up live).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'New branch name.' },
+      ref: { type: 'string', description: 'Ref to branch from (default: the project\'s current default branch).' },
+    },
+    required: ['name'],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const name = args && args.name;
+    if (typeof name !== 'string' || name.trim() === '') {
+      return ctxLib.refusedResult('branch_create requires a non-empty "name"');
+    }
+    const taskCheck = policy.validateTaskBranch(name);
+    const releaseCheck = policy.validateReleaseBranch(name);
+    if (!taskCheck.ok && !releaseCheck.ok) {
+      return ctxLib.refusedResult(
+        `"${name}" matches neither the task-branch pattern nor the release-branch pattern`,
+        { taskCheck, releaseCheck },
+      );
+    }
+
+    return ctxLib.asToolResult(async () => {
+      const { client, projectId } = ctxLib.getClient();
+
+      let ref = args.ref;
+      if (typeof ref !== 'string' || ref.trim() === '') {
+        const project = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId) });
+        ref = project.json && project.json.default_branch;
+        if (!ref) {
+          return ctxLib.refusedResult('could not resolve the project\'s current default branch to branch from');
+        }
+      }
+
+      const res = await client.rest({
+        method: 'POST',
+        path: ctxLib.projectPath(projectId, '/repository/branches'),
+        query: { branch: name, ref },
+      });
+
+      return ctxLib.textResult({
+        name: res.json && res.json.name,
+        commit: res.json && res.json.commit && res.json.commit.id,
+        ref,
+      });
+    });
+  },
+};

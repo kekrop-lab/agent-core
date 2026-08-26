@@ -7,8 +7,8 @@
  *
  * Why this exists (see #248's own "Why", not repeated here): today every
  * role builds its own GitLab request from a shell and re-derives the
- * byte-safety discipline `field-notes.md` §2/§3/§4 already had to write
- * down as prose, one caller at a time — and the role's token crosses the
+ * byte-safety discipline docs/gitlab-field-lessons.md now records as prose
+ * (the shell-era version of what this module does), one caller at a time — and the role's token crosses the
  * agent's own context on every call, kept out of the transcript only by
  * discipline (`$(cat file)`, never a literal). This module removes both: a
  * single byte-safe implementation of the request/verify discipline, and a
@@ -47,26 +47,44 @@
  *     whatever a caller or a misbehaving server reflects back, not a
  *     correction of a leak this module would otherwise create.
  *
- * Byte safety (`field-notes.md` §2/§3/§4): every request body is built as a
+ * Byte safety: every request body is built as a
  * `Buffer` from an explicit UTF-8 encode of a JSON string and sent with
  * `Content-Length` set from that buffer's own byte length — never
  * interpolated into a shell argument (there is no shell here) and never
  * routed through a locale-dependent encoding step. Every response body is
  * read as raw bytes and decoded explicitly as UTF-8 before use.
  *
- * Mandatory post-write verification (`field-notes.md` §4 invariant 4): a
- * caller that passes `verify: {expected, refetch}` to `rest()`/`graphql()`
- * gets an automatic re-fetch-and-compare after a successful mutation.
- * `expected` is the exact text that was sent; `refetch` describes how to
- * read the stored value back (`method`, `path` — a string, or a function of
- * the write's own parsed JSON response, for a resource whose id is only
- * known after creation — `query`, and `extract(json)` to pull the stored
- * text out of the re-fetched payload). The comparison predicts GitLab's own
- * two known transformations and nothing else: every CR byte is stripped
- * (line endings normalized to LF), and ALL of the body's trailing newlines
- * are stripped (not only one). A mismatch throws `GitlabVerificationError`;
- * verification is skipped only when `verify` is not given at all, never
- * silently for a request that carries a text body.
+ * Mandatory post-write verification (this module's own performVerification(), below): a
+ * caller that passes `verify` to `rest()`/`graphql()` gets an automatic
+ * re-fetch-and-compare after a successful mutation. Two shapes are accepted:
+ *   - single-field: `{expected, refetch}` — `expected` is the exact text
+ *     that was sent; `refetch` describes how to read the stored value back
+ *     (`method`, `path` — a string, or a function of the write's own parsed
+ *     JSON response, for a resource whose id is only known after creation —
+ *     `query`, and `extract(json)` to pull the stored text out of the
+ *     re-fetched payload).
+ *   - multi-field, ONE re-fetch, several comparisons: `{refetch: {method,
+ *     path, query}, checks: [{field, expected, extract, transform}, ...]}` —
+ *     `refetch` carries no `extract` of its own (each check has its own);
+ *     used when a single call changes more than one text field (e.g.
+ *     `mr_update`'s combined title+description) and both must be verified
+ *     without a second round trip, since the re-fetch already returns the
+ *     whole object.
+ * By default the comparison predicts GitLab's own two known transformations
+ * for a note-body-shaped field and nothing else (`predictStoredValue`):
+ * every CR byte is stripped (line endings normalized to LF), and ALL of the
+ * body's trailing newlines are stripped (not only one). **This default does
+ * NOT hold for every field** — established empirically against a live
+ * instance (Task #282): an Issue/Task description follows it exactly, a
+ * Milestone title strips only trailing newlines (CR is preserved server-side,
+ * which never matters in practice since this module already strips CR from
+ * every outgoing body before it reaches the wire), and a Release description
+ * and a Milestone description get NEITHER transformation — GitLab stores
+ * them byte-for-byte. A check whose field does not follow the default names
+ * its own `transform(expected) -> predictedStoredText` function; omitting it
+ * means "this field behaves like a note body". A mismatch throws
+ * `GitlabVerificationError`; verification is skipped only when `verify` is
+ * not given at all, never silently for a request that carries a text body.
  *
  * Retries: only the idempotent leg — `GET`/`HEAD` — retries on a
  * transport-level failure (e.g. connection reset), never on an HTTP error
@@ -385,8 +403,8 @@ function sleep(ms) {
 }
 
 // Line-ending normalization shared by the request path and the
-// post-write-verification path (`field-notes.md` §4 invariant 2): strips
-// EVERY CR byte, not only ones adjacent to a line ending.
+// post-write-verification path: strips EVERY CR byte, not only ones
+// adjacent to a line ending.
 function stripCR(str) {
   return typeof str === 'string' ? str.replace(/\r/g, '') : str;
 }
@@ -407,9 +425,15 @@ function normalizeDeepCR(value) {
   return value;
 }
 
-// Predicts what GitLab stores for a sent text value: CR stripped, then ALL
-// trailing newlines stripped (not only one) — exactly invariant 4's two
-// named transformations, nothing else.
+// Predicts what GitLab stores for a sent text value THAT FOLLOWS THE
+// NOTE-BODY RULE: CR stripped, then ALL trailing newlines stripped (not
+// only one) — invariant 4's two named transformations, nothing else. This
+// is the DEFAULT prediction, not a universal one: established empirically
+// against a live instance (Task #282), it holds for a note body and for an
+// Issue/Task description, but NOT for every text field GitLab stores (see
+// the module header's own "Mandatory post-write verification" section for
+// the full empirical breakdown). A check for a field that behaves
+// differently passes its own `transform` instead of relying on this one.
 function predictStoredValue(sentText) {
   return stripCR(sentText).replace(/\n+$/, '');
 }
@@ -419,27 +443,45 @@ function predictStoredValue(sentText) {
 // ---------------------------------------------------------------------
 
 /**
- * Runs the mandatory post-write check for one mutation. `verify.expected`
- * is the exact text that was sent (pre-normalization, i.e. before this
- * function strips anything). `verify.refetch` describes how to read the
- * stored value back: `method` (default GET), `path` (string, or a function
- * of the write's own parsed JSON response — needed when the resource's id
- * is only known after creation), `query`, and `extract(json)` to pull the
- * stored text out of the re-fetched payload. Throws
- * `GitlabVerificationError` on a mismatch; never silently loosens the
- * comparison into a substring match.
+ * Runs the mandatory post-write check for one mutation. Accepts either the
+ * single-field shape (`verify.expected` + `verify.refetch.extract`) or the
+ * multi-field shape (`verify.checks: [{field, expected, extract, transform}]`
+ * + `verify.refetch` with no `extract` of its own) — see the module header
+ * for the full shape description and when to use which. Either way, ONE
+ * re-fetch is made and every check compares against the SAME re-fetched
+ * payload — the multi-field shape exists specifically so a caller changing
+ * more than one text field in one mutation (e.g. `mr_update`'s combined
+ * title+description) can verify all of them without a second round trip.
+ * Each check's `expected` is the exact text that was sent (pre-normalization,
+ * i.e. before this function's own transform strips anything); a check
+ * without its own `transform` is predicted with `predictStoredValue` (the
+ * note-body rule — see that function's own header for why this is a default,
+ * not a universal). Throws `GitlabVerificationError` on the FIRST mismatch;
+ * never silently loosens the comparison into a substring match.
  */
 async function performVerification(ctx, verify, writeResponseJson) {
   if (!verify) return;
-  const { expected, refetch } = verify;
-  if (typeof expected !== 'string') {
-    throw new GitlabRequestError(
-      'verify.expected must be the exact string that was sent — nothing to compare the re-fetch against',
-    );
+  const refetch = verify.refetch;
+  if (!refetch || typeof refetch !== 'object') {
+    throw new GitlabRequestError('verify.refetch must describe how to re-fetch the stored value');
   }
-  if (!refetch || typeof refetch.extract !== 'function') {
-    throw new GitlabRequestError('verify.refetch.extract(json) must locate the stored value in the re-fetched payload');
+  const checks = Array.isArray(verify.checks)
+    ? verify.checks
+    : [{ field: verify.field, expected: verify.expected, extract: refetch.extract, transform: verify.transform }];
+
+  for (const check of checks) {
+    if (typeof check.expected !== 'string') {
+      throw new GitlabRequestError(
+        'verify.expected (or each verify.checks[].expected) must be the exact string that was sent — nothing to compare the re-fetch against',
+      );
+    }
+    if (typeof check.extract !== 'function') {
+      throw new GitlabRequestError(
+        'verify.refetch.extract(json) (or each verify.checks[].extract) must locate the stored value in the re-fetched payload',
+      );
+    }
   }
+
   const refetchPath = typeof refetch.path === 'function' ? refetch.path(writeResponseJson) : refetch.path;
   if (!refetchPath) {
     throw new GitlabRequestError('verify.refetch.path (or the function computing it) produced no path to re-fetch');
@@ -451,17 +493,21 @@ async function performVerification(ctx, verify, writeResponseJson) {
     query: refetch.query,
   });
 
-  const actualRaw = refetch.extract(refetchRes.json);
-  const predicted = predictStoredValue(expected);
-  const actual = stripCR(typeof actualRaw === 'string' ? actualRaw : '');
+  for (const check of checks) {
+    const transform = typeof check.transform === 'function' ? check.transform : predictStoredValue;
+    const actualRaw = check.extract(refetchRes.json);
+    const predicted = transform(check.expected);
+    const actual = stripCR(typeof actualRaw === 'string' ? actualRaw : '');
 
-  if (actual !== predicted) {
-    throw new GitlabVerificationError(
-      'post-write verification failed: the stored value does not match what was sent, after accounting for exactly ' +
-        'GitLab\'s two known server-side transformations (all CR bytes stripped, all trailing newlines stripped — ' +
-        'field-notes.md §4 invariant 4) and nothing else',
-      { expected: predicted, actual },
-    );
+    if (actual !== predicted) {
+      const label = check.field ? ` (field: ${check.field})` : '';
+      throw new GitlabVerificationError(
+        `post-write verification failed${label}: the stored value does not match what was sent, after accounting ` +
+          'for exactly this field\'s own known server-side transformation (not every ' +
+          'field follows the note-body rule verbatim, see this module\'s own predictStoredValue) and nothing else',
+        { expected: predicted, actual, field: check.field },
+      );
+    }
   }
 }
 
@@ -495,13 +541,21 @@ async function restRequest(ctx, { method, path: reqPath, query, body, verify } =
   if (body !== undefined) {
     // Normalize to LF once, up front, and use THIS SAME normalized value to
     // build both the actual wire payload and the post-verify comparison
-    // baseline (field-notes.md §4 invariant 2 — the identity between the
-    // two is the whole point) — rather than trusting the caller to have
+    // baseline (the identity between the two is the whole point) — rather
+    // than trusting the caller to have
     // already normalized it, and rather than normalizing only the
     // comparison copy while the bytes actually sent stay untouched.
     const normalizedBody = normalizeDeepCR(body);
-    if (verify && typeof verify.expected === 'string') {
-      verify = { ...verify, expected: stripCR(verify.expected) };
+    if (verify) {
+      if (typeof verify.expected === 'string') {
+        verify = { ...verify, expected: stripCR(verify.expected) };
+      }
+      if (Array.isArray(verify.checks)) {
+        verify = {
+          ...verify,
+          checks: verify.checks.map((c) => (typeof c.expected === 'string' ? { ...c, expected: stripCR(c.expected) } : c)),
+        };
+      }
     }
     const json = JSON.stringify(normalizedBody);
     bodyBuffer = Buffer.from(json, 'utf8');
@@ -663,6 +717,7 @@ module.exports = {
   scrubString,
   scrubDeep,
   scrubError,
+  stripCR,
   GitlabClientError,
   GitlabTokenError,
   GitlabRequestError,

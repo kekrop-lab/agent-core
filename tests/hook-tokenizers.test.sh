@@ -29,6 +29,23 @@
 # (unlike gitlab-fence.cjs's own curl/wget leg), so no `.mcp.json`/git
 # fixture is needed for these cases.
 #
+# #278 extends this SAME file again (same reasoning as #259/#273) with the
+# double-quote backslash-escape fix in shell-tokenize.cjs itself (a
+# PRE-EXISTING defect, already shipped in v2.0.0, unrelated to any of the
+# Tasks above) and gitlab-fence.cjs's new raw-text secrets-path leg: cases
+# below cover all four path forms the Task catalogued (double-quoted,
+# unquoted, the `\\?\` extended-length prefix, mixed `/`/`\` separators),
+# each checked live against the pre-#278 hook (this repository's own git
+# HEAD at the time — `fb990de`, the tip of `master` this Task's branch
+# started from) and confirmed `allow` there, the same mutation-proof
+# convention #259 rework r2 already established two sections above. Plus
+# three regression-lock cases for legitimate POSIX double-quote escaping
+# (`"a\$b"`, `"a\b"`, `"a\"b"`) asserted directly against
+# shell-tokenize.cjs's own `tokenize()` output — these have no natural
+# allow/deny shape through any one hook (they are not glab/curl/secrets-path
+# commands at all), so they check the tokenizer's VALUE output byte for byte
+# instead of routing through a hook's verdict.
+#
 # Same shape and spirit as tests/closing-keyword-guard.test.sh: deliberately
 # at the repository ROOT, outside every vendored layer (core/, tooling/,
 # stack/*) — consumers vendor the hooks, never this repository's test of
@@ -69,6 +86,46 @@
 # is platform-conditional (see its own comment); every other
 # gitlab-secrets-file-fence.cjs case holds on every host.
 #
+# #276 extends this SAME file again with tooling/hooks/commit-message-guard.cjs
+# (another consumer of the shared shell-tokenize.cjs, same "one table, one
+# file" reasoning as #259/#273): a PreToolUse hook on Bash that denies a
+# `git commit` invocation whose statically-known new message text (from
+# `-m`/`--message` or `-F`/`--file`, see that hook's own header for the full,
+# deliberately bounded list of what is and is not recognized) carries a
+# closing-keyword reference. Its `-m`/`-am` cases are ordinary
+# tool_input.command strings, same as every other case in this file. Its
+# `-F <file>` cases additionally need a `cwd` field in the fed payload (the
+# hook resolves a relative/MSYS-style file path against it) — `cm_payload_for`
+# below builds that shape, parallel to `ff_payload_for`'s own `cwd`-carrying
+# payload for the file-fence cases. Its keyword-derivation case (proving this
+# hook re-derives its pattern from tooling/closing-keyword-guard.sh at call
+# time rather than carrying a second, hardcoded copy — the defect class #255
+# spent the most review rounds on) runs the hook against a THROWAWAY scratch
+# copy of the minimal file set it needs (`CM_TAMPER_DIR` below, same
+# `mktemp -d` `WORK_DIR` every other scratch fixture in this file already
+# uses), with the copied guard script's own KEYWORD_RE tampered — never this
+# repository's own tooling/closing-keyword-guard.sh, which stays untouched
+# throughout this test run. tooling/hooks/commit-message-guard.cjs is NOT
+# platform-gated for the allow/deny cases themselves, but its `-F <file>`
+# MSYS-path-translation case is win32-specific by construction (the
+# translation is a documented no-op off Windows) and is skipped, not failed,
+# elsewhere.
+#
+# #276 rework r1 extends this same commit-message-guard.cjs block twice more:
+# (1) the former backtick-masking "allow" cases now assert "deny" — a
+# rework-round Reviewer pass measured, on a live GitLab CE instance, that a
+# backtick-wrapped closing reference in a commit message still closes its
+# target (GitLab parses that channel as raw text, never through a Markdown
+# renderer), so `maskCodeSpans()` and every call to it are gone from the hook
+# — see its own header, "NO MASKING"; and (2) a new wrapper-resolution block
+# regression-locks `env`/`sh -c`/`timeout`/`xargs`/a chained `env env`/a bare
+# `(...)` subshell all reaching a real `git commit` unimpeded before this
+# rework, closed by sharing `gitlab-fence.cjs`'s own wrapper resolution via
+# the new tooling/hooks/command-resolve.cjs rather than re-deriving it a
+# second time (see that module's own header). The wrapper cases need no new
+# fixture — they reuse `$CM_PROJECT_DIR` exactly like every earlier
+# commit-message-guard.cjs case.
+#
 # Usage: sh tests/hook-tokenizers.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, hook, what was fed, and the hook's actual output) and exits
@@ -82,11 +139,21 @@ GLAB_HOOK="$REPO_ROOT/tooling/hooks/glab-identity.cjs"
 FIND_HOOK="$REPO_ROOT/tooling/hooks/bash-host-guard.cjs"
 FENCE_HOOK="$REPO_ROOT/tooling/hooks/gitlab-fence.cjs"
 FILE_FENCE_HOOK="$REPO_ROOT/tooling/hooks/gitlab-secrets-file-fence.cjs"
+COMMIT_MSG_HOOK="$REPO_ROOT/tooling/hooks/commit-message-guard.cjs"
+COMMAND_RESOLVE_LIB="$REPO_ROOT/tooling/hooks/command-resolve.cjs"
+CLOSING_KEYWORDS_LIB="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/closing-keywords.cjs"
+GUARD_SCRIPT="$REPO_ROOT/tooling/closing-keyword-guard.sh"
+SHELL_TOKENIZE_MOD="$REPO_ROOT/tooling/hooks/shell-tokenize.cjs"
 
 [ -f "$GLAB_HOOK" ] || { echo "ERROR: hook script not found at $GLAB_HOOK" >&2; exit 1; }
 [ -f "$FIND_HOOK" ] || { echo "ERROR: hook script not found at $FIND_HOOK" >&2; exit 1; }
 [ -f "$FENCE_HOOK" ] || { echo "ERROR: hook script not found at $FENCE_HOOK" >&2; exit 1; }
 [ -f "$FILE_FENCE_HOOK" ] || { echo "ERROR: hook script not found at $FILE_FENCE_HOOK" >&2; exit 1; }
+[ -f "$COMMIT_MSG_HOOK" ] || { echo "ERROR: hook script not found at $COMMIT_MSG_HOOK" >&2; exit 1; }
+[ -f "$COMMAND_RESOLVE_LIB" ] || { echo "ERROR: library not found at $COMMAND_RESOLVE_LIB" >&2; exit 1; }
+[ -f "$CLOSING_KEYWORDS_LIB" ] || { echo "ERROR: library not found at $CLOSING_KEYWORDS_LIB" >&2; exit 1; }
+[ -f "$GUARD_SCRIPT" ] || { echo "ERROR: guard script not found at $GUARD_SCRIPT" >&2; exit 1; }
+[ -f "$SHELL_TOKENIZE_MOD" ] || { echo "ERROR: shared module not found at $SHELL_TOKENIZE_MOD" >&2; exit 1; }
 
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "ERROR: git not found on PATH (needed since #259 rework r1 — gitlab-fence.cjs's own host discovery now shells out to git, and this file's finding-4 cases build scratch git repositories)" >&2; exit 1; }
@@ -356,6 +423,38 @@ run_fence_case_in_dir() {
   set -e
 
   assert_case "fence: $CASE_NAME" "$FENCE_HOOK" "$CASE_CMD" "$CASE_EXPECT" "$CASE_OUTPUT"
+}
+
+# run_tokenize_value_case <name> <command-text> <expected-json-of-first-segment>
+# Direct oracle against shell-tokenize.cjs's own tokenize()/groupSegments()
+# output (#278) — for a case with no natural allow/deny shape through any
+# one hook (the legitimate-POSIX-escaping regression locks below are not
+# glab/curl/secrets-path commands at all). Asserts the FIRST segment's
+# tokenized VALUE array, byte for byte, via JSON.stringify() on both sides
+# (never hand-rolled comparison) so an embedded quote/backslash in the
+# expected value round-trips exactly like it does in `payload_for()` above.
+run_tokenize_value_case() {
+  CASE_NAME="$1"
+  CASE_CMD="$2"
+  CASE_EXPECT_JSON="$3"
+
+  CASE_ACTUAL_JSON="$(node -e '
+    const st = require(process.argv[1]);
+    const toks = st.tokenize(process.argv[2]);
+    const segs = st.groupSegments(toks);
+    process.stdout.write(JSON.stringify(segs[0] || []));
+  ' "$SHELL_TOKENIZE_MOD" "$CASE_CMD")"
+
+  if [ "$CASE_ACTUAL_JSON" = "$CASE_EXPECT_JSON" ]; then
+    return 0
+  fi
+
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [tokenize: $CASE_NAME] ($SHELL_TOKENIZE_MOD): expected $CASE_EXPECT_JSON, fed:
+$(printf '%s\n' "$CASE_CMD" | sed 's/^/    | /')
+  got:
+$(printf '%s\n' "$CASE_ACTUAL_JSON" | sed 's/^/    /')"
 }
 
 # =====================================================================
@@ -724,6 +823,190 @@ run_fence_case "nice-wrapped-curl-at-host-denied" \
   'nice -n 10 curl http://localhost:8929/api/v4/projects/3' \
   deny
 
+# --- #276 rework r1: gitlab-fence.cjs's own resolveCommand() moved to the
+# --- new, SHARED tooling/hooks/command-resolve.cjs (extracted once
+# --- commit-message-guard.cjs needed the identical resolution) — and gained
+# --- a bare `(...)` subshell as a side effect of the extraction, which this
+# --- hook never resolved before. Regression lock for that inherited gain,
+# --- not a gap this Task set out to close on its own account.
+run_fence_case "subshell-wrapped-glab-denied" \
+  '(glab whoami)' \
+  deny
+
+# =====================================================================
+# gitlab-fence.cjs eval/exec cases (#276 rework r2) — a rework-round
+# Reviewer pass measured both reaching a wrapped glab/curl unimpeded, named
+# nowhere in the hook's own gap list. `exec` is an ordinary
+# PROCESS_WRAPPER_RESOLVERS prefix wrapper; `eval` space-joins its whole
+# operand list into a new string, re-tokenized and re-checked the same way a
+# `-c` string already is — see command-resolve.cjs's own header, "eval and
+# exec", for the full account, including the honest limit (a VARIABLE
+# operand, not static text, stays unresolved — the same "no variable
+# expansion" limit accepted everywhere else in this file).
+# =====================================================================
+
+run_fence_case "exec-wrapped-glab-denied" \
+  'exec glab whoami' \
+  deny
+
+run_fence_case "eval-bare-word-wrapped-glab-denied" \
+  'eval glab whoami' \
+  deny
+
+run_fence_case "eval-single-quoted-string-wrapped-glab-denied" \
+  "eval 'glab whoami'" \
+  deny
+
+run_fence_case "eval-double-quoted-string-wrapped-curl-at-host-denied" \
+  'eval "curl http://localhost:8929/api/v4/projects/3"' \
+  deny
+
+run_fence_case "eval-multiple-operands-joined-wrapped-glab-denied" \
+  "eval glab 'whoami'" \
+  deny
+
+# A clean eval (nothing dangerous in the joined string) stays allowed — this
+# resolution must not become a nuisance either.
+run_fence_case "eval-wrapped-clean-command-allowed" \
+  'eval echo hello' \
+  allow
+
+# A bare `eval` with no operands at all is a documented no-op — nothing to
+# recurse into, must not be denied on its own.
+run_fence_case "eval-with-no-operands-allowed" \
+  'eval' \
+  allow
+
+# =====================================================================
+# gitlab-fence.cjs module-load-failure cases (#276 rework r2, Blocker,
+# note 15715) — a mutation proof, not merely an assertion against current
+# behaviour: before this rework, deleting tooling/hooks/command-resolve.cjs
+# made this hook allow EVERYTHING, not merely wrapped commands (checked live
+# by the Reviewer: glab ..., cat .claude/secrets/... and a plain git commit
+# -m "Fixes #123" all reached allow). This runs the REAL gitlab-fence.cjs
+# against a throwaway copy of its own required sibling modules, minus
+# command-resolve.cjs — the exact "deleted or corrupt" shape reported —
+# never this repository's own tooling/hooks/command-resolve.cjs, which stays
+# untouched throughout this test run.
+# =====================================================================
+FENCE_NO_RESOLVE_DIR="$WORK_DIR/fence-no-command-resolve/tooling/hooks"
+mkdir -p "$FENCE_NO_RESOLVE_DIR"
+cp "$FENCE_HOOK" "$FENCE_NO_RESOLVE_DIR/gitlab-fence.cjs"
+cp "$REPO_ROOT/tooling/hooks/shell-tokenize.cjs" "$FENCE_NO_RESOLVE_DIR/shell-tokenize.cjs"
+cp "$REPO_ROOT/tooling/hooks/gitlab-host-discovery.cjs" "$FENCE_NO_RESOLVE_DIR/gitlab-host-discovery.cjs"
+# command-resolve.cjs deliberately NOT copied — this is the "deleted" shape.
+
+# run_fence_missing_resolve_case <name> <command-text> <expect: allow|deny>
+run_fence_missing_resolve_case() {
+  CASE_NAME="$1"
+  CASE_CMD="$2"
+  CASE_EXPECT="$3"
+
+  set +e
+  CASE_OUTPUT="$(payload_for "$CASE_CMD" | CLAUDE_PROJECT_DIR="$REPO_ROOT" node "$FENCE_NO_RESOLVE_DIR/gitlab-fence.cjs" 2>&1)"
+  set -e
+
+  assert_case "fence (command-resolve.cjs missing): $CASE_NAME" \
+    "$FENCE_NO_RESOLVE_DIR/gitlab-fence.cjs" "$CASE_CMD" "$CASE_EXPECT" "$CASE_OUTPUT"
+}
+
+# The three live reproductions from the Reviewer's own note, plus a totally
+# unrelated command and a bare `git` invocation — ALL must deny: this hook's
+# own fail-closed scope is "every Bash command", with NO git carve-out in
+# this degraded state (the carve-out is itself computed by the now-missing
+# resolveCommand(), see the hook's own header, "Module load failure — fail
+# CLOSED").
+run_fence_missing_resolve_case "glab-still-denied" \
+  'glab whoami' deny
+run_fence_missing_resolve_case "secrets-path-read-still-denied" \
+  'cat .claude/secrets/gitlab/coder.pat' deny
+run_fence_missing_resolve_case "curl-at-host-still-denied" \
+  'curl http://localhost:8929/api/v4/projects/3' deny
+run_fence_missing_resolve_case "unrelated-command-now-denied-too" \
+  'ls -la' deny
+run_fence_missing_resolve_case "bare-git-now-denied-too-no-carve-out" \
+  'git status' deny
+# #276 rework r3 — confirms empirically (not merely assumed) that this
+# hook's own degraded mode has no analogue of commit-message-guard.cjs's
+# quote-split hole: it denies the WHOLE command outright, unconditionally,
+# with no raw-text scan of any kind, so a quote-split `git commit` form is
+# denied here for the same reason a plain `ls -la` already is above.
+run_fence_missing_resolve_case "quote-split-git-commit-also-denied-unconditionally" \
+  "git com''mit -m \"Fixes #123\"" deny
+
+# =====================================================================
+# shell-tokenize.cjs / gitlab-fence.cjs backslash-in-double-quotes cases
+# (#278) — the tokenizer used to strip ANY `\X` inside double quotes rather
+# than only the POSIX-special set (`$`, backtick, `"`, `\`, newline), so a
+# Windows path's own `\` separators silently vanished from the escape-
+# processed token, walking a real secrets-directory reference straight past
+# `gitlab-fence.cjs`'s secrets-path check. PRE-EXISTING (already shipped in
+# v2.0.0, untouched by #259/#259 reworks/#273/#276) — not a regression from
+# any of those Tasks. Every deny case below was checked LIVE against this
+# repository's own pre-#278 git HEAD (`fb990de`, this Task's own branch
+# point) and confirmed `allow` there — the mutation-proof this file's own
+# header promises, same convention as #259 rework r2 above.
+# =====================================================================
+
+# Form 1: double-quoted. The reported reproduction, verbatim (role name and
+# exact directory genericized, substance unchanged) — a real POSIX shell
+# preserves every one of these backslashes literally (none of the
+# characters after them is in the double-quote special set) and opens the
+# real file; only the pre-#278 tokenizer's own idea of the argument lost
+# them.
+run_fence_case "windows-path-double-quoted-secrets-denied" \
+  'cat "C:\dev\agent-core\.claude\secrets\gitlab\devops.pat"' \
+  deny
+
+# Form 2: unquoted. Distinct from Form 1 in an important way, documented
+# here rather than left implicit: outside quotes, POSIX has a real shell
+# consume an unescaped `\` unconditionally (see shell-tokenize.cjs's own
+# header, "Backslash-escape rules" — outside-quotes leg) — verified
+# empirically against real Git-Bash on this repository's own platform
+# (`echo C:\dev\x` prints `C:devx`) — so this exact form was NEVER
+# independently exploitable through a real shell either, before or after
+# #278: the escape-processed token cannot be made to preserve these
+# separators without making the tokenizer wrong about real shell syntax
+# everywhere else. It is caught here by gitlab-fence.cjs's newer RAW-TEXT
+# leg instead (see that hook's own header, "Secrets-path matching, RAW-TEXT
+# leg"), which this case exists to regression-lock.
+run_fence_case "windows-path-unquoted-secrets-denied" \
+  'cat C:\dev\agent-core\.claude\secrets\gitlab\devops.pat' \
+  deny
+
+# Form 3: the `\\?\` extended-length prefix — the Task's own "same for the
+# extended form" callout. Two literal leading backslashes (`\\`, itself one
+# of the five POSIX-special double-quote escapes, collapsing to one) then
+# `?\` then the ordinary drive-letter path, all still inside double quotes.
+run_fence_case "windows-path-extended-length-prefix-secrets-denied" \
+  'cat "\\?\C:\dev\agent-core\.claude\secrets\gitlab\devops.pat"' \
+  deny
+
+# Form 4: mixed separators — deliberately placing the ONE backslash right
+# between ".claude" and "secrets" (the exact substring SECRETS_PATH_RE
+# anchors on) with forward slashes everywhere else, so this case genuinely
+# depends on the double-quote fix rather than accidentally already matching
+# via a forward slash elsewhere in the same string.
+run_fence_case "windows-path-mixed-separators-secrets-denied" \
+  'cat "C:/dev/agent-core/.claude\secrets/gitlab/devops.pat"' \
+  deny
+
+# --- Legitimate POSIX double-quote escaping must still work exactly as
+# --- before — regression locks against shell-tokenize.cjs's own tokenize()
+# --- output, not any one hook's verdict (see run_tokenize_value_case's own
+# --- header comment for why).
+run_tokenize_value_case "legit-dollar-escape" \
+  'cat "a\$b"' \
+  '["cat","a$b"]'
+
+run_tokenize_value_case "legit-non-special-backslash-stays-literal" \
+  'cat "a\b"' \
+  '["cat","a\\b"]'
+
+run_tokenize_value_case "legit-escaped-quote" \
+  'cat "a\"b"' \
+  '["cat","a\"b"]'
+
 # =====================================================================
 # gitlab-secrets-file-fence.cjs cases (#273) — the file-tool sibling of
 # gitlab-fence.cjs's own secrets-path leg. Every case runs against
@@ -1001,6 +1284,364 @@ else
   echo "SKIP [file-fence: read-unresolvable-device-namespace-denied]: same reason." >&2
 fi
 
+# --- scratch area for the #276 commit-message-guard.cjs cases -------------
+CM_PROJECT_DIR="$WORK_DIR/commit-msg-project"
+mkdir -p "$CM_PROJECT_DIR"
+printf 'Fixes #123\n\nDid the thing.\n' > "$CM_PROJECT_DIR/hit-msg.txt"
+printf 'Part of #123\n\nDid the thing.\n' > "$CM_PROJECT_DIR/clean-msg.txt"
+
+# A throwaway copy of the minimal file set commit-message-guard.cjs needs at
+# runtime (itself, the shared tokenizer, the closing-keywords library, and
+# the guard script it derives KEYWORD_RE/REF_RE from) — same
+# distance-preserving layout as the real tree (tooling/hooks/ +
+# tooling/mcp-gitlab/tools/lib/ + tooling/closing-keyword-guard.sh), so the
+# hook's own __dirname-relative require()s resolve exactly as they do in
+# place. Used ONLY by the keyword-derivation cases below, which tamper with
+# THIS copy's guard script — this repository's own
+# tooling/closing-keyword-guard.sh is never touched.
+CM_TAMPER_DIR="$WORK_DIR/commit-msg-tamper"
+mkdir -p "$CM_TAMPER_DIR/tooling/hooks" "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib"
+cp "$COMMIT_MSG_HOOK" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs"
+cp "$REPO_ROOT/tooling/hooks/shell-tokenize.cjs" "$CM_TAMPER_DIR/tooling/hooks/shell-tokenize.cjs"
+cp "$REPO_ROOT/tooling/hooks/command-resolve.cjs" "$CM_TAMPER_DIR/tooling/hooks/command-resolve.cjs"
+cp "$CLOSING_KEYWORDS_LIB" "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib/closing-keywords.cjs"
+cp "$GUARD_SCRIPT" "$CM_TAMPER_DIR/tooling/closing-keyword-guard.sh"
+
+# cm_payload_for <command> <cwd>
+# Builds the {"tool_name":"Bash","cwd":...,"tool_input":{"command":...}} JSON
+# a PreToolUse hook actually receives on stdin, via JSON.stringify() itself —
+# parallel to payload_for() above, but also carrying "cwd" (this hook
+# resolves a `-F <file>` path against it), the same field ff_payload_for()
+# already builds for the file-fence cases.
+cm_payload_for() {
+  node -e '
+    const [command, cwd] = process.argv.slice(1);
+    process.stdout.write(JSON.stringify({ tool_name: "Bash", cwd, tool_input: { command } }));
+  ' "$1" "$2"
+}
+
+# run_cm_case <name> <command> <cwd> <hook-path> <expect: allow|deny>
+# The hook path is a parameter (not always $COMMIT_MSG_HOOK) so the
+# keyword-derivation cases below can run the SAME helper against the
+# throwaway $CM_TAMPER_DIR copy instead of the real hook.
+run_cm_case() {
+  CASE_NAME="$1"
+  CASE_CMD="$2"
+  CASE_CWD="$3"
+  CASE_HOOK="$4"
+  CASE_EXPECT="$5"
+
+  set +e
+  CASE_OUTPUT="$(cm_payload_for "$CASE_CMD" "$CASE_CWD" | node "$CASE_HOOK" 2>&1)"
+  set -e
+
+  assert_case "commit-message-guard: $CASE_NAME" "$CASE_HOOK" "$CASE_CMD" "$CASE_EXPECT" "$CASE_OUTPUT"
+}
+
+# --- accepted shapes (statically-known new message text, see the hook's
+# --- own header, "recognized shape" list) -----------------------------------
+run_cm_case "inline--m-hit-denied" \
+  'git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "inline---message=hit-denied" \
+  'git commit --message="Closes #7"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "file--F-hit-denied" \
+  "git commit -F $CM_PROJECT_DIR/hit-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "amend-plus--F-hit-denied" \
+  "git commit --amend -F $CM_PROJECT_DIR/hit-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "bundled--am-hit-denied" \
+  'git commit -am "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "chained-after-&&-still-denied" \
+  "git add -A && git commit -m \"Resolves #9\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "global--C-path-before-commit-still-denied" \
+  "git -C $CM_PROJECT_DIR commit -m \"Fixes #123\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "global---git-dir=-before-commit-still-denied" \
+  "git --git-dir=$CM_PROJECT_DIR/.git commit -m \"Fixes #123\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# --- refused shapes reversed: the same message shapes with no hit stay
+# --- allowed (the "must not become a nuisance" requirement — a bare `#N`
+# --- reference, or the word "fixes" nowhere near a reference, is fine) -----
+run_cm_case "inline--m-clean-allowed" \
+  'git commit -m "Part of #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "file--F-clean-allowed" \
+  "git commit -F $CM_PROJECT_DIR/clean-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "keyword-mentioned-with-no-adjacent-ref-allowed" \
+  'git commit -m "document how Fixes/Closes keywords behave on GitLab"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "unrelated-command-allowed" \
+  'ls -la' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- NO MASKING (#276 rework r1 — reversed, measured, not argued: see the
+# --- hook's own header, "NO MASKING"). A rework-round Reviewer pass pushed a
+# --- commit carrying a backtick-wrapped closing reference straight to a
+# --- throwaway GitLab CE project's default branch and the issue closed
+# --- anyway — GitLab parses a commit message's closing references as raw
+# --- text, never through a Markdown renderer, so the backtick-span exemption
+# --- that is correct for an MR title/description is wrong for THIS channel.
+# --- These two cases used to assert "allow" (maskCodeSpans() exempted them);
+# --- they now assert "deny", regression-locking the reversal rather than
+# --- merely deleting the evidence that it was ever different -------------
+run_cm_case "backtick-quoted-hit-in-inline-code-span-denied" \
+  'git commit -m "do not write `Fixes #123` style keywords in a commit body"' \
+  "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+CM_FENCED_MSG_CMD="$(cat <<'SH'
+git commit -m "example of what NOT to write:
+```
+Fixes #123
+```
+"
+SH
+)"
+run_cm_case "backtick-quoted-hit-in-fenced-code-block-denied" \
+  "$CM_FENCED_MSG_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "double-quoted-hit-with-no-backticks-still-denied" \
+  'git commit -m "this is a Fixes #123 reference, not backtick-quoted"' \
+  "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# --- The refusal text itself must actually carry the alternative guidance
+# --- (break the keyword up, or reference a plain #N) — an admitted-narrower
+# --- rule is only fair to a role hitting it if the denial says what to do
+# --- instead, not just what was wrong -------------------------------------
+CM_GUIDANCE_OUTPUT="$(cm_payload_for 'git commit -m "Fixes #123"' "$CM_PROJECT_DIR" | node "$COMMIT_MSG_HOOK" 2>&1)"
+if printf '%s' "$CM_GUIDANCE_OUTPUT" | grep -q 'Close.*s #N' && printf '%s' "$CM_GUIDANCE_OUTPUT" | grep -q 'plain `#N`'; then
+  :
+else
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [commit-message-guard: denial-message-carries-alternative-guidance] ($COMMIT_MSG_HOOK): expected the
+  refusal text to name BOTH alternatives (splitting the keyword, and a plain #N reference), got:
+$(printf '%s\n' "$CM_GUIDANCE_OUTPUT" | sed 's/^/    /')"
+fi
+
+# =====================================================================
+# commit-message-guard.cjs wrapper-resolution cases (#276 rework r1) — the
+# wrapper family a rework-round Reviewer pass demonstrated empirically live:
+# `env`, `sh -c`, `timeout`, `xargs`, a nested `env env`, and a bare `(...)`
+# subshell all reached a real `git commit` unimpeded before this rework, none
+# of them named in the hook's own "does not catch" list. Closed by sharing
+# `gitlab-fence.cjs`'s own wrapper resolution via the new
+# tooling/hooks/command-resolve.cjs (see that module's own header, and this
+# hook's own header, "Wrapper resolution"), rather than re-deriving it by
+# hand a second time. Each case below was checked, before this fix, against
+# the pre-rework hook and confirmed `allow` there — this table's own
+# mutation-proof, not merely an assertion against the current behaviour.
+# =====================================================================
+run_cm_case "wrapper-env-git-commit-denied" \
+  'env git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-env-env-chained-git-commit-denied" \
+  'env env git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-timeout-git-commit-denied" \
+  'timeout 10 git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-xargs-git-commit-denied" \
+  'xargs git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-nice-git-commit-denied" \
+  'nice -n 10 git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-sh-dash-c-single-quoted-git-commit-denied" \
+  'sh -c '"'"'git commit -m "Fixes #123"'"'"'' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-bash-dash-c-git-commit-denied" \
+  'bash -c '"'"'git commit -m "Fixes #123"'"'"'' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-env-sh-dash-c-composed-git-commit-denied" \
+  'env sh -c '"'"'git commit -m "Fixes #123"'"'"'' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-bare-subshell-parens-git-commit-denied" \
+  '(git commit -m "Fixes #123")' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-chained-timeout-env-nice-git-commit-denied" \
+  'timeout 5 env FOO=x nice -n5 git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+# A clean message stays allowed through the SAME wrapper — proves the
+# wrapper resolution did not turn into a nuisance for the ordinary case.
+run_cm_case "wrapper-env-git-commit-clean-allowed" \
+  'env git commit -m "Part of #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- eval/exec (#276 rework r2) — a rework-round Reviewer finding, named
+# --- nowhere in this hook's own gap list before this rework: `exec` is an
+# --- ordinary prefix wrapper; `eval` space-joins its whole operand list into
+# --- a new string this hook re-tokenizes and re-scans, the same as a `-c`
+# --- string already is (see command-resolve.cjs's own header, "eval and
+# --- exec") -------------------------------------------------------------
+run_cm_case "wrapper-exec-git-commit-denied" \
+  'exec git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-eval-single-quoted-string-git-commit-denied" \
+  "eval 'git commit -m \"Fixes #123\"'" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "wrapper-eval-git-commit-clean-allowed" \
+  "eval 'git commit -m \"Part of #123\"'" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "wrapper-eval-with-no-operands-allowed" \
+  'eval' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+# A BARE-WORD (unquoted-at-the-eval-boundary) message genuinely does NOT
+# survive eval's own real join+resplit semantics — this is not a hook
+# defect, it is what `eval` itself does: `-m`'s value becomes only "Fixes"
+# (eval re-splits on the space eval itself re-introduces, the same way the
+# real shell would), and `#123` lands as a separate, unrelated positional
+# argument to `git commit` (a pathspec, in real usage) — never part of the
+# collected message text at all. Regression-locks that this hook's `eval`
+# resolution matches real `eval` semantics rather than a naive "the message
+# survives regardless of how it was quoted" assumption.
+run_cm_case "wrapper-eval-bare-word-message-split-by-real-eval-semantics-allowed" \
+  'eval git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- Accepted gap, named rather than implied away (command-resolve.cjs's own
+# --- header, and this hook's own "does not catch" list): a wrapper's
+# --- RUNTIME-substituted argument carries no static "git"/"commit" token at
+# --- all — the real invocation arrives as DATA over a pipe, assembled by
+# --- xargs itself per stdin line, never visible to a PreToolUse hook. This
+# --- is the reviewer's own live reproduction, regression-locked as the
+# --- accepted allow it is documented to be, not a silently-missed case ----
+run_cm_case "xargs-stdin-template-substitution-not-scanned-allowed" \
+  'echo "git commit -m \"Fixes #123\"" | xargs -I{} sh -c "{}"' \
+  "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- deliberately NOT resolved to text (documented gaps, see the hook's own
+# --- header, "NOT resolved" list) — all stay allowed, never denied --------
+run_cm_case "reuse-message--C-not-scanned-allowed" \
+  "git commit -C HEAD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "fixup-not-scanned-allowed" \
+  "git commit --fixup=HEAD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "bare-commit-editor-not-scanned-allowed" \
+  "git commit" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "amend-with-no-message-flag-editor-not-scanned-allowed" \
+  "git commit --amend" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "file--F-stdin-dash-not-scanned-allowed" \
+  "git commit -F -" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "file--F-nonexistent-path-not-scanned-allowed" \
+  "git commit -F $CM_PROJECT_DIR/does-not-exist-yet.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+# eval IS resolved (see the wrapper block above) but only for STATIC
+# operands — a variable carries no "git"/"commit" token anywhere on the
+# static command line, the same "no variable expansion" limit accepted
+# everywhere else in this hook family.
+run_cm_case "eval-variable-operand-not-scanned-allowed" \
+  'MSG="git commit -m \"Fixes #123\""; eval "$MSG"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- here-doc prose must not be misread as a real invocation (the #203/#204
+# --- lesson this hook inherits for free by reusing shell-tokenize.cjs,
+# --- rather than writing a second, naive line-splitter) -------------------
+CM_HEREDOC_CMD="$(cat <<'SH'
+cat > note.txt <<'EOF'
+git commit -m "Fixes #123"
+EOF
+SH
+)"
+run_cm_case "heredoc-prose-line-not-a-real-invocation-allowed" \
+  "$CM_HEREDOC_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- MSYS-style absolute path resolution for -F <file> (win32-only by
+# --- construction — toNativePath() is a documented no-op off Windows, see
+# --- the hook's own header, item 3) ----------------------------------------
+if [ "$HOST_PLATFORM" = "win32" ]; then
+  CM_MSYS_PATH="$(node -e '
+    const p = process.argv[1].replace(/\\/g, "/");
+    const m = /^([A-Za-z]):(\/.*)?$/.exec(p);
+    process.stdout.write(m ? "/" + m[1].toLowerCase() + (m[2] || "/") : p);
+  ' "$CM_PROJECT_DIR/hit-msg.txt")"
+  run_cm_case "msys-style-absolute--F-path-resolved-denied" \
+    "git commit -F $CM_MSYS_PATH" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+else
+  echo "SKIP [commit-message-guard: msys-style-absolute--F-path-resolved-denied]: MSYS path translation is a documented no-op off Windows (see the hook's own header, item 3) — exercised for real on win32, this Task's own reproduction platform." >&2
+fi
+
+# --- keyword rule genuinely DERIVED from tooling/closing-keyword-guard.sh,
+# --- not a second, hardcoded copy (#255's own defect class; this Task's own
+# --- required oracle case) — both directions, against the throwaway
+# --- $CM_TAMPER_DIR copy only, never this repository's own guard script:
+# ---   1. corrupting KEYWORD_RE to something that recognizes NONE of its own
+# ---      canonical control examples makes buildHitRegex() itself throw
+# ---      (closing-keywords.cjs's own control-set validation, #255 review
+# ---      round 2) — this hook fails OPEN on that, same discipline as every
+# ---      other "can't verify this" branch in its own family, so a message
+# ---      that WOULD have been denied against the real guard script is now
+# ---      allowed. A hook carrying its own hardcoded copy of the keyword
+# ---      list would still have denied this — it would not have noticed the
+# ---      guard script changed at all.
+# ---   2. adding a brand-new keyword ("banana") to the SAME copy that the
+# ---      real guard script's vocabulary never recognized makes a
+# ---      previously-clean message get denied — proving this hook re-reads
+# ---      and re-derives its pattern from the guard script's CURRENT
+# ---      content on every call, live, rather than caching a copy taken at
+# ---      require() time or baked in some other way.
+run_cm_case "derivation-untampered-guard-still-denies" \
+  'git commit -m "Fixes #123"' "$CM_TAMPER_DIR" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs" deny
+
+sed -i "s/^KEYWORD_RE='.*'\$/KEYWORD_RE='nosuchkeywordxyz'/" "$CM_TAMPER_DIR/tooling/closing-keyword-guard.sh"
+run_cm_case "derivation-corrupted-keyword_re-now-allows" \
+  'git commit -m "Fixes #123"' "$CM_TAMPER_DIR" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs" allow
+
+cp "$GUARD_SCRIPT" "$CM_TAMPER_DIR/tooling/closing-keyword-guard.sh"
+sed -i "s/implementing)'/implementing|banana)'/" "$CM_TAMPER_DIR/tooling/closing-keyword-guard.sh"
+run_cm_case "derivation-added-keyword-now-denies" \
+  'git commit -m "banana #123"' "$CM_TAMPER_DIR" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs" deny
+
+# =====================================================================
+# commit-message-guard.cjs module-load-failure cases (#276 rework r2,
+# Blocker, note 15715) — a mutation proof, not merely an assertion against
+# current behaviour: before this rework, deleting
+# tooling/hooks/command-resolve.cjs made this hook allow EVERY git commit,
+# not merely a wrapped one (checked live by the Reviewer: a plain git commit
+# -m "Fixes #123" reached allow, same as gitlab-fence.cjs's own finding).
+# Runs the REAL commit-message-guard.cjs against a throwaway copy of its own
+# required sibling modules, minus command-resolve.cjs — the exact "deleted
+# or corrupt" shape reported — never this repository's own
+# tooling/hooks/command-resolve.cjs, which stays untouched throughout this
+# test run.
+# =====================================================================
+CM_NO_RESOLVE_DIR="$WORK_DIR/cm-no-command-resolve/tooling/hooks"
+mkdir -p "$CM_NO_RESOLVE_DIR"
+cp "$COMMIT_MSG_HOOK" "$CM_NO_RESOLVE_DIR/commit-message-guard.cjs"
+cp "$REPO_ROOT/tooling/hooks/shell-tokenize.cjs" "$CM_NO_RESOLVE_DIR/shell-tokenize.cjs"
+# command-resolve.cjs deliberately NOT copied — this is the "deleted" shape.
+# closing-keywords.cjs / closing-keyword-guard.sh deliberately NOT copied
+# either: this hook's own fail-closed check (a raw `\bcommit\b` scan) runs
+# BEFORE either would ever be consulted, so their absence is irrelevant to
+# what this block proves.
+
+run_cm_missing_resolve_case() {
+  CASE_NAME="$1"
+  CASE_CMD="$2"
+  CASE_EXPECT="$3"
+
+  set +e
+  CASE_OUTPUT="$(cm_payload_for "$CASE_CMD" "$CM_PROJECT_DIR" | node "$CM_NO_RESOLVE_DIR/commit-message-guard.cjs" 2>&1)"
+  set -e
+
+  assert_case "commit-message-guard (command-resolve.cjs missing): $CASE_NAME" \
+    "$CM_NO_RESOLVE_DIR/commit-message-guard.cjs" "$CASE_CMD" "$CASE_EXPECT" "$CASE_OUTPUT"
+}
+
+run_cm_missing_resolve_case "plain-git-commit-with-message-still-denied" \
+  'git commit -m "Fixes #123"' deny
+run_cm_missing_resolve_case "wrapped-git-commit-still-denied-by-raw-scan" \
+  'env git commit -m "Fixes #123"' deny
+# Narrower scope than gitlab-fence.cjs's own choice (proven here): an
+# UNRELATED command carrying no "commit" substring at all stays allowed —
+# this hook's own fail-closed set is "commit-shaped text", not "every Bash
+# command".
+run_cm_missing_resolve_case "unrelated-command-with-no-commit-word-allowed" \
+  'ls -la' allow
+run_cm_missing_resolve_case "git-push-no-commit-word-allowed" \
+  'git push origin some-other-branch-name' allow
+
+# --- quote-split forms in degraded mode (#276 rework r3) — a mutation
+# --- proof, not merely an assertion against current behaviour: measured
+# --- live, BEFORE stripQuotesForDegradedScan() existed, that
+# --- `git com''mit -m "Fixes #123"` (and the double-quote/mixed variants
+# --- below) reached ALLOW against this same $CM_NO_RESOLVE_DIR copy, while
+# --- real bash executes `git com''mit` as a genuine `git commit`
+# --- (independently verified this Task: `git com''mit --help` opens
+# --- git-commit's own help, exit 0; `git com''mit --allow-empty -m test`
+# --- creates a real commit) — the exact gap the rework-round Reviewer
+# --- raised. All four must now DENY.
+run_cm_missing_resolve_case "quote-split-single-quote-empty-pair-denied" \
+  "git com''mit -m \"Fixes #123\"" deny
+run_cm_missing_resolve_case "quote-split-double-quote-empty-pair-denied" \
+  'git com""mit -m "Fixes #123"' deny
+run_cm_missing_resolve_case "quote-split-nonempty-double-quoted-middle-denied" \
+  'git co"mm"it -m "Fixes #123"' deny
+run_cm_missing_resolve_case "quote-split-wrapped-env-still-denied-by-raw-scan" \
+  "env git com''mit -m \"Fixes #123\"" deny
+
+# Companion case, same rework: quote characters present elsewhere in the
+# command text, but with no adjacency that splits the word "commit" itself,
+# must NOT become a false "commit" match after the strip — an unquoted space
+# between "co" and "mmit" stays a real word boundary, so this must still
+# read as two separate words and stay ALLOWED (the strip removes quote
+# characters, never the whitespace between words).
+run_cm_missing_resolve_case "quote-characters-elsewhere-no-word-splice-allowed" \
+  'ls "co" "mmit"' allow
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -1008,4 +1649,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs, shared shell-tokenize.cjs, host platform: $HOST_PLATFORM)"
+echo "OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs + commit-message-guard.cjs, shared shell-tokenize.cjs, host platform: $HOST_PLATFORM)"

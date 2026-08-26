@@ -64,6 +64,15 @@
  * finding): buildHitRegex also validates the pattern it derived against a
  * small fixed control set before trusting it — see
  * validateDerivedPattern/CONTROL_MUST_MATCH/CONTROL_MUST_NOT_MATCH below.
+ *
+ * `findHit` is exported as of #276 (`tooling/hooks/commit-message-guard.cjs`,
+ * the commit-time counterpart to this module's own MR-time refusal): a
+ * second caller scanning arbitrary text — a commit message, not an MR
+ * title/description — for the same per-line hit shape reuses this function
+ * directly rather than reimplementing its five-line loop a second time.
+ * `checkClosingKeywords` is unchanged and still the right call for an
+ * MR-title/description pair specifically; `findHit` is the smaller, more
+ * general primitive underneath it.
  */
 
 'use strict';
@@ -233,5 +242,6 @@ module.exports = {
   GUARD_SCRIPT_PATH,
   ClosingKeywordSourceError,
   buildHitRegex,
+  findHit,
   checkClosingKeywords,
 };

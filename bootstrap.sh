@@ -3,7 +3,7 @@
 # agent-core bootstrap — initializes (or re-syncs) a consumer repository's
 # vendored instructions from THIS repository at a pinned tag.
 #
-# It does five things, in order:
+# It does six things, in order:
 #   1. Resolves the layer set — `core` and `tooling` ALWAYS, plus whatever
 #      `stack/<name>` layers --layers adds — and reads those layers' files from
 #      the pinned tag via `git show <tag>:<path>`; it never checks out the tag
@@ -94,7 +94,7 @@
 #      on every run) and prunes its vendored `ci/*.yml` files for free too
 #      (step 3's ordinary stale-file removal, same as any other file of a
 #      dropped layer — no special-cased code needed for either), plus
-#      the seven hook entries in <target>/.claude/settings.json pointing at the
+#      the eight hook entries in <target>/.claude/settings.json pointing at the
 #      vendored .claude/tooling/hooks/ scripts — EXCEPT gitlab-fence.cjs and
 #      its file-tool sibling gitlab-secrets-file-fence.cjs (#273), which are
 #      wired only when the target itself has a committed .mcp.json
@@ -104,9 +104,21 @@
 #      merely a non-empty mcpServers object, in #259 rework r3 — see
 #      mcpJsonCommitted()'s own header comment in wire_settings_json() for
 #      the full rationale: the fence must never arm over an operation with
-#      no adopted replacement) — PLUS the top-level
+#      no adopted replacement) — PLUS (#301) the SAME gating condition also
+#      controls <target>/.claude/settings.json's own `enabledMcpjsonServers`
+#      array: one `mcp-gitlab-<role>` entry per role in the SAME
+#      tooling/mcp-gitlab/policy.cjs ROLES list step 6 below reads for
+#      .mcp.json itself, added when armed and removed when not — merged, an
+#      unrelated existing entry is never touched. This is what lets a
+#      DISPATCHED sub-session (whose only GitLab channel is
+#      tooling/mcp-gitlab/) skip the interactive ".mcp.json server: Pending
+#      approval" prompt it has no way to answer — see
+#      docs/mcp-gitlab.md's "Approval" section for the one thing this array
+#      alone does NOT cover (this machine's own one-time workspace-trust
+#      decision for the target directory, which no file can seed) — PLUS the
+#      top-level
 #      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the seven hook entries,
+#      subagent-status-line.cjs renderer, same as the eight hook entries,
 #      unless the consumer has already pointed that key at a command of its
 #      own — that customization is left untouched), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
@@ -150,6 +162,49 @@
 #      the only files left to answer are the parameters one, each role's
 #      project_patterns.md, and AGENTS.md's Part 2 §1 (domain, stack) — CLAUDE.md
 #      needs no answer at all.
+#   6. GENERATES/MERGES <target>/.mcp.json — one mcp-gitlab-<role> server entry
+#      per role in tooling/mcp-gitlab/policy.cjs's own ROLES list (read back
+#      from the copy step 2 just vendored to <target>/.claude/tooling/mcp-gitlab/
+#      policy.cjs, never a second hardcoded copy of that list), each launching
+#      the CONSUMER's own vendored server (`node .claude/tooling/mcp-gitlab/
+#      server.cjs`, --mcp-server-path override below) instead of the source
+#      tree's bare `tooling/mcp-gitlab/server.cjs` path a hand-copy would leave
+#      behind (Task #290 — closes the exact class of manual transcription
+#      #274 already caught, and the four env values docs/mcp-gitlab.md used to
+#      ask a consumer to fix by hand: host, project id, role, secrets dir).
+#      Coordinates (GitLab host + numeric project id) come from EITHER
+#      --mcp-host/--mcp-project-id (both required together) OR, when neither is
+#      given, <target>/.claude/project_params.md §1 — read only once that file
+#      exists AND both values have already been filled past their `<...>`
+#      placeholder form (a first bootstrap run seeds that file with
+#      placeholders in the SAME run, per step 5 above, so a first run that
+#      supplies no flags generates NOTHING here, honestly, rather than
+#      guessing past an unanswered file). Neither source available: this step
+#      SKIPS, prints why, and does not fail the run. An EXISTING .mcp.json is
+#      MERGED, never clobbered — same discipline as wire_settings_json()'s
+#      settings.json merge: any entry NOT named mcp-gitlab-<role> (a consumer's
+#      own, unrelated MCP server) survives untouched, and for an entry that
+#      already exists under one of OUR names, only its env's
+#      MCP_GITLAB_HOST/MCP_GITLAB_PROJECT_ID/MCP_GITLAB_ROLE keys (plus
+#      MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR when a --mcp-repo-label/
+#      --mcp-secrets-dir override is given) are refreshed to the coordinates
+#      just resolved — its own `command`/`args` are left exactly as they
+#      already are, never rewritten on a later run. This is deliberate, not an
+#      oversight: it is what lets THIS repository's OWN .mcp.json (source-tree
+#      path, no `.claude/` prefix — the one deliberate case a consumer never
+#      hits) survive its own self-re-vendor unweakened, with no separate flag
+#      or special case needed for it. **What this step explicitly does NOT do,
+#      and must never be made to do (Task #290's own hard constraint):** it
+#      never commits the file, and the gitlab-fence.cjs / gitlab-secrets-file-
+#      fence.cjs arming check in step 4 above keeps reading .mcp.json from git
+#      HEAD, never the working tree this step just wrote — a generated-but-
+#      uncommitted .mcp.json therefore does NOT arm the fence on the same run
+#      that generated it. The honest sequence stays two passes: generate (this
+#      step), commit, re-run (or `/sync-instructions`) to arm — printed here
+#      rather than left for the consumer to infer, and never "solved" by
+#      reading the working tree instead, which is exactly the weakening
+#      docs/mcp-gitlab.md's own fail-closed host-discovery section explains
+#      the danger of.
 #
 # This script itself is NOT vendored into a consumer: it is the low-level
 # vendoring engine and stays here in agent-core. What a consumer invokes is
@@ -162,7 +217,10 @@
 # Usage:
 #   bootstrap.sh --target <consumer-repo-path> --tag <tag> \
 #                [--layers <stack/name1,stack/name2,...>] \
-#                [--source <agent-core-repo-path>] [--source-url <url>]
+#                [--source <agent-core-repo-path>] [--source-url <url>] \
+#                [--mcp-host <url> --mcp-project-id <n>] \
+#                [--mcp-repo-label <repo::name>] [--mcp-secrets-dir <path>] \
+#                [--mcp-server-path <path>]
 #
 #   --target   Path to the consumer repository's working copy (its .claude/
 #              directory is created/updated in place; the root CLAUDE.md is
@@ -208,6 +266,37 @@
 #              belongs in a file a consumer commits. Whatever ends up here —
 #              the default or an explicit override — has any `user[:pass]@`
 #              userinfo stripped before it is ever written (see below).
+#   --mcp-host / --mcp-project-id  OPTIONAL, and only together: an explicit
+#              GitLab host (no trailing /api) and numeric project id for step
+#              6's <target>/.mcp.json generation, taking precedence over
+#              <target>/.claude/project_params.md §1. Passing exactly one of
+#              the pair is a usage error — a host from one source paired with a
+#              project id from another is exactly the mismatched-coordinate
+#              guess this step exists to rule out. Neither given: step 6 falls
+#              back to project_params.md §1, and skips (printing why) when that
+#              file is missing or its host/id are still `<...>` placeholders.
+#   --mcp-repo-label  OPTIONAL. Sets MCP_GITLAB_REPO_LABEL on every generated
+#              entry (e.g. `repo::your-repo`, project_params.md §2/§7). Omitted:
+#              the key is left exactly as it already is on an existing entry,
+#              and unset on a newly created one — it is read as optional by
+#              tooling/mcp-gitlab/context.cjs, never required.
+#   --mcp-secrets-dir  OPTIONAL. Sets MCP_GITLAB_SECRETS_DIR on every generated
+#              entry, overriding the default each server resolves on its own
+#              (.claude/secrets/gitlab, relative to the launching session's own
+#              project root — see docs/mcp-gitlab.md). Omitted: the key is
+#              never set or touched at all; the default already resolves
+#              correctly for the ordinary layout, in the main checkout and in
+#              a worktree alike (project_params.md §3).
+#   --mcp-server-path  OPTIONAL. The `args[0]` path baked into a NEWLY CREATED
+#              .mcp.json entry only — never rewritten on an entry that already
+#              exists (see step 6 above). Defaults to
+#              `.claude/tooling/mcp-gitlab/server.cjs`, the path every ordinary
+#              consumer's vendored copy lives at. THIS repository's own
+#              self-re-vendor (workflow_overrides.md §12) needs no override at
+#              all: its .mcp.json already carries all seven role entries at
+#              its own source-tree path (`tooling/mcp-gitlab/server.cjs`, no
+#              `.claude/` prefix), so step 6 finds every entry already present
+#              and only ever refreshes their env, never their args.
 #
 # Requires: bash, git, sha256sum, awk, sort, mktemp — all present on a stock
 # Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node`,
@@ -236,6 +325,11 @@ LAYERS=""
 TAG=""
 SOURCE_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_URL_ARG=""
+MCP_HOST_ARG=""
+MCP_PROJECT_ID_ARG=""
+MCP_REPO_LABEL_ARG=""
+MCP_SECRETS_DIR_ARG=""
+MCP_SERVER_PATH_ARG=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -244,14 +338,62 @@ while [ $# -gt 0 ]; do
     --tag) TAG="$2"; shift 2 ;;
     --source) SOURCE_REPO="$2"; shift 2 ;;
     --source-url) SOURCE_URL_ARG="$2"; shift 2 ;;
+    --mcp-host) MCP_HOST_ARG="$2"; shift 2 ;;
+    --mcp-project-id) MCP_PROJECT_ID_ARG="$2"; shift 2 ;;
+    --mcp-repo-label) MCP_REPO_LABEL_ARG="$2"; shift 2 ;;
+    --mcp-secrets-dir) MCP_SECRETS_DIR_ARG="$2"; shift 2 ;;
+    --mcp-server-path) MCP_SERVER_PATH_ARG="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
   esac
 done
 
+# --mcp-host / --mcp-project-id are a pair, not two independent flags: one
+# given without the other would pair a host from one source with a project id
+# from another (a flag here, project_params.md §1 there) — precisely the
+# mismatched-coordinate guess step 6 exists to rule out. Checked here, before
+# the --target/--tag preflight below, rather than sandwiched between it and
+# the TARGET canonicalization line that follows it: those two lines are
+# tests/bootstrap-target-resolution.test.sh's own extraction anchors
+# (Task #275), and anything inserted between them becomes part of what that
+# oracle sources in a subshell that sets neither $MCP_HOST_ARG nor
+# $MCP_PROJECT_ID_ARG — verified empirically, that ordering breaks the
+# sibling oracle with "unbound variable" the moment this check is put there.
+if { [ -n "$MCP_HOST_ARG" ] && [ -z "$MCP_PROJECT_ID_ARG" ]; } || \
+   { [ -z "$MCP_HOST_ARG" ] && [ -n "$MCP_PROJECT_ID_ARG" ]; }; then
+  echo "ERROR: --mcp-host and --mcp-project-id must be given together (or not at all)" >&2
+  exit 1
+fi
+
 [ -n "$TARGET" ] || { echo "ERROR: --target is required" >&2; exit 1; }
 [ -n "$TAG" ]    || { echo "ERROR: --tag is required" >&2; exit 1; }
 [ -d "$TARGET" ] || { echo "ERROR: target repo not found: $TARGET" >&2; exit 1; }
+
+# Canonicalize --target to an absolute path HERE, once, rather than at each
+# call site (Task #275). A relative --target — the exact form README shows,
+# `--target .` — reads correctly everywhere else in this script only because
+# bash resolves it against ITS OWN cwd, which never changes for the life of
+# this process: string concatenation ("$TARGET/...") and a `$(cd "$TARGET"
+# && ...)` subshell both stay correct regardless. It silently breaks exactly
+# one consumer, downstream: wire_settings_json() passes $TARGET as argv[3]
+# into a throwaway Node script run as a SEPARATE process from a SEPARATE
+# directory (a mktemp file, normally under the OS temp dir). Node's own
+# require() resolves a relative specifier against the CALLING FILE's own
+# directory, never against this script's cwd — and a value with no leading
+# "./"/"../" (what `path.join(".", ...)` collapses "." down to) is not even
+# treated as relative at all, it is looked up as a bare module name in
+# node_modules and fails to resolve. Either shape makes require() throw,
+# mcpJsonCommitted() silently reports "not adopted", and the arming check
+# prints NOT wired for a consumer whose committed .mcp.json is perfectly
+# correct — the #275 defect. Canonicalizing TARGET itself, once, here, means
+# every later consumer — shell-side and the one Node subprocess alike — sees
+# the same absolute value, so no call site has to defend itself individually
+# the way seed_claude_md() below already had to (its own local `$(cd
+# "$TARGET" && pwd)`, kept only for its own CLAUDE.md-heading-text concern,
+# not because it is still load-bearing for anything else once TARGET itself
+# is canonical). `[ -d "$TARGET" ]` just above already guarantees this `cd`
+# cannot fail.
+TARGET="$(cd "$TARGET" && pwd)"
 
 # ---------------------------------------------------------------------------
 # Preflight, part 1 — the external toolchain.
@@ -1269,17 +1411,63 @@ wire_gitlab_ci() {
     echo "# the button. Requires the masked group-level AGENT_CORE_SYNC_TOKEN CI/CD"
     echo "# variable (api + write_repository); see .claude/tooling/sync-instructions.sh"
     echo "# for the full contract."
+    echo "#"
+    echo "# interruptible policy (agent-core Task #300, applied here identically to how"
+    echo "# it was applied to agent-core's own .gitlab-ci.yml): auto_cancel_pending_pipelines"
+    echo "# only actually cancels a still-running pipeline's job when that job itself is"
+    echo "# marked interruptible: true (default false) — the setting alone does not do"
+    echo "# it. instructions-drift only reads files already in the repository and"
+    echo "# computes a hash comparison, so it is safe to kill mid-run and is marked"
+    echo "# interruptible: true. sync-instructions is deliberately NOT marked: it pushes a"
+    echo "# result branch and opens a bump-MR (an external write an aborted mid-push"
+    echo "# would leave half-done), and separately, interruptible: true has no effect on a"
+    echo "# when: manual job on this GitLab version anyway (measured empirically —"
+    echo "# recorded in stack/java/ci/qodana.yml's own header), so marking it would be a"
+    echo "# no-op even if the write concern were set aside."
     if [ "$emit_stages" -eq 1 ]; then
       echo ""
       echo "stages:"
       echo "  - $stage"
     fi
     echo ""
+    # Task #298: both jobs below install their runtime packages with `apk add`
+    # on every run rather than pulling a pre-built/pinned image, and this is a
+    # DECISION, not an oversight. Measured on this project's own pipeline
+    # (job 9373): the install cost ~2.1 s against ~0.026 s for the check it
+    # enables — the rest of the job's ~10 s is image pull, checkout and job
+    # setup, none of which a different base image removes. A pre-built image
+    # would trade that ~2 s for a dependency on a container registry: a
+    # consumer may have none, or one they cannot publish to, and installation
+    # breaking for them costs far more than two seconds costs everyone. An
+    # optional flag/variable to let a consumer point these jobs at their own
+    # image was weighed too and rejected — it does not earn a new knob at
+    # this size of win. See docs/reference.md ("Drift guard" / the CI jobs)
+    # for the consumer-facing version of this note.
+    #
+    # `diffutils` was in this list until this same Task, on the assumption
+    # that instructions-drift.sh's own `diff -u` needed GNU diffutils. A CLEAN
+    # run cannot test that claim: `diff -u` sits inside `if ! diff -u manifest
+    # actual`, so on a tree with no drift it prints nothing and returns 0 —
+    # proof only that the binary exists, not that it produces a real diff.
+    # Tested the one case that actually exercises it (Review thread, MR !324,
+    # note 16386 — reproduced independently, same result): on a bare
+    # `alpine:3.20` with only `coreutils` installed (no `diffutils`), an
+    # ORPHAN FILE added under `.claude/tooling/` (present on disk, absent
+    # from the manifest) is what reaches that line with a genuine difference
+    # to report. Observed: a correct unified diff (`--- .../manifest`,
+    # `+++ .../actual`, `@@ ... @@`, the added path) and a non-zero exit —
+    # busybox's own `diff` applet handles this correctly, so `diffutils`
+    # bought nothing and is dropped. Busybox's `sha256sum` applet, by
+    # contrast, genuinely lacks `-c --strict` (confirmed: it fails
+    # immediately with "unrecognized option: strict"), so `coreutils` —
+    # which provides GNU `sha256sum` — is the one dependency this job
+    # actually needs.
     echo "instructions-drift:"
     echo "  stage: $stage"
+    echo "  interruptible: true"
     echo "  image: alpine:3.20"
     echo "  script:"
-    echo "    - apk add --no-cache coreutils diffutils >/dev/null"
+    echo "    - apk add --no-cache coreutils >/dev/null"
     echo "    - sh .claude/tooling/instructions-drift.sh"
     echo ""
     echo "sync-instructions:"
@@ -1287,7 +1475,7 @@ wire_gitlab_ci() {
     echo "  image: alpine:3.20"
     echo "  when: manual"
     echo "  script:"
-    echo "    - apk add --no-cache bash git coreutils diffutils nodejs curl >/dev/null"
+    echo "    - apk add --no-cache bash git coreutils nodejs curl >/dev/null"
     echo "    - bash .claude/tooling/sync-instructions.sh"
 
     # Every selected layer's own CI job fragment (<layer>/ci/*.yml), spliced
@@ -1385,6 +1573,20 @@ const BASH_HOST_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/bash-host-guard.cjs"',
   statusMessage: 'bash-host-guard (deny unscoped MSYS-root find on Windows)',
 };
+// commit-message-guard.cjs (#276) — wired UNCONDITIONALLY, like
+// BASH_HOST_GUARD above, NOT gated on mcpJsonCommitted() the way GITLAB_FENCE
+// / GITLAB_SECRETS_FILE_FENCE below are: it has nothing to do with MCP
+// adoption either way (`git commit` was never meant to be an MCP tool call —
+// `git` is gitlab-fence.cjs's own one carve-out), so there is no "adopted
+// the replacement" condition to gate on. See that hook's own header comment
+// for the full rationale — do not "fix" this into consistency with its
+// MCP-gated neighbours below.
+const COMMIT_MESSAGE_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-message-guard.cjs"',
+  statusMessage: 'commit-message-guard (deny a git commit whose message carries a closing keyword)',
+};
 const GITLAB_FENCE = {
   type: 'command',
   shell: 'bash',
@@ -1408,7 +1610,7 @@ const GITLAB_SECRETS_FILE_FENCE = {
 // Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
 // key (like `statusLine`), not an array a consumer could have several of.
 // Matched by the same "does the command mention our script" marker used for
-// the seven hook entries above, so a consumer's own unrelated customization
+// the eight hook entries above, so a consumer's own unrelated customization
 // (a command that does NOT mention subagent-status-line.cjs) survives a
 // re-vendor untouched — only a key that is absent, or already points at OUR
 // script, gets (re)written to the canonical value below.
@@ -1546,29 +1748,82 @@ function removeMarker(groups, marker) {
  * `false` — the same not-armed direction, never a guess.
  */
 let discoverGitlabHostResult = null;
+let discoverGitlabHostResultLoadError = null;
 try {
   ({ discoverGitlabHostResult } = require(
     path.join(targetDir, '.claude', 'tooling', 'hooks', 'gitlab-host-discovery.cjs'),
   ));
-} catch {
+} catch (e) {
   discoverGitlabHostResult = null;
+  discoverGitlabHostResultLoadError = e;
 }
 
+/**
+ * Returns `{ armed, ran, reason }`, never a bare boolean (Task #275). "The
+ * check ran and genuinely found nothing to arm on" (no .mcp.json, one that
+ * fails to parse, no/ambiguous MCP_GITLAB_HOST) and "the check itself never
+ * ran at all" (the require() above failed — most commonly because targetDir
+ * reached this process as a relative path instead of the absolute one
+ * bootstrap.sh's own TARGET canonicalization now guarantees — or
+ * discoverGitlabHostResult(dir) itself threw) are NOT the same finding: the
+ * first is an ordinary, expected negative result for a consumer that has not
+ * adopted tooling/mcp-gitlab/ yet; the second is a security-relevant check
+ * that FAILED TO RUN and needs investigating, not "go adopt
+ * tooling/mcp-gitlab/ and re-run". `ran: false` always means the caller must
+ * not read `armed: false` as a real answer — that was the whole #275 defect:
+ * both outcomes used to print the identical NOT-wired line.
+ */
 function mcpJsonCommitted(dir) {
-  if (!dir || !discoverGitlabHostResult) return false;
+  if (!dir) {
+    return { armed: false, ran: false, reason: 'no target directory given' };
+  }
+  if (!discoverGitlabHostResult) {
+    return {
+      armed: false,
+      ran: false,
+      reason:
+        '.claude/tooling/hooks/gitlab-host-discovery.cjs could not be loaded from ' +
+        dir +
+        (discoverGitlabHostResultLoadError ? ': ' + discoverGitlabHostResultLoadError.message : ''),
+    };
+  }
   try {
-    return discoverGitlabHostResult(dir).known === true;
-  } catch {
-    return false;
+    return { armed: discoverGitlabHostResult(dir).known === true, ran: true };
+  } catch (e) {
+    return { armed: false, ran: false, reason: 'discoverGitlabHostResult() threw: ' + e.message };
   }
 }
 
+// Single source for the MCP-approval role list (Task #301) — the SAME
+// tooling/mcp-gitlab/policy.cjs export step 6's wire_mcp_json() already uses
+// to name .mcp.json's own server entries, read from the copy step 2 of THIS
+// SAME run already vendored to the target's own
+// .claude/tooling/mcp-gitlab/policy.cjs — never a second, hand-typed role
+// list that could drift from it. A load failure here (missing file, throws,
+// or an unusable export) is tracked separately from "not adopted yet" below
+// — same ran/armed distinction #275 already drew for the host-discovery
+// check, extended to this second, sibling check.
+let MCP_APPROVAL_ROLES = null;
+let mcpApprovalRolesLoadError = null;
+try {
+  const policy = require(path.join(targetDir, '.claude', 'tooling', 'mcp-gitlab', 'policy.cjs'));
+  if (Array.isArray(policy.ROLES) && policy.ROLES.length > 0) {
+    MCP_APPROVAL_ROLES = policy.ROLES;
+  } else {
+    mcpApprovalRolesLoadError = new Error('policy.cjs exports no usable ROLES list');
+  }
+} catch (e) {
+  mcpApprovalRolesLoadError = e;
+}
+
 let original = null;
+let originalParsed = null;
 let data = {};
 if (fs.existsSync(file)) {
   original = fs.readFileSync(file, 'utf8');
   try {
     data = JSON.parse(original);
+    originalParsed = JSON.parse(original);
   } catch (e) {
     console.error('ERROR: ' + file + ' is not valid JSON, refusing to overwrite it: ' + e.message);
     process.exit(1);
@@ -1580,7 +1835,7 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
-// Snapshot the hooks section before the five upserts below, so the final log
+// Snapshot the hooks section before the six upserts below, so the final log
 // line can say the truth: whether any hook entry actually changed, as
 // opposed to only the notification keys further down (see the hooksChanged
 // comparison at the bottom of this script).
@@ -1589,6 +1844,7 @@ const hooksBefore = JSON.stringify(data.hooks);
 upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Skill');
 upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized
@@ -1604,7 +1860,8 @@ upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 
 // GITLAB_SECRETS_FILE_FENCE's own comment above for why it is a distinct
 // upsert()/removeMarker() call rather than a second registration reusing
 // gitlab-fence.cjs's marker.
-const armGitlabFence = mcpJsonCommitted(targetDir);
+const mcpJsonResult = mcpJsonCommitted(targetDir);
+const armGitlabFence = mcpJsonResult.armed;
 let gitlabFenceRemoved = false;
 if (armGitlabFence) {
   upsert(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs', GITLAB_FENCE, 'Bash');
@@ -1618,6 +1875,74 @@ if (armGitlabFence) {
   const fenceRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs');
   const fileFenceRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'gitlab-secrets-file-fence.cjs');
   gitlabFenceRemoved = fenceRemoved || fileFenceRemoved;
+}
+
+/**
+ * MCP server pre-approval (Task #301). Empirically verified — NOT derived
+ * from documentation — that a dispatched sub-session's Claude Code process
+ * skips the interactive ".mcp.json server: Pending approval" prompt for a
+ * project-scoped server named in `enabledMcpjsonServers`, read from the
+ * COMMITTED `.claude/settings.json` (the same file this function already
+ * writes), PROVIDED this machine has separately, already granted this
+ * project directory its own one-time WORKSPACE TRUST decision — a distinct,
+ * unavoidably interactive, per-machine/per-directory prerequisite no file in
+ * the repository can seed (see the printed note below, and #301's own
+ * report for the rehearsal). `enableAllProjectMcpServers` (the blanket
+ * flag) was verified to work identically once trust holds — the explicit
+ * list is used anyway, per this project's own doctrine that nothing widens
+ * silently: a future `.mcp.json` server this script does not yet know about
+ * is never auto-approved by a stale blanket flag.
+ *
+ * Gated on the IDENTICAL armGitlabFence/mcpJsonResult condition the fence
+ * hooks above use, for the identical reason stated in mcpJsonCommitted()'s
+ * own header: approve exactly the servers a committed, determinable
+ * `.mcp.json` actually names, armed/disarmed in lockstep with the fence
+ * rather than as a second, separately-maintained condition that could drift
+ * from it. Canonical names are `mcp-gitlab-<role>` for every role
+ * `MCP_APPROVAL_ROLES` (loaded above, from the SAME policy.cjs export
+ * wire_mcp_json() uses for the server names themselves) lists — merged,
+ * never clobbered: any OTHER entry already in `enabledMcpjsonServers` (a
+ * consumer's own, unrelated MCP server) survives every re-run untouched,
+ * the same discipline as every other merge in this script.
+ */
+function upsertApprovalNames(arr, names) {
+  let changed = false;
+  for (const n of names) {
+    if (!arr.includes(n)) {
+      arr.push(n);
+      changed = true;
+    }
+  }
+  return changed;
+}
+function removeApprovalNames(arr, names) {
+  const nameSet = new Set(names);
+  const filtered = arr.filter((n) => !nameSet.has(n));
+  return { filtered, changed: filtered.length !== arr.length };
+}
+const approvalRolesOk = MCP_APPROVAL_ROLES !== null;
+// Only touched when the shared host-discovery check itself actually ran
+// (mcpJsonResult.ran) — mirroring the fence's own "a check that failed to
+// run is not the same as a real negative result" rule: on a failed run this
+// function leaves enabledMcpjsonServers exactly as found, rather than
+// guessing either direction.
+let approvalArmed = false;
+let approvalRemoved = false;
+if (mcpJsonResult.ran && approvalRolesOk) {
+  const canonicalNames = MCP_APPROVAL_ROLES.map((r) => 'mcp-gitlab-' + r);
+  if (!Array.isArray(data.enabledMcpjsonServers)) data.enabledMcpjsonServers = [];
+  if (armGitlabFence) {
+    upsertApprovalNames(data.enabledMcpjsonServers, canonicalNames);
+    approvalArmed = true;
+  } else {
+    const { filtered, changed } = removeApprovalNames(data.enabledMcpjsonServers, canonicalNames);
+    data.enabledMcpjsonServers = filtered;
+    approvalRemoved = changed;
+  }
+  // Prune a now-empty array entirely rather than leaving a stray
+  // `"enabledMcpjsonServers": []` behind — same "nothing left, nothing to
+  // see" discipline as removeMarker() pruning an empty hook group.
+  if (data.enabledMcpjsonServers.length === 0) delete data.enabledMcpjsonServers;
 }
 
 upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START, undefined);
@@ -1675,19 +2000,58 @@ for (const key of Object.keys(MODEL_DEFAULT)) {
   }
 }
 
-// gitlab-fence arm/skip/disarm is reported unconditionally, even when
-// nothing else in settings.json changed (the early exit right below) — a
-// consumer must always be able to tell whether the fence is armed and why,
-// not only on the run that first flips the decision. Covers BOTH hooks —
-// gitlab-fence.cjs (Bash) and gitlab-secrets-file-fence.cjs (#273,
-// Read/Write/Edit/Glob/Grep) — since they share the identical arming
-// condition and are always upserted/removed together above.
+// gitlab-fence arm/skip/disarm/failed-check is reported unconditionally,
+// even when nothing else in settings.json changed (the early exit right
+// below) — a consumer must always be able to tell whether the fence is
+// armed and why, not only on the run that first flips the decision. Covers
+// BOTH hooks — gitlab-fence.cjs (Bash) and gitlab-secrets-file-fence.cjs
+// (#273, Read/Write/Edit/Glob/Grep) — since they share the identical arming
+// condition and are always upserted/removed together above. Four DISTINCT
+// lines, not three (Task #275): "the check ran and found nothing to arm on"
+// (NOT wired / DISARMED) must never share wording with "the check could not
+// run at all" (ARMING CHECK FAILED) — printing the same line for both is
+// exactly the defect #275 exists to close, because the second case is a
+// security-relevant check silently failing open while looking like an
+// ordinary, expected negative result.
+//
+// Wording alone is not enough (Task #275 rework r1): the ARMING CHECK FAILED
+// branch below also sets `process.exitCode = 1` — deliberately NOT
+// `process.exit(1)`, so every diagnostic line still printed after this point
+// and the settings.json write further down (the vendoring itself succeeded
+// and must not be half-applied) both still happen; only the PROCESS's final
+// exit status changes. Because wire_settings_json() calls `node "$merge_js"
+// ...` as a bare statement and bootstrap.sh runs under `set -euo pipefail`,
+// that non-zero exit status immediately stops the REST of bootstrap.sh too
+// (AGENTS.md/project_params.md never get seeded, the run visibly fails)
+// instead of the loud ARMING CHECK FAILED line being one of dozens on stdout
+// that nothing forces anyone to read. The other three outcomes — ARMED, NOT
+// wired, DISARMED — are all `mcpJsonResult.ran === true`: a check that ran
+// and genuinely found (or lost) a determinable host is an ordinary result,
+// not a failure, and MUST keep exiting 0 — a consumer that has simply not
+// adopted tooling/mcp-gitlab/ yet must never see its CI go red over that.
 if (armGitlabFence) {
   console.log(
     'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): ARMED — a determinable ' +
       'GitLab host was found in the committed .mcp.json at ' +
       targetDir,
   );
+} else if (!mcpJsonResult.ran) {
+  console.log(
+    'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): ARMING CHECK FAILED — the ' +
+      'check itself could not run for ' +
+      targetDir +
+      ' (' +
+      mcpJsonResult.reason +
+      '). This is NOT the same as "no determinable host" — do not read it as "not adopted", and do not ' +
+      're-run expecting adoption instructions to fix it. Investigate the underlying error' +
+      (gitlabFenceRemoved ? '; a previously-wired entry was removed in the meantime' : '') +
+      '.',
+  );
+  // Non-zero PROCESS exit status, not an early return: settings.json is
+  // still written below (the rest of this run's vendoring is real and must
+  // land), but bootstrap.sh itself must not report success over a check
+  // that could not run — see the comment above this if/else chain.
+  process.exitCode = 1;
 } else if (gitlabFenceRemoved) {
   console.log(
     'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): DISARMED — no determinable ' +
@@ -1704,10 +2068,140 @@ if (armGitlabFence) {
   );
 }
 
+// MCP server pre-approval reporting (Task #301) — same four-outcome shape as
+// the gitlab-fence block above, on the shared mcpJsonResult/armGitlabFence
+// condition, plus its own distinct ARMING CHECK FAILED for a policy.cjs load
+// failure specifically (mcpJsonResult.ran can be true while
+// MCP_APPROVAL_ROLES is still null). See docs/mcp-gitlab.md "Approval" for
+// the operator-facing setup step this note is a pointer to, and
+// field-notes.md's own MCP-approval section for the symptom this exists to
+// short-circuit.
+if (!mcpJsonResult.ran) {
+  console.log(
+    'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): ARMING CHECK FAILED — the ' +
+      'shared host-discovery check could not run; see the gitlab-fence ARMING CHECK FAILED line above for ' +
+      'the reason. Left untouched.',
+  );
+  process.exitCode = 1;
+} else if (!approvalRolesOk) {
+  console.log(
+    'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): ARMING CHECK FAILED — ' +
+      '.claude/tooling/mcp-gitlab/policy.cjs could not be loaded from ' +
+      targetDir +
+      (mcpApprovalRolesLoadError ? ': ' + mcpApprovalRolesLoadError.message : '') +
+      '. Left untouched — investigate the underlying error, do not re-run expecting adoption ' +
+      'instructions to fix it.',
+  );
+  process.exitCode = 1;
+} else if (approvalArmed) {
+  console.log(
+    'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): ARMED — ' +
+      MCP_APPROVAL_ROLES.length +
+      ' mcp-gitlab-<role> server name(s) listed. This alone is NOT enough: this machine must ALSO have ' +
+      'already granted this project directory its own one-time workspace-trust decision (run `claude` ' +
+      'interactively here at least once and accept its trust prompt) before a dispatched sub-session can ' +
+      'actually reach these tools — see docs/mcp-gitlab.md "Approval".',
+  );
+} else if (approvalRemoved) {
+  console.log(
+    'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): DISARMED — no determinable ' +
+      'GitLab host in a committed .mcp.json at ' +
+      targetDir +
+      '; previously-listed mcp-gitlab-<role> entries were removed.',
+  );
+} else {
+  console.log(
+    'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): NOT wired — no determinable ' +
+      'GitLab host in a committed .mcp.json at ' +
+      targetDir +
+      '. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to wire it.',
+  );
+}
+
+// Deep-value equality, not JSON.stringify(data, null, 2) === original text.
+// A hand-formatted .claude/settings.json (different indentation, different
+// key order, but every value identical) never matches JSON.stringify's own
+// two-space/insertion-order formatting byte-for-byte, even when nothing this
+// function upserts actually changed. Comparing by TEXT would therefore
+// "update" the file — reformatting it, printing "updated", and leaving a
+// spurious diff behind — on every single idempotent re-run, exactly the
+// defect #290 already fixed for .mcp.json's own merge. Comparing by VALUE
+// means a run that changes nothing really writes nothing, and a consumer's
+// own formatting survives untouched for as long as nothing about the actual
+// content needs to change.
+//
+// Task #303 rework round 1: this used to be a second, byte-identical copy of
+// wire_mcp_json()'s own deepEqual(), kept separate on the claim that each
+// merge step runs as its own standalone `node` process spawned from its own
+// heredoc-embedded script, with no shared module file between them to
+// require() instead. That claim did not hold: THIS SAME script already
+// requires a target-vendored `.claude/tooling/...` module from `targetDir`
+// a few lines above (`discoverGitlabHostResult`, `MCP_APPROVAL_ROLES`) for
+// exactly this cross-process-sharing problem — see mcpJsonCommitted()'s own
+// header comment. `deepEqual()` is now `tooling/deep-equal.cjs`, required
+// unconditionally (no ran/armed gate) from both merge steps: unlike the
+// OPTIONAL `tooling/mcp-gitlab/` adoption those two loads gate on, `tooling`
+// itself is always the effective layer set for every `bootstrap.sh` run —
+// `LAYERS_EFFECTIVE="core,tooling"` is set near the top of this script and
+// is NOT conditional on `--layers`, so this file is always present in the
+// target by the time either merge step runs. Do not make this load
+// conditional on `--layers` for that reason.
+//
+// Task #303 rework round 2: two changes, not one. (a) Wrapped in a
+// try/catch that still exits non-zero on failure — a missing
+// `deep-equal.cjs` stays a fatal condition (a genuine defect per the
+// paragraph above, not an ordinary negative result) — but now names the
+// expected path and what to do about it, instead of leaving Node's own raw
+// `MODULE_NOT_FOUND` stack trace to stand for the error un-glossed; same
+// "the check could not run at all" discipline #275 already established for
+// the ARMING CHECK FAILED lines just above, applied to this load too.
+// (b) MOVED here, to immediately before this require's first actual use,
+// out from beside the OTHER `targetDir`-vendored loads
+// (`discoverGitlabHostResult`, `MCP_APPROVAL_ROLES`) near the top of this
+// script. Both of those loads are wrapped in their OWN try/catch precisely
+// so a load failure degrades to a reported ARMING CHECK FAILED line further
+// down, never a crash — and a synthetic relative `targetDir` (this file's
+// own defense-in-depth reproduction of #275, `require()` treating a
+// bare-looking specifier as a module name regardless of what actually sits
+// on disk) makes EVERY `targetDir`-vendored require fail the identical way,
+// deep-equal.cjs included. Left at the top, this require's own fatal exit
+// fired first and pre-empted those two ARMING CHECK FAILED lines entirely,
+// masking a failure mode this script already goes out of its way to report
+// distinctly. Requiring it only here — after every other diagnostic this
+// run can still produce has already been computed and printed — lets that
+// established behaviour stand, and confines this require's own fatal exit
+// to the one place it is actually needed: computing whether anything
+// changed, immediately before the write decision that needs the answer.
+let deepEqual;
+try {
+  deepEqual = require(path.join(targetDir, '.claude', 'tooling', 'deep-equal.cjs'));
+} catch (e) {
+  console.error(
+    'ERROR: could not load .claude/tooling/deep-equal.cjs from ' +
+      targetDir +
+      ' (' +
+      e.message +
+      '). The tooling layer did not land in this target — re-run bootstrap.sh to restore it.',
+  );
+  process.exit(1);
+}
+
 const out = JSON.stringify(data, null, 2) + '\n';
-if (out === original) {
+// Task #303 — compared by VALUE (deepEqual against originalParsed), not by
+// TEXT (out === original): a hand-formatted-but-equivalent settings.json
+// must report unchanged and stay byte-identical to what the consumer wrote,
+// the same property #290 already proved for .mcp.json's own merge above.
+// originalParsed is null when the file did not exist yet (nothing to be
+// equal to — always write in that case) or, unreachably here, when it
+// failed to parse (that case already exited above).
+if (originalParsed !== null && deepEqual(data, originalParsed)) {
   console.log('hook wiring: .claude/settings.json already up to date (unchanged)');
-  process.exit(0);
+  // NOT a bare process.exit(0): settings.json being value-identical to
+  // before is orthogonal to whether the arming check above could even run
+  // (Task #275 rework r1) — an unconditional exit(0) here would silently
+  // swallow the process.exitCode = 1 already set in the ARMING CHECK FAILED
+  // branch whenever a re-run happens to need no other settings.json change.
+  process.exit(process.exitCode || 0);
 }
 fs.writeFileSync(file, out);
 if (original === null) {
@@ -1715,8 +2209,9 @@ if (original === null) {
 } else if (hooksChanged) {
   console.log('hook wiring: .claude/settings.json updated with the agent-core hook entries');
 } else {
-  // Something in the file changed (out !== original, checked above), but not
-  // the hooks section — e.g. only the notification keys were added below.
+  // Something in the file changed by VALUE (the deepEqual check above), but
+  // not the hooks section — e.g. only the notification keys were added
+  // below, or the file was merely reformatted onto the canonical layout.
   // Saying "updated with the agent-core hook entries" here would be false.
   console.log('hook wiring: .claude/settings.json hook entries already up to date');
 }
@@ -1882,10 +2377,12 @@ seed_claude_md() {
   fi
 
   # The heading names the target directory itself rather than shipping a
-  # placeholder — canonicalized first (`cd ... && pwd`) so a relative or
-  # trailing-slash --target (e.g. ".", "../foo/") can never leak into it; the
-  # import line below is the load-bearing part regardless of the heading text.
-  project_name="$(basename "$(cd "$TARGET" && pwd)")"
+  # placeholder. TARGET is already canonicalized to an absolute path up top
+  # (Task #275), so a literal "." or a trailing-slash --target can no longer
+  # leak into it here either — this used to run its own local `$(cd "$TARGET"
+  # && pwd)` to guard against exactly that; the import line below is the
+  # load-bearing part regardless of the heading text.
+  project_name="$(basename "$TARGET")"
 
   {
     printf '# %s — Project Memory\n' "$project_name"
@@ -1979,3 +2476,243 @@ for skill_md in "$TARGET"/.claude/skills/*/SKILL.md; do
   ROLE="$(basename "$(dirname "$skill_md")")"
   seed_role_project_patterns "$ROLE"
 done
+
+# ---------------------------------------------------------------------------
+# Step 6 — generate/merge <target>/.mcp.json from the target's own GitLab
+# coordinates (Task #290).
+#
+# Runs LAST, after step 5's seeding, deliberately: on a genuinely first run
+# <target>/.claude/project_params.md did not exist before this same process
+# started — step 5, moments earlier in this same run, is what created it, and
+# it seeds a BLANK (all `<...>` placeholders), never a filled one. Reading it
+# here, after it exists on disk but before anything has had a chance to fill
+# it in, is what makes the "skip, and say exactly why" branch below reachable
+# on that very first run rather than a theoretical case nobody hits.
+#
+# Coordinate resolution — flags win, project_params.md §1 is the fallback,
+# "no determinable coordinates" is a legitimate, non-fatal outcome:
+#   1. --mcp-host + --mcp-project-id, when both were given (enforced as a pair
+#      in the preflight above).
+#   2. Otherwise, <target>/.claude/project_params.md §1's "GitLab host" and
+#      "Numeric project id" table rows — read back with the same plain-text
+#      table-row extraction pattern used nowhere else in this script (the seam
+#      files are opaque, never-parsed blobs everywhere else bootstrap.sh
+#      touches them; this is the one place that reads a VALUE out of one,
+#      because generating .mcp.json has no other honest source for it). A row
+#      whose value is still in `<...>` placeholder form counts as absent, same
+#      as the file not existing at all — this is the "handle honestly rather
+#      than guess past" case the Task's own text names explicitly.
+#   3. Neither available: this step SKIPS ENTIRELY, prints exactly why, and
+#      exits this step (not the whole run) with success — a consumer who has
+#      not yet filled project_params.md §1, or chosen not to pass the flags,
+#      must see an ordinary "nothing to do here yet" outcome, not a failure.
+mcp_extract_param_row() {
+  local file="$1" label="$2"
+  # Table row shape: "| <label...possibly with its own `backticked` text...> |
+  # `value` |" — the greedy `.*` before the capturing group backtracks onto
+  # the LAST backtick-quoted span on the line, which is always the value cell
+  # (the row label itself may embed its own backtick span, as the host row's
+  # "no trailing `/api`" does — grep -F's substring match on $label alone does
+  # not care, and the greedy regex below resolves to the last pair regardless
+  # of how many earlier pairs the line holds).
+  grep -F "| $label" "$file" 2>/dev/null | tail -1 | \
+    sed -E 's/^.*`([^`]*)`[[:space:]]*\|[[:space:]]*$/\1/'
+}
+
+MCP_HOST=""
+MCP_PROJECT_ID=""
+MCP_COORD_SOURCE="none"
+if [ -n "$MCP_HOST_ARG" ] && [ -n "$MCP_PROJECT_ID_ARG" ]; then
+  MCP_HOST="$MCP_HOST_ARG"
+  MCP_PROJECT_ID="$MCP_PROJECT_ID_ARG"
+  MCP_COORD_SOURCE="--mcp-host / --mcp-project-id flags"
+elif [ -f "$TARGET/.claude/project_params.md" ]; then
+  ppm_host="$(mcp_extract_param_row "$TARGET/.claude/project_params.md" 'GitLab host')"
+  ppm_project_id="$(mcp_extract_param_row "$TARGET/.claude/project_params.md" 'Numeric project id')"
+  case "$ppm_host" in \<*\>|'') ppm_host="" ;; esac
+  case "$ppm_project_id" in \<*\>|'') ppm_project_id="" ;; esac
+  if [ -n "$ppm_host" ] && [ -n "$ppm_project_id" ]; then
+    MCP_HOST="$ppm_host"
+    MCP_PROJECT_ID="$ppm_project_id"
+    MCP_COORD_SOURCE=".claude/project_params.md §1"
+  fi
+fi
+
+MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/server.cjs}"
+
+wire_mcp_json() {
+  local mcp_abs="$TARGET/.mcp.json"
+  local mcp_merge_js
+  mcp_merge_js="$(mktemp)"
+  cat > "$mcp_merge_js" <<'MCP_NODE_EOF'
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+const file = process.argv[2];
+const targetDir = process.argv[3];
+const host = process.argv[4] || '';
+const projectId = process.argv[5] || '';
+const repoLabel = process.argv[6] || '';
+const secretsDir = process.argv[7] || '';
+const serverPath = process.argv[8];
+const coordSource = process.argv[9];
+
+if (!host || !projectId) {
+  console.log(
+    '.mcp.json: SKIPPED — no determinable GitLab host/project id. Pass ' +
+      '--mcp-host and --mcp-project-id together, or fill .claude/project_params.md ' +
+      '§1 (GitLab host, Numeric project id) and re-run.',
+  );
+  process.exit(0);
+}
+
+// Single source for the role list — the SAME tooling/mcp-gitlab/policy.cjs
+// export tooling/mcp-gitlab/context.cjs itself validates MCP_GITLAB_ROLE
+// against at runtime (docs/mcp-gitlab.md, "Role resolution"), read from the
+// copy step 2 of THIS SAME run already vendored to the target's own
+// .claude/tooling/mcp-gitlab/policy.cjs — never a second, hand-typed copy of
+// the seven role names that could drift from it.
+let ROLES;
+try {
+  ({ ROLES } = require(path.join(targetDir, '.claude', 'tooling', 'mcp-gitlab', 'policy.cjs')));
+} catch (e) {
+  console.log(
+    '.mcp.json: SKIPPED — could not load the role list from .claude/tooling/mcp-gitlab/policy.cjs: ' +
+      e.message,
+  );
+  process.exit(0);
+}
+if (!Array.isArray(ROLES) || ROLES.length === 0) {
+  console.log('.mcp.json: SKIPPED — .claude/tooling/mcp-gitlab/policy.cjs exports no usable ROLES list');
+  process.exit(0);
+}
+
+let original = null;
+let originalParsed = null;
+let data = {};
+if (fs.existsSync(file)) {
+  original = fs.readFileSync(file, 'utf8');
+  try {
+    data = JSON.parse(original);
+    originalParsed = JSON.parse(original);
+  } catch (e) {
+    console.error('ERROR: ' + file + ' is not valid JSON, refusing to overwrite it: ' + e.message);
+    process.exit(1);
+  }
+}
+if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+  console.error('ERROR: ' + file + ' is not a JSON object, refusing to overwrite it');
+  process.exit(1);
+}
+if (!data.mcpServers || typeof data.mcpServers !== 'object' || Array.isArray(data.mcpServers)) {
+  data.mcpServers = {};
+}
+
+// Merge, never clobber (same discipline as wire_settings_json()'s own
+// settings.json merge): any mcpServers entry NOT named mcp-gitlab-<role> is a
+// consumer's own, unrelated MCP server and is left completely alone. For an
+// entry that IS one of ours, `command`/`args` are set ONLY when the entry is
+// being created fresh here — never rewritten on an entry that already
+// exists, which is what lets this repository's own .mcp.json (source-tree
+// server path, no .claude/ prefix) survive its own self-re-vendor
+// unweakened, with no special case. The env coordinate keys are the part
+// that IS always kept current: MCP_GITLAB_HOST/MCP_GITLAB_PROJECT_ID/
+// MCP_GITLAB_ROLE on every run (new or existing entry alike), plus
+// MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR only when this run was given a
+// value for them — an unset override never deletes a value already sitting
+// there from an earlier run or a consumer's own edit.
+let created = 0;
+let refreshed = 0;
+for (const role of ROLES) {
+  const name = 'mcp-gitlab-' + role;
+  let entry = data.mcpServers[name];
+  const isNew = !entry || typeof entry !== 'object' || Array.isArray(entry);
+  if (isNew) {
+    entry = { command: 'node', args: [serverPath], env: {} };
+    data.mcpServers[name] = entry;
+    created++;
+  }
+  if (!entry.env || typeof entry.env !== 'object' || Array.isArray(entry.env)) entry.env = {};
+  const envBefore = JSON.stringify(entry.env);
+  entry.env.MCP_GITLAB_HOST = host;
+  entry.env.MCP_GITLAB_PROJECT_ID = String(projectId);
+  entry.env.MCP_GITLAB_ROLE = role;
+  if (repoLabel) entry.env.MCP_GITLAB_REPO_LABEL = repoLabel;
+  if (secretsDir) entry.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  if (!isNew && JSON.stringify(entry.env) !== envBefore) refreshed++;
+}
+
+// Deep-value equality, not JSON.stringify(data, null, 2) === original text.
+// A hand-authored .mcp.json (this repository's own included — single-line
+// `args` arrays, e.g. `["tooling/mcp-gitlab/server.cjs"]`) never matches
+// JSON.stringify's own multi-line array formatting byte-for-byte, even when
+// every value is identical. Comparing by TEXT would therefore "update" the
+// file — reformatting every entry's args array, printing NOT-yet-armed, and
+// leaving a spurious diff behind — on every single idempotent re-run, which
+// is exactly the "does not survive a self-re-vendor unweakened" failure this
+// step's own header comment promises NOT to cause (measured empirically
+// against a scratch copy of this repository's own .mcp.json — Task #290's
+// own rehearsal). Comparing by VALUE means a run that changes nothing really
+// writes nothing, and existing formatting survives untouched for as long as
+// nothing about it actually needs to change.
+//
+// Task #303 rework round 1: `deepEqual()` is now the shared
+// `tooling/deep-equal.cjs` — see wire_settings_json()'s own merge_js for the
+// full rationale (why a second, byte-identical copy was wrong, and why this
+// require() is unconditional rather than ran/armed-gated like the ROLES load
+// above). Both merge steps require the SAME target-vendored copy.
+//
+// Task #303 rework round 2: wrapped for an actionable failure message, and
+// MOVED to immediately before this require's first actual use — same two
+// changes, same reasoning, as wire_settings_json()'s own merge_js; see that
+// copy's header comment for the full rationale (in particular the
+// relative-`targetDir` masking hazard this move closes), not restated here.
+let deepEqual;
+try {
+  deepEqual = require(path.join(targetDir, '.claude', 'tooling', 'deep-equal.cjs'));
+} catch (e) {
+  console.error(
+    'ERROR: could not load .claude/tooling/deep-equal.cjs from ' +
+      targetDir +
+      ' (' +
+      e.message +
+      '). The tooling layer did not land in this target — re-run bootstrap.sh to restore it.',
+  );
+  process.exit(1);
+}
+
+if (originalParsed !== null && deepEqual(data, originalParsed)) {
+  console.log(
+    '.mcp.json: already up to date (unchanged) — ' + ROLES.length +
+      ' role entries, coordinates from ' + coordSource,
+  );
+  process.exit(0);
+}
+const out = JSON.stringify(data, null, 2) + '\n';
+fs.writeFileSync(file, out);
+if (original === null) {
+  console.log('.mcp.json: created with ' + created + ' role entries (coordinates from ' + coordSource + ')');
+} else {
+  console.log(
+    '.mcp.json: updated — ' + created + ' entries created, ' + refreshed +
+      ' existing entries refreshed (coordinates from ' + coordSource +
+      '); every other entry and every existing args/command left untouched',
+  );
+}
+// The hard constraint, restated at the one point a consumer actually sees it
+// (Task #290): generating (or refreshing) .mcp.json in the working tree does
+// NOT arm gitlab-fence.cjs / gitlab-secrets-file-fence.cjs — that check reads
+// .mcp.json from git HEAD, on purpose (docs/mcp-gitlab.md, "Fail-closed host
+// discovery"), never the working tree this run just wrote. Weakening that to
+// collapse this into a single pass is exactly what Task #290 forbids.
+console.log(
+  '.mcp.json: NOT yet armed — commit this file, then re-run bootstrap.sh (or press ' +
+    '/sync-instructions) so gitlab-fence.cjs reads it from git HEAD. See docs/mcp-gitlab.md.',
+);
+MCP_NODE_EOF
+  node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE"
+  rm -f "$mcp_merge_js"
+}
+
+wire_mcp_json

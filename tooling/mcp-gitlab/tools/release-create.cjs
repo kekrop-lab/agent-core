@@ -32,6 +32,7 @@
 
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
+const { stripCR } = require('../gitlab.cjs');
 
 module.exports = {
   name: 'release_create',
@@ -96,10 +97,31 @@ module.exports = {
         description: a.description,
         name: typeof a.name === 'string' && a.name.trim() !== '' ? a.name : a.tagName,
       };
+      // Post-write verify (#282, gitlab.cjs's own verify mechanic). Release
+      // notes ran to 5 345 bytes at v2.0.0 with no post-write check at all
+      // before this. A Release description was established empirically
+      // (against a live instance) to receive NEITHER of the two
+      // note-body transformations — GitLab stores it byte-for-byte,
+      // trailing newlines included — unlike an Issue/Task description or a
+      // Milestone title. Passing an explicit `transform` that only strips
+      // CR (never trailing newlines) reflects that; the default
+      // note-body prediction would wrongly expect trailing newlines gone
+      // and turn every release-notes body that happens to end in one into
+      // a false-alarm verification failure.
       const res = await client.rest({
         method: 'POST',
         path: ctxLib.projectPath(projectId, '/releases'),
         body,
+        verify: {
+          field: 'description',
+          expected: a.description,
+          transform: stripCR,
+          refetch: {
+            method: 'GET',
+            path: ctxLib.projectPath(projectId, `/releases/${encodeURIComponent(a.tagName)}`),
+            extract: (json) => json.description,
+          },
+        },
       });
       return ctxLib.textResult({
         tagName: res.json && res.json.tag_name,

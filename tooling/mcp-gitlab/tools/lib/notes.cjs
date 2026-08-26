@@ -10,7 +10,7 @@
  * instead of silently landing a corrupted note.
  *
  * A Task is addressable as a GitLab Issue for the notes endpoint
- * (`field-notes.md` §1: "Once created, a Task is addressable via REST
+ * (docs/gitlab-field-lessons.md: "Once created, a Task is addressable via REST
  * projects/:id/issues/<iid> for everything else ... iids share the issue
  * sequence") — so every function here targets `/projects/:id/issues/:iid/notes`.
  *

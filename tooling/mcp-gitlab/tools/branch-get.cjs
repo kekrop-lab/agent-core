@@ -29,6 +29,9 @@ module.exports = {
         path: ctxLib.projectPath(projectId, `/repository/branches/${encodeURIComponent(name)}`),
       });
       const json = res.json || {};
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #289 rework r3, line 181.
       return ctxLib.textResult({
         name: json.name,
         commit: json.commit && json.commit.id,

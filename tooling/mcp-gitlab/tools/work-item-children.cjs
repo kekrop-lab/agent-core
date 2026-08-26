@@ -1,6 +1,6 @@
 /*
  * tools/work-item-children.cjs — `work_item_children` (#252). Children come
- * from the hierarchy widget, NEVER REST links (field-notes.md §1: "REST
+ * from the hierarchy widget, NEVER REST links (docs/gitlab-field-lessons.md: "REST
  * issues/<iid>/links returns only RELATED links, never hierarchy
  * children"). Read-only — routed via policy.cjs's READ_TOOLS, reachable by
  * every role.

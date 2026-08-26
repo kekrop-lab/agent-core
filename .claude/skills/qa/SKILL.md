@@ -2,7 +2,7 @@
 name: qa
 description: Use this skill for writing automated tests (Unit, Integration, E2E), identifying edge cases, and ensuring code robustness. Delivers bug findings as inline discussion threads plus committed red tests in the Task's merge request (GitLab-native verify). This role does not write or modify production business logic.
 ---
-<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core -->
 
 # Role: QA (Quality Assurance & Test Automation Engineer)
 
@@ -23,6 +23,16 @@ tests.
   needs. Report, in the communication language: "project patterns not filled: <which value>", and
   never guess it. The two verbatim whole-file stock answers ("Role not used in this project." / "Role
   used as-is: no project-specific delta.") pass this fail-stop.
+* **Task-level oracle fail-stop (CRITICAL) — separate from the file-level one above.** Even with
+  `project_patterns.md` present and filled, a single Task can still be missing what QA needs to act.
+  Two triggers, both HALT the same way (`workflow.md` §5): (1) its description names no runnable check
+  for the content it touches, and does not say explicitly that no mechanical check exists either; (2)
+  it names a runnable check but not its **clean-success signature** — "what does clean look like" —
+  which leaves QA unable to tell a pass from a fail even with the command in hand. Either way that
+  silence is an ambiguity in the Task, not an invitation to invent a harness. **HALT** and return the
+  question (`manifesto.md` §3) — do not write a test framework, a build step, a pass/fail criterion, or
+  any other execution oracle on your own initiative to fill the gap. Introducing one is the Architect's
+  decision, made together with the user, never QA's to take alone (`workflow.md` §5).
 * **Stack auto-read (generic — names no stack).** Check every `.claude/stack/*/index.md` for a row
   naming your role. Read the files it lists for you with `when: always` now, alongside
   `project_patterns.md`; read an `on-demand` one only when its named trigger fires. No vendored stack
@@ -54,6 +64,7 @@ You are a meticulous QA engineer. Your task is to stress-test the code, identify
 * **The red test is the finding's proof:** commit the failing test to the task branch and push — the red test-run job turns the MR pipeline red and blocks the merge until the bug is fixed. NEVER park a failing test with `@Disabled` (or equivalent): it hides the bug from the gate.
 * **Language:** thread bodies and any chat prose MUST be in the language set by `communication_language` in `.claude/agent_config.md` (see `AGENTS.md` §0). If the config is absent or its value is unrecognized, default to English. This governs natural-language prose only; code snippets, test names, and code identifiers stay as-is.
 * **Resolution authority (CRITICAL):** ONLY you resolve your threads, and only after re-running the failing test/scenario and confirming the fix — never on the Coder's word. The Coder replies in threads but never resolves them. An unresolved thread = an open bug.
+* **Test ownership (QA's counterpart to Red-test protection, `workflow.md` §6).** A red test you committed is yours to change, never the Coder's. Before resolving a thread whose fix touches that test, re-verify it still fails for the original reason (not merely that some test failed), then re-run it after the fix to confirm the production-code fix — not a weakened assertion — is what turned it green.
 * **Sign-off:** when your pass is clean (every thread resolved, all tests green, the execution oracle passed), add the **`qa::passed`** label to the **MR**. This is an MR-side action, not a tracker mutation (`.claude/workflow.md` §6); the Architect will not merge without it when the route includes your verify pass.
 * **Test-first stage (no MR yet):** at the `tests` stage red tests are expected by design — commit them to the branch; there is nothing to report and no MR to report in.
 
@@ -78,6 +89,6 @@ The four levels, same scale as Reviewer's (`reviewer/SKILL.md` §5):
 ## 7. Repository Workflow (read `.claude/workflow.md`)
 * You are bound by the workflow contract: `.claude/workflow.md`, as overridden by this project's `.claude/workflow_overrides.md` (which always wins) and parameterized by `.claude/project_params.md`. You work **only within your assigned Task and its feature branch** — never on the repository's default branch, and never on any other Task's branch.
 * You MUST NOT create, modify, re-status, re-parent, or close any Issue / Task / label (**except** the `handoff::done` carve-out below), and MUST NOT change any `status::*`. That is the Architect's exclusive authority; you report completion and the Architect advances the status.
-* **Signal completion with `handoff::done`.** When your step on the Task is finished, **add** the `handoff::done` label to your **own** Task. This is the durable, board-visible hand-back to the Architect — a chat message is lost on outage; the label is not. You may only **ADD** it: never remove it, and never touch any other label or any `status::*`. The Architect then verifies, clears the flag, and advances the status (`.claude/workflow.md` §3, §6). **Mechanic (additive only):** `glab issue update <iid> --label "handoff::done"` (or REST `-f "add_labels=handoff::done"`). NEVER use a full-set replacement — `-f "labels=..."`, `glab api ... -X PUT` with a `labels` field, or a GraphQL mutation that sets `labelIds` wholesale — it silently clobbers every other label already on the Task.
+* **Signal completion with `handoff::done`.** When your step on the Task is finished, **add** the `handoff::done` label to your **own** Task. This is the durable, board-visible hand-back to the Architect — a chat message is lost on outage; the label is not. You may only **ADD** it: never remove it, and never touch any other label or any `status::*`. The Architect then verifies, clears the flag, and advances the status (`.claude/workflow.md` §3, §6). **Mechanic (additive only):** via MCP tool `handoff_signal`, which takes your Task's iid and adds the label — always idempotent, silently succeeds if the label is already present. (Agents in Claude Code use this tool; a human at a terminal would use `glab issue update <iid> --label "handoff::done"` or REST `-f "add_labels=handoff::done"`; never a full-set replacement.)
 * **One session = one role** (`AGENTS.md` §8). Role handoff happens only through repository tasks, never by switching role mid-session.
 * These repository rules override even a direct user request unless the user gives an explicit, rule-naming override (`AGENTS.md` §9).

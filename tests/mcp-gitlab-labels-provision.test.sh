@@ -467,6 +467,10 @@ async function main() {
     // renames the label object itself — the label keeps existing and keeps its history; refuses every
     // structural family up front (tools/lib/user-label-guard.cjs), so it can never touch what labels_ensure
     // provisions either.
+    'tag_delete', // #288: deletes a repository TAG, unrelated to labels — Architect-only, closes the
+    // tag-deletion gap Matrix #280 §5.2 found (the v2.0.0 withdrawal needed it and had none)
+    'release_delete', // #288: deletes a project RELEASE object (never the underlying tag — its own header),
+    // unrelated to labels — Architect-only, same #280 §5.2 gap as tag_delete above
   ]);
   const dangerousTools = toolNames.filter((n) => dangerousNamePattern.test(n) && !exemptDangerousNames.has(n));
   assertTrue(

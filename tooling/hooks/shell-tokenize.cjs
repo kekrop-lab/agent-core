@@ -1,11 +1,12 @@
 /*
  * shell-tokenize — the shared quote-aware, order-sensitive shell tokenizer
- * `tooling/hooks/glab-identity.cjs` and `tooling/hooks/bash-host-guard.cjs`
- * both consume. It used to be two independently maintained copies; #203
- * found a defect (here-doc bodies misread as separate commands) that would
- * otherwise have had to be fixed twice, and the maintainer's decision on
- * that Task's own open point was to factor the tokenizer together instead.
- * This module is the result: #204.
+ * `tooling/hooks/glab-identity.cjs`, `tooling/hooks/bash-host-guard.cjs` AND
+ * `tooling/hooks/gitlab-fence.cjs` (added by #259, after this header last
+ * named only the first two — corrected here) all consume. It used to be two
+ * independently maintained copies; #203 found a defect (here-doc bodies
+ * misread as separate commands) that would otherwise have had to be fixed
+ * twice, and the maintainer's decision on that Task's own open point was to
+ * factor the tokenizer together instead. This module is the result: #204.
  *
  * A LIBRARY, not a hook. No dependencies, no I/O, Node built-ins only. It
  * is never wired into settings.json and never reads stdin itself — both
@@ -62,6 +63,77 @@
  * `<<<` is left as ordinary literal text, the same conservative fallback
  * this tokenizer already applies to every other construct it does not
  * specifically recognize.
+ *
+ * Backslash-escape rules, ALL THREE contexts stated in one place, per-context
+ * (#278 — the double-quote rule below used to be wrong; the other two were
+ * already correct and are restated here only because #278 asked for them to
+ * be verified and documented alongside the fix, not because either changed):
+ *   - **Inside double quotes** (the branch in `tokenize()`'s main quote
+ *     handling): a backslash retains its special (escaping) meaning ONLY
+ *     when the very next character is one of `$`, a backtick, `"`, another
+ *     `\`, or a newline — those five, exactly as POSIX's "Double-Quotes"
+ *     rule states, and nothing else. In EVERY other case the backslash is
+ *     an ordinary literal character and stays in the token, immediately
+ *     followed by the character after it (also literal) — `\d` inside
+ *     double quotes is the TWO characters `\` and `d`, not `d` alone. This
+ *     was the actual defect: the pre-#278 code treated ANY `\X` inside
+ *     double quotes as a two-character escape producing just `X`, silently
+ *     dropping every backslash in a double-quoted Windows path
+ *     (`"C:\dev\...\secrets\..."`) — since none of `d`/`e`/`v`/`.`/`s`/... is
+ *     in the five-character special set, a real POSIX shell (where this
+ *     rule already held) preserves every one of those backslashes
+ *     literally and opens the real file, while the pre-fix tokenizer's own
+ *     idea of the argument no longer named a path under the secrets
+ *     directory at all — a live fence bypass on the very platform this
+ *     repository runs on (gitlab-fence.cjs's secrets-path leg), found live
+ *     by the Reviewer against the real hook on Windows, #278.
+ *   - **Outside quotes** (the plain-backslash branch, right after the quote
+ *     branch in `tokenize()`'s main loop): a backslash ALWAYS escapes the
+ *     very next character, unconditionally — there is no five-character
+ *     special set here, unlike inside double quotes; POSIX states this as
+ *     "A backslash that is not quoted shall preserve the literal value of
+ *     the following character", with the single stated exception of a
+ *     newline right after it (a real line continuation — elided entirely,
+ *     see that branch's own comment). This was ALREADY correct before #278
+ *     and is UNCHANGED by it — verified empirically against real Git-Bash
+ *     on the platform this repository runs on: `echo C:\dev\x` prints
+ *     `C:devx`, matching this tokenizer's own output for the same string,
+ *     both before and after #278. The practical consequence, stated
+ *     because it is easy to miss: an UNQUOTED Windows path typed with
+ *     single backslashes is not actually a viable secrets-fence bypass
+ *     EITHER before or after this Task, because the SAME character this
+ *     tokenizer drops is dropped by the real shell too — the command a
+ *     real shell would actually run never reaches the real file in the
+ *     first place. `gitlab-fence.cjs`'s own raw-text secrets check (see
+ *     that hook's header, "Secrets-path matching, raw-text leg") closes
+ *     this form anyway, as belt-and-suspenders, not because the
+ *     escape-processed token itself could ever have been made to carry the
+ *     real path outside quotes without breaking real shell semantics.
+ *   - **Inside single quotes** (the same quote branch as double quotes,
+ *     `quote === "'"` at that point): a backslash has NO special meaning at
+ *     all and is always a literal character, including a backslash
+ *     immediately followed by the closing quote character itself (which
+ *     therefore cannot be embedded via `\'` the way `\"` can be inside
+ *     double quotes — real shells do not support that either; a single
+ *     quote cannot contain a literal single quote by ANY escape, only by
+ *     closing the quote and concatenating a separately-quoted or escaped
+ *     one). The code path is the same loop as the double-quote branch, but
+ *     its one `quote === '"'` guard is false throughout for a single-quoted
+ *     span, so every character — backslash included — falls straight
+ *     through to the plain `content += command[i]; i++;` line with no
+ *     special-casing at all; this was already correct before #278 and is
+ *     unchanged by it.
+ *
+ * `raw` on a `{type: 'word', ...}` token (new in #278, alongside the fix
+ * above): the UNPROCESSED source slice — quotes, backslashes, everything —
+ * that produced `value`, captured once at `flushWord()` time via the open
+ * word's start index. It exists for exactly one purpose so far: a caller
+ * that ALSO wants to test a token's ORIGINAL text, before any of the
+ * escape-processing above ran, alongside the processed `value` — see
+ * `groupSegments()`'s own `field` parameter and `gitlab-fence.cjs`'s
+ * secrets-path leg, which is the only current reader of it. `raw` is not
+ * itself escape-processed or quote-stripped in any way; it is exactly the
+ * substring of the original command string.
  */
 
 'use strict';
@@ -231,14 +303,34 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending) {
 function tokenize(command) {
   const tokens = [];
   let word = null; // string | null — null means "no word currently open"
+  let wordStart = null; // index in `command` where the OPEN word began — see
+  // `raw` below; re-armed every iteration the word is closed, so it always
+  // names the position of whichever char actually opens the next word,
+  // regardless of which branch (quote, backslash, substitution, plain char)
+  // turns out to be the one that does it.
   let pendingHeredocs = []; // queued {delim, stripTabs} entries awaiting their bodies
   const n = command.length;
   let i = 0;
 
   function flushWord() {
     if (word !== null) {
-      tokens.push({ type: 'word', value: word });
+      // `raw` is the UNPROCESSED source slice that produced `value` — quote
+      // characters, backslashes and all, exactly as written on the command
+      // line. It exists so a caller can ALSO test the pre-escape-processing
+      // text of a token (`gitlab-fence.cjs`'s secrets-path leg does this,
+      // #278): POSIX escape rules can legitimately erase information a raw
+      // substring test would still catch (outside quotes, an unquoted
+      // backslash always consumes itself AND makes the following character
+      // literal — see the plain backslash branch below — which is exactly
+      // why an unquoted Windows path's `\` separators disappear from
+      // `value` even once double-quote handling is POSIX-correct; `raw`
+      // still carries them). `word`/`wordStart` already span exactly the
+      // characters that built this one token — including all its quoted
+      // and unquoted parts — so a single slice at flush time is both
+      // sufficient and exact, no separate tracking needed.
+      tokens.push({ type: 'word', value: word, raw: command.slice(wordStart, i) });
       word = null;
+      wordStart = null;
     }
   }
   function appendToWord(s) {
@@ -251,6 +343,7 @@ function tokenize(command) {
   }
 
   while (i < n) {
+    if (word === null) wordStart = i;
     const c = command[i];
     const c2 = command[i + 1];
 
@@ -260,8 +353,35 @@ function tokenize(command) {
       let content = '';
       while (i < n && command[i] !== quote) {
         if (quote === '"' && command[i] === '\\' && i + 1 < n) {
-          content += command[i + 1];
-          i += 2;
+          const escaped = command[i + 1];
+          // POSIX double-quote escaping: a backslash retains its special
+          // (escaping) meaning ONLY when immediately followed by one of
+          // `$`, a backtick, `"`, another `\`, or a newline — those five,
+          // and nothing else (#278; this branch used to unconditionally
+          // eat ANY `\X` pair here, which is the outside-quotes rule, not
+          // the double-quote one — see the plain-backslash branch further
+          // below for that correct outside-quotes behaviour, kept
+          // unchanged). Getting this wrong is exactly how a quoted Windows
+          // path's `\` separators used to vanish: `"C:\dev\...\secrets\..."`
+          // would lose every backslash before an ordinary letter, so the
+          // resulting token no longer named a path under the secrets
+          // directory at all, even though a real POSIX shell — where this
+          // same rule already holds — preserves every one of those
+          // backslashes literally and opens the real file.
+          if (escaped === '$' || escaped === '`' || escaped === '"' || escaped === '\\' || escaped === '\n') {
+            content += escaped;
+            i += 2;
+            continue;
+          }
+          // Not one of the five: the backslash has no special meaning
+          // inside double quotes here, and stays a literal character —
+          // pushed on its own so the very next loop iteration reprocesses
+          // `escaped` as an ordinary character (correctly handling the
+          // (astronomically unlikely, but not disallowed) case where
+          // `escaped` is itself a backslash starting a NEW two-character
+          // look-ahead, e.g. `\` followed by `\$`).
+          content += command[i];
+          i++;
           continue;
         }
         content += command[i];
@@ -384,8 +504,21 @@ function tokenize(command) {
   return tokens;
 }
 
-/** Cuts a token stream into "simple commands" (arrays of word strings) at each operator boundary. */
-function groupSegments(tokens) {
+/**
+ * Cuts a token stream into "simple commands" (arrays of word strings) at
+ * each operator boundary. `field` selects which per-token string ends up in
+ * the returned arrays — `'value'` (the default, and the only thing every
+ * caller needed before #278) is the escape-processed word; `'raw'` is its
+ * unprocessed source-text counterpart (see `tokenize()`'s own `flushWord()`
+ * comment for why it exists). Calling this twice on the SAME `tokens` array
+ * with the two different field names yields two segment arrays that are
+ * shape-for-shape identical (same segment count, same per-segment token
+ * count, same order) — only the strings inside differ — so a caller that
+ * needs both (`gitlab-fence.cjs`'s secrets-path leg) can zip them by index
+ * without re-tokenizing.
+ */
+function groupSegments(tokens, field) {
+  const key = field === 'raw' ? 'raw' : 'value';
   const segments = [];
   let current = [];
   for (const t of tokens) {
@@ -393,7 +526,7 @@ function groupSegments(tokens) {
       if (current.length) segments.push(current);
       current = [];
     } else {
-      current.push(t.value);
+      current.push(t[key]);
     }
   }
   if (current.length) segments.push(current);

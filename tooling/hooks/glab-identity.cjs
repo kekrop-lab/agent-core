@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /*
  * glab-identity guard — a PreToolUse hook on the Bash tool. It denies a
- * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`,
- * the mechanical enforcement of the identity discipline every agent-def
- * already mandates in prose (`.claude/agents/<role>.md` step 3,
- * `.claude/field-notes.md` §6, `.claude/workflow.md` §9): export the token
+ * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`.
+ * As of #283 no agent-def mandates a `glab` invocation at all (agents use
+ * the MCP tools exclusively); this guard now enforces the discipline for
+ * the human/CI escape hatch (`docs/gitlab-field-lessons.md`,
+ * `.claude/workflow.md` §9): export the token
  * inline, in the same shell invocation as the `glab` call, never fall
  * through to the ambient shared `glab` config. Without this guard a role
  * that forgets the inline export still succeeds — under the ambient
@@ -264,7 +265,7 @@ function main() {
       'call does not cover a later one chained with `&&`/`;`, and without it the call silently ' +
       'succeeds under the ambient shared `glab` config, misattributing the mutation. Required ' +
       'form: `export GITLAB_TOKEN="$(cat .claude/secrets/gitlab/<role>.pat)" && glab ...` or ' +
-      '`GITLAB_TOKEN=... glab ...` (see `.claude/field-notes.md` §6, `.claude/workflow.md` §9). ' +
+      '`GITLAB_TOKEN=... glab ...` (see `docs/gitlab-field-lessons.md`, `.claude/workflow.md` §9). ' +
       'Token-free forms that never reach the API — `glab --version`, `glab --help`/`-h`, ' +
       '`glab config get ...` — are allowed without one; nothing else is.',
   );

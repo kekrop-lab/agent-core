@@ -32,6 +32,13 @@
 #      the FINAL combined title+description, i.e. the untouched description
 #      is still part of what gets scanned) and via a description-only
 #      change (checked against the untouched, already-clean title).
+#  4b. mr_update (#282): a COMBINED title+description update verifies BOTH
+#      fields off ONE re-fetch — a mangled title is caught even when the
+#      description matches, and a mangled description is caught even when
+#      the title matches (the former one-field-per-call narrowing this Task
+#      removes let the non-description field through unverified); a clean
+#      combined update still succeeds, proving the two refusals are a real
+#      fence rather than a permanently broken combined path.
 #   5. mr_thread_create: a positioned thread whose stub response type is
 #      "DiffNote" succeeds; a positioned thread against a stub that
 #      (mis)behaves like the known failure mode and returns type:null FAILS
@@ -134,14 +141,27 @@ function assertTrue(label, cond, detail) {
 const PROJECT_ID = 1;
 // An MR iid on which the stub deliberately drops a requested position and
 // returns a plain (type:null) note anyway — modelling the exact known
-// failure mode field-notes.md §4 exists to close ("glab api -f
-// 'position[...]=...' ... silently posts a plain, unpositioned note").
+// failure mode docs/gitlab-field-lessons.md documents ("glab api -f
+// 'position[...]=...' ... silently posts a plain, unpositioned note"), the
+// one mr_thread_create exists to close.
 const DROP_ANCHOR_MR_IID = 999;
 
 let nextIid = 100;
 let nextDiscussionId = 1;
 const mrs = new Map(); // iid -> mr object
 const discussionsByMr = new Map(); // iid -> array of discussion objects
+
+// #282: mr_update now verifies EVERY field it actually changes (title AND
+// description together, one re-fetch, two comparisons) instead of the
+// former one-field-per-call narrowing. `lastPutMrIid` marks which mrIid the
+// MOST RECENT PUT touched; the mangle toggles below apply ONLY to the very
+// next GET for that SAME iid — i.e. exactly the automatic post-write verify
+// re-fetch gitlab.cjs's own performVerification makes right after the PUT,
+// never mr_update's own EARLIER "fetch current MR" GET (which happens
+// BEFORE the PUT, so lastPutMrIid cannot match it yet).
+let lastPutMrIid = null;
+let mangleNextMrTitleRefetch = false;
+let mangleNextMrDescriptionRefetch = false;
 
 function draftFromTitle(title) {
   return /^draft:|^wip:/i.test(String(title || '').trim());
@@ -196,7 +216,7 @@ const server = http.createServer((req, res) => {
         draft: draftFromTitle(parsed.title),
         remove_source_branch: parsed.remove_source_branch === true,
         diff_refs: { base_sha: 'base-sha-1', head_sha: 'head-sha-1', start_sha: 'start-sha-1' },
-        blocking_discussions_resolved: true, // deliberately misleading (field-notes.md §5) — see mr_discussions case
+        blocking_discussions_resolved: true, // deliberately misleading — see mr_discussions case
         web_url: `http://127.0.0.1/mr/${iid}`,
       };
       mrs.set(iid, mr);
@@ -223,7 +243,22 @@ const server = http.createServer((req, res) => {
       const iid = Number(mrMatch[1]);
       const mr = mrs.get(iid);
       if (!mr) return json(404, { message: 'not found in stub' });
-      if (method === 'GET') return json(200, mr);
+      if (method === 'GET') {
+        // Only the GET immediately following a PUT to THIS iid is eligible
+        // to be mangled — see the toggle declarations' own comment above.
+        if (iid === lastPutMrIid) {
+          lastPutMrIid = null;
+          if (mangleNextMrTitleRefetch || mangleNextMrDescriptionRefetch) {
+            const echoed = Object.assign({}, mr);
+            if (mangleNextMrTitleRefetch) echoed.title = mr.title + ' MANGLED-ON-ECHO';
+            if (mangleNextMrDescriptionRefetch) echoed.description = mr.description + ' MANGLED-ON-ECHO';
+            mangleNextMrTitleRefetch = false;
+            mangleNextMrDescriptionRefetch = false;
+            return json(200, echoed);
+          }
+        }
+        return json(200, mr);
+      }
       if (method === 'PUT') {
         if (parsed.title !== undefined) {
           mr.title = parsed.title;
@@ -231,6 +266,7 @@ const server = http.createServer((req, res) => {
         }
         if (parsed.description !== undefined) mr.description = parsed.description;
         if (parsed.remove_source_branch !== undefined) mr.remove_source_branch = parsed.remove_source_branch;
+        lastPutMrIid = iid;
         return json(200, mr);
       }
     }
@@ -353,7 +389,7 @@ async function main() {
   assertTrue(
     'create-blocking-discussions-resolved-misleading',
     storedMr.blocking_discussions_resolved === true,
-    'test setup: stub MR must report blocking_discussions_resolved:true regardless (field-notes.md §5)',
+    'test setup: stub MR must report blocking_discussions_resolved:true regardless',
   );
 
   // =====================================================================
@@ -416,7 +452,7 @@ async function main() {
   assertTrue('create-accepts-release-branch', releaseBranchRes.isError === false, JSON.stringify(releaseBranchRes));
 
   // =====================================================================
-  // Case 3b: NUL-byte rejection (field-notes.md §4 invariant 1) — each tool
+  // Case 3b: NUL-byte rejection — each tool
   // implements this check independently (no shared helper), so each is
   // exercised on its own rather than assuming one covers the rest.
   // =====================================================================
@@ -473,6 +509,68 @@ async function main() {
   const updateNulRes = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Bad' + NUL + 'title' }));
   assertTrue('update-refuses-nul-title', updateNulRes.isError === true, JSON.stringify(updateNulRes));
   assertTrue('update-nul-not-persisted', mrs.get(mrIid).title === beforeNulTitleUpdate, 'a refused NUL title update still changed the stub');
+
+  // =====================================================================
+  // Case 4b (#282): a COMBINED title+description update now verifies BOTH
+  // fields off the SAME re-fetch, not only the description (the former
+  // one-field-per-call narrowing this Task removes). Two independent
+  // mangle cases prove each field's own check actually fires — mangling
+  // only the title must be caught even though the description matches, and
+  // vice versa; neither field can hide behind the other passing.
+  // =====================================================================
+  mangleNextMrTitleRefetch = true;
+  const updateCombinedTitleMismatchRes = await mrUpdate.handler(
+    Object.assign({}, base, {
+      mrIid,
+      title: 'Combined update title A',
+      description: { why: 'Combined update description A.', refs: [255] },
+    }),
+  );
+  assertTrue(
+    'update-combined-catches-title-mismatch',
+    updateCombinedTitleMismatchRes.isError === true &&
+      /post-write verification failed \(field: title\)/.test(updateCombinedTitleMismatchRes.content[0].text),
+    'mr_update did not catch a mangled TITLE in a combined title+description update: ' +
+      JSON.stringify(updateCombinedTitleMismatchRes),
+  );
+
+  mangleNextMrDescriptionRefetch = true;
+  const updateCombinedDescMismatchRes = await mrUpdate.handler(
+    Object.assign({}, base, {
+      mrIid,
+      title: 'Combined update title B',
+      description: { why: 'Combined update description B.', refs: [255] },
+    }),
+  );
+  assertTrue(
+    'update-combined-catches-description-mismatch',
+    updateCombinedDescMismatchRes.isError === true &&
+      /post-write verification failed \(field: description\)/.test(updateCombinedDescMismatchRes.content[0].text),
+    'mr_update did not catch a mangled DESCRIPTION in a combined title+description update: ' +
+      JSON.stringify(updateCombinedDescMismatchRes),
+  );
+
+  // Sanity: the SAME combined shape genuinely succeeds once nothing is
+  // mangled — proving the two refusals above are a real fence catching a
+  // real disagreement, not a permanently-broken combined update.
+  const updateCombinedOkRes = await mrUpdate.handler(
+    Object.assign({}, base, {
+      mrIid,
+      title: 'Combined update title C',
+      description: { why: 'Combined update description C.', refs: [255] },
+    }),
+  );
+  assertTrue('update-combined-ok', updateCombinedOkRes.isError === false, JSON.stringify(updateCombinedOkRes));
+  assertTrue(
+    'update-combined-title-persisted',
+    mrs.get(mrIid).title === 'Draft: Combined update title C', // mr_update always re-prefixes a changed title (SKILL/mr-update.cjs's own ensureDraftTitle)
+    mrs.get(mrIid).title,
+  );
+  assertTrue(
+    'update-combined-description-persisted',
+    mrs.get(mrIid).description.indexOf('Combined update description C.') !== -1,
+    mrs.get(mrIid).description,
+  );
 
   // =====================================================================
   // Case 5: mr_thread_create — positioned success, dropped-anchor failure,

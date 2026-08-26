@@ -252,6 +252,18 @@ java-qodana:
   # ordering. Do not reorder it.
   extends: [.java-qodana-defaults, .java-qodana-project]
   stage: verify
+  # interruptible (agent-core Task #300): deliberately left unmarked, unlike
+  # ci/java-verify.yml's own `java-verify` job. The read/compute-vs-push line
+  # that Task drew for agent-core's own pipeline puts this job on the "push"
+  # side: its `script:` below writes the Qodana report to a shared,
+  # externally-reachable host (`REPORTS_ROOT`/`QODANA_REPORTS_PUBLIC_URL`,
+  # core/publish-layout.md) — the same category of external write as
+  # `publish-release`/`publish-maven-parent` in agent-core's own
+  # `.gitlab-ci.yml`, where a job mid-cancelled partway through that write
+  # leaves a half-published report behind rather than nothing at all.
+  # Reading and computing (the actual Qodana analysis) is genuinely safe to
+  # interrupt; it is the report publish step at the end of `script:` this
+  # comment is guarding against.
   rules:
     # Exactly three cases — the release checkpoint's two pipelines
     # (workflow.md §12) plus the publish/deploy tag pipeline — never a task

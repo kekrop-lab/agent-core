@@ -123,10 +123,12 @@ not in the clone are the ones nobody commits (`.claude/secrets/`, Step 7, and th
   session-hygiene hook is the mechanical enforcement of "one session = one role".
 * `curl` — **required** by `tooling/provision-tracker.sh` (Step 8).
 * Claude Code itself, obviously — this whole repository is instructions for it.
-* `glab`, authenticated against your GitLab host — not used by Steps 1-8 themselves, but required for
-  day-to-day agent work: the vendored `field-notes.md` and the whole workflow contract (tracker
-  mutations, labels, MR threads, handoff mechanics) run on it. Install and authenticate it before the
-  first dispatch, not after. It is also what drives the `/sync-instructions` slash command
+* `glab`, authenticated against your GitLab host — not used by Steps 1-8 themselves, and not what a
+  dispatched agent runs on once the `tooling/mcp-gitlab/` server is adopted: agents use its MCP tools
+  for every tracker mutation, label, MR thread and handoff mechanic instead (`docs/mcp-gitlab.md`).
+  `glab` remains the documented escape hatch for a human at a terminal and for CI outside that
+  infrastructure (`docs/gitlab-field-lessons.md`) — install and authenticate it if you expect to operate
+  outside the MCP path. It is also what drives the `/sync-instructions` slash command
   ([chapter 3](#3-the-ci-sync-button)).
 
 Step 1's `install.sh` re-checks the tools the installation itself runs on — `git`, `bash`, coreutils and
@@ -365,6 +367,18 @@ Not everything is due at once — the file states a deadline per section:
 | §9 release & versioning | before the first release |
 | §3, §5, §8 | ship fully answered — change only if your project differs |
 | §2 label vocabulary | ships as what Step 8 provisions, with three per-project slots |
+
+**Filling §1 has a second effect, and it is not automatic.** `bootstrap.sh`'s own step 6 reads these
+same two rows (GitLab host, Numeric project id) to generate `<target>/.mcp.json` — one
+`mcp-gitlab-<role>` server entry per role — but only on a run that starts *after* they are saved; the
+very run that first seeds this file leaves them as `<...>`, so it generates nothing here, honestly,
+rather than guess past an unanswered file. Once §1 is filled, re-run Step 2's command (`bash install.sh
+--target .`, or the by-hand `bootstrap.sh` call) to generate `.mcp.json`, commit it the same way as
+Step 4, then run the identical command **once more** (or press `/sync-instructions`): the two hooks
+this arms, `gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs`, read `.mcp.json` from git HEAD, never
+the working tree the first re-run just wrote, so a generated-but-uncommitted copy arms neither. Skip
+the second re-run and both hooks simply stay unwired — silently, with nothing on the console pointing
+back here. Full mechanics: [`docs/mcp-gitlab.md`](docs/mcp-gitlab.md).
 
 Solo mode — one GitLab user and one `agent.pat` shared by every role — is a permanent, legitimate
 choice for the §7 row above: fill a single row now and see Step 7 for provisioning.

@@ -40,9 +40,25 @@
  * "tools/call" result shaped `{content, isError: true}` — a JSON-RPC
  * SUCCESS frame the agent can read and act on. A JSON-RPC *error* object
  * is reserved for a transport/protocol-level problem this server itself
- * detects: malformed JSON, an unknown method, an unknown tool name, or a
- * tool handler that threw an unexpected exception (a bug, not a deliberate
- * refusal).
+ * detects: malformed JSON, an unknown method, an unknown tool name, a
+ * "tools/call" whose "arguments" do not conform to the target tool's own
+ * `inputSchema` (see the next paragraph), or a tool handler that threw an
+ * unexpected exception (a bug, not a deliberate refusal).
+ *
+ * EVERY "tools/call" IS VALIDATED AGAINST THE TARGET TOOL'S OWN
+ * `inputSchema` BEFORE THE HANDLER EVER RUNS (#304) — `schema-validate.cjs`,
+ * required at the top of this file, is that check. Before #304 a tool's
+ * `additionalProperties: false` was documentation, never enforcement: any
+ * handler that read its object argument field-by-field silently discarded
+ * whatever else arrived, and the caller read that as success (one such
+ * gap wrote the stray key straight into the tracker — `policy.cjs`'s
+ * `validateDependsOnEntry`/`serializeDependsOn`). A schema violation is
+ * refused with an INVALID_PARAMS JSON-RPC error, the same bucket "unknown
+ * tool name" already uses just below — never forwarded to the handler. A
+ * tool's own domain-level refusal for the SAME fact (e.g.
+ * `report-schema.cjs`'s `validateDispatchEntry` unknown-key rule) stays in
+ * place as a second line, reachable only by a caller that invokes that
+ * validator directly, bypassing this server entirely.
  *
  * TOOL MODULES ARE AUTO-DISCOVERED, NEVER REGISTERED BY EDITING THIS FILE.
  * Every `*.cjs` file directly inside `tools/` (overridable for testing via
@@ -95,10 +111,16 @@
  *
  * MISSING OR INVALID CONFIGURATION — this file's own bootstrap
  * precondition is the tools directory itself: it must exist, and every
- * `*.cjs` file directly inside it must load without throwing and match the
- * shape above, with no two files claiming the same tool name. Any
- * violation exits non-zero with exactly one stderr line naming the
- * offending path (the directory itself, or the one bad module file) —
+ * `*.cjs` file directly inside it must load without throwing, match the
+ * shape above, declare no two files under the same tool name, AND declare
+ * an `inputSchema` `schema-validate.cjs`'s `assertSchemaSupported` can fully
+ * enforce (#304) — a schema using a construct outside that module's own
+ * documented dialect (its header names the exact keyword/type vocabulary)
+ * fails startup the same way a malformed module does, rather than loading
+ * with a check that would silently pass at call time. Any violation exits
+ * non-zero with exactly one stderr line naming the offending path (the
+ * directory itself, the one bad module file, or — for a schema failure —
+ * the module file plus the tool name and the exact unsupported construct) —
  * never a stack trace, never a silent partial registry. This is
  * deliberately the ONLY configuration this skeleton itself understands;
  * a GitLab-specific settings file (credentials, project id, label
@@ -120,6 +142,7 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.cjs');
 
 const SERVER_NAME = 'mcp-gitlab';
 const SERVER_VERSION = '0.1.0';
@@ -216,6 +239,17 @@ function loadTools(toolsDir) {
     if (registry.has(mod.name)) {
       failStartup(`invalid tool module ${fullPath}: duplicate tool name "${mod.name}" already registered by another module`);
     }
+    // Fail LOUD at load time when this tool's own inputSchema uses a
+    // construct schema-validate.cjs cannot enforce, rather than silently
+    // registering a tool whose "additionalProperties: false" (or any other
+    // declared constraint) would never actually be checked at call time —
+    // see schema-validate.cjs's own header for why a silent pass here would
+    // reproduce the exact defect this central check exists to close (#304).
+    try {
+      assertSchemaSupported(mod.inputSchema, mod.name);
+    } catch (err) {
+      failStartup(`invalid tool module ${fullPath}: ${err.message}`);
+    }
     registry.set(mod.name, mod);
   }
   return registry;
@@ -268,6 +302,26 @@ async function handleToolsCall(registry, id, params) {
     return;
   }
   const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+
+  // THE CENTRAL CHECK (#304): validate `args` against this tool's own
+  // `inputSchema` BEFORE the handler ever sees them — closing the class of
+  // gap where a schema's own "additionalProperties: false" was
+  // documentation only, never enforcement. Runs first, always: a caller's
+  // malformed request against the tool's own declared contract is refused
+  // here exactly like an unknown tool name is refused above (same
+  // INVALID_PARAMS bucket, same "never reaches a handler" shape) — never
+  // silently forwarded to a handler that would have to re-derive this same
+  // shape check on its own. A tool's own domain-level refusal for the SAME
+  // fact (e.g. `validateDispatchEntry`'s "unrecognized key" rule) stays in
+  // place as a second line reachable only by a caller that invokes that
+  // validator directly, bypassing this server entirely — see
+  // tools/lib/report-schema.cjs's own header.
+  const validation = validateToolArgs(tool, args);
+  if (!validation.ok) {
+    writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, validation.message));
+    return;
+  }
+
   let raw;
   try {
     raw = await tool.handler(args);

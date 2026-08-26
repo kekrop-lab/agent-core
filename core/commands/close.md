@@ -47,10 +47,13 @@ the ready report. When the intent is not unambiguous, treat the gate as closed a
 
 Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workflow.md` §6/§12:
 
-1. Mark the MR **ready** (un-Draft) and merge it. On this GitLab CE the merge call needs an explicit
-   full 40-char `sha=` — a short prefix is rejected (`field-notes.md` §5).
-2. Reconcile branch cleanup with the project's delete-source-branch setting (`field-notes.md` §5) —
-   do not blind-delete a branch GitLab already removed.
+1. Mark the MR **ready** (un-Draft) and merge it via the `mr_merge` MCP tool — it reads the full merge
+   sha itself, so nothing needs composing by hand.
+2. Reconcile branch cleanup with what `mr_merge` reported (whether GitLab already removed the source
+   branch) — do not blind-delete a branch GitLab already removed. Locally, that reconciliation includes
+   the worktree half `mr_merge` itself never performs (`.claude/workflow.md` §4): remove the Task's
+   worktree, if it used one, before running `git branch -d` — the delete fails otherwise, exactly as
+   §4 explains.
 3. **Finalize the execution report** on the Task: fill in every mined field (MR threads by round and
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented

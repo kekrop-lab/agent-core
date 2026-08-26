@@ -2,6 +2,36 @@ stages:
   - verify
   - publish
 
+# interruptible policy (Task #300). This project's `auto_cancel_pending_pipelines`
+# setting is enabled, but GitLab only actually cancels a still-`running` pipeline's
+# job when that job itself is marked `interruptible: true` (default: false, and the
+# string was absent from this whole file before this Task) — with the setting on but
+# no job marked, a superseded pipeline runs to completion and holds a runner slot
+# regardless, exactly the behaviour observed by hand during the #279 run (two
+# pipelines, 2866 and 2890, had to be cancelled manually). Proven empirically on
+# this branch for this Task — see .claude/project_params.md §4 (the recorded decision) for the two pipeline ids and
+# their observed statuses, not asserted from general documentation alone.
+#
+# The line is drawn by CONSEQUENCE, not by stage name: a job that only reads and
+# computes is safe to kill mid-run (nothing external is left half-done), so every
+# `verify`-stage job below is marked `interruptible: true`. A job that pushes to an
+# external system this project does not own outright — `publish-release` (the public
+# mirror) and `publish-maven-parent` (the Maven Package Registry) — is deliberately
+# NOT marked: an aborted mid-push is exactly the kind of half-done external state
+# `interruptible` promises never happens. `contract-check` sits in the `publish`
+# stage for its own tag/release-branch-only `rules:` guard, but performs no write of
+# any kind (its own header: "no mutation, ever") — it is marked `interruptible: true`
+# on the read/compute criterion above despite its stage placement, not by blind
+# per-stage pattern-matching. `sync-instructions` (`verify` stage, `when: manual`) is
+# the one deliberate exception among the `verify`-stage jobs: it pushes a result
+# branch and opens a bump-MR (an external write, same category as the two `publish`
+# jobs), and separately, `interruptible: true` has no effect on a `when: manual` job
+# on this GitLab version anyway (measured empirically and already recorded in
+# `stack/java/ci/qodana.yml`'s own header) — so marking it would be a no-op even if
+# the write concern were set aside. See `.claude/project_params.md` §4 for the
+# durable record of this decision, including the "change nothing on the consumer
+# CI-surface question" scoping for `stack/java/`.
+#
 # Same de-dup pattern as the consumers: an MR pipeline covers every push on
 # a task/* branch once the branch's Draft MR exists, so a redundant branch
 # pipeline is suppressed (see the consumer this pattern was extracted from's
@@ -90,6 +120,84 @@ publish-maven-parent:
     - echo "publish-maven-parent - publishing pom.xml as ${MAVEN_ARTIFACT_VERSION} to project ${CI_PROJECT_ID}'s Maven Package Registry via ${CI_API_V4_URL}"
     - mvn --batch-mode --no-transfer-progress -s scripts/ci-maven-settings.xml -Drevision="${MAVEN_ARTIFACT_VERSION}" -Dmaven.auth.header.name=Job-Token -Dmaven.auth.header.value="${CI_JOB_TOKEN}" deploy
 
+# contract-check (Task #289) — this repository's first EXPENSIVE-leg check
+# (project_params.md §4): asserts that the hand-written GitLab fakes under
+# tests/mcp-gitlab-*.test.sh answer in the SHAPE and VALUE VOCABULARY the
+# LIVE instance actually uses, not merely in a shape some fixture author
+# once believed was right — the class of bug #286 was (a REST state value
+# seeded into a node standing in for a GraphQL response). Runs
+# scripts/contract-check.cjs, which self-tests itself offline first
+# (reproducing the reverted #286 fixture and asserting it is caught) before
+# ever making a live call — see that script's own header for the full
+# account, including the "no mutation, ever" scope boundary and the named
+# list of stub endpoints this Task's own scope does not cover live.
+#
+# Deliberately NOT wired on every MR pipeline (workflow.md §5, a user
+# decision recorded in project_params.md §4): it needs live tracker state,
+# would litter it were it ever to mutate (it never does), and a container
+# flap would turn into a red pipeline on unrelated work. Fires on a vX.Y.Z
+# tag pipeline and on a chore/release-vX.Y.Z branch pipeline (this
+# project's own release-branch pattern, project_params.md §3) — the same
+# "$CI_PROJECT_ID == \"3\"" guard as publish-release/publish-maven-parent
+# above, and for the identical reason: the full tree of a tag is mirrored
+# verbatim to the public project (also project "3" from ITS OWN numbering,
+# a genuinely different project there), so this job definition runs there
+# too and must not fire — the public mirror is not this repository's own
+# GitLab and has none of the private tracker state this check reads.
+#
+# Host: PRIVATE_API_V4_URL_OVERRIDE (http://gitlab:8929/api/v4,
+# project_params.md §9) takes priority over CI_API_V4_URL (which resolves
+# to the container-unreachable external URL — the exact defect class Task
+# #84 already fixed for publish-release.sh), with the trailing /api/v4
+# stripped to the bare host contract-check.cjs's own --host flag expects.
+#
+# Credential: CONTRACT_CHECK_TOKEN, a masked+protected CI/CD project
+# variable this job requires but does NOT itself provision — a PAT with
+# read_api scope (read-only suffices: this script never mutates), provisioned
+# by a Maintainer/Owner (CI/CD variable management needs a project role above
+# Developer — field-notes.md §6 — which no execution role, including the
+# one that authored this job, holds). Absent that variable the job fails
+# loudly with an actionable message rather than silently skipping, per this
+# project's own no-silent-gap doctrine (workflow.md §6, "never a silent
+# gap, just record it"). NOTE — a "protected" variable is withheld outside a
+# protected branch/tag: this needed EITHER a protected-branch rule added for
+# chore/release-v* (matching the tag rule below's coverage) OR the variable
+# provisioned as masked-but-not-protected instead — Task #293 chose the
+# former: a protected-branch rule for chore/release-v* (push/merge both
+# Maintainer, no force-push) now exists alongside the wired, masked+protected
+# variable, proven green on a probe release-branch pipeline. See
+# project_params.md §9's CONTRACT_CHECK_TOKEN bullet for the accepted cost
+# of that choice (every chore/release-v* pipeline now sees every protected
+# variable on this project, PUBLIC_PUBLISH_TOKEN included) — not restated
+# here.
+contract-check:
+  stage: publish
+  interruptible: true
+  image: alpine:3.20
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - export CONTRACT_CHECK_API_V4_URL="${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}"
+    - export CONTRACT_CHECK_HOST="${CONTRACT_CHECK_API_V4_URL%/api/v4}"
+    - export GITLAB_TOKEN="${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}"
+    - echo "contract-check - live run against ${CONTRACT_CHECK_HOST}"
+    - node scripts/contract-check.cjs --host "${CONTRACT_CHECK_HOST}" --project "kekrop-lab/agent-core/instructions"
+
+# --- verify-stage base image (Task #296) ---
+# Most jobs below run on image: agent-core-ci:1, a small image built LOCALLY from
+# Dockerfile.ci (bash, git, nodejs on alpine:3.20) rather than image: alpine:3.20 +
+# a per-job apk add. There is no registry: the runner shares this machine's own
+# Docker daemon, so a locally built image is already visible to it once the
+# runner's pull_policy is if-not-present.
+#
+# "image not found"/"pull access denied" on one of these jobs means that machine's
+# runner is missing either the image or that policy — see docs/internals.md,
+# "Running this repository's own CI locally", for the two-step prerequisite
+# (build the image, set the runner's pull_policy) and the full rationale
+# (Dockerfile.ci's own header covers the versioned-tag discipline).
+#
 # closing-keyword-guard (Task #128) — the mechanical pre-merge scan behind
 # workflow.md §6 / field-notes.md §5: runs the vendored copy,
 # .claude/tooling/closing-keyword-guard.sh, on every merge-request pipeline,
@@ -125,15 +233,22 @@ publish-maven-parent:
 # target branch's history present locally to compute the commit range.
 closing-keyword-guard:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   variables:
     GIT_DEPTH: "0"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache git >/dev/null
     - git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
-    - sh .claude/tooling/closing-keyword-guard.sh --default-branch "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --ref HEAD
+    # --commit-channel-only is REQUIRED as of the v2.0.0 vendored script: it now
+    # refuses a coordinates-less invocation instead of printing a qualified OK that
+    # had silently never read the MR description. The MR title/description channel
+    # stays a manual pre-merge check here, for the reason project_params.md §4
+    # records: a job token reaches that endpoint only with a JOB-TOKEN header, and
+    # the vendored script sends PRIVATE-TOKEN, so passing the three coordinate
+    # flags would hard-fail this job on HTTP 404 every run, keyword or not.
+    - sh .claude/tooling/closing-keyword-guard.sh --default-branch "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --ref HEAD --commit-channel-only
 
 # closing-keyword-guard-test (#201) — runs the table-driven oracle for
 # tooling/closing-keyword-guard.sh (tests/closing-keyword-guard.test.sh,
@@ -149,11 +264,11 @@ closing-keyword-guard:
 # as the `closing-keyword-guard` job above needs it for the real fetch).
 closing-keyword-guard-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache git >/dev/null
     - sh tests/closing-keyword-guard.test.sh
 
 # hook-tokenizers-test (#205) — runs the table-driven oracle for
@@ -177,14 +292,16 @@ closing-keyword-guard-test:
 # build throwaway scratch git repositories to exercise that host-discovery
 # path (see that file's own header) — so `git` is a real dependency of this
 # job now, same as the sibling jobs that already install it for their own
-# reasons.
+# reasons. #276 extends this SAME file/job again with
+# tooling/hooks/commit-message-guard.cjs's own cases (no new job dependency:
+# it needs the same Node + git this job already installs).
 hook-tokenizers-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs git >/dev/null
     - sh tests/hook-tokenizers.test.sh
 
 # mine-severity-test (#220) — runs the table-driven oracle for
@@ -203,11 +320,11 @@ hook-tokenizers-test:
 # git repository of its own.
 mine-severity-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - sh tests/mine-severity.test.sh
 
 # check-status-transitions-test (#240) — runs the table-driven oracle for
@@ -227,11 +344,11 @@ mine-severity-test:
 # makes no scratch git repository of its own.
 check-status-transitions-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - sh tests/check-status-transitions.test.sh
 
 # mine-dispatch-tokens-test (#246) — runs the table-driven oracle for
@@ -253,11 +370,11 @@ check-status-transitions-test:
 # scratch git repository of its own.
 mine-dispatch-tokens-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - sh tests/mine-dispatch-tokens.test.sh
 
 # backfill-dispatch-tokens-test (#247) — runs the table-driven oracle for
@@ -283,11 +400,11 @@ mine-dispatch-tokens-test:
 # its own.
 backfill-dispatch-tokens-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - sh tests/backfill-dispatch-tokens.test.sh
 
 # sync-instructions-layers-test (#214) — runs the table-driven oracle for
@@ -311,11 +428,11 @@ backfill-dispatch-tokens-test:
 # own scratch repository). No Node, no network call, no secret.
 sync-instructions-layers-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache bash git >/dev/null
     - bash tests/sync-instructions-layers.test.sh
 
 # mcp-gitlab-test (#250) — ONE shared job for the whole tooling/mcp-gitlab/
@@ -343,11 +460,11 @@ sync-instructions-layers-test:
 # `TAMPER_REPO`. No token, no network, no secret either way.
 mcp-gitlab-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs git >/dev/null
     - |
       set -eu
       for t in tests/mcp-gitlab-*.test.sh; do
@@ -378,11 +495,11 @@ mcp-gitlab-test:
 # the test exercises is a throwaway value it generates itself.
 git-credential-agent-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache git nodejs >/dev/null
     - sh tests/git-credential-agent.test.sh
 
 # merge-gate-legs-test (#244) — runs the table-driven oracle for the pure
@@ -401,15 +518,74 @@ git-credential-agent-test:
 # its own — the bare alpine:3.20 image's own sh/sed/grep/mktemp are enough.
 merge-gate-legs-test:
   stage: verify
-  image: alpine:3.20
+  interruptible: true
+  image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
     - sh tests/merge-gate-legs.test.sh
 
+# bootstrap-target-resolution-test (#275) — runs the table-driven oracle for
+# two things bootstrap.sh itself fixed in Task #275 (tests/bootstrap-target-resolution.test.sh):
+# --target being canonicalized to an absolute path immediately after
+# argument parsing, and wire_settings_json()'s embedded Node arming check
+# (mcpJsonCommitted()) reporting "the check could not run" as a distinct,
+# differently-worded outcome from "the check ran and found no determinable
+# host" — the #275 defect was exactly that both cases printed the identical
+# NOT-wired line. bootstrap.sh is the installer a CONSUMER runs, not a
+# vendored file, so the drift guard has nothing to say about it; this is the
+# first oracle to target it, placed at the repository root tests/ directory
+# alongside every other table-driven oracle here, on every merge-request
+# pipeline, so it actually burns rather than sitting unexecuted — same
+# rationale as its siblings above. It extracts the REAL shell snippet and
+# the REAL embedded Node script out of the REAL bootstrap.sh by anchor/range
+# (same technique as sync-instructions-layers-test/merge-gate-legs-test)
+# rather than pasting a hand-copied lookalike. Needs `bash` (the extracted
+# shell snippet and this file's own here-strings), `git` (the oracle builds
+# small scratch git repositories with a committed .mcp.json, same idiom as
+# hook-tokenizers-test's TAMPER_REPO and mcp-gitlab-test's worktree cases)
+# and `nodejs` (runs the extracted arming-check script directly); no token,
+# no network, no secret.
+bootstrap-target-resolution-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - bash tests/bootstrap-target-resolution.test.sh
+
+# bootstrap-mcp-json-test (#290) — runs the table-driven oracle for
+# bootstrap.sh's step 6 (tests/bootstrap-mcp-json.test.sh): generating/merging
+# a target's own .mcp.json from its GitLab coordinates (flags win over
+# .claude/project_params.md §1, a `<...>` placeholder row counts as absent),
+# the merge-not-clobber discipline (a consumer's own unrelated mcpServers
+# entry and an existing entry's own customized command/args both survive
+# untouched, only env is refreshed), and the specific regression this file
+# locks: an idempotent re-run against a HAND-FORMATTED .mcp.json (the exact
+# single-line `args`-array shape this repository's own committed .mcp.json
+# uses) must report unchanged and stay byte-identical rather than being
+# silently reformatted-and-reported-as-updated on every run. Same
+# extraction technique as bootstrap-target-resolution-test just above (real
+# shell snippets and the real embedded Node heredoc pulled out of the REAL
+# bootstrap.sh by anchor/range, never a hand-copied lookalike), placed here
+# for the same reason. Needs `bash` and `nodejs`; no `git` (this oracle
+# builds no scratch git repository of its own — it copies the real,
+# vendored-source tooling/mcp-gitlab/policy.cjs plus its own
+# tooling/check-status-transitions.cjs dependency into plain fixture
+# directories instead); no token, no network, no secret.
+bootstrap-mcp-json-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - bash tests/bootstrap-mcp-json.test.sh
+
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v1.27.0). Anything written INSIDE this block is
+# layer (currently agent-core@v2.0.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files
@@ -427,6 +603,7 @@ merge-gate-legs-test:
 
 instructions-drift:
   stage: verify
+  interruptible: true
   image: alpine:3.20
   script:
     - apk add --no-cache coreutils diffutils >/dev/null

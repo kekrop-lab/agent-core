@@ -97,6 +97,43 @@ regenerated from scratch on every run (same as the two fixed jobs always were), 
 `.gitlab-ci.yml`, mirroring how its vendored `ci/*.yml` files are pruned by the ordinary stale-file
 removal described above rather than by anything fragment-specific.
 
+## Running this repository's own CI locally (Task #296)
+
+This section is about THIS repository's own `verify`-stage jobs, on THIS repository's own private
+GitLab instance and its own runner — not about anything a consumer receives via `bootstrap.sh`. It is
+maintainer-internal for exactly the reason the rest of this file is: no consumer's `.gitlab-ci.yml`
+inherits any of it.
+
+Most `verify` jobs in `.gitlab-ci.yml` (everything outside the `>>> agent-core managed block <<<`
+markers, plus `merge-gate-legs-test`) run on `image: agent-core-ci:1`, built from `Dockerfile.ci` at
+the repository root, rather than `image: alpine:3.20` plus a per-job `apk add`. That image is **not**
+published anywhere — there is no Container Registry involved at all, deliberately (see `Dockerfile.ci`'s
+own header for the full reasoning, including why the tag is always a version number and never
+`latest`). The runner shares this machine's own Docker daemon, so an image built locally is already
+visible to it once its `pull_policy` is `if-not-present` (not GitLab's default, which is `always` —
+`always` would ignore the local image and fail looking for it in a registry that does not exist).
+
+**Consequence — a prerequisite, not an implementation detail:** anyone bringing this repository's own
+CI up on a machine that does not already have this image built (a fork, a mirror, a CI migration, a
+fresh clone of this very repository onto a new machine) needs to, before the `verify` jobs can pass:
+
+1. Build the image once: `docker build -f Dockerfile.ci -t agent-core-ci:1 .`
+2. Set the runner's `pull_policy` to `["if-not-present"]` in its own `config.toml` (`[[runners]]` →
+   `[runners.docker]` → `pull_policy`) and restart the runner.
+
+Skipping either step fails every `verify` job that references `agent-core-ci:1` with a
+Docker-level "image not found" / "pull access denied" error at job start, before any script line
+runs — not a mysterious "command not found" three steps into a script, and not something the
+pipeline can explain further on its own, since it never reaches this repository's own code. Anyone
+hitting it is hitting exactly this gap.
+
+**The other accepted cost, recorded here too, not only in `Dockerfile.ci`:** this image lives only on
+the machine it was built on. A `verify` job that starts needing a tool the image does not carry means
+`Dockerfile.ci` is edited, the image is rebuilt BY HAND as the next version number
+(`agent-core-ci:2`, never re-using `:1`), and every `.gitlab-ci.yml` reference to the old tag is bumped
+in the same commit — this runner is unprivileged by design (no docker-in-docker, no privileged mode),
+so CI can never do this rebuild for itself.
+
 ## Project-owned CI hooks (`.<job>-project`)
 
 Cut from `docs/reference.md`'s "The layer seam" and "Wiring" sections, the implementation detail behind

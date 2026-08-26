@@ -131,7 +131,7 @@ else
   done
 
   # The merge endpoint requires an explicit full 40-char sha= on this GitLab
-  # CE (a short prefix is rejected) — field-notes.md §5.
+  # CE (a short prefix is rejected) — docs/gitlab-field-lessons.md.
   if [ "$HAS_PIPELINE" = "yes" ]; then
     if MERGE_RESP="$(glab api --method PUT "projects/:id/merge_requests/${MR_IID}/merge" \
         -f "sha=${MR_SHA}" -f "merge_when_pipeline_succeeds=true" 2>&1)"; then
@@ -181,7 +181,7 @@ git pull
 
 # GitLab already deleted the remote branch itself (remove_source_branch=true
 # on the bump-MR) — never `git push origin --delete`, it fails with "remote
-# ref does not exist" (field-notes.md §5). Only the local branch needs
+# ref does not exist" (docs/gitlab-field-lessons.md). Only the local branch needs
 # cleanup, and only if it is still there (e.g. Step C found nothing to merge).
 git branch -d "chore/agent-core-${TAG}" 2>/dev/null || true
 ```

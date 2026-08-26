@@ -46,6 +46,31 @@
 #      watch it flip to a pass" reasoning as case 5.
 #   9. comment_post / comment_update happy path, round-tripped via
 #      comments_list.
+#  10. (#302 gap 1) report_append_dispatch accepts an entry with "ended"
+#      omitted (window still open); report_patch_dispatch then closes that
+#      SAME entry in place — proven by seq/dispatches-length identity, never
+#      a duplicate — and separately merges a measured token split into it.
+#      Mutation-proof pair: a case that would go red if the fix appended a
+#      new entry instead of patching (dispatches.length would grow), and a
+#      case that would go red if a patched field were lost (role/kind/model/
+#      started must survive a patch untouched).
+#  11. (#302 gap 1) report_patch_dispatch refusals: an unknown seq, a patch
+#      that sets neither "ended" nor a token split (nothing to apply), a
+#      partial token split, a patch carrying a forbidden key (role/kind/
+#      model/started/seq — MR !331 review round 1, thread 1: proves
+#      validateDispatchPatch refuses rather than silently drops it), and —
+#      once finalized — the same already-finalized refusal
+#      report_append_dispatch already proves.
+#  12. (MR !331 review round 1, thread 2) report_finalize refuses while a
+#      dispatches[] entry is still open (ended: null), naming the offending
+#      seq, and mutates nothing on that refusal; a subsequent finalize
+#      succeeds once report_patch_dispatch has closed the same entry.
+#  13. (#302 fold-in, MR !331 round 2) report_append_dispatch refuses an
+#      entry carrying a forbidden/stray key (e.g. "seq") the same way
+#      report_patch_dispatch's sibling check already refuses one on a patch
+#      — mirroring case 11's own "forbidden key" test rather than a second
+#      style, and proven mutation-tested by removing the check and watching
+#      this case flip to a false pass.
 #
 # Usage: sh tests/mcp-gitlab-report.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -97,6 +122,9 @@ function fail(label, detail) {
 function assertTrue(label, cond, detail) {
   if (!cond) fail(label, detail || 'assertion failed');
 }
+function assertEq(label, actual, expected) {
+  if (actual !== expected) fail(label, 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+}
 
 function loadTool(fileName) {
   return require(path.join(toolsDir, fileName));
@@ -104,6 +132,7 @@ function loadTool(fileName) {
 
 const reportOpen = loadTool('report-open.cjs');
 const reportAppendDispatch = loadTool('report-append-dispatch.cjs');
+const reportPatchDispatch = loadTool('report-patch-dispatch.cjs');
 const reportFinalize = loadTool('report-finalize.cjs');
 const reportGet = loadTool('report-get.cjs');
 const parkAsk = loadTool('park-ask.cjs');
@@ -114,11 +143,11 @@ const commentsList = loadTool('comments-list.cjs');
 
 const { renderQuestion, renderAnswer } = require(path.join(toolsDir, 'lib', 'park-schema.cjs'));
 
-// Mirrors gitlab.cjs's own predictStoredValue (field-notes.md §4 invariant
-// 4): CR stripped, then ALL trailing newlines stripped — GitLab's two
-// documented storage transformations, and nothing else. Used below to build
-// the exact expected byte-for-byte body rather than settling for a substring
-// containment check (field-notes.md §4 invariant 4's own named anti-pattern).
+// Mirrors gitlab.cjs's own predictStoredValue: CR stripped, then ALL
+// trailing newlines stripped — GitLab's two documented storage
+// transformations, and nothing else. Used below to build the exact expected
+// byte-for-byte body rather than settling for a substring containment check
+// (a substring match is exactly the anti-pattern this test avoids).
 function predictStoredBody(sentText) {
   return sentText.replace(/\r/g, '').replace(/\n+$/, '');
 }
@@ -301,6 +330,24 @@ async function main() {
     JSON.stringify(cacheWriteExceeds),
   );
 
+  // ===== Case 13 (#302 fold-in): a forbidden/stray key on entry is refused
+  const appendForbiddenKey = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: {
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T02:00:00Z',
+      ended: '2026-01-01T03:00:00Z',
+      seq: 999,
+    },
+  });
+  assertTrue(
+    'append-dispatch-forbidden-key-refused',
+    appendForbiddenKey.isError === true && /dispatch-entry-unknown-field/.test(appendForbiddenKey.content[0].text),
+    JSON.stringify(appendForbiddenKey),
+  );
+
   // ===== Case 1 (cont'd): a fully valid dispatch entry is accepted =======
   const validDispatch = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
@@ -314,6 +361,165 @@ async function main() {
     },
   });
   assertTrue('append-dispatch-valid-ok', validDispatch.isError === false, JSON.stringify(validDispatch));
+
+  // ===== Case 10 (#302 gap 1): append with "ended" omitted (open window) ==
+  const appendOpen = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: {
+      role: 'reviewer',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T06:00:00Z',
+      // "ended" deliberately omitted — the live beat, fired before the
+      // dispatch it records has returned.
+    },
+  });
+  assertTrue('append-dispatch-open-ended-ok', appendOpen.isError === false, JSON.stringify(appendOpen));
+  const reportAfterOpenAppend = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  const openSeq = reportAfterOpenAppend.dispatches[reportAfterOpenAppend.dispatches.length - 1].seq;
+  const dispatchCountAfterOpenAppend = reportAfterOpenAppend.dispatches.length;
+  assertTrue(
+    'append-dispatch-open-ended-is-null',
+    reportAfterOpenAppend.dispatches.find((d) => d.seq === openSeq).ended === null,
+    JSON.stringify(reportAfterOpenAppend),
+  );
+
+  // ===== Case 11 (#302 gap 1): report_patch_dispatch refusals ============
+  const patchUnknownSeq = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: 999,
+    patch: { ended: '2026-01-01T07:00:00Z' },
+  });
+  assertTrue(
+    'patch-dispatch-unknown-seq-refused',
+    patchUnknownSeq.isError === true && /dispatch-not-found/.test(patchUnknownSeq.content[0].text),
+    JSON.stringify(patchUnknownSeq),
+  );
+
+  const patchEmpty = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: openSeq, patch: {} });
+  assertTrue(
+    'patch-dispatch-empty-refused',
+    patchEmpty.isError === true && /dispatch-patch-empty/.test(patchEmpty.content[0].text),
+    JSON.stringify(patchEmpty),
+  );
+
+  const patchPartialTokens = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { input: 10, output: 20, cache_read: null, cache_write: 30, cache_write_1h: 0, tokens: 60 },
+  });
+  assertTrue(
+    'patch-dispatch-partial-tokens-refused',
+    patchPartialTokens.isError === true && /token-split-partial/.test(patchPartialTokens.content[0].text),
+    JSON.stringify(patchPartialTokens),
+  );
+
+  // (MR !331 review round 1, thread 1): a patch carrying a forbidden key
+  // (role/kind/model/started/seq — the caller's own live-recorded facts,
+  // which this tool must never touch) is refused, naming the offending
+  // key(s) — never silently accepted with the extra data quietly dropped,
+  // which would read as success to the caller. Mutation-proof: this
+  // assertion goes RED if validateDispatchPatch's unknown-key check is
+  // removed (the call would then flip to isError:false and silently drop
+  // "role").
+  const patchForbiddenKey = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { ended: '2026-01-01T07:00:00Z', role: 'coder' },
+  });
+  assertTrue(
+    'patch-dispatch-forbidden-key-refused',
+    patchForbiddenKey.isError === true &&
+      /dispatch-patch-unknown-field/.test(patchForbiddenKey.content[0].text) &&
+      /role/.test(patchForbiddenKey.content[0].text),
+    JSON.stringify(patchForbiddenKey),
+  );
+
+  // None of the four refusals above may have mutated the report at all —
+  // same "nothing mutated on refusal" discipline every other oracle in this
+  // family already proves. In particular, the forbidden-key patch above
+  // must not have silently applied its (otherwise-valid) "ended" field
+  // either — a refused patch applies NOTHING, not "the parts that were OK".
+  const reportAfterPatchRefusals = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertEq('patch-dispatch-refusals-no-mutation-count', reportAfterPatchRefusals.dispatches.length, dispatchCountAfterOpenAppend);
+  assertTrue(
+    'patch-dispatch-refusals-still-open',
+    reportAfterPatchRefusals.dispatches.find((d) => d.seq === openSeq).ended === null,
+    JSON.stringify(reportAfterPatchRefusals),
+  );
+  assertEq(
+    'patch-dispatch-refusals-role-untouched',
+    reportAfterPatchRefusals.dispatches.find((d) => d.seq === openSeq).role,
+    'reviewer',
+  );
+
+  // (MR !331 review round 1, thread 2): report_finalize refuses while
+  // dispatches[] entry `openSeq` still has an open window (ended: null),
+  // naming the offending seq — proven HERE, before that same entry is
+  // patched closed below, so the refusal is exercised on a genuinely open
+  // entry. Mutation-proof: this assertion goes RED if the
+  // findOpenDispatchSeqs check is removed from report-finalize.cjs (the
+  // call would then flip to isError:false and flip draft to false with
+  // openSeq permanently stuck at ended:null — the exact failure #302 exists
+  // to close).
+  const finalizeWithOpenEntry = await reportFinalize.handler({
+    taskIid: TASK_IID,
+    mr: 7,
+    adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
+    followUpsText: 'no follow-ups',
+  });
+  assertTrue(
+    'finalize-open-entry-refused',
+    finalizeWithOpenEntry.isError === true &&
+      /dispatch-window-open/.test(finalizeWithOpenEntry.content[0].text) &&
+      new RegExp(String(openSeq)).test(finalizeWithOpenEntry.content[0].text),
+    JSON.stringify(finalizeWithOpenEntry),
+  );
+  // The refused finalize must not have mutated draft/mr at all.
+  const reportAfterFinalizeRefusal = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertTrue('finalize-open-entry-refusal-still-draft', reportAfterFinalizeRefusal.draft === true, JSON.stringify(reportAfterFinalizeRefusal));
+  assertTrue('finalize-open-entry-refusal-mr-unset', reportAfterFinalizeRefusal.mr == null, JSON.stringify(reportAfterFinalizeRefusal));
+
+  // ===== Case 10 (#302 gap 1): patch closes "ended" IN PLACE, no new entry
+  const patchEnded = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { ended: '2026-01-01T07:30:00Z' },
+  });
+  assertTrue('patch-dispatch-ended-ok', patchEnded.isError === false, JSON.stringify(patchEnded));
+  const reportAfterEndedPatch = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  // Mutation-proof: this assertion goes RED if the fix appended a new entry
+  // instead of patching the existing one in place.
+  assertEq('patch-dispatch-ended-no-new-entry', reportAfterEndedPatch.dispatches.length, dispatchCountAfterOpenAppend);
+  const patchedEntryAfterEnded = reportAfterEndedPatch.dispatches.find((d) => d.seq === openSeq);
+  assertEq('patch-dispatch-ended-value-set', patchedEntryAfterEnded.ended, '2026-01-01T07:30:00Z');
+  // Mutation-proof: these three assertions go RED if the patch clobbered the
+  // live-recorded facts instead of leaving them untouched (a lost field).
+  assertEq('patch-dispatch-ended-role-preserved', patchedEntryAfterEnded.role, 'reviewer');
+  assertEq('patch-dispatch-ended-kind-preserved', patchedEntryAfterEnded.kind, 'initial');
+  assertEq('patch-dispatch-ended-started-preserved', patchedEntryAfterEnded.started, '2026-01-01T06:00:00Z');
+  assertTrue('patch-dispatch-ended-tokens-still-null', patchedEntryAfterEnded.tokens === null, JSON.stringify(patchedEntryAfterEnded));
+
+  // ===== Case 10 (#302 gap 1): a later patch merges the measured token
+  // split into the SAME entry — the two-beat scheme's second correction,
+  // applied independently of the "ended" correction above.
+  const patchTokens = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { input: 100, output: 200, cache_read: 50, cache_write: 25, cache_write_1h: 5, tokens: 375 },
+  });
+  assertTrue('patch-dispatch-tokens-ok', patchTokens.isError === false, JSON.stringify(patchTokens));
+  const reportAfterTokenPatch = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertEq('patch-dispatch-tokens-no-new-entry', reportAfterTokenPatch.dispatches.length, dispatchCountAfterOpenAppend);
+  const patchedEntryAfterTokens = reportAfterTokenPatch.dispatches.find((d) => d.seq === openSeq);
+  assertEq('patch-dispatch-tokens-value-set', patchedEntryAfterTokens.tokens, 375);
+  assertEq('patch-dispatch-tokens-input-set', patchedEntryAfterTokens.input, 100);
+  // The "ended" correction from the earlier patch must have survived this
+  // SECOND, independent patch untouched.
+  assertEq('patch-dispatch-tokens-ended-still-set', patchedEntryAfterTokens.ended, '2026-01-01T07:30:00Z');
+  assertEq('patch-dispatch-tokens-role-preserved', patchedEntryAfterTokens.role, 'reviewer');
+
+  const dispatchCountBeforeFinalize = reportAfterTokenPatch.dispatches.length;
 
   // ===== Case 6: finalize refuses a missing adoption/follow-ups answer ===
   const finalizeNoAdoption = await reportFinalize.handler({
@@ -353,11 +559,7 @@ async function main() {
   const parsedAfterFinalize = JSON.parse(getAfterFinalize.content[0].text);
   assertTrue('report-get-after-finalize-draft-false', parsedAfterFinalize.report.draft === false, JSON.stringify(parsedAfterFinalize));
   assertTrue('report-get-after-finalize-mr-set', parsedAfterFinalize.report.mr === 7, JSON.stringify(parsedAfterFinalize));
-  assertTrue(
-    'report-get-after-finalize-two-dispatches',
-    parsedAfterFinalize.report.dispatches.length === 2,
-    JSON.stringify(parsedAfterFinalize),
-  );
+  assertEq('report-get-after-finalize-dispatch-count', parsedAfterFinalize.report.dispatches.length, dispatchCountBeforeFinalize);
 
   // ===== Case 5: append_dispatch refuses once already finalized ==========
   const appendAfterFinalize = await reportAppendDispatch.handler({
@@ -374,6 +576,20 @@ async function main() {
     'append-dispatch-after-finalize-refused',
     appendAfterFinalize.isError === true && /report-already-finalized/.test(appendAfterFinalize.content[0].text),
     JSON.stringify(appendAfterFinalize),
+  );
+
+  // ===== Case 11 (#302 gap 1): patch_dispatch refuses once already
+  // finalized — the same "a finalized report is never touched" invariant
+  // report_append_dispatch already proves above.
+  const patchAfterFinalize = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { ended: '2026-01-01T09:00:00Z' },
+  });
+  assertTrue(
+    'patch-dispatch-after-finalize-refused',
+    patchAfterFinalize.isError === true && /report-already-finalized/.test(patchAfterFinalize.content[0].text),
+    JSON.stringify(patchAfterFinalize),
   );
 
   // ===== Case 8: park_ask refuses an unrecognized role / a bad stage =====
@@ -452,9 +668,9 @@ async function main() {
     return;
   }
   process.stdout.write(
-    'OK: all mcp-gitlab-report.test.sh cases passed (report_open/append_dispatch/finalize/get, ' +
-      'model-family and token-split refusals, already-finalized refusal, park_ask/park_answer non-ASCII ' +
-      'round-trip, comment_post/update/list)\n',
+    'OK: all mcp-gitlab-report.test.sh cases passed (report_open/append_dispatch/patch_dispatch/finalize/get, ' +
+      'model-family and token-split refusals, open-ended append + in-place patch (#302 gap 1), ' +
+      'already-finalized refusal, park_ask/park_answer non-ASCII round-trip, comment_post/update/list)\n',
   );
 }
 

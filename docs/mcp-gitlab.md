@@ -21,33 +21,126 @@ does not stand up infrastructure.
 
 Project-scoped MCP servers are declared in `.mcp.json` at the repository root — a plain JSON file,
 tracked normally (it carries no secret: host, numeric project id, role name and the `repo::*` label are
-all already-public project facts, the same ones `project_params.md` §1/§2/§7 record). This repository's
-own copy registers **one server entry per role**, all launching the identical `server.cjs`, differing
-only in the `MCP_GITLAB_ROLE` value baked into that entry's own `env` block:
+all already-public project facts, the same ones `project_params.md` §1/§2/§7 record). **A consumer never
+hand-writes this file.** `bootstrap.sh` itself generates or merges it — one `mcp-gitlab-<role>` server
+entry per role, read from the target's own just-vendored `.claude/tooling/mcp-gitlab/policy.cjs`'s
+`ROLES` export (never a second, hand-typed role list that could drift from it), each entry launching the
+CONSUMER's own vendored `server.cjs` (`.claude/tooling/mcp-gitlab/server.cjs` by default —
+`--mcp-server-path` overrides this for a newly created entry only). This is what closes the exact class
+of manual-transcription defect #274 found: a hand-copied entry pointed at agent-core's OWN source-tree
+path (`tooling/mcp-gitlab/server.cjs`, no `.claude/` prefix) instead of the consumer's vendored one.
 
-```json
-{
-  "mcpServers": {
-    "mcp-gitlab-coder": {
-      "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
-      "env": {
-        "MCP_GITLAB_HOST": "http://localhost:8929",
-        "MCP_GITLAB_PROJECT_ID": "3",
-        "MCP_GITLAB_ROLE": "coder",
-        "MCP_GITLAB_REPO_LABEL": "repo::agent-core"
-      }
-    }
-  }
-}
+**The invocation.** `bootstrap.sh` itself is never vendored into a consumer (it is the vendoring engine,
+not a vendored artifact — README.md's "Doing it by hand" note) — run it, from the consumer repository's
+own working copy, against a clone of the tag being vendored, the same shape README.md already documents,
+with the two `--mcp-*` flags appended:
+
+```sh
+git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/instructions.git /tmp/agent-core
+/tmp/agent-core/bootstrap.sh --target . --tag "$TAG" \
+  --mcp-host <your-gitlab-host> --mcp-project-id <your-numeric-project-id>
 ```
 
-A consumer copies this shape verbatim, adjusting only the four env values to its own
-`project_params.md` §1/§2/§7 facts, and repeats the block once per role it actually dispatches
-(`workflow_overrides.md` §11's routing list — this project's own seven entries are `architect`,
-`coder`, `devops`, `reviewer`, `qa`, `runner`, `tech-writer`; a project that does not dispatch a given
-role simply omits that role's entry). The server name itself (`mcp-gitlab-<role>`) is what the tool
-names it exposes are namespaced under — see "Tool allowlisting per role" below.
+(`--mcp-host`/`--mcp-project-id` take no trailing `/api` on the host, matching `project_params.md` §1's
+own "GitLab host" row.) Two optional flags round out an entry's `env`: `--mcp-repo-label repo::<name>`
+(`project_params.md` §2/§7's `repo::*` marker) and `--mcp-secrets-dir <path>` (only needed to override
+the default `.claude/secrets/gitlab`, relative to the launching session's own project root — see "Where
+the server reads its PAT from" below). `--mcp-host` and `--mcp-project-id` are a pair: passing exactly
+one without the other is a usage error, since a host from one source paired with a project id from
+another is precisely the mismatched-coordinate guess this step exists to rule out.
+
+**The flags are optional, not merely convenient.** Once a consumer's own `.claude/project_params.md` §1
+already has its "GitLab host" and "Numeric project id" rows filled past their `<...>` placeholder form,
+an ordinary re-vendor with NO `--mcp-*` flags at all — a plain `bash bootstrap.sh --target . --tag <tag>`,
+or pressing the `/sync-instructions` button, or the `tooling/apply.sh`/`install.sh` wrappers, neither of
+which forwards the `--mcp-*` flags — reads those two coordinates straight out of that file and
+generates/refreshes `.mcp.json` for free. A row still left as `<...>` counts as absent, exactly like the
+file not existing at all: bootstrap.sh never guesses past an unanswered parameter. **When neither the
+flags nor a filled `project_params.md` §1 are available — the ordinary state on a genuinely first
+vendoring run, since that same run is what seeds `project_params.md` with placeholders in the first
+place — this step SKIPS entirely, prints exactly why, and does not fail the run.** Passing the flags is
+therefore only needed the first time, before `project_params.md` §1 is filled in, or when generating
+`.mcp.json` for a host/project id that deliberately differs from what that file records.
+
+**The sequence is honestly two passes, and that is not a rough edge to smooth over — it is
+irreducible.** Generating (or refreshing) `.mcp.json` in the working tree does NOT, by itself, arm
+`gitlab-fence.cjs` / `gitlab-secrets-file-fence.cjs`: the arming check deliberately reads `.mcp.json` from
+the current branch's **git HEAD** (`git show HEAD:.mcp.json`), never the working-tree copy this step
+just wrote. The reason is the same one "Fail-closed host discovery" documents below for the fence's host
+check generally, and it is not hypothetical: the pre-rework version of that check read `.mcp.json` from
+the working tree, and was empirically shown to be a live bypass — a session could edit
+`MCP_GITLAB_HOST` to a decoy value with the `Edit` tool (a call `gitlab-fence.cjs` does not cover at
+all, only `Bash` is guarded) and every subsequent `curl`/`wget` to the real host in the same session
+stopped matching, with no denial and no trace. Reading git HEAD instead means an uncommitted edit — or an
+uncommitted, freshly generated file — has no effect on what the fence trusts; the file has to actually
+land in the branch's history, an auditable action, before it can arm anything. Treat this as a rule to
+work with, not a defect to route around: the honest sequence is **generate** (the invocation above)
+**-> commit `.mcp.json`** **-> re-run `bootstrap.sh`** (or press `/sync-instructions`) so the fence reads
+the committed file from git HEAD and arms. A tool or script that "solves" this by pointing the arming
+check at the working tree instead reopens exactly the bypass just described.
+
+**An existing `.mcp.json` is MERGED, never clobbered — the same discipline `bootstrap.sh` already applies
+to a consumer's `.claude/settings.json`.** Any `mcpServers` entry NOT named `mcp-gitlab-<role>` — a
+consumer's own, unrelated MCP server — survives every re-run untouched. For an entry that already exists
+under one of these names, only its `env`'s `MCP_GITLAB_HOST`/`MCP_GITLAB_PROJECT_ID`/`MCP_GITLAB_ROLE`
+keys (plus `MCP_GITLAB_REPO_LABEL`/`MCP_GITLAB_SECRETS_DIR` when a `--mcp-repo-label`/`--mcp-secrets-dir`
+value was actually given on that run) are refreshed to the coordinates just resolved — its own
+`command`/`args` are read once, at the moment the entry is first created, and never rewritten on any
+later run. This is what lets a consumer point a role's entry at a customized launch command and have it
+survive indefinitely, and it is also what lets THIS repository's OWN `.mcp.json` (source-tree path, no
+`.claude/` prefix — the one case that legitimately differs from an ordinary consumer) survive its own
+self-re-vendor unweakened, with no special case anywhere in the script for it.
+
+`bootstrap.sh` writes one entry for every role `.claude/tooling/mcp-gitlab/policy.cjs`'s `ROLES` export
+names — all seven, whether or not a given project actually dispatches that role (`workflow_overrides.md`
+§11 is a project's own routing choice, read nowhere in this generation step). An entry for a role a
+project never dispatches simply sits unused: nothing grants its tools to any session's `tools:`
+frontmatter (see "Tool allowlisting per role" below), and no PAT file for it needs to exist. The server
+name itself (`mcp-gitlab-<role>`) is what the tool names it exposes are namespaced under — see "Tool
+allowlisting per role" below.
+
+## Approval — why a registered server is still `⏸ Pending approval` (#301)
+
+**Registering a server in `.mcp.json` (above) is not the same as Claude Code trusting it.** A
+project-scoped MCP server a session has never been told to approve shows as `⏸ Pending approval` and is
+never connected to — every `mcp__mcp-gitlab-<role>__*` tool is simply absent, not merely erroring. This
+is normally closed by an interactive human dialog the first time a server is used; a **dispatched
+sub-session has no way to answer that dialog**, so an unapproved server means the role can do nothing
+through its only GitLab channel at all (`field-notes.md` §11's own account of the symptom and the
+mechanics behind it — read that first if this is a live incident, not this section).
+
+**Two separate, independently-required things, established empirically rather than assumed:**
+
+1. **This machine's own one-time workspace-trust decision for the target directory** — no file this
+   project owns can seed it. The remedy is ordinary and not agent-core-specific: run `claude`
+   interactively in the project directory at least once and accept its trust prompt, **before the first
+   dispatched sub-session** ever runs there. A fully automated pipeline that dispatches a role without
+   ever once opening an interactive session in that directory will hit this — it is the one gap this
+   project's own tooling cannot close, named here rather than left to be rediscovered as "broken
+   tokens".
+2. **Server pre-approval, once trust already holds.** `bootstrap.sh` closes this half itself: step 6
+   (`wire_settings_json()`, alongside its `gitlab-fence.cjs` wiring) writes the explicit
+   `mcp-gitlab-<role>` name list into the consumer's own COMMITTED `.claude/settings.json`
+   (`enabledMcpjsonServers`), read from the SAME `.claude/tooling/mcp-gitlab/policy.cjs` `ROLES` export
+   the `.mcp.json` generation above already uses — never a second, hand-typed role list. It is gated on
+   the IDENTICAL condition `gitlab-fence.cjs`'s own wiring uses (a committed `.mcp.json` at git HEAD
+   naming a determinable host): `ARMED`/`DISARMED`/`NOT wired`/`ARMING CHECK FAILED`, reported on every
+   run exactly like the fence lines above it. An existing, unrelated entry in `enabledMcpjsonServers` is
+   never touched — merged, not clobbered, the same discipline as every other write this script makes.
+
+**Why the committed file, not `.claude/settings.local.json`:** both were measured to work identically
+once workspace trust holds, and so were both `enabledMcpjsonServers` (explicit) and
+`enableAllProjectMcpServers` (blanket) — see `field-notes.md` §11 for the measurement. The committed,
+explicit form is used because it is the only one of the four that reaches a consumer through
+`bootstrap.sh` and survives a fresh clone: this project's own doctrine is that nothing widens silently,
+and a blanket flag would auto-approve whatever a future `.mcp.json` entry adds, unreviewed.
+
+**A dispatched sub-session (the Task tool) is covered by the outer, top-level session's own approval —
+it does not need, and cannot be given, one of its own.** Both gates above are read from the top-level
+session's own project directory, never from whatever working directory a dispatch prompt hands the
+sub-session; a linked worktree carries no settings/trust state of its own to seed (`field-notes.md` §7
+already documents everything else about that gap). Establish trust once, in the project's own top-level
+checkout, before the first dispatch — never inside a worktree.
 
 ## Role resolution — fixed at launch, never a call argument
 
@@ -133,6 +226,50 @@ allowlist stops a call from being *offered* at all; the PAT-file fail-stop above
 This registers the credential-custody half of session identity. On its own it does not stop a role from
 still reaching GitLab through a raw `glab`/`curl` call instead of the MCP tools it was just granted —
 closing that path is the fence below (#259).
+
+## Argument validation — a tool's `inputSchema` is enforced, not just documentation (#304)
+
+Every `tools/call` request's `arguments` are validated against the target tool's own `inputSchema`
+**before** its handler ever runs — `tooling/mcp-gitlab/schema-validate.cjs`, wired into
+`server.cjs`'s `handleToolsCall`. Before this (#304), a schema's own `additionalProperties: false` was
+documentation only: nothing in the server actually checked a call's arguments against it, so a handler
+that read its object argument field-by-field silently discarded whatever else the caller sent, and the
+caller read that as success. One such gap did not even discard the stray field — it persisted straight
+into the tracker (`policy.cjs`'s `validateDependsOnEntry` plus `serializeDependsOn`, which wrote a
+depends-on entry's raw JSON, unfiltered, into a Task/Issue description).
+
+**What a violation looks like to a caller.** A schema mismatch — an unrecognized key, a wrong type, a
+missing required field, a value outside a declared `enum` — is refused as a JSON-RPC `INVALID_PARAMS`
+error (the same bucket an unknown tool name already used), never forwarded to the handler. The message
+always names three things: the **tool**, the exact **field** (a dotted/bracketed path from the argument
+root, e.g. `entry.model.family` or `dependsOn[0].link`), and what was **expected** — enough for a caller
+to fix the call without reading this server's source. A tool's own domain-level refusal for the *same*
+fact (e.g. `report-schema.cjs`'s "an entry may only carry role/kind/model/started/ended plus the six
+token fields") stays in place as a **second line**, reachable only by code that calls that validator
+directly and bypasses this server entirely (e.g. this repository's own unit tests) — never reachable
+through a real `tools/call`, since the central check now refuses the same violation first.
+
+**The dialect is deliberately narrow — not a general JSON-Schema engine.** It covers exactly the
+keyword/type vocabulary this server's own `tools/*.cjs` schemas use: `type` (`object`/`array`/`string`/
+`integer`/`number`/`boolean`/`null`, singly or as a union array such as `['number', 'null']`),
+`properties`, `required`, `additionalProperties` (boolean only), `items` (a single nested schema, never
+a tuple form), and `enum`. `description` is always allowed and never inspected as a validation keyword.
+
+**What adding a new tool means for its schema.** `schema-validate.cjs` also runs a **startup self-check**
+(`assertSchemaSupported`, called once per registered tool by `server.cjs`'s own `loadTools`) that walks
+every tool's `inputSchema` and refuses to let the server start at all if any registered tool declares a
+construct this dialect does not cover — an unsupported keyword (`pattern`, `minimum`, `oneOf`/`anyOf`,
+a schema-shaped `additionalProperties`, a tuple-form `items`, ...) or an unknown `type` name. The
+failure is loud and specific: one stderr line naming the offending **tool** and the exact **construct**,
+never a stack trace, never a silent partial registry — the same "missing or invalid configuration"
+contract this server already applies to a malformed tool module. This is deliberate: a validator that
+silently *passed* a construct it does not understand would reproduce the exact defect #304 exists to
+fix — a promise of checking, without checking. In practice this means: if a new tool's schema needs a
+keyword the dialect does not yet cover, either restate the constraint in terms the dialect already
+supports, or extend `schema-validate.cjs` itself (both `assertSchemaSupported` and the runtime
+`validateValue` together, in the same change — teaching only one half either reintroduces the silent
+skip or makes every schema using the new keyword permanently unloadable) before that tool can ship at
+all. There is no way to register a tool whose schema this validator cannot actually enforce.
 
 ## The fence — denying direct GitLab access (#259)
 
@@ -274,13 +411,16 @@ fail-closed host discovery above shells out to it.
 
 ## Operations — reference index
 
-The server exports ~50 tools organized into operation families. Each family's detailed input schema,
+The server exports ~60 tools organized into operation families. Each family's detailed input schema,
 validation rules, and failure modes live in the tool module's own header comment under
 `tooling/mcp-gitlab/tools/` — this section names the families and their purpose, not the per-operation
 contract.
 
 **Work-item operations:** `work_item_create` (new Task/Issue); `work_item_update` (description, milestone);
-`work_item_get`, `work_item_list`, `work_item_children`; `item_block`/`item_unblock`; `item_close`/`item_reopen`;
+`work_item_get`, `work_item_list`, `work_item_children`; `item_block`/`item_unblock`; `item_close`/`item_reopen`
+(`item_close`'s Task arm also sweeps `handoff::done` off the item in the SAME request, if it still carries
+one — #302 — since nothing else can remove it once the item is closed; the Issue arm never carries that
+label, so it has nothing to sweep);
 `work_item_migrate_legacy` (one-off dry-run/real-run migration of the legacy `depends-on` prose format to
 `kekrop-depends-on/1` on currently-open items only).
 
@@ -295,24 +435,41 @@ exists, both would corrupt or rewrite label history); `labels_ensure` (project-l
 Task); `handoff_accept` (Architect's coupled removal and status advance).
 
 **Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`;
-`mr_label_verify` (ensure MR's label set matches its Task); `mr_discussions`, `mr_thread_create`,
+`mr_label_verify` (ensure MR's label set matches its Task); `mr_discussions` (counts only), `mr_thread_list`
+(every thread's own id, notes — author/createdAt/body/resolvable/resolved — and diff position, paginated;
+the read half `mr_thread_reply`/`mr_thread_resolve` need for their `discussionId`), `mr_thread_create`,
 `mr_thread_reply`, `mr_thread_resolve`.
 
 **Comment operations (on notes and discussion threads):** `comment_post`; `comment_update`; `comments_list`.
 
 **Branch operations:** `branch_create`, `branch_get`, `branch_delete`; `branch_compare`.
 
-**Tag and release operations:** `tag_create`; `release_create`.
+**Tag and release operations:** `tag_create`, `tag_delete`; `release_create`, `release_delete` (deletes
+only the Release object, never the underlying tag — call `tag_delete` separately for that).
 
 **Milestone operations:** `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`,
 `milestone_rename`, `milestone_close`.
 
-**Pipeline and job operations:** `pipeline_get`, `pipeline_list`; `job_log`.
+**Pipeline and job operations:** `pipeline_get`, `pipeline_list`, `pipeline_retry`; `job_log`, `job_retry`.
+
+**Project CI/CD variable operations (#288, Architect-only):** `variable_list` (values omitted — see its
+own header), `variable_get` (one named key, including its value), `variable_set` (create-or-update; the
+sent value is never echoed back). No delete tool exists in this family — recorded as a deliberate,
+written decision in each module's own header, not a silent absence. A bare `403` from any of the three
+is rewritten (`context.cjs`'s `withPermissionFloorHint`) to name the real cause — a project role below
+Maintainer, not a bad token (`field-notes.md` §6).
 
 **Parking operations (durable "waiting for user" state):** `park_ask`; `park_answer`.
 
 **Execution-report operations:** `report_open` (begin a Task's dispatch report); `report_get` (read);
-`report_append_dispatch` (add one dispatch session's details); `report_finalize` (close and format).
+`report_append_dispatch` (append one dispatch's live-recorded facts — role/kind/model/started; `ended`
+and the token split may be left open, for a dispatch still in flight — refuses an entry carrying any key
+other than that set, MR !331 review round 2, #302 fold-in: the same "refuse rather than silently drop a
+stray key" rule its sibling below already enforces on a patch); `report_patch_dispatch` (#302 — the
+two-beat scheme's second beat: closes an already-appended entry's `ended` and/or merges its measured
+token split, identified by `seq`, never appending a new entry — refuses a patch carrying any key other
+than `ended`/the six token fields); `report_finalize` (close and format — refuses while any
+`dispatches[]` entry is still open, naming the offending `seq`(s); #302, MR !331 review round 1).
 
 Validation rules and policy enforcement (which roles may call which tools, boundary checks on label
 names, legal status transitions) live in `tooling/mcp-gitlab/policy.cjs` — the single source for the

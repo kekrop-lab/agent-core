@@ -6,7 +6,7 @@
  * `depends-on` names at least one still-open bare-iid dependency or at
  * least one opaque reference; this tool is that mechanical act, never a
  * free-form label write (no tool in this whole family accepts a full label
- * set — field-notes.md §1's clobbering failure mode is removed by absence).
+ * set — the clobbering failure mode workflow.md §3 warns against is removed by absence).
  *
  * DELIBERATELY NO PRECONDITION BEYOND "the item exists": unlike
  * item_unblock (which computes readiness from depends-on before ever

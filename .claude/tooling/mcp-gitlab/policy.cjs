@@ -1,0 +1,1747 @@
+#!/usr/bin/env node
+// VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
+/*
+ * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
+ * refuses on, expressed as validated DATA rather than compiled into a
+ * request handler (#249). This is the foundation module of the
+ * `tooling/mcp-gitlab/` gateway (#248's Issue): #250 wires the JSON-RPC
+ * skeleton around it, #251 the GitLab HTTP client — neither is this file's
+ * concern, and this file makes no network call and defines no protocol
+ * shape of its own (Out of scope, #249's own Task text).
+ *
+ * Every validator here returns a plain object, NEVER a bare boolean: a
+ * refusal always names the rule that fired, the value that was rejected,
+ * and (where the rule is a finite set/graph) what would have been accepted
+ * — that object is what an agent reads and acts on, not a stack trace.
+ *
+ * No dependency beyond Node's own `fs` — same precedent as
+ * tooling/check-status-transitions.cjs and tooling/mine-severity.cjs: this
+ * is a library first (`module.exports`), with a small CLI wrapper so the
+ * table-driven shell oracle (tests/mcp-gitlab-policy.test.sh) can drive it
+ * exactly like those two scripts' own oracles do, one subcommand per rule
+ * area. `server.cjs` (#250) is expected to `require('./policy.cjs')`
+ * directly rather than shelling out to the CLI form — the CLI exists for
+ * the oracle, not as this module's primary interface.
+ *
+ * Usage (CLI form — see USAGE below, kept in sync by hand):
+ *   node tooling/mcp-gitlab/policy.cjs work-item-type <value>
+ *   node tooling/mcp-gitlab/policy.cjs kind <value>
+ *   node tooling/mcp-gitlab/policy.cjs model <family> <id>
+ *   node tooling/mcp-gitlab/policy.cjs status-transition <task|issue> <from> <to> [parkedFrom]
+ *       <from> is a status:: or issue:: label, or the literal "none" for
+ *       "freshly created, nothing carried yet" (checks entry states).
+ *       <to> may be the literal "none" for a Task only, meaning "close"
+ *       (workflow.md §3's terminal step: remove the current label, add
+ *       none) — Issue has no such removal-based terminal step (see
+ *       ISSUE_GRAPH below) and refuses <to>="none".
+ *       [parkedFrom] only matters when <from> is the Task park state
+ *       (status::awaiting-answer); omit it otherwise.
+ *   node tooling/mcp-gitlab/policy.cjs labels <task|issue> <comma,separated,labels>
+ *   node tooling/mcp-gitlab/policy.cjs depends-on-serialize [file]
+ *       Reads a JSON array of {"link":...,"kind":...} entries (stdin, or
+ *       <file> if given) and prints the fenced kekrop-depends-on/1 block.
+ *   node tooling/mcp-gitlab/policy.cjs depends-on-parse [file]
+ *       Reads text CONTAINING a fenced kekrop-depends-on/1 block (stdin, or
+ *       <file> if given) and prints the parsed-and-validated result as JSON.
+ *   node tooling/mcp-gitlab/policy.cjs render-description [file]
+ *       Reads a JSON object {"summary":...,"summaryLanguage":...,
+ *       "english":...,"dependsOn":[...]} (stdin, or <file>) and prints the
+ *       rendered description text.
+ *   node tooling/mcp-gitlab/policy.cjs parse-description [file]
+ *       Reads a rendered description text (stdin, or <file>) and prints the
+ *       parsed parts as JSON — a read never returns markdown, only parts.
+ *   node tooling/mcp-gitlab/policy.cjs tag-name <value>
+ *   node tooling/mcp-gitlab/policy.cjs task-branch <value>
+ *   node tooling/mcp-gitlab/policy.cjs release-branch <value>
+ *   node tooling/mcp-gitlab/policy.cjs permission <role> <tool> [argsJson] [contextJson]
+ *       Checks whether <role> may call tool <tool>, per the per-role
+ *       permission matrix (#262). <role> is the ALREADY-RESOLVED identity
+ *       the caller speaks for — this subcommand never derives one, and there
+ *       is no argument that lets a caller claim a different role than the
+ *       one it was invoked with. [argsJson]/[contextJson] are optional
+ *       inline compact-JSON objects (default `{}`): [argsJson] is the same
+ *       "arguments" object a real "tools/call" request would carry;
+ *       [contextJson] carries facts about THIS session that a narrowing rule
+ *       may need but that never travels as a call argument (e.g.
+ *       `{"ownTaskIid":262}` for the session's own assigned Task).
+ *   node tooling/mcp-gitlab/policy.cjs architect-only-consistency [optionsJson]
+ *       Asserts ARCHITECT_ONLY_TOOLS agrees with the actual enforcement data
+ *       (READ_TOOLS + ROLE_TOOL_MATRIX) in BOTH directions (#257 review, MR
+ *       !282, Major finding — see the Design notes bullet below). [optionsJson]
+ *       is an optional inline compact-JSON object (default `{}`) with any of
+ *       `toolNames` (a real tool-name inventory to check for staleness by
+ *       omission — the oracle supplies this from tools/*.cjs; omitted or `[]`
+ *       skips that direction), `readTools`, `roleToolMatrix`,
+ *       `architectOnlyTools` (each overriding the module's own real constant,
+ *       for the oracle to synthesize a deliberately-inconsistent scenario
+ *       without ever editing this file's own data).
+ *   node tooling/mcp-gitlab/policy.cjs tool-modules-consistency [optionsJson]
+ *       Asserts every tool name named in READ_TOOLS, ARCHITECT_ONLY_TOOLS or
+ *       any ROLE_TOOL_MATRIX entry has a REAL, registered tools/*.cjs module
+ *       behind it (#270 — the permanent form of the sweep that found
+ *       mr_label_verify routed with no module ever registered for it).
+ *       [optionsJson] is an optional inline compact-JSON object (default
+ *       `{}`) with any of `toolNames` (the real tool-name inventory to check
+ *       against — REQUIRED for this check to do anything; omitted or `[]`
+ *       skips it entirely), `readTools`, `roleToolMatrix`,
+ *       `architectOnlyTools` (each overriding the module's own real
+ *       constant, same convention as architect-only-consistency above).
+ *
+ *   Every subcommand prints exactly one line of compact JSON to stdout and
+ *   exits 0 (a REFUSAL is a normal, successful CLI invocation — it is the
+ *   printed `"ok":false` that carries the verdict, exactly like every other
+ *   validator return value in this module). The CLI exits non-zero only on
+ *   its OWN usage error (unknown subcommand, missing required argument, or
+ *   unparsable JSON input) — never to encode a policy refusal.
+ *
+ * Design notes the oracle's table depends on, recorded here rather than
+ * only in a Task description that will not ship with this file:
+ *
+ *   - Two status graphs (TASK_GRAPH, ISSUE_GRAPH), each declaring its own
+ *     entryStates, transitions and terminal handling — see their own
+ *     comments below for why they differ in shape (Task can be closed by
+ *     removing its status label with no replacement; Issue's terminal
+ *     state, `issue::resolved`, is a label that is REACHED and kept, never
+ *     removed). Both graphs are the SAME tables workflow.md documents:
+ *     TASK_GRAPH's — §3's "Allowed transitions" — and ISSUE_GRAPH's — §2's
+ *     "Issue status lifecycle" (#265) — this module implements each, it does
+ *     not redefine either.
+ *   - TASK_GRAPH's non-park transitions are bound to
+ *     tooling/check-status-transitions.cjs's own ALLOWED_TRANSITIONS table
+ *     by `require`, never hand-copied (#249's own Task text) — the two
+ *     modules read the SAME object, so a future edit to the table cannot
+ *     make them disagree silently. ISSUE_GRAPH has no analogous checker
+ *     module to require — workflow.md §2's table is transcribed here by
+ *     hand, kept in sync only by an editor of either file re-reading the
+ *     other, exactly like PROJECT_CONFIG_SCHEMA's own drift note below.
+ *   - `depends-on` is serialized as a fenced code block whose INFO STRING
+ *     (the text right after the opening ``` fence) carries the schema tag
+ *     `kekrop-depends-on/1`, and whose body is a single-line compact JSON
+ *     array — never pretty-printed, so a round trip's exact text is
+ *     trivial to assert in a shell oracle without a JSON-aware diff tool.
+ *   - The description schema's "two required parts" (English body + the
+ *     project-language summary) collapse to ONE body in the English case
+ *     (workflow.md §2: "When it resolves to English, descriptions are
+ *     plain English — no block"). Since a single rendered body cannot carry
+ *     two independent English texts, renderDescription REFUSES up front
+ *     when summaryLanguage is "en" and summary !== english, rather than
+ *     silently dropping one of them — this is what makes
+ *     parse(render(x)) recover x exactly in the English case too.
+ *   - Role permissions (#262) are a SEPARATE data shape from every rule
+ *     above: they gate WHO may call a tool at all, never what a call's own
+ *     payload must look like. The default posture is DENY — a tool absent
+ *     from a role's own matrix entry is refused, so a brand-new tool added
+ *     to the server later cannot silently widen any role's authority; only
+ *     the Architect gets blanket access. `checkToolPermission` never learns
+ *     the caller's role itself — the caller (the eventual server-side
+ *     enforcement point, out of THIS Task's scope — see "Out of scope"
+ *     below) supplies an already-resolved role string, exactly like every
+ *     other validator here is handed already-parsed data rather than asked
+ *     to go fetch it. Two Architect-only, illustrative tool names
+ *     (`status_transition`, `mr_merge`) are deliberately named in
+ *     TOOL_SUGGESTIONS despite not being registered by any tool module yet:
+ *     they exist only so a refusal on them can name the Architect-only
+ *     operation methodology already reserves (workflow.md §3, §6) as "what
+ *     you should have called instead" — not a claim that those tools exist.
+ *   - ARCHITECT_ONLY_TOOLS (#257) is a documented INVENTORY, not itself
+ *     consulted by checkToolPermission — the default-deny posture already
+ *     refuses any of its six names for every non-Architect role, via
+ *     READ_TOOLS/ROLE_TOOL_MATRIX alone. Left alone, that makes the list
+ *     pure decoration: nothing stops it from drifting away from what it
+ *     claims to describe (#257 review, MR !282, Major finding — the same
+ *     "documentation asserts one thing, enforcement does another" class
+ *     already reworked twice in this epic, #249 and #262). checkArchitect-
+ *     OnlyToolsConsistency (below) makes the claim an enforced invariant
+ *     instead of a comment: it fails if a name in ARCHITECT_ONLY_TOOLS is
+ *     nonetheless reachable by some non-Architect role (the list would be
+ *     lying), or if a genuinely registered tool name unreachable by any
+ *     non-Architect role is missing from ARCHITECT_ONLY_TOOLS (the list has
+ *     gone stale by omission). It is a pure function over explicit,
+ *     optionally-overridden data — never reading the filesystem or
+ *     `require()`-ing a tool module itself — so the oracle
+ *     (tests/mcp-gitlab-permissions.test.sh) can synthesize a deliberately
+ *     inconsistent scenario in either direction without ever editing this
+ *     file's own READ_TOOLS/ROLE_TOOL_MATRIX/ARCHITECT_ONLY_TOOLS, and can
+ *     separately feed it the REAL tool-name inventory (read from
+ *     tools/*.cjs) to check the actual, current wiring.
+ *   - The machine-readable project-values file this Task's Scope names
+ *     (".claude/mcp-gitlab.json or equivalent") is represented here only as
+ *     a SCHEMA + loader (PROJECT_CONFIG_SCHEMA, validateProjectConfig,
+ *     loadProjectConfig) — creating that file for THIS repository's own
+ *     `.claude/` is deliberately not done by this Task (its dispatch scope
+ *     is this file plus its own test file); drift note, one line, per the
+ *     Task's own ask: this loader treats every field as a value TRANSCRIBED
+ *     BY HAND from project_params.md's prose tables into the JSON file —
+ *     nothing here parses project_params.md itself, so the two can only be
+ *     kept in sync by a human/Architect edit to both at once, never by
+ *     construction.
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+// The SAME table core/workflow.md §3 documents and
+// tooling/check-status-transitions.cjs (#233) already implements — bound by
+// `require`, never hand-copied (see header comment above).
+const { ALLOWED_TRANSITIONS: TASK_TRANSITIONS } = require(
+  path.join(__dirname, '..', 'check-status-transitions.cjs'),
+);
+
+// ---------------------------------------------------------------------------
+// Small refusal-shape helpers — every validator below returns one of these
+// two shapes, never a bare boolean.
+// ---------------------------------------------------------------------------
+
+function ok(rule, extra) {
+  return Object.assign({ ok: true, rule }, extra || {});
+}
+
+function refuse(rule, reason, extra) {
+  return Object.assign({ ok: false, rule, reason }, extra || {});
+}
+
+// ---------------------------------------------------------------------------
+// Enums: work-item type, kind::, model family
+// ---------------------------------------------------------------------------
+
+const WORK_ITEM_TYPES = ['Issue', 'Task'];
+
+function validateWorkItemType(value) {
+  if (WORK_ITEM_TYPES.includes(value)) return ok('work-item-type', { value });
+  return refuse('work-item-type', `"${value}" is not a recognized work-item type`, {
+    value,
+    allowed: WORK_ITEM_TYPES,
+  });
+}
+
+// The portable, minimal-and-mandatory `kind::` set this repository owns
+// (workflow.md §2) — a consumer MAY add its own, with the user's approval,
+// recorded in its own project_params.md; that addition is a project VALUE
+// this module cannot see, so it is out of this enum's scope by design, not
+// an oversight.
+const KIND_VALUES = ['chore', 'feature', 'bug'];
+
+function validateKind(value) {
+  if (KIND_VALUES.includes(value)) return ok('kind', { value });
+  return refuse('kind', `"${value}" is not in the portable kind:: set`, {
+    value,
+    allowed: KIND_VALUES,
+  });
+}
+
+// Model FAMILY is a closed enum; the exact model id is carried separately as
+// a free string precisely so a new model release under an existing family
+// never invalidates this enum (#249's own Task text).
+const MODEL_FAMILIES = ['sonnet', 'opus', 'haiku', 'fable'];
+
+function validateModel(value) {
+  const family = value && value.family;
+  const id = value && value.id;
+  if (!MODEL_FAMILIES.includes(family)) {
+    return refuse('model-family', `"${family}" is not a recognized model family`, {
+      family,
+      id,
+      allowed: MODEL_FAMILIES,
+    });
+  }
+  if (typeof id !== 'string' || id.trim() === '') {
+    return refuse('model-id', 'model id must be a non-empty free string', { family, id });
+  }
+  return ok('model', { family, id });
+}
+
+// ---------------------------------------------------------------------------
+// Status graphs — Task (status::*) and Issue (issue::*)
+// ---------------------------------------------------------------------------
+
+const STATUS_PARK_LABEL = 'status::awaiting-answer';
+
+// Task: entry state is `status::backlog` — the one state workflow.md §3
+// itself calls the accepted-not-started starting point, and the one
+// §7's follow-up rule names explicitly ("status::backlog ... never
+// status::ready — nobody has agreed it yet"). Transitions come from
+// tooling/check-status-transitions.cjs's ALLOWED_TRANSITIONS (bound, not
+// copied). The park state (status::awaiting-answer) is handled specially,
+// not as a fixed table row, because its legal RESUME edge is a per-Task,
+// per-park fact (the specific stage it was parked from), never a static
+// edge in the table — same reasoning check-status-transitions.cjs's own
+// header comment gives for treating it outside ALLOWED_TRANSITIONS. Task
+// has NO terminal status LABEL: closing removes the current one and adds
+// none (workflow.md §3's terminal step) — represented here as `to === null`
+// being legal from any non-null, non-park `from`.
+const TASK_GRAPH = {
+  itemType: 'task',
+  entryStates: ['status::backlog'],
+  transitions: TASK_TRANSITIONS,
+  parkLabel: STATUS_PARK_LABEL,
+  removalTerminal: true, // closing removes the label, adds nothing
+};
+
+// Issue: workflow.md §2's "Issue status lifecycle" (#265) documents this
+// table explicitly — entry state, allowed transitions, terminal handling —
+// the same way §3 documents TASK_GRAPH's. This is that SAME table, kept in
+// sync by hand (see the file header's Design notes bullet on why ISSUE_GRAPH
+// has no `require`-bound checker module the way TASK_GRAPH does): a linear
+// backlog -> planned -> resolved route (each stage may also skip straight to
+// resolved, since nothing says planning is mandatory), entering at
+// `issue::backlog` and terminating by REACHING `issue::resolved` — kept on
+// the item, never removed, unlike Task's remove-on-close terminal step.
+const ISSUE_GRAPH = {
+  itemType: 'issue',
+  entryStates: ['issue::backlog'],
+  transitions: {
+    'issue::backlog': ['issue::planned', 'issue::resolved'],
+    'issue::planned': ['issue::resolved'],
+  },
+  parkLabel: null, // workflow.md never names an issue::awaiting-answer state
+  removalTerminal: false, // resolved is reached and kept, never removed
+  terminalState: 'issue::resolved',
+};
+
+function graphFor(itemType) {
+  if (itemType === 'task') return TASK_GRAPH;
+  if (itemType === 'issue') return ISSUE_GRAPH;
+  return null;
+}
+
+/**
+ * Validates one proposed status transition against the named graph.
+ *   from: a status:: or issue:: label currently on the item, or `null` for
+ *         "freshly created, nothing carried yet" (checks entry states).
+ *   to:   the label being added, or `null` for Task's removal-based close
+ *         (illegal for Issue — see ISSUE_GRAPH.removalTerminal).
+ *   parkedFrom: only consulted when `from` is the Task graph's park label;
+ *         the specific stage the Task was parked from. Unlike
+ *         check-status-transitions.cjs's own retrospective audit (which
+ *         treats an unrecoverable parkedFrom as "not flagged" — it is
+ *         auditing history it cannot always fully reconstruct), THIS
+ *         validator gates a transition about to happen: an unsupplied
+ *         parkedFrom on a resume attempt is refused, not waved through,
+ *         because granting an ungated resume risks landing on an arbitrary
+ *         stage.
+ */
+function validateStatusTransition(itemType, { from, to, parkedFrom } = {}) {
+  const graph = graphFor(itemType);
+  if (!graph) {
+    return refuse('status-transition', `"${itemType}" is not a recognized item type for a status graph`, {
+      itemType,
+      allowed: ['task', 'issue'],
+    });
+  }
+
+  // Entry check: nothing carried yet.
+  if (from === null || from === undefined) {
+    if (graph.entryStates.includes(to)) {
+      return ok('status-transition', { itemType, from: null, to });
+    }
+    return refuse('status-transition', `"${to}" is not an entry state for ${itemType}`, {
+      itemType,
+      from: null,
+      to,
+      allowed: graph.entryStates,
+    });
+  }
+
+  // Recognized-state check: from here on `from` is non-null, so it must name
+  // a real state of THIS graph before it is allowed to fall into the Close
+  // and Park branches below — neither of those branches inspects `from`
+  // against the graph itself (they key off `to`), so a bogus/typo'd `from`
+  // (e.g. "status::bogus-typo") previously fell through as a silent "ok"
+  // instead of being refused (mcp-gitlab review, MR !273, Major finding on
+  // this function). A recognized state is: an entry state, a key of the
+  // transition table (i.e. it has at least one outgoing edge), the park
+  // label, or the graph's own terminal state if it declares one (a terminal
+  // state such as issue::resolved has no outgoing edge and so is never a
+  // `transitions` key — omitting it here would misreport a legitimate
+  // terminal `from` as "not recognized" instead of falling through to the
+  // graph's real answer, e.g. ISSUE_GRAPH's "no removal-based terminal step").
+  const knownStates = graph.entryStates
+    .concat(Object.keys(graph.transitions))
+    .concat(graph.parkLabel ? [graph.parkLabel] : [])
+    .concat(graph.terminalState ? [graph.terminalState] : []);
+  if (!knownStates.includes(from)) {
+    return refuse('status-transition', `"${from}" is not a recognized ${itemType} status`, {
+      itemType,
+      from,
+      to,
+      allowed: Array.from(new Set(knownStates)),
+    });
+  }
+
+  // Close: Task only, removal-based, legal from any non-null, non-park from.
+  if (to === null || to === undefined) {
+    if (!graph.removalTerminal) {
+      return refuse(
+        'status-transition',
+        `${itemType} has no removal-based terminal step — reach ${graph.terminalState || 'its terminal label'} instead`,
+        { itemType, from, to: null },
+      );
+    }
+    if (from === graph.parkLabel) {
+      return refuse('status-transition', `cannot close directly from the park state (${graph.parkLabel}) — resume first`, {
+        itemType,
+        from,
+        to: null,
+      });
+    }
+    return ok('status-transition', { itemType, from, to: null });
+  }
+
+  // Park: any non-null, non-already-parked stage may park (Task only).
+  if (to === graph.parkLabel) {
+    if (from === graph.parkLabel) {
+      return refuse('status-transition', 'already parked — cannot park from the park state itself', {
+        itemType,
+        from,
+        to,
+      });
+    }
+    return ok('status-transition', { itemType, from, to });
+  }
+
+  // Resume: from the park state, legal ONLY back to the exact parkedFrom.
+  if (from === graph.parkLabel) {
+    if (parkedFrom === null || parkedFrom === undefined) {
+      return refuse('status-transition', 'resume from the park state requires an explicit parkedFrom', {
+        itemType,
+        from,
+        to,
+      });
+    }
+    if (to === parkedFrom) {
+      return ok('status-transition', { itemType, from, to });
+    }
+    return refuse('status-transition', `resume from ${graph.parkLabel} must return to ${parkedFrom}, not ${to}`, {
+      itemType,
+      from,
+      to,
+      allowed: [parkedFrom],
+    });
+  }
+
+  // Ordinary edge: looked up in the graph's own transition table.
+  const legal = graph.transitions[from] || [];
+  if (legal.includes(to)) {
+    return ok('status-transition', { itemType, from, to });
+  }
+  return refuse('status-transition', `${from} -> ${to} is not a legal transition for ${itemType}`, {
+    itemType,
+    from,
+    to,
+    allowed: legal,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Label rules
+// ---------------------------------------------------------------------------
+
+const REPO_LABEL_RE = /^repo::/;
+const KIND_LABEL_RE = /^kind::/;
+const STATUS_LABEL_RE = /^status::/;
+const ISSUE_STATUS_LABEL_RE = /^issue::/;
+const BLOCKED_LABEL = 'blocked';
+
+/**
+ * Structural label-set rules (workflow.md §2's vocabulary plus #249's own
+ * Task text): exactly one status:: or issue:: label (matching the item type),
+ * exactly one repo::*, exactly one kind::. `module::*` and any other label
+ * carry no structural rule (workflow_overrides.md §2 — this repository has
+ * none, but a consumer's module::* labels are still free-form here).
+ * `blocked`'s OWN rule ("not a free label but the output of the
+ * block/unblock operation") is deliberately not enforced by counting here
+ * — see deriveBlocked() below, which is how a caller computes whether
+ * `blocked` belongs on the item at all, rather than this function silently
+ * accepting or rejecting whatever presence a caller happened to pass in.
+ */
+function validateLabelSet(itemType, labels) {
+  const graph = graphFor(itemType);
+  if (!graph) {
+    return refuse('label-set', `"${itemType}" is not a recognized item type`, {
+      itemType,
+      allowed: ['task', 'issue'],
+    });
+  }
+  const list = Array.isArray(labels) ? labels : [];
+  const violations = [];
+
+  const statusRe = itemType === 'task' ? STATUS_LABEL_RE : ISSUE_STATUS_LABEL_RE;
+  const statusMatches = list.filter((l) => statusRe.test(l));
+  if (statusMatches.length !== 1) {
+    violations.push({
+      rule: itemType === 'task' ? 'exactly-one-status' : 'exactly-one-issue-status',
+      detail: `found ${statusMatches.length}: ${JSON.stringify(statusMatches)}`,
+    });
+  }
+
+  const repoMatches = list.filter((l) => REPO_LABEL_RE.test(l));
+  if (repoMatches.length !== 1) {
+    violations.push({ rule: 'exactly-one-repo', detail: `found ${repoMatches.length}: ${JSON.stringify(repoMatches)}` });
+  }
+
+  const kindMatches = list.filter((l) => KIND_LABEL_RE.test(l));
+  if (kindMatches.length !== 1) {
+    violations.push({ rule: 'exactly-one-kind', detail: `found ${kindMatches.length}: ${JSON.stringify(kindMatches)}` });
+  }
+
+  if (violations.length === 0) return ok('label-set', { itemType, labels: list });
+  return refuse('label-set', 'one or more structural label rules violated', { itemType, labels: list, violations });
+}
+
+/**
+ * `blocked` is never set/removed as a free label — it is the OUTPUT of this
+ * computation (workflow.md §3): blocked whenever at least one internal
+ * (task/issue) dependency is not yet in `closedInternalIids`, or at least
+ * one external (opaque) dependency is present at all (an opaque reference
+ * always counts as open — it is never resolved mechanically, ever).
+ * Pure/offline by construction (#249's own "Out of scope: network"):
+ * `closedInternalIids` is supplied by the caller (the GitLab client, #251's
+ * concern), never fetched here.
+ */
+function deriveBlocked(dependsOnList, closedInternalIids) {
+  const closed = new Set((closedInternalIids || []).map(String));
+  const list = Array.isArray(dependsOnList) ? dependsOnList : [];
+  const openInternal = list.filter((e) => e && (e.kind === 'task' || e.kind === 'issue') && !closed.has(String(e.link)));
+  const external = list.filter((e) => e && e.kind === 'external');
+  const blocked = openInternal.length > 0 || external.length > 0;
+  return {
+    blocked,
+    label: BLOCKED_LABEL,
+    openInternal,
+    external,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// depends-on — fixed serialization, schema kekrop-depends-on/1
+// ---------------------------------------------------------------------------
+
+const DEPENDS_ON_SCHEMA = 'kekrop-depends-on/1';
+const DEPENDS_ON_KINDS = ['task', 'issue', 'external'];
+
+/**
+ * Validates ONE depends-on entry's shape. Internal (`task`/`issue`) links
+ * are validated for shape only here — existence against this project's own
+ * tracker is a network concern, out of this module's scope (#251's
+ * client); this module hands the caller a clean list to resolve. External
+ * links are validated for shape only, PERIOD — they are never resolved,
+ * under any condition (workflow.md §7).
+ */
+function validateDependsOnEntry(entry) {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+    return refuse('depends-on-entry', 'entry must be an object with "link" and "kind"', { entry });
+  }
+  const { link, kind } = entry;
+  if (!DEPENDS_ON_KINDS.includes(kind)) {
+    return refuse('depends-on-entry', `"${kind}" is not a recognized depends-on kind`, {
+      entry,
+      allowed: DEPENDS_ON_KINDS,
+    });
+  }
+  if (kind === 'external') {
+    if (typeof link !== 'string' || link.trim() === '') {
+      return refuse('depends-on-entry', 'an external link must be a non-empty string (never resolved, shape only)', {
+        entry,
+      });
+    }
+    return ok('depends-on-entry', { entry });
+  }
+  // task | issue — a bare iid of THIS project.
+  if (!Number.isInteger(link) || link <= 0) {
+    return refuse('depends-on-entry', `a "${kind}" link must be a positive integer bare iid`, { entry });
+  }
+  return ok('depends-on-entry', { entry });
+}
+
+function validateDependsOnList(list) {
+  if (!Array.isArray(list)) {
+    return refuse('depends-on-list', 'depends-on must be a JSON array ([] means "none", written explicitly)', {
+      value: list,
+    });
+  }
+  const errors = [];
+  list.forEach((entry, index) => {
+    const result = validateDependsOnEntry(entry);
+    if (!result.ok) errors.push(Object.assign({ index }, result));
+  });
+  if (errors.length > 0) {
+    return refuse('depends-on-list', 'one or more entries failed validation', { value: list, errors });
+  }
+  return ok('depends-on-list', { value: list });
+}
+
+const DEPENDS_ON_FENCE_RE = new RegExp(
+  '```' + DEPENDS_ON_SCHEMA.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\n([\\s\\S]*?)\\n```',
+);
+
+/**
+ * Serializes a validated depends-on list as the fixed fenced block: the
+ * fence's own INFO STRING carries the schema tag, the body is compact
+ * (single-line) JSON — never pretty-printed, so round-tripping is a plain
+ * string comparison for the oracle. Throws (via a refusal-shaped Error,
+ * see wrapOrThrow below) rather than silently serializing invalid data.
+ */
+function serializeDependsOn(list) {
+  const validation = validateDependsOnList(list);
+  if (!validation.ok) return validation;
+  const body = JSON.stringify(list);
+  const text = '```' + DEPENDS_ON_SCHEMA + '\n' + body + '\n```';
+  return ok('depends-on-serialize', { text });
+}
+
+/**
+ * Extracts and parses the fenced kekrop-depends-on/1 block out of a larger
+ * text (a full rendered description, or just the block itself). The block
+ * is REQUIRED to be present — "[] means none and is written explicitly"
+ * (#249's own Task text): a description with no depends-on block at all is
+ * a refusal, never silently treated as "none".
+ */
+function parseDependsOn(text) {
+  if (typeof text !== 'string') {
+    return refuse('depends-on-parse', 'input must be a string', { value: text });
+  }
+  const match = DEPENDS_ON_FENCE_RE.exec(text);
+  if (!match) {
+    return refuse('depends-on-parse', `no fenced ${DEPENDS_ON_SCHEMA} block found — "none" must still be written explicitly as []`, {});
+  }
+  let list;
+  try {
+    list = JSON.parse(match[1]);
+  } catch (e) {
+    return refuse('depends-on-parse', `fenced block body is not valid JSON: ${e.message}`, { raw: match[1] });
+  }
+  const validation = validateDependsOnList(list);
+  if (!validation.ok) return refuse('depends-on-parse', 'parsed block failed depends-on validation', { validation });
+  return ok('depends-on-parse', { value: list, matchedText: match[0] });
+}
+
+// ---------------------------------------------------------------------------
+// Legacy depends-on tolerance (#263) — READ side. PERMANENT, not a
+// migration bridge to delete later: every item created before #249 wrote
+// its dependency as free text — `depends-on: <comma list>` (or
+// `depends-on: none`) on its own line, sometimes with no such line at all,
+// sometimes with the phrase folded into an ordinary sentence instead of its
+// own line (unparseable prose). A read must tell these four shapes apart
+// rather than ever collapsing an unknown one down to the same `[]` an
+// explicit "none" produces — that is exactly the fabrication this project
+// already refused once (the "no invented summary/none" precedent this
+// Task's own text restates for this field: "absent and empty are different
+// facts"). WRITE tolerance is the opposite of this and needs no code here:
+// work_item_create/work_item_update already require `dependsOn` as a
+// fully-specified, schema-valid array whenever they touch a description at
+// all (never a partial set — see work-item-update.cjs) — a raw legacy
+// string has never been able to reach GitLab through those two tools. The
+// one place a genuine legacy value is ever given a chance to become a
+// write is the one-off migration tool
+// (tools/work-item-migrate-legacy.cjs); it calls `classifyLegacyDependsOn`
+// below to decide, per item, whether it can resolve a real
+// `renderDescription` call or must refuse and report the item by name —
+// never guess (see that file's own header).
+// ---------------------------------------------------------------------------
+
+// A legacy `depends-on:` line lives on its own line (case-insensitive
+// label); this project's own live history shows a bare-integer list
+// ("252, 259") or the literal "none" — never workflow.md's later `#<n>`
+// convention, which postdates every item this module has actually had to
+// read.
+const LEGACY_DEPENDS_ON_LINE_RE = /^[ \t]*depends-on:[ \t]*(.*)$/im;
+const LEGACY_BARE_IID_TOKEN_RE = /^#?(\d+)$/;
+const LEGACY_OPAQUE_TOKEN_RE = /^[A-Za-z0-9_][A-Za-z0-9_.\-/]*#\d+$/;
+
+/**
+ * Blanks out fenced and inline code spans, LENGTH-PRESERVING (every removed
+ * character becomes a space), so a later regex's `.index` still lines up
+ * with the original text. Exists because a description that merely
+ * DISCUSSES this convention — e.g. this very Task's own parent Issue #248,
+ * "Task #224 carries a prose `depends-on:` no machine can parse" — quotes
+ * the field name inside backticks; without stripping, that quotation reads
+ * as a false-positive legacy value on an item that in truth has none at
+ * all (measured live against #248 while building this function — see
+ * `tests/mcp-gitlab-legacy.test.sh`). A real legacy `depends-on:` line, in
+ * every item this repository has ever actually carried, is never itself
+ * written inside a code span.
+ */
+function stripCodeSpans(text) {
+  return text.replace(/```[\s\S]*?```/g, (m) => ' '.repeat(m.length)).replace(/`[^`\n]*`/g, (m) => ' '.repeat(m.length));
+}
+
+/**
+ * Parses the VALUE half of a legacy `depends-on:` line (the text after the
+ * colon) into structured entries, or reports it unparseable (`ok:false`) —
+ * never a partial/best-guess result. A bare iid's kind is reported as
+ * "unresolved", NEVER guessed as "task" or "issue": this module makes no
+ * network call (file header, `policy.cjs`'s own top comment), so which of
+ * the two a given iid actually is is not a fact this function can know —
+ * resolving it against the live project is the migration tool's job, not
+ * this pure classifier's.
+ */
+function parseLegacyDependsOnValue(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (value === '') return { ok: false };
+  if (value.toLowerCase() === 'none') return { ok: true, empty: true, entries: [] };
+  const tokens = value.split(',').map((t) => t.trim());
+  const entries = [];
+  for (const token of tokens) {
+    if (token === '') return { ok: false };
+    const bare = LEGACY_BARE_IID_TOKEN_RE.exec(token);
+    if (bare) {
+      entries.push({ link: Number(bare[1]), kind: 'unresolved' });
+      continue;
+    }
+    if (LEGACY_OPAQUE_TOKEN_RE.test(token)) {
+      entries.push({ link: token, kind: 'external' });
+      continue;
+    }
+    return { ok: false };
+  }
+  return { ok: true, empty: false, entries };
+}
+
+/**
+ * Classifies a full description text's legacy depends-on state. Returns
+ * exactly one of four shapes, always `{format, entries, raw}`:
+ *   - `{format:'legacy-none', entries:[], raw}` — an explicit "none".
+ *   - `{format:'legacy-list', entries:[...], raw}` — a parseable list
+ *     (bare-iid entries carry `kind:'unresolved'` — see
+ *     `parseLegacyDependsOnValue` above).
+ *   - `{format:'legacy-prose', entries:null, raw}` — the word "depends-on:"
+ *     appears in the text SOMEWHERE (its own line or mid-sentence) but the
+ *     value could not be parsed cleanly — `entries` stays `null`, never a
+ *     guessed `[]`.
+ *   - `{format:'absent', entries:null, raw:null}` — no "depends-on" text
+ *     anywhere at all. Deliberately distinct from `legacy-none`: "nothing
+ *     was ever written" and "none was written explicitly" are different
+ *     facts (#263's own Task text) and must never collapse into one
+ *     another.
+ */
+function classifyLegacyDependsOn(text) {
+  const body = typeof text === 'string' ? text : '';
+  const stripped = stripCodeSpans(body);
+  const lineMatch = LEGACY_DEPENDS_ON_LINE_RE.exec(stripped);
+  if (lineMatch) {
+    const parsed = parseLegacyDependsOnValue(lineMatch[1]);
+    const raw = lineMatch[0].trim();
+    if (parsed.ok) {
+      return { format: parsed.empty ? 'legacy-none' : 'legacy-list', entries: parsed.entries, raw };
+    }
+    return { format: 'legacy-prose', entries: null, raw };
+  }
+  // "depends-on:" mentioned mid-paragraph rather than on its own line (e.g.
+  // "... depends-on: kekrop-lab/x#12 (closed — ...). Blocks ...") — still a
+  // real legacy value, still never mechanically parseable, still reported
+  // rather than silently treated as absent. A short context window around
+  // the match gives a human enough to act on without claiming a parse.
+  const mention = /depends-on\s*:/i.exec(stripped);
+  if (mention) {
+    const start = Math.max(0, mention.index - 40);
+    const end = Math.min(stripped.length, mention.index + 80);
+    return { format: 'legacy-prose', entries: null, raw: stripped.slice(start, end).trim() };
+  }
+  return { format: 'absent', entries: null, raw: null };
+}
+
+// ---------------------------------------------------------------------------
+// Description schema — English body + project-language summary, rendered
+// ---------------------------------------------------------------------------
+
+const DESCRIPTION_HEADER_RE = /^\*\*([A-Za-z]{2,}):\*\*[ \t]*([\s\S]*?)\n\n---\n\n([\s\S]*)$/;
+// Same language-header pattern, but not anchored to the start of the text —
+// a legacy item's `**RU:**`/`---` split is not always the very first thing
+// in the description (e.g. a legacy `depends-on:` line, or a "Dependency
+// note" paragraph, sits ABOVE it). Used only by the legacy-tolerant path
+// below; the strict `parseDescription`/`renderDescription` pair keeps the
+// anchored version, since every description this project's own tools
+// render always puts the header at position 0.
+const DESCRIPTION_HEADER_SEARCH_RE = /\*\*([A-Za-z]{2,}):\*\*[ \t]*([\s\S]*?)\n\n---\n\n([\s\S]*)$/;
+
+/**
+ * Renders a description from its two REQUIRED parts (workflow.md §2) plus
+ * the depends-on block. Neither part may be omitted — this function never
+ * accepts a raw description string. See the file header comment for why
+ * the English-language case additionally requires summary === english.
+ */
+function renderDescription({ summary, summaryLanguage, english, dependsOn } = {}) {
+  if (typeof summary !== 'string' || summary.trim() === '') {
+    return refuse('description-render', 'summary is required and must be a non-empty string', {});
+  }
+  if (typeof summaryLanguage !== 'string' || summaryLanguage.trim() === '') {
+    return refuse('description-render', 'summaryLanguage is required and must be a non-empty string', {});
+  }
+  if (typeof english !== 'string' || english.trim() === '') {
+    return refuse('description-render', 'english is required and must be a non-empty string', {});
+  }
+  const dependsOnResult = serializeDependsOn(dependsOn);
+  if (!dependsOnResult.ok) return refuse('description-render', 'dependsOn failed validation', { dependsOnResult });
+
+  const lang = summaryLanguage.toLowerCase();
+  let body;
+  if (lang === 'en') {
+    if (summary !== english) {
+      return refuse(
+        'description-render',
+        'summaryLanguage is "en" but summary !== english — a single rendered body cannot carry two independent English texts',
+        { summary, english },
+      );
+    }
+    body = english;
+  } else {
+    body = `**${lang.toUpperCase()}:** ${summary}\n\n---\n\n${english}`;
+  }
+
+  const text = `${body}\n\n${dependsOnResult.text}`;
+  return ok('description-render', { text });
+}
+
+/**
+ * Parses a rendered description back into its parts — a read returns the
+ * parts, never markdown (#249's own Task text). The depends-on block is
+ * extracted first (and is REQUIRED — see parseDependsOn); the remainder is
+ * checked against the language-header pattern, falling back to "plain
+ * English, no block" per workflow.md §2.
+ */
+function parseDescription(text) {
+  if (typeof text !== 'string') {
+    return refuse('description-parse', 'input must be a string', { value: text });
+  }
+  const dependsOnResult = parseDependsOn(text);
+  if (!dependsOnResult.ok) return refuse('description-parse', 'depends-on block missing or invalid', { dependsOnResult });
+
+  const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/\n+$/, '');
+
+  const headerMatch = DESCRIPTION_HEADER_RE.exec(body);
+  if (headerMatch) {
+    const summaryLanguage = headerMatch[1].toLowerCase();
+    const summary = headerMatch[2];
+    const english = headerMatch[3];
+    return ok('description-parse', { summary, summaryLanguage, english, dependsOn: dependsOnResult.value });
+  }
+
+  // No header block: plain English, no separate summary (workflow.md §2).
+  return ok('description-parse', {
+    summary: body,
+    summaryLanguage: 'en',
+    english: body,
+    dependsOn: dependsOnResult.value,
+  });
+}
+
+/**
+ * Best-effort language-header split for the legacy-tolerant path only (see
+ * `classifyLegacyDependsOn`'s file-header section) — unlike
+ * `DESCRIPTION_HEADER_RE`/`parseDescription` above, this does NOT assume the
+ * header sits at position 0: a legacy item's `**RU:**`/`---` split is
+ * sometimes preceded by a legacy `depends-on:` line or a free-text
+ * "Dependency note" paragraph (this project's own live history — #263's own
+ * Task text). Nothing preceding the header is discarded: it is folded into
+ * `english`, ahead of the tail that already followed `---`, so a legacy
+ * read never silently drops text.
+ */
+function splitLegacyDescriptionBody(trimmed) {
+  const match = DESCRIPTION_HEADER_SEARCH_RE.exec(trimmed);
+  if (!match) {
+    return { summary: trimmed, summaryLanguage: 'en', english: trimmed, noLanguageBlock: true };
+  }
+  const leading = trimmed.slice(0, match.index).replace(/\n+$/, '');
+  const summaryLanguage = match[1].toLowerCase();
+  const summary = match[2];
+  const englishTail = match[3];
+  const english = leading ? `${leading}\n\n${englishTail}` : englishTail;
+  return { summary, summaryLanguage, english, noLanguageBlock: false };
+}
+
+/**
+ * Legacy-tolerant description parse — the permanent READ counterpart to
+ * `parseDescription` above, not a migration bridge (see the "Legacy
+ * depends-on tolerance (#263)" section header). Prefers the strict
+ * new-format parse (a real fenced `kekrop-depends-on/1` block) whenever one
+ * is present; falls back to `classifyLegacyDependsOn` plus
+ * `splitLegacyDescriptionBody` otherwise. NEVER refuses on a string input —
+ * a read must always come back with SOME structure, explicit about what it
+ * does and does not know (`dependsOn.format`, `noLanguageBlock`), rather
+ * than throwing the caller back to "no result at all" for text this
+ * project's own history is full of.
+ */
+function parseDescriptionLegacyTolerant(text) {
+  if (typeof text !== 'string') {
+    return refuse('description-parse-legacy-tolerant', 'input must be a string', { value: text });
+  }
+
+  const strict = parseDependsOn(text);
+  if (strict.ok) {
+    const body = text.slice(0, text.indexOf(strict.matchedText)).replace(/\n+$/, '');
+    const headerMatch = DESCRIPTION_HEADER_RE.exec(body);
+    const parts = headerMatch
+      ? { summary: headerMatch[2], summaryLanguage: headerMatch[1].toLowerCase(), english: headerMatch[3] }
+      : { summary: body, summaryLanguage: 'en', english: body };
+    return ok(
+      'description-parse-legacy-tolerant',
+      Object.assign({}, parts, {
+        noLanguageBlock: !headerMatch,
+        dependsOn: { format: 'new', entries: strict.value, raw: null },
+      }),
+    );
+  }
+
+  const legacy = classifyLegacyDependsOn(text);
+  const parts = splitLegacyDescriptionBody(text.replace(/\n+$/, ''));
+  return ok(
+    'description-parse-legacy-tolerant',
+    Object.assign({ summary: parts.summary, summaryLanguage: parts.summaryLanguage, english: parts.english }, {
+      noLanguageBlock: parts.noLanguageBlock,
+      dependsOn: legacy,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Naming rules — tag, task branch, release branch. The PATTERNS are project
+// config (a consumer's own tag/branch conventions); the REQUIREMENT that
+// they be checked at all is not (#249's own Task text). Defaults below are
+// THIS repository's own conventions (project_params.md §3/§9).
+// ---------------------------------------------------------------------------
+
+const DEFAULT_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
+const DEFAULT_TASK_BRANCH_PATTERN = /^task\/\d+-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const DEFAULT_RELEASE_BRANCH_PATTERN = /^chore\/release-v\d+\.\d+\.\d+$/;
+
+function validateAgainstPattern(rule, value, pattern) {
+  if (typeof value !== 'string' || !pattern.test(value)) {
+    return refuse(rule, `"${value}" does not match ${pattern}`, { value, pattern: pattern.source });
+  }
+  return ok(rule, { value, pattern: pattern.source });
+}
+
+function validateTagName(value, pattern) {
+  return validateAgainstPattern('tag-name', value, pattern || DEFAULT_TAG_PATTERN);
+}
+
+function validateTaskBranch(value, pattern) {
+  return validateAgainstPattern('task-branch', value, pattern || DEFAULT_TASK_BRANCH_PATTERN);
+}
+
+function validateReleaseBranch(value, pattern) {
+  return validateAgainstPattern('release-branch', value, pattern || DEFAULT_RELEASE_BRANCH_PATTERN);
+}
+
+// ---------------------------------------------------------------------------
+// Project-values config — schema + loader only (see file header: creating
+// the actual file for this repository's own .claude/ is not this Task's
+// surface). Drift note (one line, per the Task's own ask): every field here
+// is a value TRANSCRIBED BY HAND from project_params.md's prose tables —
+// this loader never parses project_params.md itself, so the two stay in
+// sync only by a human/Architect edit to both at once, never by
+// construction.
+// ---------------------------------------------------------------------------
+
+const PROJECT_CONFIG_SCHEMA = 'kekrop-mcp-gitlab-config/1';
+
+function validateProjectConfig(config) {
+  if (!config || typeof config !== 'object') {
+    return refuse('project-config', 'config must be an object', { value: config });
+  }
+  if (config.schema !== PROJECT_CONFIG_SCHEMA) {
+    return refuse('project-config', `schema must be "${PROJECT_CONFIG_SCHEMA}"`, { value: config.schema });
+  }
+  const requiredStrings = ['host', 'projectPath', 'defaultBranch'];
+  for (const key of requiredStrings) {
+    if (typeof config[key] !== 'string' || config[key].trim() === '') {
+      return refuse('project-config', `"${key}" is required and must be a non-empty string`, { key });
+    }
+  }
+  if (!Number.isInteger(config.projectId) || config.projectId <= 0) {
+    return refuse('project-config', '"projectId" is required and must be a positive integer', {
+      value: config.projectId,
+    });
+  }
+  if (!config.labels || typeof config.labels !== 'object') {
+    return refuse('project-config', '"labels" is required and must be an object', {});
+  }
+  if (!config.roles || typeof config.roles !== 'object') {
+    return refuse('project-config', '"roles" is required and must be an object (role -> {username, patFile})', {});
+  }
+  if (!config.naming || typeof config.naming !== 'object') {
+    return refuse('project-config', '"naming" is required and must be an object (tag/task-branch/release-branch patterns)', {});
+  }
+  return ok('project-config', { config });
+}
+
+function loadProjectConfig(filePath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (e) {
+    return refuse('project-config-load', `could not read "${filePath}": ${e.message}`, { filePath });
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return refuse('project-config-load', `"${filePath}" is not valid JSON: ${e.message}`, { filePath });
+  }
+  return validateProjectConfig(parsed);
+}
+
+// ---------------------------------------------------------------------------
+// Role permissions (#262) — the per-role tool matrix workflow.md §3 already
+// mandates in prose, expressed here as data + a checker function, so a
+// future request handler can REFUSE rather than merely document a rule an
+// agent must remember to re-apply on every call. See the file header's
+// "Design notes" bullet on role permissions for the shape rationale.
+//
+// The role passed to checkToolPermission is always the caller's OWN,
+// already-resolved identity — never taken from a call's own arguments. How
+// a real session's identity is resolved and reaches this check at all is
+// the session-wiring Task's concern (Out of scope, #262's own Task text);
+// this module only ever consumes a role string it is handed.
+// ---------------------------------------------------------------------------
+
+const ROLES = ['architect', 'coder', 'devops', 'tech-writer', 'reviewer', 'qa', 'runner'];
+
+// Roles with blanket access to every tool, present or future — the
+// Architect only (workflow.md §3: "the ONLY role that creates / deletes /
+// re-parents / re-prioritizes ... / re-statuses / merges").
+const FULL_ACCESS_ROLES = ['architect'];
+
+// Tool names classified as read-only, callable by every role including
+// Runner ("reads only" — #262's own Task text). This is an explicit
+// ALLOW-LIST, never a naming convention (e.g. a "read_*" prefix) inferred
+// from tool names — no such convention exists yet, and inventing one here
+// would bind every future tool module to a shape this Task was never asked
+// to define. `health` is the first tool this repository ever registered
+// (#250); #257 adds the branches/tags/pipelines/milestones/label-events
+// read-only tool set it registers (every one of them reads GitLab state and
+// mutates nothing — branch_create/branch_delete/tag_create and the three
+// milestone-mutating tools are deliberately NOT here, see ROLE_TOOL_MATRIX's
+// own comment below for why). A later Task registering a genuine read-only
+// GitLab tool adds its name here as part of that Task, the same way
+// ROLE_TOOL_MATRIX itself grows — this list is never auto-derived.
+// #254 adds report_get and comments_list: a role reading its own Task's
+// execution report or its comment thread — including a parked question
+// addressed to it — is reading tracker data it can already see, and needs
+// to. This is the Architect's own routing decision, per core/task-close.md
+// and workflow.md §3/§11 — see the ARCHITECT_ONLY_TOOLS comment below for
+// the opposite routing of #254's seven WRITE tools.
+// #252 adds work_item_get, work_item_children and work_item_list: reading a
+// work item (parsed structure), its children (hierarchy widget), or a
+// filtered list is a read like every other tool above — never gated any
+// tighter than the rest of this list. work_item_create/work_item_update are
+// NOT here (see ARCHITECT_ONLY_TOOLS below): creating/editing a tracker
+// item is the Architect's exclusive authority (workflow.md §3), unlike
+// reading one.
+// #255 adds mr_get, mr_list and mr_discussions: reading a merge request's
+// own state or its discussion threads mutates nothing, exactly like the
+// other read-only tools above — mr_create/mr_update (draft-only for a
+// non-Architect role) and the mr_thread_* write tools stay in each role's
+// own ROLE_TOOL_MATRIX entry, never here.
+const READ_TOOLS = [
+  'health',
+  'branch_get',
+  'branch_compare',
+  'pipeline_list',
+  'pipeline_get',
+  'job_log',
+  'milestone_list',
+  'milestone_get',
+  'milestone_items',
+  'label_events',
+  'report_get',
+  'comments_list',
+  'work_item_get',
+  'work_item_children',
+  'work_item_list',
+  'mr_get',
+  'mr_list',
+  'mr_discussions',
+];
+
+// Tool names deliberately absent from BOTH READ_TOOLS and every
+// non-Architect role's own ROLE_TOOL_MATRIX entry, on purpose: branch
+// creation from a Task and every milestone mutation are the Architect's
+// exclusive authority (workflow.md §3), and cutting a tag is the
+// Architect's own act (workflow.md §12). This list is not consulted by
+// checkToolPermission — the default-deny posture already refuses any tool
+// absent from a role's own entry — it exists purely as a documented,
+// intentional inventory so a future edit does not "discover" these names
+// missing from READ_TOOLS and add them by mistake, thinking the omission
+// was an oversight rather than the point (#257).
+const ARCHITECT_ONLY_TOOLS = [
+  'branch_create',
+  'branch_delete',
+  'tag_create',
+  'milestone_create',
+  'milestone_rename',
+  'milestone_close',
+  // label_create / labels_ensure (#261) landed on master after this list
+  // was first written on #257's own branch and were merged in afterwards
+  // — genuinely Architect-only in ROLE_TOOL_MATRIX already, just missing
+  // from this documented inventory until now.
+  'label_create',
+  'labels_ensure',
+  // #254's seven execution-report/park/comment WRITE tools: core/task-close.md
+  // is explicit that the `dispatches` list is "recorded live ... known only
+  // to the orchestrating Architect", and workflow.md §11 is explicit that an
+  // execution role hitting an ambiguity stops and returns its question — the
+  // Architect writes the park comment, because an execution role's only
+  // tracker mutation is `handoff::done` (workflow.md §3). report_get and
+  // comments_list — the two READ operations #254 also adds — are routed the
+  // opposite way, into READ_TOOLS above, not here.
+  'report_open',
+  'report_append_dispatch',
+  'report_finalize',
+  'park_ask',
+  'park_answer',
+  'comment_post',
+  'comment_update',
+  // #252's two write tools: creating or editing a tracker item (Issue/Task)
+  // is the Architect's exclusive authority (workflow.md §3, "the ONLY role
+  // that creates ... / re-parents ... / re-statuses ..."), unlike reading
+  // one — see the READ_TOOLS comment above for the opposite routing of
+  // #252's three read tools (work_item_get/work_item_children/work_item_list).
+  'work_item_create',
+  'work_item_update',
+  // #256's mr_merge: merging (and the un-drafting it performs as part of the
+  // same call) is the Architect's own action (workflow.md §6) — no
+  // non-Architect role's ROLE_TOOL_MATRIX entry names it, mirroring how
+  // mr_create/mr_update are draft-narrowed for those roles instead of
+  // absent outright.
+  'mr_merge',
+  // #263's work_item_migrate_legacy: the one-off migration of currently-open
+  // legacy items mutates tracker items exactly like work_item_create/
+  // work_item_update above — the Architect's exclusive authority
+  // (workflow.md §3) — no non-Architect role's ROLE_TOOL_MATRIX entry names
+  // it, including a dry run (still a privileged sweep over this project's
+  // own open items, not a read any other role's own READ_TOOLS entry
+  // covers).
+  'work_item_migrate_legacy',
+  // #253's four owned operations: status changes, blocking/unblocking and
+  // accepting a handoff are the Architect's exclusive authority
+  // (workflow.md §3) -- no non-Architect role's ROLE_TOOL_MATRIX entry
+  // names any of them. label_add/label_remove join them for the same
+  // reason every execution role is read-only on the tracker except the
+  // handoff::done carve-out (workflow.md §3): mutating a USER label on an
+  // item is not that carve-out either.
+  'status_transition',
+  'item_block',
+  'item_unblock',
+  'handoff_accept',
+  'label_add',
+  'label_remove',
+  // #270's item_close/item_reopen: the close/reopen operations #253
+  // explicitly deferred out of its own scope and #252 never picked up.
+  // Closing/reopening a Task changes its status::* label exactly like
+  // status_transition/handoff_accept above (workflow.md §3) — the same
+  // Architect-exclusive authority, not the handoff::done carve-out.
+  // Extended to Issue (Architect scope decision, #270 rework r1, per
+  // task-close.md's "Parent-Issue Closure Sweep"): closing/reopening an
+  // Issue mutates issue::resolved the same Architect-exclusive way, even
+  // though the label mechanics differ from Task's (added-and-kept, never
+  // removed — see item-close.cjs/item-reopen.cjs's own headers). #270's
+  // release_create: cutting a release tag is already Architect-only via
+  // tag_create above; creating the Release object that ships WITH it
+  // (workflow_overrides.md §12) carries the identical authority, never a
+  // non-Architect role's own ROLE_TOOL_MATRIX entry.
+  'item_close',
+  'item_reopen',
+  'release_create',
+];
+
+/**
+ * Narrowing rule: an execution or review/QA role's `handoff_signal` call
+ * must target the session's OWN Task — never another one (workflow.md §3's
+ * single execution-role carve-out, "adding handoff::done to ... ITS OWN
+ * Task"). `args.taskIid` is the call's own target; `context.ownTaskIid` is
+ * the session's declared own-Task fact, supplied by the caller exactly like
+ * `role` itself (never taken from `args`, so a call cannot simply claim to
+ * be about its own Task by asserting a matching value where none exists).
+ */
+function narrowHandoffOwnTaskOnly(args, context) {
+  const targetTaskIid = args && args.taskIid;
+  if (targetTaskIid === undefined || targetTaskIid === null) {
+    return refuse('permission-narrow', 'handoff_signal requires a "taskIid" argument naming the target Task', {
+      args,
+    });
+  }
+  const ownTaskIid = context && context.ownTaskIid;
+  if (ownTaskIid === undefined || ownTaskIid === null) {
+    return refuse(
+      'permission-narrow',
+      'handoff_signal requires the session context to declare its own Task iid (ownTaskIid)',
+      { context },
+    );
+  }
+  if (String(targetTaskIid) !== String(ownTaskIid)) {
+    return refuse(
+      'permission-narrow',
+      `handoff_signal may only target the session's own Task (#${ownTaskIid}), not #${targetTaskIid}`,
+      { targetTaskIid, ownTaskIid },
+    );
+  }
+  return null;
+}
+
+/**
+ * Narrowing rule: Coder / DevOps / Tech-Writer may create or update a
+ * merge request only as a Draft (SKILL.md §7's own "MUST NOT mark the MR
+ * ready" carve-out, workflow.md §6) — never ready-for-merge.
+ */
+function narrowMrDraftOnly(args) {
+  if (!args || args.draft !== true) {
+    return refuse(
+      'permission-narrow',
+      'mr_create/mr_update is permitted only with draft:true for this role — marking an MR ready is the Architect\'s action',
+      { args },
+    );
+  }
+  return null;
+}
+
+/**
+ * Narrowing rule: Reviewer/QA may resolve only a thread it authored itself
+ * ("threads (create/reply/resolve own)" — #262's own Task text).
+ *
+ * `threadAuthorRole` is read from `context`, never from `args` (mcp-gitlab
+ * review, MR !278, Blocker finding on this function): `args` is the tool
+ * call's own, agent-authored payload — a caller controls it completely and
+ * could satisfy an `args.threadAuthorRole` check for ANY thread simply by
+ * naming itself as that thread's author, making the rule vacuous as
+ * originally coded. `context` is the trusted channel a narrowing rule reads
+ * a caller-independent fact from, exactly like `context.ownTaskIid` in
+ * narrowHandoffOwnTaskOnly above. Unlike `ownTaskIid` (a fixed, per-session
+ * constant), which role authored a given thread varies per thread, so this
+ * fact cannot be a static session property — the trusted caller (the
+ * server-side wiring around `checkToolPermission`, out of THIS module's
+ * scope: see the file header's "no network call" note and #250/#251) must
+ * resolve it per call, BEFORE invoking this check, by fetching the target
+ * discussion (`GET .../discussions/<id>`), reading its first note's author
+ * username, and mapping that username to a role via this project's own
+ * role -> username table (project_params.md §7's "Agent identities"), then
+ * passing the result in as `context.threadAuthorRole`. This function itself
+ * still makes no network call and does no lookup of its own — it only
+ * refuses to trust the same fact when it arrives via `args` instead.
+ */
+function narrowResolveOwnThreadOnly(args, context, role) {
+  const threadAuthorRole = context && context.threadAuthorRole;
+  if (!threadAuthorRole) {
+    return refuse(
+      'permission-narrow',
+      'mr_thread_resolve requires the session context to declare the resolved threadAuthorRole (looked up from the actual GitLab thread by the trusted caller, never taken from the call\'s own arguments)',
+      { context },
+    );
+  }
+  if (threadAuthorRole !== role) {
+    return refuse(
+      'permission-narrow',
+      `role "${role}" may resolve only a thread it authored itself, not one authored by "${threadAuthorRole}"`,
+      { role, threadAuthorRole },
+    );
+  }
+  return null;
+}
+
+// Which verify/approval label each role may add via `mr_label_verify`
+// (#262's own Task text: "the approval/verify label on the MR" — the two
+// labels this repository actually provisions for exactly this purpose,
+// project_params.md §2).
+const APPROVAL_LABEL_BY_ROLE = { reviewer: 'review::approved', qa: 'qa::passed' };
+
+/**
+ * Narrowing rule: Reviewer/QA may only ADD their own role's verify label —
+ * never a different label, and never a removal (labels are additive-only
+ * across this whole toolchain, field-notes.md §1).
+ */
+function narrowApprovalLabelOnly(args, context, role) {
+  const expected = APPROVAL_LABEL_BY_ROLE[role];
+  const action = args && args.action;
+  const label = args && args.label;
+  if (action !== 'add') {
+    return refuse('permission-narrow', 'mr_label_verify may only ADD a label, never remove one', { action });
+  }
+  if (label !== expected) {
+    return refuse('permission-narrow', `role "${role}" may only add the "${expected}" label via mr_label_verify`, {
+      role,
+      label,
+      allowed: expected,
+    });
+  }
+  return null;
+}
+
+// Baseline matrix (#262's own Task text is the shape; this is its data
+// form). Each non-Architect role's entry names exactly the tools it may
+// call and, where methodology narrows the call further, the narrowing
+// function consulted after the tool-name match already succeeded. `reads`
+// gates every role that may call any tool in READ_TOOLS; Runner's own entry
+// has no `tools` beyond that.
+const ROLE_TOOL_MATRIX = {
+  coder: {
+    reads: true,
+    tools: {
+      handoff_signal: narrowHandoffOwnTaskOnly,
+      mr_create: narrowMrDraftOnly,
+      mr_update: narrowMrDraftOnly,
+      mr_thread_reply: null,
+    },
+  },
+  devops: {
+    reads: true,
+    tools: {
+      handoff_signal: narrowHandoffOwnTaskOnly,
+      mr_create: narrowMrDraftOnly,
+      mr_update: narrowMrDraftOnly,
+      mr_thread_reply: null,
+    },
+  },
+  'tech-writer': {
+    reads: true,
+    tools: {
+      handoff_signal: narrowHandoffOwnTaskOnly,
+      mr_create: narrowMrDraftOnly,
+      mr_update: narrowMrDraftOnly,
+      mr_thread_reply: null,
+    },
+  },
+  reviewer: {
+    reads: true,
+    tools: {
+      handoff_signal: narrowHandoffOwnTaskOnly,
+      mr_thread_create: null,
+      mr_thread_reply: null,
+      mr_thread_resolve: narrowResolveOwnThreadOnly,
+      mr_label_verify: narrowApprovalLabelOnly,
+    },
+  },
+  qa: {
+    reads: true,
+    tools: {
+      handoff_signal: narrowHandoffOwnTaskOnly,
+      mr_thread_create: null,
+      mr_thread_reply: null,
+      mr_thread_resolve: narrowResolveOwnThreadOnly,
+      mr_label_verify: narrowApprovalLabelOnly,
+    },
+  },
+  runner: {
+    reads: true,
+    tools: {},
+  },
+};
+
+// Named tool names for the "what you should have called instead" half of a
+// refusal (see the file header's "Design notes" bullet). `status_transition`
+// IS a real, registered tool as of #253 (see ARCHITECT_ONLY_TOOLS above),
+// same as `mr_merge` since #256; this suggestion text still applies
+// verbatim to the default-deny refusal a non-Architect role hits calling
+// either one.
+const TOOL_SUGGESTIONS = {
+  status_transition:
+    'status transitions are the Architect\'s sole authority (workflow.md §3) — signal completion with handoff_signal on your own Task instead',
+  mr_merge:
+    'merging a merge request is the Architect\'s sole action (workflow.md §6) — leave the MR as a Draft and wait for review',
+};
+
+/** Every tool name `role` may currently call — `['*']` for a full-access role. */
+function permittedToolsFor(role) {
+  if (FULL_ACCESS_ROLES.includes(role)) return ['*'];
+  const entry = ROLE_TOOL_MATRIX[role];
+  if (!entry) return [];
+  const reads = entry.reads ? READ_TOOLS.slice() : [];
+  return reads.concat(Object.keys(entry.tools));
+}
+
+/**
+ * Checks whether `role` may call tool `tool` with `args`, given `context`
+ * (session-declared facts a narrowing rule may need but that never travel
+ * as a call argument — e.g. `ownTaskIid`). Default posture is DENY: a tool
+ * absent from `role`'s own entry (and not in READ_TOOLS when the role has
+ * `reads`) is refused, regardless of whether that tool is registered by any
+ * real module — this check is deliberately independent of server.cjs's own
+ * tool registry, exactly like every other rule in this file.
+ */
+function checkToolPermission(role, tool, args, context) {
+  if (typeof role !== 'string' || role.trim() === '') {
+    return refuse('permission', 'role is required and must be a non-empty string', { role });
+  }
+  if (!ROLES.includes(role)) {
+    return refuse('permission', `"${role}" is not a recognized role`, { role, allowed: ROLES });
+  }
+  if (typeof tool !== 'string' || tool.trim() === '') {
+    return refuse('permission', 'tool is required and must be a non-empty string', { tool });
+  }
+
+  if (FULL_ACCESS_ROLES.includes(role)) {
+    return ok('permission', { role, tool });
+  }
+
+  const entry = ROLE_TOOL_MATRIX[role];
+  if (entry && entry.reads && READ_TOOLS.includes(tool)) {
+    return ok('permission', { role, tool });
+  }
+
+  const narrow = entry ? entry.tools[tool] : undefined;
+  if (entry && Object.prototype.hasOwnProperty.call(entry.tools, tool)) {
+    if (typeof narrow === 'function') {
+      const violation = narrow(args, context, role, tool);
+      if (violation) {
+        return Object.assign({}, violation, { role, tool });
+      }
+    }
+    return ok('permission', { role, tool });
+  }
+
+  const refusal = refuse(
+    'permission',
+    `role "${role}" may not call tool "${tool}" — not listed for this role, default posture is deny`,
+    { role, tool, allowed: permittedToolsFor(role) },
+  );
+  return TOOL_SUGGESTIONS[tool] ? Object.assign(refusal, { suggestion: TOOL_SUGGESTIONS[tool] }) : refusal;
+}
+
+/**
+ * Consistency assertion for ARCHITECT_ONLY_TOOLS (#257 review, MR !282,
+ * Major finding — see this file's own header "Design notes" bullet for the
+ * full rationale). Fails in BOTH directions:
+ *
+ *   - a name IN `architectOnlyTools` that is nonetheless reachable by some
+ *     non-Architect role, via `readTools` or any role's own
+ *     `roleToolMatrix` entry — the list would be lying about being
+ *     Architect-only;
+ *   - a name in `toolNames` (a real tool-name inventory the caller
+ *     supplies — this function never reads the filesystem itself) that is
+ *     unreachable by any non-Architect role AND absent from
+ *     `architectOnlyTools` — the list has gone stale by omission.
+ *
+ * `options.readTools`/`options.roleToolMatrix`/`options.architectOnlyTools`
+ * each default to this module's own real READ_TOOLS/ROLE_TOOL_MATRIX/
+ * ARCHITECT_ONLY_TOOLS — overriding one lets the oracle synthesize a
+ * deliberately inconsistent scenario without ever editing this file's own
+ * data (mirrors `context` in narrowResolveOwnThreadOnly: caller-supplied,
+ * trusted data, never re-derived from `args`). `options.toolNames`
+ * defaults to `[]`, which vacuously skips the staleness direction — the
+ * caller must supply a real inventory (e.g. read from tools/*.cjs) for
+ * that direction to mean anything.
+ */
+function checkArchitectOnlyToolsConsistency(options) {
+  const opts = options || {};
+  const toolNames = Array.isArray(opts.toolNames) ? opts.toolNames : [];
+  const readTools = Array.isArray(opts.readTools) ? opts.readTools : READ_TOOLS;
+  const roleToolMatrix = opts.roleToolMatrix && typeof opts.roleToolMatrix === 'object' ? opts.roleToolMatrix : ROLE_TOOL_MATRIX;
+  const architectOnlyTools = Array.isArray(opts.architectOnlyTools) ? opts.architectOnlyTools : ARCHITECT_ONLY_TOOLS;
+
+  const reachableByNonArchitect = new Set(readTools);
+  for (const role of Object.keys(roleToolMatrix)) {
+    for (const tool of Object.keys(roleToolMatrix[role].tools)) {
+      reachableByNonArchitect.add(tool);
+    }
+  }
+
+  const violations = [];
+
+  for (const tool of architectOnlyTools) {
+    if (reachableByNonArchitect.has(tool)) {
+      violations.push(
+        `"${tool}" is listed in ARCHITECT_ONLY_TOOLS but is reachable by a non-Architect role (via READ_TOOLS or a role's own matrix entry)`,
+      );
+    }
+  }
+
+  for (const tool of toolNames) {
+    if (!reachableByNonArchitect.has(tool) && !architectOnlyTools.includes(tool)) {
+      violations.push(
+        `"${tool}" is unreachable by any non-Architect role but is absent from ARCHITECT_ONLY_TOOLS (stale by omission)`,
+      );
+    }
+  }
+
+  if (violations.length > 0) {
+    return refuse('architect-only-tools-consistency', violations.join('; '), { violations });
+  }
+  return ok('architect-only-tools-consistency', { checkedToolNames: toolNames.length });
+}
+
+/**
+ * The permanent sweep #270 exists to make permanent (its own dispatch text:
+ * "the highest-value part of this Task; do not let it become a smoke
+ * test"): a reviewer found, BY HAND, that policy.cjs had routed
+ * `mr_label_verify` into the `reviewer`/`qa` ROLE_TOOL_MATRIX entries since
+ * #262 with no `tools/mr-label-verify.cjs` module ever registered behind
+ * it — a name this module's own data claims is reachable, that the server's
+ * auto-discovery (server.cjs) would never actually expose. This function
+ * makes that class of drift a CI-caught failure instead of a lucky manual
+ * catch: it asserts every tool name appearing in `READ_TOOLS`,
+ * `ARCHITECT_ONLY_TOOLS`, or any `ROLE_TOOL_MATRIX` entry's own `tools` keys
+ * is present in `options.toolNames` — a REAL tool-name inventory the caller
+ * supplies (this function never reads the filesystem itself, same
+ * "caller-supplied trusted data" convention `checkArchitectOnlyToolsConsistency`
+ * already uses for its own staleness direction, immediately above).
+ *
+ * Deliberately NOT the same check as `checkArchitectOnlyToolsConsistency`:
+ * that function asserts ARCHITECT_ONLY_TOOLS agrees with READ_TOOLS/
+ * ROLE_TOOL_MATRIX's own REACHABILITY data (an internal-consistency
+ * question, entirely offline); this one asserts those SAME lists agree with
+ * what is actually REGISTERED on disk (an existence question against the
+ * real tools/*.cjs inventory) — the mr_label_verify gap satisfied the first
+ * check perfectly (it was consistently routed) while failing this one
+ * outright (no module existed). Neither function subsumes the other.
+ *
+ * `options.readTools`/`options.architectOnlyTools`/`options.roleToolMatrix`
+ * each default to this module's own real data, exactly like
+ * `checkArchitectOnlyToolsConsistency`'s own options — overridable so the
+ * oracle can synthesize a deliberately-inconsistent scenario without ever
+ * editing this file's own constants. `options.toolNames` defaults to `[]`,
+ * which SKIPS the whole check (vacuously `ok:true`) rather than reporting
+ * every named tool as "missing" — the caller must supply a real inventory
+ * (e.g. read from tools/*.cjs, the same way server.cjs's own auto-discovery
+ * does) for this to mean anything at all.
+ */
+function checkToolModulesRegistered(options) {
+  const opts = options || {};
+  const toolNames = Array.isArray(opts.toolNames) ? opts.toolNames : [];
+  const readTools = Array.isArray(opts.readTools) ? opts.readTools : READ_TOOLS;
+  const roleToolMatrix = opts.roleToolMatrix && typeof opts.roleToolMatrix === 'object' ? opts.roleToolMatrix : ROLE_TOOL_MATRIX;
+  const architectOnlyTools = Array.isArray(opts.architectOnlyTools) ? opts.architectOnlyTools : ARCHITECT_ONLY_TOOLS;
+
+  if (toolNames.length === 0) {
+    return ok('tool-modules-registered', { skipped: true, reason: 'no real tool-name inventory supplied' });
+  }
+
+  const registered = new Set(toolNames);
+  const named = new Set(readTools);
+  for (const tool of architectOnlyTools) named.add(tool);
+  for (const role of Object.keys(roleToolMatrix)) {
+    for (const tool of Object.keys(roleToolMatrix[role].tools || {})) named.add(tool);
+  }
+
+  const missing = Array.from(named)
+    .filter((tool) => !registered.has(tool))
+    .sort();
+
+  if (missing.length > 0) {
+    return refuse(
+      'tool-modules-registered',
+      `named in policy.cjs (READ_TOOLS/ARCHITECT_ONLY_TOOLS/ROLE_TOOL_MATRIX) but no registered tools/*.cjs ` +
+        `module exports this name: ${missing.join(', ')}`,
+      { missing },
+    );
+  }
+  return ok('tool-modules-registered', { checkedNamedTools: named.size, checkedRegisteredTools: registered.size });
+}
+
+// ---------------------------------------------------------------------------
+// CLI wrapper — see the header comment's Usage block, the single source for
+// the flags below.
+// ---------------------------------------------------------------------------
+
+function readStdin() {
+  return fs.readFileSync(0, 'utf8');
+}
+
+function readInput(filePath) {
+  return filePath ? fs.readFileSync(filePath, 'utf8') : readStdin();
+}
+
+function usage() {
+  const src = fs.readFileSync(__filename, 'utf8');
+  const start = src.indexOf(' * Usage');
+  const end = src.indexOf(' * Design notes', start);
+  const block = src
+    .slice(start, end)
+    .split('\n')
+    .map((line) => line.replace(/^ \* ?/, ''))
+    .join('\n')
+    .replace(/\s+$/, '');
+  process.stderr.write(block + '\n');
+  process.exit(2);
+}
+
+function printJson(result) {
+  process.stdout.write(JSON.stringify(result) + '\n');
+}
+
+function parseStatusArg(raw) {
+  return raw === 'none' ? null : raw;
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) usage();
+
+  const [cmd, ...rest] = argv;
+
+  switch (cmd) {
+    case 'work-item-type':
+      return printJson(validateWorkItemType(rest[0]));
+    case 'kind':
+      return printJson(validateKind(rest[0]));
+    case 'model':
+      return printJson(validateModel({ family: rest[0], id: rest[1] }));
+    case 'status-transition': {
+      const [itemType, fromRaw, toRaw, parkedFromRaw] = rest;
+      return printJson(
+        validateStatusTransition(itemType, {
+          from: parseStatusArg(fromRaw),
+          to: parseStatusArg(toRaw),
+          parkedFrom: parkedFromRaw === undefined ? undefined : parseStatusArg(parkedFromRaw),
+        }),
+      );
+    }
+    case 'labels': {
+      const [itemType, csv] = rest;
+      const labels = csv ? csv.split(',').filter((s) => s !== '') : [];
+      return printJson(validateLabelSet(itemType, labels));
+    }
+    case 'depends-on-serialize': {
+      const raw = readInput(rest[0]);
+      let list;
+      try {
+        list = JSON.parse(raw);
+      } catch (e) {
+        process.stderr.write(`ERROR: input is not valid JSON: ${e.message}\n`);
+        process.exit(1);
+      }
+      const result = serializeDependsOn(list);
+      if (result.ok) {
+        process.stdout.write(result.text + '\n');
+      } else {
+        printJson(result);
+      }
+      return;
+    }
+    case 'depends-on-parse': {
+      const raw = readInput(rest[0]);
+      return printJson(parseDependsOn(raw));
+    }
+    case 'render-description': {
+      const raw = readInput(rest[0]);
+      let input;
+      try {
+        input = JSON.parse(raw);
+      } catch (e) {
+        process.stderr.write(`ERROR: input is not valid JSON: ${e.message}\n`);
+        process.exit(1);
+      }
+      const result = renderDescription(input);
+      if (result.ok) {
+        process.stdout.write(result.text + '\n');
+      } else {
+        printJson(result);
+      }
+      return;
+    }
+    case 'parse-description': {
+      const raw = readInput(rest[0]);
+      return printJson(parseDescription(raw));
+    }
+    case 'tag-name':
+      return printJson(validateTagName(rest[0]));
+    case 'task-branch':
+      return printJson(validateTaskBranch(rest[0]));
+    case 'release-branch':
+      return printJson(validateReleaseBranch(rest[0]));
+    case 'permission': {
+      const [role, tool, argsRaw, contextRaw] = rest;
+      let args = {};
+      let context = {};
+      if (argsRaw !== undefined) {
+        try {
+          args = JSON.parse(argsRaw);
+        } catch (e) {
+          process.stderr.write(`ERROR: argsJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      if (contextRaw !== undefined) {
+        try {
+          context = JSON.parse(contextRaw);
+        } catch (e) {
+          process.stderr.write(`ERROR: contextJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      return printJson(checkToolPermission(role, tool, args, context));
+    }
+    case 'architect-only-consistency': {
+      const raw = rest[0];
+      let options = {};
+      if (raw !== undefined) {
+        try {
+          options = JSON.parse(raw);
+        } catch (e) {
+          process.stderr.write(`ERROR: optionsJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      return printJson(checkArchitectOnlyToolsConsistency(options));
+    }
+    case 'tool-modules-consistency': {
+      const raw = rest[0];
+      let options = {};
+      if (raw !== undefined) {
+        try {
+          options = JSON.parse(raw);
+        } catch (e) {
+          process.stderr.write(`ERROR: optionsJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      return printJson(checkToolModulesRegistered(options));
+    }
+    default:
+      process.stderr.write(`ERROR: unknown subcommand "${cmd}"\n`);
+      usage();
+  }
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  WORK_ITEM_TYPES,
+  validateWorkItemType,
+  KIND_VALUES,
+  validateKind,
+  MODEL_FAMILIES,
+  validateModel,
+  STATUS_PARK_LABEL,
+  TASK_GRAPH,
+  ISSUE_GRAPH,
+  validateStatusTransition,
+  BLOCKED_LABEL,
+  validateLabelSet,
+  deriveBlocked,
+  DEPENDS_ON_SCHEMA,
+  DEPENDS_ON_KINDS,
+  validateDependsOnEntry,
+  validateDependsOnList,
+  serializeDependsOn,
+  parseDependsOn,
+  LEGACY_DEPENDS_ON_LINE_RE,
+  stripCodeSpans,
+  parseLegacyDependsOnValue,
+  classifyLegacyDependsOn,
+  renderDescription,
+  parseDescription,
+  parseDescriptionLegacyTolerant,
+  DEFAULT_TAG_PATTERN,
+  DEFAULT_TASK_BRANCH_PATTERN,
+  DEFAULT_RELEASE_BRANCH_PATTERN,
+  validateTagName,
+  validateTaskBranch,
+  validateReleaseBranch,
+  PROJECT_CONFIG_SCHEMA,
+  validateProjectConfig,
+  loadProjectConfig,
+  ROLES,
+  FULL_ACCESS_ROLES,
+  READ_TOOLS,
+  ARCHITECT_ONLY_TOOLS,
+  ROLE_TOOL_MATRIX,
+  TOOL_SUGGESTIONS,
+  APPROVAL_LABEL_BY_ROLE,
+  permittedToolsFor,
+  checkToolPermission,
+  checkArchitectOnlyToolsConsistency,
+  checkToolModulesRegistered,
+};

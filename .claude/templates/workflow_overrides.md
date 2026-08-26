@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core -->
 # Workflow Overrides — this project's deviations from the vendored methodology
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -50,6 +50,13 @@ The cheap leg is **scoped**, not universal: `<gate command>` reports on `<subtre
 required before a commit that touches `<subtree>` and is not run otherwise. A change outside it has no
 cheap leg. Reason: `<why — e.g. the repository ships prose and shell, there is no compiler>`.
 The expensive leg is N/A here: `<reason>`.
+
+Or, where there is no standing cheap leg at all — `<why — e.g. the repository ships prose and shell,
+there is no compiler>` — this override records only that absence; it does not, and cannot, waive
+`workflow.md` §5's per-Task obligation that follows from it. Each Task's own description still names
+its oracle (the command to run, the host to check, the file to diff) or states explicitly that no
+mechanical check exists and the Reviewer's read is the gate — dropping the standing gate must never
+drop proof of work along with it.
 
 ## 11. Orchestrated Dispatch — override
 

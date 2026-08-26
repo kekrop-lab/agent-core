@@ -86,7 +86,10 @@ module.exports = {
         return ctxLib.refusedResult(`#${a.iid} is a "${typeName}", not a Task or an Issue — item_reopen does not handle this item type`);
       }
 
-      if (node.state !== 'closed') {
+      if (node.state !== wi.GRAPHQL_STATE_CLOSED) {
+        // node.state is GraphQL's own WorkItemState enum ("OPEN"/"CLOSED"),
+        // never REST's "opened"/"closed" (#286) — compare against the
+        // GraphQL constant, not a REST-shaped literal.
         return ctxLib.refusedResult(`#${a.iid} is "${node.state}", not closed — nothing to reopen`);
       }
 

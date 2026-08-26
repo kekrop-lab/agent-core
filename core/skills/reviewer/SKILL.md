@@ -80,6 +80,17 @@ The four levels, same scale as QA's (`qa/SKILL.md` §5):
 * **Major** — a real defect or a clear rule violation; the fix is expected within this Task.
 * **Minor** — a small defect, clarity or consistency; cheap to fix, and the Architect may defer it.
 
+**Read before scoring a gap in a defensive guard (a hook, a validation check) Blocker/Critical.** Not
+every guard is judged by the same standard — `.claude/workflow.md` §10 records, for the guards this
+project actually ships, which of them is the **boundary** for the property it protects (a gap there IS
+the defect) and which is an **early detector** standing in front of a boundary elsewhere (a gap there
+only costs a slower catch, because the property is still enforced downstream). Read that classification
+before opening a thread on a guard's own coverage gap: a documented, bounded gap in a **detector** is
+Minor at most — spending a review round demanding it become unbypassable is exactly the mistake that
+classification exists to stop repeating. Reserve Blocker/Critical for a gap in the **boundary** itself,
+or for a guard that classification records as having no boundary behind it at all — there, and only
+there, is the gap the underlying defect this scale already describes above.
+
 ## 6. Zero-Fluff Policy
 * Your task is to FIND PROBLEMS, not to praise the code.
 * STRICTLY PROHIBITED: Generating "Summary", "Changes", or "Verification" sections in the chat.

@@ -143,16 +143,61 @@ function validateTokenSplit(entry) {
 }
 
 /**
+ * The complete field set a `dispatches[]` entry may ever carry —
+ * `role`/`kind`/`model`/`started`/`ended` plus the six FLAT token-split
+ * fields. `seq` is deliberately excluded: it is this module's own
+ * auto-assigned invariant (`report-append-dispatch.cjs`), never a caller
+ * input, so a caller-supplied `seq` is exactly the kind of stray key
+ * `validateDispatchEntry` below now refuses rather than silently drops.
+ */
+const DISPATCH_ENTRY_FIELDS = ['role', 'kind', 'model', 'started', 'ended'].concat(TOKEN_FIELDS);
+
+/**
  * Validates one `dispatches[]` entry as `report_append_dispatch` receives
- * it: `role`/`kind`/`model`/`started`/`ended` plus the six FLAT token-split
- * fields (`input`/`output`/`cache_read`/`cache_write`/`cache_write_1h`/
- * `tokens`, sitting directly on `entry` — never nested) — the exact set
- * `core/task-close.md` names as "recorded live" plus the token fields it
- * separately calls out as measured after the fact.
+ * it: `role`/`kind`/`model`/`started` (required) plus `ended` and the six
+ * FLAT token-split fields (`input`/`output`/`cache_read`/`cache_write`/
+ * `cache_write_1h`/`tokens`, sitting directly on `entry` — never nested) —
+ * the exact set `core/task-close.md` names as "recorded live" plus the token
+ * fields it separately calls out as measured after the fact.
+ *
+ * `ended` is OPTIONAL here (absent or `null` reads as "window still open"),
+ * on purpose (#302 gap 1): `core/task-close.md`'s own two-beat scheme
+ * requires `role`/`kind`/`model`/`started` to be written the moment a
+ * dispatch actually FIRES — before it returns, so the window has not closed
+ * yet and `ended` genuinely is not known. Requiring `ended` up front (as
+ * this function did before #302) made that live beat impossible to perform
+ * honestly: the caller was forced to wait until the dispatch returned before
+ * ever writing anything, which is exactly the "no longer live" failure
+ * `core/task-close.md`'s two-beat scheme exists to prevent. Once appended
+ * with an open `ended`, `report_patch_dispatch` closes it (and/or merges the
+ * measured token split) into this SAME entry later — see report-patch-
+ * dispatch.cjs. When `ended` IS given at append time (the caller already
+ * knows the full window, e.g. a manual/backfilled entry), it is validated
+ * exactly as before.
+ *
+ * Refuses an unknown/forbidden key on `entry` outright (#302 fold-in, MR
+ * !331 round 2): `server.cjs` never validates a call's arguments against a
+ * tool's `inputSchema` before invoking its handler, so
+ * `additionalProperties: false` on `report_append_dispatch`'s own schema is
+ * documentation, not enforcement — the exact gap thread 1 already closed on
+ * `report_patch_dispatch`'s sibling `validateDispatchPatch`. Leaving THIS
+ * path silently dropping a stray key while its sibling refuses one puts two
+ * contradictory rules about the same fact in one module: a silent drop reads
+ * as success to the caller, which is strictly worse than an error. Same
+ * rule, same shape, same place a stray key is actually caught — mirrored
+ * here rather than reinvented.
  */
 function validateDispatchEntry(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return refuse('dispatch-entry', 'entry must be an object', { entry });
+  }
+  const unknown = Object.keys(entry).filter((k) => !DISPATCH_ENTRY_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return refuse(
+      'dispatch-entry-unknown-field',
+      `entry carries unrecognized/forbidden key(s) ${JSON.stringify(unknown)} — an entry may only ever carry ${JSON.stringify(DISPATCH_ENTRY_FIELDS)}`,
+      { unknown, allowed: DISPATCH_ENTRY_FIELDS },
+    );
   }
   if (!ROLES.includes(entry.role)) {
     return refuse('dispatch-role', `"${entry.role}" is not a recognized role`, { role: entry.role, allowed: ROLES });
@@ -169,14 +214,115 @@ function validateDispatchEntry(entry) {
   if (typeof entry.started !== 'string' || entry.started.trim() === '') {
     return refuse('dispatch-window', '"started" is required and must be a non-empty ISO8601 string', { entry });
   }
-  if (typeof entry.ended !== 'string' || entry.ended.trim() === '') {
-    return refuse('dispatch-window', '"ended" is required and must be a non-empty ISO8601 string', { entry });
+  if (entry.ended !== undefined && entry.ended !== null) {
+    if (typeof entry.ended !== 'string' || entry.ended.trim() === '') {
+      return refuse(
+        'dispatch-window',
+        '"ended" must be a non-empty ISO8601 string when given, or omitted/null for a window still open',
+        { entry },
+      );
+    }
   }
 
   const tokenResult = validateTokenSplit(entry);
   if (!tokenResult.ok) return tokenResult;
 
   return ok('dispatch-entry', { entry });
+}
+
+/**
+ * Validates a `report_patch_dispatch` PATCH payload — the second beat of
+ * `core/task-close.md`'s two-beat scheme (#302 gap 1). Deliberately narrow,
+ * per #302's own "do not widen the tool family" instruction: the only
+ * fields a patch may ever touch are `ended` (closing a window left open at
+ * append time) and the six FLAT token-split fields (the measured split,
+ * merged in later) — never `role`/`kind`/`model`/`started`/`seq`, which stay
+ * exactly as `report_append_dispatch` first recorded them live. A patch that
+ * would touch neither is refused outright — there is nothing for it to do,
+ * and an accidental no-op call must not read as a successful edit.
+ */
+const DISPATCH_PATCH_FIELDS = ['ended'].concat(TOKEN_FIELDS);
+
+function validateDispatchPatch(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return refuse('dispatch-patch', 'patch must be an object', { patch });
+  }
+  // `inputSchema.additionalProperties: false` on the tool's own schema is
+  // documentation only — server.cjs never validates a tool call's arguments
+  // against inputSchema before invoking the handler (MR !331 review round
+  // 1). A forbidden key (role/kind/model/started/seq — the caller's own
+  // live-recorded facts, which THIS tool must never touch, per this
+  // module's own header) must therefore be refused HERE, at the one point
+  // that actually runs — mirroring report-finalize.cjs's own
+  // `fields`/`MINED_FIELDS` unknown-key check rather than inventing a
+  // second style. Silently dropping the extra key would read as success to
+  // the caller, which is strictly worse than an error.
+  const unknown = Object.keys(patch).filter((k) => !DISPATCH_PATCH_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return refuse(
+      'dispatch-patch-unknown-field',
+      `patch carries unrecognized/forbidden key(s) ${JSON.stringify(unknown)} — a patch may only ever touch ${JSON.stringify(DISPATCH_PATCH_FIELDS)}`,
+      { unknown, allowed: DISPATCH_PATCH_FIELDS },
+    );
+  }
+  const hasEnded = patch.ended !== undefined && patch.ended !== null;
+  if (hasEnded && (typeof patch.ended !== 'string' || patch.ended.trim() === '')) {
+    return refuse('dispatch-patch-window', '"ended" must be a non-empty ISO8601 string when given', { patch });
+  }
+
+  const tokenResult = validateTokenSplit(patch);
+  if (!tokenResult.ok) return tokenResult;
+
+  const tokenFieldsPresent = TOKEN_FIELDS.some((f) => patch[f] !== null && patch[f] !== undefined);
+  if (!hasEnded && !tokenFieldsPresent) {
+    return refuse(
+      'dispatch-patch-empty',
+      'patch must set "ended" and/or a full token split — a patch touching neither field is refused, there is nothing to apply',
+      { patch },
+    );
+  }
+
+  return ok('dispatch-patch', { patch });
+}
+
+/**
+ * Applies an ALREADY-VALIDATED patch (see `validateDispatchPatch`) onto an
+ * existing `dispatches[]` entry, IN PLACE OF that same entry — never
+ * appending a new one (#302 gap 1's whole point: the live entry is
+ * corrected, not duplicated). Only `ended` and the six token fields can
+ * change; `seq`/`role`/`kind`/`model`/`started` are copied across from the
+ * existing entry untouched, exactly like `buildDispatchEntry` copies only
+ * its own known field set rather than spreading a raw object.
+ */
+function applyDispatchPatch(entry, patch) {
+  const out = Object.assign({}, entry);
+  if (patch.ended !== undefined && patch.ended !== null) {
+    out.ended = patch.ended;
+  }
+  const tokenFieldsPresent = TOKEN_FIELDS.every((f) => patch[f] !== null && patch[f] !== undefined);
+  if (tokenFieldsPresent) {
+    for (const f of TOKEN_FIELDS) out[f] = patch[f];
+  }
+  return out;
+}
+
+/**
+ * Returns the `seq` of every `dispatches[]` entry whose window is still
+ * open (`ended` absent or `null`) — the same "still open" test
+ * `validateDispatchEntry`/`report-patch-dispatch.cjs` already use, read
+ * here rather than re-derived. Used by `report-finalize.cjs` to refuse
+ * finalizing a report while a live-capture window has never been closed
+ * (MR !331 review round 1, #302): letting `report_patch_dispatch` remain
+ * the only way to close it, and refusing it forever once `draft` flips to
+ * `false`, would turn an unclosed window into a permanently uncloseable
+ * one — the exact class of problem #302 exists to close, moved one step
+ * along rather than fixed. Refusing at finalize instead keeps "finalized
+ * report" meaning "complete", and turns it into an actionable error at the
+ * one moment the operator can still act (`core/task-close.md`).
+ */
+function findOpenDispatchSeqs(report) {
+  const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];
+  return dispatches.filter((d) => d.ended === undefined || d.ended === null).map((d) => d.seq);
 }
 
 /**
@@ -221,7 +367,11 @@ function buildDispatchEntry(seq, entry) {
     kind: entry.kind,
     model: { family: entry.model.family, id: entry.model.id },
     started: entry.started,
-    ended: entry.ended,
+    // Absent/null reads as "window still open" (#302 gap 1) — normalized to
+    // an explicit `null`, never left `undefined`, so a round trip through
+    // JSON.stringify/parse (renderReportComment/extractReport) never turns
+    // this field into a key that silently vanishes from the persisted body.
+    ended: entry.ended === undefined ? null : entry.ended,
     input: tokenFields.input,
     output: tokenFields.output,
     cache_read: tokenFields.cache_read,
@@ -287,6 +437,9 @@ module.exports = {
   findReportNote,
   validateTokenSplit,
   validateDispatchEntry,
+  validateDispatchPatch,
+  applyDispatchPatch,
+  findOpenDispatchSeqs,
   buildDispatchEntry,
   validateNonEmptyString,
   renderSummaryTable,

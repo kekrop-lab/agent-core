@@ -18,10 +18,14 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   * `core/agents/<role>.md` — thin per-role dispatch loaders (model, tool allowlist, the
     role-load/auth boilerplate for a dispatched sub-session). The Architect is never dispatched as a
     sub-agent, so there is no `architect.md` here.
-  * `core/field-notes.md` — portable GitLab CE + `glab` CLI + Claude Code operating mechanics (silent
-    API no-ops, shell-quoting/encoding traps, shared-credential and git-identity clobbering, CI-wait
-    discipline): what any consumer of this exact toolchain would otherwise re-learn per project.
-    `manifesto.md` §9 makes reading it a mandatory gate before any tracker mutation or git/glab work.
+  * `core/field-notes.md` — portable GitLab + git + Claude Code operating mechanics: git-identity and
+    workdir isolation across parallel/dispatched sessions, commit-message mechanics, CI-wait discipline,
+    a Windows `find`-walk trap, plus the durable GitLab knowledge no MCP tool can ever close (a label's
+    history is anonymized by deletion, not merely by a call) and general Windows/shell/encoding traps
+    that are not GitLab-specific. The retired `glab`-CLI-era mechanics (GraphQL argument encoding, the
+    MR-thread byte-safe shell recipe, merge/closing shell mechanics) moved to
+    `docs/gitlab-field-lessons.md` — a human/CI escape hatch, not agent-loaded. `manifesto.md` §9 makes
+    reading `field-notes.md` a mandatory gate before any tracker mutation or git operation.
   * `core/workflow.md` — the portable **workflow methodology** §1-§12 (work-item taxonomy, status
     lifecycle and handoff, branch-per-task, commit discipline and proof of work, the MR/merge gate, the
     scratch-file gate, durable documentation, agent identities, hooks, orchestrated dispatch, the
@@ -79,7 +83,8 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   on merge, see `workflow.md` §6),
   `tooling/post-mr-note.sh` (sh + curl poster for a GitLab MR discussion note — plain, inline DiffNote, or a
   reply into an existing discussion — with mandatory byte-for-byte post-verify, implementing the proven
-  recipe `field-notes.md` §4 documents) and
+  recipe `docs/gitlab-field-lessons.md` documents; the MCP tool `mr_thread_create` applies the same
+  invariants for a dispatched agent) and
   `tooling/hooks/` (the
   `session-hygiene.cjs` PreToolUse guard, the `glab-identity.cjs` PreToolUse guard (denies a `glab`
   invocation with no inline `GITLAB_TOKEN` in the same command string), the `bash-host-guard.cjs`
@@ -240,6 +245,21 @@ consumer's re-vendor fail — is a **major** version bump, never a quiet one.
   that only resolves from inside a job container — neither belongs in a file a consumer commits. Whatever
   ends up recorded — the default or an explicit override — has any `user[:pass]@` userinfo stripped
   before it is written, so that line always stays the real, externally-usable clone URL.
+* `--mcp-host` / `--mcp-project-id` (optional, only together) — explicit GitLab host and numeric project id
+  for `.mcp.json` generation in step 6, taking precedence over `project_params.md` §1. Passing exactly one
+  of the pair is a usage error — a mismatched-coordinate guess is exactly what this step rules out.
+  Neither given: falls back to `project_params.md` §1, skipping generation (with explanation) when that
+  file is absent or its values still in `<...>` placeholder form.
+* `--mcp-repo-label` (optional) — sets `MCP_GITLAB_REPO_LABEL` on every generated server entry
+  (e.g. `repo::your-repo`). Omitted: left as-is on existing entries, unset on new ones; the key is
+  optional in `tooling/mcp-gitlab/context.cjs`.
+* `--mcp-secrets-dir` (optional) — sets `MCP_GITLAB_SECRETS_DIR` on every generated server entry, overriding
+  the default each server resolves (`.claude/secrets/gitlab`, relative to the launching session's project
+  root — see `docs/mcp-gitlab.md`). Omitted: key is never set or touched; the default resolves correctly for
+  the ordinary layout in the main checkout and worktrees alike.
+* `--mcp-server-path` (optional) — the `args[0]` path baked into a **newly created** `.mcp.json` entry only —
+  never rewritten on an entry that already exists. Defaults to `.claude/tooling/mcp-gitlab/server.cjs`, the
+  path every ordinary consumer's vendored copy lives at.
 * `-h` / `--help` — print the usage block and exit.
 
 **Preflight, before the first byte is written.** The external toolchain comes first, checked in **one
@@ -449,6 +469,22 @@ set on disk against the manifest's file list, so an orphan or a hand-edited file
 from source (`sh tooling/instructions-drift.sh`), its own `.claude/` being vendored from an older pinned
 tag.
 
+**Why `instructions-drift` installs a package at runtime instead of using a pre-built image (Task #298,
+a decision, not an oversight).** Measured on this project's own pipeline: the `apk add` step costs about
+2.1 s against about 0.026 s for the guard itself — the rest of the job is image pull and job setup, which
+no different base image removes. A pre-built/pinned image would trade that ~2 s for a dependency on a
+container registry, which a consumer may not have or may not be able to publish to; breaking installation
+for such a consumer costs far more than the seconds it would save, and an optional image-override knob
+was weighed and dropped as not earning its own surface at this size of win. Only `coreutils` is
+installed. A clean run of the guard cannot show whether `diffutils` is needed for its one `diff -u`
+call — with no drift to report, `diff -u` prints nothing and returns 0 either way. Task #298 tested the
+case that actually exercises it: with an orphan file added under `.claude/tooling/` (present on disk,
+absent from the manifest) and `diffutils` NOT installed, busybox's own `diff` applet produced a correct
+unified diff and a non-zero exit, so `diffutils` bought nothing and is dropped. Busybox's own
+`sha256sum` applet, by contrast, genuinely lacks `-c --strict` (confirmed: it fails immediately with
+"unrecognized option: strict"), so `coreutils` — which provides GNU `sha256sum` — is the one dependency
+this job actually needs.
+
 **The sync button (`sync-instructions`).** A `when: manual` CI job in the same managed block, running the
 vendored `tooling/sync-instructions.sh`. On top of the `apply.sh` trampoline contract it:
 
@@ -497,9 +533,11 @@ delegating, from the predefined `GITLAB_USER_NAME` / `GITLAB_USER_EMAIL` job var
 generic `agent-core sync` identity if those are ever absent), so the resulting commit is attributed to
 whoever pressed the button.
 
-**Image.** `alpine:3.20` with `bash git coreutils diffutils nodejs curl` installed via `apk` (mirroring
-the `instructions-drift` job's style) — `node` because `apply.sh`/`bootstrap.sh` need it to wire the
-`tooling` layer's hooks, which they do on every run.
+**Image.** `alpine:3.20` with `bash git coreutils nodejs curl` installed via `apk` at runtime — same
+decision and the same dropped `diffutils` as the `instructions-drift` job above (see "Why
+`instructions-drift` installs a package at runtime" above; this job never calls the standalone `diff`
+binary either, only `git diff`, which needs no `diffutils`) — `node` because `apply.sh`/`bootstrap.sh`
+need it to wire the `tooling` layer's hooks, which they do on every run.
 
 **The sync command (`/sync-instructions`).** The local, working-copy counterpart of the button, vendored
 as `tooling/commands/sync-instructions.md` → `.claude/commands/sync-instructions.md` (the one
@@ -536,7 +574,8 @@ plain sync command, all by design:
   which exits *before* any MR lookup, yet an MR from an earlier press may still be open, so this command
   looks one up regardless.
 * **The merge itself needs the MR's own `sha`** — this GitLab CE rejects a merge call without an
-  explicit, full 40-character `sha=` (`field-notes.md` §5) — and tolerates a brief delay before
+  explicit, full 40-character `sha=` (`docs/gitlab-field-lessons.md`; the `mr_merge` MCP tool reads it
+  off the MR itself) — and tolerates a brief delay before
   `head_pipeline` appears, since GitLab creates the MR pipeline asynchronously; a consumer with no
   runner at all falls back to a plain merge instead of waiting on a pipeline that will never exist.
 

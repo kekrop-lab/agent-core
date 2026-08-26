@@ -107,12 +107,15 @@ module.exports = {
       } catch (err) {
         return refusal(`could not fetch the current MR: ${err.message}`);
       }
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #289 rework r3, line 181.
 
       const finalTitle = wantsTitle ? ensureDraftTitle(a.title) : current.json.title;
       const finalDescription = wantsDescription ? newDescriptionText : current.json.description;
 
       if (containsNul(finalTitle) || containsNul(finalDescription)) {
-        return refusal('title/description must not contain a NUL byte (field-notes.md §4 invariant 1).');
+        return refusal('title/description must not contain a NUL byte.');
       }
 
       const closingResult = checkClosingKeywords({ title: finalTitle, description: finalDescription });
@@ -122,18 +125,20 @@ module.exports = {
       if (wantsTitle) body.title = finalTitle;
       if (wantsDescription) body.description = newDescriptionText;
 
-      // gitlab.cjs's `verify` compares exactly one text field per call — the
-      // description is the higher-value byte-safety target (free-form,
-      // possibly non-ASCII text) when both are being changed in the same call.
-      const verify = wantsDescription
-        ? {
-            expected: newDescriptionText,
-            refetch: { method: 'GET', path: mrPath, extract: (json) => json.description },
-          }
-        : {
-            expected: finalTitle,
-            refetch: { method: 'GET', path: mrPath, extract: (json) => json.title },
-          };
+      // gitlab.cjs's `verify` now checks EVERY field this call actually
+      // changes (#282) — a combined title+description update used to
+      // compare only the description (mr-update.cjs's own former
+      // one-field-per-call narrowing), leaving the title unverified. The
+      // multi-check shape costs no extra round trip: the re-fetch already
+      // returns the whole MR object, so one fetch backs both comparisons.
+      const checks = [];
+      if (wantsTitle) {
+        checks.push({ field: 'title', expected: finalTitle, extract: (json) => json.title });
+      }
+      if (wantsDescription) {
+        checks.push({ field: 'description', expected: newDescriptionText, extract: (json) => json.description });
+      }
+      const verify = { refetch: { method: 'GET', path: mrPath }, checks };
 
       const res = await client.rest({
         method: 'PUT',

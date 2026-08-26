@@ -3,8 +3,8 @@
  * mcp-gitlab server Issue #248). Returns a TRUTHFUL unresolved-thread count
  * for one MR, computed by COUNTING THREADS from the discussions list — NEVER
  * from `blocking_discussions_resolved`, which reads unconditionally `true`
- * unless the project enforces "resolve all discussions before merge"
- * (field-notes.md §5). This tool never fetches the MR resource itself and
+ * unless the project enforces "resolve all discussions before merge".
+ * This tool never fetches the MR resource itself and
  * therefore never even sees that field — it cannot be accidentally trusted.
  *
  * Connection facts (host/projectId/role/secretsDir) come from the session's
@@ -28,7 +28,7 @@ module.exports = {
   description:
     'Returns a truthful unresolved-discussion count for one MR, computed by counting threads from the ' +
     'discussions list — never from blocking_discussions_resolved, which reads unconditionally true unless ' +
-    'the project enforces all-discussions-resolved-before-merge (field-notes.md §5).',
+    'the project enforces all-discussions-resolved-before-merge.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -45,6 +45,10 @@ module.exports = {
       const { client, projectId } = ctxLib.getClient();
 
       const discussions = await fetchAllPages(client, ctxLib.projectPath(projectId, `/merge_requests/${a.mrIid}/discussions`));
+
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #292.
       const report = countUnresolvedDiscussions(discussions);
 
       return {

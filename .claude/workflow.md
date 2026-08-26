@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v1.27.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -100,6 +100,35 @@ not an override.
 * **Which of those the project actually carries** — the exact `kind::*`/`issue::*`/`status::*` spellings
   in use, and any label the project omits or adds — is recorded in `project_params.md`
   ("Label vocabulary"). Renaming any label above means auditing every reference to it in `.claude/`.
+
+**Issue status lifecycle.** An Issue carries exactly one `issue::<...>` label at a time — never zero,
+never two. `issue::backlog` is the sole entry state: an Issue is created carrying it and nothing else.
+The **Architect** is the only role that advances it — the same ownership §3 states for a Task's
+`status::*`.
+
+**Allowed transitions:**
+
+| From | Legal to |
+|---|---|
+| `issue::backlog` | `issue::planned`, `issue::resolved` |
+| `issue::planned` | `issue::resolved` |
+
+Both edges into `issue::resolved` are legal: planning is not a mandatory stop before an Issue is
+resolved, so the common `backlog -> planned -> resolved` route is not the only one. A transition not
+listed here (e.g. `issue::resolved -> issue::planned`) is not admissible — the same "not listed, not
+legal" reading §3's own transition table uses for Task.
+
+**Terminal handling — deliberately not symmetric with Task's (§3).** A Task's close *removes* its
+current `status::*` and adds none, so a closed Task carries no stage label at all. An Issue's terminal
+state, `issue::resolved`, is the opposite shape: it is **reached and kept**, never removed. Reaching it
+is still a coupled remove-the-old/add-the-new action, exactly like any other edge in the table above —
+the Issue's previous `issue::<...>` label (`issue::backlog` or `issue::planned`) is removed in the same
+action that adds `issue::resolved`, so the Issue carries exactly one `issue::<...>` label both before
+and after the transition, permanently. This is the Parent-Issue Closure Sweep's own mechanic
+(`task-close.md`): on every Task close, once the closed Task is confirmed to be its parent Issue's last
+open child, the sweep removes the parent's current `issue::<...>` and adds `issue::resolved` in that
+one coupled action — never leaving both labels on the Issue, and never leaving it with none.
+
 * **Description language.** When the project's `communication_language`
   (`.claude/agent_config.md`, `manifesto.md` §0) **resolves to a language other than English** — §0's
   fallback makes an absent, empty or unresolvable value English — every Issue/Task description
@@ -115,7 +144,9 @@ not an override.
 Issues and Tasks, creates labels, creates branches from Tasks, creates / renames / closes / assigns
 milestones (§12), and **changes any `status::*`**. Every execution role (Coder, QA, DevOps, Reviewer,
 Runner, Tech-Writer) is read-only on the tracker with exactly one carve-out: adding `handoff::done` to
-its own Task.
+its own Task. **All of the above is scoped to the project you are actually working in.** Outside it —
+a sibling project's tracker — the rule is narrower still, and binds the Architect too: §7's cross-project
+tracker boundary.
 
 **Status lifecycle** — the default stages a Task traverses, in order. These are the states
 `provision-tracker.sh` creates; a project that uses a different set records it in `project_params.md`
@@ -167,39 +198,94 @@ its own Task.
 * A stage the project never uses (e.g. `status::verify` where QA is not dispatched) is *available*, not
   part of the route — do not send a Task through it without an explicit Architect decision.
 
+**Allowed transitions** — an explicit set, so which route (above all which *back-edge*) is legal never
+has to be inferred from the prose above; two readers of that prose alone can disagree about whether, say,
+`review → tests` is a thing, and nothing settles it without this table. A transition not listed here is
+not admissible; a listed back-edge is exactly as legal as a listed forward edge — neither list is a
+hierarchy. **The table constrains a project's own route, it does not replace it:** a project uses only the
+subset of edges its actual route needs, exactly as a stage it never dispatches through stays *available*
+without being *used* (the bullet just above) — the route itself stays recorded in
+`workflow_overrides.md` §3, unchanged by this table's existence.
+
+| From | Legal to |
+|---|---|
+| `status::backlog` | `status::planning`, `status::ready` |
+| `status::planning` | `status::ready`, `status::tests`, `status::impl` |
+| `status::ready` | `status::tests`, `status::impl` |
+| `status::tests` | `status::impl` |
+| `status::impl` | `status::review` |
+| `status::review` | `status::impl` (rework), `status::verify` |
+| `status::verify` | `status::impl` (rework) |
+| any in-flight stage | `status::awaiting-answer` |
+| `status::awaiting-answer` | the exact stage it was parked from — never an arbitrary one |
+
+Closing is deliberately not a row of this table: it is the terminal step already stated above (the
+item's current `status::*` removed, no new one added), and — because that step names no source stage —
+it stays legal from whichever stage a project's own route treats as its own last one before close, the
+same way `status::verify`'s `status::impl` back-edge stays a legal edge in this table whether or not a
+given project's route ever reaches `status::verify` at all. This table bounds *movement between* stages
+while a Task stays open; it does not re-decide which stage is a given project's own terminus.
+
+**Mechanical check.** `tooling/check-status-transitions.cjs` (Node, stdlib only, its own table-driven
+oracle at `tests/check-status-transitions.test.sh` — same shape as `tooling/mine-severity.cjs`) reads a
+Task's `resource_label_events` (`GET projects/:id/issues/:iid/resource_label_events`) and reports, without
+mutating anything: any `status::*` transition outside the table above; a Task that carried two
+`status::*` labels at once; and a `handoff::done` removed with no `status::*` label event — add or
+remove alike — in the same action, i.e. the coupled mechanic below, broken. An event whose `label` came
+back `null` — the anonymized trace a deleted or renamed label leaves behind (`field-notes.md` §1) — is
+reported as unclassifiable, never silently skipped: the script's own blind spot is on the record rather
+than papered over. It exits non-zero on any finding.
+
 **Handoff (`handoff::done`).** An execution role signals a finished step by **ADDING** `handoff::done`
 to its own Task — never removing it, never touching any other label. The set of Tasks carrying it is
 the Architect's inbox. Acting on a handoff is a **single coupled action**: verify the work, then
 **remove `handoff::done` AND advance `status::*` together** — never one without the other, or the Task
 is left inconsistent.
 
-**Label mutation mechanic (CRITICAL — additive/subtractive only).** Always mutate labels with
-`add_labels` / `remove_labels` (`<project-id>` from `project_params.md`):
+**Label mutation mechanic (CRITICAL — additive/subtractive only).** Labels are mutated via MCP tools
+named in each context below, never via `glab` command-line flag syntax (that style is off-limits to
+agents; `field-notes.md` §1/§2 explain why). The agent-facing tools are: **`handoff_signal`** (execution
+role, add label); **`status_transition`** (Architect, remove and add in one coupled action);
+**`label_add`** / **`label_remove`** (Architect only, selective adds/removes). Never use a full-set
+replacement — the server's own **`labels_ensure`** tool takes no arguments and only creates missing label
+*definitions* from a fixed, hardcoded mandatory vocabulary — it never reads or writes an individual work
+item's own labels, so it is not a substitute for `label_add`/`label_remove` and cannot be used to mutate
+a Task's label set at all. Every **`*_label*`** tool enforces "additive/subtractive only" itself.
 
-```sh
-# execution role, signalling a handoff (additive only):
-glab issue update <iid> --label "handoff::done"
-
-# Architect, acting on a handoff (one call = the coupled action):
-glab api --method PUT projects/<project-id>/issues/<iid> \
-  -f "remove_labels=handoff::done,status::<from>" -f "add_labels=status::<to>"
-```
-
-NEVER use a full-set replacement — `-f "labels=..."`, a `PUT` carrying a whole `labels` field, or a
-GraphQL mutation setting `labelIds` wholesale. It silently clobbers every other label already on the
-item.
+Agents dispatched into a session **MUST** use the MCP tools — they are the ONLY safe channel. The
+shell commands below are historical context for humans operating at a terminal outside Claude Code,
+where the MCP infrastructure is not available. A human assembling a `glab` command by hand can still use
+`glab issue update`, not because it is the right thing, but because a human's own focus and care can be
+trusted to hold the whole label set in mind. An agent at a terminal in an external shell (post-dispatch
+cleanup, incident response) has that same escape hatch. An agent at the Bash tool inside Claude Code's
+session is a different case: it is already granted the MCP tools and is never at a bare terminal — using
+`glab` instead is a deliberate choice to bypass the tool that exists to keep the set correct. The fence
+that gates agents from `glab` commands (`project_params.md` §8, `gitlab-fence.cjs`) refuses it because the
+gate exists to make that choice inaccessible — not a weakness waiting for a workaround, but the intended
+design.
 
 ## 4. Branch per Task
 
 * One Task = one branch, named **`task/<iid>-<slug>`**, cut from the repository's default branch by the
-  Architect — **except a `kind::bug` Task filed against a red release-checkpoint run (§12), which is cut
-  from the current release branch instead**, since it exists to turn that branch's own pipeline green,
-  not the trunk's (§6's Draft-MR exception is the same rule stated from the MR side). A release uses
+  Architect, **together with its Draft MR (§6) — both at dispatch time, before the implementing role's
+  sub-session is spawned** — **except a `kind::bug` Task filed against a red release-checkpoint run
+  (§12), which is cut from the current release branch instead**, since it exists to turn that branch's
+  own pipeline green, not the trunk's (§6's Draft-MR exception is the same rule stated from the MR
+  side). A release uses
   **`chore/release-v<X.Y.Z>`** instead (§12), and that branch stays open — long-lived, not a same-day
   branch — for as long as the release is being hardened: it receives every such fix branch, re-runs its
   own pipeline on each merge into it (that re-run is the hardening loop §12 describes, not an extra
   step), and itself merges to the default branch only once green. A project that names branches
   differently records the pattern in `project_params.md` ("Branching & concurrency").
+* **Push timing: a task branch is pushed to `origin` at creation, and again after every commit —
+  "commit" means "commit and push".** `git push -u origin <branch>` right after the branch is cut, then
+  a plain `git push` after each subsequent commit or merge into it, never batched for later. This is
+  about *when the branch first reaches the remote*, not the quality gate (`manifesto.md` §7 covers the
+  gate, not the timing). Reason: a branch that exists only on one machine is a lost-work risk, and in a
+  dispatched, worktree-isolated run it is worse than that — invisible to the orchestrator, which has no
+  way to see work that never left the sub-session's own filesystem. Re-entering an existing branch (a
+  rework round, a resumed park): merge the default branch into it before continuing, so the branch never
+  drifts silently behind trunk between rounds.
 * An execution role works **only** on its own Task's branch — never on the default branch, never on
   another Task's branch.
 * **Concurrency.** Two repo-writing sessions sharing one working copy will clobber each other
@@ -210,6 +296,13 @@ item.
   place.
 * Either way, `field-notes.md` §7's shared-`.git/config` traps apply in full: never `git config
   user.*`, never `git remote set-url`. Identity and the push credential go inline, per invocation.
+* **Local branch cleanup at close: `git branch -d`, never `-D`.** `-d` refuses to delete a branch that
+  is not fully merged into the current branch — exactly the guard wanted here: a Task that is genuinely
+  merged deletes cleanly, and one that is not (parked, abandoned mid-rework, or the merge itself failed)
+  makes the deletion fail loudly instead of silently discarding unmerged work. An unmerged branch is
+  therefore never force-deleted — a parked Task keeps its branch until it resumes or the user
+  explicitly drops it. This is the local half of cleanup only; whether GitLab itself deletes the remote
+  branch on merge is a per-project setting, not this rule (`field-notes.md` §5).
 
 ## 5. Commit Discipline & Proof of Work **(referenced by number — keep)**
 
@@ -263,18 +356,40 @@ item.
   portable minimum is: the **gate command run and its result line**, the **MR iid**, and the **pipeline
   id and its status**. A project that demands more (an artifact version, a coverage line) records it in
   `project_params.md`.
+* **No standing gate is not the same as no proof of work.** Where a project has no standing cheap leg
+  for the content a given Task touches — no compiler/lint gate exists at all, or the standing gate is
+  scoped away from that content (`workflow_overrides.md` §5) — the gate does not simply vanish; the
+  obligation moves to the Task itself. The **Task description** names its own oracle: the command to
+  run, the host to check, the file to diff — **or** states explicitly that no mechanical check exists
+  and the Reviewer's read is the gate. A Task description silent on both is incomplete, and that is the
+  Architect's defect to fix, not a gap the dispatched role fills by guessing or inventing one. **An
+  oracle named without its clean-success signature is still incomplete** — a role facing a check with no
+  stated "what does clean look like" STOPs and returns the question (`manifesto.md` §3) exactly as it would
+  facing no oracle at all: "there is no gate" is a permitted answer, "here is a command, decide for
+  yourself what passing means" is not.
 * Commit messages are English (`manifesto.md` §0), one logical change per commit. On a failed commit or
   rejected push: STOP and report — never bypass a hook, never force-push without explicit permission.
 
 ## 6. Merge Requests & the Merge Gate **(referenced by number — keep)**
 
-* **Draft MR on handoff.** An implementation step is not handed off until the branch is pushed and a
-  **Draft** merge request from the task branch to the **default branch** exists. The implementing role
-  creates it (`glab mr create --draft`) and is its author. The MR is where the Reviewer and QA work.
-  **One exception:** a `kind::bug` Task filed against a red release-checkpoint run (§12) targets the
-  **release branch** instead (`chore/release-v<X.Y.Z>`, §4) — it exists to turn that branch's own
-  pipeline green, and a fix that lands on the default branch instead never reaches it. Every other rule
-  in this section applies to that MR unchanged.
+* **Draft MR at dispatch.** The Architect opens the branch (§4) and its **Draft** merge request (task
+  branch → the **default branch**) together, at dispatch time, before the implementing role's
+  sub-session is spawned, and is the MR's author; the dispatch prompt carries the MR iid to the role
+  (§11, `architect/SKILL.md` §6). **Measured origin, not a stylistic preference:**
+  `kekrop-lab/kekrop-framework/back/core`'s Task #144, measured on its own Task #141: 3 of 5 pipelines
+  were redundant — a push landing before GitLab observes an MR spawns a branch pipeline in addition to
+  the MR pipeline; with the MR open from minute one, every push produces exactly one. **The saving
+  materializes only where the project's own CI `workflow.rules` do not themselves spawn a duplicate
+  branch pipeline** — that half is a consumer obligation, recorded in the project's own CI config, not
+  something this portable file enforces. **The implementing role's duty at handoff is to verify the
+  Draft MR still exists, never to open a second one, and never to mark it ready.** The fallback stays
+  explicit: only when the MR is genuinely absent — recovering from an interrupted or malformed dispatch
+  is the normal case — does the implementing role create it itself (via the **`mr_create`** MCP tool,
+  with `draft: true`), the same mechanic as before. The MR is where the Reviewer and QA work. **One exception:** a `kind::bug` Task
+  filed against a red release-checkpoint run (§12) targets the **release branch** instead
+  (`chore/release-v<X.Y.Z>`, §4) — it exists to turn that branch's own pipeline green, and a fix that
+  lands on the default branch instead never reaches it. Every other rule in this section applies to that
+  MR unchanged.
 * **Reference every tracker item as plain `#<iid>`** — in the MR description AND in every commit
   message on the branch — never `Closes #<iid>` / `Fixes` / `Resolves` / `Implements`, whether the item
   named is the Task the branch belongs to or any other item. A closing keyword in either channel auto-closes
@@ -288,14 +403,24 @@ item.
   keyword that had been copied into a commit message instead. Before marking an MR ready, run the
   vendored `tooling/closing-keyword-guard.sh` (lands at `.claude/tooling/closing-keyword-guard.sh`)
   against the branch's own commits — it scans every commit message reachable from the branch tip but
-  not from the default branch for a closing keyword next to an item reference, and reports each hit; a
-  clean run prints a single OK line. Any hit is treated exactly like a description hit: the offending
-  commit message must be rewritten before the branch may merge.
+  not from the default branch for a closing keyword next to an item reference, and reports each hit. The
+  two-channel scan (commits **and** the MR's own title/description, via `--host`/`--project`/`--mr-iid`)
+  is the script's default posture, not an opt-in: a coordinates-less invocation must also pass the
+  script's own explicit `--commit-channel-only` flag, or it exits non-zero without scanning anything
+  rather than printing a bare, unqualified-looking "OK" for a scan that only ever covered half of
+  GitLab's own closing-reference surface. A clean run prints a single OK line that always names which
+  channel(s) it actually scanned. Any hit — on either channel — is treated exactly like a description
+  hit: the offending text must be rewritten (reference the item as plain `#N` instead) before the branch
+  may merge.
 * **MR titles and descriptions stay English-only.** The §2 description-language rule applies to
   Issue/Task descriptions, not to merge requests.
 * **GitLab-native review and verify.** Review findings and QA bug reports are **inline discussion
   threads** on the MR — there is no report file. QA additionally commits a **red test** per encodable
   bug; the red pipeline is the intended block.
+* **Red-test protection.** The implementing role MUST NOT delete, weaken, or park (skip, `@Disabled` or
+  equivalent, comment out an assertion, remove a check from a script) a red test committed by QA to make
+  the pipeline green. The only legitimate routes to green are fixing the production code it indicts, or
+  replying in the thread with an objection for QA to answer.
 * **Resolution authority.** Only the author of a thread resolves it, and only after verifying the fix.
   The implementing role replies in threads, never resolves them. An unresolved thread = an open finding.
 * **Sign-off labels (on the MR, not the Task):** the Reviewer adds `review::approved`; QA adds
@@ -322,6 +447,26 @@ item.
   not expected to appear until the release checkpoint (§12), so a pipeline is never read as incomplete
   for lacking it. The MR is marked **ready** (un-Draft) only at merge time. Marking ready and merging
   are the **Architect's** actions — no execution role does either.
+* **Red MR pipeline — the fix loop, bounded.** On a red MR pipeline the Architect does not stop to ask:
+  it diagnoses (the failed job's log, inline Code Quality findings where the project's CI reports them,
+  and the project's own per-pipeline report archive where `project_params.md` names one), fixes, reruns,
+  and repeats to green, then proceeds toward the merge gate above — the same autonomy the notification
+  duty (§11) already assumes when it says the loop stays silent on every red pipeline. Three bounds keep
+  this from becoming an unbounded or unsupervised loop, and none of them is restated here loosely —
+  each is a reference to the rule that actually governs it:
+  * **Bound 1 — the generation ban still holds** (`manifesto.md` §1, `architect/SKILL.md` §1). The
+    Architect self-fixes only non-code trivia in its own hands — a docs/YAML typo, its own prose, a
+    CI-config tweak — never production code. A fix that touches production code is **dispatched** to a
+    Coder sub-session like any other implementation work; it is never typed by the orchestrator itself.
+  * **Bound 2 — the rework cap applies unchanged** (§11, 3 rounds). A red pipeline that has not gone
+    green after that many dispatched fix attempts is treated the same way any other stalled loop is:
+    do not keep looping — park at `status::awaiting-answer` and escalate.
+  * **Bound 3 — a genuine design decision always halts the loop** (`manifesto.md` §3, zero-hallucination).
+    A red pipeline whose fix is not mechanical but calls for a choice the Architect is not authorized to
+    make on its own is never decided by the loop; it stops and asks, exactly like any other ambiguity.
+  * **Visibility.** Every step of the loop surfaces an explicit status marker and the live pipeline URL —
+    `field-notes.md` §9 already demands this marker; this is the same discipline applied to a loop the
+    user is not watching turn by turn.
 * **Let the platform enforce what it can.** Wherever the hosting platform can block a merge on a leg of
   that gate by configuration — a passing pipeline, every discussion thread resolved — **turn it on**: a
   leg left to a human remembering to look is the unmeasurable gate §5 warns about, one layer up. Every
@@ -331,6 +476,23 @@ item.
   The **Architect** fills those states in when `project_params.md` is first written and re-checks them
   against what the host answers at §12's actualization step (step 2) — a recorded "on" that someone has
   since switched off is worse than no record: the gate reads as enforced while nothing enforces it.
+* **The two settings, named — and the recommended default posture.** The two GitLab project settings
+  behind the bullet above are `only_allow_merge_if_pipeline_succeeds` (blocks a merge over a red or
+  missing pipeline) and `only_allow_merge_if_all_discussions_are_resolved` (blocks a merge while any
+  thread stays unresolved — and is the precondition for the MR's own `blocking_discussions_resolved`
+  field to be truthful at all; with it off, that field reads unconditionally `true` however many
+  threads are open, `field-notes.md` §5). **Recommended default posture: both ON.** The accepted cost,
+  honestly: with discussion-resolution enforced, a single unresolved thread blocks the merge outright,
+  and — combined with "only the thread's author resolves it" (above) — a sub-session that ends its turn
+  without resolving a thread it opened leaves a merge that needs the Architect to clear deliberately and
+  visibly, rather than merging around it. A project that leaves either OFF records that as a deviation,
+  with its reason, in `project_params.md` ("Merge strategy") — the same three-state recording the bullet
+  above already requires, never a silent gap. `tooling/merge-gate-legs.sh` reads a project's live
+  settings (these two, plus the default branch's protection rule and whether the host deletes a merged
+  source branch itself) and reports, leg by leg, which are actually platform-enforced versus resting on
+  discipline, printing the compensating manual step for each one that is off — run it whenever this
+  posture needs re-checking against what the host actually answers, the same re-check §12 step 2 already
+  does by hand.
 * **Merge strategy** (merge commit vs. squash, and whether the source branch is deleted on merge) is a
   project fact: `project_params.md` ("Merge strategy"). It changes the cleanup steps — see
   `field-notes.md` §5, and note that this GitLab CE requires an explicit `sha=` on the merge call.
@@ -344,6 +506,39 @@ item.
   default analysis-and-plan mode already governs that agreement moment; this section does not invent a
   second one. A project that wants the old staged-draft ceremony back records that choice in
   `workflow_overrides.md` §7.
+* **Cross-project tracker boundary.** Everything above is creation authority *inside* the project you
+  are working in. Outside it — a sibling project's checkout or tracker reachable from the same
+  machine — creation authority narrows to the Architect alone: the Architect is read-only there too,
+  with **exactly one exception**, and that exception is the Architect's alone to exercise — creating a
+  **new** work item in that other project's tracker, with labels set only at creation and limited to
+  `kind::` and `repo::` (§2). Every other role (Coder, QA, DevOps, Reviewer, Runner, Tech-Writer) stays
+  read-only outside the project it is working in, full stop, with no exception of its own: on finding
+  something there worth reporting, it returns the finding in its final message instead of creating
+  anything — the same "report, never create" rule §7's "Who creates one" already states for inside its
+  own project (§3). Status, parent, milestone and any `module::` label on that new item are the
+  receiving project's own Architect's call — setting them from outside is deciding another project's
+  planning, not reporting into it. This is the tracker-side twin of the filesystem boundary each
+  `agents/*.md` loader already states ("the working directory you were given is the only tree you write
+  to"): the two describe one rule, not two. Everything else is spelled out here, not left to a principle
+  a role has to infer under pressure:
+  * no file edit, commit, branch, push or merge request in another project's repository;
+  * no other tracker mutation there — no `status::*` change, no close, no re-parent, no milestone
+    assignment, no label change on an item that already exists, no comment or discussion-thread reply;
+  * no label creation there — the new item is created carrying labels that already exist on the
+    receiving project, never one invented for it.
+
+  This binds the Architect exactly as hard as every execution role, and it binds even when the fix is
+  one line and obviously correct: the fix still lands as a Task in that other project, planned in that
+  project's own session — never patched in from here. It does not narrow this section's own sibling-bug
+  channel below: a bug found outside an active Task run, reported from a sibling project, is still filed
+  **here** — in this project's own tracker, by this project's own Architect, under the ordinary
+  in-project creation authority above, never under this bullet's cross-project exception. The bug's own
+  Task needs no cross-project write at all: "reported from a sibling project" names where the report came
+  from, not where the resulting Task is filed — that stays this project's own, exactly like any other
+  bug the Architect files under §7's first bullet. Nor does it narrow the `depends-on` opaque-reference
+  form (§2 above, §11): recording an opaque cross-project token is a permanent note kept in this
+  project's own tracker, never a mutation performed against the other one — no cross-project API call is
+  introduced by either mechanism.
 * **`depends-on` is recorded in the same machine-readable form it is later read in (§11), not left
   formless or written as free prose (e.g. a bold "Depends on:" sentence).** Its first line is a
   comma-separated list of tokens, or `depends-on: none`; free prose is allowed only on the lines that
@@ -461,7 +656,7 @@ from that one fallback:
   threads and labels attribute to the acting role individually.
 * **Solo mode** — only `.claude/secrets/gitlab/agent.pat` exists; every role falls back to it and all six
   authenticate as the same GitLab user. Attribution collapses to that one identity, but every other
-  mechanic here (fail-stop, additive-only labels, Draft MR on handoff) applies unchanged.
+  mechanic here (fail-stop, additive-only labels, Draft MR at dispatch) applies unchanged.
 
 Pick per-role when the project can carry six GitLab seats and wants role-level attribution; pick solo
 when it can't. Both are legitimate, permanent choices — neither is a bootstrap default to graduate out
@@ -532,7 +727,26 @@ state and writing it swaps the identity of every other concurrent session.
   denying the same command would be a behavioural change no POSIX consumer asked for. Fails open (allows)
   on any unexpected payload — wrong platform, malformed stdin, an exception anywhere in its matching
   logic — same discipline as `session-hygiene.cjs` and `glab-identity.cjs`.
-* Those five are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`gitlab-fence.cjs`** (PreToolUse, matcher `Bash`) **denies**, in every session, a `glab` invocation
+  outright, a `curl`/`wget` call reaching the project's own GitLab host, and any command referencing a
+  path under the secrets directory — every operation this project needs has an
+  `mcp__mcp-gitlab-<role>__*` counterpart instead. Wired **conditionally**: only when the target has a
+  committed `.mcp.json` at its own git HEAD naming a determinable GitLab host (i.e. has adopted
+  `tooling/mcp-gitlab/`); otherwise a previously-wired entry is actively removed rather than left
+  dangling over an operation with no replacement in reach. See `project_params.md` §8 for this project's
+  own armed/not-armed state.
+* **`gitlab-secrets-file-fence.cjs`** (PreToolUse, matcher `Read|Write|Edit|Glob|Grep`) closes the same
+  secrets-path property `gitlab-fence.cjs` enforces on `Bash`, on the harness's own file tools instead —
+  none of which goes through Bash at all, so none of them was covered by that hook alone. **Denies** a
+  `Read`/`Write`/`Edit` call whose `file_path`, or a `Glob`/`Grep` call whose `path`, resolves under the
+  secrets directory — following the real filesystem (a relative path, a `..` segment, mixed separators,
+  or a path reaching the secrets directory only through an existing symlink/junction are all caught
+  alike), not a literal-string match — plus a `Glob`/`Grep` `pattern`/`glob` field that spells out a
+  secrets-directory path segment on its own. Wired on the SAME condition as `gitlab-fence.cjs` (they are
+  armed and removed together). A bare `Glob` with no `path` override and a pattern naming no path segment
+  (e.g. a plain extension filter from the project root) is a known, accepted gap — it can enumerate a PAT
+  file's own path, never its content; see that hook's own header comment.
+* Those seven are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any **project-specific** hook beyond them is recorded in `project_params.md`
   ("Project-specific hooks"), including what it blocks.
 
@@ -570,9 +784,10 @@ the manual `/clear`-per-role flow stays valid.
   surfaced question and the report are already in place; the merge/done push after the merge, the close
   procedure, all housekeeping and the final report — "push received" always means "the session is idle
   and the summary is ready". Delivery is best-effort by design (no external transports).
-* **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA). On exceeding it, do NOT keep looping:
-  park at `status::awaiting-answer` and escalate to the user. A project that sets a different cap records
-  it in `workflow_overrides.md` §11.
+* **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA, and the red-MR-pipeline fix loop, §6 —
+  each fix-and-rerun attempt, self-fixed or dispatched, counts as one round). On exceeding it, do NOT
+  keep looping: park at `status::awaiting-answer` and escalate to the user. A project that sets a
+  different cap records it in `workflow_overrides.md` §11.
 * **Escalation.** A sub-session that hits an ambiguity STOPS, mutates nothing on the tracker, and returns
   its question. The Architect parks the Task, surfaces the question, and records it as a comment on the
   Task — the comment channel below. The execution role's own tracker stance is unchanged by this: it
@@ -672,7 +887,9 @@ the manual `/clear`-per-role flow stays valid.
   own pipeline cannot fit inside one sub-session. Parallelism is therefore *across* Tasks, at stage
   granularity — Task A can be in review while Task B is still in impl.
 * **The round loop.** Compute the **frontier** — the next pending stage of every in-flight Task, plus
-  every newly admissible Task (below) — and dispatch the whole frontier as **one parallel batch**
+  every newly admissible Task (below) — and, for every Task newly entering the frontier at its first
+  (impl) stage, **open its branch and Draft MR together first** (§4, §6) so the dispatch prompt below
+  can carry the MR iid; only then dispatch the whole frontier as **one parallel batch**
   (several `Agent` calls in a single message); wait for all of them; **check the shared main checkout for
   unexpected modifications** — `git status --porcelain` is the cheap form, run once per returned batch,
   before the next step and before any `status::*` transition — and deal with anything it finds: discard
@@ -749,6 +966,43 @@ the manual `/clear`-per-role flow stays valid.
   not an exotic one, and it is what turns a narrow rig limitation into a run-wide constraint. The number
   of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`
   ("Branching & concurrency").
+* **Recording a shared resource's name (above) is not the same question as what to do with it — this is
+  the recipe for the second question.** A project whose `project_params.md` names a resource that lives
+  outside every worktree (a database, a rig started from a committed compose file, any other stateful
+  service a concurrent run touches) still needs to provision it per run without colliding with another
+  run or with the resource's own prior, possibly crashed, state. **Provisioning it is the dispatched
+  role's own step, run from inside its worktree** — never a precondition the Architect pre-satisfies
+  once from the main checkout, which only re-creates the single-shared-instance collision this section
+  exists to avoid. Three parts, each stack-neutral:
+  1. **Name the per-run instance from the run, not from the checkout.** Derive it from the dispatching
+     Task's iid (e.g. a resource/container/database name embedding `task-<iid>`) so two concurrent runs
+     can never address the same instance, and the instance's owner is legible from its own name alone.
+  2. **Resolve the main checkout explicitly — the silent failure mode.** A tool that derives its own
+     scope from the current directory's name, rather than being told it, resolves inside a worktree to
+     the **worktree's** name, not the repository's — it then addresses a scope that does not exist,
+     silently, while whatever it was actually meant to reach sits under the main checkout's name instead
+     (the measured case: docker compose names its project after the directory holding the compose file
+     it walks up to find, unless told otherwise). `git rev-parse --git-common-dir` (identical from every
+     worktree) resolves the shared **`.git` directory itself**, not the checkout's working-tree root —
+     verified empirically (from a worktree, it prints the main checkout's `.git`, e.g.
+     `/repo/.git`, never `/repo`). Handing that raw path to a tool that expects a directory to walk (e.g.
+     `docker compose --project-directory`) points it at `.git`, where no compose file exists, silently
+     reintroducing the very failure mode this bullet exists to close. Take the parent of that path
+     instead — `dirname "$(git rev-parse --git-common-dir)"` — and pass THAT explicitly to the tool;
+     never the raw `--git-common-dir` output. This assumes `.git` is an ordinary subdirectory of the
+     checkout root — true for a plain worktree-isolated checkout like this project's own
+     (`project_params.md` §3) — and not itself a `.git` **file** (as inside a submodule) or a bare /
+     `--separate-git-dir` layout, where the repository has no fixed on-disk relationship to a working
+     tree and this derivation does not apply.
+  3. **Make provisioning idempotent, deliberately.** An instance left over from a crashed prior run is
+     dropped and recreated, never reused and never treated as an error: reusing it reintroduces exactly
+     the shared, possibly mid-reset state the per-run naming above exists to prevent, and failing loudly
+     on "already exists" would require a human to clean up before every next run, defeating the point of
+     unattended parallel dispatch.
+
+  PostgreSQL and docker compose are the measured example this recipe was harvested from, not the
+  contract — the recipe itself names no stack, and a project records its own instantiation of it (the
+  actual command, the actual resource kind) in its own `project_params.md`, not here.
 * **Parking is per Task**, distinct from the run-level suspension above: a parked Task suspends itself
   and its dependents while the rest of the run continues.
 * **Merges are serial**, in dependency order and then iid order; after each merge, re-check the next
@@ -849,13 +1103,20 @@ the manual `/clear`-per-role flow stays valid.
      whatever this step leaves behind — so run the `tooling/` layer's reconciliation script (vendored to
      `.claude/tooling/milestone-reconcile.sh`) against the milestone title and the previous tag before
      closing it. It derives git truth from the GitLab merge-request API, not from merge-commit subject
-     lines: it enumerates the project's merged MRs targeting the default branch (validating the shape of
-     every paginated page it reads, and following GitLab's own pagination header rather than guessing
-     "end of results" from an empty page) and decides range membership by commit ancestry of each MR's
+     lines: it enumerates the project's merged MRs targeting the default branch **and** the release branch
+     this release was cut on (step 1) — validating the shape of every paginated page it reads, and
+     following GitLab's own pagination header rather than guessing "end of results" from an empty page —
+     and decides range membership by commit ancestry of each MR's
      actual landing commit (its `merge_commit_sha`, or `squash_commit_sha` where the project squashed)
      against the previous tag and the release ref — a mechanism that holds under any merge strategy a
      project uses (merge commit, squash, or fast-forward; see §6), unlike scanning for merge commits
-     themselves. Each in-range MR is sorted into exactly one of three buckets by its source branch alone —
+     themselves. **The release-branch enumeration exists because step 5's "fix now" path lands a Task's MR
+     on the release branch, never the default branch:** a script that only looked at the default branch
+     would misreport every such Task as "milestoned but not merged" — a guaranteed false positive on the
+     checklist's own prescribed path, on every release that fixed anything, not an edge case; the release
+     branch it enumerates defaults to `chore/release-<milestone>` (§4's pattern) and is itself a parameter,
+     overridden in `project_params.md` the same way the two branch-pattern regexes below are. Each in-range
+     MR from either enumeration is sorted into exactly one of three buckets by its source branch alone —
      there is no description-text fallback, since a description routinely names other Tasks in prose or an
      unrelated section number that only looks like one: **attributed** (the `task/<iid>-<slug>` pattern of
      §4 matched — its Task iid is compared against milestone truth below), **excluded** (a non-task branch
@@ -887,6 +1148,15 @@ the manual `/clear`-per-role flow stays valid.
      the reviewed text is what `git tag -a` is created with — never appended to an already-created tag
      afterward, since rewriting a pushed tag needs a force-push, which is not a step of this checklist
      to take without the explicit authorization `AGENTS.md` §7 requires.
+
+     **A project publishing to more than one host orders the whole release by its strictest channel,
+     never per channel.** Where at least one channel mints its Release from the annotated tag message (the
+     case just above) and at least one other channel has a genuine Release object, assembly and review
+     still happen before step 7, for every channel alike — the tag-message channel's own text is what the
+     genuine-Release-object channel also receives once step 7's tag exists. The reason is the same one
+     that drives the single-channel case: the tag message is write-once for this checklist's purposes, and
+     the checklist forbids the force-push that would let it be corrected afterward. There is no version of
+     this where a project assembles or reviews the notes twice, once per channel.
 
      **The same step also settles a project's adoption-notes channel, where it keeps one — a second,
      narrower artifact, never a rename of the first.** Such a channel is one file per release, named for

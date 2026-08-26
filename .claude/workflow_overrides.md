@@ -61,8 +61,17 @@ gate that exists is the **drift guard**, and it is the cheap leg here:
 * a change confined to `core/`, `stack/`, `tooling/`, `docs/` or `README.md` has **no** cheap leg to run,
   and claiming otherwise would assert a gate that reports nothing.
 
-The **expensive leg is N/A**: there is no static-analysis / IDE-inspection pass, because there is no code
-to analyse. The merge/release checkpoints rest on the drift guard plus review (§6).
+The **expensive leg is N/A for static analysis**: there is no static-analysis / IDE-inspection pass over
+this repository's own code, because there is no code to analyse that way. **It is no longer N/A
+altogether, as of Task #289**: this repository now has one expensive-leg check, `scripts/contract-check.cjs`
+— not a code-quality pass, but the same cadence the vendored §5 reserves for this tier (slow, needs live
+state, not run per-MR): it asserts the hand-written GitLab fakes under `tests/mcp-gitlab-*.test.sh` answer
+in the shape and value vocabulary the LIVE instance actually uses, the class of check #286 shows this
+repository needs (a REST/GraphQL state-vocabulary mismatch hid three dead tools behind a green suite).
+See `project_params.md` §4 for the command, its clean-success signature and the CI wiring — this file's
+job is only to record that the expensive leg's blanket "N/A" no longer holds, not to restate the command.
+The merge/release checkpoints otherwise rest on the drift guard plus review (§6); the contract check gates
+a tag/release-branch pipeline, never an ordinary task-branch MR.
 
 Do not invent a gate command to fill the gap. The commands, their clean-success signature and the
 Windows CRLF known-noise caveat are in `project_params.md` §4; the escalate-on-warnings rule and the

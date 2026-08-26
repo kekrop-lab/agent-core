@@ -6,8 +6,8 @@
 # corrupted on the way in (an implicit-encoding boundary the caller never
 # sees) while the API still answers 201 Created — a "successful" post is not
 # evidence the reviewer's/QA's words actually reached the human they were
-# written for. See field-notes.md §4 for the recipe this implements and §2
-# for the encoding traps it exists to route around.
+# written for. See docs/gitlab-field-lessons.md for the recipe this
+# implements and the encoding traps it exists to route around.
 #
 # Five invariants, implemented as follows:
 #   1. The body is read from a FILE (--body-file, UTF-8, no BOM) — never
@@ -394,7 +394,7 @@ json_escape_string() {
 # and nothing else besides CR") — so the count falls straight out of the
 # byte-length delta, with no per-byte scan needed. Reading the whole file
 # into a shell variable this way is safe here (unlike passing it through an
-# external program's argv, field-notes.md §2) ONLY for the encoding reason:
+# external program's argv, docs/gitlab-field-lessons.md) ONLY for the encoding reason:
 # it never crosses a process boundary, and the only further use of the
 # variable is `printf '%s' ... > file`, a shell builtin that writes the
 # bytes back out unchanged. It is NOT safe for a NUL byte, a completely

@@ -101,6 +101,26 @@ let tagCreatePosted = false;
 let milestone20ClosePut = false;
 let releaseCreatePosted = false;
 
+// ---- #282: post-write verify state --------------------------------------
+// milestone_create/milestone_rename now verify the title (gitlab.cjs's
+// performVerification, added #282). Ids >= 30 are handled dynamically here
+// (a registry, not a single hardcoded id 30) so BOTH the pre-existing
+// happy-path cases below AND the new mismatch-detection cases each get
+// their own milestone to verify against, without contaminating one
+// another. `mangleNextMilestoneTitleRefetch` corrupts the title on the
+// VERY NEXT GET to a dynamic-id milestone only (the automatic re-fetch
+// gitlab.cjs's own verify makes right after the write) — same one-shot-
+// toggle idiom tests/mcp-gitlab-client.test.sh's own `mangleNextEcho` uses.
+let nextDynamicMilestoneId = 30;
+const dynamicMilestones = new Map();
+let mangleNextMilestoneTitleRefetch = false;
+
+// release_create now verifies the description (#282) — same one-shot-toggle
+// idiom, keyed by tag name instead of id since a Release has no numeric id
+// of its own in this API.
+const releases = new Map();
+let mangleNextReleaseDescriptionRefetch = false;
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -164,7 +184,20 @@ const server = http.createServer((req, res) => {
     // ---- releases (#270 — the tag+Release atomic creation) -----------------
     if (req.method === 'POST' && p === '/api/v4/projects/1/releases') {
       releaseCreatePosted = true;
+      releases.set(body.tag_name, { tag_name: body.tag_name, name: body.name, description: body.description });
       return send(201, { tag_name: body.tag_name, name: body.name, description: body.description });
+    }
+    // Post-write verify's own re-fetch (#282, gitlab.cjs's own verify mechanic)
+    // — established empirically that a Release description gets NEITHER of
+    // the note-body transformations, so this stub echoes it back unchanged
+    // except when the one-shot mangle toggle is armed.
+    const releaseGetMatch = p.match(/^\/api\/v4\/projects\/1\/releases\/([^/]+)$/);
+    if (req.method === 'GET' && releaseGetMatch) {
+      const rec = releases.get(decodeURIComponent(releaseGetMatch[1]));
+      if (!rec) return send(404, { message: '404 Release Not Found' });
+      const description = mangleNextReleaseDescriptionRefetch ? rec.description + ' MANGLED-ON-ECHO' : rec.description;
+      mangleNextReleaseDescriptionRefetch = false;
+      return send(200, { tag_name: rec.tag_name, name: rec.name, description });
     }
 
     // ---- pipelines -------------------------------------------------------
@@ -218,10 +251,30 @@ const server = http.createServer((req, res) => {
       return send(200, { id: 20, iid: 2, title: 'v0.9', state: 'closed' });
     }
     if (req.method === 'POST' && p === '/api/v4/projects/1/milestones') {
-      return send(201, { id: 30, iid: 3, title: body.title, state: 'active' });
+      const id = nextDynamicMilestoneId++;
+      const rec = { id, iid: id - 27, title: body.title, state: 'active' };
+      dynamicMilestones.set(id, rec);
+      return send(201, { id: rec.id, iid: rec.iid, title: rec.title, state: rec.state });
     }
-    if (req.method === 'PUT' && p === '/api/v4/projects/1/milestones/30') {
-      return send(200, { id: 30, iid: 3, title: body.title, state: 'active' });
+    // milestone_create/milestone_rename both PUT/GET a dynamic-id milestone
+    // (>= 30) — the create path's post-write verify re-fetch (#282) lands
+    // here too, since it is a plain GET on the same resource.
+    const dynamicMilestoneMatch = p.match(/^\/api\/v4\/projects\/1\/milestones\/(\d+)$/);
+    if (dynamicMilestoneMatch && Number(dynamicMilestoneMatch[1]) >= 30) {
+      const id = Number(dynamicMilestoneMatch[1]);
+      if (req.method === 'PUT') {
+        const rec = dynamicMilestones.get(id) || { id, iid: id - 27, title: null, state: 'active' };
+        rec.title = body.title;
+        dynamicMilestones.set(id, rec);
+        return send(200, { id: rec.id, iid: rec.iid, title: rec.title, state: rec.state });
+      }
+      if (req.method === 'GET') {
+        const rec = dynamicMilestones.get(id);
+        if (!rec) return send(404, { message: '404 Milestone Not Found' });
+        const title = mangleNextMilestoneTitleRefetch ? rec.title + ' MANGLED-ON-ECHO' : rec.title;
+        mangleNextMilestoneTitleRefetch = false;
+        return send(200, { id: rec.id, iid: rec.iid, title, state: rec.state });
+      }
     }
 
     // ---- label events ------------------------------------------------------
@@ -402,6 +455,78 @@ async function main() {
   await callOk('milestone_close-all-closed', 'milestone-close.cjs', { milestoneId: 20 });
   assertTrue('milestone_close-put-when-all-closed', milestone20ClosePut, 'milestone_close never reached the close PUT once every item was closed');
 
+  // ---- #282: post-write verify actually FIRES on a mismatch (not only the
+  // happy path staying green) — one proof per newly-verified write. Each
+  // case arms the stub's one-shot mangle toggle, makes the write, and
+  // asserts the tool call comes back isError:true naming the verification
+  // failure, never a silent success on a stored value that disagrees with
+  // what was sent.
+
+  // release_create: the description gets corrupted on the automatic
+  // re-fetch verify makes right after the POST.
+  mangleNextReleaseDescriptionRefetch = true;
+  const releaseMismatchRes = await callRefused('release_create-verify-catches-mismatch', 'release-create.cjs', {
+    tagName: 'v1.2.5',
+    ref: 'master',
+    description: 'Release notes body that the stub will mangle on re-fetch.',
+  });
+  if (releaseMismatchRes) {
+    assertTrue(
+      'release_create-verify-catches-mismatch-message',
+      releaseMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
+      'release_create did not report a post-write verification failure: ' + releaseMismatchRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'release_create-verify-mangle-toggle-consumed',
+    mangleNextReleaseDescriptionRefetch === false,
+    'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
+  );
+
+  // milestone_create: the title gets corrupted on the automatic re-fetch.
+  mangleNextMilestoneTitleRefetch = true;
+  const milestoneCreateMismatchRes = await callRefused('milestone_create-verify-catches-mismatch', 'milestone-create.cjs', {
+    title: 'zz-verify-mismatch-create',
+  });
+  if (milestoneCreateMismatchRes) {
+    assertTrue(
+      'milestone_create-verify-catches-mismatch-message',
+      milestoneCreateMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
+      'milestone_create did not report a post-write verification failure: ' + milestoneCreateMismatchRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'milestone_create-verify-mangle-toggle-consumed',
+    mangleNextMilestoneTitleRefetch === false,
+    'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
+  );
+
+  // milestone_rename: a clean fixture milestone first (unmangled create),
+  // then the mangle toggle armed only for the rename's own re-fetch — proves
+  // the case is the rename's verify catching it, not a leftover from create.
+  const renameFixtureRes = await callOk('milestone_create-for-rename-mismatch-fixture', 'milestone-create.cjs', {
+    title: 'zz-rename-mismatch-fixture',
+  });
+  const renameFixtureId = renameFixtureRes ? JSON.parse(renameFixtureRes.content[0].text).id : null;
+  assertTrue('milestone_rename-mismatch-fixture-created', typeof renameFixtureId === 'number', 'could not read back the fixture milestone id');
+  mangleNextMilestoneTitleRefetch = true;
+  const milestoneRenameMismatchRes = await callRefused('milestone_rename-verify-catches-mismatch', 'milestone-rename.cjs', {
+    milestoneId: renameFixtureId,
+    newTitle: 'zz-verify-mismatch-renamed',
+  });
+  if (milestoneRenameMismatchRes) {
+    assertTrue(
+      'milestone_rename-verify-catches-mismatch-message',
+      milestoneRenameMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
+      'milestone_rename did not report a post-write verification failure: ' + milestoneRenameMismatchRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'milestone_rename-verify-mangle-toggle-consumed',
+    mangleNextMilestoneTitleRefetch === false,
+    'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
+  );
+
   server.close();
 
   if (failCount > 0) {
@@ -414,7 +539,8 @@ async function main() {
     'OK: all mcp-gitlab-misc.test.sh cases passed (one case per tool: branch_create/delete/get/compare, ' +
       'tag_create, pipeline_list/get, job_log, milestone_list/get/items/create/rename/close, label_events, ' +
       'release_create, plus bad-tag-name refusal, existing-tag refusal, milestone_close refused-while-open, ' +
-      'and release_create bad-tag-name/existing-tag refusals)\n',
+      'release_create bad-tag-name/existing-tag refusals, and #282 post-write verify catching a mangled ' +
+      're-fetch for release_create/milestone_create/milestone_rename)\n',
   );
 }
 

@@ -233,6 +233,16 @@ java-verify:
   # behavior with no error from GitLab either way — do not reorder it.
   extends: [.java-verify-defaults, .java-verify-project]
   stage: verify
+  # interruptible (agent-core Task #300): auto_cancel_pending_pipelines only
+  # actually cancels a still-running pipeline's job when the job itself is
+  # marked interruptible: true (default false) — the project setting alone
+  # does not do it, measured against agent-core's own #279 run. This job
+  # runs `mvn verify`, never `deploy` (see the header above) — it reads and
+  # computes, pushes nothing anywhere, so it is safe to kill mid-run and is
+  # marked accordingly. Contrast `ci/qodana.yml`'s own `java-qodana` job,
+  # deliberately left unmarked for the opposite reason (see that file's own
+  # header for why).
+  interruptible: true
   # HTML report: globbed to cover both a single-module project (report under
   # the root target/) and a reactor (one report per module) with the same
   # pattern. GitLab does not fail the job when an artifacts path matches

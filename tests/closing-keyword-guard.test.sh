@@ -200,6 +200,36 @@ run_commit_case "conv-refactor"     "refactor(#270): subject"  not-caught
 run_commit_case "conv-chore"        "chore(#270): subject"     not-caught
 run_commit_case "part-of"           "Part of #270"             not-caught
 
+# --- Connective-filler window (commit-message channel) — pinning the
+# "Window width" decision recorded in tooling/closing-keyword-guard.sh's own
+# header, so the accepted false positive below reads as deliberate rather
+# than incidental (#295).
+
+# GitLab's own default pattern allows an "issue "/"issues " connective
+# between keyword and reference, so this IS a genuine GitLab closing
+# reference — narrowing the window to require an adjacent reference would
+# miss it. Must stay caught.
+run_commit_case "fixes-issue-connective" "Fixes issue #288"       caught
+
+# GitLab's own default pattern allows a comma/"and" list of references after
+# the keyword — genuinely worth pinning as a hit, but NOT for the same
+# reason as the case above: this line does not depend on the window at
+# all. Its FIRST reference sits immediately after the keyword through a
+# single space, so even a strictly-adjacent predicate (no window) still
+# catches the line on that one reference — the guard flags a line, not
+# every reference on it. See "Window width" in
+# tooling/closing-keyword-guard.sh's own header for the measurement this
+# rests on.
+run_commit_case "closes-list"            "Closes #1, #2 and #3"   caught
+
+# Accepted false positive (see "Window width" in
+# tooling/closing-keyword-guard.sh's own header): the reference falls inside
+# the same 20-character connective-filler window as a real keyword, but
+# GitLab itself would close nothing from this text. Deliberately still
+# caught — the window stays wide on purpose, this is not a bug to narrow
+# away.
+run_commit_case "fix-to-accepted-false-positive" "fix to #288"    caught
+
 # --- MR title/description channel — at least one caught, one not-caught ---
 run_mr_case "title-caught"      "Fixes #270"             "an ordinary description"   caught
 run_mr_case "desc-caught"       "an ordinary title"       "Closes #270"               caught

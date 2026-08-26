@@ -171,6 +171,35 @@ async function asToolResult(fn) {
   }
 }
 
+/**
+ * Wraps a handler BODY (not the whole `asToolResult` call — see the three
+ * `variable-*.cjs` modules for the call shape) so a bare 403 from GitLab is
+ * rewritten, in the refusal text itself, with `hint` before it ever reaches
+ * `asToolResult`'s own GitlabRequestError catch (#288). Exists because a
+ * project-role Developer token gets an IDENTICAL, reason-free 403 from BOTH
+ * `GET` and `POST projects/:id/variables` — measured empirically against
+ * this instance (docs/gitlab-field-lessons.md) — which reads exactly like a bad or
+ * missing PAT unless something says otherwise; GitLab documents Maintainer
+ * as the actual minimum (measured here as "above Developer"). Every other
+ * status code, and every other tool family, is left completely untouched:
+ * this is a narrow, opt-in rewrite for the one call site that asked for it,
+ * never a blanket reinterpretation of what 403 means everywhere in this
+ * server. See `tests/mcp-gitlab-missing-ops.test.sh` for the case proving a
+ * non-403 error passes through with no rewrite at all.
+ */
+function withPermissionFloorHint(fn, hint) {
+  return async () => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof gitlab.GitlabRequestError && e.statusCode === 403) {
+        throw new gitlab.GitlabRequestError(`${e.message} — ${hint}`, { statusCode: e.statusCode });
+      }
+      throw e;
+    }
+  };
+}
+
 module.exports = {
   resolveContext,
   getClient,
@@ -179,4 +208,5 @@ module.exports = {
   textResult,
   refusedResult,
   asToolResult,
+  withPermissionFloorHint,
 };

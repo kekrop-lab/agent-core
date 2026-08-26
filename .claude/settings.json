@@ -33,6 +33,28 @@
             "statusMessage": "bash-host-guard (deny unscoped MSYS-root find on Windows)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-fence.cjs\"",
+            "statusMessage": "gitlab-fence (deny direct glab/curl/wget + PAT reads; use mcp-gitlab)"
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Write|Edit|Glob|Grep",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-secrets-file-fence.cjs\"",
+            "statusMessage": "gitlab-secrets-file-fence (deny secrets-path Read/Write/Edit/Glob/Grep; use mcp-gitlab)"
+          }
+        ]
       }
     ],
     "SessionStart": [

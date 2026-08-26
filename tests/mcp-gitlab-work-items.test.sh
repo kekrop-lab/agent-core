@@ -63,10 +63,18 @@
 #      new added, never a bystander label touched); a status/repo/blocked
 #      argument is not even an accepted input (schema-level, asserted by a
 #      thrown/refused call); a parent reassignment (Task moved to a
-#      different Issue) round-trips via a follow-up work_item_get.
+#      different Issue) round-trips via a follow-up work_item_get; the
+#      description's post-write verify (patchIssue's shared plumbing, #282)
+#      catches a mangled re-fetch rather than staying green on a mismatch.
 #  10. work_item_list: state/labels/milestoneTitle filters against the REST
 #      issues endpoint, and a parent filter that reads the hierarchy widget
-#      instead (children of one parent).
+#      instead (children of one parent) — including a parent+state
+#      combination (#286): the hierarchy widget's own children carry
+#      GraphQL's WorkItemState enum ("OPEN"/"CLOSED"), never this tool's
+#      REST-vocabulary "state" input ("opened"/"closed"), so a parent with
+#      one open and one closed child proves the filter tells them apart
+#      instead of silently returning nothing; an unrecognized "state" value
+#      is refused rather than silently matching nothing.
 #  11. MCP_GITLAB_REPO_LABEL missing or misconfigured (context.cjs's own
 #      documented contract for this knob): work_item_create fails LOUDLY in
 #      both cases and creates nothing — every case above this point sets
@@ -175,6 +183,8 @@ function seed(iid, type, title, labels, parentIid) {
 }
 seed(10, 'Issue', 'Parent Issue', ['kind::chore', 'issue::backlog', REPO_LABEL]);
 seed(11, 'Task', 'Wrong-type parent candidate', ['kind::chore', 'status::backlog', REPO_LABEL], 10);
+seed(12, 'Task', 'Closed child of parent Issue (#286 parent+state filter)', ['kind::chore', 'status::impl', REPO_LABEL], 10);
+items.get(12).state = 'closed';
 seed(20, 'Task', 'Dependency A', ['kind::chore', 'status::backlog', REPO_LABEL]);
 seed(21, 'Issue', 'Dependency B', ['kind::chore', 'issue::backlog', REPO_LABEL]);
 let nextIid = 100;
@@ -187,8 +197,18 @@ function shapeParentRef(iid) {
   if (!p) return null;
   return { id: p.gid, iid: String(p.iid), title: p.title, workItemType: { name: p.type } };
 }
+// Real GitLab's GraphQL WorkItemState enum is "OPEN"/"CLOSED" — a different
+// vocabulary from this fixture's own internal `item.state` ("opened"/
+// "closed", the REST vocabulary the REST issues endpoint below responds
+// with verbatim). A GraphQL response (a work item's own top-level `state`,
+// AND the hierarchy widget's `children[].state` alike) that echoed
+// `item.state` unchanged would itself agree with the work-item-list.cjs
+// bug this file's Case 10 exists to catch (#286) — translate explicitly.
+function graphqlStateOf(item) {
+  return item.state === 'closed' ? 'CLOSED' : 'OPEN';
+}
 function shapeChildRef(v) {
-  return { id: v.gid, iid: String(v.iid), title: v.title, state: v.state, workItemType: { name: v.type } };
+  return { id: v.gid, iid: String(v.iid), title: v.title, state: graphqlStateOf(v), workItemType: { name: v.type } };
 }
 function shapeNode(item) {
   const milestone = item.milestoneId
@@ -203,7 +223,7 @@ function shapeNode(item) {
     id: item.gid,
     iid: String(item.iid),
     title: item.title,
-    state: item.state,
+    state: graphqlStateOf(item),
     workItemType: { name: item.type },
     widgets: [
       { description: item.description },
@@ -215,6 +235,10 @@ function shapeNode(item) {
 }
 
 const linkRequests = [];
+
+// #282: patchIssue's own description post-write verify — one-shot mangle
+// toggle, same idiom as tests/mcp-gitlab-client.test.sh's own mangleNextEcho.
+let mangleNextIssueDescriptionRefetch = false;
 
 function handleGraphQL(body) {
   const q = String(body.query || '');
@@ -335,7 +359,14 @@ const server = http.createServer((req, res) => {
         if (!item) {
           send(404, { message: '404 Issue Not Found' });
         } else {
-          send(200, { iid: item.iid, title: item.title, state: item.state });
+          // #282: patchIssue's own description verify (gitlab.cjs's
+          // performVerification) re-fetches through THIS route right after
+          // the PUT below — `description` must be present here for that
+          // comparison to have anything to check against. The one-shot
+          // mangle toggle corrupts it for the mismatch-detection case only.
+          const description = mangleNextIssueDescriptionRefetch ? item.description + ' MANGLED-ON-ECHO' : item.description;
+          mangleNextIssueDescriptionRefetch = false;
+          send(200, { iid: item.iid, title: item.title, state: item.state, description });
         }
         return;
       }
@@ -787,6 +818,32 @@ async function main() {
     JSON.stringify(jsonOf(getAfterReparent)),
   );
 
+  // ===== Case 9d: work_item_update's description verify catches a
+  // mismatch (#282) — patchIssue's own post-write verify (gitlab.cjs's
+  // performVerification), armed via the stub's one-shot mangle toggle on
+  // the automatic GET re-fetch right after the PUT. Proves the check
+  // actually fires rather than only ever staying green (the whole point of
+  // this Task, #286 having already shown a green suite can lie once).
+  mangleNextIssueDescriptionRefetch = true;
+  const mismatchEnglish = 'Mismatch english body that the stub will corrupt on re-fetch.';
+  const descMismatchRes = await workItemUpdate.handler({
+    iid: created.iid,
+    summary: mismatchEnglish, // summaryLanguage "en" requires summary === english verbatim
+    summaryLanguage: 'en',
+    english: mismatchEnglish,
+    dependsOn: [],
+  });
+  // Defensive: never let an armed toggle leak into a later, unrelated case
+  // if renderDescription (or anything else) refused before any HTTP call
+  // was even made — the assertion below still fails loudly in that case,
+  // this only protects every case that runs after it.
+  mangleNextIssueDescriptionRefetch = false;
+  assertTrue(
+    'update-description-verify-catches-mismatch',
+    descMismatchRes.isError === true && textOf(descMismatchRes).indexOf('post-write verification failed') !== -1,
+    'work_item_update did not report a post-write verification failure: ' + JSON.stringify(descMismatchRes),
+  );
+
   // ===== Case 10: work_item_list filters ==================================
   const listByLabel = await workItemList.handler({ labels: ['kind::bug'] });
   assertTrue('list-by-label-ok', listByLabel.isError === false, JSON.stringify(listByLabel));
@@ -812,6 +869,51 @@ async function main() {
     'list-by-parent-excludes-non-children',
     !jsonOf(listByParent).items.some((it) => it.iid === jsonOf(listByMilestone).iid),
     JSON.stringify(jsonOf(listByParent)),
+  );
+  assertTrue(
+    'list-by-parent-includes-both-children-unfiltered',
+    jsonOf(listByParent).items.some((it) => it.iid === 11) && jsonOf(listByParent).items.some((it) => it.iid === 12),
+    JSON.stringify(jsonOf(listByParent)),
+  );
+
+  // Parent + state filter (#286): children come from the hierarchy widget,
+  // whose own `state` field carries GraphQL's WorkItemState enum ("OPEN"/
+  // "CLOSED"), never this tool's REST-vocabulary input ("opened"/"closed").
+  // Comparing them unfixed always disagreed and silently returned an empty
+  // list, never a refusal — parent 10 has one open child (11) and one
+  // closed child (12) precisely so this can be told apart from "matched
+  // nothing because both happen to be closed" or similar coincidences.
+  const listByParentOpen = await workItemList.handler({ parent: 10, state: 'opened' });
+  assertTrue('list-by-parent-state-opened-ok', listByParentOpen.isError === false, JSON.stringify(listByParentOpen));
+  assertTrue(
+    'list-by-parent-state-opened-includes-open-child',
+    jsonOf(listByParentOpen).items.some((it) => it.iid === 11),
+    JSON.stringify(jsonOf(listByParentOpen)),
+  );
+  assertTrue(
+    'list-by-parent-state-opened-excludes-closed-child',
+    !jsonOf(listByParentOpen).items.some((it) => it.iid === 12),
+    JSON.stringify(jsonOf(listByParentOpen)),
+  );
+
+  const listByParentClosed = await workItemList.handler({ parent: 10, state: 'closed' });
+  assertTrue('list-by-parent-state-closed-ok', listByParentClosed.isError === false, JSON.stringify(listByParentClosed));
+  assertTrue(
+    'list-by-parent-state-closed-includes-closed-child',
+    jsonOf(listByParentClosed).items.some((it) => it.iid === 12),
+    JSON.stringify(jsonOf(listByParentClosed)),
+  );
+  assertTrue(
+    'list-by-parent-state-closed-excludes-open-child',
+    !jsonOf(listByParentClosed).items.some((it) => it.iid === 11),
+    JSON.stringify(jsonOf(listByParentClosed)),
+  );
+
+  const listByParentBadState = await workItemList.handler({ parent: 10, state: 'bogus' });
+  assertTrue(
+    'list-by-parent-state-invalid-refused',
+    listByParentBadState.isError === true,
+    JSON.stringify(listByParentBadState),
   );
 
   // ===== Case 11: MCP_GITLAB_REPO_LABEL missing/misconfigured fails LOUDLY,
@@ -874,8 +976,8 @@ async function main() {
       'closed-milestone/wrong-parent-type/repo-label-input/unresolved-depends-on refusals, follow-up ' +
       'provenance-invariant refusals + happy path (#269), create+get ' +
       'depends-on round trip, hierarchy-widget children, update kind-swap/status-not-accepted/reparent, ' +
-      'list state+labels+milestoneTitle+parent filters, missing/misconfigured MCP_GITLAB_REPO_LABEL ' +
-      'refusals)\n',
+      'list state+labels+milestoneTitle+parent filters (incl. parent+state, #286), missing/misconfigured ' +
+      'MCP_GITLAB_REPO_LABEL refusals)\n',
   );
 }
 

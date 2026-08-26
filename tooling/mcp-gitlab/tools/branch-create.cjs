@@ -56,6 +56,10 @@ module.exports = {
       let ref = args.ref;
       if (typeof ref !== 'string' || ref.trim() === '') {
         const project = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId) });
+        // New field read here? scripts/contract-check.cjs's violationsForRest* /
+        // violationsForWorkItems* must be re-derived (see that file's own
+        // header) — #294 (this read is a subset of rest-project's own
+        // checked fields).
         ref = project.json && project.json.default_branch;
         if (!ref) {
           return ctxLib.refusedResult('could not resolve the project\'s current default branch to branch from');
@@ -68,6 +72,10 @@ module.exports = {
         query: { branch: name, ref },
       });
 
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #294 (this read is a subset of rest-branch's own checked
+      // fields).
       return ctxLib.textResult({
         name: res.json && res.json.name,
         commit: res.json && res.json.commit && res.json.commit.id,

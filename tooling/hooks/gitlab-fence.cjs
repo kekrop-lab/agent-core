@@ -60,6 +60,25 @@
  * GitLab access it exists to prevent. See that module's own header for the
  * full tokenizer contract (quote-aware, order-sensitive, here-doc-aware).
  *
+ * Wrapper resolution — SHARED with commit-message-guard.cjs (#276 rework
+ * r1). `commandAndArgs()` / `resolveEnvCommand()` / `skipLeadingFlags()` /
+ * `PROCESS_WRAPPER_RESOLVERS` / `resolveCommand()` / `findShellDashC()` used
+ * to be defined here inline (#259 rework r2/r3); they now live in
+ * `./command-resolve.cjs` (required near the top of this file, alongside
+ * `shellTokenize`), extracted once `commit-message-guard.cjs` needed the
+ * IDENTICAL resolution and a rework-round Reviewer pass measured it
+ * re-deriving that resolution by hand instead — see that module's own
+ * header for the full contract and the "why extraction, not a second copy"
+ * rationale (including the deliberate contrast against #273's
+ * `SECRETS_PATH_RE` duplication). One behavioural gain falls out of the
+ * extraction for THIS hook too, not requested on its own account but
+ * inherited for free because the resolution is now shared: `resolveCommand()`
+ * also strips a bare `(...)` subshell wrapping a whole segment (e.g.
+ * `(glab whoami)`), which this hook did not resolve before — see
+ * `command-resolve.cjs`'s own header, `stripBareSubshellParens()`, and the
+ * `subshell-wrapped-glab-denied` oracle case this rework adds as its
+ * regression lock.
+ *
  * Matching contract — tokenized, not substring, same discipline as its two
  * siblings (a naive `command.includes('glab')` would fire on a file path or
  * a comment mentioning the word):
@@ -108,24 +127,39 @@
  *      curl/wget host denial, and this very `-c` recursion again) applies
  *      identically at every recursion level, so `env sh -c "glab ..."` and
  *      `sh -c "env glab ..."` are both caught the same way a bare `glab ...`
- *      is.
+ *      is. A segment whose resolved command word is `eval` (#276 rework r2)
+ *      is handled the SAME way, with its whole operand list — not a located
+ *      flag's value — as the re-tokenized string: `commandResolve.
+ *      evalOperandString()` space-joins `eval`'s own args (exactly what the
+ *      real builtin does before re-invoking the shell parser on the result),
+ *      and the joined string is re-tokenized and re-evaluated by this SAME
+ *      pipeline, recursively, under the SAME `MAX_RECURSION_DEPTH` bound —
+ *      see `command-resolve.cjs`'s own header, "eval and exec", for why this
+ *      is tractable for STATIC operands (`eval glab whoami`) and what it
+ *      still cannot see (`eval "$cmd"` — a variable, the same "no variable
+ *      expansion" limit this file already accepts everywhere else).
  *   4. A segment whose resolved command word names a known PROCESS-LAUNCHER
- *      WRAPPER — `timeout`, `nice`, `nohup`, `command` or `xargs`
- *      (`PROCESS_WRAPPER_RESOLVERS` below), OR `find` with an `-exec`/
- *      `-execdir`/`-ok`/`-okdir` clause (`extractFindExecSegments()` below,
- *      a structurally different shape — see "Why an enumeration, and what it
- *      does not catch" below for why these two are handled differently and
- *      what neither one attempts) — has its OWN wrapped command resolved and
- *      checked by this SAME pipeline, recursively, exactly as `env` and
- *      `sh -c`/`bash -c` already were before this rework (#259 rework r2,
- *      closing the finding that `timeout 5 glab api projects/3`, and
- *      likewise `nohup`, `nice`, `command`, `xargs` and `find -exec`, all
- *      reached `glab` unimpeded — the wrapper genuinely executed the
- *      command, checked empirically by the Reviewer before this fix). The
- *      chain composes: `timeout 5 env FOO=x nice -n5 glab ...` resolves all
- *      the way through, because `resolveCommand()`'s own loop tries EVERY
- *      known unwrap (env, then each process-wrapper resolver) in sequence
- *      until none applies.
+ *      WRAPPER — `timeout`, `nice`, `nohup`, `command`, `xargs` or `exec`
+ *      (`PROCESS_WRAPPER_RESOLVERS` below, `exec` added #276 rework r2), OR
+ *      `find` with an `-exec`/`-execdir`/`-ok`/`-okdir` clause
+ *      (`extractFindExecSegments()` below, a structurally different shape —
+ *      see "Why an enumeration, and what it does not catch" below for why
+ *      these are handled differently and what none of them attempts) — has
+ *      its OWN wrapped command resolved and checked by this SAME pipeline,
+ *      recursively, exactly as `env` and `sh -c`/`bash -c` already were
+ *      before this rework (#259 rework r2, closing the finding that
+ *      `timeout 5 glab api projects/3`, and likewise `nohup`, `nice`,
+ *      `command`, `xargs` and `find -exec`, all reached `glab` unimpeded —
+ *      the wrapper genuinely executed the command, checked empirically by
+ *      the Reviewer before this fix). The chain composes: `timeout 5 env
+ *      FOO=x nice -n5 glab ...` resolves all the way through, because
+ *      `resolveCommand()`'s own loop tries EVERY known unwrap (env, then
+ *      each process-wrapper resolver) in sequence until none applies. A
+ *      SEPARATE, STRING-shaped case — `eval` — is handled alongside point 3
+ *      above, not here: see that point's own module reference
+ *      (`command-resolve.cjs`'s header, "eval and exec") for why `eval`'s
+ *      wrapped content is a joined operand STRING, not a positional
+ *      argument this point's prefix-wrapper shape can express.
  *   5. A `curl`/`wget` segment is denied when either (a) one of its OWN
  *      argument TOKENS (already quote-stripped by the tokenizer, so a token
  *      boundary is a real shell-word boundary, not a raw substring search
@@ -259,6 +293,46 @@
  * the Architect rather than resolved here (out of this rework's scope): see
  * this Task's own commit/MR for the pointer.
  *
+ * Secrets-path matching, RAW-TEXT leg (#278) — the check above runs against
+ * the TOKENIZED, escape-processed argument (`shellTokenize.tokenize()`'s
+ * `value`), which is exactly right for every case where POSIX escape rules
+ * still leave the secrets-path substring intact — but a double-quoted
+ * Windows path used to lose its own `\` separators entirely (fixed in
+ * `shell-tokenize.cjs` itself, same Task), and an UNQUOTED one loses them
+ * for a reason that is NOT a bug and cannot be "fixed" in the tokenizer at
+ * all: outside quotes, POSIX has a real shell consume every unescaped `\`
+ * exactly the same way (verified empirically against real Git-Bash on this
+ * repository's own platform — see `shell-tokenize.cjs`'s own header,
+ * "Backslash-escape rules" — outside-quotes leg), so a naive `cat
+ * C:\dev\...\secrets\...pat` typed with single backslashes never reaches the
+ * real file either, in the ACTUAL shell OR in this hook's tokenized view of
+ * it — changing that would make the tokenizer WRONG about real shell syntax
+ * everywhere else it is used, to chase a form that was never independently
+ * exploitable in the first place. This second leg exists anyway, as
+ * belt-and-suspenders, checking each segment's RAW, pre-escape-processing
+ * source text (`shellTokenize.groupSegments(tokens, 'raw')` — see that
+ * function's own header) against the SAME `SECRETS_PATH_RE`, for every
+ * segment not already exempted by the `git` carve-out. Because it runs on
+ * text that never had ANY escape processing applied, it denies a command
+ * whose ORIGINAL, as-typed source unambiguously names a secrets path
+ * regardless of which of the four forms Task #278 catalogued was used to
+ * write it (double-quoted, unquoted, the `\\?\` extended-length prefix, or
+ * mixed `/`/`\` separators) — all four contain the literal, un-escaped
+ * substring `.claude\secrets` or `.claude/secrets` in their own RAW text,
+ * by construction, before any quote or backslash of theirs is interpreted
+ * at all. **Scope, stated plainly: this leg runs at the TOP-LEVEL segments
+ * of `evaluateCommandString()` (which also covers every `sh -c`/`bash -c`
+ * recursion, since that recursion re-enters this same function on the inner
+ * string) but NOT inside a `find -exec` clause** (`extractFindExecSegments()`
+ * calls `checkSegment()` directly on an already-narrowed `args` slice with
+ * no raw counterpart threaded through it) — a secrets path hidden behind
+ * BOTH an escape-defeating quoting trick AND a `find -exec` wrapper is a
+ * narrower, compound gap this rework does not close, named rather than
+ * implied away, consistent with this file's own "Why an enumeration"
+ * discipline elsewhere. The ordinary (non-`-exec`) per-token check above
+ * still applies to a `find -exec` clause's own arguments exactly as before.
+ *
+
  * Why an enumeration, and what it does not catch (#259 rework r2) — this is
  * the THIRD time an enumeration in this hook has proved fail-open (the
  * original closed `REVEAL_COMMANDS` allowlist, then the `env`-only unwrap,
@@ -279,14 +353,26 @@
  * position-only rule ("skip `-`-prefixed tokens, the next bare word is the
  * command") resolves `10`/`5` as the command instead of `glab` — silently
  * wrong, not merely incomplete. **The enumeration below is therefore a
- * deliberate, stated choice, not a fourth silently-incomplete list:**
- *   - `PROCESS_WRAPPER_RESOLVERS` covers exactly the five wrapper binaries
+ * deliberate, stated choice, not a fourth silently-incomplete list — as of
+ * #276 rework r1 it lives in `./command-resolve.cjs`, SHARED with
+ * `commit-message-guard.cjs` (see this file's own header, "Wrapper
+ * resolution"), not inline in this file any more; the account below is
+ * unchanged in substance, only in WHERE the table itself now lives:**
+ *   - `PROCESS_WRAPPER_RESOLVERS` covers exactly the six wrapper binaries
  *     the Reviewer verified live (`timeout`, `nice`, `nohup`, `command`,
- *     `xargs`) via one SHARED algorithm (`skipLeadingFlags()`, a
- *     generalization of the `env`-unwrap idiom that already existed), not
- *     five independent bespoke checks — the enumeration is the TABLE of
- *     names and their value-taking flags, not the logic that walks past
- *     them.
+ *     `xargs`, and — #276 rework r2 — `exec`) via one SHARED algorithm
+ *     (`skipLeadingFlags()`, a generalization of the `env`-unwrap idiom that
+ *     already existed), not six independent bespoke checks — the
+ *     enumeration is the TABLE of names and their value-taking flags, not
+ *     the logic that walks past them.
+ *   - `eval` (#276 rework r2) is handled separately again, one level up (see
+ *     point 3 in the "Matching contract" list above) — its wrapped content
+ *     is not a positional token in its own argv at all, it is the ENTIRE
+ *     argv, space-joined into a new string and re-parsed, the same
+ *     STRING-shaped wrapping `sh -c` already has (see
+ *     `command-resolve.cjs`'s own header, "eval and exec", for the full
+ *     account of why this is tractable for static operands and what it is
+ *     not — a variable argument, same as everywhere else in this file).
  *   - `find -exec`/`-execdir`/`-ok`/`-okdir` is handled separately
  *     (`extractFindExecSegments()`) because its wrapped command is not a
  *     leading token at all — it starts mid-expression, right after the
@@ -351,13 +437,44 @@
  * regardless of what token(s) follow it — there is no argument shape that
  * satisfies it.
  *
- * Fail-open by design, on every unexpected path OUTSIDE the two
- * deliberately fail-CLOSED legs documented above: malformed/unreadable
- * stdin, an exception anywhere in the matching logic itself, or the shared
- * tokenizer module failing to load. A guard that can itself block every
- * Bash call in a session is worse than the direct-GitLab-access hole it
- * exists to close — EXCEPT for the two legs (host discovery, secrets-path
- * matching) where the opposite failure direction is the one that actually
+ * Module load failure — fail CLOSED (#276 rework r2; the THIRD deliberately
+ * fail-CLOSED leg alongside host discovery and secrets-path matching below).
+ * A rework-round Reviewer pass measured, live, that deleting or corrupting
+ * `tooling/hooks/command-resolve.cjs` did not merely disable the wrapper
+ * cases this hook resolves through it — it disabled EVERY check this hook
+ * makes, silently: `glab ...`, `cat .claude/secrets/...` and a plain `git
+ * commit -m "Fixes #123"` all reached `allow`, because `main()`'s own
+ * `!shellTokenize || !commandResolve` guard used to return `allow()`. One
+ * broken shared file thereby disarmed BOTH this hook and
+ * `commit-message-guard.cjs` (they share the same two modules) at once — the
+ * exact shared-blast-radius risk #273's own header discusses for
+ * `SECRETS_PATH_RE`, but for THIS pair of modules the sharing decision
+ * itself (#276 rework r1, see "Wrapper resolution" above) is still correct;
+ * what was missing was making the shared module's own absence fail closed,
+ * not undoing the sharing. `main()` now denies the ENTIRE command outright
+ * (`MODULE_LOAD_FAILURE_MESSAGE` below) whenever either `shellTokenize` or
+ * `commandResolve` is `null` — not a narrower, hand-approximated check for
+ * just `glab`/`curl`/secrets, because approximating `resolveCommand()` by
+ * hand here (to spare an unrelated `ls`, say) would be exactly the
+ * "hand-derived second copy" defect class this file's own header already
+ * rejects for the wrapper table itself ("Why an enumeration, and what it
+ * does not catch" above) — reproduced at the very point meant to catch that
+ * class of module failing. **The `git` carve-out does NOT apply in this
+ * degraded state**, on purpose: the carve-out is itself computed by the
+ * now-unavailable `resolveCommand()`, so there is no reliable way left to
+ * tell a `git` invocation apart from anything else without re-deriving that
+ * resolution by hand — see `commit-message-guard.cjs`'s own header for why
+ * ITS fail-closed scope is narrower than "every Bash command" (a decision
+ * that hook can make and this one cannot, because its own checks are not
+ * scoped to one subcommand family the way that hook's are).
+ *
+ * Fail-open by design, on every unexpected path OUTSIDE the three
+ * deliberately fail-CLOSED legs documented above (host discovery,
+ * secrets-path matching, and module load failure): malformed/unreadable
+ * stdin, or an exception anywhere in the matching logic itself. A guard
+ * that can itself block every Bash call in a session is worse than the
+ * direct-GitLab-access hole it exists to close — EXCEPT for those three
+ * legs, where the opposite failure direction is the one that actually
  * defeats the guard's own purpose, as documented above.
  */
 
@@ -370,6 +487,25 @@ try {
   shellTokenize = require('./shell-tokenize.cjs');
 } catch {
   shellTokenize = null;
+}
+
+// Wrapper resolution — SHARED with commit-message-guard.cjs, see the header
+// comment above ("Wrapper resolution — SHARED with commit-message-guard.cjs").
+// `require()`d the same defensive way as shellTokenize — commandResolve is
+// null when the module cannot be loaded — but as of #276 rework r2 the
+// FAILURE DIRECTION on either one being null is CLOSED, not open: see
+// main()'s own check below and the header comment's "Module load failure —
+// fail CLOSED" paragraph. EVERY check this hook makes (the `glab` denial,
+// the `curl`/`wget` host match, and the secrets-path scan) reads its
+// `command`/`args` off `resolveCommand()`, so losing either module leaves
+// nothing left to verify anything with — allowing in that state would be
+// indistinguishable from "checked, found nothing" (the #275 lesson, applied
+// a third time in this file).
+let commandResolve;
+try {
+  commandResolve = require('./command-resolve.cjs');
+} catch {
+  commandResolve = null;
 }
 
 // Host discovery — extracted to its own module in #259 rework r3 so
@@ -416,8 +552,11 @@ function readStdin() {
 }
 
 const CURL_LIKE = new Set(['curl', 'wget']);
-const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'ksh', 'dash']);
-const MAX_RECURSION_DEPTH = 6;
+// SHELL_WRAPPERS / MAX_RECURSION_DEPTH — SHARED with commit-message-guard.cjs,
+// see the header comment above ("Wrapper resolution — SHARED with
+// commit-message-guard.cjs") and ./command-resolve.cjs's own header.
+const SHELL_WRAPPERS = commandResolve ? commandResolve.SHELL_WRAPPERS : new Set();
+const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 6;
 
 // `.claude/secrets` anywhere in a command or argument token — see the
 // header comment ("Secrets-path matching") for why this is not
@@ -435,144 +574,15 @@ const MAX_RECURSION_DEPTH = 6;
 // is accepted.
 const SECRETS_PATH_RE = /\.claude[\\/]secrets(?:[\\/]|$)/i;
 
-/**
- * Strips leading `NAME=value` assignment prefixes from a segment's tokens
- * and returns `{ command, args }` — `command` is `null` when the segment is
- * a bare assignment with nothing to run. Same idiom as
- * `bash-host-guard.cjs`'s own helper of the same name.
- */
-function commandAndArgs(tokens) {
-  let i = 0;
-  while (i < tokens.length && shellTokenize.ENV_ASSIGN_RE.test(tokens[i])) i++;
-  if (i >= tokens.length) return { command: null, args: [] };
-  return { command: tokens[i], args: tokens.slice(i + 1) };
-}
-
-/**
- * Resolves the command `env` would actually execute: strips leading `env`
- * flags (`-i`, `-0`, `-v`, ...), a `-u NAME`/`-U NAME` pair (the only
- * documented `env` flag that consumes a SEPARATE operand), a bare `--`
- * end-of-options marker, and any `NAME=value` assignment token, until the
- * first token that is none of those — that token is `env`'s target command.
- * Best-effort; see the header comment's "known gaps" list for what this
- * does not attempt (`env -S`, in particular).
- */
-function resolveEnvCommand(args) {
-  let i = 0;
-  while (i < args.length) {
-    const t = args[i];
-    if (t === '--') { i++; break; }
-    if (t === '-u' || t === '-U') { i += 2; continue; }
-    if (shellTokenize.ENV_ASSIGN_RE.test(t)) { i++; continue; }
-    if (t.startsWith('-') && t !== '-') { i++; continue; }
-    break;
-  }
-  if (i >= args.length) return { command: null, args: [] };
-  return { command: args[i], args: args.slice(i + 1) };
-}
-
-/**
- * Generic prefix-wrapper flag skipper — shared by every
- * `PROCESS_WRAPPER_RESOLVERS` entry below (see the header comment, "Why an
- * enumeration, and what it does not catch"). Walks LEADING flag tokens of
- * `args`: a token in `valueFlags` consumes itself AND the following token
- * (a separate-word flag argument, e.g. `-n 10`); any other `-`-prefixed
- * token (a boolean flag, or a `--flag=value` form already glued into one
- * token by the tokenizer) consumes only itself; a bare `--` end-of-options
- * marker consumes itself and stops flag-scanning; the first token that
- * starts with neither ends the scan. Returns the remaining tokens starting
- * at that first non-flag token — the caller decides what (if anything) in
- * that remainder is the wrapped command.
- */
-function skipLeadingFlags(args, valueFlags) {
-  let i = 0;
-  while (i < args.length) {
-    const t = args[i];
-    if (t === '--') { i++; break; }
-    if (valueFlags.has(t)) { i += 2; continue; }
-    if (t.startsWith('-') && t !== '-') { i++; continue; }
-    break;
-  }
-  return args.slice(i);
-}
-
-/**
- * `PROCESS_WRAPPER_RESOLVERS` — the enumeration the header comment's "Why
- * an enumeration" section explains and bounds. Each resolver takes the
- * wrapper's OWN args (past the wrapper's own command word) and returns
- * `{ command, args }` for the wrapped command, `command: null` when none is
- * present (e.g. a bare `nice` with no command, or `xargs` with nothing but
- * flags — `xargs` alone defaults to running `echo`, which is not a case
- * this hook needs to resolve further). Value-taking flag sets are the
- * SEPARATE-token forms only — a `--flag=value` single token needs no
- * special handling, `skipLeadingFlags()` already treats it as one opaque
- * flag token.
- */
-const PROCESS_WRAPPER_RESOLVERS = {
-  // `nice [-n ADJUSTMENT | --adjustment=ADJUSTMENT] [COMMAND [ARG]...]`
-  nice(args) {
-    const rest = skipLeadingFlags(args, new Set(['-n', '--adjustment']));
-    if (rest.length === 0) return { command: null, args: [] };
-    return { command: rest[0], args: rest.slice(1) };
-  },
-  // `nohup COMMAND [ARG]...` — no operational flags in practice; any
-  // `-`-prefixed leading token (realistically only --help/--version) is
-  // skipped the same conservative way as every other boolean flag here.
-  nohup(args) {
-    const rest = skipLeadingFlags(args, new Set());
-    if (rest.length === 0) return { command: null, args: [] };
-    return { command: rest[0], args: rest.slice(1) };
-  },
-  // `command [-pVv] COMMAND [ARG]...` — -p/-v/-V are all boolean.
-  command(args) {
-    const rest = skipLeadingFlags(args, new Set());
-    if (rest.length === 0) return { command: null, args: [] };
-    return { command: rest[0], args: rest.slice(1) };
-  },
-  // `xargs [OPTIONS] [COMMAND [INITIAL-ARGS]...]` — the common
-  // separate-token value flags; see the header comment for what is
-  // deliberately NOT covered (-i/-l/-e's optional ATTACHED argument forms).
-  xargs(args) {
-    const valueFlags = new Set(['-I', '-L', '-n', '-P', '-s', '-a', '-d', '-E']);
-    const rest = skipLeadingFlags(args, valueFlags);
-    if (rest.length === 0) return { command: null, args: [] };
-    return { command: rest[0], args: rest.slice(1) };
-  },
-  // `timeout [OPTIONS] DURATION COMMAND [ARG]...` — DURATION is a
-  // MANDATORY positional between the flags and the wrapped command, unlike
-  // every other resolver here; skipped once, unconditionally, after flags.
-  timeout(args) {
-    const rest = skipLeadingFlags(args, new Set(['-k', '--kill-after', '-s', '--signal']));
-    if (rest.length < 2) return { command: null, args: [] }; // no DURATION+COMMAND pair present
-    return { command: rest[1], args: rest.slice(2) };
-  },
-};
-
-/**
- * Resolves a segment's effective `{ command, args }` past any leading
- * `NAME=value` assignments, any `env` wrapper(s), AND any known
- * process-launcher wrapper in `PROCESS_WRAPPER_RESOLVERS` — see the header
- * comment, points 2 and 4. Loops (rather than a single pass) so a CHAIN
- * (`env`, then a process wrapper, then another `env`, ...) still terminates
- * on the real target; each iteration strictly shrinks the args list (every
- * resolver above returns a strict suffix of its own input), so this always
- * terminates.
- */
-function resolveCommand(tokens) {
-  let { command, args } = commandAndArgs(tokens);
-  for (;;) {
-    if (command === null) break;
-    const base = shellTokenize.commandBasename(command);
-    if (base === 'env') {
-      ({ command, args } = resolveEnvCommand(args));
-      continue;
-    }
-    const wrapperResolver = PROCESS_WRAPPER_RESOLVERS[base];
-    if (!wrapperResolver) break;
-    ({ command, args } = wrapperResolver(args));
-  }
-  return { command, args };
-}
+// commandAndArgs() / resolveEnvCommand() / skipLeadingFlags() /
+// PROCESS_WRAPPER_RESOLVERS / resolveCommand() / findShellDashC() used to be
+// defined here inline (#259 rework r2/r3). They now live in
+// `./command-resolve.cjs` (required near the top of this file, alongside
+// `shellTokenize`) — SHARED with commit-message-guard.cjs, see the header
+// comment above ("Wrapper resolution — SHARED with commit-message-guard.cjs")
+// and that module's own header comment for the full contract.
+const resolveCommand = commandResolve && commandResolve.resolveCommand;
+const findShellDashC = commandResolve && commandResolve.findShellDashC;
 
 /**
  * `find`'s `-exec`/`-execdir`/`-ok`/`-okdir` clause — a structurally
@@ -599,24 +609,6 @@ function extractFindExecSegments(args) {
     i = j; // resume scanning after this clause's terminator (multiple -exec clauses)
   }
   return segments;
-}
-
-/**
- * Finds the index, among a shell wrapper's LEADING flag tokens, of a
- * `-c`-shaped flag (`-c` itself, or a combined short-flag cluster
- * containing `c`, e.g. `-lc`/`-ic`) — see the header comment, point 3, for
- * why this stops at the first non-flag token (a positional there means a
- * script FILE, not a `-c` command string, per real shell option-parsing).
- * Returns `-1` when no such flag is found among the leading flags.
- */
-function findShellDashC(args) {
-  for (let i = 0; i < args.length; i++) {
-    const t = args[i];
-    if (t === '--') return -1;
-    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(t)) return i;
-    if (!t.startsWith('-')) return -1;
-  }
-  return -1;
 }
 
 // bareHost() / readCommittedMcpJson() / expandLoopbackAliases() /
@@ -668,6 +660,20 @@ const CURL_HOST_UNKNOWN_MESSAGE =
   'instead. If this call genuinely targets an unrelated host, it is still denied while the ' +
   'configuration cannot confirm that — the only carve-out this fence recognizes is `git` itself.';
 
+// #276 rework r2 — see the header comment, "Module load failure — fail
+// CLOSED", and the require block above.
+const MODULE_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this project\'s GitLab-access safety checks could not load.** ' +
+  '`tooling/hooks/shell-tokenize.cjs` and/or `tooling/hooks/command-resolve.cjs` — the shared modules ' +
+  'EVERY check this hook (`gitlab-fence.cjs`) makes resolves through (the `glab` denial, the `curl`/' +
+  '`wget` host match, and the secrets-path scan alike) — failed to `require()`. There is no partial ' +
+  'check left to fall back to, so ALL Bash commands are denied, without exception (the `git` carve-out ' +
+  'included — it too is computed by the now-unavailable resolver, and approximating it by hand here ' +
+  'would just be a second, hand-derived copy of the resolution this file already spent multiple review ' +
+  'rounds extracting OUT of itself). A missing or corrupted shared module must not be indistinguishable ' +
+  'from "checked, found nothing" (`.claude/project_params.md` §4, the #275 lesson). Restore or fix ' +
+  '`tooling/hooks/command-resolve.cjs` (and/or `tooling/hooks/shell-tokenize.cjs`) and retry.';
+
 const PAT_DENY_MESSAGE =
   '**Blocked: this command references a path under the secrets directory.** The mcp-gitlab server ' +
   'already reads its own role\'s token directly — nothing an agent needs to do requires referencing the ' +
@@ -680,26 +686,39 @@ const PAT_DENY_MESSAGE =
 
 /**
  * Evaluates ONE already-tokenized segment (a `find -exec` clause's own
- * tokens, or a top-level/`-c`-nested segment handed in by
+ * tokens, or a top-level/`-c`-nested/`eval`-nested segment handed in by
  * `evaluateCommandString()` below) against every check this hook makes.
- * Returns `null` on allow, or a deny-message string. `depth` bounds BOTH
- * kinds of recursion this function can trigger — a `sh -c`/`bash -c` inner
- * string (via `evaluateCommandString()`) and a `find -exec` clause (via
- * itself, directly) — against the same `MAX_RECURSION_DEPTH`, so neither
- * shape can be chained arbitrarily deep.
+ * Returns `null` on allow, or a deny-message string. `depth` bounds EVERY
+ * kind of recursion this function can trigger — a `sh -c`/`bash -c` inner
+ * string, an `eval` operand string (both via `evaluateCommandString()`, added
+ * #276 rework r2), and a `find -exec` clause (via itself, directly) — against
+ * the same `MAX_RECURSION_DEPTH`, so no shape can be chained arbitrarily deep.
+ * `rawSegment`, when provided, is the SAME segment's raw (pre-escape-
+ * processing) token array, position-for-position aligned with `segment` —
+ * see the header comment, "Secrets-path matching, RAW-TEXT leg" (#278) — and
+ * is `undefined` for a `find -exec` clause (that leg's own documented,
+ * accepted gap).
  */
-function checkSegment(segment, depth, getHostResult) {
+function checkSegment(segment, depth, getHostResult, rawSegment) {
   const { command, args } = resolveCommand(segment);
   if (command === null) return null;
   const base = shellTokenize.commandBasename(command);
 
   // Carve-out: `git`, and only `git` — skip EVERY check below for this
-  // segment, including the secrets-path check (see the header comment).
+  // segment, including BOTH secrets-path legs (see the header comment).
   if (base === 'git') return null;
 
   if (base === 'glab') return GLAB_DENY_MESSAGE;
 
   if (SECRETS_PATH_RE.test(command) || args.some((a) => SECRETS_PATH_RE.test(a))) {
+    return PAT_DENY_MESSAGE;
+  }
+
+  // RAW-TEXT leg (#278) — see the header comment. Runs against the WHOLE
+  // original segment's raw tokens, not the `env`/wrapper-narrowed
+  // `command`/`args` above, since the point is to catch a secrets path an
+  // escape-processed token no longer names at all.
+  if (rawSegment && rawSegment.some((t) => SECRETS_PATH_RE.test(t))) {
     return PAT_DENY_MESSAGE;
   }
 
@@ -715,6 +734,17 @@ function checkSegment(segment, depth, getHostResult) {
     if (cIdx !== -1 && cIdx + 1 < args.length) {
       const inner = args[cIdx + 1];
       const nested = evaluateCommandString(inner, depth + 1, getHostResult);
+      if (nested !== null) return nested;
+    }
+  }
+
+  // `eval` — #276 rework r2, see command-resolve.cjs's own header, "eval and
+  // exec". Its ENTIRE arg list (not a located flag's value, unlike the `-c`
+  // case above) is the wrapped text, space-joined and re-parsed.
+  if (commandResolve.EVAL_WRAPPERS.has(base) && depth < MAX_RECURSION_DEPTH) {
+    const evalString = commandResolve.evalOperandString(args);
+    if (evalString !== null) {
+      const nested = evaluateCommandString(evalString, depth + 1, getHostResult);
       if (nested !== null) return nested;
     }
   }
@@ -735,13 +765,23 @@ function checkSegment(segment, depth, getHostResult) {
  * every check this hook makes, by tokenizing it into segments and checking
  * each one with `checkSegment()` above. Returns `null` on allow, or a
  * deny-message string. `depth` bounds the `-c` recursion (see
- * `MAX_RECURSION_DEPTH`).
+ * `MAX_RECURSION_DEPTH`). Tokenizes `commandText` exactly ONCE, then groups
+ * it into segments TWICE — once for the escape-processed `value` (the
+ * normal, pre-#278 pipeline) and once for the raw source `raw` (#278's own
+ * leg, see the header comment) — both calls share the same token array, so
+ * the two segment arrays are shape-for-shape aligned and can be zipped by
+ * index (`shellTokenize.groupSegments()`'s own header explains why).
+ * Because this same function is what a `sh -c`/`bash -c` recursion re-enters
+ * on its inner string (`checkSegment()` above), the raw-text leg applies at
+ * every recursion level this way, not only at the top of the command line.
  */
 function evaluateCommandString(commandText, depth, getHostResult) {
-  const segments = shellTokenize.groupSegments(shellTokenize.tokenize(commandText));
+  const tokens = shellTokenize.tokenize(commandText);
+  const segments = shellTokenize.groupSegments(tokens);
+  const rawSegments = shellTokenize.groupSegments(tokens, 'raw');
 
-  for (const segment of segments) {
-    const verdict = checkSegment(segment, depth, getHostResult);
+  for (let i = 0; i < segments.length; i++) {
+    const verdict = checkSegment(segments[i], depth, getHostResult, rawSegments[i]);
     if (verdict !== null) return verdict;
   }
 
@@ -759,9 +799,11 @@ function main() {
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
 
-  // The shared tokenizer failed to load at require time — fail open rather
-  // than crash (see the header comment).
-  if (!shellTokenize) return allow();
+  // The shared tokenizer / wrapper-resolution modules failed to load at
+  // require time — fail CLOSED, not open, as of #276 rework r2 (see the
+  // header comment, "Module load failure — fail CLOSED"): every check this
+  // hook makes depends on them, so there is nothing left to verify with.
+  if (!shellTokenize || !commandResolve) return deny(MODULE_LOAD_FAILURE_MESSAGE);
 
   // Host discovery shells out to `git`; compute it at most once per
   // invocation, and only if a curl/wget segment actually needs it.

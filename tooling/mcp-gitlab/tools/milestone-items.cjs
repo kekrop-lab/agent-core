@@ -4,7 +4,7 @@
  * Issues and Tasks alike)"). GitLab's own
  * `/projects/:id/milestones/:milestone_id/issues` endpoint already returns
  * both work-item types — a Task is addressable through the issues REST
- * surface (field-notes.md §1) — so no separate Task-specific call is
+ * surface — so no separate Task-specific call is
  * needed. Returns the full item list AND the open-only subset, since the
  * release checklist wants "any item still open" while other callers may
  * want the complete membership.
@@ -14,6 +14,9 @@
 
 const ctxLib = require('../context.cjs');
 
+// New field read here? scripts/contract-check.cjs's violationsForRest* /
+// violationsForWorkItems* must be re-derived (see that file's own header) —
+// #289 rework r3, line 181.
 function shapeItem(it) {
   return {
     iid: it.iid,
