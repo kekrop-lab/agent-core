@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
@@ -90,23 +90,19 @@ function composeMrDescription({ why, refs } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Source-branch naming — delegated to policy.cjs's own patterns, never a
-// second copy (#255's own Scope line: "source/target validated against the
-// branch naming rules").
+// Source-branch naming — delegated to policy.cjs's ONE shared validator
+// (validateBranchName, #312), never a second copy (#255's own Scope line:
+// "source/target validated against the branch naming rules"). Tries the
+// task-branch pattern, the release-branch pattern, the shipped re-vendor
+// default, then any project-declared `naming["extra-branches"]` pattern —
+// see policy.cjs's own header comment for the full list and ordering.
 // ---------------------------------------------------------------------------
 
-/** ok() when `branch` matches EITHER the task- or release-branch pattern. */
+/** ok() when `branch` matches any pattern policy.cjs's validateBranchName accepts. */
 function validateSourceBranchName(branch) {
-  const taskResult = policy.validateTaskBranch(branch);
-  if (taskResult.ok) return ok('source-branch', { branch, matched: 'task-branch' });
-  const releaseResult = policy.validateReleaseBranch(branch);
-  if (releaseResult.ok) return ok('source-branch', { branch, matched: 'release-branch' });
-  return refuse(
-    'source-branch',
-    `"${branch}" matches neither the task-branch pattern (${policy.DEFAULT_TASK_BRANCH_PATTERN.source}) nor the ` +
-      `release-branch pattern (${policy.DEFAULT_RELEASE_BRANCH_PATTERN.source})`,
-    { branch },
-  );
+  const result = policy.validateBranchName(branch);
+  if (result.ok) return ok('source-branch', { branch, matched: result.matched });
+  return refuse('source-branch', result.reason, { branch });
 }
 
 // ---------------------------------------------------------------------------

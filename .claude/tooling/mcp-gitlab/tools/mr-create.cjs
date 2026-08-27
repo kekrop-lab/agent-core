@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
 /*
  * tools/mr-create.cjs — the "mr_create" tool (#255, child of the mcp-gitlab
  * server Issue #248). Creates one merge request.
@@ -13,9 +13,13 @@
  * a title GitLab would not itself recognize as a draft title.
  *
  * SOURCE/TARGET VALIDATED AGAINST THE BRANCH NAMING RULES: `sourceBranch`
- * must match this project's task-branch or release-branch pattern
- * (delegated to policy.cjs, never a second copy — see
- * tools/lib/mr-support.cjs's own header).
+ * must match this project's task-branch pattern, its release-branch
+ * pattern, the shipped re-vendor default (every consumer's own
+ * `tooling/apply.sh` re-vendor branch, chore/agent-core-vX.Y.Z — #312), or
+ * a pattern this project has declared under its own config's
+ * `naming["extra-branches"]` (delegated to policy.cjs's single shared
+ * validateBranchName, never a second copy — see tools/lib/mr-support.cjs's
+ * own header).
  *
  * DESCRIPTION ASSEMBLED FROM PARTS, never accepted as a single opaque
  * pre-rendered string — see tools/lib/mr-support.cjs's composeMrDescription
@@ -61,8 +65,9 @@ module.exports = {
   description:
     'Creates one merge request. The server ALWAYS creates it as a Draft, regardless of any "draft" ' +
     'argument or of the caller\'s own title text — a caller cannot obtain a non-draft MR from this tool. ' +
-    'sourceBranch must match this project\'s task-branch or release-branch naming pattern. The ' +
-    'description is assembled from validated parts (why + optional refs), never accepted as a single ' +
+    'sourceBranch must match this project\'s task-branch or release-branch naming pattern, the shipped ' +
+    're-vendor default (chore/agent-core-vX.Y.Z), or a project-declared naming["extra-branches"] pattern. ' +
+    'The description is assembled from validated parts (why + optional refs), never accepted as a single ' +
     'opaque string. Refuses if the final title or description carries a closing-keyword reference ' +
     '(Closes/Fixes/Resolves/Implements #N) — reference tracker items as plain "#N" instead.',
   inputSchema: {

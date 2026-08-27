@@ -961,6 +961,25 @@
  * never a structural scraper, still a mechanical text marker a human can act
  * on without first knowing this file exists.
  *
+ * TASK #317 — one further pointed field, found the ordinary way (a Coder
+ * dispatch on #313 noticing a new read, not a sweep): #313 gave
+ * mr-merge.cjs's own `isRevendorMr` leg a read of `mr.source_branch` off
+ * the SAME single-GET-by-iid response `violationsForRestMergeRequest`
+ * already stands for (that read site already carried the r3 pointer
+ * comment; the field itself was simply never added here). Not a security
+ * gap — `isRevendorMr` reads it as `String(mr.source_branch || '')`, so a
+ * missing/wrong-shaped value collapses to the empty string, matches
+ * nothing, and falls back to REQUIRING review::approved, the safe
+ * direction — but exactly the oracle-coverage gap this file exists to
+ * close. Fixed the same way every prior single-field addition was:
+ * `violationsForRestMergeRequest` now also checks `source_branch` is a
+ * non-empty string (the same `isNonEmptyString` check
+ * violationsForRestMergeRequestListEntry already runs against the LIST
+ * shape's own `source_branch`, applied here to the single-GET shape).
+ * SELF_TEST_CASES' two clean fixtures for this function now carry the
+ * field, and a new bad fixture proves a missing `source_branch` is
+ * flagged.
+ *
  * USAGE
  *   node scripts/contract-check.cjs --self-test-only
  *   node scripts/contract-check.cjs --host <base-url> --project <full-path>
@@ -1306,6 +1325,12 @@ function violationsForRestIssue(obj) {
  * diff_refs.head_sha — but the justification is now the honest one: it is
  * checked because production code reads it directly, not because it is
  * known to diverge from diff_refs.head_sha on this instance.
+ *
+ * TASK #317 — also checks `source_branch` (mr-merge.cjs's `isRevendorMr`
+ * leg, added by #313, reads `String(mr.source_branch || '')` off this
+ * identical GET-by-iid response to decide whether a re-vendor MR is
+ * exempt from the review::approved/qa::passed legs) — see this file's own
+ * header, "TASK #317".
  */
 function violationsForRestMergeRequest(obj) {
   const out = [];
@@ -1323,6 +1348,13 @@ function violationsForRestMergeRequest(obj) {
   }
   if (!obj || !isNonEmptyString(obj.web_url)) {
     out.push(`merge_request: missing/invalid web_url (mr-create.cjs reports it back to the caller as the created MR's address)`);
+  }
+  if (!obj || !isNonEmptyString(obj.source_branch)) {
+    out.push(
+      `merge_request: missing/invalid source_branch (mr-merge.cjs's isRevendorMr leg reads ` +
+        '`String(mr.source_branch || \'\')` to decide whether a re-vendor MR is exempt from the review::approved/' +
+        'qa::passed legs — #313, #317)',
+    );
   }
   const diffRefs = obj && obj.diff_refs;
   if (!diffRefs || typeof diffRefs !== 'object') {
@@ -1860,6 +1892,7 @@ const SELF_TEST_CASES = [
       labels: ['kind::chore'],
       draft: false,
       web_url: 'http://localhost:8929/kekrop-lab/agent-core/instructions/-/merge_requests/70',
+      source_branch: 'task/70-some-slug',
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: some MR',
       description: 'why this MR exists',
@@ -1879,6 +1912,7 @@ const SELF_TEST_CASES = [
       labels: [],
       draft: false,
       web_url: 'http://localhost:8929/x',
+      source_branch: 'chore/agent-core-v2.0.1',
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: some MR',
       description: '',
@@ -1973,6 +2007,23 @@ const SELF_TEST_CASES = [
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: { id: 1, status: 200 },
     },
+    expectClean: false,
+  },
+  {
+    // Task #317's own new divergence experiment — the exact live gap that
+    // motivated it: source_branch entirely absent, otherwise a fully valid
+    // MR. mr-merge.cjs's isRevendorMr leg tolerates this defensively at its
+    // own read site (`String(mr.source_branch || '')` falls back to the
+    // empty string, matching no revendor pattern), but the oracle must
+    // still flag the missing field rather than silently agree with it.
+    name: 'restMergeRequest-bad-317-source-branch-missing',
+    fn: violationsForRestMergeRequest,
+    input: {
+      iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
+      diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
+      title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: null,
+    },
+    mustMention: 'source_branch',
     expectClean: false,
   },
   {

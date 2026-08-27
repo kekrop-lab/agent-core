@@ -131,6 +131,24 @@
  * same inline-per-invocation discipline as every other tool in this
  * repository).
  *
+ * Classified human-only, Task #318 — no self-resolving PAT-file fallback
+ * here on purpose. Unlike tooling/mine-dispatch-tokens.cjs (the per-Task,
+ * per-session measuring procedure core/task-close.md names as the routine
+ * step an Architect runs at every close, entirely local, no GitLab call and
+ * no token at all), this is the BATCH counterpart: it walks the ENTIRE
+ * local Claude Code project transcript directory (every session, not just
+ * the current one) and, in LIVE mode, writes PUTs straight to GitLab note
+ * bodies over REST, bypassing the report_patch_dispatch/report_finalize MCP
+ * tools that mediate every other report mutation. No role's SKILL.md or
+ * agent-def, no slash command, and no routine workflow/release checklist
+ * step names this script — it surfaces only in adoption/v2.0.0.md as an
+ * optional, decision-gated backfill pass ("What to decide... ready to run")
+ * a project's maintainer performs by hand, occasionally, the same
+ * occasional/one-shot character as tooling/provision-tracker.sh. If a
+ * future change wires this into a role's routine duties, give it the same
+ * PAT-file fallback then — not preemptively, on a script no agent runs
+ * today.
+ *
  * Exit codes: 0 clean; 1 a per-Task processing error occurred (bad fence,
  * wrong/missing schema, an un-verified write) — the run still processes
  * every OTHER Task and reports them, this is not a fail-fast abort; 2 usage

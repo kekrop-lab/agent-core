@@ -538,6 +538,94 @@ run_glab_case "here-string-quoted-word-not-mistaken-for-heredoc" \
   deny
 
 # =====================================================================
+# glab-identity.cjs substitution-recursion cases (#316) — closing the
+# tokenizer's former "known, accepted gap" that let a `glab` call nested
+# inside `$(...)`/backtick run entirely check-free. Every DENY case below
+# was checked LIVE against this repository's own pre-#316 git HEAD and
+# confirmed `allow` there (the mutation-proof convention this file's own
+# header already establishes) — the ALLOW half is the real risk of this
+# change (a fix that only adds denials is half-tested), so a clean case is
+# regression-locked for each shape too. This hook does NOT gain `sh -c`/
+# `eval` unwrapping as part of this Task (see its own header, "Substitution
+# recursion") — only a substitution written inside a DOUBLE-quoted `-c`
+# argument is exercised below for that reason.
+# =====================================================================
+
+run_glab_case "substitution-glab-no-token-denied" \
+  'X="$(glab api projects/3)"' \
+  deny
+
+run_glab_case "backtick-substitution-glab-no-token-denied" \
+  'X=`glab api projects/3`' \
+  deny
+
+run_glab_case "nested-substitution-glab-no-token-denied" \
+  'X="$( $(glab api projects/3) )"' \
+  deny
+
+run_glab_case "substitution-inside-sh-dash-c-double-quoted-glab-no-token-denied" \
+  'sh -c "X=$(glab api projects/3)"' \
+  deny
+
+# --- here-doc bodies — same decision as gitlab-fence.cjs's own block,
+# --- regression-locked here too (Reviewer Minor finding, rework round 1):
+# --- an UNQUOTED delimiter's body still expands substitutions, a QUOTED
+# --- one suppresses them entirely -----------------------------------------
+run_glab_case "heredoc-unquoted-delim-substitution-glab-no-token-denied" \
+  "$(printf 'cat <<EOF
+$(glab api projects/3)
+EOF')" \
+  deny
+
+run_glab_case "heredoc-quoted-delim-substitution-glab-not-scanned-allowed" \
+  "$(printf "cat <<'EOF'\n\$(glab api projects/3)\nEOF")" \
+  allow
+
+# --- still allowed: a fix that only adds denials is half-tested ----------
+
+# `git` is not `glab` — the substitution body never even reaches
+# analyzeSegment()'s glab check, regardless of recursion.
+run_glab_case "substitution-git-rev-parse-allowed" \
+  'X="$(git rev-parse HEAD)"' \
+  allow
+
+run_glab_case "substitution-date-allowed" \
+  'X="$(date)"' \
+  allow
+
+run_glab_case "substitution-node-eval-allowed" \
+  "X=\"\$(node -e 'process.exit(0)')\"" \
+  allow
+
+# A substitution-SHAPED string that is never actually live (single-quoted —
+# real POSIX suppresses substitution there entirely) must stay allowed, not
+# be misread as a real nested glab call.
+run_glab_case "single-quoted-substitution-shaped-string-not-a-command-allowed" \
+  "echo 'a substitution shaped string: \$(glab api)'" \
+  allow
+
+# A `glab` call INSIDE a substitution that carries its OWN satisfying token
+# stays allowed — this recursion must not become a nuisance for the
+# already-correct idiom.
+run_glab_case "substitution-glab-with-own-token-prefix-allowed" \
+  'X="$(GITLAB_TOKEN=x glab api projects/3)"' \
+  allow
+
+# Regression lock for the top-level backslash fix in
+# consumeParenSubstitution() (#316, rework round 1 — Reviewer finding,
+# Major 1): a bare backslash before a quote INSIDE a substitution used to
+# be misread as opening a real quote, corrupting the boundary scan so it
+# ran PAST the substitution's real closing paren and swallowed the rest
+# of the command — including a real, later `glab` call — into the
+# mis-parsed span, never re-presenting it as a separate top-level segment.
+# Checked LIVE against this repository's own git HEAD with ONLY that one
+# line (the top-of-loop backslash-skip in consumeParenSubstitution())
+# reverted: this exact case went ALLOW.
+run_glab_case "substitution-with-nested-escaped-quote-does-not-swallow-later-glab-denied" \
+  'echo "$(echo \"x\")" && glab api projects/3' \
+  deny
+
+# =====================================================================
 # bash-host-guard.cjs cases (expectation column is "on win32"; see
 # run_find_case's own comment for the off-Windows degradation)
 # =====================================================================
@@ -561,6 +649,64 @@ run_find_case "indirect-cd-root-find-dot-denied" \
 run_find_case "scoped-find-allowed" \
   'find /c/dev/agent-core -name "*.md"' \
   allow
+
+# =====================================================================
+# bash-host-guard.cjs substitution-recursion cases (#316) — same reasoning
+# as glab-identity.cjs's own block above: closing the same tokenizer gap for
+# THIS hook's own concern (an unscoped `find` root walk), never gaining
+# `sh -c`/`eval` unwrapping as part of this Task. Expectation column is
+# "on win32", same degradation rule as every other run_find_case above.
+# =====================================================================
+
+run_find_case "substitution-find-root-denied" \
+  'X="$(find /)"' \
+  deny
+
+run_find_case "backtick-substitution-find-proc-denied" \
+  'X=`find /proc`' \
+  deny
+
+run_find_case "nested-substitution-find-root-denied" \
+  'X="$( $(find /) )"' \
+  deny
+
+run_find_case "substitution-inside-sh-dash-c-double-quoted-find-root-denied" \
+  'sh -c "X=$(find /)"' \
+  deny
+
+# --- here-doc bodies — same decision as gitlab-fence.cjs's own block
+# --- (Reviewer Minor finding, rework round 1) ------------------------------
+run_find_case "heredoc-unquoted-delim-substitution-find-root-denied" \
+  "$(printf 'cat <<EOF
+$(find /)
+EOF')" \
+  deny
+
+run_find_case "heredoc-quoted-delim-substitution-find-root-not-scanned-allowed" \
+  "$(printf "cat <<'EOF'\n\$(find /)\nEOF")" \
+  allow
+
+# --- still allowed ---------------------------------------------------------
+run_find_case "substitution-scoped-find-allowed" \
+  'X="$(find /c/dev/agent-core -name "*.md")"' \
+  allow
+
+run_find_case "substitution-date-allowed" \
+  'X="$(date)"' \
+  allow
+
+run_find_case "single-quoted-substitution-shaped-string-not-a-command-allowed" \
+  "echo 'a substitution shaped string: \$(find /)'" \
+  allow
+
+# Regression lock for the top-level backslash fix in
+# consumeParenSubstitution() (#316, rework round 1 — Reviewer finding,
+# Major 1) — the find(1) analogue of the same case in glab-identity.cjs's
+# own block above. Checked LIVE against this repository's own git HEAD
+# with ONLY that one fix line reverted: this exact case went ALLOW.
+run_find_case "substitution-with-nested-escaped-quote-does-not-swallow-later-find-root-denied" \
+  'echo "$(echo \"x\")" && find /' \
+  deny
 
 # =====================================================================
 # gitlab-fence.cjs cases (#259) — the Oracle's own table: a denied glab
@@ -876,6 +1022,103 @@ run_fence_case "eval-wrapped-clean-command-allowed" \
 run_fence_case "eval-with-no-operands-allowed" \
   'eval' \
   allow
+
+# =====================================================================
+# gitlab-fence.cjs substitution-recursion cases (#316) — closing this hook's
+# own former "known, accepted gap" (its header used to give
+# `echo "$(cat .claude/secrets/gitlab/coder.pat)"` as the textbook example)
+# that let a `glab`/curl-host hit inside `$(...)`/backtick run entirely
+# check-free. Every DENY case below EXCEPT `substitution-pat-read-denied`
+# was checked LIVE against this repository's own pre-#316 git HEAD (commit
+# 90fcb85, this branch's own base) and confirmed `allow` there (this file's
+# own mutation-proof convention) — `substitution-pat-read-denied` itself was
+# ALREADY `deny` on that same pre-#316 HEAD, because the pre-existing
+# RAW-TEXT leg (#278) matches a literal secrets-path substring in a
+# segment's raw tokens independently of substitution structure; it is kept
+# here as a regression lock for the hook's own former textbook example, not
+# as evidence of this Task's own recursion (see that case's own comment
+# below). The ALLOW half is the real risk of this change — a fix that only
+# adds denials is half-tested — so `git` staying carved out INSIDE a
+# substitution, and a genuinely inert substitution-shaped string, are
+# regression-locked too.
+# =====================================================================
+
+run_fence_case "substitution-glab-denied" \
+  'X="$(glab api projects/3)"' \
+  deny
+
+run_fence_case "backtick-substitution-glab-denied" \
+  'X=`glab api projects/3`' \
+  deny
+
+# The hook's own former textbook example of the accepted gap, verbatim.
+# NOT evidence of the new recursion, unlike every other case in this
+# block — this exact input was ALREADY `deny` on pre-#316 git HEAD, caught
+# by the pre-existing RAW-TEXT leg (#278), which matches a literal
+# secrets-path substring in a segment's raw tokens regardless of whether
+# the tokenizer understands `$(...)` structure at all. Kept as a
+# regression lock for the header's own former example, not as a
+# mutation-proof case for this Task's own recursion (Reviewer finding,
+# rework round 1).
+run_fence_case "substitution-pat-read-denied" \
+  'echo "$(cat .claude/secrets/gitlab/coder.pat)"' \
+  deny
+
+run_fence_case "nested-substitution-glab-denied" \
+  'X="$( $(glab api projects/3) )"' \
+  deny
+
+run_fence_case "substitution-inside-sh-dash-c-double-quoted-glab-denied" \
+  'sh -c "X=$(glab api projects/3)"' \
+  deny
+
+# --- here-doc bodies — the Task's own explicit decision, regression-locked
+# --- both directions: an UNQUOTED delimiter's body still expands
+# --- substitutions (real POSIX), a QUOTED one suppresses them entirely, the
+# --- same rule already applied to a double-quoted span above -------------
+run_fence_case "heredoc-unquoted-delim-substitution-glab-denied" \
+  "$(printf 'cat <<EOF\n$(glab api projects/3)\nEOF')" \
+  deny
+
+run_fence_case "heredoc-quoted-delim-substitution-glab-not-scanned-allowed" \
+  "$(printf "cat <<'EOF'\n\$(glab api projects/3)\nEOF")" \
+  allow
+
+# --- still allowed: a fix that only adds denials is half-tested ----------
+
+# `git` is this hook's one carve-out, and must stay carved out INSIDE a
+# substitution too, not merely at the top level.
+run_fence_case "substitution-git-rev-parse-allowed" \
+  'X="$(git rev-parse HEAD)"' \
+  allow
+
+run_fence_case "substitution-date-allowed" \
+  'X="$(date)"' \
+  allow
+
+run_fence_case "substitution-node-eval-allowed" \
+  "X=\"\$(node -e 'process.exit(0)')\"" \
+  allow
+
+# A substitution-SHAPED string that is never actually live (single-quoted —
+# real POSIX suppresses substitution there entirely) must stay allowed.
+run_fence_case "single-quoted-substitution-shaped-string-not-a-command-allowed" \
+  "echo 'a substitution shaped string: \$(glab api)'" \
+  allow
+
+# Regression lock for the top-level backslash fix in
+# consumeParenSubstitution() (#316, rework round 1 — Reviewer finding,
+# Major 1): a bare backslash before a quote INSIDE a substitution used to
+# be misread as opening a real quote, corrupting the boundary scan so it
+# ran PAST the substitution's real closing paren and swallowed the rest
+# of the command — including a real, later `glab` call — into the
+# mis-parsed span, never re-presenting it as a separate top-level segment.
+# Checked LIVE against this repository's own git HEAD with ONLY that one
+# line (the top-of-loop backslash-skip in consumeParenSubstitution())
+# reverted: this exact case went ALLOW.
+run_fence_case "substitution-with-nested-escaped-quote-does-not-swallow-later-glab-denied" \
+  'echo "$(echo \"x\")" && glab api projects/3' \
+  deny
 
 # =====================================================================
 # gitlab-fence.cjs module-load-failure cases (#276 rework r2, Blocker,
@@ -1474,6 +1717,57 @@ run_cm_case "wrapper-eval-with-no-operands-allowed" \
 # survives regardless of how it was quoted" assumption.
 run_cm_case "wrapper-eval-bare-word-message-split-by-real-eval-semantics-allowed" \
   'eval git commit -m "Fixes #123"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# =====================================================================
+# commit-message-guard.cjs substitution-recursion cases (#316) — closing
+# this hook's own version of the same tokenizer gap: a `git commit` call
+# hidden inside `$(...)`/backtick used to run entirely check-free, the same
+# class gitlab-fence.cjs closes for `glab`/curl-host/secrets-path (see that
+# hook's own header for the fuller account, including which quoting shape a
+# substitution needs to be caught WITHOUT this hook's own `-c`/`eval`
+# unwrap running first). Every DENY case below was checked LIVE against
+# this repository's own pre-#316 git HEAD and confirmed `allow` there. The
+# ALLOW half regression-locks that a CLEAN `git commit` (or a non-commit
+# `git` subcommand, or an unrelated command) inside a substitution is not
+# turned into a nuisance by this recursion.
+# =====================================================================
+
+run_cm_case "substitution-git-commit-hit-denied" \
+  'X="$(git commit -m "Fixes #123")"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+run_cm_case "backtick-substitution-git-commit-hit-denied" \
+  'X=`git commit -m "Fixes #123"`' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+run_cm_case "nested-substitution-git-commit-hit-denied" \
+  'X="$( $(git commit -m "Fixes #123") )"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+run_cm_case "substitution-inside-sh-dash-c-double-quoted-git-commit-hit-denied" \
+  'sh -c "X=$(git commit -m \"Fixes #123\")"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# --- here-doc bodies — same decision as gitlab-fence.cjs's own block
+# --- (Reviewer Minor finding, rework round 1) ------------------------------
+run_cm_case "heredoc-unquoted-delim-substitution-git-commit-hit-denied" \
+  "$(printf 'cat <<EOF
+$(git commit -m "Fixes #123")
+EOF')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+run_cm_case "heredoc-quoted-delim-substitution-git-commit-not-scanned-allowed" \
+  "$(printf 'cat <<"EOF"
+$(git commit -m "Fixes #123")
+EOF')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- still allowed ---------------------------------------------------------
+run_cm_case "substitution-git-commit-clean-allowed" \
+  'X="$(git commit -m "Part of #123")"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+run_cm_case "substitution-git-rev-parse-not-a-commit-allowed" \
+  'X="$(git rev-parse HEAD)"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+run_cm_case "substitution-date-allowed" \
+  'X="$(date)"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+run_cm_case "single-quoted-substitution-shaped-string-not-a-command-allowed" \
+  "echo 'a substitution shaped string: \$(git commit -m \"Fixes #123\")'" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
 
 # --- Accepted gap, named rather than implied away (command-resolve.cjs's own
 # --- header, and this hook's own "does not catch" list): a wrapper's

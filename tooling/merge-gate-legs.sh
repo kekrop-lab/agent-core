@@ -92,8 +92,24 @@
 #                 off" — a caller wiring this script into a strict gate here
 #                 passes `--accept-discipline 1`.
 #
-#   GITLAB_TOKEN — required (a PAT with at least read/`api` scope on the
-#   target project). Never pass it on the command line; export it, or
+#   GITLAB_TOKEN — a PAT with at least read/`api` scope on the target
+#   project. Keeps top priority: when a CI caller (or a human) already
+#   exports it, that value is always used and the fallback below is never
+#   entered. When it is UNSET — the local slash-command path — this script
+#   resolves a PAT file itself, the same fallback
+#   tooling/sync-instructions.sh uses (see its own header, "Credentials"):
+#   <main-worktree-root>/.claude/secrets/gitlab/architect.pat, falling back
+#   to agent.pat, with the main-worktree root found via `git rev-parse
+#   --path-format=absolute --git-common-dir` so a role dispatched into a
+#   linked worktree needs no PAT file copied into it either
+#   (field-notes.md §7). The fallback additionally fires ONLY when --host
+#   names the exact same GitLab instance as this checkout's own `origin`
+#   remote (scheme+host[:port], `host_of()`, the same identity rule
+#   sync-instructions.sh's own host_of() uses) — a PAT belongs to one
+#   instance, and reading one off disk to send at an arbitrary --host
+#   argument would leak it to a host it was never scoped for. Still fails
+#   fast with a clear message when neither an env var nor a same-host PAT
+#   file yields a token. Never pass it on the command line; export it, or
 #   inline it in front of the call. Sent as an HTTP header via a curl -K
 #   config read from stdin, never as a curl argument — argv is
 #   world-readable on the host (field-notes.md §7 — same mechanic as
@@ -197,8 +213,67 @@ for ACCEPT_DISCIPLINE_TOKEN in $ACCEPT_DISCIPLINE_NORM; do
   esac
 done
 
+if [ -z "${GITLAB_TOKEN:-}" ]; then
+  # No env var — the local slash-command path. Resolve a PAT file
+  # ourselves rather than requiring the caller to export one, the same
+  # fallback tooling/sync-instructions.sh uses (see this file's own
+  # "Usage" header, "GITLAB_TOKEN") — INCLUDING its same-host gate: a PAT
+  # belongs to exactly one GitLab instance, so reading one off disk and
+  # sending it to an arbitrary --host argument would leak a
+  # this-instance-only credential to a host it was never scoped for. The
+  # fallback therefore fires ONLY when --host names the SAME instance as
+  # this checkout's own `origin` remote (scheme+host[:port], via host_of()
+  # below — same identity rule as sync-instructions.sh's own host_of(): the
+  # scheme is part of the identity, and userinfo is stripped before the
+  # host is read off the authority). A different host, or no http(s)
+  # `origin` remote to compare against at all, means no fallback: behave
+  # exactly as before — env var only, loud failure when unset.
+  #
+  # Resolved from the MAIN worktree's root so a role dispatched into a
+  # linked worktree needs no PAT file copied into it — --git-common-dir
+  # names the same .git directory from the main checkout and every linked
+  # worktree alike; `git remote get-url origin` reads the same shared
+  # .git/config, so it answers identically from any linked worktree too.
+  host_of() {
+    case "$1" in
+      http://*|https://*) : ;;
+      *) return 1 ;;
+    esac
+    _ho_scheme="${1%%://*}"
+    _ho_rest="${1#*://}"
+    case "$_ho_rest" in
+      */*) _ho_authority="${_ho_rest%%/*}" ;;
+      *) _ho_authority="$_ho_rest" ;;
+    esac
+    _ho_authority="${_ho_authority#*@}"
+    printf '%s://%s' "$_ho_scheme" "$_ho_authority"
+  }
+
+  GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  if [ -n "$GIT_COMMON_DIR" ]; then
+    ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+    TARGET_HOST_ID="$(host_of "$HOST" 2>/dev/null || true)"
+    ORIGIN_HOST_ID="$(host_of "$ORIGIN_URL" 2>/dev/null || true)"
+    if [ -n "$ORIGIN_HOST_ID" ] && [ -n "$TARGET_HOST_ID" ] && [ "$ORIGIN_HOST_ID" = "$TARGET_HOST_ID" ]; then
+      SECRETS_DIR="$(dirname "$GIT_COMMON_DIR")/.claude/secrets/gitlab"
+      if [ -f "$SECRETS_DIR/architect.pat" ]; then
+        GITLAB_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/architect.pat")"
+      elif [ -f "$SECRETS_DIR/agent.pat" ]; then
+        GITLAB_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/agent.pat")"
+      fi
+    fi
+  fi
+fi
+
 TOKEN="${GITLAB_TOKEN:-}"
-[ -n "$TOKEN" ] || { echo "ERROR: GITLAB_TOKEN is not set" >&2; exit 1; }
+[ -n "$TOKEN" ] || {
+  echo "ERROR: GITLAB_TOKEN is not set, and no PAT file was found." >&2
+  echo "       CI: export GITLAB_TOKEN (a PAT with at least read/api scope)." >&2
+  echo "       Local: place a PAT with the same scope at" >&2
+  echo "       <main-worktree-root>/.claude/secrets/gitlab/architect.pat (or agent.pat)," >&2
+  echo "       or export GITLAB_TOKEN yourself before running this script." >&2
+  exit 1
+}
 
 HOST_TRIMMED="${HOST%/}"
 PROJECT_ENC="$(printf '%s' "$PROJECT" | sed 's#/#%2F#g')"

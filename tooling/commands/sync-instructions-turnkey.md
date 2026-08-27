@@ -26,8 +26,10 @@ the command run completely unpaused end to end.
 ## Preconditions
 
 Everything `.claude/commands/sync-instructions.md` requires (read there — not restated here), plus: the
-identity behind your token/`glab` session needs enough project permission to merge a merge request, not
-just open one.
+identity behind the resolved token (whether `AGENT_CORE_SYNC_TOKEN` or a PAT file, see that file's own
+"Preconditions") needs enough project permission to merge a merge request, not just open one. Step C
+below merges through the `mr_merge` MCP tool rather than a hand-rolled API call — see that step for
+what it requires from the session running this command.
 
 ## What it does
 
@@ -35,7 +37,7 @@ just open one.
 
 Read `.claude/commands/sync-instructions.md` and execute its bash block **exactly as written** —
 including passing `$ARGUMENTS` straight through as the optional tag override, and every precondition it
-states (clean working tree, an inline token, etc.). **Do not copy that block into this file** — a
+states (clean working tree, a resolvable token, etc.). **Do not copy that block into this file** — a
 second copy is a second thing to fix. This is the same pointer-composition `/turnkey` uses for `/close`
 (`core/commands/turnkey.md`: "read `.claude/commands/close.md` ... and follow its steps").
 
@@ -94,74 +96,32 @@ to Step C.
 
 ### Step C — merge the bump-MR
 
-Run the following via the Bash tool, with `TAG` set to the value noted in Step A:
+With `TAG` set to the value noted in Step A, the branch to look up is `chore/agent-core-${TAG}`. This
+step calls MCP tools directly — no `glab`/`curl`, no Bash tool:
 
-```bash
-set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
-
-BRANCH="chore/agent-core-${TAG}"
-
-# Resolve the MR by source branch — the sync script prints no MR iid, so this
-# is the only reliable handle. Covers all three of the script's exit paths:
-# a freshly opened MR, an already-open MR from an idempotent re-press, and
-# (via this same lookup) a still-open MR left over from an "already up to
-# date" press that skipped MR creation entirely.
-MR_JSON="$(glab api "projects/:id/merge_requests?source_branch=${BRANCH}&state=opened")"
-MR_IID="$(printf '%s' "$MR_JSON" | node -e '
-  const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  process.stdout.write(d.length ? String(d[0].iid) : "");
-')"
-
-if [ -z "$MR_IID" ]; then
-  echo "No open MR for $BRANCH — nothing to merge (already merged earlier, or this sync produced no bump-MR)."
-else
-  MR_DETAIL="$(glab api "projects/:id/merge_requests/${MR_IID}")"
-  MR_SHA="$(printf '%s' "$MR_DETAIL" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).sha)')"
-
-  # GitLab creates the MR pipeline asynchronously — an immediate check can see
-  # head_pipeline still null even though one is coming. Poll briefly rather
-  # than firing once and reporting a false "no pipeline".
-  HAS_PIPELINE="no"
-  for _ in 1 2 3 4 5 6; do
-    HP="$(glab api "projects/:id/merge_requests/${MR_IID}" \
-      | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write(d.head_pipeline ? "yes" : "no")')"
-    [ "$HP" = "yes" ] && { HAS_PIPELINE="yes"; break; }
-    sleep 5
-  done
-
-  # The merge endpoint requires an explicit full 40-char sha= on this GitLab
-  # CE (a short prefix is rejected) — docs/gitlab-field-lessons.md.
-  if [ "$HAS_PIPELINE" = "yes" ]; then
-    if MERGE_RESP="$(glab api --method PUT "projects/:id/merge_requests/${MR_IID}/merge" \
-        -f "sha=${MR_SHA}" -f "merge_when_pipeline_succeeds=true" 2>&1)"; then
-      sleep 3
-      STATE="$(glab api "projects/:id/merge_requests/${MR_IID}" \
-        | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).state)')"
-      if [ "$STATE" = "merged" ]; then
-        echo "Merged MR !${MR_IID} ($BRANCH -> default branch)."
-      else
-        echo "Queued MR !${MR_IID} to merge once its pipeline succeeds (state: $STATE)."
-      fi
-    else
-      echo "Merge refused for MR !${MR_IID}:"
-      echo "$MERGE_RESP"
-      exit 1
-    fi
-  else
-    # No pipeline at all (a consumer with no runner) — do not wait on one
-    # that will never exist; merge directly instead.
-    if MERGE_RESP="$(glab api --method PUT "projects/:id/merge_requests/${MR_IID}/merge" \
-        -f "sha=${MR_SHA}" 2>&1)"; then
-      echo "MR !${MR_IID} has no pipeline — merged directly ($BRANCH -> default branch)."
-    else
-      echo "Merge refused for MR !${MR_IID}:"
-      echo "$MERGE_RESP"
-      exit 1
-    fi
-  fi
-fi
-```
+1. Call the `mr_list` MCP tool with `sourceBranch: "chore/agent-core-${TAG}"` (state defaults to
+   `"opened"`) — the sync script prints no MR iid, so this is the only reliable handle. It covers all
+   three of Step A's exit paths: a freshly opened MR, an already-open MR from an idempotent re-press,
+   and (via this same lookup) a still-open MR left over from an "already up to date" press that
+   skipped MR creation entirely.
+2. **Empty result:** report "No open MR for chore/agent-core-`<TAG>` — nothing to merge (already
+   merged earlier, or this sync produced no bump-MR)." and stop here.
+3. **One result:** call the `mr_merge` MCP tool with that MR's `mrIid` and `requireQaPassed: false`.
+   The bump-MR's source branch always matches `chore/agent-core-vX.Y.Z` — `mr_merge`'s own re-vendor
+   exemption waives BOTH the `review::approved` leg and the `qa::passed` leg for that exact branch
+   shape regardless of the value passed here, so `false` is always correct for this one call whatever
+   this project's ordinary merge route otherwise requires. Every other leg (a green head pipeline,
+   zero unresolved threads, no closing keyword, the explicit full sha) still applies unchanged, and
+   `mr_merge` reads that sha and un-drafts the MR itself inside the same call — nothing to compose by
+   hand.
+4. **`mr_merge` succeeds:** report "Merged MR !`<iid>` (chore/agent-core-`<TAG>` -> default branch)."
+5. **`mr_merge` refuses:** report its refusal verbatim, naming the failing leg. The common case is the
+   `pipeline` leg — GitLab creates a fresh MR's pipeline asynchronously, and this sync's own pipeline
+   may still be running when this step runs. Unlike the old hand-rolled recipe, this step never polls
+   and never queues a pending merge (`mr_merge` has no `merge_when_pipeline_succeeds` equivalent — it
+   only ever merges synchronously against an already-green pipeline): if refused on the `pipeline` leg,
+   wait for that pipeline to finish (or, on a consumer with no runner at all, confirm none will ever
+   start) and re-run Step C — see "Results" below.
 
 ### Step D — return the working copy
 
@@ -174,7 +134,16 @@ that stale tip instead of the default branch. Run via the Bash tool, with `TAG` 
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-DEFAULT_BRANCH="$(glab api "projects/:id" | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).default_branch)')"
+# Same git-based derivation .claude/commands/sync-instructions.md's own
+# Step 1 uses — never glab. refs/remotes/origin/HEAD must be set; a missing
+# ref is a loud failure here too, never a silent "master" guess.
+DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" || {
+  echo "ERROR: refs/remotes/origin/HEAD is not set — cannot determine the default branch" >&2
+  echo "       without guessing. Run: git remote set-head origin -a" >&2
+  echo "       (or -b <branch> to set it explicitly), then re-run this step." >&2
+  exit 1
+}
+DEFAULT_BRANCH="${DEFAULT_BRANCH#origin/}"
 
 git checkout "$DEFAULT_BRANCH"
 git pull
@@ -204,7 +173,8 @@ layer after all — declining it now does not foreclose adopting it in a later, 
 
 * **Merged** — the working copy is back on the default branch, up to date, with the merged
   `chore/agent-core-<tag>` branch deleted both locally and remotely.
-* **Queued** — the MR will merge itself once its pipeline goes green (`merge_when_pipeline_succeeds`);
-  re-run Step C later (or just re-invoke this command) to finish returning the working copy once it has.
-* **Refused** — GitLab's own reason is printed verbatim; the working copy is left as Step A produced it,
-  nothing force-merged.
+* **Refused, pipeline not yet green** — `mr_merge` merges synchronously against an already-green
+  pipeline; it has no `merge_when_pipeline_succeeds` equivalent to queue behind. Re-run Step C later
+  (or just re-invoke this command) once the MR's pipeline has finished.
+* **Refused, any other leg** — `mr_merge`'s own reason is printed verbatim; the working copy is left as
+  Step A produced it, nothing force-merged.

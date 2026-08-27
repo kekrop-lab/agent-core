@@ -16,6 +16,19 @@
 # ephemeral port) and a throwaway PAT file is written into a scratch
 # directory, exactly like tests/mcp-gitlab-mr.test.sh's own stub.
 #
+# Also covers #313's re-vendor exemption: the approval leg (review::approved,
+# and qa::passed when requireQaPassed is true) is skipped ONLY when the MR's
+# source_branch matches policy.cjs's DEFAULT_REVENDOR_BRANCH_PATTERN — every
+# other leg, including pipeline and unresolved-threads, still applies to a
+# re-vendor MR, and a non-re-vendor branch (task/* or chore/release-v*) is
+# NOT exempt and still refuses on the approval leg with the unchanged
+# message. Rework r1 (review finding on !347) added the anchoring
+# regression guard, cases 21-23: a branch name that merely embeds the
+# pattern as a SUBSTRING — never anchored at both ends — must still refuse.
+# Verified the hard way: temporarily un-anchoring the pattern inside
+# mr-merge.cjs (dropping ^ and $, exactly the Reviewer's own mutation) turns
+# cases 21-23 red; restoring the anchors turns the whole table green again.
+#
 # Cases, per #256's own Oracle line ("one case per leg failing in isolation
 # with the right leg named, the all-green case, and specifically a stub
 # reporting blocking_discussions_resolved:true while an open thread exists —
@@ -51,6 +64,33 @@
 #  14. All-green, requireQaPassed:true, both review::approved and
 #      qa::passed present, MR already non-draft: succeeds, merges, and
 #      reports undrafted:false (nothing to un-draft).
+#  15. Re-vendor exemption: source_branch "chore/agent-core-v2.0.2", NO
+#      review::approved label, green pipeline, no threads -> merges.
+#  16. Re-vendor exemption, same branch, RED pipeline -> still refused, rule
+#      "pipeline" (the exemption never reaches the pipeline leg).
+#  17. Re-vendor exemption, same branch, an unresolved thread -> still
+#      refused, rule "unresolved-threads".
+#  18. NOT exempt: source_branch "task/999-whatever", no review::approved ->
+#      still refused, rule "approval", with the UNCHANGED message.
+#  19. NOT exempt: source_branch "chore/release-v9.9.9", no review::approved
+#      -> still refused, rule "approval" (the release branch is never
+#      exempt).
+#  20. Re-vendor exemption, requireQaPassed:true, no qa::passed label
+#      either -> merges (the qa leg is exempt too, not just review::approved).
+#  21. Anchoring regression guard (#313 rework r1): source_branch
+#      "task/1-chore/agent-core-v1.0.0" embeds the re-vendor pattern as a
+#      SUFFIX but is not itself a re-vendor branch -> still refused, rule
+#      "approval". Catches a dropped leading "^".
+#  22. Anchoring regression guard: source_branch
+#      "chore/agent-core-v1.0.0-evil" embeds the re-vendor pattern as a
+#      PREFIX -> still refused, rule "approval". Catches a dropped trailing
+#      "$".
+#  23. Anchoring regression guard: source_branch "chore/agent-core-v1.0.0"
+#      plus a trailing newline -> still refused, rule "approval". A JS "$"
+#      without "m" does NOT match before a trailing newline (unlike Perl,
+#      verified directly against Node — see the case's own comment), so the
+#      correctly-anchored pattern does not match this string at all; an
+#      unanchored (substring) version would wrongly match and exempt it.
 #
 # Usage: sh tests/mcp-gitlab-merge.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -150,6 +190,10 @@ function baseMr(iid, overrides) {
       description: 'Part of the mcp-gitlab merge-gate family.',
       state: 'opened',
       draft: true,
+      // A non-re-vendor branch by default (#313's exemption keys off this
+      // field) — every case that means to exercise the exemption overrides
+      // it explicitly to a chore/agent-core-vX.Y.Z value.
+      source_branch: 'task/256-mr-merge',
       labels: ['review::approved'],
       head_pipeline: { id: 500 + iid, status: 'success' },
       sha: FULL_SHA,
@@ -394,6 +438,151 @@ async function main() {
   // to un-draft.
   assertTrue('green-qa-no-content-put', (putCalledByMr.get(14) || 0) === 0, 'content-update PUT fired for an already non-draft MR');
 
+  // =====================================================================
+  // Case 15: re-vendor exemption — source_branch matches
+  // DEFAULT_REVENDOR_BRANCH_PATTERN, NO review::approved label, green
+  // pipeline, no threads: succeeds, merges.
+  // =====================================================================
+  baseMr(15, { source_branch: 'chore/agent-core-v2.0.2', labels: [], draft: false, title: 'Vendor bump v2.0.2' });
+  const revendorGreenRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 15, requireQaPassed: false }));
+  assertTrue('revendor-green-ok', revendorGreenRes.isError === false, JSON.stringify(revendorGreenRes));
+  assertTrue('revendor-green-merge-called-once', mergeCalledByMr.get(15) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(15));
+
+  // =====================================================================
+  // Case 16: re-vendor exemption, same branch shape, RED pipeline — still
+  // refused, rule "pipeline" (the exemption never reaches the pipeline leg).
+  // =====================================================================
+  baseMr(16, { source_branch: 'chore/agent-core-v2.0.2', labels: [], head_pipeline: { id: 916, status: 'failed' } });
+  const revendorRedPipelineRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 16, requireQaPassed: false }));
+  assertTrue('revendor-red-pipeline-refused', revendorRedPipelineRes.isError === true, JSON.stringify(revendorRedPipelineRes));
+  assertTrue(
+    'revendor-red-pipeline-names-rule',
+    /\(pipeline\)/.test(revendorRedPipelineRes.content[0].text),
+    revendorRedPipelineRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 17: re-vendor exemption, same branch shape, an unresolved thread —
+  // still refused, rule "unresolved-threads".
+  // =====================================================================
+  baseMr(17, { source_branch: 'chore/agent-core-v2.0.2', labels: [] });
+  discussionsByMr.set(17, [cleanDiscussion(), unresolvedDiscussion()]);
+  const revendorUnresolvedRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 17, requireQaPassed: false }));
+  assertTrue('revendor-unresolved-refused', revendorUnresolvedRes.isError === true, JSON.stringify(revendorUnresolvedRes));
+  assertTrue(
+    'revendor-unresolved-names-rule',
+    /\(unresolved-threads\)/.test(revendorUnresolvedRes.content[0].text),
+    revendorUnresolvedRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 18: NOT exempt — source_branch "task/999-whatever", no
+  // review::approved — still refused, rule "approval", with the UNCHANGED
+  // message.
+  // =====================================================================
+  baseMr(18, { source_branch: 'task/999-whatever', labels: [] });
+  const taskBranchNoApprovalRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 18, requireQaPassed: false }));
+  assertTrue('task-branch-approval-refused', taskBranchNoApprovalRes.isError === true, JSON.stringify(taskBranchNoApprovalRes));
+  assertTrue(
+    'task-branch-approval-names-rule',
+    /\(approval\)/.test(taskBranchNoApprovalRes.content[0].text),
+    taskBranchNoApprovalRes.content[0].text,
+  );
+  assertTrue(
+    'task-branch-approval-unchanged-message',
+    /is missing the "review::approved" label\./.test(taskBranchNoApprovalRes.content[0].text),
+    taskBranchNoApprovalRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 19: NOT exempt — source_branch "chore/release-v9.9.9", no
+  // review::approved — still refused, rule "approval" (the release branch
+  // is never exempt).
+  // =====================================================================
+  baseMr(19, { source_branch: 'chore/release-v9.9.9', labels: [] });
+  const releaseBranchNoApprovalRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 19, requireQaPassed: false }));
+  assertTrue('release-branch-approval-refused', releaseBranchNoApprovalRes.isError === true, JSON.stringify(releaseBranchNoApprovalRes));
+  assertTrue(
+    'release-branch-approval-names-rule',
+    /\(approval\)/.test(releaseBranchNoApprovalRes.content[0].text),
+    releaseBranchNoApprovalRes.content[0].text,
+  );
+
+  // Cases 16-19 above are refusals — proven non-mutating the same way case
+  // 12 proves it for cases 2-11.
+  for (const iid of [16, 17, 18, 19]) {
+    assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
+    assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
+  }
+
+  // =====================================================================
+  // Case 20: re-vendor exemption, requireQaPassed:true, no qa::passed label
+  // either — merges (the qa leg is exempt too, not just review::approved).
+  // =====================================================================
+  baseMr(20, { source_branch: 'chore/agent-core-v2.0.3', labels: [], draft: false, title: 'Vendor bump v2.0.3' });
+  const revendorQaExemptRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 20, requireQaPassed: true }));
+  assertTrue('revendor-qa-exempt-ok', revendorQaExemptRes.isError === false, JSON.stringify(revendorQaExemptRes));
+  assertTrue('revendor-qa-exempt-merge-called-once', mergeCalledByMr.get(20) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(20));
+
+  // =====================================================================
+  // Case 21 (#313 rework r1): anchoring regression guard -- the pattern IS
+  // embedded as a SUFFIX of this branch name, but the branch is not itself
+  // a re-vendor branch. An unanchored version of the same pattern (missing
+  // ^) would wrongly treat this as exempt; still refused, rule "approval".
+  // =====================================================================
+  baseMr(21, { source_branch: 'task/1-chore/agent-core-v1.0.0', labels: [] });
+  const suffixEmbedRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 21, requireQaPassed: false }));
+  assertTrue('anchor-suffix-embed-refused', suffixEmbedRes.isError === true, JSON.stringify(suffixEmbedRes));
+  assertTrue(
+    'anchor-suffix-embed-names-rule',
+    /\(approval\)/.test(suffixEmbedRes.content[0].text),
+    suffixEmbedRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 22 (#313 rework r1): anchoring regression guard -- the pattern IS
+  // embedded as a PREFIX of this branch name. An unanchored version of the
+  // same pattern (missing $) would wrongly treat this as exempt; still
+  // refused, rule "approval".
+  // =====================================================================
+  baseMr(22, { source_branch: 'chore/agent-core-v1.0.0-evil', labels: [] });
+  const prefixEmbedRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 22, requireQaPassed: false }));
+  assertTrue('anchor-prefix-embed-refused', prefixEmbedRes.isError === true, JSON.stringify(prefixEmbedRes));
+  assertTrue(
+    'anchor-prefix-embed-names-rule',
+    /\(approval\)/.test(prefixEmbedRes.content[0].text),
+    prefixEmbedRes.content[0].text,
+  );
+
+  // =====================================================================
+  // Case 23 (#313 rework r1): anchoring regression guard -- a trailing
+  // newline after an otherwise-exact match. Verified empirically (Node):
+  // UNLIKE Perl, a JS "$" without the "m" flag does NOT match before a
+  // trailing newline (confirmed directly: /^foo$/.test("foo" +
+  // String.fromCharCode(10)) is false in Node). So the correctly-anchored
+  // pattern does NOT match this branch name at all and the approval leg
+  // still applies (refused). An unanchored version, being a plain
+  // substring test, DOES still find "chore/agent-core-v1.0.0" inside it
+  // and would wrongly exempt it (would attempt to merge) -- a real
+  // distinguishing case, just not via a trailing-newline exception itself
+  // (JS has none), via anchoring vs. substring matching instead.
+  // =====================================================================
+  baseMr(23, { source_branch: 'chore/agent-core-v1.0.0' + String.fromCharCode(10), labels: [] });
+  const trailingNewlineRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 23, requireQaPassed: false }));
+  assertTrue('anchor-trailing-newline-refused', trailingNewlineRes.isError === true, JSON.stringify(trailingNewlineRes));
+  assertTrue(
+    'anchor-trailing-newline-names-rule',
+    /\(approval\)/.test(trailingNewlineRes.content[0].text),
+    trailingNewlineRes.content[0].text,
+  );
+
+  // Cases 21-23 above are refusals -- proven non-mutating the same way case
+  // 12 proves it for cases 2-11.
+  for (const iid of [21, 22, 23]) {
+    assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
+    assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -406,7 +595,10 @@ async function main() {
     'OK: all mcp-gitlab-merge.test.sh cases passed (args validation, mr-state/pipeline/approval(+qa)/' +
       'unresolved-threads(counted, not blocking_discussions_resolved)/closing-keyword(title+description+commit)/sha ' +
       'legs each refuse in isolation and are non-mutating, all-green draft-then-merge with un-drafting inside the ' +
-      'call, all-green already-non-draft with qa::passed required)\n',
+      'call, all-green already-non-draft with qa::passed required, re-vendor-branch exemption merges without ' +
+      'review::approved/qa::passed while pipeline+unresolved-threads legs still apply, task/*+chore/release-v* ' +
+      'branches remain non-exempt with the unchanged approval message, and the anchoring regression guard rejects ' +
+      'branch names that merely embed the re-vendor pattern as a substring — suffix, prefix, and trailing-newline)\n',
   );
 }
 

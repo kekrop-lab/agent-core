@@ -64,10 +64,38 @@
  * by the documentation in `.claude/field-notes.md` §10, not by this
  * mechanical check. Known, accepted gaps, same family as `glab-identity.cjs`
  * lists for itself: no variable expansion, no alias/function resolution, a
- * `find` call hidden inside a script this hook cannot see, or nested inside
- * a `$(...)`/backtick command substitution, is invisible to it. (Here-docs
- * are no longer on this list — #204 closed that gap; see
- * shell-tokenize.cjs's header.)
+ * `find` call hidden inside a script this hook cannot see, OR inside an
+ * UNRESOLVED `sh -c`/`eval` wrapper (this hook does not unwrap either kind —
+ * see "Substitution recursion" below for why that stays out of scope), is
+ * invisible to it. (Here-docs, and a `$(...)`/backtick command substitution,
+ * are no longer on this list — #204 and #316 closed those gaps
+ * respectively; see shell-tokenize.cjs's header.)
+ *
+ * Substitution recursion (#316) — CLOSED, no longer an accepted gap:
+ * `commandNeedsDenial()` below recurses into every `$(...)`/backtick body
+ * `shell-tokenize.cjs` surfaces at each level (that module's own header,
+ * "Substitution surfacing"/"Here-doc bodies"), through the SAME function,
+ * bounded by `MAX_RECURSION_DEPTH` (reused from `./command-resolve.cjs`,
+ * the same shared constant `gitlab-fence.cjs`/`commit-message-guard.cjs`
+ * already bind their OWN `-c`/`eval` recursion to, rather than a third,
+ * independently-typed literal — falls back to a local `6` if that module
+ * fails to load). **This hook does NOT gain `sh -c`/`eval` unwrapping as
+ * part of this Task** — it never had any, and closing the substitution gap
+ * does not require it: a substitution written inside a DOUBLE-quoted `-c`
+ * argument is still caught directly (real POSIX expands `$(...)` inside
+ * double quotes regardless of the outer wrapper), so only a substitution
+ * inside a SINGLE-quoted `-c`/`eval` argument stays an unchanged,
+ * pre-existing, still-accepted gap — see `glab-identity.cjs`'s own header
+ * for the fuller account of this same decision, shared verbatim by both
+ * hooks. `cwdIsRoot` does NOT carry across a recursion boundary into a
+ * substitution body — each recursive call starts with `cwdIsRoot = false`
+ * — the same deliberate simplification `glab-identity.cjs` makes for
+ * `exported`, for the same reason (no required case needs the extra
+ * complexity of modeling real cwd inheritance across a subshell boundary,
+ * and the only consequence of skipping it is an occasional MISSED indirect
+ * `cd / && find .`-shaped denial fully inside one substitution body, not a
+ * new false-allow of a DIRECT `find /`, which is still caught unconditionally
+ * regardless of any `cwdIsRoot` state).
  *
  * Fail-open by design, on every unexpected path: wrong platform, malformed
  * stdin, an exception anywhere in the matching logic, or the shared
@@ -85,6 +113,19 @@ try {
 } catch {
   shellTokenize = null;
 }
+
+// #316 — required ONLY to reuse the shared MAX_RECURSION_DEPTH constant, see
+// glab-identity.cjs's own header comment for the full rationale (identical
+// here). This hook does NOT use command-resolve.cjs for anything else — no
+// wrapper/env/eval resolution is added, see the header's "Substitution
+// recursion" note. Falls back to a local literal on load failure.
+let commandResolve;
+try {
+  commandResolve = require('./command-resolve.cjs');
+} catch {
+  commandResolve = null;
+}
+const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 6;
 
 function allow() {
   process.exit(0);
@@ -156,6 +197,51 @@ const DENY_MESSAGE =
   'wide search is unavoidable, bound it with `timeout` so a runaway walk cannot outlive the session. ' +
   'See `.claude/field-notes.md` §10 for the full account.';
 
+/**
+ * Evaluates ONE command-line STRING (the top-level `tool_input.command`, or
+ * a substitution body surfaced by THIS level's own tokenize() pass — #316)
+ * for an unscoped-root `find` invocation, recursively descending into every
+ * `$(...)`/backtick body this level's tokenizer surfaces, bounded by
+ * `MAX_RECURSION_DEPTH` (fail-open AT the bound, same discipline
+ * `gitlab-fence.cjs`'s own `-c`/`eval` recursion already uses). Returns true
+ * the instant a denial-worthy `find` is found ANYWHERE (this level or any
+ * recursion) — see the header comment, "Substitution recursion", for why
+ * `cwdIsRoot` does NOT carry across a recursion boundary.
+ */
+function commandNeedsDenial(commandText, depth) {
+  const tokens = shellTokenize.tokenize(commandText);
+  const segments = shellTokenize.groupSegments(tokens);
+
+  let cwdIsRoot = false;
+  for (const segment of segments) {
+    const { command: cmd, args } = commandAndArgs(segment);
+    if (cmd === null) continue;
+    const base = shellTokenize.commandBasename(cmd);
+
+    if (base === 'cd') {
+      cwdIsRoot = args.length === 1 && args[0] === '/';
+      continue;
+    }
+
+    if (base !== 'find') continue;
+
+    const roots = findRootArgs(args);
+    if (roots.some(isDeniedRoot)) return true;
+
+    const indirectRoot =
+      cwdIsRoot && (roots.length === 0 || roots.every((r) => r === '.' || r === './'));
+    if (indirectRoot) return true;
+  }
+
+  if (depth < MAX_RECURSION_DEPTH) {
+    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+      if (commandNeedsDenial(body, depth + 1)) return true;
+    }
+  }
+
+  return false;
+}
+
 function main() {
   if (process.platform !== 'win32') return allow();
 
@@ -173,28 +259,7 @@ function main() {
   // than crash (see the header comment and #204's scope point 3).
   if (!shellTokenize) return allow();
 
-  const segments = shellTokenize.groupSegments(shellTokenize.tokenize(command));
-
-  let cwdIsRoot = false;
-  for (const segment of segments) {
-    const { command: cmd, args } = commandAndArgs(segment);
-    if (cmd === null) continue;
-    const base = shellTokenize.commandBasename(cmd);
-
-    if (base === 'cd') {
-      cwdIsRoot = args.length === 1 && args[0] === '/';
-      continue;
-    }
-
-    if (base !== 'find') continue;
-
-    const roots = findRootArgs(args);
-    if (roots.some(isDeniedRoot)) return deny(DENY_MESSAGE);
-
-    const indirectRoot =
-      cwdIsRoot && (roots.length === 0 || roots.every((r) => r === '.' || r === './'));
-    if (indirectRoot) return deny(DENY_MESSAGE);
-  }
+  if (commandNeedsDenial(command, 0)) return deny(DENY_MESSAGE);
 
   return allow();
 }

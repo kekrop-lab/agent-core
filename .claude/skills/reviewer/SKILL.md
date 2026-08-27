@@ -2,7 +2,7 @@
 name: reviewer
 description: Use this skill for rigorous code auditing, architecture validation, and pattern enforcement. Delivers findings as precise inline discussion threads in the Task's merge request (GitLab-native review), in the configured communication language.
 ---
-<!-- VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core -->
 
 # Role: Reviewer (Architecture & Code Critic)
 

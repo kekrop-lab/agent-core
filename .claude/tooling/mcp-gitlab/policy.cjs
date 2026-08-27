@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -53,6 +53,17 @@
  *   node tooling/mcp-gitlab/policy.cjs tag-name <value>
  *   node tooling/mcp-gitlab/policy.cjs task-branch <value>
  *   node tooling/mcp-gitlab/policy.cjs release-branch <value>
+ *   node tooling/mcp-gitlab/policy.cjs revendor-branch <value>
+ *   node tooling/mcp-gitlab/policy.cjs branch-name <value> [namingJson]
+ *       The ONE shared branch-name validator branch_create/mr_create both
+ *       call (#312): tries the task-branch pattern, the release-branch
+ *       pattern, the shipped re-vendor default
+ *       (`^chore\/agent-core-v\d+\.\d+\.\d+$`), then each pattern declared
+ *       in [namingJson]'s own `naming["extra-branches"]` array of
+ *       regex-source strings. [namingJson] is optional inline compact-JSON
+ *       (default: nothing declared), e.g.
+ *       {"extra-branches":["^foo\/.*$"]}. A refusal enumerates every
+ *       pattern actually tried.
  *   node tooling/mcp-gitlab/policy.cjs permission <role> <tool> [argsJson] [contextJson]
  *       Checks whether <role> may call tool <tool>, per the per-role
  *       permission matrix (#262). <role> is the ALREADY-RESOLVED identity
@@ -896,15 +907,22 @@ function parseDescriptionLegacyTolerant(text) {
 }
 
 // ---------------------------------------------------------------------------
-// Naming rules — tag, task branch, release branch. The PATTERNS are project
-// config (a consumer's own tag/branch conventions); the REQUIREMENT that
-// they be checked at all is not (#249's own Task text). Defaults below are
-// THIS repository's own conventions (project_params.md §3/§9).
+// Naming rules — tag, task branch, release branch, the shipped re-vendor
+// branch, plus any project-declared extras. The PATTERNS are project config
+// (a consumer's own tag/branch conventions); the REQUIREMENT that they be
+// checked at all is not (#249's own Task text). Defaults below are THIS
+// repository's own conventions (project_params.md §3/§9).
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TAG_PATTERN = /^v\d+\.\d+\.\d+$/;
 const DEFAULT_TASK_BRANCH_PATTERN = /^task\/\d+-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DEFAULT_RELEASE_BRANCH_PATTERN = /^chore\/release-v\d+\.\d+\.\d+$/;
+// #312: the branch tooling/apply.sh itself hardcodes on EVERY consumer's
+// re-vendor (`BRANCH="chore/agent-core-$TAG"`) — a third SHIPPED DEFAULT,
+// not a per-project config choice, because the shipped tooling produces it
+// everywhere, not just here (this repository's own case, project_params.md
+// §3/§9, is one instance of a pattern every consumer hits).
+const DEFAULT_REVENDOR_BRANCH_PATTERN = /^chore\/agent-core-v\d+\.\d+\.\d+$/;
 
 function validateAgainstPattern(rule, value, pattern) {
   if (typeof value !== 'string' || !pattern.test(value)) {
@@ -923,6 +941,85 @@ function validateTaskBranch(value, pattern) {
 
 function validateReleaseBranch(value, pattern) {
   return validateAgainstPattern('release-branch', value, pattern || DEFAULT_RELEASE_BRANCH_PATTERN);
+}
+
+function validateRevendorBranch(value, pattern) {
+  return validateAgainstPattern('revendor-branch', value, pattern || DEFAULT_REVENDOR_BRANCH_PATTERN);
+}
+
+/**
+ * validateBranchName — the ONE shared branch-name validator every tool that
+ * checks a branch name calls (#312), replacing branch_create's and
+ * mr_create's own hand-rolled two-pattern checks. Tries, IN ORDER: this
+ * project's task-branch pattern, its release-branch pattern, the shipped
+ * re-vendor default (DEFAULT_REVENDOR_BRANCH_PATTERN above — every
+ * consumer's own re-vendor branch, never a per-project config choice), then
+ * each pattern this project has declared under `naming["extra-branches"]`
+ * (an OPTIONAL array of regex-source strings on the project config's
+ * `naming` object — PROJECT_CONFIG_SCHEMA below). `naming` itself, or its
+ * `extra-branches` key, may be omitted/null/undefined entirely: a project
+ * declaring nothing extra behaves exactly as it did before #312 (plus the
+ * re-vendor default, which is not "extra" — it is always tried). A refusal
+ * ENUMERATES EVERY PATTERN ACTUALLY TRIED (label + source), so the next
+ * person hitting it sees exactly what this project accepts, not just "no
+ * match" (#312's own Done-when #3).
+ *
+ * `naming["extra-branches"]` entries that are not usable RegExp sources
+ * (not a non-empty string, or a string `new RegExp()` itself rejects) are a
+ * refusal in their own right — a silently-skipped malformed entry would let
+ * a typo in a project's own config quietly narrow what it thinks it
+ * declared, without ever being told.
+ */
+function validateBranchName(value, naming) {
+  const rawExtra = naming && naming['extra-branches'];
+  const extraPatterns = [];
+  if (rawExtra !== undefined && rawExtra !== null) {
+    if (!Array.isArray(rawExtra)) {
+      return refuse('branch-name', '"naming[\\"extra-branches\\"]" must be an array of pattern strings', {
+        value,
+        naming,
+      });
+    }
+    const entryErrors = [];
+    rawExtra.forEach((source, index) => {
+      if (typeof source !== 'string' || source.trim() === '') {
+        entryErrors.push({ index, source, reason: 'must be a non-empty string' });
+        return;
+      }
+      try {
+        extraPatterns.push(new RegExp(source));
+      } catch (e) {
+        entryErrors.push({ index, source, reason: e.message });
+      }
+    });
+    if (entryErrors.length > 0) {
+      return refuse('branch-name', 'one or more naming["extra-branches"] entries are not valid regex sources', {
+        value,
+        naming,
+        entryErrors,
+      });
+    }
+  }
+
+  const attempts = [
+    { label: 'task-branch', pattern: DEFAULT_TASK_BRANCH_PATTERN },
+    { label: 'release-branch', pattern: DEFAULT_RELEASE_BRANCH_PATTERN },
+    { label: 're-vendor-branch', pattern: DEFAULT_REVENDOR_BRANCH_PATTERN },
+  ].concat(extraPatterns.map((pattern, index) => ({ label: `extra-branch[${index}]`, pattern })));
+
+  if (typeof value === 'string') {
+    for (const attempt of attempts) {
+      if (attempt.pattern.test(value)) {
+        return ok('branch-name', { value, matched: attempt.label, pattern: attempt.pattern.source });
+      }
+    }
+  }
+
+  const triedText = attempts.map((a) => `${a.label} (${a.pattern.source})`).join(', ');
+  return refuse('branch-name', `"${value}" matches none of the branch patterns this project accepts: ${triedText}`, {
+    value,
+    tried: attempts.map((a) => ({ label: a.label, pattern: a.pattern.source })),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -963,6 +1060,35 @@ function validateProjectConfig(config) {
   }
   if (!config.naming || typeof config.naming !== 'object') {
     return refuse('project-config', '"naming" is required and must be an object (tag/task-branch/release-branch patterns)', {});
+  }
+  // #312: "naming[\"extra-branches\"]" is OPTIONAL — a project that declares
+  // nothing here behaves identically to before #312 (validateBranchName's
+  // own contract). When present, it must actually be usable: an array of
+  // non-empty regex-source strings, checked the same way
+  // validateBranchName's own runtime guard checks it, so a malformed config
+  // is refused here rather than only surfacing later as a confusing
+  // "matches none of the patterns" refusal on the first branch it should
+  // have accepted.
+  if (config.naming['extra-branches'] !== undefined && config.naming['extra-branches'] !== null) {
+    const extra = config.naming['extra-branches'];
+    if (!Array.isArray(extra)) {
+      return refuse('project-config', '"naming[\\"extra-branches\\"]", when present, must be an array of pattern strings', {});
+    }
+    for (let i = 0; i < extra.length; i += 1) {
+      const source = extra[i];
+      if (typeof source !== 'string' || source.trim() === '') {
+        return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" must be a non-empty string`, { index: i, value: source });
+      }
+      try {
+        // eslint-disable-next-line no-new -- validity check only, the RegExp itself is discarded
+        new RegExp(source);
+      } catch (e) {
+        return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" is not a valid regex source: ${e.message}`, {
+          index: i,
+          value: source,
+        });
+      }
+    }
   }
   return ok('project-config', { config });
 }
@@ -1672,6 +1798,21 @@ function main() {
       return printJson(validateTaskBranch(rest[0]));
     case 'release-branch':
       return printJson(validateReleaseBranch(rest[0]));
+    case 'revendor-branch':
+      return printJson(validateRevendorBranch(rest[0]));
+    case 'branch-name': {
+      const [value, namingRaw] = rest;
+      let naming;
+      if (namingRaw !== undefined) {
+        try {
+          naming = JSON.parse(namingRaw);
+        } catch (e) {
+          process.stderr.write(`ERROR: namingJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      return printJson(validateBranchName(value, naming));
+    }
     case 'permission': {
       const [role, tool, argsRaw, contextRaw] = rest;
       let args = {};
@@ -1760,9 +1901,12 @@ module.exports = {
   DEFAULT_TAG_PATTERN,
   DEFAULT_TASK_BRANCH_PATTERN,
   DEFAULT_RELEASE_BRANCH_PATTERN,
+  DEFAULT_REVENDOR_BRANCH_PATTERN,
   validateTagName,
   validateTaskBranch,
   validateReleaseBranch,
+  validateRevendorBranch,
+  validateBranchName,
   PROJECT_CONFIG_SCHEMA,
   validateProjectConfig,
   loadProjectConfig,
