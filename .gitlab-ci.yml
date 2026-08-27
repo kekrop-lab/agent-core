@@ -600,13 +600,26 @@ bootstrap-mcp-json-test:
 # the button. Requires the masked group-level AGENT_CORE_SYNC_TOKEN CI/CD
 # variable (api + write_repository); see .claude/tooling/sync-instructions.sh
 # for the full contract.
+#
+# interruptible policy (agent-core Task #300, applied here identically to how
+# it was applied to agent-core's own .gitlab-ci.yml): auto_cancel_pending_pipelines
+# only actually cancels a still-running pipeline's job when that job itself is
+# marked interruptible: true (default false) — the setting alone does not do
+# it. instructions-drift only reads files already in the repository and
+# computes a hash comparison, so it is safe to kill mid-run and is marked
+# interruptible: true. sync-instructions is deliberately NOT marked: it pushes a
+# result branch and opens a bump-MR (an external write an aborted mid-push
+# would leave half-done), and separately, interruptible: true has no effect on a
+# when: manual job on this GitLab version anyway (measured empirically —
+# recorded in stack/java/ci/qodana.yml's own header), so marking it would be a
+# no-op even if the write concern were set aside.
 
 instructions-drift:
   stage: verify
   interruptible: true
   image: alpine:3.20
   script:
-    - apk add --no-cache coreutils diffutils >/dev/null
+    - apk add --no-cache coreutils >/dev/null
     - sh .claude/tooling/instructions-drift.sh
 
 sync-instructions:
@@ -614,6 +627,6 @@ sync-instructions:
   image: alpine:3.20
   when: manual
   script:
-    - apk add --no-cache bash git coreutils diffutils nodejs curl >/dev/null
+    - apk add --no-cache bash git coreutils nodejs curl >/dev/null
     - bash .claude/tooling/sync-instructions.sh
 # <<< agent-core managed block (bootstrap.sh) <<<

@@ -71,7 +71,7 @@
  *   `PUT .../issues/:issue_iid/notes/:note_id`, then immediately re-fetches
  *   it and asserts the round-trip byte-for-byte (LF-normalized, trailing
  *   newlines stripped per GitLab's own storage behaviour —
- *   .claude/field-notes.md §2's invariants 2 and 4) before moving to the
+ *   docs/gitlab-field-lessons.md's byte-safe-write invariants 2 and 4) before moving to the
  *   next Task. A mismatch is reported and makes the whole run exit non-zero
  *   — it is never treated as a soft warning.
  *
@@ -130,7 +130,7 @@
  *
  * GITLAB_TOKEN — required in LIVE mode, read from the environment only (the
  * same inline-per-invocation discipline as every other tool in this
- * repository — .claude/field-notes.md §6).
+ * repository).
  *
  * Exit codes: 0 clean; 1 a per-Task processing error occurred (bad fence,
  * wrong/missing schema, an un-verified write) — the run still processes
@@ -490,9 +490,9 @@ async function loadReportsLive(baseUrl, projectPath, token, onlyTasks) {
 /**
  * LIVE write: PUTs the recomputed body to the SAME note it came from, then
  * immediately GETs it back and asserts the round-trip — LF-normalized,
- * trailing newlines stripped (GitLab's own storage transform,
- * field-notes.md §2 invariant 4) — before returning. Never treats a 2xx
- * response alone as proof of anything (field-notes.md §2/§4).
+ * trailing newlines stripped (GitLab's own storage transform, see
+ * docs/gitlab-field-lessons.md) — before returning. Never treats a 2xx
+ * response alone as proof of anything.
  */
 async function writeLive(baseUrl, projectPath, token, result) {
   if (result.newBody.includes('\u0000')) {

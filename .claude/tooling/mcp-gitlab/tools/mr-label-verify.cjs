@@ -12,7 +12,7 @@
  * entries (`mr_label_verify: narrowApprovalLabelOnly`) since #262 — nothing
  * in policy.cjs changes for this Task. `narrowApprovalLabelOnly` enforces
  * WHO may add WHICH label and refuses any `action` other than `"add"`
- * (add-only, field-notes.md §1); this module supplies the actual GitLab
+ * (add-only, workflow.md §3); this module supplies the actual GitLab
  * write that narrowing rule gates, never re-implementing or loosening it.
  *
  * ADD-ONLY IN THIS MODULE TOO, STRUCTURALLY — not merely left to the
@@ -38,7 +38,7 @@ module.exports = {
   description:
     'Adds ONE verify/approval label (e.g. "review::approved", "qa::passed") to a merge request — the ' +
     'sign-off labels live ON THE MR, never the Task (workflow.md §6). "action" must be the literal "add"; ' +
-    'this whole toolchain is additive-only for labels (field-notes.md §1) and this tool never removes one. ' +
+    'this whole toolchain is additive-only for labels (workflow.md §3) and this tool never removes one. ' +
     "WHO may add WHICH label is narrowed by policy.cjs's own narrowApprovalLabelOnly, not by this module.",
   inputSchema: {
     type: 'object',

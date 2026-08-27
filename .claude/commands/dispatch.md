@@ -43,8 +43,8 @@ semantics for all three (the frontier, the round loop, admissibility, parallelis
 * a single Issue iid — e.g. `/dispatch 30` — all of its **open child Tasks**, executed as one
   dependency graph. Enumerate them via the hierarchy widget, not REST links:
   `workItems(iids:[…]){nodes{widgets{…on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`
-  — REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children
-  (`field-notes.md` §1); already-closed children are skipped. **An Issue with no open child Tasks is
+  — REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children;
+  already-closed children are skipped. **An Issue with no open child Tasks is
   itself the pre-pass's "not ready" case for this argument form, not an empty run** — there is nothing
   to walk, so the pre-pass reports it as parked (there is no Task to carry `status::awaiting-answer`,
   so nothing is mutated on the tracker) and surfaces the planning question in the opening report;

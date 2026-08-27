@@ -77,8 +77,7 @@ the bare argument alone cannot say which was meant:
 
 * **Enumerate the Issue's children via the hierarchy widget, not REST links:**
   `workItems(iids:[…]){nodes{widgets{…on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`.
-  REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children
-  (`field-notes.md` §1).
+  REST `issues/<iid>/links` returns only `RELATED` links and never hierarchy children.
 * **Already-closed children are skipped**, and named as skipped in the run report.
 * **An Issue with no open child Tasks is itself the pre-pass's "not ready" case for this argument
   form, not an empty run.** There is nothing to walk — the pre-pass reports it as parked (there is no

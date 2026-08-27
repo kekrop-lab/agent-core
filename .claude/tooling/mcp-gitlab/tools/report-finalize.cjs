@@ -12,12 +12,22 @@
  * either way (a "no adoption entry: ..." / "no follow-ups" line is a valid,
  * required answer, not an omission) — `core/task-close.md`'s own "an omitted
  * answer reads as 'not checked', not as 'none'".
+ *
+ * REFUSES WHILE ANY `dispatches[]` ENTRY IS STILL OPEN (MR !331 review round
+ * 1, #302). Once this call flips `draft` to `false`, `report_patch_dispatch`
+ * refuses forever (`report-already-finalized`) — no tool is left that could
+ * ever close a window still carrying `ended: null`. Checking for it HERE,
+ * before that flip, is the only point an operator can still act; letting it
+ * through would leave the report permanently stuck with unclosed data, the
+ * exact class of problem #302 exists to close, moved one step along rather
+ * than fixed. See `findOpenDispatchSeqs` (`tools/lib/report-schema.cjs`) and
+ * `core/task-close.md`.
  */
 
 'use strict';
 
 const { listNotes, updateNote } = require('./lib/notes.cjs');
-const { findReportNote, validateNonEmptyString, renderReportComment } = require('./lib/report-schema.cjs');
+const { findReportNote, validateNonEmptyString, renderReportComment, findOpenDispatchSeqs } = require('./lib/report-schema.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 const MINED_FIELDS = ['route', 'timing', 'review', 'qa', 'pipelines', 'code'];
@@ -27,7 +37,8 @@ module.exports = {
   description:
     'Fills the mined fields into a Task\'s open report, records the (required) adoption-entry and ' +
     'follow-ups answers, sets mr, and flips draft to false. Refuses if either answer is missing/empty, ' +
-    'if the report is not open, or if it is already finalized.',
+    'if the report is not open, if it is already finalized, or if any dispatches[] entry is still open ' +
+    '(ended absent/null) — close it with report_patch_dispatch first.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -74,6 +85,22 @@ module.exports = {
     }
     if (found.report.draft !== true) {
       return errorResult(`report-already-finalized: Task #${taskIid}'s report is already finalized (draft=false)`);
+    }
+
+    // Refuse while any dispatches[] entry's window is still open (MR !331
+    // review round 1, #302): once draft flips to false, report_patch_dispatch
+    // refuses forever (report-already-finalized above) — there is no tool
+    // left that could ever close it. Catching this HERE, before that flip,
+    // is the only point an operator can still act; letting it through would
+    // leave the entry permanently stuck with `ended: null`, the exact class
+    // of "known but nowhere to go" data #302 exists to close, moved one step
+    // along rather than fixed (core/task-close.md).
+    const openSeqs = findOpenDispatchSeqs(found.report);
+    if (openSeqs.length > 0) {
+      return errorResult(
+        `dispatch-window-open: Task #${taskIid}'s report carries dispatches[] entry(ies) with an open window ` +
+          `(ended absent/null) — seq(s) ${JSON.stringify(openSeqs)}. Close them with report_patch_dispatch before finalizing.`,
+      );
     }
 
     const report = Object.assign({}, found.report, fields || {}, { mr, draft: false });

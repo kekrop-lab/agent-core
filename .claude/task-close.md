@@ -115,13 +115,25 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   dispatch time, so they are captured **as they happen**: at the Task's **first dispatch** the Architect
   creates a draft comment on the Task carrying the schema with `"draft": true`; **every subsequent
   dispatch appends a new entry to `dispatches`** (edit-in-place via the GitLab notes API).
+  **`role`/`kind`/`model`/`started` are known the moment a dispatch actually fires — before it returns —
+  and are appended right then; `ended` genuinely is not known yet at that moment and MAY be left open
+  (absent/`null`) rather than forcing the append to wait until the dispatch returns** (since
+  `kekrop-lab/agent-core/instructions`'s own Task #302): waiting for `ended` before ever writing the entry
+  re-creates the exact failure this live-capture beat exists to prevent — if the orchestrating session
+  dies while the dispatch is still running, nothing was ever recorded at all. Once a dispatch returns, its
+  entry's `ended` is closed in place — corrected, never re-appended as a second entry — the same tool
+  operation that later merges in the measured token split (next bullet); a consumer that vendors the
+  `tooling` layer performs both corrections with `report_patch_dispatch` (`docs/mcp-gitlab.md`), identified
+  by the entry's own `seq`.
 
 * **The token fields are not part of that live capture — they are measured after the fact, from the
   dispatched session's own local transcript.** The orchestrating Architect never observes the split at
   dispatch time: the Agent tool result it receives carries no token accounting at all, only the
   dispatched session's own text output. `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h` and
   `tokens` (redefined above as their measured sum) are therefore populated by a separate, later
-  measurement step that reads the dispatched session's local transcript. Where no transcript can be
+  measurement step that reads the dispatched session's local transcript, and merged into the entry already
+  appended live for that same dispatch (never a new entry) — a consumer that vendors the `tooling` layer
+  performs this merge with the same `report_patch_dispatch` mentioned above. Where no transcript can be
   measured for a dispatch (a legacy entry predating this capability, the manual `/clear`-per-role flow,
   a transcript that no longer exists locally), every one of these fields — including `tokens` — is
   `null`, an honest absence, never invented (see `AGENTS.md` Part 1 §3 zero-hallucination) and never the
@@ -167,7 +179,15 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     (or, for a backfill, over many sessions on that machine at once), never wired into a pipeline.
 
 * **At close, the Architect finalizes** the draft into the closing report: fills in every mined field,
-  sets `mr`, and flips `"draft": false`.
+  sets `mr`, and flips `"draft": false`. **Finalizing refuses while any `dispatches[]` entry still has
+  an open window (`ended` absent/`null`), naming the offending `seq`(s)** — since
+  `kekrop-lab/agent-core/instructions`'s own Task #302, MR !331 review round 1: once `draft` flips to
+  `false`, the tool that closes a window (`report_patch_dispatch`) refuses forever on an already-
+  finalized report, so an entry left open past this point could never be closed again — the exact class
+  of "known but nowhere to go" data this schema's Data Principles exist to prevent, simply relocated
+  from append time to finalize time rather than fixed. Refusing here, instead of letting it through,
+  keeps "finalized" meaning "complete" and turns an otherwise unfixable state into an actionable error
+  at the one moment the Architect can still call `report_patch_dispatch` and close it.
 
 * **The close does NOT trigger any dashboard rebuild.** Posting the finalized report is the last step
   of the close. Dashboard and reporting tooling mine the reports on their own schedule/trigger,
@@ -271,9 +291,8 @@ If so, the Architect **removes the parent's current `issue::*` classifier and ad
 the classifier the project's `issue::*` vocabulary provides for a resolved Issue — **in the same coupled
 call**, closes the Issue too, and **names that closure explicitly in the close report**.
 
-* **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`**
-  (`field-notes.md` §1) — the REST link endpoint returns only `RELATED` links, never hierarchy
-  children.
+* **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`** — the REST
+  link endpoint returns only `RELATED` links, never hierarchy children.
 * **A Task with no parent, or a parent that still has open children left, means this step does nothing
   — silently.** That is the ordinary outcome for most Task closes, not a warning to raise.
 * **The label mutation is the same coupled remove+advance `.claude/workflow.md` §3's Task handoff

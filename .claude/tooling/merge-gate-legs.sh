@@ -24,7 +24,7 @@
 #      while any thread stays unresolved, AND is the precondition for the
 #      MR's own blocking_discussions_resolved field to mean anything: with
 #      this OFF, that field reads unconditionally true however many threads
-#      are open (core/field-notes.md §5) — so field-notes.md §5's own
+#      are open (docs/gitlab-field-lessons.md) — so that file's own
 #      thread-counting recipe is the only honest way to check this leg
 #      while it is OFF, and this script's own OFF message says so instead
 #      of re-deriving it.
@@ -56,7 +56,7 @@
 #   4. should_remove_source_branch (remove_source_branch_after_merge) —
 #      whether GitLab deletes the merged source branch itself, or leaves
 #      that to the merging role's own "git push origin --delete"
-#      (core/field-notes.md §5).
+#      (docs/gitlab-field-lessons.md).
 #
 # A leg found OFF/insufficient always prints the compensating manual step
 # the acting role must take in its place — the output is a checklist for
@@ -97,7 +97,7 @@
 #   target project). Never pass it on the command line; export it, or
 #   inline it in front of the call. Sent as an HTTP header via a curl -K
 #   config read from stdin, never as a curl argument — argv is
-#   world-readable on the host (field-notes.md §6/§7 — same mechanic as
+#   world-readable on the host (field-notes.md §7 — same mechanic as
 #   every other script in this directory).
 #
 # Read-only. Makes GET requests only.
@@ -317,7 +317,7 @@ else
   ANY_DISCIPLINE=1
   echo "   DISCIPLINE-ONLY - the host will NOT block a merge over an unresolved thread, and the"
   echo "   MR's own blocking_discussions_resolved field reads unconditionally true regardless."
-  echo "   Compensating step (core/field-notes.md section 5): count the threads yourself before"
+  echo "   Compensating step (docs/gitlab-field-lessons.md): count the threads yourself before"
   echo "   merging - GET projects/:id/merge_requests/:iid/discussions and check for any note with"
   echo "   resolvable: true and resolved: false, or GraphQL resolvedDiscussionsCount vs"
   echo "   resolvableDiscussionsCount."
@@ -404,12 +404,12 @@ echo ""
 echo "4. should_remove_source_branch (remove_source_branch_after_merge)"
 if [ "$REMOVE_BRANCH_LEG" = "true" ]; then
   echo "   ENFORCED - the host deletes the merged source branch itself; do not also run"
-  echo "   'git push origin --delete' (core/field-notes.md section 5), it will fail."
+  echo "   'git push origin --delete' (docs/gitlab-field-lessons.md), it will fail."
 else
   ANY_DISCIPLINE=1
   echo "   DISCIPLINE-ONLY - the host leaves the merged source branch in place."
   echo "   Compensating step: the merging role deletes it by hand after merge"
-  echo "   ('git push origin --delete <branch>', core/field-notes.md section 5)."
+  echo "   ('git push origin --delete <branch>', docs/gitlab-field-lessons.md)."
   if leg_accepted 4; then
     echo "   Accepted via --accept-discipline: this project has recorded this leg as knowingly off."
   else

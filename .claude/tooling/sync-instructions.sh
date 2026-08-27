@@ -134,8 +134,8 @@
 # script passes across the curl/git argv boundary (MR title, branch names,
 # URLs) must stay pure ASCII: on a Windows host a non-ASCII argv value handed
 # to the native curl binary gets transcoded to ANSI, producing invalid UTF-8
-# in the request body that GitLab rejects outright (field-notes.md §2, the
-# argv-boundary trap) — CI runs on Linux and never sees this, so it only
+# in the request body that GitLab rejects outright (docs/gitlab-field-lessons.md,
+# the argv-boundary trap) — CI runs on Linux and never sees this, so it only
 # surfaces when this script is run/tested locally. The MR **description** is
 # the one value here that routinely carries non-ASCII text (spliced-in
 # adoption-note prose) — it is therefore never passed via argv, and never via
@@ -202,6 +202,36 @@ set -euo pipefail
   echo "       group the consumer projects share (Developer role, scopes: api +" >&2
   echo "       write_repository), then re-run this job." >&2
   exit 1
+}
+
+# The PAT is handed to curl through a config read from STDIN, never as an
+# argument (field-notes.md §7: the no-token-on-argv ban is general, not
+# git-specific — argv is world-readable on the host regardless of which
+# binary is being invoked). Same idiom, same helper name, as every other
+# vendored curl script in this directory (e.g.
+# tooling/provision-tracker.sh's own curl_auth()) — used as-is at the first
+# curl call site below (a plain GET, stdin free). The SECOND call site
+# further down (opening the bump-MR) cannot reuse this helper unchanged: its
+# JSON request body is itself fed to curl on stdin via `--data-binary @-`
+# (deliberate — see that call site's own header comment for the full
+# argv/temp-file history, Task #131/#146/#147), so stdin is already spoken
+# for and cannot also carry this helper's config. That one call site instead
+# writes the SAME one-line header config to a real temp file and passes
+# `-K "$file"` — verified empirically (Task #282) on this exact platform
+# (mingw64 curl 8.7.1, x86_64-w64-mingw32 — the authoring lab's own Windows
+# 11 + Git Bash host, the same one Task #131/#146/#147 were reproduced on)
+# that curl opens a `mktemp`-produced path here without incident: a scratch
+# GitLab milestone was created through `curl -K "$file" --data-binary
+# @"$otherfile"` with a body carrying an em dash, HTTP 201, the em dash
+# intact in the response, no exit 26 — directly against this same host,
+# never merely assumed. This does NOT relitigate Task #131/#146: those were
+# about a mktemp path fed to `--data-urlencode` (a different curl code path)
+# and to `--data-binary @-` from stdin colliding with body-on-stdin; the
+# request BODY here still goes through the exact stdin mechanism Task #147
+# already proved correct, untouched — only the HEADER, a short pure-ASCII
+# line, moves off argv into its own small file.
+curl_auth() {
+  printf 'header = "PRIVATE-TOKEN: %s"\n' "$AGENT_CORE_SYNC_TOKEN" | curl -K - "$@"
 }
 
 MANIFEST=".claude/instructions.yml"
@@ -681,8 +711,7 @@ fi
 echo "== pushing $BRANCH =="
 git push "$CONSUMER_PUSH_URL" "HEAD:refs/heads/$BRANCH"
 
-EXISTING="$(curl --fail -sS \
-  --header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN" \
+EXISTING="$(curl_auth --fail -sS \
   --get --data-urlencode "source_branch=$BRANCH" --data-urlencode "state=opened" \
   "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests")"
 
@@ -725,7 +754,7 @@ assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 # the format's own heading is enough — see the adoption note template
 # itself), and on a Windows host BOTH argv and the environment block cross
 # the same ANSI-transcoding boundary when a native process is spawned from
-# Git Bash, corrupting UTF-8 before GitLab ever sees it (field-notes.md §2,
+# Git Bash, corrupting UTF-8 before GitLab ever sees it (docs/gitlab-field-lessons.md,
 # the argv-boundary trap named in this script's own header) — that rules out
 # both description=$MR_DESC and an env-var handoff equally. A POSIX temp path
 # (the earlier MR_DESC_FILE/mktemp idiom, description@<file>) does not work
@@ -781,9 +810,18 @@ MR_BODY_JSON="$(printf '%s' "$MR_DESC" \
         }));
       });
     ')"
-printf '%s' "$MR_BODY_JSON" | curl --fail -sS -X POST \
-  --header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN" \
-  --header "Content-Type: application/json" \
+# The PAT still never touches argv here (field-notes.md §7) — but this call's
+# own JSON body already occupies stdin (`--data-binary @-`, the mechanism
+# above's own comment traces back to Task #131/#146/#147), so `curl_auth()`'s
+# stdin-borne config cannot also be used for this one call. The header goes
+# into its own small file instead, inside $CLONE_DIR (already `mktemp -d`,
+# already cleaned up by this script's own EXIT trap) — verified empirically
+# on this platform (see curl_auth()'s own comment above) that curl opens a
+# `mktemp`-produced path here without incident; the request BODY stays on
+# stdin, untouched.
+MR_POST_AUTH_CFG="$CLONE_DIR/mr-post-auth.cfg"
+printf 'header = "PRIVATE-TOKEN: %s"\nheader = "Content-Type: application/json"\n' "$AGENT_CORE_SYNC_TOKEN" > "$MR_POST_AUTH_CFG"
+printf '%s' "$MR_BODY_JSON" | curl -K "$MR_POST_AUTH_CFG" --fail -sS -X POST \
   --data-binary @- \
   "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
 

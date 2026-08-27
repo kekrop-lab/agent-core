@@ -2,10 +2,14 @@
  * tools/branch-create.cjs — creates a branch (#257, "branch_create (from the
  * default branch, or a named ref for workflow.md §4's release-branch
  * case)"). Refuses up front, with no network call at all, when the
- * requested name matches neither this project's task-branch pattern
- * (task/<iid>-<slug>) nor its release-branch pattern (chore/release-vX.Y.Z)
- * — workflow.md §4's naming rule, checked via policy.cjs's own validators
- * (validateTaskBranch/validateReleaseBranch), never re-encoded here.
+ * requested name matches none of the branch patterns this project accepts —
+ * workflow.md §4's naming rule, checked via policy.cjs's single shared
+ * validator (validateBranchName, #312), never re-encoded here. That
+ * validator tries, in order, the task-branch pattern (task/<iid>-<slug>),
+ * the release-branch pattern (chore/release-vX.Y.Z), the shipped re-vendor
+ * default every consumer's own `tooling/apply.sh` re-vendor creates
+ * (chore/agent-core-vX.Y.Z), and any pattern this project has declared
+ * under its own config's `naming["extra-branches"]`.
  *
  * "ref" is the commit/branch/tag to cut from. When omitted, the branch is
  * cut from this project's CURRENT default branch, looked up live via
@@ -23,10 +27,12 @@ module.exports = {
   name: 'branch_create',
   description:
     'Creates a branch. "name" must match this project\'s task-branch pattern ' +
-    '(task/<iid>-<slug>) or its release-branch pattern (chore/release-vX.Y.Z) — ' +
-    'refused otherwise, with no network call. "ref" is the commit/branch/tag to ' +
-    'branch from; when omitted, the branch is cut from the project\'s current ' +
-    'default branch (looked up live).',
+    '(task/<iid>-<slug>), its release-branch pattern (chore/release-vX.Y.Z), the ' +
+    'shipped re-vendor default (chore/agent-core-vX.Y.Z, tooling/apply.sh\'s own ' +
+    'branch name) or a pattern this project has declared under its own ' +
+    'naming["extra-branches"] — refused otherwise, with no network call. "ref" is ' +
+    'the commit/branch/tag to branch from; when omitted, the branch is cut from ' +
+    'the project\'s current default branch (looked up live).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -41,13 +47,9 @@ module.exports = {
     if (typeof name !== 'string' || name.trim() === '') {
       return ctxLib.refusedResult('branch_create requires a non-empty "name"');
     }
-    const taskCheck = policy.validateTaskBranch(name);
-    const releaseCheck = policy.validateReleaseBranch(name);
-    if (!taskCheck.ok && !releaseCheck.ok) {
-      return ctxLib.refusedResult(
-        `"${name}" matches neither the task-branch pattern nor the release-branch pattern`,
-        { taskCheck, releaseCheck },
-      );
+    const branchCheck = policy.validateBranchName(name);
+    if (!branchCheck.ok) {
+      return ctxLib.refusedResult(branchCheck.reason, { branchCheck });
     }
 
     return ctxLib.asToolResult(async () => {

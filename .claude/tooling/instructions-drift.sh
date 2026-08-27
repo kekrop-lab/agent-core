@@ -19,6 +19,25 @@
 # fetched — this script only reads files already on disk), no yq/python —
 # sh + coreutils (sha256sum, diff) + awk only.
 #
+# Boundary, accepted deliberately rather than discovered as a gap: this guard
+# verifies that the vendored BYTES on disk match the manifest's recorded
+# hashes — it says nothing about whether the tag the manifest's own `# tag:`
+# line names still exists on the source host. A withdrawn tag (deleted from
+# both the private instance and the public mirror, content otherwise
+# untouched) passes both checks below cleanly, because neither one resolves a
+# tag reference or touches the network — the "Self-contained" property named
+# above is exactly why: teaching this script to verify tag liveness would add a
+# network dependency to a content-integrity check, fail every consumer's MR
+# pipeline whenever some other mirror happens to be unreachable, and turn an
+# integrity check into an availability check of a third party's server. The
+# actual remedy lives elsewhere: the release checklist's own actualization
+# step (this repository's `workflow.md` §12, step 2) keeps every
+# version-referencing document honest at the next cut, and a withdrawn tag
+# outside that cycle is an exceptional event the Architect handles directly
+# (deleting the tag/Release/artifact by hand, then re-cutting) — never a
+# per-MR gate. Recorded here so a reader does not rediscover this as a
+# finding.
+#
 # .claude/instructions.yml is itself a sha256sum(1)-compatible manifest (see
 # this repo's own bootstrap.sh for how it is generated): '#'-prefixed lines
 # are comments, every other line is "<sha256>  <path>". Two checks:

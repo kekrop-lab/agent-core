@@ -32,6 +32,9 @@ module.exports = {
         path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}`),
       });
       const p = res.json || {};
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #289 rework r3, line 513.
       return ctxLib.textResult({
         id: p.id,
         kind: p.source,

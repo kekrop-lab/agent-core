@@ -41,8 +41,9 @@ genuinely differs, and delete nothing — an empty section reads as "unanswered"
 | Numeric project id | `<123>` |
 | Default branch | `<main>` |
 
-The numeric id is what the `glab api projects/<id>/...` calls in `workflow.md` §3 substitute; find it on
-the project's **Settings → General** page.
+The numeric id is what every MCP tool call this project's roles make (and any `glab api
+projects/<id>/...` call a human runs at a terminal) substitutes; find it on the project's
+**Settings → General** page.
 
 ## 2. Label vocabulary (`workflow.md` §2, §3)
 
@@ -103,8 +104,8 @@ answer, and put the shape of the deviation in `workflow_overrides.md` §5.
 
 * Merge method: **merge commit** (squash off) — change if your project squashes.
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch itself on merge, so
-  never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup
-  (`field-notes.md` §5).
+  never also run `git push origin --delete` (it fails); only the local branch needs manual cleanup. The
+  `mr_merge` MCP tool reports which happened, so this never needs guessing at.
 * Platform-enforced legs of the merge gate (`workflow.md` §6 — turn on what the host can enforce):
   * green pipeline required before merge: `<on | off — and if off, why>`
   * all discussion threads resolved before merge: `<on | off — and if off, why>`

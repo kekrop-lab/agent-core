@@ -211,7 +211,26 @@ module.exports = {
       dependsOn: {
         type: 'array',
         description: 'Required, possibly empty. Each entry: {"link": <iid or external ref>, "kind": "task"|"issue"|"external"}.',
-        items: { type: 'object' },
+        items: {
+          type: 'object',
+          properties: {
+            // "link" is a bare positive-integer iid for "task"/"issue", or a
+            // non-empty free string for "external" — policy.cjs's own
+            // validateDependsOnEntry owns that cross-field correlation
+            // (never resolved for "external", per workflow.md §7); this
+            // schema only bounds the TYPE space both shapes can occupy.
+            link: { type: ['string', 'integer'] },
+            kind: { type: 'string' },
+          },
+          required: ['link', 'kind'],
+          // #304: closes the worst of the four gaps the Task named —
+          // policy.cjs's validateDependsOnEntry accepted a stray key
+          // silently, and serializeDependsOn then wrote it, raw, straight
+          // into the tracker description (JSON.stringify(list)). Reconciled
+          // here at the schema layer rather than hand-patched into
+          // validateDependsOnEntry itself.
+          additionalProperties: false,
+        },
       },
       summary: { type: 'string', description: 'The communication-language summary (equals "english" when that language is English).' },
       summaryLanguage: { type: 'string', description: 'e.g. "en", "ru".' },

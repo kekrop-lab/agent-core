@@ -82,8 +82,8 @@ fi
 export AGENT_CORE_SYNC_TOKEN
 
 # --- 2. CI-shaped environment, derived from THIS working copy's own remote
-#        via glab (glab resolves the host/project from cwd — field-notes.md
-#        §6). No AGENT_CORE_CI_SERVER_URL override: unlike a CI job running
+#        via glab (glab resolves the host/project from cwd —
+#        docs/gitlab-field-lessons.md). No AGENT_CORE_CI_SERVER_URL override: unlike a CI job running
 #        inside a docker container, this session talks to the real,
 #        externally-reachable GitLab host directly, same as CI_SERVER_URL
 #        derived below. -----------------------------------------------------

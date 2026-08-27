@@ -57,6 +57,29 @@
  * single `handoff::done` carve-out every execution role otherwise has).
  * Routed into policy.cjs's ARCHITECT_ONLY_TOOLS in the SAME commit that
  * adds this module.
+ *
+ * HANDOFF::DONE SWEEP, TASK ARM ONLY (#302 gap 2). Before this fix,
+ * item_close removed only `status::*` on the Task arm, leaving `handoff::done`
+ * stranded on an already-closed Task with no tool able to remove it
+ * afterward: `label_remove` refuses the structural family outright, and
+ * `handoff_accept` requires a live `status::*` target to advance TO, which a
+ * closed item no longer offers — workflow.md §3's own "never left in an
+ * inconsistent state" then has no legal way back. The fix is the SAME
+ * single-request coupling this module already applies to status::*: if the
+ * Task carries `handoff::done` at all, it is added to the SAME `remove_labels`
+ * the terminal step already sends, never a second call.
+ *   - Task arm: sweeps `handoff::done` — an execution role's ONLY tracker
+ *     mutation is adding this exact label to its own Task (workflow.md §3),
+ *     so it is the one item type this label can actually be found on.
+ *   - Issue arm: NOT swept, deliberately, not by oversight. `handoff::done`
+ *     is structurally Task-only — `handoff-signal.cjs`/`handoff-accept.cjs`
+ *     both refuse outright the moment their target is not a Task ("an Issue
+ *     carries no handoff::done" — handoff-accept.cjs's own header). There is
+ *     no code path by which an Issue could ever legitimately carry this
+ *     label, so sweeping it here would be dead code masquerading as
+ *     defense-in-depth over a state the rest of this tool family already
+ *     makes unreachable — exactly the "do not widen the tool family beyond
+ *     these two gaps" instruction #302 gives.
  */
 
 'use strict';
@@ -65,16 +88,20 @@ const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 
+const HANDOFF_LABEL = 'handoff::done';
+
 module.exports = {
   name: 'item_close',
   description:
     "Closes a Task or an Issue, in ONE request — no window in which the item carries a stale status " +
     'label on an already-closed item, or is closed with the label still on. Two deliberately distinct ' +
-    "arms: a Task's current status::* label is removed and none is added (workflow.md §3's removal-based " +
-    "terminal step); an Issue's current issue::* classifier is removed and issue::resolved is added and " +
-    "kept (task-close.md's Parent-Issue Closure Sweep — an addition-based terminal step, never removed " +
-    'again). Refuses if the item is not currently open, or if closing is illegal from its current status ' +
-    '(e.g. from the park state, or an Issue with no legal edge to issue::resolved).',
+    "arms: a Task's current status::* label is removed (together with handoff::done, if present) and " +
+    "none is added (workflow.md §3's removal-based terminal step); an Issue's current issue::* classifier " +
+    'is removed and issue::resolved is added and kept (task-close.md\'s Parent-Issue Closure Sweep — an ' +
+    'addition-based terminal step, never removed again; an Issue never carries handoff::done, so this arm ' +
+    'has nothing of that kind to sweep). Refuses if the item is not currently open, or if closing is ' +
+    'illegal from its current status (e.g. from the park state, or an Issue with no legal edge to ' +
+    'issue::resolved).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -100,7 +127,10 @@ module.exports = {
         return ctxLib.refusedResult(`#${a.iid} is a "${typeName}", not a Task or an Issue — item_close does not handle this item type`);
       }
 
-      if (node.state !== 'opened') {
+      if (node.state !== wi.GRAPHQL_STATE_OPEN) {
+        // node.state is GraphQL's own WorkItemState enum ("OPEN"/"CLOSED"),
+        // never REST's "opened"/"closed" (#286) — compare against the
+        // GraphQL constant, not a REST-shaped literal.
         return ctxLib.refusedResult(`#${a.iid} is already "${node.state}", not opened — nothing to close`);
       }
 
@@ -113,9 +143,17 @@ module.exports = {
         const check = policy.validateStatusTransition('task', { from: currentStatus, to: null });
         if (!check.ok) return ctxLib.refusedResult(check.reason, check);
 
-        // ---- the coupled action: ONE PUT, remove the status label AND close.
+        // #302 gap 2: sweep handoff::done in the SAME coupled PUT, if the
+        // Task still carries it — see this module's own header for why the
+        // Issue arm below never does this.
+        const removeLabels = [];
+        if (currentStatus) removeLabels.push(currentStatus);
+        if (labelTitles.includes(HANDOFF_LABEL)) removeLabels.push(HANDOFF_LABEL);
+
+        // ---- the coupled action: ONE PUT, remove the status label (and
+        // handoff::done, if present) AND close.
         await wi.patchIssue(client, projectId, a.iid, {
-          removeLabels: currentStatus ? [currentStatus] : [],
+          removeLabels,
           stateEvent: 'close',
         });
 

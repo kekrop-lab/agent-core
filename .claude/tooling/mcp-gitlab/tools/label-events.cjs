@@ -4,7 +4,7 @@
  * `stage_seconds` (#257's own Scope line). Out of scope for THIS tool: the
  * mining itself — the close procedure keeps its own scripts; this tool
  * exposes the raw event feed for exactly one Issue or Task (both live on
- * the same "issues" REST surface, field-notes.md §1) or one merge request,
+ * the same "issues" REST surface) or one merge request,
  * never a mined/aggregated shape.
  */
 

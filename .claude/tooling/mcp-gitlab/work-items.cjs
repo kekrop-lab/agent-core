@@ -12,7 +12,7 @@
  * reasoning, not repeated here).
  *
  * WHY GraphQL for creation and hierarchy, REST for everything else
- * (field-notes.md §1): "Tasks are GraphQL-only. The REST issues API cannot
+ * (docs/gitlab-field-lessons.md): "Tasks are GraphQL-only. The REST issues API cannot
  * create or move a work item of type Task." Once created, a Task (like an
  * Issue) is addressable via REST `projects/:id/issues/<iid>` for
  * everything else — title, description, labels, milestone — so this module
@@ -61,6 +61,39 @@ function refuse(rule, reason, extra) {
 }
 
 // ---------------------------------------------------------------------------
+// GraphQL's WorkItemState enum ("OPEN"/"CLOSED") vs. REST's own issue state
+// ("opened"/"closed") — two different vocabularies for the same fact (#286).
+// EVERY `state` field this module reads via GraphQL — a work item's own
+// top-level `state` (WORK_ITEM_QUERY above) and the hierarchy widget's
+// `children[].state` alike — carries the GraphQL vocabulary, never the REST
+// one. Comparing either directly against a REST-shaped literal ('opened'/
+// 'closed') silently disagrees with real GitLab every time: three call
+// sites did exactly that (item_close, item_reopen, work_item_list's
+// parent-scoped state filter) and a test fixture agreed with the bug rather
+// than with GitLab, which is why none of them caught it. Every GraphQL
+// state comparison in this tool family goes through these two names —
+// never a bare 'opened'/'closed'/'OPEN'/'CLOSED' string literal compared
+// against a GraphQL-sourced field again.
+// ---------------------------------------------------------------------------
+
+const GRAPHQL_STATE_OPEN = 'OPEN';
+const GRAPHQL_STATE_CLOSED = 'CLOSED';
+
+/**
+ * Maps a REST-vocabulary state filter value ("opened"/"closed" — the
+ * vocabulary every tool's own input schema documents to its caller) onto
+ * the GraphQL vocabulary a GraphQL-sourced `state` field actually carries,
+ * so the two can be compared. Returns null for anything else (including
+ * empty/absent) — the caller decides how to treat that itself, this never
+ * guesses.
+ */
+function graphqlStateFromRestFilter(restState) {
+  if (restState === 'opened') return GRAPHQL_STATE_OPEN;
+  if (restState === 'closed') return GRAPHQL_STATE_CLOSED;
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Per-process caches — full path and work-item type ids are per-instance
 // facts that never change within one server run (see file header).
 // ---------------------------------------------------------------------------
@@ -78,6 +111,10 @@ function resetCachesForTest() {
 async function fetchProjectFullPath(client, projectId) {
   if (fullPathCache.has(projectId)) return fullPathCache.get(projectId);
   const res = await client.rest({ method: 'GET', path: `/projects/${projectId}` });
+  // New field read here? scripts/contract-check.cjs's violationsForRest* /
+  // violationsForWorkItems* must be re-derived (see that file's own
+  // header) — #294 rework r2 (this read is a subset of rest-project's own
+  // checked fields).
   const fullPath = res.json && res.json.path_with_namespace;
   if (typeof fullPath !== 'string' || fullPath.trim() === '') {
     throw new Error(`mcp-gitlab/work-items: could not resolve a GraphQL full path for project id ${projectId}`);
@@ -99,6 +136,9 @@ query WorkItemTypeIds($fullPath: ID!) {
 async function fetchWorkItemTypeIds(client, fullPath) {
   if (typeIdCache.has(fullPath)) return typeIdCache.get(fullPath);
   const res = await client.graphql({ query: WORK_ITEM_TYPE_IDS_QUERY, variables: { fullPath } });
+  // New field read here? scripts/contract-check.cjs's violationsForRest* /
+  // violationsForWorkItems* must be re-derived (see that file's own header) —
+  // #289 rework r3, line 181.
   const nodes = (res.data && res.data.project && res.data.project.workItemTypes && res.data.project.workItemTypes.nodes) || [];
   const map = {};
   for (const n of nodes) {
@@ -152,6 +192,9 @@ async function fetchWorkItemNodeByIid(client, fullPath, iid) {
   return nodes[0] || null;
 }
 
+// New field read here? scripts/contract-check.cjs's violationsForRest* /
+// violationsForWorkItems* must be re-derived (see that file's own header) —
+// #289 rework r3, line 181.
 /** Pulls description/labels/milestone/hierarchy out of a raw node's flat `widgets` array (see query comment above). */
 function parseWidgets(node) {
   const widgets = Array.isArray(node.widgets) ? node.widgets : [];
@@ -274,6 +317,10 @@ async function resolveOpenMilestone(client, projectId, milestoneId) {
   let json;
   try {
     const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/milestones/${milestoneId}` });
+    // New field read here? scripts/contract-check.cjs's violationsForRest* /
+    // violationsForWorkItems* must be re-derived (see that file's own
+    // header) — #294 rework r2 (this read is a subset of rest-milestone's
+    // own checked fields).
     json = res.json;
   } catch (e) {
     if (e instanceof GitlabRequestError && e.statusCode === 404) {
@@ -323,7 +370,7 @@ async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList)
 }
 
 // ---------------------------------------------------------------------------
-// Mutations — the two operations REST cannot do (field-notes.md §1).
+// Mutations — the two operations REST cannot do.
 // ---------------------------------------------------------------------------
 
 const WORK_ITEM_CREATE_MUTATION = `
@@ -367,7 +414,7 @@ mutation WorkItemUpdateParent($input: WorkItemUpdateInput!) {
   }
 }`;
 
-/** Reassigns (or clears, when `parentGid` is null) one work item's parent via the hierarchy widget — the one hierarchy change REST cannot make (field-notes.md §1). */
+/** Reassigns (or clears, when `parentGid` is null) one work item's parent via the hierarchy widget — the one hierarchy change REST cannot make. */
 async function setWorkItemParent(client, { gid, parentGid }) {
   const input = { id: gid, hierarchyWidget: { parentId: parentGid } };
   const res = await client.graphql({ query: WORK_ITEM_UPDATE_PARENT_MUTATION, variables: { input } });
@@ -380,15 +427,14 @@ async function setWorkItemParent(client, { gid, parentGid }) {
 }
 
 // ---------------------------------------------------------------------------
-// REST — every field a Task/Issue is addressable for once it exists
-// (field-notes.md §1).
+// REST — every field a Task/Issue is addressable for once it exists.
 // ---------------------------------------------------------------------------
 
 /**
  * Applies title/description/label-add/label-remove/milestone/state changes
  * via one REST PUT. Every param is optional; an absent one is left
  * untouched. Labels are ALWAYS additive/removal (add_labels/remove_labels),
- * never the full-set `labels=` field (field-notes.md §1). `stateEvent`
+ * never the full-set `labels=` field (workflow.md §3). `stateEvent`
  * (#270, item_close/item_reopen) is GitLab's own `state_event` PUT field
  * (`'close'`/`'reopen'`) — carried in the SAME request as any label change
  * passed alongside it, which is what makes item_close/item_reopen's own
@@ -396,6 +442,18 @@ async function setWorkItemParent(client, { gid, parentGid }) {
  * function already builds one request body from whichever fields are
  * present, exactly like every other coupled caller in this family
  * (status-transition.cjs, handoff-accept.cjs) already relies on.
+ *
+ * `description`, when given, is verified post-write (#282, this module's own
+ * mandatory post-write verification, gitlab.cjs) — this is the ONE call site both work_item_create (the
+ * create-then-PATCH-description sequence, work-item-create.cjs) and
+ * work_item_update route their description write through, so adding the
+ * check here covers both without duplicating it. The largest non-ASCII body
+ * in the system (the Issue/Task description, carrying the
+ * communication-language summary block) previously left this call with no
+ * post-write check at all — the empirically-confirmed default
+ * (`predictStoredValue` in gitlab.cjs — CR stripped, all trailing newlines
+ * stripped) is exactly what a live re-fetch showed an Issue/Task description
+ * actually undergoes, so no custom `transform` is needed here.
  */
 async function patchIssue(client, projectId, iid, { title, description, addLabels, removeLabels, milestoneId, stateEvent } = {}) {
   const body = {};
@@ -405,11 +463,22 @@ async function patchIssue(client, projectId, iid, { title, description, addLabel
   if (Array.isArray(removeLabels) && removeLabels.length > 0) body.remove_labels = removeLabels.join(',');
   if (typeof milestoneId === 'number') body.milestone_id = milestoneId;
   if (typeof stateEvent === 'string' && stateEvent.trim() !== '') body.state_event = stateEvent;
-  const res = await client.rest({ method: 'PUT', path: `/projects/${projectId}/issues/${iid}`, body });
+
+  const issuePath = `/projects/${projectId}/issues/${iid}`;
+  const verify =
+    typeof description === 'string'
+      ? {
+          field: 'description',
+          expected: description,
+          refetch: { method: 'GET', path: issuePath, extract: (json) => json.description },
+        }
+      : undefined;
+
+  const res = await client.rest({ method: 'PUT', path: issuePath, body, verify });
   return res.json;
 }
 
-/** Lists issues (Issues and Tasks alike — field-notes.md §1) via REST, with the state/labels/milestone-title filters GitLab's own issues-list endpoint supports. */
+/** Lists issues (Issues and Tasks alike) via REST, with the state/labels/milestone-title filters GitLab's own issues-list endpoint supports. */
 async function listIssues(client, projectId, { state, labels, milestoneTitle } = {}) {
   const query = { per_page: 100 };
   if (typeof state === 'string' && state.trim() !== '') query.state = state;
@@ -419,6 +488,9 @@ async function listIssues(client, projectId, { state, labels, milestoneTitle } =
   return Array.isArray(res.json) ? res.json : [];
 }
 
+// New field read here? scripts/contract-check.cjs's violationsForRest* /
+// violationsForWorkItems* must be re-derived (see that file's own header) —
+// #289 rework r3, line 181.
 /** Shapes one REST issue-list entry into the compact form work_item_list returns. */
 function shapeListEntry(issue) {
   return {
@@ -452,4 +524,7 @@ module.exports = {
   KIND_LABEL_RE,
   STATUS_LABEL_RE,
   ISSUE_STATUS_LABEL_RE,
+  GRAPHQL_STATE_OPEN,
+  GRAPHQL_STATE_CLOSED,
+  graphqlStateFromRestFilter,
 };

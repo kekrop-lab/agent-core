@@ -1035,6 +1035,12 @@ const FULL_ACCESS_ROLES = ['architect'];
 // other read-only tools above — mr_create/mr_update (draft-only for a
 // non-Architect role) and the mr_thread_* write tools stay in each role's
 // own ROLE_TOOL_MATRIX entry, never here.
+// #287 adds mr_thread_list: reading every discussion thread's own notes
+// (bodies, ids, resolvable/resolved flags, diff position) mutates nothing
+// either — every role needs it (a Coder reads its own rework list, a
+// Reviewer finds its own threads to resolve, the Architect mines them),
+// exactly the same reasoning as mr_discussions's own counts-only sibling
+// immediately above.
 const READ_TOOLS = [
   'health',
   'branch_get',
@@ -1054,6 +1060,7 @@ const READ_TOOLS = [
   'mr_get',
   'mr_list',
   'mr_discussions',
+  'mr_thread_list',
 ];
 
 // Tool names deliberately absent from BOTH READ_TOOLS and every
@@ -1089,6 +1096,11 @@ const ARCHITECT_ONLY_TOOLS = [
   // opposite way, into READ_TOOLS above, not here.
   'report_open',
   'report_append_dispatch',
+  // #302's report_patch_dispatch: the two-beat scheme's second beat, closing
+  // an already-appended dispatches[] entry's `ended` and/or merging its
+  // measured token split — the same Architect-exclusive authority as
+  // report_append_dispatch immediately above, over the same record.
+  'report_patch_dispatch',
   'report_finalize',
   'park_ask',
   'park_answer',
@@ -1145,6 +1157,27 @@ const ARCHITECT_ONLY_TOOLS = [
   'item_close',
   'item_reopen',
   'release_create',
+  // #288's seven tools close the three operations Matrix #280 §5.2 found
+  // with NO tool at all — project CI/CD variables, tag/Release deletion,
+  // pipeline/job retry. All three are Architect-only by the Task's own
+  // routing decision (workflow.md §3, §12): variable_list/variable_get/
+  // variable_set because the release path needs them and a Developer-role
+  // token gets an identical, reason-free 403 on both read and write
+  // (field-notes.md §6 — a permission floor, never something an execution
+  // role escalates around on its own); tag_delete/release_delete because
+  // both are destructive, rare, and already the Architect's own act
+  // (workflow.md §12, same as tag_create/release_create above);
+  // pipeline_retry/job_retry because retrying is the same authority as the
+  // status/merge operations already listed here, reserved for the
+  // infrastructure-flake case an execution role escalates rather than
+  // handling itself.
+  'variable_list',
+  'variable_get',
+  'variable_set',
+  'tag_delete',
+  'release_delete',
+  'pipeline_retry',
+  'job_retry',
 ];
 
 /**
@@ -1249,7 +1282,7 @@ const APPROVAL_LABEL_BY_ROLE = { reviewer: 'review::approved', qa: 'qa::passed' 
 /**
  * Narrowing rule: Reviewer/QA may only ADD their own role's verify label —
  * never a different label, and never a removal (labels are additive-only
- * across this whole toolchain, field-notes.md §1).
+ * across this whole toolchain, workflow.md §3).
  */
 function narrowApprovalLabelOnly(args, context, role) {
   const expected = APPROVAL_LABEL_BY_ROLE[role];

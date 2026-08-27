@@ -37,7 +37,7 @@
       "description": "Recorded LIVE as each dispatch happens (report_open/report_append_dispatch), never mined.",
       "items": {
         "type": "object",
-        "required": ["seq", "role", "kind", "model", "started", "ended"],
+        "required": ["seq", "role", "kind", "model", "started"],
         "additionalProperties": false,
         "properties": {
           "seq": { "type": "integer", "minimum": 1 },
@@ -53,7 +53,10 @@
             }
           },
           "started": { "type": "string" },
-          "ended": { "type": "string" },
+          "ended": {
+            "type": ["string", "null"],
+            "description": "null (or absent at append time, always persisted as null) means the dispatch this entry records has not returned yet — closed later by report_patch_dispatch (#302)."
+          },
           "input": { "type": ["number", "null"] },
           "output": { "type": ["number", "null"] },
           "cache_read": { "type": ["number", "null"] },

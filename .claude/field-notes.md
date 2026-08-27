@@ -1,254 +1,93 @@
 <!-- VENDORED from agent-core@v2.0.0 — do not edit here; open a task in agent-core -->
-# Field Notes — GitLab CE + `glab` CLI + Claude Code Mechanics
+# Field Notes — GitLab, Git & Claude Code Mechanics
 
-Portable, cross-stack mechanics for operating this GitLab CE + `glab` CLI + Claude Code toolchain —
-not project facts. When an agent is dispatched into a Claude Code session, it uses the MCP server
-(`tooling/mcp-gitlab/`, `docs/mcp-gitlab.md`) for all GitLab operations; the shell-based mechanics
-below are for humans at a terminal and for CI pipelines outside the MCP infrastructure. Every consumer
-of this stack re-learns the same handful of silent traps (wrong API shape returns 200 but does nothing,
-shell quoting eats a subject line, a shared credential file gets clobbered by a parallel session); this
-file exists so nobody re-learns them per project. It is a mandatory read before any terminal-based
-tracker mutation or git/glab CLI operation, or the first potentially long-running or filesystem-wide
-shell command of a session (manifesto.md §9, the field-notes read gate) — read it once per session, not
-once per call.
+Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
+Every GitLab operation an agent performs goes through the MCP server (`tooling/mcp-gitlab/`,
+`docs/mcp-gitlab.md`): a role never assembles a `glab`/`curl`/GraphQL call by hand, and an operation
+with no matching tool is an escalation (each role's own identity fail-stop step), never grounds to
+assemble one anyway. It is a mandatory read before any tracker mutation, any git operation, or the
+first potentially long-running or filesystem-wide shell command of a session (manifesto.md §9, the
+field-notes read gate) — read it once per session, not once per call.
 
 Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
-consumer's own docs. Everything below is true regardless of which project you are working in.
+consumer's own docs.
 
-## 1. GitLab work items (Issues/Tasks) via GraphQL
+**§4 and §5 below are deliberately gone, not renumbered — a numbering GAP, not an oversight.** Every
+`glab`/shell mechanic they used to document (GraphQL argument encoding, the MR-thread byte-safe shell
+recipe, merge/closing shell mechanics) is now either performed by an MCP tool directly, or was a defect
+of `glab`'s own argument handling that simply stopped mattering once the shell stopped being the
+primary channel. Renumbering the sections that remain to close the gap would break every reference to
+this file by number, in its own siblings and beyond — the gap costs less than that would. **The retired
+shell recipes are not deleted outright: they move to `docs/gitlab-field-lessons.md`**, a single
+unmaintained, non-extended file no agent loads, kept only as a human/CI escape hatch. §1-§3 below keep
+only what a tool can never close — a consequence, not a call — or general Windows/shell/encoding lore
+that was never GitLab-specific in the first place. §6 keeps only the behavioural rules that outlive
+`glab` itself. **§7-§10 are untouched: git is not GitLab, and none of it ever moved into the server.**
 
-**For agents dispatched into a session:** All of the mechanics below — GraphQL-only creation, hierarchy
-widget reads, `workItemCreate` details, label-mutation ordering — are handled by the MCP tools
-(**`work_item_create`**, **`work_item_update`**, **`work_item_children`**, **`item_close`**,
-**`label_add`**/**`label_remove`**, **`labels_ensure`**, **`status_transition`**). A role in Claude
-Code never reads these section's command-line details — it uses the tools instead. The bullets below
-explain why the server handles these operations the way it does, for understanding and for humans
-operating at a terminal outside the session.
+## 1. GitLab work items (Issues/Tasks)
 
-* **Tasks are GraphQL-only.** The REST issues API cannot create or move a work item of type Task
-  ("Moving 'Task' is not supported") — use GraphQL `workItemCreate` (`workItemTypeId`, `hierarchyWidget:
-  {parentId: "gid://gitlab/WorkItem/<n>"}` to set the parent, where `<n>` is the global id of the
-  **parent work item** — NOT its iid, and NOT `gid://gitlab/Issue/<n>`; a wrong prefix is rejected as
-  "not a valid Global ID". Get `<n>` from the same `workItems(iids:[...])` query mentioned below). Once
-  created, a Task is addressable via REST
-  `projects/:id/issues/<iid>` for everything else (labels, close, notes) — iids share the issue
-  sequence.
-* **Work-item type IDs are per-instance — never hardcode one copied from another instance/session.**
-  Query `project(fullPath:"..."){workItemTypes{nodes{id name}}}` and re-verify if unsure.
-* **`glab api graphql --input file.json` is broken** — the server receives an empty query
-  ("Unexpected end of document"). Use `-f query=<query text>` instead.
-* **GraphQL variables passed via `-f` must be scalars only.** Arrays/objects cannot be passed as
-  variables this way — inline-build the list/object directly in the query text (e.g.
-  `labelIds:[$l1,$l2]`, `iids:[$iid]` with `$iid:String!`).
-* **List a parent's child Tasks via the hierarchy widget, not REST links.** REST
-  `issues/<iid>/links` returns only `RELATED` links, never hierarchy children. Use
-  `workItems(iids:[...]){nodes{widgets{...on WorkItemWidgetHierarchy{children{nodes{iid state title}}}}}}`.
-* **Labels: additive-only, always.** Mutate with `-f "add_labels=..."` / `-f "remove_labels=..."` (REST
-  PUT) or the equivalent additive GraphQL. NEVER a full-set `labels=` replacement (REST `labels=` field
-  or a GraphQL mutation setting `labelIds` wholesale) — it silently clobbers every other label already
-  on the item, including ones you didn't mean to touch.
+Creating, updating, closing and relating a work item, and mutating its labels, all go through the MCP
+tools (`work_item_create`, `work_item_update`, `work_item_children`, `item_close`,
+`label_add`/`label_remove`, `labels_ensure`, `status_transition`) — a role never assembles the GraphQL
+or REST calls this section used to document by hand (the retired mechanics are in
+`docs/gitlab-field-lessons.md`). What remains here is the one consequence no tool can ever close,
+because it is not a call at all — it is what GitLab itself does to history that already exists:
+
 * **Deleting a project label anonymizes its entire history — renaming it rewrites that history live.**
   A label's `resource_label_events` rows survive the label's own deletion, but each row's `label` object
   becomes `null`: the name is gone from every past add/remove event, so anything that mines history by
   matching on label name silently stops finding those events. The reference is live, not a snapshot, so
   renaming a label likewise changes what its historical events display, retroactively. Verified
   empirically on this GitLab CE instance.
-* **REST `PUT --input body.json` silently no-ops.** The call returns success but the description/labels
-  are not applied — confirmed only by re-fetching. Use scalar `-f`/`-F` fields instead (see below for
-  the non-ASCII case).
 
-## 2. Non-ASCII / multiline content over `glab`
+## 2. Non-ASCII / multiline content
 
-**For agents dispatched into a session:** Content passed to MCP tools is handled through the tool's own
-input schema and is **guaranteed byte-safe** — the MCP server itself (**`mr_thread_create`**,
-**`comment_post`**, **`mr_update`**, etc.) manages the encoding boundaries and verifications this
-section describes. A dispatched role never assembles a `-f` argument or manages a body file; it simply
-calls the tool with the text it has. The bullets below explain the shell-level traps a human at a
-terminal must navigate, and why the MCP layer eliminates them.
+Content passed to an MCP tool's own input schema is guaranteed byte-safe — the server manages every
+shell/argv encoding boundary this section used to document by hand (the retired mechanics are in
+`docs/gitlab-field-lessons.md`). What remains here is repair lore for content that is already
+corrupted, which is not itself an operation any tool performs:
 
-* **Prefer a POSIX shell (e.g. the Bash tool) over PowerShell for tracker mutations.** PowerShell's
-  native-arg handling breaks multiline values — a description with newlines splits into several argv
-  entries, so glab reports "Accepts 1 arg(s), received N".
-* **`-f field=$VAR` mangles non-ASCII content (double-encode) in ANY shell, including the Bash tool —
-  this is not a PowerShell-only trap.** Only short UTF-8 text inlined *directly* into the `-f
-  query='...'` document text (a title, a short GraphQL doc string typed straight into the query)
-  survives in a POSIX shell; a body substituted through a variable or `$(cat file)` does not, and
-  mangles the same way in either shell.
-* **Large or non-ASCII bodies (e.g. non-English descriptions): write to a UTF-8 no-BOM file and pass
-  `-F field=@path/to/file`.** This bypasses shell tokenization entirely, in either shell, and is the
-  only reliable path once the body is large or non-ASCII. Verify success by re-fetching and decoding
-  explicitly as UTF-8 (see the Python trap below) — a "successful" mutation can still have mangled the
-  text.
 * **A body can be partially mojibake.** Never blanket-repair a whole string with a single encoding
   round-trip if only part of it went through a broken path — a genuine em-dash or other UTF-8-only
   character will corrupt on a full-string cp1251 round-trip. Repair line-by-line with a try/except
   fallback that leaves already-clean lines untouched.
-* **A CLI-output display artifact is not a storage bug.** Piping `glab` JSON output through a
-  Windows-locale text pipeline (see section 3) can show mojibake in the terminal while the stored value
-  is perfectly correct — verify with a direct, correctly-decoded re-fetch before "fixing" anything.
 
 ## 3. Windows/PowerShell CLI quoting & encoding traps
 
-* **PowerShell native-arg quoting:** inline double-quotes inside a `-f`/`-F` value can silently break
-  argument tokenization; pre-assign any dotted/complex expression (`$it.l`) to a plain scalar variable
-  first — a bareword `-f l=$it.l` expands only `$it` and appends the literal `.l`. `Out-File -Encoding
-  utf8` writes a BOM that breaks JSON parsing — write UTF-8 text with an explicit no-BOM encoding API
-  instead.
+**Not GitLab-specific, and does not shrink with the MCP switch.** This is general Windows/PowerShell/
+shell mechanics that applies to any tool-call argument or file an agent writes, GitLab-related or not.
+
+* **PowerShell's `Out-File -Encoding utf8` writes a BOM that breaks JSON parsing** — write UTF-8 text
+  with an explicit no-BOM encoding API instead.
 * **`curl | python -c "json.load(sys.stdin)"` on Windows decodes/encodes using the locale codepage
   (commonly cp1251), silently mangling non-ASCII text**, and can give false negatives on
   containment/mojibake checks (a clean value reads back as "corrupt", or vice versa). Do any
-  read-modify-write of non-ASCII API content inside one `PYTHONUTF8=1 python` script using `urllib`
+  read-modify-write of non-ASCII content inside one `PYTHONUTF8=1 python` script using `urllib`
   with explicit UTF-8 encode/decode and UTF-8 file opens — no shell pipe between curl and python. After
   writing, fetch back and assert the content survived.
 * **A `python -c "..."` inside double quotes in a POSIX shell lets the shell eat backtick
   command-substitution syntax** — a body containing Markdown code spans can silently lose chunks while
   the command still reports success. Write the script to a file and run it, don't inline it.
 
-## 4. Inline (positioned) MR discussion threads — the proven byte-safe recipe
-
-**For agents dispatched into a session:** MR discussion threads are created, replied to, and resolved
-via the MCP tools (**`mr_thread_create`**, **`mr_thread_reply`**, **`mr_thread_resolve`**). These tools
-REPLACE the shell mechanics below entirely — they handle positioning, the byte-safety invariants this
-section describes, and the DiffNote type verification that the shell path struggles with. An agent never
-reads the details below; it calls the tool. For human operations outside Claude Code, or for CI pipelines
-not using the MCP path, the mechanics here document what goes wrong and how to do it correctly.
-
-The shell-level story (kept for humans and historical context): **`glab api -f "position[...]=..."` on
-the MR discussions endpoint does NOT error — it silently posts a plain, unpositioned note instead of an
-inline DiffNote.** For a real inline thread anchored to a diff line, POST with `curl` (or an equivalent
-client that sends a real nested JSON body) with a properly nested `position` object (`position_type`,
-`base_sha`/`head_sha`/`start_sha` from the MR's `diff_refs`, `new_path`, `new_line`). Verify the
-created note's type is DiffNote. Plain (unpositioned) threads via `glab api -f` are fine for
-file-level findings; resolving an existing thread (`PUT .../discussions/<id>?resolved=true`) works fine
-either way.
-
-* **A note body can be silently corrupted on the way in — an implicit-encoding boundary the caller
-  never sees — while the API still answers 201 Created.** This happens in the shell/argv layer, not
-  the HTTP layer: a body built inline in a shell argument or passed through a process boundary without
-  explicit byte-level discipline can lose content or gain mojibake, and a `201` response is never
-  evidence the reviewer's or QA's words actually reached the human they were written for. For humans
-  operating at a terminal (outside Claude Code), the proven recipe is implemented in
-  `tooling/post-mr-note.sh` — use that, or if implementing your own, adhere to its five invariants:
-
-  1. **Body lives in a UTF-8 no-BOM file, never built inline.** It must not contain a NUL byte (0x00):
-     a POSIX shell cannot carry a NUL byte through command substitution unchanged — it is silently
-     dropped, splicing what follows it onto what precedes it with no trace. A body containing NUL is
-     rejected up front with ERROR + exit; it is not a use case worth supporting.
-
-  2. **Body is normalized to LF before it is used to build EITHER the request payload or the post-verify
-     comparison baseline.** Every CR byte is stripped — the CR half of a CRLF line ending, and any bare
-     CR elsewhere alike — using a byte-oriented tool (e.g. `tr`), never awk's own line-splitting. Awk
-     reads a file in text mode on Windows and silently drops CR bytes before the script body even runs,
-     which would make a CRLF body compare "equal" to a version awk had already mangled — a vacuous pass.
-     Normalizing up front, the same way on every platform, means the bytes actually sent and the bytes
-     compared against are always the same ones.
-
-  3. **Bytes reach the API without crossing an implicit-encoding boundary.** The whole JSON request body
-     (including the body field and the position object) is written to a file and sent with `curl
-     --data-binary @file`, never interpolated into a curl argument. Escaping is done byte-wise so a
-     multi-byte UTF-8 sequence's continuation bytes — none of which can collide with the ASCII bytes
-     being escaped — pass through unchanged. EVERY C0 control byte (0x00-0x1F) the body still contains
-     is escaped: backslash/quote/tab/backspace/form-feed/CR use their short JSON form, every other C0
-     byte uses \u00XX. A hand-built JSON string left with a raw, unescaped control byte is invalid per
-     RFC 8259 and produces a real HTTP 400.
-
-  4. **MANDATORY post-verify — not optional, and a 201/200 alone is not enough.** The created note is
-     re-fetched by id and its stored body is compared byte-for-byte to the normalized (invariant 2)
-     source, after accounting for EXACTLY these two server-side transformations and nothing else:
-     GitLab strips **ALL of the body's trailing newlines** (not only one), and strips **every CR byte
-     anywhere in the body** (not only ones adjacent to trailing whitespace). Because invariant 2 already
-     normalizes the body to LF before anything is sent, the second transformation never actually removes
-     anything in correct traffic — but it is still what GitLab does, so the comparison accounts for it.
-     A mismatch reports what differed and exits non-zero; the assertion never passes silently by
-     loosening the comparison into a substring match. A stored body that comes back readable via
-     `stored.encode("cp1251").decode("utf-8")` was mis-decoded on the write path — that reversibility
-     identifies this defect class (write-side twin of the read-side trap in §3) rather than being
-     coincidence, and such a body always fails the post-verify.
-
-  5. **When an inline anchor was requested, the created note's `type` is asserted to be `DiffNote`.** A
-     plain unpositioned note (`type: null`) would mean the anchor was silently dropped.
-
-  **Replying into an existing discussion** (`POST .../discussions/<id>/notes`, instead of creating a new
-  top-level one) reuses invariants 1-4 unchanged — same body-from-file, LF normalization, byte-wise
-  escaping and mandatory post-verify. The payload is `{"body":"..."}` with no `position` object, and
-  invariant 5's `DiffNote` assertion does not apply to a reply and must not fire for it — a reply is
-  never anchored on its own, only the discussion it replies into can be.
-
-  For humans and CI (outside Claude Code's session), use `tooling/post-mr-note.sh` with the interface
-  documented in its usage block; do not restate those flags here — the script's own usage block is their
-  single source. A consumer's own documentation should reference the script by name and version (a
-  vendored `tooling/` file) rather than pasting a skeleton that drifts. **Agents dispatched into a
-  session MUST use the MCP tools instead** — they are the only path where the shell/encoding hazards
-  this section describes are eliminated by design.
-
-## 5. Merging & closing
-
-**For agents dispatched into a session:** Merging is handled by the MCP tool **`mr_merge`**, which
-manages the SHA requirement and the merge gate details this section describes. The bullets below explain
-the MR merge mechanics for humans and CI operating at a terminal outside the session infrastructure.
-
-* **The MR's REST `blocking_discussions_resolved` is truthful only where the project requires all
-  threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`); with that setting
-  off — the default — it is unconditionally `true`, however many threads are open.** Nothing errors: a
-  plausible `true` in an ordinary 200 — the merge gate's "zero unresolved threads" leg passes silently,
-  the finding is lost. Unless that setting is on, count the threads: the discussions list
-  (`GET projects/:id/merge_requests/:iid/discussions` — open while any note has `resolvable: true` and
-  `resolved: false`), or GraphQL `resolvedDiscussionsCount` vs `resolvableDiscussionsCount`. Both count
-  threads, so neither depends on the setting. `mergeable` is no substitute: same predicate, plus `false`
-  on drafts and non-`opened` MRs.
-* **The merge endpoint requires an explicit `sha=` on this GitLab CE** (a plain merge call alone fails
-  with "SHA must be provided"): `PUT projects/:id/merge_requests/:iid/merge -f sha=<full 40-char head
-  sha>` — a short prefix is rejected ("SHA does not match HEAD"); read the full sha from the MR's own
-  `sha` field.
-* **If the project/MR is configured to remove the source branch on merge** (`should_remove_source_branch`
-  / "Delete source branch when merge request is accepted" — commonly the default, but a per-project/MR
-  setting, not a GitLab CE invariant), GitLab deletes the remote branch itself: do not also try
-  `git push origin --delete`, it will fail with "remote ref does not exist". Check the flag/remote-branch
-  state after merging rather than assuming either way; the local branch always needs its own cleanup.
-* **A closing keyword ("Closes #N", "Fixes #N", "Resolves #N", "Implements #N") auto-closes whatever item it names —
-  not necessarily the Task the branch itself belongs to — the instant that wording lands on the
-  default branch, through EITHER of two channels GitLab scans independently: the MR itself (its title
-  and description together) and the messages of the commits it merges onto that branch. GitLab
-  computes the closing references from those two channels independently of each other and of whatever
-  text ends up composed into the merge commit itself; the `%{issues}` placeholder in the merge-commit
-  message template only *displays* references already found this way — it is not the channel through
-  which closing happens. A closing keyword copied into a commit message closes its target exactly as
-  readily as one left in the MR title or description — before any orderly close procedure (final
-  report, label cleanup, roll-up) can run. Reference every tracker item as plain `#N` (or "Part of #N")
-  everywhere — the MR title, its description, and every commit message alike; treat closing as a
-  deliberate, separate action.
-
 ## 6. `glab`/token/identity discipline
 
-* **`glab` resolves its target GitLab host from the git remote of the current working directory.**
-  Running any `glab` command from outside the repo working copy (e.g. after changing to a scratch
-  directory) silently falls back to whatever default/reserve host is configured — symptoms look like a
-  token/permission problem (404s, generic "no permission" GraphQL errors) even though identity checks
-  can still pass against the intended host from the correct directory. On any unexpected 404/permission
-  error, check the working directory first; reference a scratch file by absolute path rather than
-  changing into it.
-* **`GITLAB_TOKEN` does not persist between separate tool-call invocations of a shell** (each call is a
-  fresh shell/process in this environment). A session that exports the token once "at the start" will
-  silently fall through to whatever identity is in the shared glab config on every later call. Export
-  or read the token inline, in the same invocation as the mutating call, and verify attribution
-  (author / resolved_by) after any mutation whose identity matters.
+The MCP server resolves its own host and holds its own credential for its process lifetime — a role
+never assembles a `GITLAB_TOKEN` export or a `glab` invocation, and the shell-level traps this section
+used to document (host resolution from cwd, the token not persisting between shell calls) do not exist
+in that path (the retired mechanics are in `docs/gitlab-field-lessons.md`). What remains here is
+behavioural, not a CLI mechanic — it binds a human at a terminal, an escape-hatch shell script, and the
+orchestrating session's own occasional `glab` use alike:
+
 * **`glab auth login` / `glab config set token` are destructive to every other concurrent session.**
   The glab config file is user-global, shared machine state — it is NOT scoped to a repo checkout or a
   worktree. Writing it from one session silently swaps the identity every other concurrent session's
   glab calls run under, including an orchestrating session that assumes it is still itself. Authenticate
   exclusively via an inline `GITLAB_TOKEN` env var; never mutate the shared config from an
   automated/dispatched session.
-* **Managing a project's CI/CD variables needs a project role above Developer — and the API gives no
-  hint why.** Both `GET` and `POST projects/:id/variables` return a bare `403 Forbidden` for an identity
-  provisioned at Developer, on read and write alike; nothing in the response names the role level as the
-  cause, so it reads like a generic permission failure rather than an RBAC floor. Measured: `403` at
-  Developer, success at project role 50 — no level in between was exercised, so "above Developer" is the
-  measured floor, not a specific one. GitLab's own documentation names **Maintainer** as the minimum
-  role for CI/CD variables — cite that as documented, not as independently confirmed here. The token's
-  scope does not change any of this: `api` does not grant the operation, because GitLab gates this
-  endpoint by project role, not by token scope. Hitting this floor is a permission floor, not a missing
-  credential: a dispatched role escalates instead of reaching for a stronger token (`agents/*.md`, the
-  identity fail-stop step).
+* **A permission floor is an escalation, not grounds to borrow a stronger identity.** Hitting a
+  platform-level wall an execution identity's project role does not clear (CI/CD variables is the
+  measured case) means the role escalates exactly as it would for any other ambiguity — it never reaches
+  for another role's token or a shared/ambient credential instead.
 
 ## 7. Git identity & workdir isolation across parallel/dispatched sessions
 
@@ -278,6 +117,28 @@ the MR merge mechanics for humans and CI operating at a terminal outside the ses
   values live only for that one process. The helper also refuses to answer for any host other than the
   one it was invoked for, so a `credential.helper` entry that ends up applying more broadly than
   intended can never leak the token to an unrelated remote.
+* **The no-token-on-argv ban is GENERAL, not `git`-specific — it is about the process list and the log,
+  not about which binary is being invoked.** A token readable via a process listing (`ps`) or landing in
+  a log line is exactly as exposed whether the command word is `git push`, `curl`, or anything else; there
+  is nothing about the reasoning above that is particular to git. Every vendored `curl` script in this
+  repository's own `tooling/` directory that authenticates against GitLab keeps the token off argv the
+  same way: a small `curl` config fed through `-K`, never `--header "PRIVATE-TOKEN: ..."` on the command
+  line. Two shapes of that config are both legitimate, chosen by whether the call's own request body
+  already claims stdin:
+  * **`-K -`, the config piped on stdin** (`printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" | curl -K -
+    "$@"`, usually behind a small `curl_auth()` helper) — the default, used whenever the call has no body
+    on stdin of its own (a GET) or sends its body from a separate file (`--data-binary @path`, never
+    `@-`, in the same call).
+  * **`-K "$file"`, the config in a real temp file** — used ONLY when the call's own request body is
+    itself already being fed to curl via stdin (`--data-binary @-`), so stdin cannot also carry the
+    auth config. The file lives in a directory the script already cleans up (a `mktemp -d` under an
+    existing `trap ... EXIT`), never left behind. Verified empirically (Task #282) that a real GitLab
+    instance accepts a request built this way — header from a temp file, non-ASCII body from a separate
+    file — with the body surviving byte-for-byte; this is not merely assumed to work by analogy with the
+    stdin form.
+  Both shapes are checked into version control as the single source: a future script reads them off an
+  existing vendored `curl_auth()` (or the `-K "$file"` variant where stdin is already spoken for) rather
+  than re-deriving the choice.
 * **A pre-existing `credential.helper` can still intercept the request before this one runs, and
   answer with its own stored credential instead**, making the push above fail with
   `HTTP Basic: Access denied` even though the token is valid. The symptom is misleading: it reads
@@ -288,6 +149,21 @@ the MR merge mechanics for humans and CI operating at a terminal outside the ses
   The leading `-c credential.helper=` in the invocation above is exactly the fix — it resets whatever
   helper list is already configured before the second `-c` installs ours as the only entry for that one
   process, writing nothing to any config either way.
+* **In POSIX sh, a prefix assignment (`VAR=$(cat file) command ...`) does not expand variables in the
+  same command's own arguments.** This is a shell rule, not a git or GitLab behaviour: the argument
+  list is word-expanded *before* the prefix assignment takes effect, so a `${VAR}` in those arguments
+  gets whatever `VAR` held in the parent shell — usually nothing — not the value just assigned. Broken
+  form: `VALUE=$(cat testfile.txt) echo "The value is: ${VALUE}"` prints `The value is:` (empty).
+  Working form: `VALUE=$(cat testfile.txt) && echo "The value is: ${VALUE}"` prints `The value is:
+  test_value_123`. When the unexpanded value is a credential — as in a push — the request goes out with
+  an empty password and the server answers `HTTP Basic: Access denied`, which reads exactly like a bad
+  or expired token and costs the same fruitless diagnosis as the entry above.
+  **Telling the two apart at the point of failure:** re-run the same command with the credential helper
+  already disabled for that one invocation (`-c credential.helper=`, the remedy the entry above
+  prescribes). If it now succeeds, the helper was intercepting. If it fails identically, the credential
+  never reached the command at all and the prefix assignment is the cause — an empty password fails the
+  same way whether or not a helper is in the picture. See the push recipe above rather than embedding a
+  token anywhere.
 * **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
   the checked-out branch and uncommitted edits of one session can be clobbered by another. Isolate each
   concurrent repo-writing session with its own worktree, or serialize the dispatches; a single
@@ -332,12 +208,8 @@ the MR merge mechanics for humans and CI operating at a terminal outside the ses
   denied. This project's two actually-documented uses never do that: a role's own agent-def "Push
   credential" step embeds `<pat-file>` as one argument of a `-c credential.helper=...` value inside a
   command whose resolved command word is `git` — the fence's one carve-out, which exempts the WHOLE
-  command, including every argument token, regardless of what any of them name; that same agent-def's
-  "Token" step embeds the identical resolution inside a command whose resolved command word is `glab` —
-  denied outright, unconditionally, by that command word alone, regardless of any preceding assignment or
-  argument, so that step's own example can never actually execute once a fence is armed in the first
-  place. **The restriction that
-  keeps both safe is discipline, not fence coverage: never read `$SECRETS_DIR/<role>.pat` (or reference it
+  command, including every argument token, regardless of what any of them name. **The restriction that
+  keeps this safe is discipline, not fence coverage: never read `$SECRETS_DIR/<role>.pat` (or reference it
   at all) as a command whose own resolved command word is anything other than `git`/`glab` — and never in
   a THIRD, otherwise-unrelated command sharing the same Bash tool call as either of those two.** A future
   third use of this variable that is not itself headed by `git` or `glab` would reproduce the exact bypass
@@ -368,6 +240,22 @@ the MR merge mechanics for humans and CI operating at a terminal outside the ses
 * **A push/desktop notification signaling "done" or "parked" is the LAST action of a turn** — after
   every follow-up step (report text, cleanup) is already complete, never before. A notification that
   fires before the work it announces is actually finished defeats its own purpose.
+* **A job sitting in `running` with a climbing duration and no new trace output tells you nothing on
+  its own** — a slow job and a stalled job look identical from outside; duration by itself cannot tell
+  them apart, so don't draw a conclusion from it in isolation.
+* **The check is on the job's own process and its resource use, not on elapsed time or trace
+  output** — a job blocked on a starved resource shows an idle process; a job actually doing work
+  shows a busy one. That is the handle: look at what the job's own process is doing right now, not at
+  the clock or at a log it has stopped writing to.
+* **A truncated-download failure (an aborted connection, a corrupt or incomplete archive) is the same
+  stall in its terminal form, not a defect in the change** — the job finally gave up waiting on a
+  starved resource instead of hanging forever. Read it as the same condition as the idle case above,
+  not as broken code.
+* **Cross-check before calling it infrastructure, then act on the conclusion**: compare the same job's
+  behavior on a known-good pipeline, and check whether the change even touches what that job exercises.
+  If neither points at the change, say plainly that it is infrastructure — don't retry the job in a
+  loop hoping the resource frees up, and cancel any superseded pipelines on older commits that may
+  still be holding slots.
 
 ## 10. Git-Bash `find /` on a Windows host — unbounded registry walk, orphaned handles
 
@@ -400,3 +288,46 @@ the MR merge mechanics for humans and CI operating at a terminal outside the ses
 * **Diagnostic (after the fact):** `Get-CimInstance Win32_Process -Filter "Name='find.exe'"`, compare
   each result's `ParentProcessId` against the live process list, and kill every one whose parent
   process no longer exists.
+
+## 11. MCP server approval for a dispatched sub-session (#301)
+
+* **The symptom reads as "broken tokens", not as "server not approved".** A dispatched sub-session
+  whose ONLY channel to GitLab is a project-scoped MCP server (`tooling/mcp-gitlab/`) can find every
+  `mcp__mcp-gitlab-<role>__*` tool simply absent — not erroring, not listed at all — because Claude Code
+  treats a `.mcp.json` server it has never been told to trust as `⏸ Pending approval` and never connects
+  to it. Approving a project MCP server is normally an interactive human action (a one-time dialog); a
+  dispatched sub-session has no UI to answer it, and the role can do NOTHING through that channel until
+  it is pre-approved some other way — not "slower", not "degraded", genuinely nothing (`manifesto.md`
+  §9's fence doctrine denies every other channel on purpose once one is adopted).
+* **Two separate gates, easy to conflate — both were measured directly (`claude mcp list`, cheap, no
+  API cost; cross-checked with a real `claude -p` tool call), never assumed from documentation:**
+  1. **Workspace trust** (`hasTrustDialogAccepted` on the directory's own entry in the user's global
+     `~/.claude.json` project cache) — a one-time, per-machine, per-project-directory decision normally
+     granted the first time a human runs `claude` interactively in a new directory and accepts its trust
+     prompt. **No committed file can seed this**, and non-interactive `-p` mode does NOT auto-grant it
+     (the CLI's own help text: "the workspace trust dialog is skipped… only use this in directories you
+     trust" — skipped means silently treated as untrusted, not silently accepted). Verified empirically:
+     an otherwise-correct `enabledMcpjsonServers` list produced `⏸ Pending approval` until this was
+     independently true.
+  2. **Server pre-approval** — an `enabledMcpjsonServers` array (explicit, by name) or an
+     `enableAllProjectMcpServers: true` flag (blanket). **Once workspace trust already holds, BOTH keys
+     work identically, and BOTH the committed `.claude/settings.json` and the git-ignored
+     `.claude/settings.local.json` work identically** — measured across all four combinations on the
+     same directory. Before trust is granted, none of the four combinations does anything: the tool
+     stays absent from every session, interactive or not.
+* **A DISPATCHED sub-session (the Task tool) reads BOTH gates from the TOP-LEVEL session's own project
+  directory, never from whatever working directory a dispatch prompt hands the sub-session.** Verified
+  by omission: a linked worktree dispatched into carries no entry of its own at all in
+  `~/.claude.json` and no `.claude/settings.local.json` of its own (worktree git-ignored files are never
+  materialized — §7 above), yet a role dispatched into it reaches the MCP tools fine once the outer
+  session's own project directory is trusted and has a server list — the sub-session shares the outer
+  session's already-established MCP connections rather than re-negotiating its own. Do not chase this
+  symptom by copying settings files into a worktree; there is nothing there to seed.
+* **The fix, and where it lives:** `bootstrap.sh` writes the explicit `mcp-gitlab-<role>` name list into
+  the CONSUMER's own COMMITTED `.claude/settings.json` (`enabledMcpjsonServers`), derived from the same
+  `tooling/mcp-gitlab/policy.cjs` `ROLES` export step 6 already uses for `.mcp.json` itself, gated on the
+  identical "committed `.mcp.json` names a determinable host" condition `gitlab-fence.cjs` arms on — see
+  `project_params.md` §8 for the full decision record and `docs/mcp-gitlab.md` "Approval" for the
+  operator-facing setup step. **What no file can do:** the workspace-trust half stays a one-time,
+  interactive, per-machine step — run `claude` in the target directory at least once, before the first
+  dispatched sub-session, and accept its trust prompt.

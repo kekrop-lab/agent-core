@@ -213,7 +213,7 @@ while IFS='|' read -r NAME COLOR DESCRIPTION; do
 
   # The description travels to curl by file (`field@path`), never by `field=$VAR`:
   # a shell variable substituted straight into argv mangles non-ASCII content —
-  # confirmed here to be the same trap `field-notes.md` §2 already names for
+  # confirmed here to be the same trap docs/gitlab-field-lessons.md already names for
   # `glab -f`, just in curl's own costume (a native Windows curl build silently
   # collapses a multi-byte UTF-8 character to a single mangled byte when it
   # arrives via argv; reading the same bytes from a file is unaffected because

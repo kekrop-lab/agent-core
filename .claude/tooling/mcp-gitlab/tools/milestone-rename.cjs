@@ -32,12 +32,26 @@ module.exports = {
     }
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();
+      const milestonePath = ctxLib.projectPath(projectId, `/milestones/${milestoneId}`);
+      // Post-write verify (#282, gitlab.cjs's own verify mechanic) — same
+      // empirically-confirmed default as milestone_create's own verify (see
+      // that tool's comment): a Milestone title strips only trailing
+      // newlines, which is exactly what the default note-body prediction
+      // already accounts for.
       const res = await client.rest({
         method: 'PUT',
-        path: ctxLib.projectPath(projectId, `/milestones/${milestoneId}`),
+        path: milestonePath,
         body: { title: newTitle },
+        verify: {
+          field: 'title',
+          expected: newTitle,
+          refetch: { method: 'GET', path: milestonePath, extract: (json) => json.title },
+        },
       });
       const m = res.json || {};
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #294.
       return ctxLib.textResult({ id: m.id, iid: m.iid, title: m.title, state: m.state });
     });
   },

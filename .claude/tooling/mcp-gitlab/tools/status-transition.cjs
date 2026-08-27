@@ -16,9 +16,8 @@
  * proposed move, and — only once validated — issues exactly ONE REST PUT
  * carrying `add_labels` (the new label) and `remove_labels` (the old one)
  * together, via `work-items.cjs`'s own `patchIssue`, which already builds
- * both fields into a single request body (field-notes.md §1: "additive-
- * only, always ... in a single call", never a full-set `labels=`
- * replacement).
+ * both fields into a single request body (workflow.md §3: additive-only,
+ * always, never a full-set `labels=` replacement).
  *
  * ARCHITECT-ONLY (workflow.md §3: "the Architect is the ONLY role that ...
  * changes any status::*"). Routed into policy.cjs's ARCHITECT_ONLY_TOOLS in

@@ -45,10 +45,9 @@ The mechanical check that decides "the system actually works", beyond assertions
 
 ## Bug reporting mechanics (SKILL §5)
 
-* Findings are **inline threads** on the Task's MR. Post a positioned DiffNote with a real nested
-  `position` object (`position_type`, `base_sha`/`head_sha`/`start_sha` from the MR's `diff_refs`,
-  `new_path`, `new_line`) — `glab api -f "position[...]=..."` silently posts an unpositioned note
-  instead (`field-notes.md` §4). Verify the created note's type is `DiffNote`.
+* Findings are **inline threads** on the Task's MR, created via the `mr_thread_create` MCP tool — it
+  positions the note and verifies its type comes back `DiffNote` itself; a role never composes the
+  `position` object or a `glab`/`curl` call by hand.
 * **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): the canonical form is
   `[bug][Severity: Blocker | Critical | Major | Minor]`; the bare `[bug][Blocker]` / `[bug][Critical]` /
   `[bug][Major]` / `[bug][Minor]` form mines to the same bucket. `<confirm which form this project's QA

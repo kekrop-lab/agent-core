@@ -55,6 +55,17 @@
             "statusMessage": "gitlab-secrets-file-fence (deny secrets-path Read/Write/Edit/Glob/Grep; use mcp-gitlab)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-message-guard.cjs\"",
+            "statusMessage": "commit-message-guard (deny a git commit whose message carries a closing keyword)"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -87,5 +98,14 @@
   "subagentStatusLine": {
     "type": "command",
     "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs\""
-  }
+  },
+  "enabledMcpjsonServers": [
+    "mcp-gitlab-architect",
+    "mcp-gitlab-coder",
+    "mcp-gitlab-devops",
+    "mcp-gitlab-tech-writer",
+    "mcp-gitlab-reviewer",
+    "mcp-gitlab-qa",
+    "mcp-gitlab-runner"
+  ]
 }

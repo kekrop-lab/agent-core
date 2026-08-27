@@ -62,6 +62,19 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 * Task branch pattern: `task/<iid>-<slug>` (e.g. `task/22-tooling-lab-leaks`)
 * Release branch pattern: `chore/release-v<X.Y.Z>`; the follow-up self-re-vendor uses
   `chore/agent-core-v<X.Y.Z>` (§9 below).
+* **The two documents used to disagree here (#312): this repository's own `tooling/mcp-gitlab/policy.cjs`
+  (the MCP server's `branch_create`/`mr_create` gate) only ever recognized the first two patterns above as
+  branch names it would accept — the third one, `chore/agent-core-v<X.Y.Z>`, was already documented in
+  this very bullet but was a bare 404/refusal against the server, because `tooling/apply.sh` itself
+  hardcodes that exact branch name on EVERY consumer's own re-vendor, never a fact special to this
+  project.** Fixed by #312: `chore/agent-core-v<X.Y.Z>` is now a **third SHIPPED DEFAULT** in
+  `policy.cjs`'s own `validateBranchName` (`DEFAULT_REVENDOR_BRANCH_PATTERN`, tried unconditionally,
+  alongside the task- and release-branch patterns) — never a per-project config choice, since the shipped
+  `apply.sh` produces it for every consumer, not only this one. This project declares nothing under the
+  project config's own optional `naming["extra-branches"]` array (`policy.cjs`'s `PROJECT_CONFIG_SCHEMA`)
+  — the three patterns above are exactly the three shipped defaults, with no fourth project-specific
+  pattern of its own; a future project-specific branch shape would be declared there instead of adding a
+  new named slot to `policy.cjs` (#312's own "Rejected" alternative).
 * `tooling/milestone-reconcile.sh` (`workflow.md` §12, step 8): `--task-branch-regex` needs no override
   here (the vendored default already matches the task branch pattern above), but
   `--exclude-branch-regex` does — this project has **two** non-task branch patterns (the release branch

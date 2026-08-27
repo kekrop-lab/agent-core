@@ -27,12 +27,29 @@
  *     tables against.
  *
  *   node tooling/mine-severity.cjs [--counts] [file]
- *     Reads a GitLab discussions JSON document — the shape
- *     `GET projects/:id/merge_requests/:iid/discussions` returns (stdin, or
- *     <file> if given).
+ *     Reads a discussions JSON document (stdin, or <file> if given) in
+ *     EITHER of two accepted shapes, auto-detected from the document's own
+ *     top-level structure — no flag needed:
+ *       - GitLab's own raw shape: the bare array
+ *         `GET projects/:id/merge_requests/:iid/discussions` returns
+ *         (`[{id, notes:[{created_at, author:{username}, body}, ...]}, ...]`).
+ *       - mcp-gitlab's `mr_thread_list` tool shape (#287,
+ *         tooling/mcp-gitlab/tools/mr-thread-list.cjs): an object carrying a
+ *         top-level `threads` array, `{mrIid, threads:[{id, notes:[{author,
+ *         createdAt, body, resolvable, resolved, position}, ...]}, ...]}`.
+ *         Feed this tool's own JSON payload (the second line of its tools/call
+ *         text result) straight in — no extraction beyond that line.
+ *     A bare array is read as the first (raw) shape; an object carrying a
+ *     `threads` array is read as the second (mr_thread_list) shape and
+ *     adapted, by `fromMcpThreadListShape()` below, into the SAME internal
+ *     per-discussion record the raw path already produces — so the
+ *     extraction/classification logic below has exactly ONE reader of
+ *     discussion shape, never two independently-maintained ones. Anything
+ *     else (neither a bare array nor an object with a `threads` array) is
+ *     rejected up front, same as invalid JSON.
  *       default: prints one TAB-separated record per discussion, one per
  *       line, in the document's own order: discussion id, the first note's
- *       `created_at`, its author's username, and its severity bucket.
+ *       created-at, its author's username, and its severity bucket.
  *       --counts: prints the `by_severity` object instead —
  *       {"blocker":N,"critical":N,"major":N,"minor":N,"none":N} — with
  *       untagged threads reported separately under "none" rather than
@@ -108,6 +125,42 @@ function readInput(filePath) {
 }
 
 /**
+ * True when `parsed` is mcp-gitlab's `mr_thread_list` tool shape (#287,
+ * tooling/mcp-gitlab/tools/mr-thread-list.cjs): a plain object carrying a
+ * top-level `threads` array — never GitLab's own raw discussions shape,
+ * which is a bare array at the top level. This is the whole detection rule;
+ * no flag is needed because the two accepted shapes are structurally
+ * disjoint at the top level.
+ */
+function isMcpThreadListShape(parsed) {
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) && Array.isArray(parsed.threads);
+}
+
+/**
+ * Adapter for the `mr_thread_list` tool shape — translates it into the SAME
+ * internal discussion-array shape the raw-GitLab-shape path already
+ * produces (`[{id, notes:[{created_at, author:{username}, body}, ...]}, ...]`),
+ * so the extraction/classification logic below has exactly ONE reader of
+ * discussion shape, never two independently-maintained ones. Only the
+ * fields that logic actually reads (id, and each note's created_at/author
+ * username/body) are carried across — `resolvable`/`resolved`/`position`
+ * are the tool's own fields this script has no use for (mining reads
+ * severity tags off note bodies, not resolution state), so they are
+ * deliberately dropped here rather than smuggled into a shape the rest of
+ * this file does not expect.
+ */
+function fromMcpThreadListShape(parsed) {
+  return parsed.threads.map((t) => ({
+    id: t && t.id,
+    notes: (Array.isArray(t && t.notes) ? t.notes : []).map((n) => ({
+      created_at: n && n.createdAt,
+      author: { username: n && n.author },
+      body: n && n.body,
+    })),
+  }));
+}
+
+/**
  * Prints this file's own header "Usage:"..."Matching rules" block to
  * stderr, stripping the leading " * " comment prefix off each line — the
  * header comment is the single source for the flags, exactly as the other
@@ -147,16 +200,26 @@ function main() {
   }
 
   const raw = readInput(fileArg);
-  let discussions;
+  let parsed;
   try {
-    discussions = JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch (e) {
     process.stderr.write(`ERROR: input is not valid JSON: ${e.message}\n`);
     process.exit(1);
   }
-  if (!Array.isArray(discussions)) {
+
+  let discussions;
+  if (Array.isArray(parsed)) {
+    // GitLab's own raw discussions shape — read as-is, unchanged.
+    discussions = parsed;
+  } else if (isMcpThreadListShape(parsed)) {
+    // mcp-gitlab's mr_thread_list tool shape (#287) — adapted into the same
+    // internal record shape the raw path above already produces.
+    discussions = fromMcpThreadListShape(parsed);
+  } else {
     process.stderr.write(
-      'ERROR: input is not a JSON array of discussions (the shape GET projects/:id/merge_requests/:iid/discussions returns)\n',
+      'ERROR: input is neither a JSON array of discussions (GET projects/:id/merge_requests/:iid/discussions) ' +
+        'nor an object carrying a top-level "threads" array (mcp-gitlab\'s mr_thread_list tool shape, #287)\n',
     );
     process.exit(1);
   }

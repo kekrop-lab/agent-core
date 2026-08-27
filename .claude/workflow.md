@@ -243,8 +243,9 @@ the Architect's inbox. Acting on a handoff is a **single coupled action**: verif
 is left inconsistent.
 
 **Label mutation mechanic (CRITICAL — additive/subtractive only).** Labels are mutated via MCP tools
-named in each context below, never via `glab` command-line flag syntax (that style is off-limits to
-agents; `field-notes.md` §1/§2 explain why). The agent-facing tools are: **`handoff_signal`** (execution
+named in each context below, never via `glab` command-line flag syntax — that style bypasses the
+byte-safety and additive-only enforcement each tool applies itself, which is reason enough on its own
+to keep it off-limits to agents. The agent-facing tools are: **`handoff_signal`** (execution
 role, add label); **`status_transition`** (Architect, remove and add in one coupled action);
 **`label_add`** / **`label_remove`** (Architect only, selective adds/removes). Never use a full-set
 replacement — the server's own **`labels_ensure`** tool takes no arguments and only creates missing label
@@ -252,17 +253,13 @@ replacement — the server's own **`labels_ensure`** tool takes no arguments and
 item's own labels, so it is not a substitute for `label_add`/`label_remove` and cannot be used to mutate
 a Task's label set at all. Every **`*_label*`** tool enforces "additive/subtractive only" itself.
 
-Agents dispatched into a session **MUST** use the MCP tools — they are the ONLY safe channel. The
-shell commands below are historical context for humans operating at a terminal outside Claude Code,
-where the MCP infrastructure is not available. A human assembling a `glab` command by hand can still use
-`glab issue update`, not because it is the right thing, but because a human's own focus and care can be
-trusted to hold the whole label set in mind. An agent at a terminal in an external shell (post-dispatch
-cleanup, incident response) has that same escape hatch. An agent at the Bash tool inside Claude Code's
-session is a different case: it is already granted the MCP tools and is never at a bare terminal — using
-`glab` instead is a deliberate choice to bypass the tool that exists to keep the set correct. The fence
-that gates agents from `glab` commands (`project_params.md` §8, `gitlab-fence.cjs`) refuses it because the
-gate exists to make that choice inaccessible — not a weakness waiting for a workaround, but the intended
-design.
+Agents dispatched into a session **MUST** use the MCP tools — they are the ONLY safe channel. A `glab`
+invocation instead is a deliberate choice to bypass the tool that exists to keep the set correct, and
+where a project has adopted `gitlab-fence.cjs` (`project_params.md` §8) that choice is denied outright,
+not merely discouraged. A human at a bare terminal, or an agent in an external shell outside Claude
+Code's session, has no such tool available and keeps the `glab`/REST forms as a documented escape hatch
+(`docs/gitlab-field-lessons.md`) — not because it is the right thing, but because there the MCP path
+simply is not reachable.
 
 ## 4. Branch per Task
 
@@ -302,7 +299,48 @@ design.
   makes the deletion fail loudly instead of silently discarding unmerged work. An unmerged branch is
   therefore never force-deleted — a parked Task keeps its branch until it resumes or the user
   explicitly drops it. This is the local half of cleanup only; whether GitLab itself deletes the remote
-  branch on merge is a per-project setting, not this rule (`field-notes.md` §5).
+  branch on merge is a per-project setting, not this rule — `mr_merge` reports which happened (§6).
+* **The worktree half has an owner, and a fixed order: remove the worktree first, THEN `git branch
+  -d`.** `git branch -d` refuses outright to delete a branch that any worktree still has checked
+  out — not just a linked worktree; the MAIN checkout counts too when a finished session left it
+  sitting on the task branch instead of back on the default branch. The refusal names both the branch
+  and the worktree holding it, and is just as recognisable as the stale-ref one below:
+  ```
+  error: cannot delete branch 'task/223-qodana-deferral-channel' used by worktree at
+         'C:/dev/agent-core-wt/task-223'
+  ```
+  That refusal is the reason the order is mandatory, not a style preference: reversing it can never
+  work. So at close, for a Task
+  isolated in its own worktree (§4's isolation model above): `git worktree remove <path>` first, then
+  `git branch -d <branch>` second. `git worktree remove` carries its own refusal guard, of the same
+  kind as `-d` vs `-D` above — it refuses a worktree with uncommitted changes unless forced, because
+  forcing would discard those uncommitted changes with no recovery path, the same failure mode the
+  `-d`/`-D` guard above prevents for an unmerged branch. That refusal is therefore reported, never
+  forced away. `git worktree prune` is a separate sweep for worktree
+  entries whose directory is already gone by other means; it does not remove a live worktree and is
+  not a substitute for `git worktree remove`. And whether or not a worktree was used: a session that
+  worked the MAIN checkout must leave it on the default branch before handoff — otherwise the main
+  checkout itself is the thing holding the branch, and `git branch -d` fails against it exactly as it
+  would against a stray linked worktree.
+* **A second, independent way the same step silently fails: a stale remote-tracking ref, no worktree
+  involved at all.** This one strikes only on a project whose remote host deletes the source branch on
+  merge (`remove_source_branch_after_merge` / "Delete source branch when merge request is accepted" —
+  a per-project setting `§6` already treats as one, never a git invariant; a project that leaves it off
+  never hits this). Caught live, after the merge, with no worktree in play:
+  ```
+  warning: not deleting branch 'task/307-adoption-consumer-sweep' that is not yet merged to
+           'refs/remotes/origin/task/307-adoption-consumer-sweep', even though it is merged to HEAD
+  ```
+  `git branch -d` checks the branch against its **upstream**, not against the current HEAD: the host
+  already deleted the remote branch, but the local remote-tracking ref
+  (`refs/remotes/origin/task/...`) survives until something prunes it, so git compares against an
+  upstream that no longer exists on the server, finds the branch "not merged" to it, and refuses —
+  in the same breath admitting it *is* merged to HEAD. `git fetch --prune` before the deletion clears
+  the stale ref, and `-d` then succeeds immediately. This is still the honest check, not a bypass of
+  it: pruning removes the reference that had gone stale, it does not weaken what `-d` verifies, and the
+  answer to a refusing `-d` here is still never `-D`. When both refusals apply to the same branch —
+  a worktree still holding it and a stale upstream ref — clear them in the same order as always: `git
+  worktree remove` first, `git fetch --prune` next, then `git branch -d` last.
 
 ## 5. Commit Discipline & Proof of Work **(referenced by number — keep)**
 
@@ -481,7 +519,8 @@ design.
   missing pipeline) and `only_allow_merge_if_all_discussions_are_resolved` (blocks a merge while any
   thread stays unresolved — and is the precondition for the MR's own `blocking_discussions_resolved`
   field to be truthful at all; with it off, that field reads unconditionally `true` however many
-  threads are open, `field-notes.md` §5). **Recommended default posture: both ON.** The accepted cost,
+  threads are open — the `mr_discussions`/`mr_merge` tools count threads directly instead of trusting
+  that field). **Recommended default posture: both ON.** The accepted cost,
   honestly: with discussion-resolution enforced, a single unresolved thread blocks the merge outright,
   and — combined with "only the thread's author resolves it" (above) — a sub-session that ends its turn
   without resolving a thread it opened leaves a merge that needs the Architect to clear deliberately and
@@ -494,8 +533,9 @@ design.
   posture needs re-checking against what the host actually answers, the same re-check §12 step 2 already
   does by hand.
 * **Merge strategy** (merge commit vs. squash, and whether the source branch is deleted on merge) is a
-  project fact: `project_params.md` ("Merge strategy"). It changes the cleanup steps — see
-  `field-notes.md` §5, and note that this GitLab CE requires an explicit `sha=` on the merge call.
+  project fact: `project_params.md` ("Merge strategy"). It changes the cleanup steps — the **`mr_merge`**
+  MCP tool reads the merge sha itself and reports whether the source branch was removed, so an Architect
+  never composes the merge call by hand or guesses at branch cleanup.
 
 ## 7. Creating Work Items **(referenced by number — keep)**
 
@@ -594,7 +634,7 @@ design.
     instead of blocked on a new label.
 
   Its origin — the Task or MR discussion it came out of — is named in its description as a plain `#N`
-  reference, never a closing keyword (`field-notes.md` §5).
+  reference, never a closing keyword (§6 above).
 * **Who creates one.** The Architect, like every other work item named in this section — never the
   execution role that found the loose end. An execution role that surfaces one returns it in its final
   message, exactly the way it returns a question (§11); it does not create the item itself, because its
@@ -746,9 +786,99 @@ state and writing it swaps the identity of every other concurrent session.
   armed and removed together). A bare `Glob` with no `path` override and a pattern naming no path segment
   (e.g. a plain extension filter from the project root) is a known, accepted gap — it can enumerate a PAT
   file's own path, never its content; see that hook's own header comment.
-* Those seven are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`commit-message-guard.cjs`** (PreToolUse, matcher `Bash`) **denies** a `git commit` invocation whose
+  statically-known new message text — from `-m`/`--message`, `-F`/`--file` (read from disk), or the
+  bundled `-am` idiom — carries a closing-keyword reference next to an item reference, the commit-time
+  counterpart of the merge-time/CI-pipeline checks named in `manifesto.md` §6/§7's own workflow bullets
+  and §6 above. Reusing the guard script's own derived keyword pattern (never a second,
+  hand-copied vocabulary), it does NOT resolve `-C`/`-c`/`--reuse-message`/`--reedit-message`/`--fixup`,
+  nor an editor-based commit with no message flag at all, to text — those reuse or hand off to an
+  existing/interactive message the after-commit channels remain the backstop for; see that hook's own
+  header comment for the full, deliberately bounded list of what is and is not scanned. Wired
+  **unconditionally**, like `bash-host-guard.cjs` — it has nothing to do with `tooling/mcp-gitlab/`
+  adoption either way (`git` is `gitlab-fence.cjs`'s own one deliberate carve-out), so it is never gated
+  on a committed `.mcp.json`.
+* Those eight are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any **project-specific** hook beyond them is recorded in `project_params.md`
   ("Project-specific hooks"), including what it blocks.
+
+**Boundary vs. detector — how a gap in one of the guards above is judged.** Every guard here protects
+some property — a rule GitLab, this project's tracker, or the host machine must never actually end up
+violating. Where a property has more than one guard standing in front of it, exactly one of them is its
+**boundary**: the leg positioned at the last point before the property could actually be violated, so a
+gap in it IS the underlying defect, not a warning about one. Every other guard in front of that same
+property is an **early detector**: it catches the identical mistake earlier, while it is still cheap to
+fix, but a gap in a detector costs only lost time — the mistake it missed is still stopped by the
+boundary standing behind it. A property can also have no boundary at all — a single guard standing
+alone, nothing behind it — and that guard is then held to boundary rigor by necessity; the absence of a
+second leg is itself worth recording, never quietly assumed away.
+
+**The review consequence, stated so it is usable (`reviewer/SKILL.md` §5):** a documented gap in
+a detector is never, on its own, grounds for a Blocker/Critical review finding — the property it watches
+is still enforced by its own boundary, so the cost of the gap is a slower catch, not a live defect. A gap
+in a boundary is the opposite: it IS the defect, held to the review process's ordinary severity rules for
+a real bug, same as any other.
+
+**Worked example — a closing keyword never landing an unintended close.** The record of an earlier round
+having gotten this backwards, so the model is not restated in the abstract alone: a commit-time guard was
+once fought over as though it were this property's boundary, at the cost of several rework rounds spent
+hardening a leg whose actual job was only to catch the mistake early. The boundary is `mr_merge` (§6): it
+re-fetches the MR's own title/description AND every commit in the range and refuses the merge on a hit,
+and it is the boundary because a commit sitting on a task branch is inert — GitLab acts on a closing
+keyword only once that text reaches the default branch, and the only route there for a dispatched agent
+is the merge call itself (a project that also allows a human web-UI merge or a direct push records that
+as a separate, deliberately out-of-scope route of its own — this file does not assume either is closed
+off). Three legs sit in front of it, each an early detector for the identical property, cheaper in
+ascending order of what a miss costs: `mr_create`/`mr_update`'s own closing-keyword check catches a
+keyword the instant it is typed into a title or description, before the MR exists in that form at all;
+the commit-time hook above catches one typed into a commit message, before the commit itself exists, so
+a miss there costs a re-typed line, never an amend; a project's own CI pipeline check, where one is
+wired (`project_params.md`, "Quality gate commands"), catches whatever both missed, once a pipeline
+actually runs. None of the three needs to be complete for the property to hold — `mr_merge` still refuses
+the merge if every one of them misses — so a documented, bounded gap in any of them (the deliberately
+incomplete wrapper/launcher list the commit-time hook's own header keeps, for instance) is accepted as
+exactly what it is: slower feedback, never a live risk of a wrongly closed item.
+
+**The guards named above, classified the same way:**
+* `gitlab-fence.cjs`'s `glab`/`curl`/`wget` denial, and its own secrets-path leg together with
+  `gitlab-secrets-file-fence.cjs`, are each a **boundary with no detector in front of them** — nothing
+  downstream re-checks whether a raw `glab`/`curl`/`wget` mutation or a leaked token already happened, so
+  there is nothing positioned to catch either one *later*. The guard itself is the entire defense for the
+  property it names, and a gap in it — a launcher/wrapper shape it fails to resolve, a path it fails to
+  recognize — is the defect itself, which is why both have gone through several rounds of hardening
+  (`command-resolve.cjs`'s extraction, e.g.) rather than being accepted as a known gap the way a
+  detector's gaps are. The one documented exception stays a non-breach, not a gap: `gitlab-secrets-file-fence.cjs`
+  letting a bare `Glob` enumerate a PAT file's own *path* is outside the property this guard actually
+  protects (the file's *content* never appearing in the transcript), never a hole in it.
+* `bash-host-guard.cjs` is the same shape — **a boundary with no detector** — because its whole value is
+  stopping the offending `find` process from ever being spawned (its own header comment says so
+  directly); once it runs, the cost (orphaned handles, a pinned core, until the host is cleaned up by
+  hand or rebooted — `field-notes.md` §10) is already paid, and there is no cheaper, earlier catch that
+  could have been missed instead.
+* `session-hygiene.cjs` is a **boundary only for the path it actually gates**: a `Skill` tool call inside
+  an interactive session. Its own header names it "Layer 3, the only hard gate" of the one-session-one-role
+  contract, standing behind two textual layers (the manifesto §8 preflight instruction, each role's own
+  `SKILL.md` §0) that are its detectors — cheap, immediate, but unenforced, so a role that skips its own
+  self-check is still stopped by the hook. **A dispatched sub-session is a different, and honestly
+  weaker, case**: it never calls the `Skill` tool at all — its role loader reads `SKILL.md` directly
+  (§11's own mechanic, precisely because a sub-session shares the dispatching session's transcript
+  lineage) — so `session-hygiene.cjs` never fires for it, and there is no mechanical boundary standing
+  behind the sub-session's own step-0 preflight in that path, on the one route that path actually uses.
+  Per the "no boundary at all" rule stated earlier in this section, that preflight is therefore not a
+  detector at all — a detector implies a boundary standing behind it, and here there is none — it **is**
+  the boundary, held to boundary rigor by necessity: a gap in it (a bugged self-check, or the instruction
+  skipped outright) is the underlying defect, not a cheap early catch, and is recorded here rather than
+  left to be assumed as strong as the interactive path, since it is not.
+* The commit-time closing-keyword guard (`commit-message-guard.cjs`) and the MCP-side closing-keyword
+  checks inside `mr_create`/`mr_update` are **detectors** for the closing-keyword property, exactly as the
+  worked example above states; `mr_merge`'s own check is that property's boundary.
+* `work_item_create`'s follow-up-origin check (§7's "named as a plain `#N` reference, never a closing
+  keyword") does not fit this duality at all, and is recorded here as such rather than forced into a
+  slot it does not belong in: an Issue/Task description is never scanned by GitLab for closing references
+  the way an MR or a commit message is, so the check protects a documentation/provenance convention, not
+  a property that has a boundary standing behind it. A gap in it is an ordinary convention violation, at
+  whatever severity the finding itself actually warrants — never inflated on the theory that a "detector"
+  is missing its "boundary" when no boundary was ever at stake.
 
 ## 11. Orchestrated Dispatch (sub-session pipeline) **(referenced by number — keep)**
 

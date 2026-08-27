@@ -4,7 +4,7 @@
  * server Issue #248). The merge gate as one refusable call: every applicable
  * leg is checked by the machine at call time — head pipeline green,
  * approval label(s) present, zero unresolved threads (COUNTED, never read
- * off `blocking_discussions_resolved` — field-notes.md §5), no closing
+ * off `blocking_discussions_resolved`), no closing
  * keyword in EITHER channel GitLab scans (title/description AND every
  * commit message in the range), and an explicit full 40-character `sha`
  * read from the MR itself. Un-drafting happens INSIDE this call, only after
@@ -35,7 +35,7 @@
  * Oracle line, not "every leg batch-reported at once".
  *
  * SOURCE-BRANCH REMOVAL AND LOCAL GIT CLEANUP ARE REPORTED, NEVER PERFORMED
- * (Out of scope: "Anything git-side"; field-notes.md §5: the remote branch
+ * (Out of scope: "Anything git-side": the remote branch
  * may already be gone if the project/MR is configured to remove it on
  * merge, and the LOCAL branch always needs its own cleanup regardless).
  * This tool's success result surfaces whatever GitLab's own merge response
@@ -113,6 +113,9 @@ module.exports = {
       try {
         const res = await client.rest({ method: 'GET', path: basePath });
         mr = res.json;
+        // New field read here? scripts/contract-check.cjs's
+        // violationsForRest* / violationsForWorkItems* must be re-derived
+        // (see that file's own header) — #289 rework r3, line 513.
       } catch (err) {
         return refusal('mr-state', `could not fetch MR !${a.mrIid}: ${err.message}`);
       }
@@ -152,19 +155,22 @@ module.exports = {
         }
       }
 
-      // ---- leg: zero unresolved threads, COUNTED (field-notes.md §5) -----
+      // ---- leg: zero unresolved threads, COUNTED -----
       let discussions;
       try {
         discussions = await fetchAllPages(client, `${basePath}/discussions`);
       } catch (err) {
         return refusal('unresolved-threads', `could not fetch MR !${a.mrIid}'s discussions: ${err.message}`);
       }
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #292.
       const discussionReport = countUnresolvedDiscussions(discussions);
       if (discussionReport.unresolvedCount > 0) {
         return refusal(
           'unresolved-threads',
           `MR !${a.mrIid} has ${discussionReport.unresolvedCount} unresolved discussion thread(s) — counted from the ` +
-            'discussions list, never read off blocking_discussions_resolved (field-notes.md §5).',
+            'discussions list, never read off blocking_discussions_resolved.',
           { discussionReport },
         );
       }
@@ -200,7 +206,7 @@ module.exports = {
       if (mr.draft === true) {
         const newTitle = String(mr.title || '').trim().replace(DRAFT_STRIP_RE, '');
         if (containsNul(newTitle)) {
-          return refusal('undraft', 'the un-drafted title would contain a NUL byte (field-notes.md §4 invariant 1).');
+          return refusal('undraft', 'the un-drafted title would contain a NUL byte.');
         }
         let undraftRes;
         try {
@@ -230,8 +236,8 @@ module.exports = {
       }
 
       const merged = mergeRes.json || {};
-      // Reported, never performed (Out of scope: "Anything git-side";
-      // field-notes.md §5): whatever GitLab's own response says about
+      // Reported, never performed (Out of scope: "Anything git-side"): whatever
+      // GitLab's own response says about
       // source-branch removal, surfaced as-is — this tool never checks
       // whether the remote branch still exists and never touches the local
       // one.
@@ -247,7 +253,7 @@ module.exports = {
               `OK: mr_merge merged !${a.mrIid} (state: ${merged.state}, merge_commit_sha: ${merged.merge_commit_sha}, ` +
               `undrafted: ${undrafted}, sourceBranchRemovalFlag: ${sourceBranchRemovalFlag}). Local branch cleanup and ` +
               'confirming the remote branch is actually gone are NOT performed by this tool (git-side, out of scope) — ' +
-              'check before assuming either way (field-notes.md §5).',
+              'check before assuming either way.',
           },
         ],
       };

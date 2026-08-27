@@ -4,16 +4,16 @@
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
  * description assembly from validated parts, source-branch naming
  * validation (delegated to policy.cjs's own patterns, never a second copy),
- * inline-thread `position` object construction (field-notes.md §4), and
- * paginated unresolved-discussion counting (field-notes.md §5: count
- * threads, never trust `blocking_discussions_resolved`).
+ * inline-thread `position` object construction, and paginated
+ * unresolved-discussion counting (COUNT threads, never trust
+ * `blocking_discussions_resolved`).
  *
  * #256 adds `checkClosingKeywordsInCommits`, behind mr_merge's own
  * "no closing keyword in EITHER channel" leg: the title/description channel
  * already reuses closing-keywords.cjs's `checkClosingKeywords` directly
  * (mr_create/mr_update's own precedent), but that function only ever
  * scanned a title+description pair — the second channel GitLab scans
- * independently (field-notes.md §5's own closing sub-bullet: "the MR itself
+ * independently (workflow.md §6's own closing-keyword rule: "the MR itself
  * ... AND the messages of the commits it merges") is every commit message in
  * the range, which this file's own `fetchAllPages` already knows how to
  * page through. Reuses `closing-keywords.cjs`'s own exported `buildHitRegex`
@@ -110,7 +110,7 @@ function validateSourceBranchName(branch) {
 }
 
 // ---------------------------------------------------------------------------
-// Inline (positioned) thread position object — field-notes.md §4: built from
+// Inline (positioned) thread position object — built from
 // the MR's OWN diff_refs, never guessed or left partially filled. This
 // function does no network I/O of its own; the caller fetches diff_refs
 // (GET .../merge_requests/:iid) and passes it in.
@@ -170,7 +170,7 @@ async function fetchAllPages(client, reqPath, query) {
 }
 
 // ---------------------------------------------------------------------------
-// Unresolved-thread counting — field-notes.md §5: COUNT threads, never trust
+// Unresolved-thread counting — COUNT threads, never trust
 // `blocking_discussions_resolved` (unconditionally true unless the project
 // enforces all-discussions-resolved-before-merge, project_params.md §5).
 // ---------------------------------------------------------------------------
@@ -181,7 +181,7 @@ async function fetchAllPages(client, reqPath, query) {
  * `resolvable: true`; it counts as still OPEN when at least one resolvable
  * note also has `resolved: false`. This function never reads
  * `blocking_discussions_resolved` — it does not even accept that field as an
- * input, so it cannot be accidentally trusted (field-notes.md §5).
+ * input, so it cannot be accidentally trusted.
  */
 function countUnresolvedDiscussions(discussions) {
   const list = Array.isArray(discussions) ? discussions : [];
@@ -205,8 +205,8 @@ function countUnresolvedDiscussions(discussions) {
 
 // ---------------------------------------------------------------------------
 // Closing-keyword scan across a commit range — mr_merge's own "no closing
-// keyword in EITHER channel" leg (#256, field-notes.md §5's closing
-// sub-bullet). `commits` is the raw array
+// keyword in EITHER channel" leg (#256, workflow.md §6's closing-keyword
+// rule). `commits` is the raw array
 // `GET .../merge_requests/:iid/commits` returns (paginated via
 // `fetchAllPages` by the caller). Reuses closing-keywords.cjs's own
 // `buildHitRegex()` — never a second copy of KEYWORD_RE/REF_RE — and applies

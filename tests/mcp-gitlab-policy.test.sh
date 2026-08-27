@@ -521,6 +521,44 @@ assert_contains "naming: accepted release branch" '"ok":true' "$CLI_OUT"
 run_cli release-branch chore/release-2.0.0
 assert_contains "naming: refused release branch (missing v)" '"ok":false' "$CLI_OUT"
 
+run_cli revendor-branch chore/agent-core-v2.0.0
+assert_contains "naming: accepted re-vendor branch" '"ok":true' "$CLI_OUT"
+run_cli revendor-branch chore/agent-core-2.0.0
+assert_contains "naming: refused re-vendor branch (missing v)" '"ok":false' "$CLI_OUT"
+
+# =====================================================================
+# validateBranchName (#312) — the ONE shared validator branch_create/
+# mr_create both call: task-branch/release-branch behave unchanged with no
+# naming declared, the shipped re-vendor default (tooling/apply.sh's own
+# branch name) is accepted, a project-declared naming["extra-branches"]
+# pattern is accepted, and a genuinely malformed name is still refused with
+# every tried pattern enumerated.
+# =====================================================================
+run_cli branch-name task/312-open-branch-naming
+assert_contains "branch-name: task branch accepted, nothing declared" '"ok":true' "$CLI_OUT"
+assert_contains "branch-name: task branch matched task-branch" '"matched":"task-branch"' "$CLI_OUT"
+
+run_cli branch-name chore/release-v2.0.0
+assert_contains "branch-name: release branch accepted, nothing declared" '"ok":true' "$CLI_OUT"
+assert_contains "branch-name: release branch matched release-branch" '"matched":"release-branch"' "$CLI_OUT"
+
+run_cli branch-name chore/agent-core-v2.0.0
+assert_contains "branch-name: shipped re-vendor default accepted" '"ok":true' "$CLI_OUT"
+assert_contains "branch-name: re-vendor branch matched re-vendor-branch" '"matched":"re-vendor-branch"' "$CLI_OUT"
+
+run_cli branch-name totally-not-a-conventional-branch
+assert_contains "branch-name: malformed name refused" '"ok":false' "$CLI_OUT"
+assert_contains "branch-name: refusal enumerates task-branch tried" 'task-branch (' "$CLI_OUT"
+assert_contains "branch-name: refusal enumerates release-branch tried" 'release-branch (' "$CLI_OUT"
+assert_contains "branch-name: refusal enumerates re-vendor-branch tried" 're-vendor-branch (' "$CLI_OUT"
+
+run_cli branch-name feature/custom-thing '{"extra-branches":["^feature\/[a-z-]+$"]}'
+assert_contains "branch-name: declared extra pattern accepted" '"ok":true' "$CLI_OUT"
+assert_contains "branch-name: declared extra matched extra-branch[0]" '"matched":"extra-branch[0]"' "$CLI_OUT"
+
+run_cli branch-name feature/custom-thing
+assert_contains "branch-name: same name refused when nothing declared" '"ok":false' "$CLI_OUT"
+
 # =====================================================================
 # depends-on — serializer and parser round-tripping, plus one accepted and
 # one refused entry.

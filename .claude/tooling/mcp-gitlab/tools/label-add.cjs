@@ -14,8 +14,8 @@
  *
  * NEVER A FULL LABEL SET — this tool takes exactly one "label" string, not
  * an array: no tool anywhere in this family accepts a full label set
- * (#253's own Scope line), so field-notes.md §1's clobbering failure mode
- * is removed by absence, not by a check. The underlying write is still a
+ * (#253's own Scope line), so the clobbering failure mode workflow.md §3
+ * warns against is removed by absence, not by a check. The underlying write is still a
  * single additive REST PUT (`add_labels`), never `labels=`.
  *
  * ARCHITECT-ONLY: workflow.md §3 makes every execution role read-only on

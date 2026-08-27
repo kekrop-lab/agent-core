@@ -62,6 +62,10 @@ module.exports = {
         body: { resolved: true },
       });
 
+      // New field read here? scripts/contract-check.cjs's violationsForRest* /
+      // violationsForWorkItems* must be re-derived (see that file's own
+      // header) — #294 (this read is a subset of rest-mr-discussions's own
+      // checked fields).
       const stillOpen = Array.isArray(res.json.notes) && res.json.notes.some((n) => n && n.resolvable === true && n.resolved !== true);
       if (stillOpen) {
         return refusal(`GitLab reports discussion ${a.discussionId} still has an unresolved note after this call.`);

@@ -3,7 +3,8 @@
  * tools/mr-thread-create.cjs — the "mr_thread_create" tool (#255, child of
  * the mcp-gitlab server Issue #248). Creates one MR discussion thread,
  * either positioned (inline, anchored to a diff line) or file-level
- * (unpositioned) — field-notes.md §4, the proven byte-safe recipe.
+ * (unpositioned) — docs/gitlab-field-lessons.md documents the shell-era
+ * recipe this tool replaces.
  *
  * The known failure this whole family exists to close: `glab api -f
  * "position[...]=..."` does NOT error on a malformed nested position — it
@@ -15,7 +16,7 @@
  * unpositioned note (`type: null`) fails this call outright, even though the
  * POST itself already succeeded and cannot be undone by this tool. Reporting
  * success for a silently-dropped anchor is exactly the defect this exists to
- * prevent (field-notes.md §4 invariant 5).
+ * prevent.
  *
  * The `position` object is built from the MR's OWN `diff_refs` (fetched
  * here, GET .../merge_requests/:iid), never guessed — tools/lib/mr-support.cjs's
@@ -43,7 +44,7 @@ module.exports = {
     'Creates one MR discussion thread. Give "position" for an inline thread anchored to a diff line (built ' +
     'from the MR\'s own diff_refs); omit it for a file-level (unpositioned) thread. When "position" is given, ' +
     'the created note\'s type MUST come back as DiffNote — a plain unpositioned note (type: null) fails this ' +
-    'call, since that means the anchor was silently dropped (field-notes.md §4 invariant 5).',
+    'call, since that means the anchor was silently dropped.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -71,7 +72,7 @@ module.exports = {
     if (!Number.isInteger(a.mrIid) || a.mrIid <= 0) return refusal('"mrIid" must be a positive integer.');
     if (typeof a.body !== 'string' || a.body.trim() === '') return refusal('"body" is required.');
     if (a.body.indexOf(NUL) !== -1) {
-      return refusal('body must not contain a NUL byte (field-notes.md §4 invariant 1).');
+      return refusal('body must not contain a NUL byte.');
     }
 
     return ctxLib.asToolResult(async () => {
@@ -86,6 +87,9 @@ module.exports = {
         } catch (err) {
           return refusal(`could not fetch the MR's diff_refs: ${err.message}`);
         }
+        // New field read here (mrRes.json)? scripts/contract-check.cjs's
+        // violationsForRest* / violationsForWorkItems* must be re-derived
+        // (see that file's own header) — #289 rework r3, line 181.
         const positionResult = buildPosition(mrRes.json.diff_refs, a.position);
         if (!positionResult.ok) return refusal(`(${positionResult.rule}) ${positionResult.reason}`);
         position = positionResult.position;
@@ -112,7 +116,7 @@ module.exports = {
         return refusal(
           `an inline anchor was requested but the created note (discussion ${res.json.id}) came back as ` +
             `type=${createdNote ? JSON.stringify(createdNote.type) : 'undefined'}, not "DiffNote" — the anchor was ` +
-            'silently dropped by the server (field-notes.md §4 invariant 5). The note WAS created — resolve or ' +
+            'silently dropped by the server. The note WAS created — resolve or ' +
             'delete it by hand if it is now a stray unpositioned note.',
         );
       }
