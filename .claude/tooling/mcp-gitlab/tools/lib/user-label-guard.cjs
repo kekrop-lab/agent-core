@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/user-label-guard.cjs — the structural-family refusal shared by
  * `label_add` and `label_remove` (#253). Neither tool creates or destroys a

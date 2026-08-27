@@ -1038,6 +1038,25 @@ with a real `claude -p` tool call — never derived from documentation), not ass
     release branch) now runs with the same publish credential a tag pipeline carries, days before that
     credential's own job (`publish-release`, gated on `$CI_COMMIT_TAG`) would ever use it — accepted as
     the tradeoff of choosing (a) over (b), not a free win.
+* **Release-branch push authority (`workflow.md` §12's "who pushes to the release branch" bullet;
+  checklist steps 2 and 9, dispatched to Tech-Writer).** The `chore/release-v*` protected-branch rule
+  recorded just above (`push_access_levels`/`merge_access_levels` both `40`, Maintainer) sits above every
+  execution identity, all Developer (§7) — Tech-Writer included. Steps 2 and 9 are the ones this project
+  actually dispatches onto that branch (steps 3-4 do not apply here, `workflow_overrides.md` §12).
+  **The Architect performs the push to the release branch; a role dispatched for either step commits its
+  work and returns (Task #320).** The Architect holds Owner (50) on this project, clearing the Maintainer
+  (40) bar with room to spare.
+  * **The alternative considered and rejected: lowering `push_access_level` to Developer.** An early
+    draft of Task #320 argued against this on the grounds that it would expose every protected CI/CD
+    variable — `PUBLIC_PUBLISH_TOKEN` included — to release-branch pipelines. **That reasoning is wrong,
+    and is corrected here rather than carried forward:** a protected variable reaches a pipeline because
+    the *ref* is protected, not because of who may push to it — the exposure recorded above (the
+    "accepted cost" under `CONTRACT_CHECK_TOKEN`) was created the moment `chore/release-v*` was protected
+    at all, and lowering `push_access_level` alone would leave the branch protected and change that
+    exposure not one bit. **The actual reason the Architect-pushes option was chosen instead:** it is
+    documentation-only — this same Task changes nothing live — whereas lowering `push_access_level` is a
+    live project-settings mutation, Owner-only and a separate authorization from any one release, out of
+    this Task's scope.
 * **Release-branch hardening — protected tags (`workflow.md` §12):** a protected-tag rule for pattern
   `v*` exists on project `3` with `create_access_levels` = access level 30 ("Developers + Maintainers").
   Tag creation is **not** restricted to the Architect — every execution identity (all Developer per §7)

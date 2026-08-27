@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * tools/report-finalize.cjs — `report_finalize`: fills a Task's open report
  * with the mined fields (route/timing/review/qa/pipelines/code — computed

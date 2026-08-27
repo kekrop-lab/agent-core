@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # post-mr-note — sh + curl poster for a GitLab merge-request discussion note
 # (plain, or inline/anchored as a real DiffNote), with a MANDATORY
@@ -165,6 +165,19 @@
 #   front of the call as shown above. Sent as an HTTP header via a curl -K
 #   config read from stdin, never as a curl argument — argv is world-readable
 #   on the host.
+#
+#   Classified human-only, Task #318 — no self-resolving PAT-file fallback
+#   here on purpose, unlike tooling/sync-instructions.sh /
+#   tooling/milestone-reconcile.sh / tooling/merge-gate-legs.sh /
+#   tooling/closing-keyword-guard.sh. This script's five invariants (the
+#   byte-safe MR-note recipe) are fully covered, for every AGENT role, by the
+#   `mr_thread_create` / `mr_thread_reply` MCP tools (see
+#   `docs/mcp-coverage-matrix.md` §4 / §8 — "the human escape hatch only").
+#   No role's SKILL.md or agent-def instructs it to run this script; it
+#   remains only as the documented recipe for a human operating at a
+#   terminal without the MCP server (`docs/gitlab-field-lessons.md`). If a
+#   future change makes an agent run this script directly, give it the same
+#   PAT-file fallback then — not preemptively, on a script no agent runs.
 #
 # Prints, in order: which mode ran and against which MR; on creation, the new
 # note's id, type and the HTTP status; the post-verify result. Exits non-zero

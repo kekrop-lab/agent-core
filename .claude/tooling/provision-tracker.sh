@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -63,6 +63,26 @@
 #   GITLAB_TOKEN — required for a real run (a PAT with `api` scope on the
 #   target project). Never pass a token on the command line; export it, or
 #   inline it in front of the call as shown above.
+#
+#   Classified human-only, Task #318 — no self-resolving PAT-file fallback
+#   here on purpose. Rework note (rework r1): the reason first written here
+#   was wrong — it claimed the PAT file "does not exist yet" at this point,
+#   but README.md's own mandatory order puts Step 7 (provisioning the agent
+#   identities, i.e. the PAT files) BEFORE Step 8 (this script); the PAT
+#   file is already on disk by the time an operator reaches this step. The
+#   true reason is this script's own design intent, already stated above
+#   ("Why a script and not 'the agent does it on first run'"): every one of
+#   README.md's numbered Steps 1-8 is addressed to, and performed by, a
+#   human operator directly in their own terminal — Step 8's own usage
+#   block reads `GITLAB_TOKEN=<your-pat> tooling/provision-tracker.sh ...`,
+#   a command to copy-paste, not an instruction to a role. No role's
+#   SKILL.md, agent-def or slash command ever names this script. On an
+#   already-provisioned project (this one included) an agent never needs
+#   it either: `labels_ensure` (the MCP tool, idempotent, additive-only,
+#   same label set) is the agent-facing equivalent for any later label
+#   addition. If a future change makes an agent invoke this script
+#   directly, give it the same PAT-file fallback then — not preemptively,
+#   on a script no agent runs today.
 #
 # Requires: bash, curl, coreutils. No jq/python — the only JSON parsing needed
 # is pulling label names out of a list response.

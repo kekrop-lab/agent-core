@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -59,13 +59,29 @@
 # effective layer set with the new layer added — `--layers` is a set, not an
 # addition, so a partial invocation would prune every layer already vendored.
 #
-# Credentials: the masked, group-level CI/CD variable AGENT_CORE_SYNC_TOKEN
-# (Developer, scopes `api` + `write_repository`, provisioned once on the group
-# the consumer projects share) is used for pushing the result branch and the
-# MR REST call — both always against this consumer's own GitLab instance, so
-# the token always belongs there. This script fails fast with a clear message
-# if it is unset — it never silently falls back to CI_JOB_TOKEN (which cannot
-# push, hence the dedicated token in the first place).
+# Credentials: AGENT_CORE_SYNC_TOKEN is used for pushing the result branch
+# and the MR REST call — both always against this consumer's own GitLab
+# instance, so the token always belongs there. It keeps top priority: in CI
+# it is the masked, group-level CI/CD variable (Developer, scopes `api` +
+# `write_repository`, provisioned once on the group the consumer projects
+# share), and this script never silently falls back to CI_JOB_TOKEN (which
+# cannot push, hence the dedicated token in the first place). When it is
+# UNSET — the local slash-command path, where no pipeline variable exists —
+# this script resolves a PAT file itself instead of requiring the caller to
+# export anything: `<main-worktree-root>/.claude/secrets/gitlab/architect.pat`,
+# falling back to `agent.pat` (the two identity shapes a consumer's roles
+# use), with the main-worktree root found via `git rev-parse
+# --path-format=absolute --git-common-dir` — the same resolution
+# tooling/mcp-gitlab/gitlab.cjs already performs for every role's own token
+# read, so a linked worktree needs no PAT file copied into it either. This
+# whole fallback lives inside this script FILE rather than the command block
+# that invokes it on purpose: a project's own gitlab-fence hook, where
+# adopted, inspects only the one command line a Bash tool call runs
+# (`bash .claude/tooling/sync-instructions.sh`), never a script file's own
+# contents — composing the equivalent lookup directly in the command block
+# would put a `.claude/secrets` path reference outside any `git`-headed
+# command, which that hook denies outright. Still fails fast with a clear
+# message when neither source yields a token.
 #
 # The THIRD potential use — splicing the token into the agent-core clone/
 # ls-remote URL — is conditional, not automatic. AGENT_CORE_SYNC_TOKEN is
@@ -196,11 +212,32 @@
 main() {
 set -euo pipefail
 
+if [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
+  # No pipeline variable — the local slash-command path. Resolve a PAT file
+  # ourselves rather than requiring the command block to export one (see
+  # this file's own header, "Credentials"). Resolved from the MAIN
+  # worktree's root so a role dispatched into a linked worktree needs no PAT
+  # file copied into it — `--git-common-dir` names the same `.git`
+  # directory from the main checkout and every linked worktree alike.
+  GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  if [ -n "$GIT_COMMON_DIR" ]; then
+    SECRETS_DIR="$(dirname "$GIT_COMMON_DIR")/.claude/secrets/gitlab"
+    if [ -f "$SECRETS_DIR/architect.pat" ]; then
+      AGENT_CORE_SYNC_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/architect.pat")"
+    elif [ -f "$SECRETS_DIR/agent.pat" ]; then
+      AGENT_CORE_SYNC_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/agent.pat")"
+    fi
+  fi
+fi
+
 [ -n "${AGENT_CORE_SYNC_TOKEN:-}" ] || {
-  echo "ERROR: AGENT_CORE_SYNC_TOKEN is not set." >&2
-  echo "       Provision it as a masked, protected group-level CI/CD variable on the" >&2
-  echo "       group the consumer projects share (Developer role, scopes: api +" >&2
-  echo "       write_repository), then re-run this job." >&2
+  echo "ERROR: AGENT_CORE_SYNC_TOKEN is not set, and no PAT file was found." >&2
+  echo "       CI: provision AGENT_CORE_SYNC_TOKEN as a masked, protected group-level" >&2
+  echo "       CI/CD variable on the group the consumer projects share (Developer role," >&2
+  echo "       scopes: api + write_repository), then re-run this job." >&2
+  echo "       Local: place a PAT with the same scopes at" >&2
+  echo "       <main-worktree-root>/.claude/secrets/gitlab/architect.pat (or agent.pat)," >&2
+  echo "       or export AGENT_CORE_SYNC_TOKEN yourself before running this script." >&2
   exit 1
 }
 

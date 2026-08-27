@@ -1196,6 +1196,14 @@ the manual `/clear`-per-role flow stays valid.
   plus whether the release tag pattern is a **protected** ref (so an execution identity cannot cut a
   release on its own), are recorded in `project_params.md` the same way §6's other platform-enforced legs
   already are — **enforced**, **not enforceable here**, or **deliberately off** — never left implicit.
+* **Who pushes to the release branch.** A release branch can be protected above the identities its own
+  execution roles hold — the same fact `project_params.md` records for its push/merge access levels,
+  alongside the tag-protection fact just above. Where that is so, a role dispatched for a checklist step
+  that commits on the release branch (steps 2, 3, 4 and 9 below) commits its work and returns; it does
+  not push, and it is told so before it starts rather than discovering it against a rejected push.
+  **The Architect performs the push to the release branch** in that case — the same authority already
+  dispatching this checklist. Where a project's release branch carries no such protection, this bullet is
+  inert and every role pushes its own commits as usual (§4-§5).
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document — and re-check the merge-gate

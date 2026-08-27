@@ -207,6 +207,10 @@ merges, the decision has already been skipped past rather than made.
 
 ### Results
 
+**MCP tool changes require a session restart** — any fix to `.claude/tooling/mcp-gitlab/` lands inert
+until the session (and its MCP server process) restarts and reloads the modules (see `field-notes.md`
+§12). This applies whether adoption notes are present or not.
+
 * **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
   left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —
   see `tooling/sync-instructions.sh`'s own header). No adoption notes and no new-layer report to review

@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -23,12 +23,16 @@ or fix that script grows reaches both entry points for free (the trampoline cont
 * The working tree is **clean**. `tooling/apply.sh` (called by `sync-instructions.sh`) refuses a
   dirty tree and **switches branches** (to `chore/agent-core-<tag>`, created off current HEAD) —
   commit or stash first, and expect to end up on that branch when this finishes.
-* You have a GitLab token for this project's host with `api` + `write_repository` scopes, **supplied
-  inline in the same shell invocation** as `AGENT_CORE_SYNC_TOKEN` or `GITLAB_TOKEN` — never via
-  `glab auth login` or `glab config set token` (see `field-notes.md` §6 for why). Ambient `glab`
-  authentication, if configured in the shared, user-global glab config, is a fallback; the expected
-  setup is always inline. Your own git identity is also configured in this working copy (`git config
-  user.name` / `user.email`) — both are read below, never left to a generic placeholder.
+* A GitLab token for this project's host, with `api` + `write_repository` scopes, is available to
+  `.claude/tooling/sync-instructions.sh` **itself** — the script resolves it, this command never
+  does. It tries, in order: the `AGENT_CORE_SYNC_TOKEN` environment variable (already exported in
+  this shell, if you have one), then a PAT file at
+  `<main-worktree-root>/.claude/secrets/gitlab/architect.pat`, falling back to `agent.pat`. If
+  neither is available, the script fails with a clear message naming both — set up one of them
+  first. Never `glab auth login` / `glab config set token`: that writes the shared, user-global
+  `glab` config and silently swaps the identity every other concurrent session's `glab` calls run
+  under (`field-notes.md` §6). Your own git identity is also configured in this working copy
+  (`git config user.name` / `user.email`) — both are read below, never left to a generic placeholder.
 
 ## What it does
 
@@ -57,63 +61,80 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-# --- 1. Local credential — YOUR personal token, never the CI-only group
-#        variable (AGENT_CORE_SYNC_TOKEN as a CI/CD variable is scoped to
-#        pipelines; using it here would be reading a secret this session has
-#        no business touching). Needs api + write_repository scopes. -------
-if [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
-  if [ -n "${GITLAB_TOKEN:-}" ]; then
-    AGENT_CORE_SYNC_TOKEN="$GITLAB_TOKEN"
-  else
-    TOKEN_LINE="$(glab auth status --show-token 2>&1 | grep -m1 'Token found:' || true)"
-    AGENT_CORE_SYNC_TOKEN="$(printf '%s' "${TOKEN_LINE#*Token found: }" | tr -d '\r\n')"
-  fi
-fi
-[ -n "$AGENT_CORE_SYNC_TOKEN" ] || {
-  echo "ERROR: no local GitLab token found." >&2
-  echo "       Export AGENT_CORE_SYNC_TOKEN or GITLAB_TOKEN yourself, inline in the same shell" >&2
-  echo "       invocation that runs this command. This is YOUR personal token (api +" >&2
-  echo "       write_repository scopes) — never the CI-only group variable of the same name," >&2
-  echo "       and never 'glab auth login'/'glab config set token': that writes the shared," >&2
-  echo "       user-global glab config and silently swaps the identity every other concurrent" >&2
-  echo "       session's glab calls run under (field-notes.md §6)." >&2
-  exit 1
-}
-export AGENT_CORE_SYNC_TOKEN
-
-# --- 2. CI-shaped environment, derived from THIS working copy's own remote
-#        via glab (glab resolves the host/project from cwd —
-#        docs/gitlab-field-lessons.md). No AGENT_CORE_CI_SERVER_URL override: unlike a CI job running
+# --- 1. CI-shaped environment, derived from THIS working copy's own `origin`
+#        remote via `git` — the one binary a gitlab-fence hook, where
+#        adopted, never denies (`field-notes.md`'s "Carve-out: git, and only
+#        git"). No AGENT_CORE_CI_SERVER_URL override: unlike a CI job running
 #        inside a docker container, this session talks to the real,
 #        externally-reachable GitLab host directly, same as CI_SERVER_URL
-#        derived below. -----------------------------------------------------
-PROJECT_JSON="$(glab api "projects/:id")" || {
-  echo "ERROR: 'glab api projects/:id' failed — did you export GITLAB_TOKEN?" >&2
-  echo "       The script accepts AGENT_CORE_SYNC_TOKEN for the sync operation, but glab" >&2
-  echo "       reads GITLAB_TOKEN specifically for its API calls. Export GITLAB_TOKEN inline" >&2
-  echo "       in the same shell invocation as this command." >&2
+#        derived below. The local credential is NOT resolved here at all —
+#        `.claude/tooling/sync-instructions.sh` (step 4 below) resolves its
+#        own token itself when AGENT_CORE_SYNC_TOKEN is unset (see
+#        "Preconditions" above). -------------------------------------------
+REMOTE_URL="$(git remote get-url origin)"
+
+# Supports the two remote shapes this project's own `origin` can name:
+# https://host[:port]/path.git (or bare http://), and the two SSH spellings
+# — ssh://git@host[:port]/path.git and the SCP-like git@host:path.git. GitLab's
+# REST/web endpoints are always http(s), never ssh, so an SSH remote is
+# translated to an https:// base regardless of which SSH spelling it used.
+# Any other shape is a loud failure, never a silent guess.
+case "$REMOTE_URL" in
+  https://* | http://*)
+    SCHEME="${REMOTE_URL%%://*}"
+    AUTHORITY_AND_PATH="${REMOTE_URL#*://}"
+    AUTHORITY_AND_PATH="${AUTHORITY_AND_PATH#*@}" # strip userinfo, if any
+    ;;
+  ssh://*)
+    SCHEME="https"
+    AUTHORITY_AND_PATH="${REMOTE_URL#ssh://}"
+    AUTHORITY_AND_PATH="${AUTHORITY_AND_PATH#*@}"
+    ;;
+  git@*)
+    SCHEME="https"
+    AUTHORITY_AND_PATH="${REMOTE_URL#git@}"
+    AUTHORITY_AND_PATH="${AUTHORITY_AND_PATH/:/\/}" # host:path -> host/path
+    ;;
+  *)
+    echo "ERROR: unsupported 'origin' remote URL shape: $REMOTE_URL" >&2
+    echo "       Supported: https://host[:port]/path.git, ssh://git@host[:port]/path.git," >&2
+    echo "       git@host:path.git. Anything else needs this command taught its shape first." >&2
+    exit 1
+    ;;
+esac
+
+CI_SERVER_HOST="${AUTHORITY_AND_PATH%%/*}"
+CI_PROJECT_PATH="${AUTHORITY_AND_PATH#*/}"
+CI_PROJECT_PATH="${CI_PROJECT_PATH%.git}"
+[ -n "$CI_SERVER_HOST" ] && [ -n "$CI_PROJECT_PATH" ] || {
+  echo "ERROR: could not split host/path out of 'origin' remote URL: $REMOTE_URL" >&2
   exit 1
 }
 
-DERIVED="$(node -e '
-  const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  const serverUrl = data.web_url.slice(0, data.web_url.length - data.path_with_namespace.length - 1);
-  const out = {
-    CI_SERVER_URL: serverUrl,
-    CI_API_V4_URL: serverUrl + "/api/v4",
-    CI_PROJECT_ID: String(data.id),
-    CI_PROJECT_PATH: data.path_with_namespace,
-    CI_DEFAULT_BRANCH: data.default_branch,
-  };
-  for (const [k, v] of Object.entries(out)) process.stdout.write(k + "=" + v + "\n");
-' <<< "$PROJECT_JSON")"
+CI_SERVER_URL="$SCHEME://$CI_SERVER_HOST"
+CI_API_V4_URL="$CI_SERVER_URL/api/v4"
 
-while IFS='=' read -r key value; do
-  [ -n "$key" ] || continue
-  export "$key=$value"
-done <<< "$DERIVED"
+# GitLab's REST API takes a URL-encoded path_with_namespace everywhere `:id`
+# normally goes — sync-instructions.sh interpolates CI_PROJECT_ID directly
+# into a URL with no further encoding of its own, so it must already be
+# percent-encoded here (in particular every '/' as %2F). No numeric project
+# id is ever looked up.
+CI_PROJECT_ID="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$CI_PROJECT_PATH")"
 
-# --- 3. Commit identity — preserve YOUR OWN identity. sync-instructions.sh
+# CI_DEFAULT_BRANCH — never a silent "master" guess. refs/remotes/origin/HEAD
+# is set by `git clone` (and by `git remote set-head origin -a`); if it is
+# absent, fail loudly rather than assume.
+CI_DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" || {
+  echo "ERROR: refs/remotes/origin/HEAD is not set — cannot determine the default branch" >&2
+  echo "       without guessing. Run: git remote set-head origin -a" >&2
+  echo "       (or -b <branch> to set it explicitly), then re-run this command." >&2
+  exit 1
+}
+CI_DEFAULT_BRANCH="${CI_DEFAULT_BRANCH#origin/}"
+
+export CI_SERVER_URL CI_API_V4_URL CI_PROJECT_ID CI_PROJECT_PATH CI_DEFAULT_BRANCH
+
+# --- 2. Commit identity — preserve YOUR OWN identity. sync-instructions.sh
 #        unconditionally sets user.name/user.email on this checkout from
 #        GITLAB_USER_NAME/GITLAB_USER_EMAIL (falling back to a generic
 #        "agent-core sync" placeholder when unset) — harmless in a CI job's
@@ -128,12 +149,15 @@ GITLAB_USER_EMAIL="$(git config user.email || true)"
 }
 export GITLAB_USER_NAME GITLAB_USER_EMAIL
 
-# --- 4. Optional tag override — otherwise sync-instructions.sh resolves the
+# --- 3. Optional tag override — otherwise sync-instructions.sh resolves the
 #        latest release tag (vX.Y.Z) itself. --------------------------------
 TAG_ARG="$ARGUMENTS"
 [ -n "$TAG_ARG" ] && export AGENT_CORE_TAG="$TAG_ARG"
 
-# --- 5. Run the SAME, UNCHANGED script the CI button runs. Zero logic fork. -
+# --- 4. Run the SAME, UNCHANGED script the CI button runs. Zero logic fork. -
+#        This is also where a token, if AGENT_CORE_SYNC_TOKEN is unset, gets
+#        resolved from a PAT file — inside the script itself (see
+#        "Preconditions" above and this script's own header, "Credentials"). -
 bash .claude/tooling/sync-instructions.sh
 ```
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * glab-identity guard — a PreToolUse hook on the Bash tool. It denies a
  * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`.
@@ -79,11 +79,13 @@
  *      UNQUOTED substitution idiom actually used in this project's own
  *      history (`GITLAB_TOKEN=$(cat …) glab …`) into three segments and
  *      lost the leading-assignment token that made it work; treating the
- *      whole substitution as opaque data fixes that, at the cost of no
- *      longer inspecting a `glab` call nested INSIDE a substitution (see
- *      the accepted-gaps paragraph below — a deliberate, documented
- *      trade for correctness on the real, load-bearing pattern). A
- *      here-doc (`<<`/`<<-` and its body, #204) is opaque the same way.
+ *      whole substitution as opaque data for OUTER word-splitting purposes
+ *      keeps that idiom correct, WITHOUT going back to giving up on a
+ *      `glab` call nested INSIDE a substitution — see "Substitution
+ *      recursion" below (#316), which closes that half of the original
+ *      trade this paragraph used to describe as accepted. A here-doc
+ *      (`<<`/`<<-` and its body, #204) is opaque the same way, for the same
+ *      OUTER reason, and is likewise recursed into as of #316 (see below).
  *   2. `groupSegments()` cuts the resulting token stream into "simple
  *      commands" at each operator boundary (the operator itself is
  *      discarded — which specific one joined two commands does not
@@ -97,24 +99,56 @@
  *      exception list (`--version`, `--help`/`-h`, `config get`) is
  *      decided by ARGUMENT POSITION (`args[0]`, and `args[1]` for
  *      `config get`), never list membership.
- *   4. `main()` walks the segments in order, carrying one boolean
- *      (`exported`) forward: it starts false, flips to true the instant a
- *      standalone `export GITLAB_TOKEN=…` segment is seen, and — being
- *      carried strictly forward — never retroactively satisfies a `glab`
- *      call that already ran earlier in the same string. A `glab` segment
- *      is satisfied by ITS OWN prefix OR by `exported` being true at the
- *      point it is reached; nothing else.
+ *   4. `commandNeedsDenial()` (formerly the body of `main()` itself, #316)
+ *      walks the segments of ONE command-line STRING in order, carrying one
+ *      boolean (`exported`) forward: it starts false, flips to true the
+ *      instant a standalone `export GITLAB_TOKEN=…` segment is seen, and —
+ *      being carried strictly forward — never retroactively satisfies a
+ *      `glab` call that already ran earlier in the SAME string. A `glab`
+ *      segment is satisfied by ITS OWN prefix OR by `exported` being true
+ *      at the point it is reached; nothing else. `main()` calls this once
+ *      for the top-level command text.
+ *
+ * Substitution recursion (#316) — CLOSED, no longer an accepted gap:
+ * `commandNeedsDenial()` recurses into every `$(...)`/backtick body
+ * `shell-tokenize.cjs` surfaces at each level (that module's own header,
+ * "Substitution surfacing"/"Here-doc bodies"), through the SAME function,
+ * bounded by `MAX_RECURSION_DEPTH` (reused from `./command-resolve.cjs`,
+ * the same shared constant `gitlab-fence.cjs`/`commit-message-guard.cjs`
+ * already bound their OWN `-c`/`eval` recursion to, rather than a second,
+ * independently-typed literal — falls back to a local `6` if that module
+ * fails to load, same fail-open discipline every load in this hook family
+ * already has). **This hook does NOT gain `sh -c`/`eval` unwrapping as
+ * part of this Task** — it never had any (unlike `gitlab-fence.cjs`/
+ * `commit-message-guard.cjs`), and closing the substitution gap does not
+ * require it: a substitution written inside a DOUBLE-quoted `-c` argument
+ * is still caught, because real POSIX expands `$(...)` inside double quotes
+ * regardless of the outer wrapper, so this hook's own top-level scan
+ * already sees it directly; only a substitution inside a SINGLE-quoted
+ * `-c`/`eval` argument stays an (unchanged, pre-existing, still accepted)
+ * gap, exactly like `sh -c "glab whoami"` itself already was before this
+ * Task and stays after it. The `exported` boolean does NOT carry across a
+ * recursion boundary into a substitution body — each recursive call starts
+ * with `exported = false` — a deliberate simplification (real subshells DO
+ * inherit an exported variable, but modeling that precisely was not needed
+ * by any required case and would cost real complexity for no case this
+ * hook's own oracle exercises); the ONLY consequence is a possible
+ * over-cautious deny of a `glab` call inside a substitution whose token was
+ * genuinely exported earlier in the outer string — the safe direction, not
+ * a new false-allow.
  *
  * Deliberately still a heuristic, not a shell parser, and the following
  * are known, accepted gaps rather than oversights: no variable expansion,
  * no alias/function resolution, no `&`-backgrounding reordering (segments
  * are still read left-to-right as written); a `glab` call hidden inside a
- * script or file this hook cannot see (`bash foo.sh`), or nested inside a
- * `$(...)`/backtick command substitution (see point 1 above), is invisible
- * to it; the hook checks for SYNTACTIC assignment presence and scope only
- * — it cannot and does not verify the exported value is a real/valid
- * credential. (Here-docs are no longer on this list — #204 closed that
- * gap; see shell-tokenize.cjs's header.)
+ * script or file this hook cannot see (`bash foo.sh`), OR inside an
+ * UNRESOLVED `sh -c`/`eval` wrapper (this hook does not unwrap either, see
+ * "Substitution recursion" above), is invisible to it; the hook checks for
+ * SYNTACTIC assignment presence and scope only — it cannot and does not
+ * verify the exported value is a real/valid credential. (Here-docs, and a
+ * `$(...)`/backtick command substitution, are no longer on this list — #204
+ * and #316 closed those gaps respectively; see shell-tokenize.cjs's
+ * header.)
  *
  * Fail-open by design, on every unexpected path: malformed/unreadable
  * stdin, an exception anywhere in the matching logic, or the shared
@@ -133,6 +167,24 @@ try {
 } catch {
   shellTokenize = null;
 }
+
+// #316 — required ONLY to reuse the shared MAX_RECURSION_DEPTH constant
+// gitlab-fence.cjs/commit-message-guard.cjs already bind their own `-c`/
+// `eval` recursion to, so a THIRD independently-typed `= 6` literal is not
+// introduced (this project's own established lesson: two independently-typed
+// copies of this exact constant were themselves treated as a defect worth
+// unifying, see command-resolve.cjs's own header). This hook does NOT use
+// command-resolve.cjs for anything else — no wrapper/env/eval resolution is
+// added here, see the header comment's own "Substitution recursion" note for
+// why that stays out of this Task's scope. Falls back to a local literal on
+// load failure, same fail-open discipline as shellTokenize above.
+let commandResolve;
+try {
+  commandResolve = require('./command-resolve.cjs');
+} catch {
+  commandResolve = null;
+}
+const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 6;
 
 // An environment-variable assignment prefix, e.g. `GITLAB_TOKEN=xxx` or
 // `FOO=bar` — recognized only against a whole (already quote-stripped)
@@ -224,6 +276,44 @@ function analyzeSegment(tokens, exportedSoFar) {
   return { isGlab: true, allowedWithoutToken, satisfied: localToken || exportedSoFar };
 }
 
+/**
+ * Evaluates ONE command-line STRING (the top-level `tool_input.command`, or
+ * a substitution body surfaced by THIS level's own tokenize() pass — #316)
+ * for a `glab` invocation lacking a satisfying token, recursively
+ * descending into every `$(...)`/backtick body this level's tokenizer
+ * surfaces, bounded by `MAX_RECURSION_DEPTH` (fail-open AT the bound — a
+ * substitution nested deeper than this is simply not followed further, the
+ * same discipline `gitlab-fence.cjs`'s own `-c`/`eval` recursion already
+ * uses). Returns true the instant an unsatisfied `glab` segment is found
+ * ANYWHERE (this level or any recursion) — see the header comment,
+ * "Substitution recursion", for why `exported` does NOT carry across a
+ * recursion boundary.
+ */
+function commandNeedsDenial(commandText, depth) {
+  const tokens = shellTokenize.tokenize(commandText);
+  const segments = shellTokenize.groupSegments(tokens);
+
+  let exported = false;
+  for (const segment of segments) {
+    const analysis = analyzeSegment(segment, exported);
+    if (analysis.isExportStatement) {
+      if (analysis.setsGitlabToken) exported = true;
+      continue;
+    }
+    if (analysis.isGlab && !analysis.allowedWithoutToken && !analysis.satisfied) {
+      return true;
+    }
+  }
+
+  if (depth < MAX_RECURSION_DEPTH) {
+    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+      if (commandNeedsDenial(body, depth + 1)) return true;
+    }
+  }
+
+  return false;
+}
+
 function main() {
   let input;
   try {
@@ -239,24 +329,7 @@ function main() {
   // than crash (see the header comment and #204's scope point 3).
   if (!shellTokenize) return allow();
 
-  const segments = shellTokenize.groupSegments(shellTokenize.tokenize(command));
-
-  let sawGlab = false;
-  let denyNeeded = false;
-  let exported = false;
-  for (const segment of segments) {
-    const analysis = analyzeSegment(segment, exported);
-    if (analysis.isExportStatement) {
-      if (analysis.setsGitlabToken) exported = true;
-      continue;
-    }
-    if (analysis.isGlab) {
-      sawGlab = true;
-      if (!analysis.allowedWithoutToken && !analysis.satisfied) denyNeeded = true;
-    }
-  }
-  if (!sawGlab) return allow();
-  if (!denyNeeded) return allow();
+  if (!commandNeedsDenial(command, 0)) return allow();
 
   return deny(
     '**Blocked: `glab` call with no inline `GITLAB_TOKEN`.** Every `glab` invocation that can ' +

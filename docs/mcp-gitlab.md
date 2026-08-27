@@ -227,6 +227,18 @@ This registers the credential-custody half of session identity. On its own it do
 still reaching GitLab through a raw `glab`/`curl` call instead of the MCP tools it was just granted —
 closing that path is the fence below (#259).
 
+## Module loading and restart requirement
+
+`tooling/mcp-gitlab/server.cjs` loads every tool module once at process startup via `require()` and
+caches them in memory for the process's lifetime. Every tool call uses that same cached registry; there
+is no hot-reload or file watch. **When a re-vendor lands a tool fix — a bug correction, a policy change,
+a new refusal — the running server process still has the old, pre-vendor code.** Both conditions must
+hold before the fix takes effect: the re-vendor has landed in `.claude/`, and the session has been
+restarted so the server reloads its modules. The failure mode is silent: a consumer syncs, sees the new
+code in `.claude/`, reasonably expects new behaviour, and gets the old one with no signal explaining why.
+It affects every tool in the family, not only the one that prompted this — a policy change, a new
+refusal, a fixed bug, all stay inert until restart.
+
 ## Argument validation — a tool's `inputSchema` is enforced, not just documentation (#304)
 
 Every `tools/call` request's `arguments` are validated against the target tool's own `inputSchema`

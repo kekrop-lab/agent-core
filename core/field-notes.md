@@ -330,3 +330,20 @@ orchestrating session's own occasional `glab` use alike:
   operator-facing setup step. **What no file can do:** the workspace-trust half stays a one-time,
   interactive, per-machine step — run `claude` in the target directory at least once, before the first
   dispatched sub-session, and accept its trust prompt.
+
+## 12. MCP tool module loading and restart requirement
+
+`tooling/mcp-gitlab/server.cjs` loads every tool module once at process startup via `require()` and
+caches them in a Map for the process's lifetime. Every "tools/call" request uses that same
+loaded-at-startup registry; there is no hot-reload or file watch mechanism.
+
+* **When a re-vendor lands a tool fix, the running server process still has the old, pre-vendor code
+  cached in memory.** Both conditions must hold before the fix takes effect: the re-vendor has landed in
+  `.claude/`, **and** the **TOP-LEVEL session** (which spawned the MCP server process) has been fully
+  exited and restarted so the server reloads its modules. Dispatching a fresh sub-session inside the
+  still-running top-level session does not restart the server — a dispatched sub-session shares the
+  top-level session's already-established MCP connections (§11), so it inherits the same stale
+  `require()`-cached modules. The failure mode is silent: a consumer syncs, sees the new code in
+  `.claude/`, reasonably expects new behaviour, and gets the old one with no signal explaining why. It
+  affects every tool in the family, not only the one that prompted this — a policy change, a new
+  refusal, a fixed bug, all of it stays inert until restart.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * commit-message-guard — a PreToolUse hook on the Bash tool (#276). It
  * denies a `git commit` invocation whose statically-known new message text
@@ -164,6 +164,19 @@
  * (`findCommitArgs()`, step 1 below, UNCHANGED by this rework — resolving
  * WHICH wrapper hides `git` is a different concern from resolving `git`'s
  * OWN `-C`/`-c ` options between `git` and `commit`) runs exactly as before.
+ *
+ * Substitution recursion (#316) — CLOSED, no longer an unnamed gap:
+ * `collectGitCommitMessages()` below also recurses into every
+ * `$(...)`/backtick body `shell-tokenize.cjs` surfaces at each level (see
+ * that module's own header, "Substitution surfacing"/"Here-doc bodies"),
+ * through the SAME function that already recurses into a `-c`/`eval`
+ * string, never a second path — so `git commit -m "$(cat some-file)"`'s
+ * substitution is now itself scanned for a NESTED `git commit` the same way
+ * a `-c` string's content already is, bounded by the same
+ * `MAX_RECURSION_DEPTH`. This closes the SAME class of gap `gitlab-fence.cjs`
+ * closes at #316 — see that hook's own header for the fuller account,
+ * including which quoting shape (double vs. single) a substitution needs to
+ * be caught WITHOUT this hook's own `-c`/`eval` unwrap running first.
  *
  * What is actually scanned — the boundary of "statically known new text",
  * stated as a bounded, explicit list rather than an open-ended parser:
@@ -705,7 +718,8 @@ function messagesForGitCommitSegment(segment) {
  * rework).
  */
 function collectGitCommitMessages(commandText, depth, outMessages) {
-  const segments = shellTokenize.groupSegments(shellTokenize.tokenize(commandText));
+  const tokens = shellTokenize.tokenize(commandText);
+  const segments = shellTokenize.groupSegments(tokens);
 
   for (const segment of segments) {
     const fragments = messagesForGitCommitSegment(segment);
@@ -729,6 +743,18 @@ function collectGitCommitMessages(commandText, depth, outMessages) {
     if (commandResolve.EVAL_WRAPPERS.has(base)) {
       const evalString = commandResolve.evalOperandString(args);
       if (evalString !== null) collectGitCommitMessages(evalString, depth + 1, outMessages);
+    }
+  }
+
+  // #316 — recursively scan every $(...)/backtick substitution body THIS
+  // level's own tokenize() pass surfaced, through this SAME function (never
+  // a second, parallel scan) — a `git commit ...` hidden inside a
+  // substitution is exactly as real as one inside a `-c`/`eval` string
+  // above. Bounded by the SAME MAX_RECURSION_DEPTH and the same
+  // fail-open-at-the-bound direction the `-c`/`eval` recursion already uses.
+  if (depth < commandResolve.MAX_RECURSION_DEPTH) {
+    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+      collectGitCommitMessages(body, depth + 1, outMessages);
     }
   }
 }

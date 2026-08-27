@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * shell-tokenize — the shared quote-aware, order-sensitive shell tokenizer
  * `tooling/hooks/glab-identity.cjs`, `tooling/hooks/bash-host-guard.cjs` AND
@@ -52,12 +52,89 @@
  * NOT weaken #198's fix: a newline OUTSIDE a here-doc body is still a real
  * segment boundary, exactly as before.
  *
+ * Substitution surfacing (#316, closing the fence family's own former
+ * "known, accepted gap" that let a `$(...)`/backtick body run every check
+ * free): the OUTER tokenization contract above is UNCHANGED — a
+ * `$(...)`/backtick span is still consumed as exactly one opaque unit for
+ * word-splitting purposes, so every existing caller's segment/command-word
+ * resolution stays byte-for-byte what it was before this Task. What is new
+ * is additive: `tokenize()` now ALSO records the INNER body (delimiters
+ * stripped) of every substitution it consumes — one level deep only; a
+ * substitution NESTED inside another is surfaced only when a caller
+ * recursively re-tokenizes the OUTER body that contains it, exactly like a
+ * `sh -c` string's own inner content already is — into a single,
+ * order-of-appearance list attached to the returned token array as
+ * `tokens.substitutions` (a non-index own property on the plain array
+ * `tokenize()` already returned; indexing, `for...of` iteration and
+ * `JSON.stringify()` on that array are all unaffected, so every existing
+ * caller is unaffected). `collectSubstitutions(tokens)` below is the
+ * one-line accessor: feed `tokenize()`'s result to `groupSegments()` exactly
+ * as before for the OUTER check, and ALSO to `collectSubstitutions()` to get
+ * the bodies to re-evaluate. A caller re-evaluates each body by tokenizing
+ * it afresh and running its OWN matching pipeline over it again,
+ * recursively, bounded by its OWN `MAX_RECURSION_DEPTH` and its OWN
+ * fail-open-at-the-bound / fail-open-on-throw discipline — this module
+ * supplies the bodies, never the recursion itself, so a substitution body
+ * and a `-c`/`eval` string both feed the SAME single recursive matching
+ * function a caller already has, never a second, parallel one.
+ *
+ * WHERE a substitution is surfaced from (real POSIX expansion rules, not
+ * this tokenizer's own convenience): a bare/unquoted `$(...)`/backtick span
+ * (already handled pre-#316) and one appearing INSIDE a double-quoted span
+ * (NEW at #316 — real POSIX still performs command substitution inside
+ * double quotes; only word-splitting and pathname expansion are suppressed
+ * there, not substitution itself) are both surfaced. A span inside a
+ * SINGLE-quoted span is NEVER surfaced — real POSIX suppresses substitution,
+ * along with everything else, inside single quotes unconditionally; that
+ * quote branch is untouched by this Task for exactly that reason. Finding a
+ * `$(`/backtick that starts INSIDE a double-quoted span now delegates to
+ * the SAME `consumeParenSubstitution()`/`consumeBacktickSubstitution()`
+ * helpers the unquoted case already used (which already correctly skip a
+ * nested quote/paren while looking for the true matching closer), rather
+ * than the double-quote loop's own naive "copy until the next `"`" scan —
+ * which would (and, before this Task, silently did) treat a `"` that is
+ * actually inside the substitution's own nested quoting (e.g.
+ * `"$(cat "file")"`) as the OUTER quote's own closer, cutting the token off
+ * early. This is a genuine correctness fix in previously-untested territory,
+ * not merely new surfacing: for every case already in this project's own
+ * oracle (none of which nests a quote inside a double-quoted substitution),
+ * the two code paths produce byte-for-byte the same `value`/`raw` output —
+ * verified by running `tests/hook-tokenizers.test.sh` unchanged before
+ * adding any new case for this Task.
+ *
+ * Here-doc bodies — the decision this Task's own instructions required
+ * stated explicitly, not left implied: an UNQUOTED here-doc delimiter
+ * (`<<EOF`) still expands `$(...)`/backtick content in its body under real
+ * POSIX rules (only word-splitting/pathname expansion are suppressed there —
+ * the identical rule already stated above for a double-quoted span); a
+ * QUOTED delimiter (`<<'EOF'`, `<<"EOF"`) suppresses ALL expansion in its
+ * body, verbatim, like single quotes. This module now tracks which case a
+ * queued here-doc is (`tryParseHeredocStart()`'s new `quoted` field) and, at
+ * `consumeHeredocBodies()` time, scans an UNQUOTED here-doc's own body
+ * region for `$(...)`/backtick spans (`scanForSubstitutions()` below),
+ * surfacing their bodies into the same list; a QUOTED here-doc body is left
+ * completely unscanned, exactly as before. The body itself STILL
+ * contributes no token/word/operator either way — unchanged from #204: a
+ * here-doc body is opaque for OUTER tokenization regardless of whether its
+ * delimiter was quoted; only whether this module also looks INSIDE it for a
+ * substitution to surface differs by that one bit. `scanForSubstitutions()`
+ * is deliberately simpler than the double-quote case: it does not
+ * special-case a backslash before `$`/backtick (real POSIX gives an
+ * unquoted here-doc body the same five-character backslash-special-set a
+ * double-quoted string has; this module does not attempt that finer
+ * distinction here) — the only consequence of skipping it is a possible
+ * FALSE surfacing of an intentionally-escaped `\$(...)` literal, which only
+ * makes a caller re-check a body that turns out to be inert text, the safe
+ * (over-cautious, never under-catching) direction every heuristic in this
+ * module already leans toward.
+ *
  * Deliberately still a heuristic, not a shell parser, and the following
  * are known, accepted gaps rather than oversights: no variable expansion,
  * no alias/function resolution, no `&`-backgrounding reordering (segments
  * are still read left-to-right as written); a command hidden inside a
- * script or file this module cannot see (`bash foo.sh`), or nested inside
- * a `$(...)`/backtick command substitution, is invisible to it. Here-string
+ * script or file this module cannot see (`bash foo.sh`) is invisible to it
+ * — a `$(...)`/backtick command substitution is NO LONGER on this list, see
+ * "Substitution surfacing" above (#316). Here-string
  * syntax (`<<<word`, a bash extension) is deliberately NOT recognized as a
  * here-doc — its word is a single token with no body to consume, unlike
  * `<<`/`<<-` — so `tryParseHeredocStart()` bails out on a third `<` and the
@@ -152,6 +229,26 @@ const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * end it prematurely. Returns the index just past the matching closer, or
  * `command.length` if the span is unterminated (best-effort: never throws,
  * never loops forever — `i` strictly advances every iteration).
+ *
+ * Top-level backslash (#316 fix, found while adding substitution
+ * surfacing): a bare `\"`/`\'` reached BEFORE this scan has entered any
+ * quote span must NOT be read as opening one — mirroring `tokenize()`'s own
+ * "outside quotes, backslash always escapes the very next character" rule
+ * (see the module header, "Backslash-escape rules" — outside-quotes leg).
+ * This is a genuine PRE-EXISTING defect, not new surfacing behaviour: a
+ * realistic `sh -c "X=$(git commit -m \"Fixes #123\")"` (an escaped quote
+ * INSIDE a substitution, itself inside an outer double-quoted `-c`
+ * argument — a shape no case in this project's own oracle exercised before
+ * #316) used to make this scan misread the escaped `\"` as a REAL quote
+ * open, then run past the substitution's true closing `)` looking for a
+ * closing quote that was never really there, corrupting both the outer
+ * word boundary and the surfaced body. Checked empirically (this Task):
+ * the pre-fix scan silently swallowed the substitution's real closing
+ * paren AND the outer `-c` argument's own closing quote into one
+ * mis-parsed span. No existing test in this project's own oracle exercises
+ * a backslash inside a `$(...)` at this scan's own top level, so this fix
+ * changes no currently-tested OUTER tokenization output — it only corrects
+ * behaviour that was already wrong in previously-untested territory.
  */
 function consumeParenSubstitution(command, startIdx) {
   let i = startIdx;
@@ -159,6 +256,7 @@ function consumeParenSubstitution(command, startIdx) {
   const n = command.length;
   while (i < n && depth > 0) {
     const c = command[i];
+    if (c === '\\' && i + 1 < n) { i += 2; continue; }
     if (c === '"' || c === "'") {
       const q = c;
       i++;
@@ -176,7 +274,14 @@ function consumeParenSubstitution(command, startIdx) {
     if (c === ')') { depth--; i++; continue; }
     i++;
   }
-  return i;
+  // `closed` (#316) — true iff a real matching `)` was found (depth reached
+  // 0); false when the span ran to the end of the string unterminated. A
+  // caller uses this to know whether `end` itself points PAST a real closing
+  // paren (so the body excludes it, `end - 1`) or is simply `command.length`
+  // (so the body runs all the way to `end`, nothing to exclude) — see every
+  // call site below, both the pre-existing ones and the new ones this Task
+  // added.
+  return { end: i, closed: depth === 0 };
 }
 
 function consumeBacktickSubstitution(command, startIdx) {
@@ -189,8 +294,79 @@ function consumeBacktickSubstitution(command, startIdx) {
     }
     i++;
   }
+  const closed = i < n; // found the closing backtick — see consumeParenSubstitution()'s own comment
   if (i < n) i++; // include the closing backtick
-  return i;
+  return { end: i, closed };
+}
+
+/**
+ * Applies the SAME double-quote backslash-escape rule `tokenize()`'s own
+ * double-quote loop uses (the module header, "Backslash-escape rules" —
+ * double-quotes leg: a backslash is stripped ONLY when immediately followed
+ * by one of `$`, a backtick, `"`, another `\`, or a newline; every other
+ * `\X` pair stays literal) to an arbitrary string. Used ONLY to re-derive
+ * the escape-processed text of a `$(...)`/backtick substitution's OWN raw
+ * span when that substitution sits INSIDE a double-quoted span (#316) — see
+ * the call sites in `tokenize()` itself for the full "why" (byte-for-byte
+ * parity with pre-#316 behaviour, and correctness for a caller's own
+ * recursive re-tokenization of the surfaced body). Deliberately a FLAT,
+ * single-pass rule applied to the whole raw span regardless of any further
+ * nested `$(...)`/quote structure inside it — real bash's own recursive
+ * quote-removal for a substitution nested inside a substitution nested
+ * inside a double-quoted span is genuinely more intricate than this; this
+ * function stays a heuristic approximation, consistent with the rest of
+ * this module, not a claim of exhaustive correctness at arbitrary nesting
+ * depth (no case in this project's own oracle needs more).
+ */
+function unescapeDoubleQuoteSpan(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    if (text[i] === '\\' && i + 1 < n) {
+      const escaped = text[i + 1];
+      if (escaped === '$' || escaped === '`' || escaped === '"' || escaped === '\\' || escaped === '\n') {
+        out += escaped;
+        i += 2;
+        continue;
+      }
+    }
+    out += text[i];
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Scans `command[start, end)` for `$(...)`/backtick substitution spans and
+ * pushes each one's INNER body (delimiters stripped) onto `substitutions`,
+ * in order — used for a here-doc body (#316; see this module's own header,
+ * "Here-doc bodies"). Deliberately simpler than the double-quote case in
+ * `tokenize()` itself: no backslash-escape special-casing (see the header
+ * comment for why that is a safe, over-cautious simplification, not an
+ * oversight) and no word/token production of any kind — a here-doc body
+ * contributes nothing to the OUTER token stream either way, only to this
+ * side list.
+ */
+function scanForSubstitutions(command, start, end, substitutions) {
+  let j = start;
+  while (j < end) {
+    if (command[j] === '$' && command[j + 1] === '(') {
+      const sub = consumeParenSubstitution(command, j + 2);
+      const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
+      substitutions.push(command.slice(j + 2, bodyEnd));
+      j = sub.end;
+      continue;
+    }
+    if (command[j] === '`') {
+      const sub = consumeBacktickSubstitution(command, j + 1);
+      const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
+      substitutions.push(command.slice(j + 1, bodyEnd));
+      j = sub.end;
+      continue;
+    }
+    j++;
+  }
 }
 
 /**
@@ -221,7 +397,9 @@ function tryParseHeredocStart(command, startIdx) {
   if (c === '<') return null; // "<<<" here-string — not a here-doc, see header comment
 
   let delim = '';
+  let quoted = false;
   if (c === '"' || c === "'") {
+    quoted = true; // #316 — see this module's own header, "Here-doc bodies"
     const quote = c;
     i++;
     while (i < n && command[i] !== quote) {
@@ -242,7 +420,7 @@ function tryParseHeredocStart(command, startIdx) {
     }
   }
   if (delim === '') return null;
-  return { delim, stripTabs, nextIndex: i };
+  return { delim, stripTabs, quoted, nextIndex: i };
 }
 
 /**
@@ -264,18 +442,25 @@ function tryParseHeredocStart(command, startIdx) {
  * has anything left to consume. Returns the index to resume tokenizing
  * from.
  */
-function consumeHeredocBodies(command, afterNewlineIdx, pending) {
+function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions) {
   const n = command.length;
   let i = afterNewlineIdx;
   for (let k = 0; k < pending.length; k++) {
-    const { delim, stripTabs } = pending[k];
+    const { delim, stripTabs, quoted } = pending[k];
     const isLast = k === pending.length - 1;
+    const bodyStart = i; // #316 — remember where THIS here-doc's own body begins
     for (;;) {
       const nlIdx = command.indexOf('\n', i);
       const lineEnd = nlIdx === -1 ? n : nlIdx;
       const line = command.slice(i, lineEnd);
       const compareLine = stripTabs ? line.replace(/^\t+/, '') : line;
       if (compareLine === delim) {
+        // #316 — an UNQUOTED delimiter's body still expands substitutions;
+        // a QUOTED one suppresses them entirely (see this module's own
+        // header, "Here-doc bodies"). Scanned BEFORE `i` advances past the
+        // terminator line, so [bodyStart, i) is exactly the body content,
+        // excluding the terminator line itself.
+        if (!quoted) scanForSubstitutions(command, bodyStart, i, substitutions);
         if (nlIdx === -1) {
           i = n; // terminator was itself the last line, no trailing newline
         } else if (isLast) {
@@ -286,7 +471,12 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending) {
         break;
       }
       if (nlIdx === -1) {
-        i = n; // unterminated — consume to end of string, fail-open direction
+        // Unterminated — consume to end of string, fail-open direction. The
+        // body scanned here (#316) is everything from bodyStart to the end
+        // of the string, the same fail-open-toward-checking-more direction
+        // as everywhere else in this module.
+        if (!quoted) scanForSubstitutions(command, bodyStart, n, substitutions);
+        i = n;
         break;
       }
       i = nlIdx + 1; // this whole line is body content — swallow it and its newline, keep scanning
@@ -309,7 +499,8 @@ function tokenize(command) {
   // names the position of whichever char actually opens the next word,
   // regardless of which branch (quote, backslash, substitution, plain char)
   // turns out to be the one that does it.
-  let pendingHeredocs = []; // queued {delim, stripTabs} entries awaiting their bodies
+  let pendingHeredocs = []; // queued {delim, stripTabs, quoted} entries awaiting their bodies
+  const substitutions = []; // #316 — every $(...)/backtick body surfaced at THIS level, in order
   const n = command.length;
   let i = 0;
 
@@ -385,6 +576,53 @@ function tokenize(command) {
           i++;
           continue;
         }
+        // #316 — command substitution INSIDE a double-quoted span. Real
+        // POSIX still performs `$(...)`/backtick substitution here (only
+        // word-splitting/pathname expansion are suppressed by the quotes,
+        // not substitution itself) — see this module's own header,
+        // "Substitution surfacing", for the full account, including why
+        // this delegates to the SAME consume*Substitution() helpers the
+        // unquoted case already uses rather than a naive scan for the next
+        // `"`. Deliberately gated on `quote === '"'`: a single-quoted span
+        // suppresses substitution entirely and must never reach here (it
+        // cannot: this whole branch lives inside the `quote === '"'`
+        // backslash-escape check above it, but is re-stated here as an
+        // explicit condition since it is reached by a DIFFERENT path than
+        // that escape check). The substitution's own RAW span is run
+        // through `unescapeDoubleQuoteSpan()` (below) — the outer
+        // double-quote layer's escaping applies uniformly across its WHOLE
+        // content, substitution included, so a `\"` inside the substitution
+        // (e.g. `"$(git commit -m \"Fixes #123\")"`) must be resolved to a
+        // literal `"` the SAME way it would be immediately outside the
+        // substitution, both for the outer word's `value` (byte-for-byte
+        // parity with what pre-#316 code — which had no $(...) awareness
+        // inside double quotes at all and simply ran the WHOLE span through
+        // this same escape rule — already produced) and for the surfaced
+        // BODY a caller recurses into (a caller's fresh re-tokenization of
+        // a body that still carried a literal backslash would misread
+        // `\"Fixes` as one non-splitting word instead of real quote syntax,
+        // truncating a collected message at the first whitespace — found
+        // empirically while adding this Task's own test case).
+        if (quote === '"' && command[i] === '$' && command[i + 1] === '(') {
+          const subStart = i + 2;
+          const sub = consumeParenSubstitution(command, subStart);
+          const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
+          const processedBody = unescapeDoubleQuoteSpan(command.slice(subStart, bodyEnd));
+          substitutions.push(processedBody);
+          content += '$(' + processedBody + (sub.closed ? ')' : '');
+          i = sub.end;
+          continue;
+        }
+        if (quote === '"' && command[i] === '`') {
+          const subStart = i + 1;
+          const sub = consumeBacktickSubstitution(command, subStart);
+          const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
+          const processedBody = unescapeDoubleQuoteSpan(command.slice(subStart, bodyEnd));
+          substitutions.push(processedBody);
+          content += '`' + processedBody + (sub.closed ? '`' : '');
+          i = sub.end;
+          continue;
+        }
         content += command[i];
         i++;
       }
@@ -421,7 +659,7 @@ function tokenize(command) {
     // transition), exactly like a POSIX shell treats it.
     if (c === '\n') {
       if (pendingHeredocs.length) {
-        i = consumeHeredocBodies(command, i + 1, pendingHeredocs);
+        i = consumeHeredocBodies(command, i + 1, pendingHeredocs, substitutions);
         pendingHeredocs = [];
         continue;
       }
@@ -440,15 +678,21 @@ function tokenize(command) {
     // `$(` never falls through to being treated as ordinary text one char
     // at a time (which would still be safe, just not opaque).
     if (c === '$' && c2 === '(') {
-      const end = consumeParenSubstitution(command, i + 2);
-      appendToWord(command.slice(i, end));
-      i = end;
+      const subStart = i + 2;
+      const sub = consumeParenSubstitution(command, subStart);
+      const bodyEnd = sub.closed ? sub.end - 1 : sub.end; // #316 — surface the inner body
+      substitutions.push(command.slice(subStart, bodyEnd));
+      appendToWord(command.slice(i, sub.end));
+      i = sub.end;
       continue;
     }
     if (c === '`') {
-      const end = consumeBacktickSubstitution(command, i + 1);
-      appendToWord(command.slice(i, end));
-      i = end;
+      const subStart = i + 1;
+      const sub = consumeBacktickSubstitution(command, subStart);
+      const bodyEnd = sub.closed ? sub.end - 1 : sub.end; // #316 — surface the inner body
+      substitutions.push(command.slice(subStart, bodyEnd));
+      appendToWord(command.slice(i, sub.end));
+      i = sub.end;
       continue;
     }
 
@@ -479,7 +723,7 @@ function tokenize(command) {
       const heredoc = tryParseHeredocStart(command, i);
       if (heredoc) {
         flushWord();
-        pendingHeredocs.push({ delim: heredoc.delim, stripTabs: heredoc.stripTabs });
+        pendingHeredocs.push({ delim: heredoc.delim, stripTabs: heredoc.stripTabs, quoted: heredoc.quoted });
         i = heredoc.nextIndex;
         continue;
       }
@@ -502,6 +746,13 @@ function tokenize(command) {
     i++;
   }
   flushWord();
+  // #316 — attach the surfaced substitution-body list as an own property of
+  // the returned array, not a changed return SHAPE: every existing caller
+  // that indexes/iterates/JSON.stringifies `tokens` is unaffected (a
+  // non-index own property is invisible to all three), and
+  // `collectSubstitutions()` below is the one accessor a caller actually
+  // uses. See this module's own header, "Substitution surfacing".
+  tokens.substitutions = substitutions;
   return tokens;
 }
 
@@ -539,9 +790,29 @@ function commandBasename(token) {
   return token.replace(/^.*[\\/]/, '').replace(/\.exe$/i, '');
 }
 
+/**
+ * Returns every `$(...)`/backtick substitution BODY (delimiters stripped)
+ * `tokenize()` surfaced for this command text — from ordinary unquoted
+ * text, from inside a double-quoted span, and from the body of an
+ * UNQUOTED-delimiter here-doc; NEVER from inside a single-quoted span or a
+ * QUOTED-delimiter here-doc (real POSIX suppresses substitution in both) —
+ * see `tokenize()`'s own header, "Substitution surfacing" / "Here-doc
+ * bodies", for the full account (#316). Flat, order-of-appearance,
+ * independent of which token/segment/here-doc a body came from: a
+ * substitution runs wherever it appears, regardless of position, so a
+ * caller recurses into every one of these the same way, uniformly — feed
+ * each body back through `tokenize()`/`groupSegments()`/this same
+ * accessor, recursively, bounded by the CALLER's own `MAX_RECURSION_DEPTH`
+ * (this module has no opinion on that bound — see the header comment).
+ */
+function collectSubstitutions(tokens) {
+  return (tokens && tokens.substitutions) || [];
+}
+
 module.exports = {
   ENV_ASSIGN_RE,
   tokenize,
   groupSegments,
   commandBasename,
+  collectSubstitutions,
 };

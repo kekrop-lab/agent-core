@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
@@ -415,20 +415,42 @@
  *     wrapper resolves to `glab` at all, the denial is unconditional,
  *     exactly as point 4 above says.
  *
+ * Substitution recursion (#316) — CLOSED, no longer an accepted gap: every
+ * `$(...)`/backtick body `shell-tokenize.cjs` surfaces (see that module's
+ * own header) is re-evaluated by `evaluateCommandString()` itself,
+ * recursively, through the SAME pipeline as everything else on this list —
+ * so `echo "$(cat .claude/secrets/gitlab/coder.pat)"` (this hook's own
+ * former textbook example of the gap) is now denied exactly like a bare
+ * `cat .claude/secrets/gitlab/coder.pat` is, and `X="$(glab api projects/3)"`
+ * is denied exactly like a bare `glab api projects/3` is. `git` stays
+ * carved out INSIDE a substitution too (`checkSegment()`'s own carve-out
+ * applies at every recursion level identically), so `X="$(git rev-parse
+ * HEAD)"` stays allowed. Bounded by the same `MAX_RECURSION_DEPTH` as the
+ * `-c`/`eval` recursion below, composing with it rather than duplicating it:
+ * a substitution inside a DOUBLE-quoted `-c`/`eval` string is caught without
+ * needing the `-c`/`eval` unwrap at all (real POSIX still expands `$(...)`
+ * inside double quotes, so the outer shell — this hook's own top-level
+ * scan — already sees it); a substitution inside a SINGLE-quoted one is
+ * caught only once the `-c`/`eval` recursion re-tokenizes that string fresh,
+ * at which point the substitution is no longer inside any quote from that
+ * fresh parse's own perspective. See `shell-tokenize.cjs`'s own header for
+ * the here-doc-body decision and the nested-quote-inside-substitution fix
+ * this same Task made to the tokenizer itself.
+ *
  * Deliberately still a heuristic, not a shell parser, and the following are
  * known, accepted gaps rather than oversights: no variable expansion (`curl
  * $GITLAB_HOST/...` is invisible to the host check), no alias/function
  * resolution, a `glab`/`curl`/`cat` call hidden inside a script this hook
- * cannot see (`bash foo.sh`, i.e. a shell invocation WITHOUT `-c`) or nested
- * inside a `$(...)`/backtick command substitution (e.g. `echo "$(cat
- * .claude/secrets/gitlab/coder.pat)"` — the substitution is opaque to the
- * tokenizer, by design, for the same reason `glab-identity.cjs`'s own
- * header explains) is invisible to it. `env`'s more exotic flags (`-S`,
+ * cannot see (`bash foo.sh`, i.e. a shell invocation WITHOUT `-c`) is
+ * invisible to it — a `$(...)`/backtick command substitution is NO LONGER on
+ * this list, see "Substitution recursion" above (#316). `env`'s more exotic
+ * flags (`-S`,
  * which itself re-splits a single string argument into a new argv — GNU
  * coreutils only) are not specially parsed; `resolveCommand()` treats any
  * unrecognized `env` flag as a bare flag to skip past, which is safe for the
  * common cases (`-i`, `-0`, `-v`, ...) but not a claim of exhaustive `env`
- * option coverage. The `sh -c`/`bash -c` recursion is bounded at
+ * option coverage. The `sh -c`/`bash -c` recursion (and, as of #316, the
+ * substitution recursion alongside it) is bounded at
  * `MAX_RECURSION_DEPTH` levels — a pathologically self-nesting string
  * beyond that depth is not followed further (fail-open ONLY at that one,
  * deliberately generous bound; nothing observed in practice needs more than
@@ -784,6 +806,21 @@ function evaluateCommandString(commandText, depth, getHostResult) {
   for (let i = 0; i < segments.length; i++) {
     const verdict = checkSegment(segments[i], depth, getHostResult, rawSegments[i]);
     if (verdict !== null) return verdict;
+  }
+
+  // #316 — recursively re-evaluate every $(...)/backtick substitution body
+  // THIS level's own tokenize() pass surfaced, through this SAME function
+  // (never a second, parallel path) — the identical treatment a `-c`/`eval`
+  // string already gets above, reusing shell-tokenize.cjs's new
+  // collectSubstitutions() rather than growing a bespoke scan here. Bounded
+  // by the SAME MAX_RECURSION_DEPTH, same fail-open-at-the-bound direction:
+  // a substitution nested deeper than the bound is simply not followed
+  // further, exactly like an over-deep `-c`/`eval` chain already is not.
+  if (depth < MAX_RECURSION_DEPTH) {
+    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+      const verdict = evaluateCommandString(body, depth + 1, getHostResult);
+      if (verdict !== null) return verdict;
+    }
   }
 
   return null;
