@@ -256,8 +256,9 @@ error (the same bucket an unknown tool name already used), never forwarded to th
 always names three things: the **tool**, the exact **field** (a dotted/bracketed path from the argument
 root, e.g. `entry.model.family` or `dependsOn[0].link`), and what was **expected** — enough for a caller
 to fix the call without reading this server's source. A tool's own domain-level refusal for the *same*
-fact (e.g. `report-schema.cjs`'s "an entry may only carry role/kind/model/started/ended plus the six
-token fields") stays in place as a **second line**, reachable only by code that calls that validator
+fact (e.g. `report-schema.cjs`'s "an entry may only carry role/kind/model plus the six token fields" —
+`started`/`ended` are never caller input at all, since #349) stays in place as a **second line**,
+reachable only by code that calls that validator
 directly and bypasses this server entirely (e.g. this repository's own unit tests) — never reachable
 through a real `tools/call`, since the central check now refuses the same violation first.
 
@@ -441,10 +442,14 @@ non-structural user label — refuses a structural-family name or a name collisi
 exists, both would corrupt or rewrite label history); `labels_ensure` (project-level label definitions);
 `label_events` (read work item's label history).
 
-**Status operations:** `status_transition` (change a Task's `status::*` label — Architect-only).
+**Status operations:** `status_transition` (change a Task's `status::*` label — Architect-only; resuming a
+Task out of `status::awaiting-answer` also removes `handoff::answered` in that SAME request, #341, below).
 
 **Handoff operations:** `handoff_signal` (execution role's only tracker act — add `handoff::done` to own
-Task); `handoff_accept` (Architect's coupled removal and status advance).
+Task); `handoff_accept` (Architect's coupled removal and status advance); `park_answer`/`status_transition`'s
+own `handoff::answered` add/remove pair is this family's mirror for the opposite direction, but only the
+REMOVE side (`status_transition`'s resume-from-park, above) is a genuine single-request coupling —
+`park_answer`'s ADD side is two sequential calls, honestly weaker, see below.
 
 **Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`;
 `mr_label_verify` (ensure MR's label set matches its Task); `mr_discussions` (counts only), `mr_thread_list`
@@ -462,7 +467,9 @@ only the Release object, never the underlying tag — call `tag_delete` separate
 **Milestone operations:** `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`,
 `milestone_rename`, `milestone_close`.
 
-**Pipeline and job operations:** `pipeline_get`, `pipeline_list`, `pipeline_retry`; `job_log`, `job_retry`.
+**Pipeline and job operations:** `pipeline_get`, `pipeline_list`, `pipeline_retry`; `pipeline_jobs` (#326 —
+one pipeline's own jobs: id, name, stage, status, duration, web URL; the enumeration step that makes
+`job_log`/`job_retry`'s own `jobId` reachable at all); `job_log`, `job_retry`.
 
 **Project CI/CD variable operations (#288, Architect-only):** `variable_list` (values omitted — see its
 own header), `variable_get` (one named key, including its value), `variable_set` (create-or-update; the
@@ -471,21 +478,59 @@ written decision in each module's own header, not a silent absence. A bare `403`
 is rewritten (`context.cjs`'s `withPermissionFloorHint`) to name the real cause — a project role below
 Maintainer, not a bad token (`field-notes.md` §6).
 
-**Parking operations (durable "waiting for user" state):** `park_ask`; `park_answer`.
+**Project settings operations (#353, Architect-only):** `project_settings_get` — reads exactly six fields
+off `GET /projects/:id` (`merge_method`, `squash_option`, `remove_source_branch_after_merge`,
+`only_allow_merge_if_pipeline_succeeds`, `only_allow_merge_if_all_discussions_are_resolved`, plus
+`default_branch`), never the whole project object — the platform-enforced merge-gate/branch settings
+`core/workflow.md` §12 step 2 re-checks against `project_params.md` at every release cut. Takes no
+arguments at all (host/project come from the session's own context, #258); a deliberately narrow,
+single-purpose read, never a generic "GET any project field" pass-through — the fence's own doctrine is
+that a missing operation is a missing TOOL, never grounds to open a general channel (#248/#259).
+
+**Parking operations (durable "waiting for user" state):** `park_ask`; `park_answer` (posts the answer
+comment, then adds `handoff::answered` as a second, sequential call — NOT one atomic request, #341; a
+failure between the two is a refused tool result, never silent, but has NO in-family recovery tool — as
+of #345, `label_add`/`label_remove`/`work_item_update`/`work_item_create` all structurally refuse the
+whole `handoff::` family (before #345, `work_item_update`/`work_item_create` did not), so
+recovery is a human/Architect action in the tracker itself, never a `park_answer` retry — see
+`tools/park-answer.cjs`'s own header and `core/workflow.md` §11 for the exact failure window and
+recordedFromChat detection gap). The direction signal for `status::awaiting-answer`, modelled on
+`handoff::done`, is removed only by `status_transition`'s own resume-from-park coupling, below — that
+removal side genuinely is one atomic request.
 
 **Execution-report operations:** `report_open` (begin a Task's dispatch report); `report_get` (read);
-`report_append_dispatch` (append one dispatch's live-recorded facts — role/kind/model/started; `ended`
-and the token split may be left open, for a dispatch still in flight — refuses an entry carrying any key
-other than that set, MR !331 review round 2, #302 fold-in: the same "refuse rather than silently drop a
-stray key" rule its sibling below already enforces on a patch); `report_patch_dispatch` (#302 — the
-two-beat scheme's second beat: closes an already-appended entry's `ended` and/or merges its measured
-token split, identified by `seq`, never appending a new entry — refuses a patch carrying any key other
-than `ended`/the six token fields); `report_finalize` (close and format — refuses while any
-`dispatches[]` entry is still open, naming the offending `seq`(s); #302, MR !331 review round 1).
+`report_append_dispatch` (append one dispatch's live-recorded facts — role/kind/model; `started` is
+stamped by this server's own clock at the instant the call is handled, never caller input, and `ended` is
+always persisted `null` (window open) at append time — #349, superseding #337's weaker "accept a caller
+value, cross-check it against a server clock" compromise; the token split may be left open, for a dispatch
+still in flight — refuses an entry carrying any key other than role/kind/model plus the six token fields,
+in particular a `started` or `ended` key, MR !331 review round 2 / #302 fold-in / #349: the same "refuse
+rather than silently drop a stray key" rule its sibling below already enforces on a patch);
+`report_patch_dispatch` (#302 — the two-beat scheme's second beat: `patch.close: true` closes an
+already-appended entry's window, `ended` stamped the same way `started` was — this server's own clock,
+never caller input (#349) — and/or merges its measured token split, identified by `seq`, never appending a
+new entry — refuses a patch carrying any key other than `close`/the six token fields, in particular a
+caller-supplied `ended`); `report_finalize` (close and format — any `dispatches[]` entry still open at
+finalize time is SWEPT rather than blocking the call: `ended` is set equal to that entry's own `started`
+(an honest zero-length window, never a guessed positive duration) and the entry is marked
+`autoClosed: true`, then finalization proceeds; the zeroed `seq`(s), if any, come back in the tool's own
+result — #352, superseding #302's MR !331 review round 1 original refusal, whose underlying reason (once
+`draft` flips to `false`, `report_patch_dispatch` refuses forever on that entry) still holds and is
+recorded in `core/task-close.md`, only the response changed from a refusal to an automatic, visibly-marked
+close; #344: `fields` is REQUIRED — the mined-field object, or the literal string `"none"` when this Task
+genuinely has nothing to mine; an omitted argument or an empty object are both refused, never silently
+accepted as "nothing to mine"); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
+ALREADY-finalized report: appends one entry to the report's own `corrections` array recording `at`
+(server-stamped), the caller's `reason`, and both the superseded `from` and new `to` value for every
+field touched — never a silent overwrite; refuses against a report still in draft).
 
-Validation rules and policy enforcement (which roles may call which tools, boundary checks on label
-names, legal status transitions) live in `tooling/mcp-gitlab/policy.cjs` — the single source for the
-access-control matrix and the business rules that gates them.
+Validation rules and the access-control matrix (which roles may call which tools, boundary checks on
+label names, legal status transitions) are DATA defined in `tooling/mcp-gitlab/policy.cjs` — the single
+source for the business rules that gate them. The matrix is actually ENFORCED by `server.cjs`'s own
+`handleToolsCall`, which calls `policy.cjs`'s `checkToolPermission` for every `"tools/call"` before the
+target tool's handler ever runs (#334) — before that, this data existed but nothing on the live call
+path consulted it, so this section previously overstated the point by conflating "the rules are defined
+here" with "the rules are enforced here".
 
 ## Lifetime and recovery
 

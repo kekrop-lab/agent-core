@@ -31,6 +31,38 @@
  * is refused here, before any GitLab call, naming that boundary rather than
  * silently accepting `to: null` and reaching into TASK_GRAPH.removalTerminal
  * itself.
+ *
+ * RESUME OUT OF THE PARK STATE ALSO CLEARS `handoff::answered`, COUPLED
+ * (#341, core/workflow.md §11's scope item 3): the SAME single-request
+ * discipline this file's header already states for `to`/the old `status::`
+ * label extends to the "answered" signal `park_answer.cjs` sets — a Task
+ * leaving `status::awaiting-answer` never keeps it, whether or not it was
+ * actually present (the "still waiting on the user" case removes a label
+ * that was never there, a harmless no-op on GitLab's own `remove_labels`
+ * field, never a refusal). Task-only, mirroring `handoff::answered` itself —
+ * an Issue never carries the park label, so `itemType === 'task'` is
+ * checked before this ever applies.
+ *
+ * ISSUE-INTAKE LANGUAGE-BLOCK GATE (#323, workflow.md §2's exception /
+ * §7's intake obligation): once the graph check above already allows the
+ * move, an ADDITIONAL check applies ONLY to an Issue leaving one of
+ * ISSUE_GRAPH's own entry states (today just `issue::backlog`, read from
+ * the graph itself rather than hardcoded, so a future entry-state change
+ * needs no edit here) — the receiving project's Architect must have added
+ * the description's language summary block at intake (§7) before the Issue
+ * is allowed to move on, whenever this project's own `communication_language`
+ * (tools/lib/language-config.cjs) resolves to something other than English.
+ * Checked on the description AS IT STANDS, via `policy.parseDescriptionLegacyTolerant`'s
+ * own `noLanguageBlock` — never on the item's provenance: a legacy-format
+ * Issue and one freshly filed through `sibling_issue_create` hit the
+ * identical refusal, because the tracker carries no "was this filed from
+ * outside?" fact for this check to key on, and inventing one would only
+ * hand every other path a way around the gate (workflow.md §2's own
+ * language). Task's `status::*` is never gated by this — TASK_GRAPH has no
+ * counterpart check, and `itemType === 'issue'` is checked explicitly
+ * before this block ever runs. A project whose `communication_language`
+ * resolves to English never pays for this at all: `isEnglish` short-circuits
+ * before the description is even inspected for a block.
  */
 
 'use strict';
@@ -38,6 +70,9 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
+const languageConfig = require('./lib/language-config.cjs');
+
+const HANDOFF_ANSWERED = 'handoff::answered';
 
 module.exports = {
   name: 'status_transition',
@@ -47,7 +82,11 @@ module.exports = {
     '"from"). Applied as ONE request — add the new label and remove the old one together — so no window exists ' +
     'in which the item carries two statuses or none. A refusal names the current state, the requested one, and ' +
     'what is reachable from here. Never closes an item — "to" is required and non-empty; closing and its ' +
-    "consequences are the work-item family's own, separate operation.",
+    "consequences are the work-item family's own, separate operation. An Issue leaving its entry state is " +
+    "additionally refused when this project's communication_language resolves to non-English and its " +
+    'description still carries no language summary block — add one via work_item_update first. Resuming a Task ' +
+    'out of status::awaiting-answer also removes handoff::answered in that SAME request, whether or not it was ' +
+    'actually present.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -88,17 +127,48 @@ module.exports = {
         return ctxLib.refusedResult(`work item #${a.iid} has an unrecognized type "${typeName}" — expected Task or Issue`);
       }
 
-      const { labelTitles } = wi.parseWidgets(node);
+      const { labelTitles, description } = wi.parseWidgets(node);
       const statusRe = itemType === 'task' ? wi.STATUS_LABEL_RE : wi.ISSUE_STATUS_LABEL_RE;
       const currentStatus = labelTitles.find((l) => statusRe.test(l)) || null;
 
       const check = policy.validateStatusTransition(itemType, { from: currentStatus, to: a.to, parkedFrom: a.parkedFrom });
       if (!check.ok) return ctxLib.refusedResult(check.reason, check);
 
+      // ---- Issue-intake language-block gate (#323 — see file header) ----
+      if (itemType === 'issue' && policy.ISSUE_GRAPH.entryStates.includes(currentStatus)) {
+        const noLanguageBlock =
+          typeof description === 'string' ? policy.parseDescriptionLegacyTolerant(description).noLanguageBlock : true;
+        if (noLanguageBlock) {
+          const lang = languageConfig.resolveCommunicationLanguage();
+          if (!lang.isEnglish) {
+            const langCheck = {
+              ok: false,
+              rule: 'issue-intake-language-block',
+              reason:
+                `Issue #${a.iid} cannot leave ${currentStatus}: this project's communication_language resolves to ` +
+                `"${lang.normalized}" (not English) and the description carries no language summary block ` +
+                '(workflow.md §2/§7) — add one via work_item_update (summary, summaryLanguage, english and ' +
+                'dependsOn given together) before advancing status.',
+              itemType,
+              from: currentStatus,
+              to: a.to,
+            };
+            return ctxLib.refusedResult(langCheck.reason, langCheck);
+          }
+        }
+      }
+
       // ---- the coupled action: ONE PUT, add_labels + remove_labels together
+      const removeLabels = currentStatus ? [currentStatus] : [];
+      // Resuming out of the park state clears handoff::answered in the SAME
+      // request (see file header) — unconditional, since removing a label
+      // the Task never carried is a no-op, not a refusal.
+      if (itemType === 'task' && currentStatus === policy.STATUS_PARK_LABEL) {
+        removeLabels.push(HANDOFF_ANSWERED);
+      }
       await wi.patchIssue(client, projectId, a.iid, {
         addLabels: [a.to],
-        removeLabels: currentStatus ? [currentStatus] : [],
+        removeLabels,
       });
 
       return ctxLib.textResult({ iid: a.iid, itemType, from: currentStatus, to: a.to });

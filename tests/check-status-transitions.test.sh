@@ -16,6 +16,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -186,6 +191,32 @@ run_case "handoff-removed-on-close-not-flagged" '[
   {"id":2,"created_at":"2026-08-01T11:00:00.000Z","action":"add","label":{"name":"handoff::done"}},
   {"id":3,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"handoff::done"}},
   {"id":4,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"status::review"}}
+]' 0 "OK: no illegal status::* transitions"
+
+# =====================================================================
+# handoff::answered removed alone, no status::* event in the same action —
+# the SAME coupled-mechanic violation as handoff::done, deliberately (#341,
+# core/workflow.md §3's own decision record above this script's checks).
+# =====================================================================
+run_case "handoff-answered-without-advance" '[
+  {"id":1,"created_at":"2026-08-01T10:00:00.000Z","action":"add","label":{"name":"status::awaiting-answer"}},
+  {"id":2,"created_at":"2026-08-01T11:00:00.000Z","action":"add","label":{"name":"handoff::answered"}},
+  {"id":3,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"handoff::answered"}}
+]' 1 "RE:^FOUND: handoff_without_advance\	3\	2026-08-01T12:00:00\.000Z\	handoff::answered removed"
+
+# =====================================================================
+# handoff::answered removed together with the resume-from-park status move
+# (status-transition.cjs's own coupling, #341) — legitimate, NOT a
+# violation.
+# =====================================================================
+run_case "handoff-answered-removed-on-resume-not-flagged" '[
+  {"id":1,"created_at":"2026-08-01T10:00:00.000Z","action":"add","label":{"name":"status::impl"}},
+  {"id":2,"created_at":"2026-08-01T11:00:00.000Z","action":"add","label":{"name":"status::awaiting-answer"}},
+  {"id":3,"created_at":"2026-08-01T11:00:00.000Z","action":"remove","label":{"name":"status::impl"}},
+  {"id":4,"created_at":"2026-08-01T11:30:00.000Z","action":"add","label":{"name":"handoff::answered"}},
+  {"id":5,"created_at":"2026-08-01T12:00:00.000Z","action":"add","label":{"name":"status::impl"}},
+  {"id":6,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"status::awaiting-answer"}},
+  {"id":7,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"handoff::answered"}}
 ]' 0 "OK: no illegal status::* transitions"
 
 # =====================================================================

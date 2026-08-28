@@ -41,6 +41,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -165,12 +170,25 @@ const server = http.createServer((req, res) => {
       // REAL pagination: honour page/per_page exactly like fetchAllPages
       // sends them (per_page=100, page starting at 1) — a page beyond the
       // data returns an empty array, never an out-of-bounds error, matching
-      // GitLab's own REST behaviour.
+      // GitLab's own REST behaviour. TASK #343: fetchAllPages delegates onto
+      // restPaginated, which now reads X-Next-Page rather than page length
+      // to decide "last page" — this stub must emit that header honestly or
+      // restPaginated fail-stops on the very first request.
       const perPage = Number(urlObj.searchParams.get('per_page')) || 100;
       const page = Number(urlObj.searchParams.get('page')) || 1;
       const start = (page - 1) * perPage;
       const slice = list.slice(start, start + perPage);
-      return json(200, slice);
+      const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Per-Page': String(perPage),
+        'X-Page': String(page),
+        'X-Total': String(list.length),
+        'X-Total-Pages': String(totalPages),
+        'X-Next-Page': page < totalPages ? String(page + 1) : '',
+        'X-Prev-Page': page > 1 ? String(page - 1) : '',
+      });
+      return res.end(JSON.stringify(slice));
     }
 
     json(404, { message: 'not found in stub: ' + method + ' ' + pathname });

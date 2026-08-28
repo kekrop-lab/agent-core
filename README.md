@@ -160,7 +160,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.0.3    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.0.4    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -538,8 +538,8 @@ GITLAB_TOKEN=<your-pat> .claude/tooling/provision-tracker.sh \
 
 Review the printed delta, then drop `--dry-run` to create the missing labels. The set is `kind::chore`,
 `kind::feature`, `kind::bug`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
-`issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `qa::passed`,
-`review::approved`, `blocked`, `follow-up`.
+`issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `handoff::answered`,
+`qa::passed`, `review::approved`, `blocked`, `follow-up`.
 
 It only ever **creates** an absent label — never edits or deletes one — so re-running it later, or after
 a partial first run, is always safe. It deliberately does **not** create `module::*` labels (those
@@ -551,8 +551,10 @@ is no `status::closed` in the set.
 
 With Steps 1-8 done you have a working setup: the vendored contract in place and verified, a filled
 parameter set, seven roles that will start work, provisioned identities, and a tracker whose labels
-match what the instructions assume. Open a Claude Code session and dispatch. The [command index](#command-index)
-in chapter 5 lists what you can actually run.
+match what the instructions assume. Open a Claude Code session and dispatch — one Task at a time with
+`/dispatch`, then `/close` once you have reviewed the result, or a whole already-agreed round in one
+unpaused step with `/turnkey`. The [command index](#command-index) in chapter 5 lists what you can
+actually run.
 
 **Nothing below this line is required to start.** Chapter 3 adds one optional capability, chapter 4
 describes what the machinery already does on its own, and chapter 5 points at the reference material
@@ -761,7 +763,21 @@ still denied.
 
 ### The human gates are already there
 
-These are vendored slash commands, shipped with the always-selected `core` layer. See the [command index](#command-index) for what each authorizes. The Architect will not dispatch or close a Task without invoking a gate first — the commands are the only path to those actions.
+Four vendored slash commands, shipped with the always-selected `core` layer, are the only path to
+dispatching or closing anything — the Architect will not act without invoking one first:
+
+* **`/dispatch`** — authorize this round's already-agreed work to start. Choose it when you want to see
+  the result and decide separately whether to close it.
+* **`/close`** — authorize closing one Task the Architect has reported ready. Choose it once you have
+  reviewed the result of a `/dispatch`.
+* **`/turnkey`** — `/dispatch` and `/close` together, in one unpaused round. Choose it once the plan is
+  agreed and you are comfortable authorizing the close in advance — a predictable Task, or several in a
+  row, where you do not need to inspect the result before it merges.
+* **`/release-turnkey vX.Y.Z`** — a milestone's remaining open work plus the release checklist, in one
+  authorization. Choose it when you want a whole milestone driven to a tag without a pause on every
+  Task along the way.
+
+See the [command index](#command-index) for exactly what each one authorizes.
 
 Making the gates commands rather than magic phrases is deliberate. A gate keyed on a literal phrase is a
 gate only its author can open, and — being a literal — it cannot be translated without silently becoming

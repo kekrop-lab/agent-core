@@ -28,11 +28,22 @@
  * than left as a silent absence (the exact failure mode #288 exists to end).
  * A future Task that genuinely needs it is a fresh, deliberate decision, not
  * an oversight this comment failed to flag.
+ *
+ * PAGINATION (#330): used to be a hardcoded `per_page: 100` with no loop
+ * past it — a project with more than 100 CI/CD variables silently lost the
+ * rest, with no signal that happened. Paginates to the end via gitlab.cjs's
+ * own `restPaginated` (#327's shared helper).
+ *
+ * `maxPages` (#355's sweep): optional pass-through to `restPaginated`'s own
+ * `opts.maxPages` — closes the dead end this tool's own guard-exhaustion
+ * refusal used to be (naming "maxPages" while this tool's `inputSchema`
+ * exposed no such property). Full pagination stays the default.
  */
 
 'use strict';
 
 const ctxLib = require('../context.cjs');
+const { restPaginated } = require('../gitlab.cjs');
 
 const PERMISSION_FLOOR_HINT =
   'GitLab returned a bare 403 naming no reason. On this instance that is virtually always a PERMISSION ' +
@@ -63,19 +74,24 @@ module.exports = {
     'description. Values are deliberately omitted (use variable_get for one named key). Architect-only.',
   inputSchema: {
     type: 'object',
-    properties: {},
+    properties: {
+      maxPages: {
+        type: 'integer',
+        description:
+          'Safety-bound page count for the underlying pagination walk. This tool still paginates to the ' +
+          'complete matching set by default; raise this explicitly only if a genuinely large read exhausts ' +
+          'the default page-guard bound and its refusal names this parameter.',
+      },
+    },
     additionalProperties: false,
   },
-  async handler() {
+  async handler(args) {
     return ctxLib.asToolResult(
       ctxLib.withPermissionFloorHint(async () => {
         const { client, projectId } = ctxLib.getClient();
-        const res = await client.rest({
-          method: 'GET',
-          path: ctxLib.projectPath(projectId, '/variables'),
-          query: { per_page: 100 },
-        });
-        const list = Array.isArray(res.json) ? res.json : [];
+        const opts = {};
+        if (args && Number.isInteger(args.maxPages) && args.maxPages > 0) opts.maxPages = args.maxPages;
+        const list = await restPaginated(client, ctxLib.projectPath(projectId, '/variables'), undefined, opts);
         return ctxLib.textResult({ variables: list.map(shapeVariable) });
       }, PERMISSION_FLOOR_HINT),
     );

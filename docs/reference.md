@@ -388,9 +388,12 @@ the layer to the consumer, idempotently:
     Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
     seeded on an earlier run,
     both survive byte-for-byte.
-* `.claude/settings.json` — seven hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — nine hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
-  matcher; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
+  matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
+  whose message carries a closing keyword; PreToolUse `worktree-isolation-guard.cjs` (Task #356) on the
+  `Bash` matcher — denies a dispatched role's checkout/switch/stash/reset/branch -f on the shared
+  checkout; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
   (#273) on the `Read|Write|Edit|Glob|Grep` matcher — the file-tool sibling of `gitlab-fence.cjs`'s own
   secrets-path leg, wired on the identical condition; SessionStart `architect-default.txt` with
   no matcher; SessionStart `version-check.cjs` on the
@@ -398,7 +401,7 @@ the layer to the consumer, idempotently:
   `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the seven hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the nine hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
@@ -594,7 +597,12 @@ labels shared across the group.
 **Milestone reconciliation.** `tooling/milestone-reconcile.sh` is the mechanical confirmation of the
 release checklist's milestone-reconciliation step (`workflow.md` §12): it diffs a version
 milestone's Task-type items against git truth and exits non-zero while any of three blocking
-lists is non-empty (see below):
+lists is non-empty (see below). A fourth, NEVER-blocking list — **no-diff decisions** — reports the
+"milestoned but not merged" items that shipped a decision instead of a diff (a real Task that
+investigated, concluded, and correctly wrote no code, e.g. a disproved hypothesis), classified against
+each Task's own finalized execution report by `tooling/milestone-reconcile-outcome.cjs`'s four rules
+(`workflow.md` §12 step 8, `core/task-close.md`'s `outcome` field — since `kekrop-lab/agent-core/
+instructions`'s own Task #347):
 
 ```sh
 GITLAB_TOKEN=<pat> tooling/milestone-reconcile.sh \

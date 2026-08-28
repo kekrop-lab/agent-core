@@ -40,49 +40,209 @@
 #      follow-ups answer is missing/empty.
 #   7. A park comment (park_ask, then park_answer) round-trips non-ASCII
 #      (Russian, em-dash) text byte-for-byte through comments_list, which
-#      also excludes the report's own comment from that list.
+#      also excludes the report's own comment from that list. (#341)
+#      park_answer also adds handoff::answered on the SAME Task, right after
+#      posting the note as a second, sequential call (not one atomic
+#      request — see case 16) — asserted against the stub's own label
+#      state, not merely the tool's own report of success.
 #   8. park_ask refuses an unrecognized role and a stage not shaped
 #      status::* — each proven a real fence by the same "delete the rule,
 #      watch it flip to a pass" reasoning as case 5.
 #   9. comment_post / comment_update happy path, round-tripped via
 #      comments_list.
-#  10. (#302 gap 1) report_append_dispatch accepts an entry with "ended"
-#      omitted (window still open); report_patch_dispatch then closes that
-#      SAME entry in place — proven by seq/dispatches-length identity, never
-#      a duplicate — and separately merges a measured token split into it.
-#      Mutation-proof pair: a case that would go red if the fix appended a
-#      new entry instead of patching (dispatches.length would grow), and a
-#      case that would go red if a patched field were lost (role/kind/model/
-#      started must survive a patch untouched).
-#  11. (#302 gap 1) report_patch_dispatch refusals: an unknown seq, a patch
-#      that sets neither "ended" nor a token split (nothing to apply), a
-#      partial token split, a patch carrying a forbidden key (role/kind/
-#      model/started/seq — MR !331 review round 1, thread 1: proves
-#      validateDispatchPatch refuses rather than silently drops it), and —
-#      once finalized — the same already-finalized refusal
-#      report_append_dispatch already proves.
-#  12. (MR !331 review round 1, thread 2) report_finalize refuses while a
-#      dispatches[] entry is still open (ended: null), naming the offending
-#      seq, and mutates nothing on that refusal; a subsequent finalize
-#      succeeds once report_patch_dispatch has closed the same entry.
+#  10. (#302 gap 1, #349) report_append_dispatch always leaves a fresh entry's
+#      window open ("ended" is always persisted null at append time — never a
+#      caller choice since #349); report_patch_dispatch then closes that SAME
+#      entry in place via "close: true" — proven by seq/dispatches-length
+#      identity, never a duplicate — and separately merges a measured token
+#      split into it. "started"/"ended" are asserted to be server-stamped
+#      (a parseable UTC ISO8601 instant between a "before"/"after" bracket
+#      read around the call) rather than merely non-empty. Mutation-proof
+#      pair: a case that would go red if the fix appended a new entry
+#      instead of patching (dispatches.length would grow), and a case that
+#      would go red if a patched field were lost (role/kind/model/started
+#      must survive a patch untouched).
+#  11. (#302 gap 1, #349) report_patch_dispatch refusals: an unknown seq, a
+#      patch that sets neither "close: true" nor a token split (nothing to
+#      apply), a partial token split, a patch carrying a forbidden key
+#      (role/kind/model/started/seq — MR !331 review round 1, thread 1:
+#      proves validateDispatchPatch refuses rather than silently drops it —
+#      and "ended" itself, since #349: the only way to close a window is
+#      the boolean "close" request, a caller-supplied timestamp is refused
+#      the same way any other stray key is), and — once finalized — the
+#      same already-finalized refusal report_append_dispatch already proves.
+#  12. (#352, superseding the former MR !331 review round 1 thread 2 case)
+#      report_patch_dispatch still refuses a caller-supplied "autoClosed" key
+#      on a patch, exactly like any other forbidden key — that field is
+#      settable ONLY by report_finalize's own sweep (Case 22), never by a
+#      caller — and mutates nothing on that refusal. report_finalize itself
+#      no longer refuses on an open dispatches[] window at all; see Case 22.
 #  13. (#302 fold-in, MR !331 round 2) report_append_dispatch refuses an
 #      entry carrying a forbidden/stray key (e.g. "seq") the same way
 #      report_patch_dispatch's sibling check already refuses one on a patch
 #      — mirroring case 11's own "forbidden key" test rather than a second
 #      style, and proven mutation-tested by removing the check and watching
 #      this case flip to a false pass.
+#  14. (#321) report_finalize validates its own `fields` argument (the six
+#      mined fields: route/timing/review/qa/pipelines/code) against
+#      schemas/kekrop-task-report-1.schema.json field by field, and refuses
+#      naming the offending path when a value does not match — a prose
+#      string standing in for the declared object/array shape, an
+#      unrecognized nested key, or `null` where an unmeasured mined number
+#      must be `0`. Since report-finalize.cjs validates `fields` BEFORE ever
+#      looking up the report note, every refusal case below runs against a
+#      Task with no open report at all — the refusal proves the schema gate
+#      fired, not merely that "no report" fired first. Coverage, read off
+#      the schema file itself rather than restated by hand where the schema
+#      exposes an enumerable shape (the mined-field name list is
+#      cross-checked against report-schema.cjs's own MINED_FIELDS export):
+#      one wrong-type, one unknown-key and one null-forbidden case per mined
+#      field at minimum, plus the exact `fields` payload of each of the six
+#      real Tasks (#312/#313/#314/#315/#317/#320) whose reports this Task
+#      exists to un-break, run as regressions, plus one end-to-end accepted
+#      case with all six fields in their correct, fully-populated shape
+#      (including explicit `0`s, never `null`) verified round-tripped
+#      byte-for-byte via report_get.
+#  15. (#349, superseding the #337/#337-rework TZ-ambiguity and future-value
+#      coverage this case used to describe — both are moot once neither tool
+#      accepts a caller-supplied "started"/"ended" at all, since every
+#      timestamp this server ever writes is its own toISOString() output,
+#      always "Z"-suffixed, never naive): a caller supplying "started" on an
+#      append, or "ended" on either an append or a patch, is refused outright
+#      as an unrecognized/forbidden key; the "ended < started" order guard
+#      that used to be proven end-to-end through the tools is now exercised
+#      as a direct unit test of the exported validateEndedNotBeforeStarted
+#      function, since no supported call path can reach it any more (item 2
+#      of #349's own scope: kept as a guard for a misbehaving host clock, not
+#      as a reachable refusal); a SECOND report_patch_dispatch call
+#      requesting "close: true" on an already-closed seq is refused outright,
+#      naming the existing value, while a token-only patch against the same
+#      already-closed entry still succeeds (#337 rework, unchanged in
+#      spirit).
+#  16. (#344) report_finalize's "fields" argument is now REQUIRED, never
+#      silently omittable: a call carrying no "fields" key at all is
+#      refused ("mined-fields-required"), reproducing agent-core Task
+#      #333's own close defect (a malformed call dropped this argument and
+#      the tool accepted it anyway, flipping draft:false with every mined
+#      field left null) and proving it is now closed; an empty object
+#      "{}" is refused the same way ("mined-fields-empty") since it is
+#      exactly as silent as an omission; the literal string "none" is the
+#      one honest way to say "nothing to mine" and passes the shape gate
+#      cleanly, leaving every mined field null explicitly rather than by
+#      accident (verified round-tripped via report_get after a real
+#      finalize).
+#  17. (#344) report_correct_mined_fields: refuses against a report that is
+#      still a draft ("report-not-finalized"), against one with no report
+#      at all ("report-not-open"), when "reason" is missing/empty, and when
+#      "fields" is omitted, an empty object, or the literal string "none"
+#      (meaningless for a correction, unlike at finalize) — reusing the
+#      exact per-field shape validation report_finalize already applies
+#      (proven by one wrong-type case). On a real, already-finalized
+#      report: a single-field correction updates the report's own
+#      top-level value AND appends one entry to "corrections" carrying a
+#      parseable "at", the given "reason", and the exact {from, to} pair
+#      (mutation-proof: this goes red if the superseded value is not
+#      retained, or if `to` does not match); a SECOND correction on a
+#      different field appends a SECOND entry rather than replacing the
+#      first (mutation-proof: `corrections.length` must reach 2, and the
+#      first entry's own fields must survive byte-for-byte).
+#  18. (#341 rework r1) park_answer's own documented failure window: the
+#      note POST succeeds and the following handoff::answered label PATCH
+#      is made to fail (a stubbed transient 5xx) — proves, against real
+#      handler behavior rather than a header comment's own prose, that (a)
+#      the answer note still lands, (b) handoff::answered stays unset, and
+#      (c) park_answer surfaces the failure as isError:true rather than
+#      swallowing it, matching the recovery guidance the rework adds to
+#      this file's own header, core/workflow.md §11 and docs/mcp-gitlab.md.
+#  19. (#346, redone by #350) report_get returns "adoptionEntryText" and
+#      "followUpsText" alongside the mined "report" object, unconditionally
+#      (no flag ever selects a second shape) — the defect this Task closes:
+#      those two answers are written by report_finalize but nothing could
+#      read them back (comments_list excludes the report comment by design).
+#      Before any finalize, both come back `null` (the open-report case,
+#      case 1 above). After a real finalize (case 1's own finalize call,
+#      adoption text "no adoption entry: internal refactor, no
+#      consumer-facing knob introduced" / follow-ups text "no follow-ups"),
+#      report_get returns both byte-for-byte — as ordinary fields on the
+#      report object itself, inside the JSON fence (#350), never a value
+#      re-derived from surrounding prose. A dedicated third Task then
+#      round-trips REALISTIC multi-paragraph markdown prose (embedded blank
+#      lines, a "**bold**" span, a literal colon) through both fields,
+#      proving the round trip is not merely a single-line match.
+#  20. (#350) adoptionEntryText/followUpsText round-trip byte-for-byte
+#      through the JSON fence for every adversarial shape that used to
+#      defeat #346's own prose-paragraph reader — driven through the real
+#      report_finalize -> report_get path (there is no longer a separate
+#      read-side parser to drive directly; JSON.parse is the whole read side
+#      now): an adoption-entry answer that itself contains the literal
+#      substring "**Follow-ups:**" (#346's own original reported defect);
+#      the harder adversarial form of the same shape, where the embedded
+#      text is a genuine-looking "\n\n**Follow-ups:**" paragraph break
+#      rather than a same-line substring; the mirrored "unexpected order"
+#      case, a follow-ups answer containing an embedded
+#      "**Adoption entry:**"-looking paragraph; the symmetric case #346's
+#      own review thread named explicitly, a follow-ups answer containing an
+#      embedded fenced-code-like "```json" sequence; a multi-line answer on
+#      both sides; and a regression case (case20f) that is careful not to
+#      overclaim what it demonstrates (a Reviewer finding on this Task's own
+#      review, MR !387) — both fields genuinely written, with the adoption
+#      answer embedding a full "\n\n**Follow-ups:**"-looking paragraph break
+#      for the follow-ups answer. This exact TEXT round-trip already passed
+#      under #346's own structure-anchored reader (both fields genuinely
+#      present resolves the real boundary correctly there too — the shape
+#      #346's rework proved unclosable needs only ONE field genuinely
+#      written, which report_finalize's own required-both validation makes
+#      unreachable through this real write path at all, so it cannot be
+#      exercised here). What case20f actually adds, and what goes red
+#      without the #350 fix, are the NEW nested "report.adoptionEntryText"/
+#      "report.followUpsText" field assertions — the JSON-fence storage
+#      shape itself, which did not exist before this Task.
+#  21. (#350 rework r1) report_get returns "legacyAnswersUnrecoverable" —
+#      normalized to an explicit boolean, `true` on a report that carries
+#      the marker (injected directly into the stub's own note store, the
+#      same shape scripts/migrate-report-adoption-followups.cjs writes,
+#      since no MCP tool argument ever sets this field itself), `false` on
+#      an ordinary finalized report that never carries it, never
+#      `undefined` either way.
+#  22. (#352) report_finalize sweeps every dispatches[] entry whose window is
+#      still open at finalize time instead of refusing: "ended" is set equal
+#      to that entry's own "started" (never a guessed positive duration) and
+#      the entry is marked "autoClosed": true, then finalization proceeds
+#      (draft really does flip to false). Covered, each against a dedicated
+#      synthetic report injected directly into the stub (the same technique
+#      Case 21 already uses, since report_append_dispatch's own validation
+#      cannot produce these shapes): exactly one open window (zeroed, marked,
+#      and reported in the tool's own "zeroedSeqs" result); several open
+#      windows in the same report, one of which is already closed and must
+#      come out completely untouched (no "autoClosed", "ended" unchanged);
+#      a report with none open at all (Case 1's own real finalize, reused —
+#      "zeroedSeqs" is `[]` and no entry gains "autoClosed"); and a
+#      genuinely LEGACY-shaped entry ("model" a bare string rather than
+#      {family,id}, no token-split keys present at all, "tokens": null — the
+#      real shape of agent-core Task #75's own standing draft, seq 8) swept
+#      without choking on it and without "upgrading" any field other than
+#      "ended"/"autoClosed", round-tripped via report_get to prove the
+#      persisted note (not merely the tool's own return value) carries the
+#      swept shape.
 #
 # Usage: sh tests/mcp-gitlab-report.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 TOOLS_DIR="$REPO_ROOT/tooling/mcp-gitlab/tools"
+SCHEMA_PATH="$REPO_ROOT/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json"
 
 [ -d "$TOOLS_DIR" ] || { echo "ERROR: tools directory not found at $TOOLS_DIR" >&2; exit 1; }
+[ -f "$SCHEMA_PATH" ] || { echo "ERROR: schema file not found at $SCHEMA_PATH" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-report-test.$$)"
@@ -134,6 +294,7 @@ const reportOpen = loadTool('report-open.cjs');
 const reportAppendDispatch = loadTool('report-append-dispatch.cjs');
 const reportPatchDispatch = loadTool('report-patch-dispatch.cjs');
 const reportFinalize = loadTool('report-finalize.cjs');
+const reportCorrectMinedFields = loadTool('report-correct-mined-fields.cjs');
 const reportGet = loadTool('report-get.cjs');
 const parkAsk = loadTool('park-ask.cjs');
 const parkAnswer = loadTool('park-answer.cjs');
@@ -142,6 +303,45 @@ const commentUpdate = loadTool('comment-update.cjs');
 const commentsList = loadTool('comments-list.cjs');
 
 const { renderQuestion, renderAnswer } = require(path.join(toolsDir, 'lib', 'park-schema.cjs'));
+const { MINED_FIELDS, renderReportComment, validateEndedNotBeforeStarted } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
+
+// Read the ACTUAL schema file (#321) rather than restating its shape by
+// hand — a schema/validator drift then shows up as a failing assertion
+// here, not as a silent gap between two hand-maintained lists.
+const schemaPath = process.env.SCHEMA_PATH;
+const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
+// "corrections" (#344) is a structural, non-mined field like "dispatches"/
+// "draft" — the report_correct_mined_fields audit trail, never a value
+// report_finalize's own "fields" argument can carry — so it belongs in this
+// exclusion list, not in the mined-field name cross-check below. "outcome"
+// (#347) is the same shape of exception for the same reason: it is a
+// separate, optional report_finalize argument in its own right (validated
+// by validateOutcome, never MINED_FIELDS/validateMinedFields), never a key
+// the "fields" argument itself may carry.
+// "adoptionEntryText"/"followUpsText" (#350) are the same shape of
+// exception as "corrections"/"outcome" below: ordinary, non-mined report
+// fields report_finalize sets directly as its own named arguments, never
+// values the "fields" argument itself may carry. "legacyAnswersUnrecoverable"
+// (#350 rework r1) is the same shape again: it is never set by
+// report_finalize/report_correct_mined_fields at all — only
+// scripts/migrate-report-adoption-followups.cjs ever writes it, for exactly
+// the legacy notes it cannot recover — so it can never be a "fields"-argument
+// key either.
+const CORE_REPORT_KEYS = [
+  'schema',
+  'task',
+  'issue',
+  'branch',
+  'mr',
+  'dispatches',
+  'draft',
+  'corrections',
+  'outcome',
+  'adoptionEntryText',
+  'followUpsText',
+  'legacyAnswersUnrecoverable',
+];
+const schemaMinedFieldNames = Object.keys(schema.properties).filter((k) => !CORE_REPORT_KEYS.includes(k));
 
 // Mirrors gitlab.cjs's own predictStoredValue: CR stripped, then ALL
 // trailing newlines stripped — GitLab's two documented storage
@@ -152,13 +352,42 @@ function predictStoredBody(sentText) {
   return sentText.replace(/\r/g, '').replace(/\n+$/, '');
 }
 
-// ---- stub GitLab server: one project, one Task's notes, in memory --------
-let notes = [];
+// ---- stub GitLab server: one project, notes keyed per Task iid, in memory
+// Two Tasks are exercised in this file (TASK_IID for the main flow,
+// FIELDS_TASK_IID for the mined-field end-to-end success case below) — note
+// ids stay globally unique across both so `findNote` needs no task key.
+let notesByTask = {};
 let nextId = 1;
 
-function findNote(id) {
-  return notes.find((n) => n.id === id);
+function notesFor(taskIid) {
+  if (!notesByTask[taskIid]) notesByTask[taskIid] = [];
+  return notesByTask[taskIid];
 }
+
+function findNote(id) {
+  for (const taskIid of Object.keys(notesByTask)) {
+    const found = notesByTask[taskIid].find((n) => n.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+// Labels per Task iid, in memory — added for #341: park_answer.cjs now
+// PATCHes the bare issue endpoint (add_labels: handoff::answered) as a
+// second, sequential call after posting the answer note, so this stub must
+// answer that request too, not just /notes.
+let labelsByTask = {};
+function labelsFor(taskIid) {
+  if (!labelsByTask[taskIid]) labelsByTask[taskIid] = new Set();
+  return labelsByTask[taskIid];
+}
+
+// #341 rework r1: a one-shot switch letting Case 18 simulate the exact
+// failure window the rework documents — createNote succeeds, the following
+// label PATCH then fails (a transient 5xx here stands in for a network
+// blip) — WITHOUT ever touching park_answer.cjs's own request path. Reset
+// to false the moment it fires, so it never leaks into a later case.
+let failNextLabelPatch = false;
 
 const server = http.createServer((req, res) => {
   const chunks = [];
@@ -167,7 +396,7 @@ const server = http.createServer((req, res) => {
     const bodyText = Buffer.concat(chunks).toString('utf8');
     const url = new URL(req.url, 'http://stub.invalid');
     const pathname = url.pathname;
-    const notesBase = '/api/v4/projects/' + PROJECT_ID + '/issues/' + TASK_IID + '/notes';
+    const notesBaseMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)/notes(?:/(\\d+))?$'));
 
     let parsedBody = {};
     if (bodyText) {
@@ -178,29 +407,58 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    function send(status, obj) {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    function send(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
 
-    if (req.method === 'GET' && pathname === notesBase) {
-      send(200, notes);
+    const issueMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)$'));
+    if (issueMatch && req.method === 'PUT') {
+      if (failNextLabelPatch) {
+        failNextLabelPatch = false;
+        send(500, { message: 'stub-simulated transient failure (#341 rework r1, Case 18)' });
+        return;
+      }
+      const labels = labelsFor(issueMatch[1]);
+      if (typeof parsedBody.add_labels === 'string' && parsedBody.add_labels.trim() !== '') {
+        parsedBody.add_labels.split(',').forEach((l) => labels.add(l));
+      }
+      if (typeof parsedBody.remove_labels === 'string' && parsedBody.remove_labels.trim() !== '') {
+        parsedBody.remove_labels.split(',').forEach((l) => labels.delete(l));
+      }
+      send(200, { iid: Number(issueMatch[1]), labels: Array.from(labels) });
       return;
     }
-    if (req.method === 'POST' && pathname === notesBase) {
-      const note = {
-        id: nextId++,
-        body: parsedBody.body,
-        author: { username: 'teststub-architect' },
-        created_at: new Date().toISOString(),
-      };
-      notes.push(note);
-      send(201, note);
+
+    if (!notesBaseMatch) {
+      send(404, { message: 'not found in stub: ' + req.method + ' ' + pathname });
       return;
     }
-    const noteIdMatch = pathname.match(new RegExp('^' + notesBase.replace(/\//g, '\\/') + '\\/(\\d+)$'));
-    if (noteIdMatch) {
-      const noteId = Number(noteIdMatch[1]);
+    const taskIid = notesBaseMatch[1];
+    const notes = notesFor(taskIid);
+
+    if (!notesBaseMatch[2]) {
+      if (req.method === 'GET') {
+        // TASK #343: every report/park tool's own note-lookup goes through
+        // listNotes (comments-list.cjs), which delegates onto
+        // fetchAllPages/restPaginated — now reading X-Next-Page rather than
+        // the response's own length to decide "last page".
+        send(200, notes, { 'X-Next-Page': '' });
+        return;
+      }
+      if (req.method === 'POST') {
+        const note = {
+          id: nextId++,
+          body: parsedBody.body,
+          author: { username: 'teststub-architect' },
+          created_at: new Date().toISOString(),
+        };
+        notes.push(note);
+        send(201, note);
+        return;
+      }
+    } else {
+      const noteId = Number(notesBaseMatch[2]);
       const note = findNote(noteId);
       if (!note) {
         send(404, { message: 'note not found in stub' });
@@ -227,6 +485,46 @@ function listen() {
   });
 }
 
+// ---- old-contract compat seed (MR !386 review thread 3) -------------------
+// A pre-#349 run reaches this file's own #349-contract assertions (Case 10
+// below and onward) only if the entries several of THEM depend on for a
+// later `seq` (e.g. `openSeq`) genuinely exist in dispatches[] — otherwise
+// every downstream `dispatches[dispatches.length - 1].seq`/`.find(...)`
+// read crashes the whole script with an uncaught TypeError long before the
+// assertions the review cited (append-dispatch-started-forbidden,
+// append-dispatch-ended-forbidden, both *-server-stamped-now checks,
+// patch-dispatch-ended-forbidden, guard-ended-not-before-started-*) ever
+// run — reproduced live against the pre-#349 tree (Reviewer's own finding).
+// `appendDispatchCompat` makes the PRIMARY call using the NEW (#349)
+// contract shape (no "started") first, asserting it under `primaryLabel`
+// exactly as before; only if that call itself is refused (the exact,
+// expected shape of a run against OLD code, already recorded as a genuine
+// FAIL by that same assertion) does it retry with "started" added — the
+// shape OLD code required and NEW code refuses as an unknown field, proven
+// as its own separate case elsewhere in this file — purely so a REAL entry
+// exists for this block's own remaining assertions to keep exercising,
+// under either code version, without an undefined-property crash.
+async function appendDispatchCompat(entryBase, primaryLabel) {
+  const primary = await reportAppendDispatch.handler({ taskIid: TASK_IID, entry: entryBase });
+  assertTrue(primaryLabel, primary.isError === false, JSON.stringify(primary));
+  if (primary.isError !== false) {
+    const compat = await reportAppendDispatch.handler({
+      taskIid: TASK_IID,
+      entry: Object.assign({}, entryBase, { started: '2026-01-01T00:00:00Z' }),
+    });
+    assertTrue(
+      primaryLabel + '-old-contract-compat-seed-ok',
+      compat.isError === false,
+      'neither the NEW-contract call above (already recorded by ' + primaryLabel + ') nor this OLD-contract ' +
+        'compat retry (adding "started") produced a dispatches[] entry -- refusing to continue this block\'s ' +
+        'own downstream assertions without a real seq to exercise: ' + JSON.stringify(compat),
+    );
+  }
+  const report = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  const entry = report.dispatches[report.dispatches.length - 1] || null;
+  return { report, entry };
+}
+
 async function main() {
   const port = await listen();
   process.env.MCP_GITLAB_HOST = 'http://127.0.0.1:' + port;
@@ -250,11 +548,15 @@ async function main() {
   const parsedAfterOpen = JSON.parse(getAfterOpen.content[0].text);
   assertTrue('report-get-after-open-draft-true', parsedAfterOpen.report.draft === true, JSON.stringify(parsedAfterOpen));
   assertTrue('report-get-after-open-empty-dispatches', Array.isArray(parsedAfterOpen.report.dispatches) && parsedAfterOpen.report.dispatches.length === 0, JSON.stringify(parsedAfterOpen));
+  // Case 19 (#346): before any finalize, neither answer has ever been
+  // written — report_get must say so honestly (null), never omit the key.
+  assertTrue('report-get-after-open-adoption-null', parsedAfterOpen.adoptionEntryText === null, JSON.stringify(parsedAfterOpen));
+  assertTrue('report-get-after-open-followups-null', parsedAfterOpen.followUpsText === null, JSON.stringify(parsedAfterOpen));
 
   // ===== Case 3: unknown model family refused; unknown version passes =====
   const badFamily = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'gpt-nonexistent', id: 'x' }, started: 'a', ended: 'b' },
+    entry: { role: 'coder', kind: 'initial', model: { family: 'gpt-nonexistent', id: 'x' } },
   });
   assertTrue(
     'append-dispatch-unknown-family-refused',
@@ -268,8 +570,6 @@ async function main() {
       role: 'coder',
       kind: 'initial',
       model: { family: 'sonnet', id: 'sonnet-9999-never-seen-before' },
-      started: '2026-01-01T00:00:00Z',
-      ended: '2026-01-01T01:00:00Z',
     },
   });
   assertTrue(
@@ -277,6 +577,29 @@ async function main() {
     newVersion.isError === false,
     'a brand-new exact model id under a KNOWN family must be accepted: ' + JSON.stringify(newVersion),
   );
+  // Close this entry immediately (#349: every append now leaves the window
+  // open — there is no more "manual/backfilled entry, already closed" input
+  // shape) so it does not block the finalize flow later in this file.
+  //
+  // Guarded (MR !386 review thread 3): the append above omits "started",
+  // which OLD code required — under OLD code it is refused (already
+  // recorded as a clean FAIL by append-dispatch-unknown-exact-version-passes
+  // above), leaving no entry to close here. Gated on `newVersion.isError`
+  // itself, never inferred from "does dispatches[] happen to be non-empty"
+  // — an earlier, unrelated call could leave a stray entry behind, and
+  // indexing into it would silently attribute this test's own pass/fail to
+  // the WRONG call. This entry is never referenced again once closed, so a
+  // clean skip (rather than a compat-seeded retry) is enough to avoid the
+  // uncaught-TypeError crash an unguarded read here used to produce
+  // (Reviewer's own reproduction against the pre-#349 tree).
+  if (newVersion.isError === false) {
+    const newVersionReport = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+    const newVersionEntry = newVersionReport.dispatches[newVersionReport.dispatches.length - 1];
+    const closeNewVersion = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: newVersionEntry.seq, patch: { close: true } });
+    assertTrue('close-new-version-ok', closeNewVersion.isError === false, JSON.stringify(closeNewVersion));
+  } else {
+    fail('close-new-version-ok', 'the append above produced no dispatches[] entry to close (see append-dispatch-unknown-exact-version-passes above)');
+  }
 
   // ===== Case 4: partial-null split refused; tokens != sum refused =======
   const partialSplit = await reportAppendDispatch.handler({
@@ -285,8 +608,6 @@ async function main() {
       role: 'coder',
       kind: 'rework',
       model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T02:00:00Z',
-      ended: '2026-01-01T03:00:00Z',
       input: 10, output: 20, cache_read: null, cache_write: 30, cache_write_1h: 0, tokens: 60,
     },
   });
@@ -302,8 +623,6 @@ async function main() {
       role: 'coder',
       kind: 'rework',
       model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T02:00:00Z',
-      ended: '2026-01-01T03:00:00Z',
       input: 10, output: 20, cache_read: 5, cache_write: 30, cache_write_1h: 0, tokens: 999,
     },
   });
@@ -319,8 +638,6 @@ async function main() {
       role: 'coder',
       kind: 'rework',
       model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T02:00:00Z',
-      ended: '2026-01-01T03:00:00Z',
       input: 10, output: 20, cache_read: 5, cache_write: 30, cache_write_1h: 31, tokens: 65,
     },
   });
@@ -337,8 +654,6 @@ async function main() {
       role: 'coder',
       kind: 'initial',
       model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T02:00:00Z',
-      ended: '2026-01-01T03:00:00Z',
       seq: 999,
     },
   });
@@ -348,39 +663,136 @@ async function main() {
     JSON.stringify(appendForbiddenKey),
   );
 
-  // ===== Case 1 (cont'd): a fully valid dispatch entry is accepted =======
-  const validDispatch = await reportAppendDispatch.handler({
+  // ===== New (#349 item 1): "started" is no longer caller input at all —
+  // an entry carrying it is refused the same way any other stray key is.
+  // Mutation-proof: this case would flip from red (under the OLD schema,
+  // where "started" was REQUIRED input) to a false pass if the schema
+  // regressed to accepting it again.
+  const appendStartedForbidden = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
     entry: {
       role: 'coder',
       kind: 'initial',
       model: { family: 'sonnet', id: 'sonnet-5' },
       started: '2026-01-01T00:00:00Z',
-      ended: '2026-01-01T02:00:00Z',
+    },
+  });
+  assertTrue(
+    'append-dispatch-started-forbidden',
+    appendStartedForbidden.isError === true &&
+      /dispatch-entry-unknown-field/.test(appendStartedForbidden.content[0].text) &&
+      /started/.test(appendStartedForbidden.content[0].text),
+    JSON.stringify(appendStartedForbidden),
+  );
+
+  // ===== New (#349 item 1): "ended" is likewise never caller input at
+  // append time any more — the #337 "manual/backfilled entry" case (both
+  // supplied together) is retired outright, not merely narrowed.
+  //
+  // "started" is included here too (MR !386 review thread 3), deliberately
+  // — not because this case is testing "started", but so that under OLD
+  // code (which required "started" and would otherwise refuse this whole
+  // call for THAT unrelated reason, never actually reaching a verdict on
+  // "ended" itself) the refusal this case checks for is isolated to "ended"
+  // specifically. Under NEW code both keys are equally forbidden, so the
+  // refusal message still names "ended" regardless — this addition changes
+  // nothing about what NEW code is asserted to do.
+  const appendEndedForbidden = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: {
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T00:00:00Z',
+      ended: '2026-01-01T00:00:00Z',
+    },
+  });
+  assertTrue(
+    'append-dispatch-ended-forbidden',
+    appendEndedForbidden.isError === true &&
+      /dispatch-entry-unknown-field/.test(appendEndedForbidden.content[0].text) &&
+      /ended/.test(appendEndedForbidden.content[0].text),
+    JSON.stringify(appendEndedForbidden),
+  );
+
+  // ===== Case 1 (cont'd): a fully valid dispatch entry is accepted, and
+  // "started" is stamped by THIS SERVER's own clock (#349) — never the
+  // caller's — a parseable UTC ISO8601 instant close to "now" at call time.
+  const beforeValidDispatch = Date.now();
+  const validDispatch = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: {
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
       input: 62, output: 2794, cache_read: 1944877, cache_write: 76625, cache_write_1h: 0, tokens: 2024358,
     },
   });
+  const afterValidDispatch = Date.now();
   assertTrue('append-dispatch-valid-ok', validDispatch.isError === false, JSON.stringify(validDispatch));
+  // Guarded (MR !386 review thread 3): the append above also omits
+  // "started" (the exact new-contract shape), so it is refused the same way
+  // under OLD code — this is the block the Reviewer's reproduction actually
+  // crashed inside of. Gated on `validDispatch.isError` itself, never on
+  // "does dispatches[] happen to be non-empty": an earlier, unrelated call
+  // in this same file (append-dispatch-started-forbidden, two cases above)
+  // legitimately SUCCEEDS under OLD code and leaves its own stray entry
+  // behind, so an existence check alone would silently grab THAT entry
+  // instead of this append's own (non-existent) result and misattribute
+  // the read that follows. Each of the two cited "started-server-stamped"
+  // assertions, plus the ended-null/close checks, still get an explicit
+  // FAIL recorded below rather than being silently skipped, so a red run
+  // against OLD code still shows exactly why each one failed.
+  if (validDispatch.isError === false) {
+    const reportAfterValidDispatch = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+    const validDispatchEntry = reportAfterValidDispatch.dispatches[reportAfterValidDispatch.dispatches.length - 1];
+    assertTrue(
+      'append-dispatch-started-server-stamped-utc',
+      typeof validDispatchEntry.started === 'string' && /Z$/.test(validDispatchEntry.started),
+      JSON.stringify(validDispatchEntry),
+    );
+    const validDispatchStartedMs = Date.parse(validDispatchEntry.started);
+    assertTrue(
+      'append-dispatch-started-server-stamped-now',
+      validDispatchStartedMs >= beforeValidDispatch && validDispatchStartedMs <= afterValidDispatch,
+      'expected "started" between ' + beforeValidDispatch + ' and ' + afterValidDispatch + ', got ' + validDispatchStartedMs,
+    );
+    assertTrue('append-dispatch-valid-ended-null', validDispatchEntry.ended === null, JSON.stringify(validDispatchEntry));
+    // Close this entry too (#349: same reasoning as newVersionEntry above)
+    // so it does not block the finalize flow later in this file.
+    const closeValidDispatch = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: validDispatchEntry.seq, patch: { close: true } });
+    assertTrue('close-valid-dispatch-ok', closeValidDispatch.isError === false, JSON.stringify(closeValidDispatch));
+  } else {
+    const reason = 'the append above produced no dispatches[] entry (see append-dispatch-valid-ok above)';
+    fail('append-dispatch-started-server-stamped-utc', reason);
+    fail('append-dispatch-started-server-stamped-now', reason);
+    fail('append-dispatch-valid-ended-null', reason);
+    fail('close-valid-dispatch-ok', reason);
+  }
 
-  // ===== Case 10 (#302 gap 1): append with "ended" omitted (open window) ==
-  const appendOpen = await reportAppendDispatch.handler({
-    taskIid: TASK_IID,
-    entry: {
-      role: 'reviewer',
-      kind: 'initial',
-      model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T06:00:00Z',
-      // "ended" deliberately omitted — the live beat, fired before the
-      // dispatch it records has returned.
-    },
-  });
-  assertTrue('append-dispatch-open-ended-ok', appendOpen.isError === false, JSON.stringify(appendOpen));
-  const reportAfterOpenAppend = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
-  const openSeq = reportAfterOpenAppend.dispatches[reportAfterOpenAppend.dispatches.length - 1].seq;
+  // ===== Case 10 (#302 gap 1): append with the token split omitted (open
+  // window) — "ended" is ALWAYS null at append time now (#349), never a
+  // caller choice.
+  // Guarded via appendDispatchCompat (MR !386 review thread 3): `openSeq`
+  // below feeds essentially every remaining assertion through the end of
+  // this block (report_patch_dispatch refusals, the close/token-merge
+  // path, report_finalize's open-window refusal) — an unguarded read here
+  // is exactly where the Reviewer's own reproduction against the pre-#349
+  // tree crashed with an uncaught TypeError, before any of those
+  // downstream assertions (including the four the review cited by name)
+  // ever ran. See appendDispatchCompat's own header for the compat-retry
+  // shape and why it does not itself weaken the "append-dispatch-open-
+  // ended-ok" assertion it still records first.
+  const { report: reportAfterOpenAppend, entry: openEntry } = await appendDispatchCompat(
+    { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    'append-dispatch-open-ended-ok',
+  );
+  const openSeq = openEntry ? openEntry.seq : -1;
   const dispatchCountAfterOpenAppend = reportAfterOpenAppend.dispatches.length;
+  const openEntryStarted = openEntry ? openEntry.started : undefined;
   assertTrue(
     'append-dispatch-open-ended-is-null',
-    reportAfterOpenAppend.dispatches.find((d) => d.seq === openSeq).ended === null,
+    !!openEntry && openEntry.ended === null,
     JSON.stringify(reportAfterOpenAppend),
   );
 
@@ -388,7 +800,7 @@ async function main() {
   const patchUnknownSeq = await reportPatchDispatch.handler({
     taskIid: TASK_IID,
     seq: 999,
-    patch: { ended: '2026-01-01T07:00:00Z' },
+    patch: { close: true },
   });
   assertTrue(
     'patch-dispatch-unknown-seq-refused',
@@ -425,7 +837,7 @@ async function main() {
   const patchForbiddenKey = await reportPatchDispatch.handler({
     taskIid: TASK_IID,
     seq: openSeq,
-    patch: { ended: '2026-01-01T07:00:00Z', role: 'coder' },
+    patch: { close: true, role: 'coder' },
   });
   assertTrue(
     'patch-dispatch-forbidden-key-refused',
@@ -435,11 +847,30 @@ async function main() {
     JSON.stringify(patchForbiddenKey),
   );
 
-  // None of the four refusals above may have mutated the report at all —
+  // ===== New (#349 item 1): "ended" is likewise refused as a forbidden key
+  // on a patch — the ONLY way to close a window is now "close: true"; the
+  // server, never the caller, stamps the actual timestamp. Mutation-proof:
+  // this case would flip from red (under the OLD schema, which accepted
+  // "ended" as a real patch field) to a false pass if that acceptance
+  // regressed.
+  const patchEndedForbidden = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: openSeq,
+    patch: { ended: '2026-01-01T00:00:00Z' },
+  });
+  assertTrue(
+    'patch-dispatch-ended-forbidden',
+    patchEndedForbidden.isError === true &&
+      /dispatch-patch-unknown-field/.test(patchEndedForbidden.content[0].text) &&
+      /ended/.test(patchEndedForbidden.content[0].text),
+    JSON.stringify(patchEndedForbidden),
+  );
+
+  // None of the five refusals above may have mutated the report at all —
   // same "nothing mutated on refusal" discipline every other oracle in this
-  // family already proves. In particular, the forbidden-key patch above
-  // must not have silently applied its (otherwise-valid) "ended" field
-  // either — a refused patch applies NOTHING, not "the parts that were OK".
+  // family already proves. In particular, the forbidden-key patches above
+  // must not have silently applied their (otherwise-valid) "close: true" —
+  // a refused patch applies NOTHING, not "the parts that were OK".
   const reportAfterPatchRefusals = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
   assertEq('patch-dispatch-refusals-no-mutation-count', reportAfterPatchRefusals.dispatches.length, dispatchCountAfterOpenAppend);
   assertTrue(
@@ -452,53 +883,80 @@ async function main() {
     reportAfterPatchRefusals.dispatches.find((d) => d.seq === openSeq).role,
     'reviewer',
   );
+  assertEq(
+    'patch-dispatch-refusals-started-untouched',
+    reportAfterPatchRefusals.dispatches.find((d) => d.seq === openSeq).started,
+    openEntryStarted,
+  );
 
-  // (MR !331 review round 1, thread 2): report_finalize refuses while
-  // dispatches[] entry `openSeq` still has an open window (ended: null),
-  // naming the offending seq — proven HERE, before that same entry is
-  // patched closed below, so the refusal is exercised on a genuinely open
-  // entry. Mutation-proof: this assertion goes RED if the
-  // findOpenDispatchSeqs check is removed from report-finalize.cjs (the
-  // call would then flip to isError:false and flip draft to false with
-  // openSeq permanently stuck at ended:null — the exact failure #302 exists
-  // to close).
-  const finalizeWithOpenEntry = await reportFinalize.handler({
+  // (#352, superseding the former MR !331 review round 1 thread 2 case):
+  // report_finalize no longer refuses while dispatches[] entry `openSeq`
+  // still has an open window — it SWEEPS it closed instead. That new
+  // behavior is exercised end-to-end on dedicated synthetic reports below
+  // (Case 22), not here, because sweeping `openSeq` right now would flip
+  // `draft` to `false` on TASK_IID's own report and break every downstream
+  // assertion in this file that still expects it open/patchable.
+  //
+  // What stays provable HERE, on a genuinely open entry, is the OTHER half
+  // of #352: `report_patch_dispatch` must still refuse a caller-supplied
+  // "autoClosed" key exactly like any other forbidden key — that field is
+  // settable ONLY by report_finalize's own sweep, never by a caller.
+  // Mutation-proof: this assertion goes RED if validateDispatchPatch's
+  // unknown-key check ever grows an exception for "autoClosed".
+  const patchAutoClosedForbidden = await reportPatchDispatch.handler({
     taskIid: TASK_IID,
-    mr: 7,
-    adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
-    followUpsText: 'no follow-ups',
+    seq: openSeq,
+    patch: { close: true, autoClosed: true },
   });
   assertTrue(
-    'finalize-open-entry-refused',
-    finalizeWithOpenEntry.isError === true &&
-      /dispatch-window-open/.test(finalizeWithOpenEntry.content[0].text) &&
-      new RegExp(String(openSeq)).test(finalizeWithOpenEntry.content[0].text),
-    JSON.stringify(finalizeWithOpenEntry),
+    'patch-dispatch-autoclosed-forbidden',
+    patchAutoClosedForbidden.isError === true &&
+      /dispatch-patch-unknown-field/.test(patchAutoClosedForbidden.content[0].text) &&
+      /autoClosed/.test(patchAutoClosedForbidden.content[0].text),
+    JSON.stringify(patchAutoClosedForbidden),
   );
-  // The refused finalize must not have mutated draft/mr at all.
-  const reportAfterFinalizeRefusal = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
-  assertTrue('finalize-open-entry-refusal-still-draft', reportAfterFinalizeRefusal.draft === true, JSON.stringify(reportAfterFinalizeRefusal));
-  assertTrue('finalize-open-entry-refusal-mr-unset', reportAfterFinalizeRefusal.mr == null, JSON.stringify(reportAfterFinalizeRefusal));
+  // The refusal must not have mutated the entry at all — still open.
+  const reportAfterAutoClosedRefusal = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertTrue(
+    'patch-dispatch-autoclosed-refusal-still-open',
+    reportAfterAutoClosedRefusal.dispatches.find((d) => d.seq === openSeq).ended === null,
+    JSON.stringify(reportAfterAutoClosedRefusal),
+  );
 
-  // ===== Case 10 (#302 gap 1): patch closes "ended" IN PLACE, no new entry
+  // ===== Case 10 (#302 gap 1): "close: true" closes the window IN PLACE, no
+  // new entry — "ended" is stamped by THIS SERVER's own clock (#349), never
+  // a caller-supplied value (there is no such input any more).
+  const beforePatchEnded = Date.now();
   const patchEnded = await reportPatchDispatch.handler({
     taskIid: TASK_IID,
     seq: openSeq,
-    patch: { ended: '2026-01-01T07:30:00Z' },
+    patch: { close: true },
   });
+  const afterPatchEnded = Date.now();
   assertTrue('patch-dispatch-ended-ok', patchEnded.isError === false, JSON.stringify(patchEnded));
   const reportAfterEndedPatch = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
   // Mutation-proof: this assertion goes RED if the fix appended a new entry
   // instead of patching the existing one in place.
   assertEq('patch-dispatch-ended-no-new-entry', reportAfterEndedPatch.dispatches.length, dispatchCountAfterOpenAppend);
   const patchedEntryAfterEnded = reportAfterEndedPatch.dispatches.find((d) => d.seq === openSeq);
-  assertEq('patch-dispatch-ended-value-set', patchedEntryAfterEnded.ended, '2026-01-01T07:30:00Z');
+  assertTrue(
+    'patch-dispatch-ended-server-stamped-utc',
+    typeof patchedEntryAfterEnded.ended === 'string' && /Z$/.test(patchedEntryAfterEnded.ended),
+    JSON.stringify(patchedEntryAfterEnded),
+  );
+  const patchedEndedMs = Date.parse(patchedEntryAfterEnded.ended);
+  assertTrue(
+    'patch-dispatch-ended-server-stamped-now',
+    patchedEndedMs >= beforePatchEnded && patchedEndedMs <= afterPatchEnded,
+    'expected "ended" between ' + beforePatchEnded + ' and ' + afterPatchEnded + ', got ' + patchedEndedMs,
+  );
   // Mutation-proof: these three assertions go RED if the patch clobbered the
   // live-recorded facts instead of leaving them untouched (a lost field).
   assertEq('patch-dispatch-ended-role-preserved', patchedEntryAfterEnded.role, 'reviewer');
   assertEq('patch-dispatch-ended-kind-preserved', patchedEntryAfterEnded.kind, 'initial');
-  assertEq('patch-dispatch-ended-started-preserved', patchedEntryAfterEnded.started, '2026-01-01T06:00:00Z');
+  assertEq('patch-dispatch-ended-started-preserved', patchedEntryAfterEnded.started, openEntryStarted);
   assertTrue('patch-dispatch-ended-tokens-still-null', patchedEntryAfterEnded.tokens === null, JSON.stringify(patchedEntryAfterEnded));
+  const closedEndedValue = patchedEntryAfterEnded.ended;
 
   // ===== Case 10 (#302 gap 1): a later patch merges the measured token
   // split into the SAME entry — the two-beat scheme's second correction,
@@ -516,10 +974,133 @@ async function main() {
   assertEq('patch-dispatch-tokens-input-set', patchedEntryAfterTokens.input, 100);
   // The "ended" correction from the earlier patch must have survived this
   // SECOND, independent patch untouched.
-  assertEq('patch-dispatch-tokens-ended-still-set', patchedEntryAfterTokens.ended, '2026-01-01T07:30:00Z');
+  assertEq('patch-dispatch-tokens-ended-still-set', patchedEntryAfterTokens.ended, closedEndedValue);
   assertEq('patch-dispatch-tokens-role-preserved', patchedEntryAfterTokens.role, 'reviewer');
 
-  const dispatchCountBeforeFinalize = reportAfterTokenPatch.dispatches.length;
+  // ===== New (#349 item 2): the "ended < started" guard stays in
+  // report-schema.cjs as a defense-in-depth check for a misbehaving clock,
+  // even though nothing in the supported tool path can reach it any more
+  // (both timestamps are now server-stamped by a monotonically increasing
+  // clock — see report-patch-dispatch.cjs's own header). Exercised here as
+  // a DIRECT unit test of the exported pure function, the only way left to
+  // exercise it at all: a genuinely misbehaving clock (the host's system
+  // clock stepped backward between the two calls) cannot be reproduced by
+  // driving the tool end-to-end.
+  const guardOrderOk = validateEndedNotBeforeStarted('2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z');
+  assertTrue('guard-ended-not-before-started-ok', guardOrderOk.ok === true, JSON.stringify(guardOrderOk));
+  const guardOrderRefused = validateEndedNotBeforeStarted('2026-01-01T00:00:01.000Z', '2026-01-01T00:00:00.000Z');
+  assertTrue(
+    'guard-ended-not-before-started-refused',
+    guardOrderRefused.ok === false && guardOrderRefused.rule === 'dispatch-window-order',
+    JSON.stringify(guardOrderRefused),
+  );
+
+  // ===== New (#337 rework, MR !373 review round 1, thread 3; unchanged in
+  // spirit by #349): a SECOND report_patch_dispatch call requesting
+  // "close: true" once the entry already carries a non-null "ended" is
+  // refused, naming the existing value — there is no re-open/re-close path.
+  // Proven on a DEDICATED entry.
+  // Guarded via appendDispatchCompat (MR !386 review thread 3) — same
+  // reasoning as openSeq above: `alreadyClosedSeq` feeds every remaining
+  // assertion in this sub-case.
+  const { report: reportBeforeAlreadyClosed, entry: alreadyClosedEntry } = await appendDispatchCompat(
+    { role: 'devops', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    'append-for-already-closed-ok',
+  );
+  const alreadyClosedSeq = alreadyClosedEntry ? alreadyClosedEntry.seq : -1;
+
+  const firstCloseOk = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: alreadyClosedSeq,
+    patch: { close: true },
+  });
+  assertTrue('already-closed-first-close-ok', firstCloseOk.isError === false, JSON.stringify(firstCloseOk));
+  const reportAfterFirstClose = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  const firstClosedEnded = reportAfterFirstClose.dispatches.find((d) => d.seq === alreadyClosedSeq).ended;
+
+  // A second "close: true" attempting to re-close it must be refused,
+  // naming the existing "ended".
+  const secondCloseAttempt = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: alreadyClosedSeq,
+    patch: { close: true },
+  });
+  // Guarded (MR !386 review thread 3): under OLD code the first "close:
+  // true" patch above is itself refused ("close" was never a recognized
+  // patch field pre-#349, only "ended" was), so `firstClosedEnded` reads
+  // `null` here rather than a real timestamp — `String(...)` coerces that
+  // to the literal text "null" instead of crashing `.replace()` on it, and
+  // the regex then simply fails to match (a genuine, correctly-red result
+  // for this assertion, not a crash).
+  assertTrue(
+    'already-closed-second-close-refused',
+    secondCloseAttempt.isError === true &&
+      /dispatch-window-already-closed/.test(secondCloseAttempt.content[0].text) &&
+      new RegExp(String(firstClosedEnded).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(secondCloseAttempt.content[0].text),
+    JSON.stringify(secondCloseAttempt),
+  );
+  // The refusal must not have mutated the entry — "ended" must still be the
+  // FIRST close's value, not a second, later one, and dispatches[] must not
+  // grow.
+  const reportAfterSecondCloseRefusal = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertEq(
+    'already-closed-second-close-refusal-ended-unchanged',
+    reportAfterSecondCloseRefusal.dispatches.find((d) => d.seq === alreadyClosedSeq).ended,
+    firstClosedEnded,
+  );
+  assertEq(
+    'already-closed-second-close-refusal-no-new-entry',
+    reportAfterSecondCloseRefusal.dispatches.length,
+    reportBeforeAlreadyClosed.dispatches.length,
+  );
+
+  // A patch touching ONLY the token split (no "close" key at all) must
+  // still succeed against this already-closed entry — the refusal above is
+  // specific to re-requesting a close, never a blanket "no more patches on
+  // this seq".
+  const tokenOnlyPatchAfterClose = await reportPatchDispatch.handler({
+    taskIid: TASK_IID,
+    seq: alreadyClosedSeq,
+    patch: { input: 5, output: 5, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 10 },
+  });
+  assertTrue('already-closed-token-only-patch-still-ok', tokenOnlyPatchAfterClose.isError === false, JSON.stringify(tokenOnlyPatchAfterClose));
+
+  const reportBeforeFinalize = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  const dispatchCountBeforeFinalize = reportBeforeFinalize.dispatches.length;
+
+  // ===== Case 16 (#344): finalize refuses when "fields" is omitted entirely
+  // (agent-core Task #333's own close: a malformed call dropped this
+  // argument and report_finalize accepted it anyway, flipping draft:false
+  // with every mined field left null — indistinguishable from a genuine
+  // "nothing to mine"). Mutation-proof: this assertion goes RED if
+  // `refuseFieldsRequired`'s check is removed from report-schema.cjs's
+  // `validateMinedFields` — the call would then flip to isError:false and
+  // (once adoption/follow-ups are also supplied, as they are here)
+  // silently finalize with route/timing/review/qa/pipelines/code all null.
+  const finalizeFieldsOmitted = await reportFinalize.handler({
+    taskIid: TASK_IID,
+    mr: 7,
+    adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
+    followUpsText: 'no follow-ups',
+    // "fields" deliberately omitted — the exact shape of the #333 defect.
+  });
+  assertTrue(
+    'finalize-fields-omitted-refused',
+    finalizeFieldsOmitted.isError === true && /mined-fields-required/.test(finalizeFieldsOmitted.content[0].text),
+    JSON.stringify(finalizeFieldsOmitted),
+  );
+  // The refused call must not have mutated draft/mr at all.
+  const reportAfterFieldsOmittedRefusal = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
+  assertTrue(
+    'finalize-fields-omitted-refusal-still-draft',
+    reportAfterFieldsOmittedRefusal.draft === true,
+    JSON.stringify(reportAfterFieldsOmittedRefusal),
+  );
+  assertTrue(
+    'finalize-fields-omitted-refusal-mr-unset',
+    reportAfterFieldsOmittedRefusal.mr == null,
+    JSON.stringify(reportAfterFieldsOmittedRefusal),
+  );
 
   // ===== Case 6: finalize refuses a missing adoption/follow-ups answer ===
   const finalizeNoAdoption = await reportFinalize.handler({
@@ -547,19 +1128,56 @@ async function main() {
   );
 
   // ===== Case 1 (cont'd): a valid finalize closes the report =============
+  // fields: 'none' (#344) — this synthetic report never had a real mining
+  // pass run over it, so "none" is the honest, explicit answer; asserted
+  // below that it truly leaves every mined field null rather than
+  // silently synthesizing zeros or leaving the choice ambiguous.
   const finalizeOk = await reportFinalize.handler({
     taskIid: TASK_IID,
     mr: 7,
     adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
     followUpsText: 'no follow-ups',
+    fields: 'none',
   });
   assertTrue('finalize-ok', finalizeOk.isError === false, JSON.stringify(finalizeOk));
+  // ===== Case 22 (#352): "none open" leaves the sweep's own behavior
+  // unchanged — every dispatches[] entry on TASK_IID's report was already
+  // closed (via report_patch_dispatch, above) before this finalize ran, so
+  // the sweep must report zero zeroed seqs and add "autoClosed" to nothing.
+  const finalizeOkParsed = JSON.parse(finalizeOk.content[0].text);
+  assertTrue(
+    'finalize-none-open-zeroed-seqs-empty',
+    Array.isArray(finalizeOkParsed.zeroedSeqs) && finalizeOkParsed.zeroedSeqs.length === 0,
+    JSON.stringify(finalizeOkParsed),
+  );
+  assertTrue(
+    'finalize-none-open-no-autoclosed-entries',
+    finalizeOkParsed.report.dispatches.every((d) => d.autoClosed === undefined),
+    JSON.stringify(finalizeOkParsed.report.dispatches),
+  );
 
   const getAfterFinalize = await reportGet.handler({ taskIid: TASK_IID });
   const parsedAfterFinalize = JSON.parse(getAfterFinalize.content[0].text);
   assertTrue('report-get-after-finalize-draft-false', parsedAfterFinalize.report.draft === false, JSON.stringify(parsedAfterFinalize));
   assertTrue('report-get-after-finalize-mr-set', parsedAfterFinalize.report.mr === 7, JSON.stringify(parsedAfterFinalize));
+  // Case 19 (#346): the exact adoption-entry/follow-ups text just passed to
+  // report_finalize above must now be readable back through report_get —
+  // the whole defect this Task closes, proven on the real finalize call
+  // already exercised by case 1 rather than a synthetic one.
+  assertEq(
+    'report-get-after-finalize-adoption-text',
+    parsedAfterFinalize.adoptionEntryText,
+    'no adoption entry: internal refactor, no consumer-facing knob introduced',
+  );
+  assertEq('report-get-after-finalize-followups-text', parsedAfterFinalize.followUpsText, 'no follow-ups');
   assertEq('report-get-after-finalize-dispatch-count', parsedAfterFinalize.report.dispatches.length, dispatchCountBeforeFinalize);
+  for (const key of ['route', 'timing', 'review', 'qa', 'pipelines', 'code']) {
+    assertTrue(
+      `report-get-after-finalize-fields-none-${key}-null`,
+      parsedAfterFinalize.report[key] === null,
+      JSON.stringify(parsedAfterFinalize),
+    );
+  }
 
   // ===== Case 5: append_dispatch refuses once already finalized ==========
   const appendAfterFinalize = await reportAppendDispatch.handler({
@@ -568,8 +1186,6 @@ async function main() {
       role: 'coder',
       kind: 'rework',
       model: { family: 'sonnet', id: 'sonnet-5' },
-      started: '2026-01-01T04:00:00Z',
-      ended: '2026-01-01T05:00:00Z',
     },
   });
   assertTrue(
@@ -584,7 +1200,7 @@ async function main() {
   const patchAfterFinalize = await reportPatchDispatch.handler({
     taskIid: TASK_IID,
     seq: openSeq,
-    patch: { ended: '2026-01-01T09:00:00Z' },
+    patch: { close: true },
   });
   assertTrue(
     'patch-dispatch-after-finalize-refused',
@@ -619,6 +1235,15 @@ async function main() {
   const russianAnswer = 'Да, продолжай — приемлемо в этом случае.';
   const answerRes = await parkAnswer.handler({ taskIid: TASK_IID, text: russianAnswer, recordedFromChat: true });
   assertTrue('park-answer-ok', answerRes.isError === false, JSON.stringify(answerRes));
+  // #341: park_answer adds handoff::answered right after the note, as a
+  // second sequential call (not one atomic request — see Case 18 below for
+  // the failure window between the two).
+  assertTrue('park-answer-reports-handoff-answered', JSON.parse(answerRes.content[0].text).handoffAnswered === true, JSON.stringify(answerRes));
+  assertTrue(
+    'park-answer-sets-handoff-answered-label',
+    labelsFor(String(TASK_IID)).has('handoff::answered'),
+    'expected handoff::answered on the stub after park_answer, got: ' + JSON.stringify(Array.from(labelsFor(String(TASK_IID)))),
+  );
   const answeredAt = JSON.parse(answerRes.content[0].text).answered;
   const expectedAnswerBody = predictStoredBody(
     renderAnswer({ taskIid: TASK_IID, text: russianAnswer, answered: answeredAt, recordedFromChat: true }),
@@ -643,6 +1268,34 @@ async function main() {
     'the Russian answer text (with recorded_from_chat:true) did not round-trip byte-exact: ' + JSON.stringify(conversation),
   );
 
+  // ===== Case 18: park_answer's own documented failure window (#341 rework
+  // r1) — createNote succeeds, the following label PATCH fails. Proves,
+  // against real handler behavior rather than the header comment's own
+  // prose: (a) the answer note still lands even though the overall call is
+  // refused, (b) handoff::answered is NOT set, (c) the tool surfaces the
+  // failure as isError:true rather than swallowing it. =====================
+  const FAILURE_TASK_IID = 4341;
+  failNextLabelPatch = true;
+  const failedAnswerRes = await parkAnswer.handler({ taskIid: FAILURE_TASK_IID, text: 'answer text', recordedFromChat: true });
+  assertTrue(
+    'park-answer-surfaces-label-patch-failure',
+    failedAnswerRes.isError === true,
+    'expected park_answer to refuse once the label PATCH fails, got: ' + JSON.stringify(failedAnswerRes),
+  );
+  assertTrue(
+    'park-answer-failure-note-still-posted',
+    notesFor(String(FAILURE_TASK_IID)).length === 1,
+    'expected the answer note to have posted despite the later label-patch failure, got: ' +
+      JSON.stringify(notesFor(String(FAILURE_TASK_IID))),
+  );
+  assertTrue(
+    'park-answer-failure-label-not-set',
+    !labelsFor(String(FAILURE_TASK_IID)).has('handoff::answered'),
+    'expected handoff::answered to be ABSENT after the simulated label-patch failure, got: ' +
+      JSON.stringify(Array.from(labelsFor(String(FAILURE_TASK_IID)))),
+  );
+  assertTrue('park-answer-failure-flag-consumed', failNextLabelPatch === false, 'the one-shot failure switch should self-reset');
+
   // ===== Case 9: comment_post / comment_update happy path =================
   const postRes = await commentPost.handler({ taskIid: TASK_IID, text: 'a plain, unvalidated comment' });
   assertTrue('comment-post-ok', postRes.isError === false, JSON.stringify(postRes));
@@ -659,6 +1312,856 @@ async function main() {
     JSON.stringify(conversation2),
   );
 
+  // ===== Case 14 (#321): report_finalize validates `fields` mined shapes ==
+  // Cross-check against the schema FILE itself, not a restated hand list:
+  // report-schema.cjs's own MINED_FIELDS export must name exactly the
+  // schema's own top-level properties, minus the seven core report fields.
+  assertEq(
+    'mined-fields-name-list-matches-schema',
+    JSON.stringify(MINED_FIELDS.slice().sort()),
+    JSON.stringify(schemaMinedFieldNames.slice().sort()),
+  );
+
+  // report-finalize.cjs validates `fields` BEFORE ever looking up the
+  // report note (read the source: the fields check runs ahead of
+  // findReportNote), so every refusal case below is safe to run against a
+  // taskIid that carries no report at all — a refusal here proves the
+  // schema gate itself fired, not merely that "no report" fired first.
+  const DUMMY_TASK_IID = 9999;
+  function finalizeWithFields(fields) {
+    return reportFinalize.handler({
+      taskIid: DUMMY_TASK_IID,
+      mr: null,
+      adoptionEntryText: 'no adoption entry: test payload',
+      followUpsText: 'no follow-ups',
+      fields,
+    });
+  }
+  async function assertFieldsRefused(label, fields, rulePattern) {
+    const res = await finalizeWithFields(fields);
+    assertTrue(
+      label,
+      res.isError === true && rulePattern.test(res.content[0].text),
+      'expected refusal matching ' + rulePattern + ', got: ' + JSON.stringify(res),
+    );
+  }
+
+  // ---- fields itself: wrong type / unknown top-level key -----------------
+  await assertFieldsRefused('fields-not-object-refused', 'a plain string', /mined-fields\b/);
+  await assertFieldsRefused('fields-unknown-top-key-refused', { bogusTopLevelKey: 1 }, /mined-fields-unknown-key/);
+
+  // (#344) fields={} is now refused outright, naming "mined-fields-empty" —
+  // an empty object is exactly as silent as an omitted argument, the same
+  // defect this Task closes, so it is refused the same way rather than
+  // treated as a no-op that reaches the "no report" refusal next. Mutation-
+  // proof: this assertion goes RED (falling through to report-not-open
+  // instead) if the empty-object check is removed from
+  // validateMinedFieldsShape.
+  const emptyFieldsRes = await finalizeWithFields({});
+  assertTrue(
+    'fields-empty-object-refused',
+    emptyFieldsRes.isError === true && /mined-fields-empty/.test(emptyFieldsRes.content[0].text),
+    JSON.stringify(emptyFieldsRes),
+  );
+
+  // (#344) fields omitted entirely (the actual #333 defect shape) is
+  // likewise refused before ever reaching the report lookup.
+  const omittedFieldsRes = await reportFinalize.handler({
+    taskIid: DUMMY_TASK_IID,
+    mr: null,
+    adoptionEntryText: 'no adoption entry: test payload',
+    followUpsText: 'no follow-ups',
+  });
+  assertTrue(
+    'fields-omitted-refused-before-report-lookup',
+    omittedFieldsRes.isError === true && /mined-fields-required/.test(omittedFieldsRes.content[0].text),
+    JSON.stringify(omittedFieldsRes),
+  );
+
+  // (#344) fields: 'none' passes the shape gate cleanly (the one honest way
+  // to say "nothing to mine") — it still hits DUMMY_TASK_IID's "no report"
+  // refusal next, proving the sentinel itself never triggers a mined-fields
+  // refusal.
+  const noneFieldsRes = await finalizeWithFields('none');
+  assertTrue(
+    'fields-none-sentinel-passes-shape-gate',
+    noneFieldsRes.isError === true && /report-not-open/.test(noneFieldsRes.content[0].text),
+    JSON.stringify(noneFieldsRes),
+  );
+
+  // ---- route: array of stage strings, or null -----------------------------
+  await assertFieldsRefused(
+    'route-wrong-type-refused',
+    { route: 'coder -> reviewer -> rework(coder) -> reviewer -> merge; no QA (role not dispatched in this repository, workflow_overrides.md 11)' },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused('route-item-wrong-type-refused', { route: ['backlog', 1] }, /mined-field-type/);
+  await assertFieldsRefused('route-item-null-refused', { route: ['backlog', null] }, /mined-field-type/);
+
+  // ---- timing: object|null with created/closed/stage_seconds/awaiting_answer
+  await assertFieldsRefused(
+    'timing-wrong-type-refused',
+    { timing: 'dispatched and closed 2026-08-27, same session' },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused(
+    'timing-unknown-key-refused',
+    { timing: { created: 'x', bogus_extra_field: 'y' } },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'timing-stage-seconds-wrong-type-refused',
+    { timing: { stage_seconds: { impl: 'a lot' } } },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused(
+    'timing-stage-seconds-null-refused',
+    { timing: { stage_seconds: { impl: null } } },
+    /mined-field-null/,
+  );
+  await assertFieldsRefused(
+    'timing-awaiting-answer-unknown-key-refused',
+    { timing: { awaiting_answer: { parks: 0, bogus: 1 } } },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'timing-awaiting-answer-parks-null-refused',
+    { timing: { awaiting_answer: { parks: null } } },
+    /mined-field-null/,
+  );
+
+  // ---- review: object|null with cap/rounds[].{round,threads,rejected,by_severity}
+  await assertFieldsRefused(
+    'review-wrong-type-refused',
+    {
+      review:
+        "1 rework round, 1 blocking thread (Minor, AGENTS.md Part 1 \u00a72 orthodoxy \u2014 validateRevendorBranch exported but never invoked); " +
+        "resolved by wiring it into main()'s CLI dispatch with a matching test pair; review::approved on !343",
+    },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused('review-unknown-top-key-refused', { review: { cap: 3, bogus: 1 } }, /mined-field-unknown-key/);
+  await assertFieldsRefused('review-rounds-wrong-type-refused', { review: { rounds: 'one round, no findings' } }, /mined-field-type/);
+  await assertFieldsRefused(
+    'review-round-unknown-key-refused',
+    { review: { rounds: [{ round: 1, bogus: 1 }] } },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'review-round-threads-null-refused',
+    { review: { rounds: [{ round: 1, threads: null }] } },
+    /mined-field-null/,
+  );
+  await assertFieldsRefused(
+    'review-round-by-severity-unknown-key-refused',
+    { review: { rounds: [{ round: 1, by_severity: { blocker: 0, bogus: 1 } }] } },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'review-round-by-severity-blocker-null-refused',
+    { review: { rounds: [{ round: 1, by_severity: { blocker: null } }] } },
+    /mined-field-null/,
+  );
+
+  // ---- qa: same shape as review but bugs/red_tests instead of threads ----
+  await assertFieldsRefused('qa-wrong-type-refused', { qa: 'not applicable \u2014 QA is not dispatched in this repository' }, /mined-field-type/);
+  await assertFieldsRefused('qa-unknown-top-key-refused', { qa: { cap: 3, bogus: 1 } }, /mined-field-unknown-key/);
+  await assertFieldsRefused('qa-round-unknown-key-refused', { qa: { rounds: [{ round: 1, bogus: 1 }] } }, /mined-field-unknown-key/);
+  await assertFieldsRefused('qa-round-bugs-null-refused', { qa: { rounds: [{ round: 1, bugs: null }] } }, /mined-field-null/);
+  await assertFieldsRefused(
+    'qa-round-by-severity-unknown-key-refused',
+    { qa: { rounds: [{ round: 1, by_severity: { major: 0, bogus: 1 } }] } },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'qa-round-by-severity-major-null-refused',
+    { qa: { rounds: [{ round: 1, by_severity: { major: null } }] } },
+    /mined-field-null/,
+  );
+
+  // ---- pipelines: array|null of {id,kind,status,seconds} ------------------
+  await assertFieldsRefused(
+    'pipelines-wrong-type-refused',
+    { pipelines: '2988 success (62cce5d), 2989 success (026e168); merged at 1508aa0d' },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused(
+    'pipelines-item-unknown-key-refused',
+    { pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: 5, bogus: 1 }] },
+    /mined-field-unknown-key/,
+  );
+  await assertFieldsRefused(
+    'pipelines-item-seconds-null-refused',
+    { pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: null }] },
+    /mined-field-null/,
+  );
+  await assertFieldsRefused(
+    'pipelines-item-kind-invalid-refused',
+    { pipelines: [{ id: 1, kind: 'nightly', status: 'success', seconds: 5 }] },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused(
+    'pipelines-item-id-wrong-type-refused',
+    { pipelines: [{ id: '1', kind: 'branch', status: 'success', seconds: 5 }] },
+    /mined-field-type/,
+  );
+
+  // ---- code: object|null with commits/files_changed/loc_added/loc_removed/modules/tests_added
+  await assertFieldsRefused(
+    'code-wrong-type-refused',
+    {
+      code:
+        'tooling/mcp-gitlab/policy.cjs (DEFAULT_REVENDOR_BRANCH_PATTERN as a third shipped default, optional naming.extra-branches ' +
+        'in the project-config schema, shared validateBranchName enumerating every pattern tried, revendor-branch CLI case)',
+    },
+    /mined-field-type/,
+  );
+  await assertFieldsRefused('code-unknown-key-refused', { code: { commits: 1, bogus: 1 } }, /mined-field-unknown-key/);
+  await assertFieldsRefused('code-commits-null-refused', { code: { commits: null } }, /mined-field-null/);
+  await assertFieldsRefused('code-modules-wrong-type-refused', { code: { modules: 'core, tooling' } }, /mined-field-type/);
+  await assertFieldsRefused('code-modules-item-wrong-type-refused', { code: { modules: [1] } }, /mined-field-type/);
+
+  // ---- Regressions: the exact `fields` payload of the six real, broken
+  // reports (#312/#313/#314/#315/#317/#320) this Task exists to un-break —
+  // every one of the six mined fields on each Task was written as prose,
+  // never a structured value; report_finalize must refuse every one. Since
+  // `route` is validated first (MINED_FIELDS order) and is prose on all
+  // six, every case below refuses on "mined-field-type" naming "route".
+  const brokenFields312 = {
+    route: `backlog -> ready -> impl -> review -> (rework r1) impl -> review -> close; QA not dispatched (workflow_overrides.md \u00a711)`,
+    timing: `2026-08-27, single session; 5 dispatches, ~26 min wall clock from first dispatch to merge`,
+    review: `1 rework round, 1 blocking thread (Minor, AGENTS.md Part 1 \u00a72 orthodoxy \u2014 validateRevendorBranch exported but never invoked); resolved by wiring it into main()'s CLI dispatch with a matching test pair; review::approved on !343`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `2988 success (62cce5d), 2989 success (026e168); merged at 1508aa0d`,
+    code: `tooling/mcp-gitlab/policy.cjs (DEFAULT_REVENDOR_BRANCH_PATTERN as a third shipped default, optional naming.extra-branches in the project-config schema, shared validateBranchName enumerating every pattern tried, revendor-branch CLI case), tools/branch-create.cjs and tools/lib/mr-support.cjs now call the shared validator, tests/mcp-gitlab-policy.test.sh, .claude/project_params.md \u00a73 reconciled`,
+  };
+  const brokenFields313 = {
+    route: `coder -> reviewer -> rework(coder) -> reviewer -> merge; no QA (role not dispatched in this repository, workflow_overrides.md 11)`,
+    timing: `dispatched and closed 2026-08-27, same session`,
+    review: `1 blocking finding (Major), round 1, found by mutation rather than by reading: the Reviewer replaced the anchored pattern in mr-merge.cjs with an unanchored copy and observed all 20 original cases still pass \u2014 the table could not distinguish an anchored match from a substring one, because no case used a branch name embedding the pattern. The exemption itself was already correctly narrow (verified against task/1-chore/agent-core-v1.0.0, chore/agent-core-v1.0.0-evil, xchore/agent-core-v1.0.0, and an embedded newline); what was missing was anything holding it narrow. Fixed by cases 21-23; the Reviewer reproduced the mutation check on the fix (12 failing assertions, all confined to 21-23) before approving. CORRECTION recorded here rather than dropped: a premise the Architect stated in the rework dispatch was wrong \u2014 a $-anchored JS regex without the m flag does NOT match before a trailing newline (that is Perl behaviour). The Coder caught it and the Reviewer re-verified it independently in node. Case 23 remains a valid anchoring discriminator, but for the opposite reason to the one given: the anchored pattern refuses it outright, while an unanchored substring search would find the pattern inside and wrongly exempt it. The case's own comment states the corrected reason.`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `3002 success (28s) on bd30f27; 3003 success (24s) on da1fcc1.`,
+    code: `tooling/mcp-gitlab/tools/mr-merge.cjs (approval + qa legs exempted for the re-vendor branch pattern, imported from policy.cjs rather than re-spelled, per the #249 bind-by-require precedent) + tests/mcp-gitlab-merge.test.sh (source_branch added to baseMr; cases 15-23). policy.cjs unmodified; nothing under .claude/, tooling/hooks/, tooling/commands/, core/commands/.`,
+  };
+  const brokenFields314 = {
+    route: `coder -> reviewer -> merge, no rework round; no QA (role not dispatched in this repository, workflow_overrides.md 11). Ran in the main checkout in parallel with #317 in a linked worktree.`,
+    timing: `dispatched and closed 2026-08-27, same session`,
+    review: `Approved with no findings, on an independently re-derived basis rather than a read-through: the Reviewer re-parsed this repository's real origin by hand and reproduced CI_PROJECT_ID=kekrop-lab%2Fagent-core%2Finstructions, traced the ssh:// and git@ branches, confirmed CI_PROJECT_ID is interpolated raw into the script's REST URLs so the single-encode is correct, confirmed the CI path is untouched (env var checked first, PAT branch only on unset, loud failure when neither exists), read the merged mr-merge.cjs on master to confirm the re-vendor exemption skips the WHOLE approval leg so the hardcoded requireQaPassed:false is genuinely inert, counted the fences on both files by hand to confirm the 3->2 bash-block drop is Step C becoming prose rather than a block escaping extraction, and traced every error path to confirm no path prints the token.`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `3006 success (24s) on ec9fab3.`,
+    code: `tooling/sync-instructions.sh (self-resolved token, env var keeps priority) + tooling/commands/sync-instructions.md (git-derived coordinates, URL-encoded project path, no glab) + tooling/commands/sync-instructions-turnkey.md (Step C merges via mr_merge, Step D git-derived, Preconditions rewritten). No glab remains in either command file in any form, wrapped or not \u2014 which matters because #316 will make the fence see inside $(...) substitutions. Nothing under .claude/, tooling/hooks/, tooling/mcp-gitlab/, core/commands/, or tests/shipped-commands-vs-hooks.test.sh.`,
+  };
+  const brokenFields315 = {
+    route: `coder -> reviewer -> rework(coder) -> reviewer -> merge; no QA (role not dispatched in this repository, workflow_overrides.md 11)`,
+    timing: `dispatched and closed 2026-08-27, same session`,
+    review: `1 blocking finding (Major) in round 1: the new CI job's leading comment still described the KNOWN-RED allowlist that had been deleted from the test file. Fixed comment-only in 13a3e25; thread resolved by the Reviewer, review::approved added. The Reviewer verified the oracle can actually fail rather than only reading it: it copied the test and hooks into a scratch directory, injected a bare \`glab api projects/3\` block into a copy of close.md, and confirmed a red run.`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `2999 success (26s) on 55a7694; 3000 success (263s) on 13a3e25. 3000 was slow, not stalled: its status and updatedAt read frozen for several minutes across repeated polls, which was read as a possible infra stall at the time; it then completed green on its own. Recorded because the wrong reading was acted on (the Reviewer was released from the pipeline leg on that basis), not because it changed the outcome.`,
+    code: `tests/shipped-commands-vs-hooks.test.sh (new) + .gitlab-ci.yml (new shipped-commands-vs-hooks-test job, outside the bootstrap-managed block). Nothing under .claude/, tooling/commands/, core/commands/, tooling/hooks/ or tooling/mcp-gitlab/ touched \u2014 boundary confirmed by the Reviewer against the diff.`,
+  };
+  const brokenFields317 = {
+    route: `devops -> reviewer -> merge, no rework round; no QA (role not dispatched in this repository, workflow_overrides.md 11). Routed to DevOps rather than Coder deliberately and on the record: scripts/ lies outside the Coder's editable roots per .claude/skills/coder/project_patterns.md, and this is a CI-run script. Executed in a linked git worktree (C:/dev/agent-core-wt-317) in parallel with #314 in the main checkout \u2014 the first parallel dispatch of this run, prompted by the user asking why the work was being serialised at all.`,
+    timing: `raised, dispatched and closed 2026-08-27, same session as the #313 run that surfaced it`,
+    review: `Approved with no findings. The Reviewer was asked to hold the same bar as the two Tasks before it: prove the new self-test case would FAIL with the new check removed rather than trusting the "58 cases passed" line, confirm isNonEmptyString really is the sibling function's idiom for the same field, confirm the two -good fixtures gaining a field masked nothing, confirm the no-mutation and exit-code contract is untouched, and independently verify the DevOps claim that the MR fakes in tests/mcp-gitlab-mr.test.sh and tests/mcp-gitlab-merge.test.sh already carried source_branch. All held.`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `3005 success (27s) on daac409.`,
+    code: `scripts/contract-check.cjs only, 51 insertions / 0 deletions: source_branch added to violationsForRestMergeRequest's checked shape via the same isNonEmptyString predicate violationsForRestMergeRequestListEntry already uses for the LIST shape; SELF_TEST_CASES gained source_branch on both restMergeRequest-good fixtures plus a new restMergeRequest-bad-317-source-branch-missing case asserting the check fires. Header and doc-comment notes follow the file's per-task rework convention.`,
+  };
+  const brokenFields320 = {
+    route: `coder -> rework(coder, Architect-initiated scope widening, not a review finding) -> reviewer -> merge; no QA (role not dispatched in this repository, workflow_overrides.md 11).`,
+    timing: `raised and closed 2026-08-27, inside the v2.0.3 release run it interrupted`,
+    review: `Approved with no findings. The Reviewer was asked to check five things specifically, all of which held: that project_params.md 9 carries the CORRECTED reasoning and does not reproduce the Architect's own false first-draft claim (that loosening push access would expose protected CI/CD variables \u2014 it would not, since exposure follows from the ref being protected, not from who may push); that the core/workflow.md wording is a conditional rather than an assertion of this project's access numbers, so it stays correct for a consumer with no such protection; that the credential-borrowing prohibitions in both agent-defs are byte-identical to master, since softening them while documenting the wall would have been the worst possible outcome of this Task; that the two appended agent-def sentences are the same rule rather than two drifting statements (verified byte-identical); and that the role boundary is real \u2014 checked against 12 directly, steps 3-4 are DevOps and step 9 Tech-Writer, step 5's fix work lands on an unprotected task branch merged back by the Architect, and Reviewer/QA/Runner never push there.`,
+    qa: `not applicable \u2014 QA is not dispatched in this repository`,
+    pipelines: `3039 success on aaeaec6; 3040 success on 48a5db3.`,
+    code: `core/workflow.md 12 (portable rule), .claude/project_params.md 9 (project-owned, not drift-guarded \u2014 the decision and its corrected reasoning), core/agents/tech-writer.md and core/agents/devops.md (one identical sentence each, appended to the existing push-credential bullet). The DevOps half was NOT in the original scope: the Coder found the symmetry, recorded it as a follow-up rather than widening on its own, and the Architect overrode that deliberately \u2014 core/agents/devops.md is vendored and reaches consumers where 12's steps 3 and 4 are live, so deferring would have shipped a documented wall for one role and the identical undocumented wall for another in the same release. Nothing else under .claude/, and nothing under tooling/, scripts/, tests/, adoption/ or RELEASE_NOTES_*.`,
+  };
+
+  await assertFieldsRefused('regression-312-refused', brokenFields312, /mined-field-type/);
+  await assertFieldsRefused('regression-313-refused', brokenFields313, /mined-field-type/);
+  await assertFieldsRefused('regression-314-refused', brokenFields314, /mined-field-type/);
+  await assertFieldsRefused('regression-315-refused', brokenFields315, /mined-field-type/);
+  await assertFieldsRefused('regression-317-refused', brokenFields317, /mined-field-type/);
+  await assertFieldsRefused('regression-320-refused', brokenFields320, /mined-field-type/);
+
+  // ---- Accepted end-to-end: all six mined fields in their correct shape,
+  // including explicit 0s (never null), round-tripped byte-for-byte via
+  // report_get on a dedicated second Task.
+  const FIELDS_TASK_IID = 43;
+  const openFieldsTask = await reportOpen.handler({ taskIid: FIELDS_TASK_IID, issue: null, branch: 'task/43-fields-test' });
+  assertTrue('fields-task-open-ok', openFieldsTask.isError === false, JSON.stringify(openFieldsTask));
+
+  const validFields = {
+    route: ['backlog', 'ready', 'impl', 'review', 'close'],
+    timing: {
+      created: '2026-08-27T05:00:00Z',
+      closed: '2026-08-27T06:00:00Z',
+      stage_seconds: { impl: 1200, review: 300 },
+      awaiting_answer: { parks: 0, seconds: 0 },
+    },
+    review: {
+      cap: 3,
+      rounds: [{ round: 1, threads: 2, rejected: 0, by_severity: { blocker: 0, critical: 0, major: 1, minor: 1 } }],
+    },
+    qa: {
+      cap: 3,
+      rounds: [{ round: 1, bugs: 0, red_tests: 0, rejected: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }],
+    },
+    pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: 45 }],
+    code: { commits: 3, files_changed: 5, loc_added: 100, loc_removed: 10, modules: ['tooling/mcp-gitlab'], tests_added: 4 },
+  };
+
+  const finalizeFieldsOk = await reportFinalize.handler({
+    taskIid: FIELDS_TASK_IID,
+    mr: 99,
+    adoptionEntryText: 'no adoption entry: test payload',
+    followUpsText: 'no follow-ups',
+    fields: validFields,
+  });
+  assertTrue('fields-valid-finalize-ok', finalizeFieldsOk.isError === false, JSON.stringify(finalizeFieldsOk));
+
+  const getFieldsTask = await reportGet.handler({ taskIid: FIELDS_TASK_IID });
+  const parsedFieldsTask = JSON.parse(getFieldsTask.content[0].text).report;
+  assertEq('fields-route-roundtrip', JSON.stringify(parsedFieldsTask.route), JSON.stringify(validFields.route));
+  assertEq('fields-timing-roundtrip', JSON.stringify(parsedFieldsTask.timing), JSON.stringify(validFields.timing));
+  assertEq('fields-review-roundtrip', JSON.stringify(parsedFieldsTask.review), JSON.stringify(validFields.review));
+  assertEq('fields-qa-roundtrip', JSON.stringify(parsedFieldsTask.qa), JSON.stringify(validFields.qa));
+  assertEq('fields-pipelines-roundtrip', JSON.stringify(parsedFieldsTask.pipelines), JSON.stringify(validFields.pipelines));
+  assertEq('fields-code-roundtrip', JSON.stringify(parsedFieldsTask.code), JSON.stringify(validFields.code));
+  assertTrue('fields-draft-false-after-finalize', parsedFieldsTask.draft === false, JSON.stringify(parsedFieldsTask));
+
+  // ===== Case 17 (#344): report_correct_mined_fields ======================
+
+  // A correction attempted against a report still in draft (TASK_IID was
+  // finalized earlier in this file — use a FRESH, still-open report
+  // instead) is refused, naming the tools this Task should use instead.
+  // Mutation-proof: this assertion goes RED if report-correct-mined-
+  // fields.cjs's own draft check is removed — the call would then flip to
+  // isError:false against a report that was never finalized in the first
+  // place.
+  const DRAFT_TASK_IID = 44;
+  await reportOpen.handler({ taskIid: DRAFT_TASK_IID, issue: null, branch: 'task/44-correction-draft-test' });
+  const correctOnDraft = await reportCorrectMinedFields.handler({
+    taskIid: DRAFT_TASK_IID,
+    reason: 'test: should be refused, report is still a draft',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue(
+    'correct-mined-fields-draft-refused',
+    correctOnDraft.isError === true && /report-not-finalized/.test(correctOnDraft.content[0].text),
+    JSON.stringify(correctOnDraft),
+  );
+
+  // No report at all.
+  const correctNoReport = await reportCorrectMinedFields.handler({
+    taskIid: DUMMY_TASK_IID,
+    reason: 'test: should be refused, no report at all',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue(
+    'correct-mined-fields-no-report-refused',
+    correctNoReport.isError === true && /report-not-open/.test(correctNoReport.content[0].text),
+    JSON.stringify(correctNoReport),
+  );
+
+  // Missing/empty "reason".
+  const correctNoReason = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: '',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue(
+    'correct-mined-fields-empty-reason-refused',
+    correctNoReason.isError === true && /correction-reason/.test(correctNoReason.content[0].text),
+    JSON.stringify(correctNoReason),
+  );
+
+  // "fields" omitted, empty, or the "none" sentinel (meaningless here,
+  // unlike at report_finalize — a correction must name something).
+  const correctFieldsOmitted = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: should be refused, fields omitted',
+  });
+  assertTrue(
+    'correct-mined-fields-omitted-refused',
+    correctFieldsOmitted.isError === true && /mined-fields-required/.test(correctFieldsOmitted.content[0].text),
+    JSON.stringify(correctFieldsOmitted),
+  );
+  const correctFieldsEmpty = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: should be refused, fields empty',
+    fields: {},
+  });
+  assertTrue(
+    'correct-mined-fields-empty-object-refused',
+    correctFieldsEmpty.isError === true && /mined-fields-empty/.test(correctFieldsEmpty.content[0].text),
+    JSON.stringify(correctFieldsEmpty),
+  );
+  const correctFieldsNone = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: should be refused, "none" is not meaningful for a correction',
+    fields: 'none',
+  });
+  assertTrue(
+    'correct-mined-fields-none-sentinel-refused',
+    correctFieldsNone.isError === true && /mined-fields-invalid/.test(correctFieldsNone.content[0].text),
+    JSON.stringify(correctFieldsNone),
+  );
+
+  // A wrong-shaped value is refused by the SAME per-field validation
+  // report_finalize already applies (one representative case; the full
+  // per-field coverage already lives in Case 14 above).
+  const correctFieldsWrongType = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: should be refused, route is not an array',
+    fields: { route: 'coder -> reviewer -> merge' },
+  });
+  assertTrue(
+    'correct-mined-fields-wrong-type-refused',
+    correctFieldsWrongType.isError === true && /mined-field-type/.test(correctFieldsWrongType.content[0].text),
+    JSON.stringify(correctFieldsWrongType),
+  );
+
+  // None of the refusals above may have mutated FIELDS_TASK_IID's report at
+  // all — still exactly the fields finalizeFieldsOk wrote, and no
+  // "corrections" array yet.
+  const reportBeforeRealCorrection = JSON.parse((await reportGet.handler({ taskIid: FIELDS_TASK_IID })).content[0].text).report;
+  assertEq('correct-mined-fields-refusals-route-untouched', JSON.stringify(reportBeforeRealCorrection.route), JSON.stringify(validFields.route));
+  assertTrue(
+    'correct-mined-fields-refusals-no-corrections-yet',
+    reportBeforeRealCorrection.corrections === undefined,
+    JSON.stringify(reportBeforeRealCorrection),
+  );
+
+  // ---- happy path: a real, single-field correction ------------------------
+  const staleReview = validFields.review;
+  const correctedReview = {
+    cap: 3,
+    rounds: [{ round: 1, threads: 3, rejected: 1, by_severity: { blocker: 0, critical: 1, major: 1, minor: 1 } }],
+  };
+  const beforeCorrection = new Date();
+  const correctReviewRes = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: the original review count missed a rejected thread found on re-mining',
+    fields: { review: correctedReview },
+  });
+  assertTrue('correct-mined-fields-review-ok', correctReviewRes.isError === false, JSON.stringify(correctReviewRes));
+
+  const reportAfterFirstCorrection = JSON.parse((await reportGet.handler({ taskIid: FIELDS_TASK_IID })).content[0].text).report;
+  // The top-level "review" field itself must now read the CORRECTED value —
+  // this is what a dashboard mines, never the corrections[] audit trail.
+  assertEq(
+    'correct-mined-fields-review-top-level-updated',
+    JSON.stringify(reportAfterFirstCorrection.review),
+    JSON.stringify(correctedReview),
+  );
+  // Every OTHER mined field must be untouched.
+  assertEq('correct-mined-fields-route-untouched', JSON.stringify(reportAfterFirstCorrection.route), JSON.stringify(validFields.route));
+  assertEq('correct-mined-fields-code-untouched', JSON.stringify(reportAfterFirstCorrection.code), JSON.stringify(validFields.code));
+  // corrections[] carries exactly one entry, with a parseable "at" recorded
+  // around "now" (server-stamped, never caller-supplied — this tool takes
+  // no "at" argument at all), the given "reason", and the EXACT {from, to}
+  // pair — mutation-proof: this goes red if the superseded value ("from")
+  // is not retained, or if "to" is not the corrected value.
+  assertEq('correct-mined-fields-corrections-length-1', reportAfterFirstCorrection.corrections.length, 1);
+  const firstCorrectionEntry = reportAfterFirstCorrection.corrections[0];
+  const firstCorrectionAtMs = Date.parse(firstCorrectionEntry.at);
+  assertTrue(
+    'correct-mined-fields-at-is-parseable-and-recent',
+    !Number.isNaN(firstCorrectionAtMs) && firstCorrectionAtMs >= beforeCorrection.getTime() - 1000,
+    JSON.stringify(firstCorrectionEntry),
+  );
+  assertEq('correct-mined-fields-reason-recorded', firstCorrectionEntry.reason, 'test: the original review count missed a rejected thread found on re-mining');
+  assertEq(
+    'correct-mined-fields-from-retained',
+    JSON.stringify(firstCorrectionEntry.fields.review.from),
+    JSON.stringify(staleReview),
+  );
+  assertEq(
+    'correct-mined-fields-to-matches-correction',
+    JSON.stringify(firstCorrectionEntry.fields.review.to),
+    JSON.stringify(correctedReview),
+  );
+
+  // ---- a SECOND correction appends, never replaces -------------------------
+  const correctedCode = Object.assign({}, validFields.code, { tests_added: 5 });
+  const correctCodeRes = await reportCorrectMinedFields.handler({
+    taskIid: FIELDS_TASK_IID,
+    reason: 'test: tests_added undercounted a table-driven test file',
+    fields: { code: correctedCode },
+  });
+  assertTrue('correct-mined-fields-code-ok', correctCodeRes.isError === false, JSON.stringify(correctCodeRes));
+
+  const reportAfterSecondCorrection = JSON.parse((await reportGet.handler({ taskIid: FIELDS_TASK_IID })).content[0].text).report;
+  assertEq('correct-mined-fields-code-top-level-updated', JSON.stringify(reportAfterSecondCorrection.code), JSON.stringify(correctedCode));
+  // Mutation-proof: this goes red (length staying 1, or the first entry
+  // changing) if applyMinedFieldsCorrection ever overwrote corrections[]
+  // instead of appending to it.
+  assertEq('correct-mined-fields-corrections-length-2', reportAfterSecondCorrection.corrections.length, 2);
+  assertEq(
+    'correct-mined-fields-first-entry-survives-untouched',
+    JSON.stringify(reportAfterSecondCorrection.corrections[0]),
+    JSON.stringify(firstCorrectionEntry),
+  );
+  assertEq(
+    'correct-mined-fields-second-entry-from-matches-first-to',
+    JSON.stringify(reportAfterSecondCorrection.corrections[1].fields.code.from),
+    JSON.stringify(validFields.code),
+  );
+  // The review value the first correction wrote must still stand — a second
+  // correction touching only "code" must not disturb it.
+  assertEq(
+    'correct-mined-fields-review-survives-second-correction',
+    JSON.stringify(reportAfterSecondCorrection.review),
+    JSON.stringify(correctedReview),
+  );
+
+  // ---- Case 19 (#346), continued: realistic multi-paragraph markdown
+  // prose (embedded blank lines, a bold span, a literal colon) round-tripped
+  // byte-for-byte through report_get's adoptionEntryText/followUpsText — a
+  // single-line fixture (as used above) cannot tell a robust extraction
+  // from one that merely matches to the next newline.
+  const PROSE_TASK_IID = 45;
+  const openProseTask = await reportOpen.handler({ taskIid: PROSE_TASK_IID, issue: null, branch: 'task/45-prose-test' });
+  assertTrue('prose-task-open-ok', openProseTask.isError === false, JSON.stringify(openProseTask));
+
+  const proseAdoptionText =
+    'Documents the new `report_get` fields in adoption/v2.0.4.md.\n\n' +
+    'Second paragraph: **bold** text and a colon: like this.';
+  const proseFollowUpsText =
+    'Follow-up: reconcile core/task-close.md wording (tracked separately).\n\n' + 'Second line here too.';
+
+  const finalizeProseTask = await reportFinalize.handler({
+    taskIid: PROSE_TASK_IID,
+    mr: 101,
+    adoptionEntryText: proseAdoptionText,
+    followUpsText: proseFollowUpsText,
+    fields: 'none',
+  });
+  assertTrue('prose-task-finalize-ok', finalizeProseTask.isError === false, JSON.stringify(finalizeProseTask));
+
+  const getProseTask = await reportGet.handler({ taskIid: PROSE_TASK_IID });
+  assertTrue('prose-task-get-ok', getProseTask.isError === false, JSON.stringify(getProseTask));
+  const parsedProseTask = JSON.parse(getProseTask.content[0].text);
+  assertEq('prose-task-adoption-roundtrip', parsedProseTask.adoptionEntryText, proseAdoptionText);
+  assertEq('prose-task-followups-roundtrip', parsedProseTask.followUpsText, proseFollowUpsText);
+
+  // ===== Case 20 (#350): adoptionEntryText/followUpsText round-trip
+  // byte-for-byte through the JSON fence — driven through the real
+  // report_finalize -> report_get path, one fresh Task per sub-case. There
+  // is no longer a separate read-side parser to drive directly
+  // (extractAdoptionAndFollowUps is deleted outright): JSON.parse, inside
+  // extractReport, is the whole read side now, so exercising it means
+  // exercising the real write/read path end to end, exactly the way a real
+  // caller would.
+  let jsonFenceCaseNextTaskIid = 50;
+  async function assertJsonFenceRoundTrip(label, adoptionEntryText, followUpsText) {
+    const taskIid = jsonFenceCaseNextTaskIid++;
+    const openRes = await reportOpen.handler({ taskIid, issue: null, branch: 'task/' + taskIid + '-json-fence-test' });
+    assertTrue(label + '-open-ok', openRes.isError === false, JSON.stringify(openRes));
+    const finalizeRes = await reportFinalize.handler({
+      taskIid,
+      mr: null,
+      adoptionEntryText,
+      followUpsText,
+      fields: 'none',
+    });
+    assertTrue(label + '-finalize-ok', finalizeRes.isError === false, JSON.stringify(finalizeRes));
+    const getRes = await reportGet.handler({ taskIid });
+    assertTrue(label + '-get-ok', getRes.isError === false, JSON.stringify(getRes));
+    const parsed = JSON.parse(getRes.content[0].text);
+    assertEq(label + '-adoption-roundtrip', parsed.adoptionEntryText, adoptionEntryText);
+    assertEq(label + '-followups-roundtrip', parsed.followUpsText, followUpsText);
+    // The two answers also live INSIDE report.adoptionEntryText/
+    // report.followUpsText (#350) — ordinary fields on the persisted
+    // object itself, not a value report_get derives separately from it.
+    assertEq(label + '-report-adoption-field', parsed.report.adoptionEntryText, adoptionEntryText);
+    assertEq(label + '-report-followups-field', parsed.report.followUpsText, followUpsText);
+  }
+
+  // 20a. #346's own original reported defect: adoption text carries the
+  // literal "**Follow-ups:**" substring MID-SENTENCE (no paragraph break
+  // before it) — used to corrupt followUpsText under the old unanchored
+  // `.match()` implementation; under the JSON fence this is just a string
+  // containing those characters.
+  await assertJsonFenceRoundTrip(
+    'case20a-marker-inline-in-adoption-text',
+    'Widens report_get.\n\nSee also how it reads it back: **Follow-ups:** is handled the same way.',
+    'no follow-ups',
+  );
+
+  // 20b. The harder adversarial form: the embedded text is a
+  // genuine-looking "\n\n**Follow-ups:**" PARAGRAPH BREAK, indistinguishable
+  // from a real section header by literal marker text alone under the old
+  // prose format.
+  await assertJsonFenceRoundTrip(
+    'case20b-marker-as-fake-paragraph-in-adoption-text',
+    'Para one.\n\n**Follow-ups:** this looks like a real section but is not.',
+    'the real follow-ups answer',
+  );
+
+  // 20c. The mirror: the follow-ups answer itself embeds an
+  // "**Adoption entry:**"-looking paragraph.
+  await assertJsonFenceRoundTrip(
+    'case20c-adoption-marker-embedded-in-followups-text',
+    'the real adoption answer',
+    'Para one.\n\n**Adoption entry:** this looks like a real section but is not.',
+  );
+
+  // 20d. #346's own review thread's named symmetric case: a follow-ups
+  // answer embedding a fenced-code-like "```json" sequence.
+  await assertJsonFenceRoundTrip(
+    'case20d-json-fence-like-sequence-embedded-in-followups-text',
+    'the real adoption answer',
+    'Some prose.\n\n```json\n{"not":"the real fence"}\n```\n\nmore prose after it.',
+  );
+
+  // 20e. A multi-line (multi-paragraph) answer on both sides at once.
+  await assertJsonFenceRoundTrip(
+    'case20e-multiline-both',
+    'adoption line one.\n\nadoption line two.\n\nadoption line three.',
+    'follow-up line one.\n\nfollow-up line two.',
+  );
+
+  // 20f — a regression case, stated precisely about what it actually proves
+  // (Reviewer finding on this Task's own review, MR !387: the original
+  // comment here overstated this). BOTH fields are genuinely written: an
+  // adoptionEntryText whose own prose embeds a full
+  // "\n\n**Follow-ups:**"-looking paragraph break, paired with a SEPARATE,
+  // genuinely different followUpsText. This exact TEXT input already
+  // round-tripped correctly under #346's own structure-anchored reader —
+  // both fields genuinely present resolves the real boundary correctly
+  // there too, the same shape as case20b, not the genuinely unclosable one.
+  // (The truly unclosable shape needs only ONE field genuinely written,
+  // with the other's marker embedded inside it — report_finalize's own
+  // "both required together" validation makes that shape unreachable
+  // through this real write path, so it cannot be exercised through
+  // assertJsonFenceRoundTrip/report_finalize/report_get at all; see
+  // report-schema.cjs's own decision record on renderReportComment for the
+  // proof.) What THIS case actually guards, and what goes red without the
+  // #350 fix: the JSON-fence storage itself cannot corrupt either field no
+  // matter what either one's own text contains, proven here via the NEW
+  // nested "report.adoptionEntryText"/"report.followUpsText" assertions —
+  // a shape that simply did not exist before this Task.
+  await assertJsonFenceRoundTrip(
+    'case20f-json-fence-storage-survives-embedded-marker-both-real',
+    'Para one.\n\n**Follow-ups:** this looks real but is not the genuine follow-ups paragraph.',
+    'the genuine, separate follow-ups answer',
+  );
+
+  // ===== Case 21 (#350 rework r1): report_get surfaces
+  // "legacyAnswersUnrecoverable" explicitly — the Reviewer's/Architect's
+  // finding that a report the migration script cannot recover must never
+  // read back as a silent null/null, indistinguishable from "no answer was
+  // ever recorded". report_finalize never sets this field itself (only
+  // scripts/migrate-report-adoption-followups.cjs does, for exactly the
+  // legacy notes it refuses to convert) — a note carrying it is injected
+  // directly into this stub's own note store, the same shape the migration
+  // script writes via renderReportComment, rather than driven through a
+  // tool argument that does not exist.
+  const LEGACY_MARKER_TASK_IID = 61;
+  const legacyMarkedReport = {
+    schema: 'kekrop-task-report/1',
+    task: LEGACY_MARKER_TASK_IID,
+    issue: null,
+    branch: 'task/61-legacy-marker-test',
+    mr: null,
+    dispatches: [],
+    draft: false,
+    adoptionEntryText: null,
+    followUpsText: null,
+    legacyAnswersUnrecoverable: true,
+  };
+  notesFor(String(LEGACY_MARKER_TASK_IID)).push({
+    id: nextId++,
+    body: renderReportComment(legacyMarkedReport),
+    author: { username: 'teststub-architect' },
+    created_at: new Date().toISOString(),
+  });
+  const legacyMarkerGetRes = await reportGet.handler({ taskIid: LEGACY_MARKER_TASK_IID });
+  assertTrue('legacy-marker-get-ok', legacyMarkerGetRes.isError === false, JSON.stringify(legacyMarkerGetRes));
+  const legacyMarkerParsed = JSON.parse(legacyMarkerGetRes.content[0].text);
+  assertTrue(
+    'legacy-marker-flag-true',
+    legacyMarkerParsed.legacyAnswersUnrecoverable === true,
+    JSON.stringify(legacyMarkerParsed),
+  );
+  assertTrue('legacy-marker-adoption-null', legacyMarkerParsed.adoptionEntryText === null, JSON.stringify(legacyMarkerParsed));
+  assertTrue('legacy-marker-followups-null', legacyMarkerParsed.followUpsText === null, JSON.stringify(legacyMarkerParsed));
+
+  // The flag is `false`, never `undefined`, on an ORDINARY report that
+  // never carried the marker — case 1's own finalized report (TASK_IID),
+  // already fetched earlier in this file, re-fetched here for this one
+  // assertion so this case does not depend on an outer-scope variable
+  // surviving that far.
+  const ordinaryGetRes = await reportGet.handler({ taskIid: TASK_IID });
+  assertTrue('legacy-marker-ordinary-report-ok', ordinaryGetRes.isError === false, JSON.stringify(ordinaryGetRes));
+  const ordinaryParsed = JSON.parse(ordinaryGetRes.content[0].text);
+  assertTrue(
+    'legacy-marker-ordinary-report-flag-false',
+    ordinaryParsed.legacyAnswersUnrecoverable === false,
+    JSON.stringify(ordinaryParsed),
+  );
+
+  // ===== Case 22 (#352): report_finalize sweeps dispatches[] entries whose
+  // window is still open at finalize time, instead of refusing — driven
+  // against dedicated synthetic reports injected directly into the stub's
+  // own note store (the same technique Case 21's legacy-marker report
+  // above already uses), since constructing a report with more than one
+  // open window, or a genuinely legacy-shaped entry, cannot be driven
+  // through report_append_dispatch's own validation at all (it refuses
+  // exactly the shapes these sub-cases need to inject).
+  function injectDraftReport(taskIid, dispatches) {
+    const report = {
+      schema: 'kekrop-task-report/1',
+      task: taskIid,
+      issue: null,
+      branch: 'task/' + taskIid + '-sweep-test',
+      mr: null,
+      dispatches,
+      draft: true,
+      adoptionEntryText: null,
+      followUpsText: null,
+    };
+    notesFor(String(taskIid)).push({
+      id: nextId++,
+      body: renderReportComment(report),
+      author: { username: 'teststub-architect' },
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  // ---- Case 22a: exactly one open window -> zeroed, marked, reported ----
+  const SWEEP_ONE_TASK_IID = 70;
+  injectDraftReport(SWEEP_ONE_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T00:00:00.000Z', ended: null,
+      input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,
+    },
+  ]);
+  const sweepOneRes = await reportFinalize.handler({
+    taskIid: SWEEP_ONE_TASK_IID,
+    mr: null,
+    adoptionEntryText: 'no adoption entry: synthetic sweep test',
+    followUpsText: 'no follow-ups',
+    fields: 'none',
+  });
+  assertTrue('sweep-one-finalize-ok', sweepOneRes.isError === false, JSON.stringify(sweepOneRes));
+  const sweepOneParsed = JSON.parse(sweepOneRes.content[0].text);
+  assertEq('sweep-one-zeroed-seqs', JSON.stringify(sweepOneParsed.zeroedSeqs), JSON.stringify([1]));
+  const sweepOneEntry = sweepOneParsed.report.dispatches.find((d) => d.seq === 1);
+  assertTrue('sweep-one-ended-equals-started', sweepOneEntry.ended === sweepOneEntry.started, JSON.stringify(sweepOneEntry));
+  assertTrue('sweep-one-autoclosed-true', sweepOneEntry.autoClosed === true, JSON.stringify(sweepOneEntry));
+  // draft must actually have flipped — the sweep proceeds TO finalization,
+  // it does not merely close the window and stop.
+  assertTrue('sweep-one-draft-false', sweepOneParsed.report.draft === false, JSON.stringify(sweepOneParsed.report));
+
+  // ---- Case 22b: several open windows -> all zeroed; an ALREADY-closed
+  // entry in the SAME report is left completely untouched (no autoClosed,
+  // "ended" unchanged) — the sweep only ever touches a genuinely open entry.
+  const SWEEP_MANY_TASK_IID = 71;
+  injectDraftReport(SWEEP_MANY_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T00:00:00.000Z', ended: null,
+      input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,
+    },
+    {
+      seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T01:00:00.000Z', ended: '2026-01-01T01:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+    {
+      seq: 3, role: 'qa', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-01-01T02:00:00.000Z', ended: null,
+      input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,
+    },
+  ]);
+  const sweepManyRes = await reportFinalize.handler({
+    taskIid: SWEEP_MANY_TASK_IID,
+    mr: null,
+    adoptionEntryText: 'no adoption entry: synthetic sweep test',
+    followUpsText: 'no follow-ups',
+    fields: 'none',
+  });
+  assertTrue('sweep-many-finalize-ok', sweepManyRes.isError === false, JSON.stringify(sweepManyRes));
+  const sweepManyParsed = JSON.parse(sweepManyRes.content[0].text);
+  assertEq('sweep-many-zeroed-seqs', JSON.stringify(sweepManyParsed.zeroedSeqs.slice().sort()), JSON.stringify([1, 3]));
+  const sweepManySeq1 = sweepManyParsed.report.dispatches.find((d) => d.seq === 1);
+  const sweepManySeq2 = sweepManyParsed.report.dispatches.find((d) => d.seq === 2);
+  const sweepManySeq3 = sweepManyParsed.report.dispatches.find((d) => d.seq === 3);
+  assertTrue(
+    'sweep-many-seq1-zeroed',
+    sweepManySeq1.ended === sweepManySeq1.started && sweepManySeq1.autoClosed === true,
+    JSON.stringify(sweepManySeq1),
+  );
+  assertTrue(
+    'sweep-many-seq3-zeroed',
+    sweepManySeq3.ended === sweepManySeq3.started && sweepManySeq3.autoClosed === true,
+    JSON.stringify(sweepManySeq3),
+  );
+  assertEq('sweep-many-seq2-ended-untouched', sweepManySeq2.ended, '2026-01-01T01:05:00.000Z');
+  assertTrue('sweep-many-seq2-no-autoclosed', sweepManySeq2.autoClosed === undefined, JSON.stringify(sweepManySeq2));
+
+  // ---- Case 22c (addendum, agent-core Task #75's own draft report shape):
+  // a genuinely LEGACY-shaped entry — "model" a bare string rather than
+  // {family,id}, "tokens" flat and null, none of the six token-split keys
+  // present at all — the shape that predates the dispatches[] token fields
+  // (see report-schema.cjs's own decision record). The sweep must close it
+  // without choking on the legacy shape and without "upgrading" any field
+  // other than ended/autoClosed.
+  const SWEEP_LEGACY_TASK_IID = 72;
+  injectDraftReport(SWEEP_LEGACY_TASK_IID, [
+    {
+      seq: 8, role: 'reviewer', kind: 'rework', model: 'opus',
+      started: '2026-08-07T11:58:00.000Z', ended: null, tokens: null,
+    },
+  ]);
+  const sweepLegacyRes = await reportFinalize.handler({
+    taskIid: SWEEP_LEGACY_TASK_IID,
+    mr: null,
+    adoptionEntryText: 'no adoption entry: synthetic sweep test',
+    followUpsText: 'no follow-ups',
+    fields: 'none',
+  });
+  assertTrue('sweep-legacy-finalize-ok', sweepLegacyRes.isError === false, JSON.stringify(sweepLegacyRes));
+  const sweepLegacyParsed = JSON.parse(sweepLegacyRes.content[0].text);
+  assertEq('sweep-legacy-zeroed-seqs', JSON.stringify(sweepLegacyParsed.zeroedSeqs), JSON.stringify([8]));
+  const sweepLegacyEntry = sweepLegacyParsed.report.dispatches.find((d) => d.seq === 8);
+  assertTrue(
+    'sweep-legacy-ended-equals-started',
+    sweepLegacyEntry.ended === sweepLegacyEntry.started && sweepLegacyEntry.ended === '2026-08-07T11:58:00.000Z',
+    JSON.stringify(sweepLegacyEntry),
+  );
+  assertTrue('sweep-legacy-autoclosed-true', sweepLegacyEntry.autoClosed === true, JSON.stringify(sweepLegacyEntry));
+  // Every other field on the legacy entry must survive completely
+  // untouched — mutation-proof: these go RED if the sweep ever started
+  // "upgrading" a legacy entry's shape as a side effect of closing it.
+  assertEq('sweep-legacy-model-untouched', sweepLegacyEntry.model, 'opus');
+  assertEq('sweep-legacy-role-untouched', sweepLegacyEntry.role, 'reviewer');
+  assertEq('sweep-legacy-kind-untouched', sweepLegacyEntry.kind, 'rework');
+  assertTrue('sweep-legacy-tokens-still-null', sweepLegacyEntry.tokens === null, JSON.stringify(sweepLegacyEntry));
+  assertTrue(
+    'sweep-legacy-no-token-split-keys-added',
+    sweepLegacyEntry.input === undefined &&
+      sweepLegacyEntry.output === undefined &&
+      sweepLegacyEntry.cache_read === undefined &&
+      sweepLegacyEntry.cache_write === undefined &&
+      sweepLegacyEntry.cache_write_1h === undefined,
+    JSON.stringify(sweepLegacyEntry),
+  );
+  // Round-trip via report_get too — proves the PERSISTED note (not merely
+  // the tool's own in-memory return value) carries the swept shape.
+  const sweepLegacyGetRes = await reportGet.handler({ taskIid: SWEEP_LEGACY_TASK_IID });
+  assertTrue('sweep-legacy-get-ok', sweepLegacyGetRes.isError === false, JSON.stringify(sweepLegacyGetRes));
+  const sweepLegacyGetParsed = JSON.parse(sweepLegacyGetRes.content[0].text);
+  const sweepLegacyGetEntry = sweepLegacyGetParsed.report.dispatches.find((d) => d.seq === 8);
+  assertTrue(
+    'sweep-legacy-get-roundtrip-autoclosed',
+    sweepLegacyGetEntry.autoClosed === true && sweepLegacyGetEntry.ended === '2026-08-07T11:58:00.000Z',
+    JSON.stringify(sweepLegacyGetEntry),
+  );
+
   server.close();
 
   if (failCount > 0) {
@@ -670,7 +2173,24 @@ async function main() {
   process.stdout.write(
     'OK: all mcp-gitlab-report.test.sh cases passed (report_open/append_dispatch/patch_dispatch/finalize/get, ' +
       'model-family and token-split refusals, open-ended append + in-place patch (#302 gap 1), ' +
-      'already-finalized refusal, park_ask/park_answer non-ASCII round-trip, comment_post/update/list)\n',
+      'already-finalized refusal, park_ask/park_answer non-ASCII round-trip, comment_post/update/list, ' +
+      'report_finalize mined-field schema validation incl. the six real broken-report regressions (#321), ' +
+      '"started"/"ended" server-stamped from this server\'s own clock, never caller input, at both ' +
+      'append and patch time (#349) — a caller-supplied "started" or "ended" refused outright as a ' +
+      'forbidden key at each call site, the "ended < started" guard exercised directly as a unit test ' +
+      'of the exported pure function since no supported path can reach it any more, a second patch ' +
+      'refusing to reopen/move an already-closed window (#337 rework, unchanged in spirit), report_finalize ' +
+      'requiring "fields" (an omitted or empty argument refused, the literal "none" sentinel accepted, ' +
+      'reproducing and closing agent-core Task #333\'s own close defect), report_correct_mined_fields ' +
+      'appending (never overwriting) an audit-trailed correction to an already-finalized report (#344), and ' +
+      'adoptionEntryText/followUpsText round-tripping byte-for-byte through the JSON fence for every ' +
+      'adversarial embedded-marker shape that used to defeat #346\'s own prose-paragraph reader, plus the ' +
+      'new nested report.adoptionEntryText/report.followUpsText JSON-fence storage shape itself (#350), and ' +
+      'report_finalize sweeping (never refusing) a still-open dispatches[] window at finalize time — one ' +
+      'open window, several in one report (with an already-closed sibling left untouched), none open at ' +
+      'all, and a genuinely legacy-shaped entry (agent-core Task #75\'s own draft shape) — each marked ' +
+      '"autoClosed": true and reported via the tool\'s own "zeroedSeqs", with report_patch_dispatch still ' +
+      'refusing a caller-supplied "autoClosed" key (#352)\n',
   );
 }
 
@@ -680,4 +2200,4 @@ main().catch((e) => {
 });
 NODE_EOF
 
-TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"
+TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" SCHEMA_PATH="$SCHEMA_PATH" node "$RUNNER"

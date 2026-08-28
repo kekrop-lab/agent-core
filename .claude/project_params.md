@@ -41,7 +41,13 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 * signalling — `handoff::done`, `review::approved`, `blocked`, `follow-up`. `qa::passed` exists and is
   unused (same reason). `follow-up` (id `109`, colour `#F39C12`, description matching
   `tooling/provision-tracker.sh`'s own) marks a work item created directly, mid-run, as a loose end —
-  `workflow.md` §7's "Follow-ups" bullet.
+  `workflow.md` §7's "Follow-ups" bullet. `handoff::answered` (#341) was added to the vocabulary
+  `tooling/provision-tracker.sh` and `tooling/mcp-gitlab/labels.cjs` both define — the direction signal
+  for `status::awaiting-answer`, modelled on `handoff::done` (`workflow.md` §3/§11) — but is **not yet
+  created on this project's own live tracker**: this record is the code-level fact, not a claim that the
+  label already exists on project `3`. The Architect creates it (`labels_ensure`, or a
+  `provision-tracker.sh` re-run) before the feature is actually usable here, and updates this bullet once
+  that is done.
 * `module::` — **none, and none may be invented.** See `workflow_overrides.md` §2.
 * `repo::` — group-level, shared across the `kekrop-lab` group. This project's marker: `repo::agent-core`.
   **Not provisioned** by `provision-tracker.sh` (its own "WHAT IS DELIBERATELY NOT PROVISIONED" block
@@ -147,403 +153,567 @@ Provisioned by `tooling/provision-tracker.sh`, except where a line records other
 
 ## 4. Quality gate commands (`workflow.md` §5)
 
-The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md` §5. The
-commands themselves:
+The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md` §5.
+
+**§4's own format, since Task #340.** Every fact this section states about a CI job — image, install
+step, run rules, the invoked command, the clean-success signature — is a DECLARED FIELD in the one
+`ci-job-facts` block below, never a claim made in prose. `scripts/check-ci-params-drift.cjs` parses
+that block ONLY and compares it, field by field, to what `.gitlab-ci.yml` actually says; no other text
+in this file — not this paragraph, not the per-job notes further down — is ever read by that checker or
+can ever change its verdict. This exists because the opposite approach failed twice: Task #331 found
+and fixed nine `apk add`/image claims that had gone false without anything noticing, then (MR !372)
+built a checker that classified prose as a "live claim" or a "corrective disclaimer" by syntactic
+heuristics — and two rework rounds each closed one real bypass in that classifier and produced a new
+one (a fixed-length lookback window; an unclosed parenthesis swallowing the rest of an entry; a negated
+trigger phrase; a second live claim inside a legitimate disclaimer's own parenthetical). The user's
+ruling that ended it, verbatim: "a document we check mechanically must not be prose in an arbitrary
+style — it must be checkable facts." See `scripts/check-ci-params-drift.cjs`'s own header for the full
+model, exactly what it verifies, and exactly what it does not (a boundary stated there once, not
+duplicated here where it could drift out of sync with the actual code).
 
 * Cheap leg — the **drift guard**, run from the repo root:
   * from source, the invocation agent-core itself uses (its own `.claude/` is pinned to the last
-    released tag, so between releases the source copy is the current one):
-    `sh tooling/instructions-drift.sh`
-  * in CI, the `instructions-drift` job runs the vendored copy: `sh .claude/tooling/instructions-drift.sh`
-  * clean-success signature (either call site): `OK: vendored hashes and file list match .claude/instructions.yml`
-* Cheap leg in the merge-checkpoint pipeline (`workflow.md` §5): **runs in CI** — the `instructions-drift`
-  job (`.gitlab-ci.yml`, stage `verify`, always run) executes the same drift guard on the MR pipeline,
-  running the vendored copy (`sh .claude/tooling/instructions-drift.sh`) rather than the source one used
-  locally/pre-commit. A green MR pipeline therefore does actually run the cheap leg here, so it counts
-  toward the merge gate's "green MR pipeline" leg per `workflow.md` §6.
+    released tag, so between releases the source copy is the current one): `sh tooling/instructions-drift.sh`
+  * in CI, the `instructions-drift` job runs the vendored copy — see the `ci-job-facts` block below for
+    its exact image/script/rules; its declared `successSignature` is this leg's clean-success line.
+  * A green MR pipeline actually runs this leg here (the `instructions-drift` job runs on every MR
+    pipeline), so it counts toward the merge gate's "green MR pipeline" leg per `workflow.md` §6.
 * Expensive leg — **the contract check (Task #289), this repository's first one.** Not a
   static-analysis / IDE-inspection pass over this repository's own code — there still is none of
-  that, and this is not it — but the same *cadence* the vendored §5 reserves for the expensive leg:
-  slow, needs live state, not run per-MR. `scripts/contract-check.cjs` (project-specific — never
-  vendored, same tier as `scripts/publish-release.sh`) asserts that the hand-written GitLab fakes
-  under `tests/mcp-gitlab-*.test.sh` answer in the SHAPE and VALUE VOCABULARY the LIVE instance
-  actually uses, not merely a shape a fixture's own author once believed was right — the exact class
-  of bug #286 was (a REST `state` value, `'opened'`, seeded into a node standing in for a GraphQL
-  response, where the real value is `'OPEN'`; #280 §6.2 traces the three dead tools that single
-  disagreement hid behind a fully green suite). Self-tests itself offline first — reproducing the
-  reverted #286 fixture byte-for-byte and asserting its own predicate flags it — before ever making a
-  live call; a self-test failure HALTs before any network attempt (the drift guard's own "verify the
-  gate before trusting it" positive-control discipline, applied here). Deliberately read-only: every
-  live call discovers and reads an item this project's own tracker ALREADY holds (`per_page=1`,
-  never a hardcoded iid, never a created-then-cleaned-up throwaway) — a mutating shape check would
-  litter the real tracker on every run, exactly what running this on the expensive leg rather than
-  per-MR exists to avoid. Covers eight contract points (the two GraphQL queries `work-items.cjs`
-  itself sends — `workItemTypes`, `workItems(iids:...)`, extracted BY TEXT from that real source file
-  at run time, never a hand-copied lookalike — plus REST project/issue/merge-request/pipeline/
-  milestone/branch shape+vocabulary), against the ten of this project's thirteen
-  `tests/mcp-gitlab-*.test.sh` files that stub an actual GitLab-shaped HTTP fake (verified: `grep -c
-  "createServer(" tests/mcp-gitlab-*.test.sh` — zero hits in exactly three). Every stub endpoint this
-  Task's own read-only scope does not exercise live is NAMED, not silently skipped — printed under its
-  own heading on every run (the script's own header, "Scope discipline", lists them one line per
-  `tests/mcp-gitlab-*.test.sh` file); the three files that carry no GitLab fake at all
-  (`tests/mcp-gitlab-permissions.test.sh`, `-policy.test.sh`, `-server.test.sh` — local-logic or
-  subprocess-JSON-RPC oracles, no HTTP fake, no network) are named separately, under their own
-  heading, so a reader never has to wonder whether they were simply forgotten.
-  * Invocation: `node scripts/contract-check.cjs --self-test-only` (offline, no token, no network —
-    the required proof this check can actually catch #286) or
-    `node scripts/contract-check.cjs --host <base-url> --project <full-path>` (live; needs
-    `GITLAB_TOKEN`, a PAT with at least `read_api` scope, sent as `PRIVATE-TOKEN` — same convention
-    `tooling/merge-gate-legs.sh` already uses for this project's own read-only reporting scripts;
-    never pass it on the command line, export it inline per `field-notes.md` §6/§7).
-  * Clean-success signature (rework #289 r1 — MR !312 review; NOT_COVERED grew from 9 to 10 fake-file
-    groups when the re-derivation this rework round required surfaced `tests/mcp-gitlab-status.test.sh`'s
-    own PUT `.../merge_requests/:iid` stub as previously named in neither list — the finding review
-    thread MR !312 line 574 raised): `OK: contract-check passed (self-test + 8 live contract points
-    against <host>, 10 fake-file groups named not-covered, 3 named as carrying no GitLab fake to
-    compare)`. **Unchanged text at rework #289 r2** (the remaining Major thread, and the same
-    mechanical re-derivation extended to every assertion function, not only the named one — the eight
-    contract points and ten/three NOT_COVERED groupings above are the same shapes, just each now
-    checking every field its own production reader actually consumes; `rest-pipeline` additionally
-    switched to the same discover-via-list-then-fetch-single pattern `rest-merge-request` already used,
-    since `duration` was live-verified absent from the list shape). The offline self-test's own case
-    count is NOT part of this quoted line (it grew from 24 to 45 at r2); `--self-test-only`'s own banner
-    prints it directly and needs no separate record here.
-  * CI: `.gitlab-ci.yml` `contract-check` job, stage `publish` — fires on a `vX.Y.Z` tag pipeline and
-    on a `chore/release-vX.Y.Z` branch pipeline (this project's own release-branch pattern, §3 above),
-    both guarded by the same `$CI_PROJECT_ID == "3"` check `publish-release`/`publish-maven-parent`
-    already use and for the identical reason (the full tree of a tag is mirrored verbatim to the
-    public project, also numbered "3" there but a genuinely different project, which has none of this
-    private tracker's state to read). Host: `PRIVATE_API_V4_URL_OVERRIDE` (`http://gitlab:8929/api/v4`
-    — §9 below) takes priority over `CI_API_V4_URL` (container-unreachable — the same defect class
-    Task #84 already fixed for `publish-release.sh`), trailing `/api/v4` stripped to the bare host.
-    Credential: `CONTRACT_CHECK_TOKEN`, a masked+protected CI/CD project variable this job REQUIRES
-    but does not itself provision — CI/CD variable management needs a project role above Developer
-    (`field-notes.md` §6), which no execution role holds; a Maintainer/Owner (the Architect) must
-    provision it before this job passes for real in CI. Absent that variable the job fails loudly
-    with an actionable message rather than silently skipping (this project's own no-silent-gap
-    doctrine, `workflow.md` §6).
-* **Known noise — the guard now tells it apart from real drift itself (Task #88).** `core.autocrlf=true`
-  (the Git for Windows installer default, unset both locally and globally here) materializes vendored
-  `.claude/` files as CRLF after `git checkout/merge/pull`. Check 1 (the stock `sha256sum -c --strict`
-  first pass) still reports `FAILED` for each such file against the LF hashes in the manifest — that
-  pass is deliberately unchanged — but a failing first pass now triggers a second pass, scoped to just
-  the failing files: it recomputes each with CR stripped and sorts it into one of two buckets, reported
-  in their own named blocks: **line-endings-only** (the CR-stripped hash matches — content identical,
-  cause named as a CRLF working tree, does not fail the run) or **genuine drift** (content differs even
-  once CR is stripped, or the file is missing — reported and decides a non-zero exit; a mixed result
-  reports both blocks and still exits non-zero). On a purely CRLF working tree the guard therefore now
-  exits 0 straight through to the clean-success line `OK: vendored hashes and file list match
-  .claude/instructions.yml` — no bare `FAILED` wall standing in for "nothing is wrong" that a reader has
-  to already know to discount. Immediately after a `bootstrap.sh` re-vendor the same files are LF and
-  check 1 passes outright on its first pass, same as always. **Both copies carry this behaviour now** —
-  it reached the vendored copy the CI `instructions-drift` job actually runs,
-  `.claude/tooling/instructions-drift.sh`, at the `v1.15.1` self-re-vendor (`workflow_overrides.md`
-  §12), one release after it landed in the source copy. This paragraph said the opposite until the
-  `v1.15.2` cut, when the claim was checked against the vendored file rather than carried forward: a
-  "not yet vendored" note is true only until the next re-vendor, and stops being true without anything
-  editing it. Note which copy and which tree a proof quotes
-  — source vs. vendored, LF vs. CRLF (or the CI Linux runner, where the CRLF case never arises at all) —
-  so readers can tell what the output evidences.
-* CI: `.gitlab-ci.yml`, stage `verify` — `instructions-drift` (always), `closing-keyword-guard`
-  (always, Task #128 — see below), `closing-keyword-guard-test` (always on an MR pipeline, Task #201 —
-  runs `tests/closing-keyword-guard.test.sh`, the repository's own table-driven oracle for
-  `tooling/closing-keyword-guard.sh` added by Task #200, from the working tree rather than a vendored
-  copy; clean-success signature: `OK: all closing-keyword-guard.sh table-driven cases passed
-  (commit-message channel + MR title/description channel)`), `hook-tokenizers-test` (always on an MR
-  pipeline, Task #205 — runs `tests/hook-tokenizers.test.sh`, the repository's own table-driven oracle
-  for `tooling/hooks/shell-tokenize.cjs` (the shared here-doc-aware tokenizer added by Task #204), the
-  three hooks that consume it (`glab-identity.cjs`, `bash-host-guard.cjs`, and — since Task #259 —
-  `gitlab-fence.cjs`, extending this same table rather than adding a sibling job/file: the fence denying
-  a `glab` invocation outright, a `curl`/`wget` call at the project's GitLab host (discovered from this
-  repository's own committed `.mcp.json`, never a real network call), and a command reading a PAT file
-  under the secrets directory — session-type-blind by design, `git` the one carve-out; see
-  `docs/mcp-gitlab.md`), and — since Task #273 — a FOURTH hook this same job now also tests,
-  `gitlab-secrets-file-fence.cjs` (the file-tool sibling of `gitlab-fence.cjs`'s own secrets-path leg,
-  a PreToolUse hook on Read/Write/Edit/Glob/Grep — it does NOT itself consume `shell-tokenize.cjs`, it
-  has no shell command to tokenize; every field it checks is a single well-defined path argument,
-  resolved against the real filesystem instead), extending this same table again rather than adding a
-  sibling job/file; from the working tree rather than a vendored copy; the only `verify`
-  job needing Node — `apk add --no-cache nodejs` on the same `alpine:3.20` base the other jobs already
-  use — and, since Task #259 rework r1, also `git`: `gitlab-fence.cjs` now reads its `.mcp.json`
-  configuration from git HEAD on purpose (`git show HEAD:.mcp.json`), so a session it fences cannot
-  disarm it by editing an uncommitted working-tree copy, and this oracle's own rework r1 cases build
-  throwaway scratch git repositories to exercise that host-discovery path — so the job installs
-  `apk add --no-cache nodejs git`; and — since Task #276 — a FIFTH hook this same job now also tests,
-  `commit-message-guard.cjs` (a PreToolUse hook on Bash, the commit-time counterpart of `mr_merge`'s
-  own merge-time closing-keyword check and the `closing-keyword-guard` job below — see §8's own record
-  for the full placement decision), extending this same table again for the same "one table, one file"
-  reason as its two predecessors — its `-F <file>` cases exercise the same `git`-dependent scratch-area
-  idiom (a throwaway copy of `tooling/hooks/commit-message-guard.cjs` +
-  `tooling/hooks/shell-tokenize.cjs` + `tooling/mcp-gitlab/tools/lib/closing-keywords.cjs` +
-  `tooling/closing-keyword-guard.sh`, tampered to prove the hook re-derives its keyword pattern from the
-  guard script live rather than carrying a second, hardcoded copy) already installed for the other
-  jobs' own reasons — no new job dependency;
-  clean-success signature: `OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs
-  + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs + commit-message-guard.cjs,
-  shared shell-tokenize.cjs, host platform: <platform>)`, where `<platform>` is Node's own
-  `process.platform` on the runner, e.g. `linux` on the GitLab CE shared/local runner),
-  `sync-instructions-layers-test` (always on an MR pipeline, Task #214 — runs
-  `tests/sync-instructions-layers.test.sh`, the repository's own table-driven oracle for
-  `discover_layers()` in `tooling/sync-instructions.sh` (the new-layer detector, Task #139; the
-  exclusion-`case` gap it closes was Task #213), from the working tree rather than a vendored copy.
-  Unlike its two siblings the test's own shebang is `#!/usr/bin/env bash` (it sources the extracted
-  `discover_layers()` function body, which uses `local` and bash here-strings), so the job installs
-  `bash` alongside `git` (needed for the test's real-repository case, `git ls-tree -d --name-only -r
-  HEAD`) on the same `alpine:3.20` base and runs `bash tests/sync-instructions-layers.test.sh`; no
-  Node, no network, no secret; clean-success signature: `OK: all sync-instructions-layers table-driven
-  cases passed (discover_layers() vs. exclusion case + literal genuine-layer set)`),
-  `mine-severity-test` (always on an MR pipeline, Task #220 — wiring the job; the oracle and matcher
-  themselves are Task #219, on the canonical four-level severity scale from Task #218 — runs
-  `tests/mine-severity.test.sh`, the repository's own table-driven oracle for
-  `tooling/mine-severity.cjs`, from the working tree rather than a vendored copy; needs Node — `apk add
-  --no-cache nodejs` on the same `alpine:3.20` base the other jobs already use, same as
-  `hook-tokenizers-test`, `git` not installed since this oracle makes no scratch git repository of its
-  own; clean-success signature: `OK: all mine-severity.cjs table-driven cases passed`),
-  `check-status-transitions-test` (always on an MR pipeline, Task #240 — wiring the job; the checker
-  itself is Task #233 — runs `tests/check-status-transitions.test.sh`, the repository's own
-  table-driven oracle for `tooling/check-status-transitions.cjs` (the mechanical checker that reads a
-  Task's `resource_label_events` against `core/workflow.md` §3's "Allowed transitions" table), from the
-  working tree rather than a vendored copy; needs Node — `apk add --no-cache nodejs` on the same
-  `alpine:3.20` base the other jobs already use, same as `mine-severity-test`, `git` not installed
-  since this oracle makes no scratch git repository of its own; clean-success signature: `OK: all
-  check-status-transitions.cjs table-driven cases passed`),
-  `mine-dispatch-tokens-test` (always on an MR pipeline, Task #246 — runs
-  `tests/mine-dispatch-tokens.test.sh`, the repository's own table-driven oracle for
-  `tooling/mine-dispatch-tokens.cjs` (the per-dispatch token-split miner behind the `dispatches[]`
-  token fields `core/task-close.md`'s schema gained at #245), from the working tree rather than a
-  vendored copy, against the committed SYNTHETIC fixture transcripts under
-  `tests/fixtures/mine-dispatch-tokens/` (never real session transcript data — nothing under this job
-  reads `~/.claude/projects`); needs Node — `apk add --no-cache nodejs` on the same `alpine:3.20` base
-  the other jobs already use, `git` not installed since this oracle makes no scratch git repository of
-  its own; clean-success signature: `OK: all mine-dispatch-tokens.cjs table-driven cases passed`),
-  `backfill-dispatch-tokens-test` (always on an MR pipeline, Task #247 — runs
-  `tests/backfill-dispatch-tokens.test.sh`, the repository's own table-driven oracle for
-  `tooling/backfill-dispatch-tokens.cjs` (the batch backfill runner that maps
-  `mine-dispatch-tokens.cjs`'s per-session mining across many sessions onto an existing Task report's
-  own `dispatches[]` entries by the (role, kind, order) rule), from the working tree rather than a
-  vendored copy, against the committed SYNTHETIC fixture transcripts and report bodies under
-  `tests/fixtures/backfill-dispatch-tokens/` (never real session transcript or tracker data — every
-  case runs the tool's OFFLINE mode only, `--reports-file`/`--write-out`, never `--host`/`--project`);
-  needs Node — same `apk add --no-cache nodejs` on the same `alpine:3.20` base, `git` not installed
-  for the same reason as its sibling; clean-success signature: `OK: all backfill-dispatch-tokens.cjs
-  table-driven cases passed`),
-  `mcp-gitlab-test` (always on an MR pipeline, Task #250 — ONE shared job for the whole
-  `tooling/mcp-gitlab/` server family (#248's children): runs EVERY `tests/mcp-gitlab-*.test.sh` file
-  the repository holds, in a loop, from the working tree rather than a vendored copy. Wired and
-  documented **once**, by this Task, exactly as #248's children agreed: a later Task in the family
-  (`policy.cjs` — #249, `gitlab.cjs` — #251, and whatever follows) adds only its own
-  `tests/mcp-gitlab-*.test.sh` file and touches neither `.gitlab-ci.yml` nor this bullet — the same
-  "add a file, not a job" reasoning already applied to `server.cjs`'s own tool-module registry. This
-  Task's own first oracle is `tests/mcp-gitlab-server.test.sh`, for `tooling/mcp-gitlab/server.cjs` (the
-  hand-rolled, dependency-free line-delimited JSON-RPC-over-stdio skeleton: `initialize` / `tools/list`
-  / `tools/call`, a tool registry auto-discovered from `tooling/mcp-gitlab/tools/`, one trivial
-  GitLab-free `health` tool shipped for this Task's own test); it drives the server as a real Node
-  subprocess over stdio (a small Node harness under the test's own temp dir, never raw-text grepping of
-  JSON-RPC frames whose key order this test does not control) — handshake, `tools/list`, a successful
-  call, a refused call (a tool result, never a transport error), a malformed frame (a single JSON-RPC
-  parse-error frame, id `null`), a notification (`notifications/initialized`, gets no response frame,
-  per JSON-RPC 2.0), an unknown tool name (a transport-level error), and a missing/invalid tools
-  directory at startup (exits non-zero, one stderr line naming the offending path, stdout stays
-  completely empty) — plus the assertion that every non-blank line the subprocess ever wrote to stdout,
-  for the whole run, parses as JSON: the "stdout carries protocol frames only" invariant `server.cjs`'s
-  own header states. Needs Node (every module and test in this family is a `.cjs` file) — installed via
-  `apk add --no-cache nodejs` on the same `alpine:3.20` base every other verify job already uses.
-  **`git` is ALSO installed as of Task #272** (`apk add --no-cache nodejs git`): this job's own text
-  previously said `git` was not needed, since no oracle in the family built a scratch git repository of
-  its own — that stopped being true when `tests/mcp-gitlab-client.test.sh` gained the #272
-  main-worktree-fallback cases below, which build one (`git worktree add`), same spirit as
-  `tests/hook-tokenizers.test.sh`'s own `TAMPER_REPO`; no token, no network, no secret either way.
-  Clean-success signature: `OK: all mcp-gitlab-server.test.sh cases
-  passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only +
-  missing/invalid configuration)` (one such line per `tests/mcp-gitlab-*.test.sh` file the job runs, as
-  the family grows) and
-  `git-credential-agent-test` (always on an MR pipeline, Task #264 — runs
-  `tests/git-credential-agent.test.sh`, the repository's own table-driven oracle for
-  `tooling/git-credential-agent.sh` (the read-only git credential helper that replaces pushing with the
-  token in the command line — `field-notes.md` §7's git-identity section, and the `Push credential`
-  bullet of every `core/agents/<role>.md` that pushes), from the working tree rather than a vendored
-  copy: the `get`/`store`/`erase` protocol direct-invocation cases, the token's absence from a traced
-  command line for the real replacement invocation, and an end-to-end `git push` over HTTP against a
-  throwaway bare repository the test builds itself — served by
-  `tests/fixtures/git-credential-agent/smart-http-bridge.cjs` (test-only infrastructure, not a
-  shipped tool), a minimal Basic-Auth-gated implementation of git's smart-HTTP receive-pack protocol
-  directly against `git receive-pack --stateless-rpc` — deliberately NOT a CGI wrapper around the real
-  `git http-backend` binary, which the `alpine:3.20` image's `git` apk package does not provide
-  (confirmed empirically) — so the case proves both a wrong token is rejected and the tracking ref
-  updates on success, with no network beyond 127.0.0.1 and no real GitLab. Needs both `git` and
-  `nodejs` — `apk add --no-cache git nodejs` on the
-  same `alpine:3.20` base every other verify job already uses; no token, no secret, every credential
-  the test exercises is a throwaway value it generates itself; clean-success signature: `OK: all
-  git-credential-agent.sh cases passed (get/store/erase protocol + host refusal + token absent from
-  traced command line + end-to-end push against a local throwaway git repository)`),
-  `merge-gate-legs-test` (always on an MR pipeline, Task #244 — the Reviewer's closing recommendation
-  on #235/MR !268 — runs `tests/merge-gate-legs.test.sh`, the repository's own table-driven oracle for
-  the PURE classification logic of `tooling/merge-gate-legs.sh` (the read-only merge-gate-leg reporter
-  added by #235): `role_scoped_access_levels()` extracted out of the real script by text range and
-  sourced directly (the `sync-instructions-layers-test` technique) against role-only, user-scoped,
-  group-scoped, mixed, empty-list and missing-field input blocks; the `access_level: 0` ("No one")
-  sentinel versus an ordinary low role level, `--accept-discipline` validation (valid list, empty
-  value, unknown leg number, zero-padded and non-numeric malformed values, a repeated flag) and the
-  exit-code contract (an unnamed discipline-only leg keeps the run red, a named one does not on its
-  own) all exercised by running the real script end-to-end with a stub `curl` intercepting its two GET
-  calls (the `closing-keyword-guard-test` technique) — never a real network call, from the working
-  tree rather than a vendored copy. No Node needed (script and oracle are both POSIX sh); `git` is NOT
-  installed either, since this oracle makes no scratch git repository of its own — the bare
-  `alpine:3.20` image's own `sh`/`sed`/`grep`/`mktemp` are enough; no token, no network, no secret.
-  Clean-success signature: `OK: all merge-gate-legs.sh table-driven cases passed
-  (role_scoped_access_levels() + access_level:0 sentinel + --accept-discipline validation +
-  exit-code contract)`),
-  `bootstrap-target-resolution-test` (always on an MR pipeline, Task #275 — runs
-  `tests/bootstrap-target-resolution.test.sh`, the repository's own table-driven oracle for the two
-  things `bootstrap.sh` itself fixed by that Task: `--target` being canonicalized to an absolute path
-  immediately after argument parsing (before, a relative `--target .` — the exact form README shows —
-  broke exactly one downstream consumer, `wire_settings_json()`'s embedded Node arming-check script,
-  whose own `require()` resolves a relative specifier against ITS OWN mktemp-file directory, never
-  against `$TARGET`), and `mcpJsonCommitted()` reporting "the check could not run at all" as a
-  DISTINCT, differently-worded outcome ("ARMING CHECK FAILED") from "the check ran and genuinely found
-  no determinable host" (`NOT wired`/`DISARMED`) — before the fix both collapsed to the identical
-  `NOT wired` line, which is exactly why the `--target` defect went unnoticed in the first place. Both
-  parts extract the REAL text out of the REAL `bootstrap.sh` (a shell snippet by anchor-line range for
-  the first, the embedded Node `merge_js` heredoc by boundary range for the second — the
-  `sync-instructions-layers-test`/`merge-gate-legs-test` technique) rather than pasting a hand-copied
-  lookalike, from the working tree rather than a vendored copy (`bootstrap.sh` is the installer a
-  CONSUMER runs, not a vendored file — the drift guard has nothing to say about it, and this is the
-  first oracle to target it at all). Needs `git` (the oracle builds small scratch git repositories with
-  a committed `.mcp.json`, same idiom as `hook-tokenizers-test`'s `TAMPER_REPO` and `mcp-gitlab-test`'s
-  worktree cases) and `nodejs` (runs the extracted arming-check script directly) alongside `bash` — `apk
-  add --no-cache bash git nodejs` on the same `alpine:3.20` base every other verify job already uses; no
-  token, no network, no secret. Clean-success signature: `OK: all bootstrap-target-resolution
-  table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes:
-  ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives,
-  non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED
-  via the out === original early-exit path)`),
-  `bootstrap-mcp-json-test` (always on an MR pipeline, Task #290 — runs
-  `tests/bootstrap-mcp-json.test.sh`, the repository's own table-driven oracle for the sixth thing
-  `bootstrap.sh` itself gained by that Task: generating/merging a target's own `.mcp.json` from its
-  GitLab coordinates — one `mcp-gitlab-<role>` entry per role read from the target's own vendored
-  `policy.cjs` (never a second hardcoded role list), coordinates resolved from `--mcp-host`/
-  `--mcp-project-id` (a mismatched pair is a usage error) or, falling back, from
-  `.claude/project_params.md` §1 — a `<...>` placeholder row counting as absent, same as the file being
-  missing entirely, never guessed past — and the merge-not-clobber discipline: a consumer's own
-  unrelated `mcpServers` entry and an existing `mcp-gitlab-<role>` entry's own customized
-  `command`/`args` both survive untouched across a re-run, only the `env` coordinate keys are
-  refreshed. The specific regression this oracle locks, found and fixed during this Task's own
-  rehearsal (never merely reasoned about, per this Task's own bar): comparing
-  `JSON.stringify(data, null, 2) === original` (serialized TEXT) instead of parsed VALUES reformatted
-  this repository's OWN hand-authored `.mcp.json` (single-line `args` arrays) into a multi-line shape
-  on every idempotent re-run and reported "updated" even though no coordinate had actually changed —
-  fixed by a `deepEqual()` comparison against the parsed original instead, and regression-locked here
-  against a hand-formatted fixture that must come back byte-identical. Same extraction technique as
-  `bootstrap-target-resolution-test` just above (real shell snippets — the `--mcp-host`/
-  `--mcp-project-id` pairing preflight and the coordinate-resolution block — and the real embedded
-  `mcp_merge_js` `MCP_NODE_EOF` heredoc, pulled out of the REAL `bootstrap.sh` by anchor/range) rather
-  than pasting a hand-copied lookalike, from the working tree rather than a vendored copy. Needs `bash`
-  and `nodejs`; no `git` — unlike its sibling above, this oracle builds no scratch git repository of its
-  own, it copies the real, vendored-source `tooling/mcp-gitlab/policy.cjs` (plus its own
-  `tooling/check-status-transitions.cjs` dependency, `policy.cjs`'s own `ALLOWED_TRANSITIONS` source)
-  into plain fixture directories instead — `apk add --no-cache bash nodejs` on the same `alpine:3.20`
-  base every other verify job already uses; no token, no network, no secret. Clean-success signature:
-  `OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing
-  preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent /
-  missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves
-  unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run +
-  hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json
-  refused)`),
-  `sync-instructions` (`when: manual`,
-  the sync button); plus `publish-release` and `publish-maven-parent` on a `vX.Y.Z` tag (stage
-  `publish`) — the latter (Task #107) publishes `pom.xml`, this repository's parent-POM artifact, to
-  this project's own Maven Package Registry; see `stack/java/maven-parent.md` for the consumer-facing
-  contract and §9 below for the registry coordinates.
-* **`closing-keyword-guard` job (Task #128).** `.gitlab-ci.yml` `closing-keyword-guard` job, stage
-  `verify`, `rules: $CI_PIPELINE_SOURCE == "merge_request_event"` (every MR pipeline): runs the
-  vendored copy, `.claude/tooling/closing-keyword-guard.sh` — never the source copy under `tooling/` —
-  the same way `instructions-drift` runs the vendored drift guard. It scans the commit range
-  `origin/<target-branch>..HEAD` (an explicit `git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"`
-  plus `GIT_DEPTH: "0"` first, since the pipeline's default shallow merge-ref checkout does not carry
-  the target branch's history locally) and fails the job on any hit, exactly like `workflow.md` §6
-  describes.
-* **The MR title/description channel is NOT wired for `closing-keyword-guard` — established live, not
-  from documentation, and recorded here rather than left implicit (the #115 failure mode Task #128
-  exists to close):** a job's own `CI_JOB_TOKEN` on this instance/version CAN read the merge request its
-  pipeline belongs to (`GET projects/:id/merge_requests/:iid` returns HTTP 200 with the full MR body,
-  including title/description) — but only when sent with the `JOB-TOKEN` header. The vendored script's
-  `--host`/`--project`/`--mr-iid` path hardcodes a `PRIVATE-TOKEN` header instead; the SAME
-  `CI_JOB_TOKEN` sent that way gets HTTP 404. Probed empirically on pipeline 1286, job 2888 (MR !138),
-  both raw responses in that job's trace. Since the script is vendored and off limits to edit, this
-  mismatch cannot be closed from this project's side: wiring `GITLAB_TOKEN="$CI_JOB_TOKEN"` with those
-  three flags would not degrade to "scans and finds nothing" — it would hard-fail the job on HTTP 404
-  every run, keyword or not. **Consequence: the MR title/description channel stays a manual pre-merge
-  check** — the Architect (or whoever is about to mark an MR ready) runs the guard by hand with a
-  personal PAT (`--host http://localhost:8929 --project kekrop-lab/agent-core/instructions --mr-iid
-  <iid>`, `GITLAB_TOKEN` exported inline per `field-notes.md` §6) before un-Drafting, same as any other
-  manual leg of the merge gate (§5 above, "Merge strategy"). Wiring a stored PAT as a project CI/CD
-  variable to close this gap instead of a manual step is a separate, heavier decision (a new secret,
-  Maintainer-provisioned) — not made here, and not in this Task's scope.
-* **Known-noise / clean-success signature for `closing-keyword-guard`:** a clean run prints `OK: no
-  closing-keyword references found in <N> commit(s) in <range> — MR title/description was NOT scanned
-  (--commit-channel-only given)` — the qualifier is the script's own, unedited output; the job adds
-  nothing on top of it. **The qualifier changed at the `v2.0.0` re-vendor** and the job's invocation
-  changed with it, in the same commit, as `adoption/v2.0.0.md` instructs: the vendored script now
-  REFUSES a coordinates-less call outright instead of printing a qualified OK that had silently never
-  read the MR description, so the flag is no longer optional here. It reads
-  `(no --host/--project/--mr-iid given)` in every pipeline older than that re-vendor. A hit prints one `FOUND: commit <sha> carries a closing-keyword reference:`
-  block per offending commit and exits non-zero.
+  that — but the same *cadence* the vendored §5 reserves for the expensive leg: slow, needs live
+  state, not run per-MR. `scripts/contract-check.cjs` (project-specific, never vendored) asserts that
+  the hand-written GitLab fakes under `tests/mcp-gitlab-*.test.sh` answer in the SHAPE and VALUE
+  VOCABULARY the LIVE instance actually uses, not merely a shape a fixture's own author once believed
+  was right (the #286 defect class: a REST `state` value `'opened'` seeded where the real value is
+  `'OPEN'`, which hid three dead tools behind a green suite — #280 §6.2). Self-tests itself offline
+  first (`node scripts/contract-check.cjs --self-test-only`, no token, no network) before ever making a
+  live call; a self-test failure HALTs before any network attempt. Deliberately read-only: every live
+  call discovers and reads an item this project's own tracker already holds, never a created-then-
+  cleaned-up throwaway. Covers thirteen contract points (Task #343 added `rest-pagination-headers`,
+  comparing the page size `/pipelines`/`/merge-requests` actually return against what was requested and
+  the `X-Next-Page` header `gitlab.cjs`'s `restPaginated` now reads as its own end-of-list signal,
+  instead of the page-length inference GitLab never promised to honour; Task #338 and its rework round
+  added two more — `rest-whoami` (`GET /user`, the identity endpoint `server.cjs`'s own
+  thread-authorship narrowing reads) and `rest-note` (`GET .../issues/:iid/notes`, split out of a
+  `NOT_COVERED` entry the same Task found was over-broad)) and twelve `NOT_COVERED` fake-file groups,
+  plus two files named as carrying no GitLab fake at all (down from three at Task #329 — Task #338
+  found `tests/mcp-gitlab-server.test.sh`'s own claim had gone stale since #335 gave it a real fixture)
+  — `contract-check.cjs`'s own header and its `--self-test-only` banner are the current count's single
+  source now, not this bullet, which is exactly the kind of number this rewrite stopped trying to keep
+  in sync by hand, and exactly the kind of number a concurrent Task (#343, then #338, each landing on
+  `master` while a different Task's own branch was in flight) would otherwise have gone stale under the
+  old model.
+  * Live invocation: `node scripts/contract-check.cjs --host <base-url> --project <full-path>`, needing
+    `GITLAB_TOKEN` (a PAT with at least `read_api` scope, sent as `PRIVATE-TOKEN`; never on the command
+    line — export it inline per `field-notes.md` §6/§7).
+  * CI: the `contract-check` job below — stage `publish`, fires on a `vX.Y.Z` tag pipeline and on a
+    `chore/release-vX.Y.Z` branch pipeline (this project's own release-branch pattern, §3 above), both
+    guarded by the same `$CI_PROJECT_ID == "3"` check `publish-release`/`publish-maven-parent` use (the
+    full tree of a tag is mirrored verbatim to the public project, also numbered "3" there but a
+    genuinely different project with none of this private tracker's state). Host:
+    `PRIVATE_API_V4_URL_OVERRIDE` (`http://gitlab:8929/api/v4` — §9 below) takes priority over
+    `CI_API_V4_URL` (container-unreachable — the defect class Task #84 fixed for `publish-release.sh`),
+    trailing `/api/v4` stripped to the bare host. Credential: `CONTRACT_CHECK_TOKEN`, a masked+protected
+    CI/CD project variable this job REQUIRES but does not itself provision — CI/CD variable management
+    needs a project role above Developer (`field-notes.md` §6), which no execution role holds; a
+    Maintainer/Owner (the Architect) must provision it. Absent that variable the job fails loudly with
+    an actionable message rather than silently skipping (this project's own no-silent-gap doctrine,
+    `workflow.md` §6).
+* **Known noise — the guard tells it apart from real drift (Task #88).** `core.autocrlf=true` (the Git
+  for Windows installer default, unset both locally and globally here) materializes vendored `.claude/`
+  files as CRLF after `git checkout/merge/pull`. `sha256sum -c --strict` fails each such file against
+  the LF hashes in the manifest; a second pass, scoped to just the failing files, recomputes each with
+  CR stripped and sorts it into **line-endings-only** (content identical once CR is stripped — does not
+  fail the run) or **genuine drift** (reported, non-zero exit). On a purely CRLF working tree the guard
+  therefore exits 0 straight through to its declared `successSignature` — both the source and the
+  vendored copy carry this behaviour, as of the `v1.15.1` self-re-vendor.
+* **`closing-keyword-guard`'s MR title/description channel is NOT wired — established live, not from
+  documentation (the #115 failure mode Task #128 exists to close).** A job's own `CI_JOB_TOKEN` on this
+  instance/version CAN read the merge request its pipeline belongs to, but only when sent with a
+  `JOB-TOKEN` header; the vendored script's `--host`/`--project`/`--mr-iid` path hardcodes
+  `PRIVATE-TOKEN` instead, which gets HTTP 404 for the same token (probed live on pipeline 1286, job
+  2888, MR !138). Wiring those three flags would not "scan and find nothing" — it would hard-fail this
+  job on every run. **Consequence: the MR title/description channel stays a manual pre-merge check** —
+  the Architect (or whoever is about to mark an MR ready) runs the guard by hand with a personal PAT
+  (`--host http://localhost:8929 --project kekrop-lab/agent-core/instructions --mr-iid <iid>`,
+  `GITLAB_TOKEN` exported inline per `field-notes.md` §6) before un-Drafting — see §5 below, "Merge
+  strategy". Wiring a stored PAT as a CI/CD variable to close this gap instead is a separate, heavier
+  decision, not made here.
 * Proof of work beyond the portable minimum: nothing extra — the MR iid, the pipeline id and its
   status, and the drift-guard output line for any change touching `.claude/`.
-* **Pipeline auto-cancel / `interruptible` (Task #300).** This project's `auto_cancel_pending_pipelines`
-  setting was already `enabled` before this Task, yet during the #279 run two superseded pipelines on
-  older branch heads (2866, 2890) ran to completion and held runner slots — had to be cancelled by
-  hand. **Established, not assumed:** the setting's name says `pending`; it does not, by itself, cancel
-  a pipeline already `running` — GitLab additionally requires every one of that pipeline's own running
-  jobs to be marked `interruptible: true` (default `false`) before it will actually kill them.
-  `interruptible` was absent from this whole file (and from `bootstrap.sh`'s generated consumer block,
-  and from `stack/java/ci/`) before this Task — so the setting had nothing to act on, which is the
-  actual explanation for #279's stuck pipelines, not a defect in `auto_cancel_pending_pipelines` itself
-  or a misconfiguration to chase further.
-  * **A live read of this project's own settings page and this GitLab instance's exact version was not
-    obtainable by this role**: no `mcp__mcp-gitlab-*` tool covers a project-settings or instance-version
-    read (`docs/mcp-gitlab.md`, "Operations — reference index"), and the `gitlab-fence.cjs` `PreToolUse`
-    hook denies every `glab`/`curl`/`wget` call at this project's GitLab host outright, by design — the
-    one intended bypass is a human running the read by hand outside Claude Code, never an agent routing
-    around the fence (`docs/mcp-gitlab.md`, "The fence"). `auto_cancel_pending_pipelines: enabled` is
-    therefore carried forward as already-established fact from this Task's own origin (#296/#279), not
-    independently re-verified here. **The GitLab version** is not independently re-verified here either;
-    `stack/java/ci/qodana.yml`'s own header records `self-hosted GitLab CE 19.2.0`, measured empirically
-    during a different Task's investigation on what is very likely (never proven from this session) the
-    same shared self-hosted instance every kekrop-lab project uses. On any GitLab CE this recent, a
-    project-level `workflow:auto_cancel:on_new_commit` keyword (finer-grained than the classic
-    `auto_cancel_pending_pipelines` toggle) is available in `.gitlab-ci.yml` itself — not adopted here:
-    the classic setting plus per-job `interruptible:` already gets the observable behaviour this Task
-    exists to fix, and adopting the newer keyword on top would be a second, independent decision with no
-    problem left to justify it.
-  * **The line drawn, by consequence, not by pipeline stage:** a job that only reads and computes is
-    safe to kill mid-run, so it is marked `interruptible: true`; a job that performs an external write
-    (a push to a mirror/registry, or publishing a report to a shared host) is not, since an aborted
-    mid-write leaves that external state half-done. Applied to every job in this project's own
-    `.gitlab-ci.yml` (`stage: verify`, plus `contract-check` despite its `stage: publish` placement — see
-    that file's own header comment for the full per-job reasoning), to `bootstrap.sh`'s generated
-    consumer CI block (`instructions-drift` marked, `sync-instructions` deliberately not — it pushes a
-    result branch and opens a bump-MR, and separately `interruptible: true` measurably has no effect on
-    a `when: manual` job on this GitLab version at all, per the finding below), and to `stack/java/ci/`
-    (`java-verify` marked; `java-qodana` deliberately not, since it publishes its Qodana report to a
-    shared host — see that file's own header comment). No other CI surface this repository authors for
-    consumers exists at the time of this Task (`stack/` holds only the `java` layer).
-  * **`interruptible: true` has no effect on a `when: manual` job on this GitLab version** — established
-    empirically during a different Task's own investigation (recorded in `stack/java/ci/qodana.yml`'s
-    header: a blocking `when: manual` job's superseded pipelines are never auto-cancelled regardless).
-    Bears directly on `sync-instructions` above: even setting the external-write concern aside, marking
-    it would have changed nothing observable.
-  * **Empirical proof, on this Task's own branch (MR !329), after the `interruptible: true` changes
-    above landed:** the first push (`bbb6633`, pipeline 2906) completed in 30 s, before a second push
-    could be composed and land — a live illustration of this Task's own "the reclaimed-slot win may be
-    negligible now" framing: post-#296 a pipeline here is fast enough that racing it by hand is not
-    automatic. The
-    actual race was reproduced with two commits pushed back to back: `8134c41` started pipeline 2907
-    (`running`); `864b196`, pushed immediately after while 2907 was still `running`, started pipeline
-    2908 and superseded it. Read back afterward: pipeline 2907 went `running` → `canceling` →
-    **`canceled`** (`duration: 4`), while 2908 continued running as the new HEAD pipeline — GitLab
-    auto-cancelled the superseded, `interruptible`-marked pipeline itself, no manual cancellation
-    needed, closing this Task's own reproduction of the #279 defect.
+* **Pipeline auto-cancel / `interruptible` (Task #300).** `auto_cancel_pending_pipelines` was already
+  `enabled` before this Task, yet two superseded pipelines (2866, 2890) ran to completion during #279
+  and held runner slots. **Established, not assumed:** GitLab additionally requires every one of a
+  still-`running` pipeline's own jobs to be marked `interruptible: true` (default `false`) before it
+  actually kills them — `interruptible` was absent from this whole file before this Task, which is the
+  actual explanation, not a defect in `auto_cancel_pending_pipelines` itself. **The line is drawn by
+  CONSEQUENCE, never by stage name:** a job that only reads and computes is safe to kill mid-run and is
+  marked `interruptible: true` (every `verify`-stage job, plus `contract-check` despite its `publish`
+  placement, plus `check-tests-wired` in its own `wire-check` stage); a job that performs an external
+  write (`publish-release`, `publish-maven-parent`, `sync-instructions` — the last one pushes a result
+  branch and opens a bump-MR) is deliberately not, since an aborted mid-write leaves that state
+  half-done. **`interruptible: true` measurably has no effect on a `when: manual` job on this GitLab
+  version** (established empirically, recorded in `stack/java/ci/qodana.yml`'s own header) — bears on
+  `sync-instructions`, whose external-write exclusion above would have been moot either way. **Empirical
+  proof, MR !329:** two commits pushed back to back (`8134c41` then `864b196`) started pipelines 2907 and
+  2908; 2907 went `running` → `canceling` → `canceled` (duration 4s) with no manual cancellation,
+  closing this Task's own reproduction of the #279 defect. A live read of this project's own settings
+  page and exact GitLab version was not obtainable by an execution role (no MCP tool covers it, and the
+  fence denies every raw `glab`/`curl` call at this host by design) — `auto_cancel_pending_pipelines:
+  enabled` and `self-hosted GitLab CE 19.2.0` (from `stack/java/ci/qodana.yml`'s own header) are carried
+  forward as already-established fact, not independently re-verified here.
+
+### CI job facts (mechanically checked — declared fields only)
+
+Every job `.gitlab-ci.yml` defines has exactly one entry below. `scripts/check-ci-params-drift.cjs`
+reads this fenced block and nothing else in this document — see that script's own header for the full
+comparison model (existence both directions, stage, image, installs, rules, command, and
+successSignature where declared) and its own explicit "what remains trusted" list.
+
+```ci-job-facts
+[
+  {
+    "job": "publish-release",
+    "stage": "publish",
+    "image": "alpine:3.20",
+    "installs": [
+      "git",
+      "curl",
+      "jq",
+      "bash"
+    ],
+    "rules": "tag",
+    "command": [
+      "apk add --no-cache git curl jq bash >/dev/null",
+      "bash scripts/publish-release.sh"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "publish-maven-parent",
+    "stage": "publish",
+    "image": "maven:3.9-eclipse-temurin-17",
+    "installs": [],
+    "rules": "tag",
+    "command": [
+      "export MAVEN_ARTIFACT_VERSION=\"${CI_COMMIT_TAG#v}\"",
+      "export CI_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
+      "echo \"publish-maven-parent - publishing pom.xml as ${MAVEN_ARTIFACT_VERSION} to project ${CI_PROJECT_ID}'s Maven Package Registry via ${CI_API_V4_URL}\"",
+      "mvn --batch-mode --no-transfer-progress -s scripts/ci-maven-settings.xml -Drevision=\"${MAVEN_ARTIFACT_VERSION}\" -Dmaven.auth.header.name=Job-Token -Dmaven.auth.header.value=\"${CI_JOB_TOKEN}\" deploy"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "contract-check",
+    "stage": "publish",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "tag-or-release-branch",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "export CONTRACT_CHECK_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
+      "export CONTRACT_CHECK_HOST=\"${CONTRACT_CHECK_API_V4_URL%/api/v4}\"",
+      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}\"",
+      "echo \"contract-check - live run against ${CONTRACT_CHECK_HOST}\"",
+      "node scripts/contract-check.cjs --host \"${CONTRACT_CHECK_HOST}\" --project \"kekrop-lab/agent-core/instructions\""
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "closing-keyword-guard",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "git fetch origin \"$CI_MERGE_REQUEST_TARGET_BRANCH_NAME\"",
+      "sh .claude/tooling/closing-keyword-guard.sh --default-branch \"origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}\" --ref HEAD --commit-channel-only"
+    ],
+    "successSignature": "OK: no closing-keyword references found in $COMMIT_COUNT commit(s) in $RANGE — MR title/description was NOT scanned (--commit-channel-only given)"
+  },
+  {
+    "job": "closing-keyword-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/closing-keyword-guard.test.sh"
+    ],
+    "successSignature": "OK: all closing-keyword-guard.sh table-driven cases passed (commit-message channel + MR title/description channel + default-posture / --commit-channel-only)"
+  },
+  {
+    "job": "hook-tokenizers-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/hook-tokenizers.test.sh"
+    ],
+    "successSignature": "OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs + commit-message-guard.cjs, shared shell-tokenize.cjs, host platform: $HOST_PLATFORM)"
+  },
+  {
+    "job": "worktree-isolation-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/worktree-isolation-guard.test.sh"
+    ],
+    "successSignature": "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, and env-wrapped alike), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, and never fires for the Architect's own session or an unrecognized cwd"
+  },
+  {
+    "job": "mine-severity-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/mine-severity.test.sh"
+    ],
+    "successSignature": "OK: all mine-severity.cjs table-driven cases passed"
+  },
+  {
+    "job": "milestone-reconcile-outcome-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/milestone-reconcile-outcome.test.sh"
+    ],
+    "successSignature": "OK: all milestone-reconcile-outcome.test.sh cases passed (rules 1-4 incl. #339's own no-change shape and an absorbed iid that never merged, extractOutcomeFacts against realistic REST-notes fixtures, and the CLI's stdin/stdout wiring)"
+  },
+  {
+    "job": "check-status-transitions-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-status-transitions.test.sh"
+    ],
+    "successSignature": "OK: all check-status-transitions.cjs table-driven cases passed"
+  },
+  {
+    "job": "mine-dispatch-tokens-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/mine-dispatch-tokens.test.sh"
+    ],
+    "successSignature": "OK: all mine-dispatch-tokens.cjs table-driven cases passed"
+  },
+  {
+    "job": "backfill-dispatch-tokens-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/backfill-dispatch-tokens.test.sh"
+    ],
+    "successSignature": "OK: all backfill-dispatch-tokens.cjs table-driven cases passed"
+  },
+  {
+    "job": "sync-instructions-layers-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/sync-instructions-layers.test.sh"
+    ],
+    "successSignature": "OK: all sync-instructions-layers table-driven cases passed (discover_layers() vs. exclusion case + literal genuine-layer set)"
+  },
+  {
+    "job": "shipped-commands-vs-hooks-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/shipped-commands-vs-hooks.test.sh"
+    ],
+    "successSignature": "OK: every shipped bash block in core/commands/*.md and tooling/commands/*.md passes every Bash-matcher PreToolUse hook ($TESTED_FILES command file(s), $TOTAL_BLOCKS bash block(s) checked)"
+  },
+  {
+    "job": "mcp-gitlab-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "set -eu\nfor t in tests/mcp-gitlab-*.test.sh; do\n  echo \"=== running $t ===\"\n  sh \"$t\"\ndone"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "git-credential-agent-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/git-credential-agent.test.sh"
+    ],
+    "successSignature": "OK: all git-credential-agent.sh cases passed (get/store/erase protocol + host refusal + token absent from traced command line + end-to-end push against a local throwaway git repository)"
+  },
+  {
+    "job": "merge-gate-legs-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/merge-gate-legs.test.sh"
+    ],
+    "successSignature": "OK: all merge-gate-legs.sh table-driven cases passed (role_scoped_access_levels() + access_level:0 sentinel + --accept-discipline validation + exit-code contract)"
+  },
+  {
+    "job": "bootstrap-target-resolution-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-target-resolution.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched)"
+  },
+  {
+    "job": "bootstrap-mcp-json-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-mcp-json.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused)"
+  },
+  {
+    "job": "backfill-report-mined-fields-transport-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/backfill-report-mined-fields-transport.test.sh"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "backfill-dispatch-windows-transport-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/backfill-dispatch-windows-transport.test.sh"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-tests-wired",
+    "stage": "wire-check",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr-always",
+    "command": [
+      "node scripts/check-tests-wired.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-tests-wired-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-tests-wired.test.sh"
+    ],
+    "successSignature": "OK: all check-tests-wired.cjs table-driven cases passed (marker-present + marker-absent + marker-for-missing-file + unwired-and-stale-both + mixed-clean-tree + missing-markers-dir + empty-tree + non-test-suffixed-marker-entry-ignored)"
+  },
+  {
+    "job": "check-contract-coverage",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-contract-coverage.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-contract-coverage-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-contract-coverage.test.sh"
+    ],
+    "successSignature": "OK: all check-contract-coverage.cjs table-driven cases passed (mention-covered + restPaginated + fetchAllPages + uncovered-reported + delete-only-ignored + commented-out-call-ignored + url-in-string-detected + negative-comment-not-covered + get-call-no-method-key-detected + exclusion-with-reason + exclusion-with-empty-reason + breakdown-by-zone)"
+  },
+  {
+    "job": "instructions-drift",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "coreutils"
+    ],
+    "rules": "default",
+    "command": [
+      "apk add --no-cache coreutils >/dev/null",
+      "sh .claude/tooling/instructions-drift.sh"
+    ],
+    "successSignature": "OK: vendored hashes and file list match $MANIFEST"
+  },
+  {
+    "job": "sync-instructions",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "bash",
+      "git",
+      "coreutils",
+      "nodejs",
+      "curl"
+    ],
+    "rules": "manual",
+    "command": [
+      "apk add --no-cache bash git coreutils nodejs curl >/dev/null",
+      "bash .claude/tooling/sync-instructions.sh"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-ci-params-drift",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-ci-params-drift.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-ci-params-drift-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-ci-params-drift.test.sh"
+    ],
+    "successSignature": "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + fatal block-missing/block-duplicated/invalid-json + four historical bypass classes structurally immune both directions)"
+  }
+]
+```
+
+### Per-job context (history only — not read by any checker)
+
+Task numbers and the one-line "why", for a reader's orientation. Nothing here is compared to
+`.gitlab-ci.yml` by anything — a stale note here breaks no check and blocks no pipeline, which is
+exactly why the facts live in their own checked block above instead of here.
+
+* `publish-release` — publishes agent-core's own release snapshot + tag to the public mirror
+  (`scripts/publish-release.sh`); Task #84 fixed its `CI_API_V4_URL` container-unreachable defect.
+* `publish-maven-parent` (Task #107) — publishes `pom.xml`, this repo's parent-POM artifact, to this
+  project's own Maven Package Registry; artifact version equals the tag version; auth via
+  `CI_JOB_TOKEN` (`scripts/ci-maven-settings.xml`); `CI_API_V4_URL` overridden per the same
+  container-unreachable defect class Task #84 fixed for `publish-release.sh` (rework r1, MR !117).
+* `contract-check` — see the "Expensive leg" bullet above; this entry exists so the job appears in
+  the facts block like every other.
+* `closing-keyword-guard` — see the dedicated bullet above (MR title/description channel not wired).
+* `closing-keyword-guard-test` (#201) — oracle for `tooling/closing-keyword-guard.sh`.
+* `hook-tokenizers-test` (#205, extended #259/#273/#276) — oracle for `tooling/hooks/shell-tokenize.cjs`
+  and the five hooks that consume it (`glab-identity.cjs`, `bash-host-guard.cjs`, `gitlab-fence.cjs`,
+  `gitlab-secrets-file-fence.cjs`, `commit-message-guard.cjs`); needs `git` since #259 rework r1
+  (`gitlab-fence.cjs` reads `.mcp.json` from `git show HEAD:...`, and this oracle builds throwaway
+  scratch git repositories to exercise that path).
+* `worktree-isolation-guard-test` (#356) — oracle for `tooling/hooks/worktree-isolation-guard.cjs`, the
+  new PreToolUse hook that denies a dispatched execution role's own `checkout`/`switch`/`stash`/`reset`/
+  `branch -f` against the shared main checkout; needs `git` (builds a real scratch repository plus a
+  genuine linked worktree).
+* `sync-instructions-layers-test` (#214) — oracle for `discover_layers()` in
+  `tooling/sync-instructions.sh` (the new-layer detector); bash shebang (sources a function using
+  bash-only syntax), needs `git` for its own real-repository case.
+* `shipped-commands-vs-hooks-test` (#315) — oracle for the seam between shipped command files
+  (`core/commands/*.md`, `tooling/commands/*.md`) and the PreToolUse hooks `bootstrap.sh` wires
+  alongside them; every fenced bash block in every shipped command file must pass every wired hook.
+  This job had NO §4 entry at all until #331 found the gap by reconciling against `.gitlab-ci.yml`.
+* `mine-severity-test` (#220, matcher #219 on the scale from #218) — oracle for
+  `tooling/mine-severity.cjs`.
+* `milestone-reconcile-outcome-test` (#347) — oracle for
+  `tooling/milestone-reconcile-outcome.cjs` (the "milestoned but not merged" four-rule decision
+  `tooling/milestone-reconcile.sh` applies at `core/workflow.md` §12 step 8 — a Task can close with a
+  real decision instead of a diff, the concrete case being #339).
+* `check-status-transitions-test` (#240, checker #233) — oracle for
+  `tooling/check-status-transitions.cjs` (reads a Task's `resource_label_events` against
+  `core/workflow.md` §3's own transitions table).
+* `mine-dispatch-tokens-test` (#246) — oracle for `tooling/mine-dispatch-tokens.cjs` (the per-dispatch
+  token-split miner), against committed synthetic fixture transcripts, never real session data.
+* `backfill-dispatch-tokens-test` (#247) — oracle for `tooling/backfill-dispatch-tokens.cjs`, offline
+  mode only (`--reports-file`/`--write-out`, never `--host`/`--project`).
+* `mcp-gitlab-test` (#250, family #248) — ONE shared job for every `tests/mcp-gitlab-*.test.sh` file
+  (the sole glob in this file, by design: a later Task in the family adds only its own test file, never
+  touches this job). Needs `git` since #272 (`tests/mcp-gitlab-client.test.sh` builds a scratch
+  worktree for `resolveMainWorktreeRoot()`).
+* `git-credential-agent-test` (#264) — oracle for `tooling/git-credential-agent.sh` (the read-only git
+  credential helper, `field-notes.md` §7); its end-to-end case speaks git's smart-HTTP protocol
+  directly (`tests/fixtures/git-credential-agent/smart-http-bridge.cjs`), since this image's `git`
+  package ships no `git http-backend`.
+* `merge-gate-legs-test` (#244) — oracle for the pure classification logic of
+  `tooling/merge-gate-legs.sh` (the read-only merge-gate-leg reporter added by #235).
+* `bootstrap-target-resolution-test` (#275, extended #301/#303) — oracle for `bootstrap.sh`'s
+  `--target` canonicalization and the ARMED / NOT-wired / ARMING-CHECK-FAILED / DISARMED distinction;
+  extracts the real shell/Node snippets by anchor-line range rather than a hand-copied lookalike.
+* `bootstrap-mcp-json-test` (#290) — oracle for `bootstrap.sh`'s `.mcp.json` generation/merge step;
+  regression-locks a `deepEqual()`-vs-`JSON.stringify()` fix (a hand-formatted `.mcp.json` must survive
+  a no-op re-run byte-identical rather than being silently reformatted and reported "updated").
+* `backfill-report-mined-fields-transport-test` (#321 rework r3; the oracle itself is rework r2) —
+  oracle for `transportFor()`/`apiRequest()` in `scripts/backfill-report-mined-fields.cjs`, against a
+  real throwaway `http.createServer()`. Exists as its own Task round because rework r2 landed the file
+  wired into no job at all — pipeline 3062 went green without it ever running; `check-tests-wired`
+  below now catches exactly that gap mechanically.
+* `check-tests-wired` (#328, replaced #333) — the execution-evidence collector: every
+  `tests/*.test.sh` sources `tests/lib/mark-ran.sh` at its own top; every job that runs one publishes
+  `tests/.markers/` as a `when: always` artifact; this job (its own `wire-check` stage, strictly after
+  `verify`) does a plain set comparison, never text inference — see `scripts/check-tests-wired.cjs`'s
+  own header for the three abandoned inference-based models (shell scanning, then a declared manifest,
+  then a cross-checked manifest) it replaced rather than patching a fourth time.
+* `check-tests-wired-test` (#328, rewritten for the execution-evidence model by #333) — oracle for
+  `scripts/check-tests-wired.cjs`.
+* `check-contract-coverage` (#329, extended #338) — mechanical check that every REST-GET-reading path
+  under `tooling/mcp-gitlab/` is named in `scripts/contract-check.cjs`'s own source text (or excluded
+  with a reason); closes the exact "two lists, neither examined" gap `tools/pipeline-jobs.cjs` (#326)
+  fell through. #338 added the per-zone `BREAKDOWN:` line (assertion-backed / contract-point-backed /
+  explicitly-excluded / prose-backed) so a file "named there" no longer implies uniform confidence.
+* `check-contract-coverage-test` (#329, extended rework r1, #338) — oracle for
+  `scripts/check-contract-coverage.cjs`; #338 added the `breakdown-by-zone` case.
+* `check-ci-params-drift` (#340) — the mechanical check behind this whole section's own format: reads
+  the `ci-job-facts` block above and compares it, field by field, to the real `.gitlab-ci.yml`. See
+  `scripts/check-ci-params-drift.cjs`'s own header for the full model and its own predecessor's
+  history (#331, MR !372).
+* `check-ci-params-drift-test` (#340) — oracle for `scripts/check-ci-params-drift.cjs`; includes the
+  four historical bypass-class immunity cases the intro paragraph above refers to.
+* `instructions-drift` (`bootstrap.sh`-managed block) — runs the vendored drift guard; see the "Known
+  noise" bullet above for the autocrlf handling its declared signature covers.
+* `sync-instructions` (`bootstrap.sh`-managed block, `when: manual`) — the sync button: clones
+  agent-core at a resolved tag and runs that clone's `tooling/apply.sh`, then pushes a result branch
+  and opens a bump-MR; needs the masked group-level `AGENT_CORE_SYNC_TOKEN` CI/CD variable
+  (`api` + `write_repository`) — see `.claude/tooling/sync-instructions.sh` for the full contract.
 
 ## 5. Merge strategy (`workflow.md` §6)
 
@@ -554,8 +724,9 @@ commands themselves:
 * Platform-enforced legs of the merge gate (`workflow.md` §6), as read from project `3` on
   2026-08-14 (re-checked at the `v1.22.0` cut on 2026-08-17, the `v1.23.0` and `v1.24.0`
   cuts on 2026-08-18, the `v1.25.0` cut on 2026-08-19, the `v1.26.0` cut on 2026-08-20, the `v1.27.0`
-  cut on 2026-08-20, and the `v2.0.0` cut on 2026-08-23 per `workflow.md` §12 step 2 — all three
-  live-setting values below unchanged since 2026-08-04; the fourth entry, added by Task #194, is a
+  cut on 2026-08-20, the `v2.0.0` cut on 2026-08-23, and the `v2.0.4` cut on 2026-08-29 per `workflow.md` §12 step 2 — all three
+  live-setting values below unchanged since 2026-08-04, and the `v2.0.4` re-check was the first
+  performed through `project_settings_get` (#353) rather than carried forward unverified; the fourth entry, added by Task #194, is a
   structural fact about GitLab CE rather than a live toggle, so there is nothing on it to re-read at
   that step):
   * all discussion threads resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):

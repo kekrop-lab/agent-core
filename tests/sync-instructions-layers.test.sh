@@ -62,6 +62,11 @@
 # case (name, what was fed, and what the oracle actually found) and exits
 # non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -euo pipefail
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"

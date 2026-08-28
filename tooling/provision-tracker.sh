@@ -11,7 +11,7 @@
 # spellings), it needs an API token at onboarding time anyway, and a script is
 # reviewable and re-runnable — an instructed agent step is neither.
 #
-# WHAT IS PROVISIONED (19 project-level labels; colors/descriptions baked in
+# WHAT IS PROVISIONED (20 project-level labels; colors/descriptions baked in
 # from the reference project):
 #   kind::chore, kind::feature, kind::bug — the minimal, mandatory kind::
 #           vocabulary. It is not closed: a consumer MAY add its own kind::*
@@ -25,7 +25,8 @@
 #            and provisioning them would legitimise statuses the lifecycle
 #            contract does not define)
 #   issue::backlog|planned|resolved
-#   handoff::done, qa::passed, review::approved, blocked, follow-up
+#   handoff::done, handoff::answered, qa::passed, review::approved, blocked,
+#           follow-up
 #
 # `review::approved` is provisioned here (an Architect decision) because it is
 # a PROJECT-level label on the reference project, not the group-level one it
@@ -36,7 +37,8 @@
 #
 # `follow-up` marks a Task created directly, mid-run, as a loose end
 # (`workflow.md` §7): a marker label, never a milestone, always
-# `status::backlog` + `depends-on: none` — the user's one-click filter for
+# `status::backlog`, and a `depends-on` that records only a known
+# dependency, never an inferred one — the user's one-click filter for
 # what was created on their behalf, distinct from work they agreed to plan.
 #
 # WHAT IS DELIBERATELY NOT PROVISIONED:
@@ -138,10 +140,11 @@ issue::backlog|#B0BEC5|Issue created, not yet sliced into Tasks (coarse roll-up)
 issue::planned|#2E86C1|Issue sliced into Tasks; authoritative lifecycle is on its Tasks
 issue::resolved|#1E8449|All child Tasks closed; Architect sets this on closing the last one
 handoff::done|#5cb85c|Completion flag set by the finishing execution role on its own Task: step done, ball in Architect's court. Orthogonal to status::*; read relative to it. A claim, not an oracle.
+handoff::answered|#5cb85c|The user answered a park question (kekrop-task-park/1): ball back in Architect's court. Removed coupled with the resume out of status::awaiting-answer, same discipline as handoff::done. status::awaiting-answer without it means still waiting on the user.
 qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
 blocked|#D9534F|Visual marker: this task has at least one open dependency (depends-on line stays authoritative for same-project deps; label is authoritative, hand-maintained, for cross-project ones)
-follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on: none. Filter to review in bulk what was created on your behalf
+follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on records only a known dependency (never inferred). Filter to review in bulk what was created on your behalf
 EOF
 )
 

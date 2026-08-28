@@ -50,6 +50,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -137,10 +142,18 @@ const server = http.createServer((req, res) => {
     const q = u.searchParams;
     requestLog.push({ method: req.method, path: p, query: Object.fromEntries(q) });
 
-    const send = (status, payload, contentType) => {
-      res.writeHead(status, { 'Content-Type': contentType || 'application/json; charset=utf-8' });
+    const send = (status, payload, contentType, extraHeaders) => {
+      res.writeHead(status, Object.assign({ 'Content-Type': contentType || 'application/json; charset=utf-8' }, extraHeaders));
       res.end(typeof payload === 'string' ? payload : JSON.stringify(payload));
     };
+    // TASK #343: every list-shaped GET below feeds a restPaginated-based
+    // tool (pipeline_list, milestone_list, milestone_items, label_events),
+    // which now reads GitLab's own X-Next-Page header to decide "last
+    // page" rather than the response's own length — a real single-page
+    // response still carries this header (empty, meaning "no more pages"),
+    // so this fixture must too, or restPaginated fail-stops on the very
+    // first request instead of returning the fixture at all.
+    const sendLastPage = (payload) => send(200, payload, undefined, { 'X-Next-Page': '' });
 
     // ---- project (for branch_create's default-branch lookup) -------------
     if (req.method === 'GET' && p === '/api/v4/projects/1') {
@@ -202,7 +215,7 @@ const server = http.createServer((req, res) => {
 
     // ---- pipelines -------------------------------------------------------
     if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines') {
-      return send(200, [
+      return sendLastPage([
         { id: 100, source: 'push', status: 'success', ref: 'master', sha: 'abc', created_at: 'c', updated_at: 'u', web_url: 'w' },
       ]);
     }
@@ -225,7 +238,7 @@ const server = http.createServer((req, res) => {
 
     // ---- milestones --------------------------------------------------------
     if (req.method === 'GET' && p === '/api/v4/projects/1/milestones') {
-      return send(200, [{ id: 10, iid: 1, title: 'v1.0', description: '', state: 'active', due_date: null, start_date: null, web_url: 'w' }]);
+      return sendLastPage([{ id: 10, iid: 1, title: 'v1.0', description: '', state: 'active', due_date: null, start_date: null, web_url: 'w' }]);
     }
     if (req.method === 'GET' && p === '/api/v4/projects/1/milestones/10') {
       return send(200, { id: 10, iid: 1, title: 'v1.0', description: '', state: 'active', due_date: null, start_date: null, web_url: 'w' });
@@ -233,7 +246,7 @@ const server = http.createServer((req, res) => {
     // milestone 10 has one still-open item -> milestone_items case AND the
     // milestone_close-refuses-while-open case both key off this fixture.
     if (req.method === 'GET' && p === '/api/v4/projects/1/milestones/10/issues') {
-      return send(200, [
+      return sendLastPage([
         { iid: 1, title: 'closed one', state: 'closed', issue_type: 'issue', web_url: 'w1' },
         { iid: 2, title: 'still open', state: 'opened', issue_type: 'task', web_url: 'w2' },
       ]);
@@ -244,7 +257,7 @@ const server = http.createServer((req, res) => {
     // "a milestone close refused while an item is open"), but the fixture is
     // kept realistic: a real close PUT for milestone 20 is wired too.
     if (req.method === 'GET' && p === '/api/v4/projects/1/milestones/20/issues') {
-      return send(200, [{ iid: 3, title: 'closed one', state: 'closed', issue_type: 'issue', web_url: 'w3' }]);
+      return sendLastPage([{ iid: 3, title: 'closed one', state: 'closed', issue_type: 'issue', web_url: 'w3' }]);
     }
     if (req.method === 'PUT' && p === '/api/v4/projects/1/milestones/20') {
       milestone20ClosePut = true;
@@ -279,7 +292,7 @@ const server = http.createServer((req, res) => {
 
     // ---- label events ------------------------------------------------------
     if (req.method === 'GET' && p === '/api/v4/projects/1/issues/7/resource_label_events') {
-      return send(200, [
+      return sendLastPage([
         { id: 1, action: 'add', label: { name: 'status::impl' }, created_at: 'c1', user: { id: 9 } },
       ]);
     }

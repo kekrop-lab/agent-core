@@ -30,6 +30,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expectation, and the guard's actual output) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -200,10 +205,12 @@ run_commit_case "conv-refactor"     "refactor(#270): subject"  not-caught
 run_commit_case "conv-chore"        "chore(#270): subject"     not-caught
 run_commit_case "part-of"           "Part of #270"             not-caught
 
-# --- Connective-filler window (commit-message channel) — pinning the
-# "Window width" decision recorded in tooling/closing-keyword-guard.sh's own
-# header, so the accepted false positive below reads as deliberate rather
-# than incidental (#295).
+# --- Connective window (commit-message channel) — pinning the "Window
+# width" decision recorded in tooling/closing-keyword-guard.sh's own header,
+# narrowed at #357 to GitLab's own actual "issue"/"issues" connective
+# instead of an arbitrary-width filler (evidence: gitlab-org/gitlab's
+# config/gitlab.yml.example default `issue_closing_pattern`, cited in full
+# in that script's own header).
 
 # GitLab's own default pattern allows an "issue "/"issues " connective
 # between keyword and reference, so this IS a genuine GitLab closing
@@ -222,13 +229,19 @@ run_commit_case "fixes-issue-connective" "Fixes issue #288"       caught
 # rests on.
 run_commit_case "closes-list"            "Closes #1, #2 and #3"   caught
 
-# Accepted false positive (see "Window width" in
-# tooling/closing-keyword-guard.sh's own header): the reference falls inside
-# the same 20-character connective-filler window as a real keyword, but
-# GitLab itself would close nothing from this text. Deliberately still
-# caught — the window stays wide on purpose, this is not a bug to narrow
-# away.
-run_commit_case "fix-to-accepted-false-positive" "fix to #288"    caught
+# Former accepted false positive, now genuinely NOT caught (#357): before
+# the window was narrowed to GitLab's own actual connective, "fix to #288"
+# fell inside the old arbitrary 20-character filler and was flagged even
+# though GitLab itself would close nothing from this text — "to " is not
+# GitLab's own "issue"/"issues" connective. The narrower window no longer
+# admits it; this is a strict improvement, not a new trade-off.
+run_commit_case "fix-to-no-longer-false-positive" "fix to #288"   not-caught
+
+# The concrete #356 incident this Task (#357) exists to fix: "closed by
+# #272" held a branch red under the old wide window even though GitLab's
+# own closing pattern would have closed nothing (`by ` is not its
+# "issue"/"issues" connective). Must now be not-caught.
+run_commit_case "closed-by-not-a-gitlab-connective" "closed by #272" not-caught
 
 # --- MR title/description channel — at least one caught, one not-caught ---
 run_mr_case "title-caught"      "Fixes #270"             "an ordinary description"   caught

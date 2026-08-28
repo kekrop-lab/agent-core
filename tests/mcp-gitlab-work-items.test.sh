@@ -32,9 +32,16 @@
 #   4. A Task parented to a Task (not an Issue) is refused; an Issue given a
 #      parent at all is refused.
 #   5. A repo::* label passed by the caller (in "labels") is refused.
+#  5h. #345: EVERY structural family (kind::/status::/issue::/repo::/
+#      blocked/handoff::/review::/qa::) is refused through "labels", via the
+#      ONE canonical source (structuralFamilyOf, tools/lib/user-label-
+#      guard.cjs) label_add/label_remove already consulted — closing the gap
+#      where this tool's own list never named handoff::/review::/qa:: at
+#      all. "follow-up" is deliberately excluded from this list (its own
+#      dedicated case below).
 #  5b. "follow-up" (#269, a provenance marker per workflow.md §7 — see
 #      tools/lib/user-label-guard.cjs) is refused when passed alongside a
-#      milestone or a non-empty depends-on, and accepted with neither.
+#      milestone, and accepted without one.
 #  5c. "follow-up" (#269 rework round 1) is refused when "english" carries no
 #      plain "#N" origin reference at all, and refused when its only "#N" is
 #      wrapped in a closing keyword ("Fixes #123") — accepted only once a
@@ -49,6 +56,15 @@
 #      nested-group cross-project path ("group/sub/project#123") and a full
 #      URL ending in "#123" are still REFUSED, same as 5d's plain
 #      "owner/repo#123" case.
+#  5f. "follow-up" (#332, reversing #269's original stance): a non-empty
+#      "dependsOn" naming a KNOWN, still-OPEN internal dependency is no
+#      longer refused outright — it is ACCEPTED and the created item comes
+#      back carrying "blocked", derived by the same shared machinery (#324)
+#      every other item goes through.
+#  5g. "follow-up" (#332): the same known dependency, but already CLOSED at
+#      creation time, is accepted WITHOUT "blocked" — the milestone and
+#      origin-reference refusals (5b-5e) still fire unchanged, and
+#      "dependsOn: []" (the happy path after 5c) is still accepted.
 #   6. A happy-path create: a depends-on array (one internal task link, one
 #      external link) round-trips through create and a subsequent
 #      work_item_get, byte-exact as parsed structure — proving the
@@ -66,6 +82,13 @@
 #      different Issue) round-trips via a follow-up work_item_get; the
 #      description's post-write verify (patchIssue's shared plumbing, #282)
 #      catches a mangled re-fetch rather than staying green on a mismatch.
+#  9b2. #345: EVERY structural family (kind::/status::/issue::/repo::/
+#      blocked/handoff::/review::/qa::), PLUS "follow-up" (no exception here
+#      — unlike work_item_create), is refused through work_item_update's
+#      "labels" argument, via the SAME canonical source as Case 5h. Before
+#      #345 this tool had NO test anywhere passing it a "labels" argument at
+#      all, and its own hand-maintained list never named handoff::/review::/
+#      qa:: — the defect this Task exists to close.
 #  10. work_item_list: state/labels/milestoneTitle filters against the REST
 #      issues endpoint, and a parent filter that reads the hierarchy widget
 #      instead (children of one parent) — including a parent+state
@@ -80,11 +103,39 @@
 #      both cases and creates nothing — every case above this point sets
 #      the env var first, so nothing exercises the "not configured" path
 #      without this case.
+#  12. #324's own "blocked" derivation matrix — every cell workflow.md §7's
+#      "Creation-time consequence" names (empty depends-on; one/several
+#      internal entries open/closed, task AND issue kind; an external
+#      entry alone; an external entry alongside all-closed internal
+#      entries — the cell most likely to be got wrong; an external entry
+#      alongside an open internal entry), run for BOTH Task and Issue.
+#      Each scenario also asserts the write shape: exactly one
+#      label-mutating PUT per create, "blocked" (when derived) landing in
+#      that SAME add_labels payload alongside the pre-existing
+#      kind::/status::(or issue::)/repo:: labels, never a second, separate
+#      call. The pre-existing happy-path case (6) and the follow-up happy
+#      path (5b) are also asserted directly: the former derives "blocked"
+#      (an open internal Task plus an external link), the latter never can
+#      (an empty depends-on, by construction).
+#  13. #324: the milestone assignment stays in the SAME write as the
+#      derived "blocked" label, unaffected by the derivation.
+#  14. #324 guard regressions: "blocked" passed through "labels" is STILL
+#      refused now that it is also a derived output; an audit-found gap
+#      (kind:: closed-vocabulary refusal, enforced since #249 but untested
+#      anywhere in this repository before #324) is closed.
+#  15. #324: item_block on an item work_item_create itself already derived
+#      as blocked is idempotent and sends no redundant write — the two
+#      mechanisms agree rather than fight.
 #
 # Usage: sh tests/mcp-gitlab-work-items.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -142,6 +193,11 @@ const workItemUpdate = loadTool('work-item-update.cjs');
 const workItemGet = loadTool('work-item-get.cjs');
 const workItemChildren = loadTool('work-item-children.cjs');
 const workItemList = loadTool('work-item-list.cjs');
+// #324: item_block, loaded here (not only in tests/mcp-gitlab-status.test.sh)
+// specifically to prove idempotency against an item work_item_create ITSELF
+// already derived as blocked — the interaction between the two tools, not
+// item_block in isolation (already covered on its own by the status suite).
+const itemBlock = loadTool('item-block.cjs');
 
 function textOf(res) {
   return res.content[0].text;
@@ -187,6 +243,13 @@ seed(12, 'Task', 'Closed child of parent Issue (#286 parent+state filter)', ['ki
 items.get(12).state = 'closed';
 seed(20, 'Task', 'Dependency A', ['kind::chore', 'status::backlog', REPO_LABEL]);
 seed(21, 'Issue', 'Dependency B', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+// #324: closed counterparts of 20/21 — the blocked-derivation matrix needs
+// at least one OPEN and one CLOSED internal dependency of EACH kind (task
+// AND issue) to exercise every cell workflow.md §7's rule names.
+seed(22, 'Task', 'Dependency A (closed)', ['kind::chore', 'status::impl', REPO_LABEL]);
+items.get(22).state = 'closed';
+seed(23, 'Issue', 'Dependency B (closed)', ['kind::chore', 'issue::resolved', REPO_LABEL]);
+items.get(23).state = 'closed';
 let nextIid = 100;
 
 function childrenOf(parentIid) {
@@ -235,6 +298,15 @@ function shapeNode(item) {
 }
 
 const linkRequests = [];
+// #324: every REST PUT to /issues/:iid — the one write-shape assertion this
+// Task's own Scope demands ("exactly one label-mutating request per
+// create"; "blocked arrives in the SAME add_labels payload as
+// kind::/status::/repo::"). Recorded here rather than only inferred from
+// the final label set, so a regression to a second, follow-up PUT (the
+// exact failure mode §7's "same creation step" wording exists to close)
+// would be caught even if the final labels still happened to come out
+// right.
+const issuePutRequests = [];
 
 // #282: patchIssue's own description post-write verify — one-shot mangle
 // toggle, same idiom as tests/mcp-gitlab-client.test.sh's own mangleNextEcho.
@@ -316,8 +388,8 @@ const server = http.createServer((req, res) => {
       }
     }
 
-    function send(status, obj) {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    function send(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
 
@@ -375,6 +447,7 @@ const server = http.createServer((req, res) => {
           send(404, { message: '404 Issue Not Found' });
           return;
         }
+        issuePutRequests.push({ iid, body: parsedBody });
         if (typeof parsedBody.title === 'string') item.title = parsedBody.title;
         if (typeof parsedBody.description === 'string') item.description = parsedBody.description;
         if (typeof parsedBody.add_labels === 'string' && parsedBody.add_labels.trim() !== '') {
@@ -414,6 +487,10 @@ const server = http.createServer((req, res) => {
             ? { id: it.milestoneId, title: milestones.get(it.milestoneId).title, state: milestones.get(it.milestoneId).state }
             : null,
         })),
+        // TASK #343: work_item_list (listIssues/restPaginated) now reads
+        // X-Next-Page rather than the response's own length to decide "last
+        // page".
+        { 'X-Next-Page': '' },
       );
       return;
     }
@@ -528,10 +605,39 @@ async function main() {
     JSON.stringify(repoAttempt),
   );
 
+  // ===== Case 5h (#345): EVERY structural family refused through "labels",
+  // via the ONE canonical source (structuralFamilyOf,
+  // tools/lib/user-label-guard.cjs) label_add/label_remove already
+  // consulted — closing the gap where this tool carried its OWN,
+  // independently-maintained list that simply never named handoff::/
+  // review::/qa:: at all (found by the Reviewer of MR !376, #341, while
+  // checking an unrelated claim). "follow-up" is deliberately NOT in this
+  // list — Case 5b below is its own dedicated, narrower exception, since
+  // creation is the one place it may legitimately be requested.
+  const structuralFamilyLabelsCreate = [
+    'kind::chore',
+    'status::impl',
+    'issue::planned',
+    REPO_LABEL,
+    'blocked',
+    'handoff::done',
+    'review::approved',
+    'qa::passed',
+  ];
+  for (const structuralLabel of structuralFamilyLabelsCreate) {
+    const structuralRes = await workItemCreate.handler(validCreateArgs({ labels: [structuralLabel] }));
+    assertTrue(
+      'create-structural-family-refused-' + structuralLabel,
+      structuralRes.isError === true,
+      'expected work_item_create to refuse label "' + structuralLabel + '" — got: ' + JSON.stringify(structuralRes),
+    );
+  }
+
   // ===== Case 5b: "follow-up" (#269) — a PROVENANCE marker, refused when it
-  // would carry a milestone or a non-empty depends-on (workflow.md §7's own
-  // creation-time invariants), accepted when the item genuinely has neither.
-  // This is the oracle case that fails if #269's enforcement is removed.
+  // would carry a milestone (workflow.md §7's own creation-time invariant:
+  // a follow-up is by definition unscheduled), accepted when the item
+  // genuinely has none. This is the oracle case that fails if #269's
+  // milestone enforcement is removed.
   const followUpBeforeCount = items.size;
   const followUpWithMilestone = await workItemCreate.handler(
     validCreateArgs({ labels: ['follow-up'], milestoneId: 5 }),
@@ -545,25 +651,91 @@ async function main() {
   );
   assertTrue('create-follow-up-with-milestone-nothing-created', items.size === followUpBeforeCount, 'an item was created despite the refusal');
 
-  const followUpWithDependsOn = await workItemCreate.handler(
-    validCreateArgs({ labels: ['follow-up'], dependsOn: [{ link: 20, kind: 'task' }] }),
+  // ===== Case 5f (#332): a follow-up's "dependsOn" is no longer refused
+  // outright merely for being non-empty — workflow.md §7 bans an INFERRED
+  // dependency, not the field itself, and #332 dropped this tool's blanket
+  // refusal accordingly. A follow-up naming a KNOWN, still-OPEN internal
+  // dependency (iid 20, seeded above) is ACCEPTED and comes back carrying
+  // "blocked" — derived by the SAME machinery (#324) every other item goes
+  // through, never a follow-up-specific carve-out. This is the oracle case
+  // that fails if the old blanket "dependsOn: []" refusal for follow-up is
+  // reintroduced: the call would refuse instead of creating an item.
+  const followUpKnownOpenDep = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Follow-up with a known open dependency',
+      labels: ['follow-up'],
+      dependsOn: [{ link: 20, kind: 'task' }],
+      summary: 'Follow-up of #123 — overlaps the file surface #20 is still editing.',
+      english: 'Follow-up of #123 — overlaps the file surface #20 is still editing.',
+    }),
   );
   assertTrue(
-    'create-follow-up-with-depends-on-refused',
-    followUpWithDependsOn.isError === true &&
-      /requires/.test(textOf(followUpWithDependsOn)) &&
-      /dependsOn: \[\]/.test(textOf(followUpWithDependsOn)),
-    JSON.stringify(followUpWithDependsOn),
+    'create-follow-up-known-open-dep-ok',
+    followUpKnownOpenDep.isError === false,
+    JSON.stringify(followUpKnownOpenDep),
   );
-  assertTrue('create-follow-up-with-depends-on-nothing-created', items.size === followUpBeforeCount, 'an item was created despite the refusal');
+  if (followUpKnownOpenDep.isError === false) {
+    const created = jsonOf(followUpKnownOpenDep);
+    assertTrue(
+      'create-follow-up-known-open-dep-label-present',
+      created.labels && Array.isArray(created.labels.others) && created.labels.others.includes('follow-up'),
+      JSON.stringify(created.labels),
+    );
+    assertTrue(
+      'create-follow-up-known-open-dep-blocked',
+      created.labels.blocked === true,
+      JSON.stringify(created.labels),
+    );
+    assertTrue(
+      'create-follow-up-known-open-dep-records-dependency',
+      created.dependsOn.format === 'new' &&
+        Array.isArray(created.dependsOn.entries) &&
+        created.dependsOn.entries.length === 1,
+      JSON.stringify(created.dependsOn),
+    );
+  }
+
+  // ===== Case 5g (#332): the same known dependency, but already CLOSED at
+  // creation time (iid 22, seeded above) — accepted, and NOT blocked, since
+  // an already-closed bare-iid dependency derives "blocked: false" exactly
+  // like it would for any other item (#324's own derivation matrix, Case
+  // 12). This is the oracle case that fails if a follow-up's "blocked"
+  // derivation were ever special-cased instead of reusing the shared rule.
+  const followUpKnownClosedDep = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Follow-up with a known, already-closed dependency',
+      labels: ['follow-up'],
+      dependsOn: [{ link: 22, kind: 'task' }],
+      summary: 'Follow-up of #123 — the file surface #22 was editing, now closed.',
+      english: 'Follow-up of #123 — the file surface #22 was editing, now closed.',
+    }),
+  );
+  assertTrue(
+    'create-follow-up-known-closed-dep-ok',
+    followUpKnownClosedDep.isError === false,
+    JSON.stringify(followUpKnownClosedDep),
+  );
+  if (followUpKnownClosedDep.isError === false) {
+    const created = jsonOf(followUpKnownClosedDep);
+    assertTrue(
+      'create-follow-up-known-closed-dep-not-blocked',
+      created.labels.blocked === false,
+      JSON.stringify(created.labels),
+    );
+  }
+
+  // Cases 5f/5g each created a real item on success — re-baseline the
+  // "nothing created" count the refusal cases below compare against, or
+  // their own assertions would fail against the two genuine successes above.
+  const followUpAfterDepCasesCount = items.size;
 
   // ===== Case 5c: "follow-up" (#269 rework round 1) — the origin invariant
   // (workflow.md §7: "Its origin ... is named in its description as a plain
   // `#N` reference, never a closing keyword"). This is the oracle case that
   // fails if the origin-reference enforcement is removed: with
   // hasPlainOriginReference's call site deleted from work-item-create.cjs
-  // (leaving only the milestone/depends-on checks behind), both refusals
-  // below stop happening and the calls succeed instead.
+  // (leaving only the milestone check behind), both refusals below stop
+  // happening and the calls succeed instead.
   const followUpNoReference = await workItemCreate.handler(
     validCreateArgs({ title: 'Follow-up with no origin reference at all', labels: ['follow-up'] }),
   );
@@ -574,7 +746,7 @@ async function main() {
       /never a closing keyword/.test(textOf(followUpNoReference)),
     JSON.stringify(followUpNoReference),
   );
-  assertTrue('create-follow-up-no-reference-nothing-created', items.size === followUpBeforeCount, 'an item was created despite the refusal');
+  assertTrue('create-follow-up-no-reference-nothing-created', items.size === followUpAfterDepCasesCount, 'an item was created despite the refusal');
 
   // A reference IS present, but only inside a closing-keyword phrase — still
   // refused, since §7 requires the reference to never be a closing keyword.
@@ -595,12 +767,14 @@ async function main() {
   );
   assertTrue(
     'create-follow-up-closing-keyword-only-nothing-created',
-    items.size === followUpBeforeCount,
+    items.size === followUpAfterDepCasesCount,
     'an item was created despite the refusal',
   );
 
-  // Happy path: follow-up with no milestone, an empty depends-on, AND a
-  // plain (non-closing-keyword) "#N" origin reference in "english" succeeds.
+  // Happy path (#332: dependsOn: [] must still be accepted — validCreateArgs'
+  // own default, not overridden here): follow-up with no milestone, the
+  // ordinary empty depends-on, AND a plain (non-closing-keyword) "#N" origin
+  // reference in "english" succeeds.
   const followUpHappy = await workItemCreate.handler(
     validCreateArgs({
       title: 'A genuine follow-up',
@@ -619,6 +793,13 @@ async function main() {
         followUpCreated.labels.others.includes('follow-up'),
       JSON.stringify(followUpCreated.labels),
     );
+    // An empty depends-on list can never derive "blocked" (no internal
+    // entry, no external entry) — asserted directly here rather than only
+    // inferred. Unlike before #332, this is no longer a GUARANTEE the tool
+    // enforces for every follow-up (Case 5f above now derives "blocked: true"
+    // for one with a known open dependency); it is simply what "dependsOn: []"
+    // itself always derives, for any item.
+    assertTrue('create-follow-up-happy-never-blocked', followUpCreated.labels.blocked === false, JSON.stringify(followUpCreated.labels));
   }
 
   // ===== Case 5d (#269 rework round 2): a follow-up whose ONLY "#N"-shaped
@@ -730,6 +911,11 @@ async function main() {
   assertTrue('create-unresolved-depends-on-nothing-created', items.size === beforeUnresolvedCount, 'an item was created despite the refusal');
 
   // ===== Case 6: happy-path create; depends-on round-trips via get ========
+  // linkRequests already carries entries from cases 5f/5g above (#332: a
+  // follow-up's own known-dependency links) — re-baseline here so this
+  // case's own "exactly one link, for THIS create" assertion below is not
+  // fooled by requests those earlier, unrelated creates made.
+  const linkRequestsBeforeCase6 = linkRequests.length;
   const createRes = await workItemCreate.handler(
     validCreateArgs({
       title: 'Task with dependencies',
@@ -743,6 +929,11 @@ async function main() {
   assertTrue('create-sets-status-label', created.labels.status === 'status::backlog', JSON.stringify(created));
   assertTrue('create-sets-server-repo-label', created.labels.repo === REPO_LABEL, JSON.stringify(created));
   assertTrue('create-sets-parent', created.parent && created.parent.iid === 10, JSON.stringify(created));
+  // #324: this happy path's own dependsOn (an open internal Task #20 PLUS
+  // an external link) is exactly the cell that must derive "blocked" —
+  // asserted here rather than only in the dedicated matrix below, so the
+  // pre-existing happy-path case itself proves the two mechanisms agree.
+  assertTrue('create-happy-path-derives-blocked', created.labels.blocked === true, JSON.stringify(created.labels));
   // dependsOn is {format, entries, raw} as of #263 (permanent legacy
   // tolerance on read) — a freshly created item always reads back
   // format:'new', entries the fully-validated array.
@@ -751,10 +942,13 @@ async function main() {
     created.dependsOn.format === 'new' && Array.isArray(created.dependsOn.entries) && created.dependsOn.entries.length === 2,
     JSON.stringify(created),
   );
+  const newLinkRequests = linkRequests.slice(linkRequestsBeforeCase6);
   assertTrue(
     'create-relates-to-link-created-for-internal-only',
-    linkRequests.length === 1 && linkRequests[0].sourceIid === created.iid && linkRequests[0].body.target_issue_iid === 20,
-    JSON.stringify(linkRequests),
+    newLinkRequests.length === 1 &&
+      newLinkRequests[0].sourceIid === created.iid &&
+      newLinkRequests[0].body.target_issue_iid === 20,
+    JSON.stringify(newLinkRequests),
   );
 
   const getAfterCreate = await workItemGet.handler({ iid: created.iid });
@@ -805,6 +999,29 @@ async function main() {
     'work_item_update must refuse an unrecognized "status" argument (additionalProperties:false in its own ' +
       'schema; the handler itself never reads it) — got: ' + JSON.stringify(statusUpdateAttempt),
   );
+
+  // ===== Case 9b2 (#345): EVERY structural family refused through
+  // work_item_update's "labels" argument, via the SAME
+  // `structuralFamilyOf` (tools/lib/user-label-guard.cjs) work_item_create
+  // and label_add/label_remove already consult. Before #345 this file had
+  // NO case anywhere calling work_item_update with a "labels" argument at
+  // all: `work_item_update({iid, labels: ['handoff::done']})` (or
+  // review::approved, qa::passed) went straight through as an ordinary
+  // user label, defeating the merge-gate legs those two families carry
+  // (workflow.md §6) and handoff_accept's own single-request coupling
+  // (§3) — the defect this Task (#345) exists to close, found by the
+  // Reviewer of MR !376 (#341) while checking an unrelated claim. Unlike
+  // work_item_create, "follow-up" IS included here: this tool has no
+  // legitimate path to attach that provenance marker after creation.
+  const structuralFamilyLabelsUpdate = structuralFamilyLabelsCreate.concat(['follow-up']);
+  for (const structuralLabel of structuralFamilyLabelsUpdate) {
+    const structuralUpdateRes = await workItemUpdate.handler({ iid: created.iid, labels: [structuralLabel] });
+    assertTrue(
+      'update-structural-family-refused-' + structuralLabel,
+      structuralUpdateRes.isError === true,
+      'expected work_item_update to refuse label "' + structuralLabel + '" — got: ' + JSON.stringify(structuralUpdateRes),
+    );
+  }
 
   // ===== Case 9c: parent reassignment round-trips via a follow-up get ====
   const reparentRes = await workItemUpdate.handler({ iid: created.iid, parent: 21 });
@@ -963,6 +1180,182 @@ async function main() {
 
   process.env.MCP_GITLAB_REPO_LABEL = savedRepoLabelEnv;
 
+  // ===== Case 12 (#324): the "blocked" derivation matrix — every cell
+  // workflow.md §7's "Creation-time consequence" names, table-driven, for
+  // BOTH Task and Issue. Dependency fixtures: 20 (Task, open), 21 (Issue,
+  // open), 22 (Task, closed), 23 (Issue, closed) — every combination of
+  // kind (task/issue) and state (open/closed) is available without adding
+  // yet more seed items. Each scenario also asserts the write shape in the
+  // SAME pass: exactly one label-mutating PUT per create, and "blocked"
+  // (when derived) landing in that SAME add_labels payload — never a
+  // second, follow-up call (§7's "same creation step").
+  const EXTERNAL_LINK = 'https://example.invalid/matrix-324';
+  const blockedMatrix = [
+    { name: 'empty-dependsOn', dependsOn: [], expectedBlocked: false },
+    { name: 'one-internal-task-open', dependsOn: [{ link: 20, kind: 'task' }], expectedBlocked: true },
+    { name: 'one-internal-task-closed', dependsOn: [{ link: 22, kind: 'task' }], expectedBlocked: false },
+    { name: 'one-internal-issue-open', dependsOn: [{ link: 21, kind: 'issue' }], expectedBlocked: true },
+    { name: 'one-internal-issue-closed', dependsOn: [{ link: 23, kind: 'issue' }], expectedBlocked: false },
+    {
+      name: 'several-internal-all-closed',
+      dependsOn: [{ link: 22, kind: 'task' }, { link: 23, kind: 'issue' }],
+      expectedBlocked: false,
+    },
+    {
+      name: 'several-internal-at-least-one-open',
+      dependsOn: [{ link: 22, kind: 'task' }, { link: 21, kind: 'issue' }],
+      expectedBlocked: true,
+    },
+    { name: 'external-alone', dependsOn: [{ link: EXTERNAL_LINK, kind: 'external' }], expectedBlocked: true },
+    {
+      // The cell most likely to be got wrong by an implementation that
+      // treats "unresolved" as "internal-only": the external entry alone
+      // decides it, even though every INTERNAL entry here is already closed.
+      name: 'external-plus-all-internal-closed',
+      dependsOn: [
+        { link: 22, kind: 'task' },
+        { link: 23, kind: 'issue' },
+        { link: EXTERNAL_LINK, kind: 'external' },
+      ],
+      expectedBlocked: true,
+    },
+    {
+      name: 'external-plus-open-internal',
+      dependsOn: [{ link: 20, kind: 'task' }, { link: EXTERNAL_LINK, kind: 'external' }],
+      expectedBlocked: true,
+    },
+  ];
+
+  for (const itemType of ['Task', 'Issue']) {
+    for (const scenario of blockedMatrix) {
+      const beforePutCount = issuePutRequests.length;
+      const args = validCreateArgs({
+        type: itemType,
+        status: itemType === 'Issue' ? 'issue::backlog' : 'status::backlog',
+        title: 'Blocked matrix: ' + itemType + ' / ' + scenario.name,
+        dependsOn: scenario.dependsOn,
+      });
+      const res = await workItemCreate.handler(args);
+      const label = 'blocked-matrix-' + itemType + '-' + scenario.name;
+      assertTrue(label + '-ok', res.isError === false, JSON.stringify(res));
+      if (res.isError === false) {
+        const createdItem = jsonOf(res);
+        assertTrue(
+          label + '-blocked',
+          createdItem.labels.blocked === scenario.expectedBlocked,
+          'expected blocked=' + scenario.expectedBlocked + ' got ' + JSON.stringify(createdItem.labels),
+        );
+        const newPuts = issuePutRequests.slice(beforePutCount);
+        assertTrue(label + '-one-put-request', newPuts.length === 1, 'expected exactly one PUT, got ' + newPuts.length);
+        if (newPuts.length === 1) {
+          const addLabels = String(newPuts[0].body.add_labels || '').split(',');
+          assertTrue(
+            label + '-blocked-in-same-add-labels',
+            addLabels.includes('blocked') === scenario.expectedBlocked,
+            'add_labels=' + JSON.stringify(addLabels) + ' expectedBlocked=' + scenario.expectedBlocked,
+          );
+          // The structural labels this SAME write already carried before
+          // #324 must still be present alongside "blocked" — proving the
+          // derivation was ADDED to the existing write, never replaced it.
+          assertTrue(
+            label + '-kind-status-repo-still-in-same-add-labels',
+            addLabels.some((l) => l.indexOf('kind::') === 0) &&
+              addLabels.some((l) => l.indexOf(itemType === 'Issue' ? 'issue::' : 'status::') === 0) &&
+              addLabels.indexOf(REPO_LABEL) !== -1,
+            'add_labels=' + JSON.stringify(addLabels),
+          );
+        }
+      }
+    }
+  }
+
+  // ===== Case 13 (#324): the milestone assignment in the SAME write stays
+  // unaffected by the derivation — not silently dropped, not moved to a
+  // second call.
+  const beforePutCountMilestone = issuePutRequests.length;
+  const blockedWithMilestone = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Blocked with milestone (#324)',
+      dependsOn: [{ link: 20, kind: 'task' }],
+      milestoneId: 5,
+    }),
+  );
+  assertTrue('create-blocked-with-milestone-ok', blockedWithMilestone.isError === false, JSON.stringify(blockedWithMilestone));
+  if (blockedWithMilestone.isError === false) {
+    const createdBlockedMilestone = jsonOf(blockedWithMilestone);
+    assertTrue(
+      'create-blocked-with-milestone-blocked',
+      createdBlockedMilestone.labels.blocked === true,
+      JSON.stringify(createdBlockedMilestone),
+    );
+    assertTrue(
+      'create-blocked-with-milestone-milestone-set',
+      createdBlockedMilestone.milestone && createdBlockedMilestone.milestone.id === 5,
+      JSON.stringify(createdBlockedMilestone),
+    );
+    const newPuts = issuePutRequests.slice(beforePutCountMilestone);
+    assertTrue('create-blocked-with-milestone-one-put', newPuts.length === 1, 'expected exactly one PUT, got ' + newPuts.length);
+    if (newPuts.length === 1) {
+      assertTrue(
+        'create-blocked-with-milestone-milestone-in-same-put',
+        newPuts[0].body.milestone_id === 5,
+        JSON.stringify(newPuts[0].body),
+      );
+      assertTrue(
+        'create-blocked-with-milestone-blocked-in-same-put',
+        String(newPuts[0].body.add_labels || '').split(',').includes('blocked'),
+        JSON.stringify(newPuts[0].body),
+      );
+    }
+  }
+
+  // ===== Case 14 (#324): guard regressions — "blocked" is STILL refused as
+  // literal caller input now that it is also a DERIVED output, and an
+  // audit-found gap (kind:: closed-vocabulary refusal, enforced since #249
+  // but untested anywhere in this repository before #324) is closed.
+  const blockedAsInput = await workItemCreate.handler(validCreateArgs({ labels: ['blocked'] }));
+  assertTrue(
+    'create-blocked-label-input-refused',
+    blockedAsInput.isError === true &&
+      /structural label family/.test(textOf(blockedAsInput)) &&
+      /use the dedicated/.test(textOf(blockedAsInput)),
+    JSON.stringify(blockedAsInput),
+  );
+
+  const invalidKind = await workItemCreate.handler(validCreateArgs({ kind: 'not-a-real-kind' }));
+  assertTrue(
+    'create-invalid-kind-refused',
+    invalidKind.isError === true && /not in the portable kind:: set/.test(textOf(invalidKind)),
+    JSON.stringify(invalidKind),
+  );
+
+  // ===== Case 15 (#324): item_block on an item work_item_create ITSELF
+  // already derived as blocked is idempotent and issues no redundant
+  // write — the two mechanisms agree rather than fight (workflow.md §3's
+  // "always derived ... never set or left off independently").
+  const alreadyBlocked = await workItemCreate.handler(
+    validCreateArgs({ title: 'Already blocked at creation (#324)', dependsOn: [{ link: 20, kind: 'task' }] }),
+  );
+  assertTrue('create-already-blocked-ok', alreadyBlocked.isError === false, JSON.stringify(alreadyBlocked));
+  if (alreadyBlocked.isError === false) {
+    const alreadyBlockedItem = jsonOf(alreadyBlocked);
+    assertTrue('create-already-blocked-blocked', alreadyBlockedItem.labels.blocked === true, JSON.stringify(alreadyBlockedItem));
+    const beforeIdempotentPutCount = issuePutRequests.length;
+    const idempotentBlock = await itemBlock.handler({ iid: alreadyBlockedItem.iid });
+    assertTrue('item-block-idempotent-ok', idempotentBlock.isError === false, JSON.stringify(idempotentBlock));
+    const idempotentBlockResult = jsonOf(idempotentBlock);
+    assertTrue(
+      'item-block-idempotent-reports-already-blocked',
+      idempotentBlockResult.alreadyBlocked === true,
+      JSON.stringify(idempotentBlockResult),
+    );
+    assertTrue(
+      'item-block-idempotent-no-redundant-write',
+      issuePutRequests.length === beforeIdempotentPutCount,
+      'item_block sent a PUT against an item already carrying "blocked" — expected none',
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -973,11 +1366,16 @@ async function main() {
   }
   process.stdout.write(
     'OK: all mcp-gitlab-work-items.test.sh cases passed (required-field refusals, non-entry-status/' +
-      'closed-milestone/wrong-parent-type/repo-label-input/unresolved-depends-on refusals, follow-up ' +
+      'closed-milestone/wrong-parent-type/repo-label-input/unresolved-depends-on refusals, EVERY structural ' +
+      'family (kind::/status::/issue::/repo::/blocked/handoff::/review::/qa::) refused through work_item_create ' +
+      'and work_item_update\'s own "labels" argument via the one canonical source, follow-up refused through ' +
+      'work_item_update too (#345), follow-up ' +
       'provenance-invariant refusals + happy path (#269), create+get ' +
       'depends-on round trip, hierarchy-widget children, update kind-swap/status-not-accepted/reparent, ' +
       'list state+labels+milestoneTitle+parent filters (incl. parent+state, #286), missing/misconfigured ' +
-      'MCP_GITLAB_REPO_LABEL refusals)\n',
+      'MCP_GITLAB_REPO_LABEL refusals, blocked-derivation matrix for Task+Issue with one-PUT/same-add_labels ' +
+      'write-shape assertions, milestone-unaffected-by-derivation, blocked-as-input still refused, ' +
+      'invalid-kind refused, item_block idempotent against an already-derived-blocked item (#324))\n',
   );
 }
 

@@ -69,6 +69,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -319,12 +324,16 @@ const requests = [
   } },
   // 3: report_append_dispatch — "entry.model" carries an unrecognized key
   //    (#304 item 3, policy.cjs's validateModel gap — the schema
-  //    reconciliation this Task's own fix required).
+  //    reconciliation this Task's own fix required). No "started"/"ended"
+  //    here (#349): neither is part of this tool's inputSchema any more —
+  //    this server stamps both itself, from its own clock — so including
+  //    either would itself be flagged as an unknown key by this same
+  //    generic validator, muddying what this case is actually proving.
   { jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
     name: 'report_append_dispatch',
     arguments: {
       taskIid: 1,
-      entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'x', bogus: 1 }, started: '2026-01-01T00:00:00Z' },
+      entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'x', bogus: 1 } },
     },
   } },
   // 4: work_item_create — "dependsOn[0]" carries an unrecognized key (#304
@@ -344,7 +353,13 @@ const requests = [
 ];
 
 const input = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
-const result = spawnSync(process.execPath, [serverPath], { input, encoding: 'utf8' });
+// MCP_GITLAB_ROLE is required as of the per-role permission gate (#334) —
+// "architect" is the one role with blanket access to every tool
+// (FULL_ACCESS_ROLES), so it exercises none of the permission-narrowing
+// this file has nothing to do with; this harness's own concern is schema
+// validation, not who may call what.
+const env = Object.assign({}, process.env, { MCP_GITLAB_ROLE: 'architect' });
+const result = spawnSync(process.execPath, [serverPath], { input, encoding: 'utf8', env });
 
 let failCount = 0;
 function check(label, cond, detail) {

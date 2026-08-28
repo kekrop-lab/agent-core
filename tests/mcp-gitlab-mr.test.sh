@@ -71,6 +71,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -196,8 +201,8 @@ const server = http.createServer((req, res) => {
     const method = req.method;
     const base = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
 
-    function json(status, obj) {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    function json(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
 
@@ -234,7 +239,10 @@ const server = http.createServer((req, res) => {
       if (sb) list = list.filter((m) => m.source_branch === sb);
       if (tb) list = list.filter((m) => m.target_branch === tb);
       if (state && state !== 'all') list = list.filter((m) => m.state === state);
-      json(200, list);
+      // TASK #343: mr_list (fetchAllPages/restPaginated) now reads
+      // X-Next-Page rather than the response's own length to decide "last
+      // page".
+      json(200, list, { 'X-Next-Page': '' });
       return;
     }
 
@@ -283,7 +291,10 @@ const server = http.createServer((req, res) => {
         return json(201, discussion);
       }
       if (method === 'GET') {
-        return json(200, discussionsByMr.get(iid) || []);
+        // TASK #343: mr_discussions/countUnresolvedDiscussions
+        // (fetchAllPages/restPaginated) now read X-Next-Page rather than
+        // the response's own length to decide "last page".
+        return json(200, discussionsByMr.get(iid) || [], { 'X-Next-Page': '' });
       }
     }
 
@@ -837,7 +848,7 @@ async function main() {
       // degenerate pattern this fixture would derive really does fail to
       // recognise "Closes #123", which is exactly why buildHitRegex must
       // refuse it up front rather than hand it back.
-      const degeneratePattern = '\\btotally-unrelated-word\\b:? +.{0,20}xyz-not-a-ref-pattern';
+      const degeneratePattern = '\\btotally-unrelated-word\\b:? +(issues? +)?xyz-not-a-ref-pattern';
       const degenerateRegex = new RegExp(degeneratePattern, 'i');
       return degenerateRegex.test('Closes #123') === false;
     })(),

@@ -7,7 +7,12 @@
 # tooling/, stack/*) — nothing here is added to .claude/instructions.yml and
 # the drift manifest does not grow. Runs against the WORKING TREE copy of
 # tooling/mcp-gitlab/server.cjs and its own tools/health.cjs, not a vendored
-# one. Self-contained: no token, no network, no GitLab API call.
+# one. Self-contained: no REAL network call and no real GitLab token — since
+# #335, Scenario 4's mr_thread_resolve enforcement cases drive a stub HTTP
+# server this file starts itself, on loopback, plus a throwaway fixture PAT
+# file, same discipline as tests/mcp-gitlab-client.test.sh's own stub
+# server. Every other scenario in this file still makes no network call of
+# any kind, real or fake.
 #
 # This is the single `mcp-gitlab-test` CI job's own oracle for the skeleton
 # itself; every LATER Task in the mcp-gitlab family adds its own
@@ -30,11 +35,59 @@
 #   reaches the point of speaking any protocol frame at all), and a single
 #   stderr line naming the offending path — exactly `server.cjs`'s own
 #   "missing or invalid configuration" contract.
+#   4. THE PER-ROLE PERMISSION GATE (#334) — driven through the server's own
+#      "tools/call" request path, never by calling policy.cjs's
+#      checkToolPermission directly (tests/mcp-gitlab-permissions.test.sh
+#      already proves the FUNCTION; this proves something actually CALLS
+#      it, which is the exact gap #334 exists to close — before that Task
+#      this file never required policy.cjs at all). A scratch
+#      MCP_GITLAB_TOOLS_DIR registers one stub tool module named
+#      "mr_merge" — a real name in the REAL, unmodified policy.cjs's own
+#      ARCHITECT_ONLY_TOOLS inventory — so this exercises the actual
+#      shipped matrix, not a synthesized one. Every non-Architect role this
+#      repository provisions is refused with a tool result naming both the
+#      role and the tool (never a transport error); the Architect is
+#      allowed through far enough to actually reach the stub handler; an
+#      unset or unrecognized MCP_GITLAB_ROLE is refused too, never a silent
+#      default-allow.
+#      EXTENDED, #334 rework r1: round 1's own critical finding was that
+#      `checkToolPermission` is handed no session context ({}), so
+#      handoff_signal's/mr_thread_resolve's own-Task/own-thread narrowing
+#      (both context-driven) would fail-closed on EVERY call — including a
+#      legitimate one — since that context can never arrive in this
+#      single-process server. The Architect's decision (policy.cjs's own
+#      comment above ROLE_TOOL_MATRIX) was to unwire those two narrowing
+#      rules entirely, enforcing the TOOL-level grant only. Three further
+#      stub tool modules (handoff_signal, mr_thread_resolve, mr_create) pin
+#      that this decision actually holds on the REAL server call path: a
+#      Coder calling handoff_signal and a DevOps calling
+#      handoff_signal/mr_create are ALLOWED through — while the SAME roles
+#      stay refused an Architect-only tool (mr_merge, re-checked for them),
+#      so the boundary is exact, not a wholesale loosening.
+#      EXTENDED AGAIN, #335: mr_thread_resolve turned out to have a real
+#      per-call fact after all (unlike handoff_signal, whose narrowing
+#      function #335 deleted outright — see policy.cjs's own comment where
+#      it used to live) — `server.cjs`'s own `resolveThreadAuthorRoleContext`
+#      resolves it LIVE, from GitLab, before the permission gate runs. A
+#      throwaway fixture GitLab server (this file's own "Self-contained"
+#      note above) answers `GET /user` and `GET .../discussions/<id>` for
+#      two pretend identities (`reviewer-user`, `qa-user`); Reviewer/QA each
+#      resolving their OWN fixture thread is allowed and reaches the stub
+#      handler, resolving the OTHER role's fixture thread is refused before
+#      the handler ever runs, and calling with no `mrIid`/`discussionId` at
+#      all (nothing to verify against — no network attempted) is refused
+#      too — a REVERSAL from the #334-rework-r1-era behaviour this file used
+#      to pin for that specific case.
 #
 # Usage: sh tests/mcp-gitlab-server.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -108,7 +161,13 @@ const requestLines = [
 ];
 const input = requestLines.join('\n') + '\n';
 
-const result = spawnSync(process.execPath, [serverPath], { input, encoding: 'utf8' });
+// MCP_GITLAB_ROLE is required as of the per-role permission gate (#334) —
+// "health" is a READ_TOOLS entry reachable by every role, so any real role
+// name proves nothing about permission narrowing here; that is exercised in
+// its own dedicated section below (§4). "coder" is arbitrary among the
+// roles this repository actually provisions (project_params.md §7).
+const env = Object.assign({}, process.env, { MCP_GITLAB_ROLE: 'coder' });
+const result = spawnSync(process.execPath, [serverPath], { input, encoding: 'utf8', env });
 
 let failCount = 0;
 function check(label, cond) {
@@ -244,6 +303,447 @@ assert_eq "invalid-module: stdout stays empty" "" "$BAD_STDOUT"
 assert_contains "invalid-module: stderr names the offending file" "broken.cjs" "$BAD_STDERR"
 assert_contains "invalid-module: stderr carries ERROR marker" "ERROR:" "$BAD_STDERR"
 
+# =====================================================================
+# 4. THE PER-ROLE PERMISSION GATE (#334) — see the file header's own
+#    Scenario 4 for the full rationale. One stub tool module, named after a
+#    REAL ARCHITECT_ONLY_TOOLS entry, registered via a scratch
+#    MCP_GITLAB_TOOLS_DIR; the REAL, unmodified policy.cjs decides whether
+#    each subprocess run's own MCP_GITLAB_ROLE may reach it.
+# =====================================================================
+
+PERM_TOOLS_DIR="$WORK_DIR/perm-tools"
+mkdir -p "$PERM_TOOLS_DIR"
+cat > "$PERM_TOOLS_DIR/mr-merge.cjs" <<'STUBEOF'
+'use strict';
+// Test-only stub standing in for the real Architect-only "mr_merge" tool
+// (tools/mr-merge.cjs) — same NAME (the only thing checkToolPermission
+// actually keys on), deliberately trivial body: this oracle exercises the
+// REAL, unmodified policy.cjs permission matrix through the server's own
+// request path, with no live GitLab call at all.
+module.exports = {
+  name: 'mr_merge',
+  description: 'Test-only stub for tests/mcp-gitlab-server.test.sh\'s own permission-gate oracle.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  handler() {
+    return { content: [{ type: 'text', text: 'stub-mr-merge-handler-ran' }], isError: false };
+  },
+};
+STUBEOF
+
+# #334 rework r1 — three further stub tool modules, same shape as
+# mr-merge.cjs above, standing in for the real tools an EXECUTION role's own
+# ordinary work actually calls: handoff_signal (every execution/review/QA
+# role's own tracker carve-out), mr_thread_resolve (Reviewer/QA's own
+# verification act), and mr_create (a Coder/DevOps/Tech-Writer's own Draft-MR
+# creation). These exist to answer the question this Task's rework exists to
+# settle — after handoff_signal/mr_thread_resolve's own-Task/own-thread
+# narrowing was deliberately unwired from ROLE_TOOL_MATRIX (policy.cjs, see
+# its own comment above ROLE_TOOL_MATRIX), does the TOOL-level grant these
+# roles actually depend on for their everyday work still come through the
+# REAL server call path, not merely the policy.cjs CLI
+# (tests/mcp-gitlab-permissions.test.sh already proves the function; this
+# proves the wiring).
+cat > "$PERM_TOOLS_DIR/handoff-signal.cjs" <<'STUBEOF'
+'use strict';
+module.exports = {
+  name: 'handoff_signal',
+  description: 'Test-only stub for tests/mcp-gitlab-server.test.sh\'s own permission-gate oracle.',
+  inputSchema: { type: 'object', properties: { taskIid: { type: 'number' } }, additionalProperties: false },
+  handler() {
+    return { content: [{ type: 'text', text: 'stub-handoff-signal-handler-ran' }], isError: false };
+  },
+};
+STUBEOF
+
+cat > "$PERM_TOOLS_DIR/mr-thread-resolve.cjs" <<'STUBEOF'
+'use strict';
+// inputSchema mirrors the REAL tools/mr-thread-resolve.cjs (mrIid,
+// discussionId, both optional here only so the pre-#335 "no args at all"
+// refusal case below can still be driven through the same stub) — #335's
+// own permission-gate live lookup (resolveThreadAuthorRoleContext,
+// server.cjs) reads args.mrIid/args.discussionId BEFORE this handler ever
+// runs, so the stub must accept them for the enforcement cases to reach
+// this handler at all.
+module.exports = {
+  name: 'mr_thread_resolve',
+  description: 'Test-only stub for tests/mcp-gitlab-server.test.sh\'s own permission-gate oracle.',
+  inputSchema: {
+    type: 'object',
+    properties: { mrIid: { type: 'integer' }, discussionId: { type: 'string' } },
+    additionalProperties: false,
+  },
+  handler() {
+    return { content: [{ type: 'text', text: 'stub-mr-thread-resolve-handler-ran' }], isError: false };
+  },
+};
+STUBEOF
+
+cat > "$PERM_TOOLS_DIR/mr-create.cjs" <<'STUBEOF'
+'use strict';
+module.exports = {
+  name: 'mr_create',
+  description: 'Test-only stub for tests/mcp-gitlab-server.test.sh\'s own permission-gate oracle.',
+  inputSchema: { type: 'object', properties: { draft: { type: 'boolean' } }, additionalProperties: false },
+  handler() {
+    return { content: [{ type: 'text', text: 'stub-mr-create-handler-ran' }], isError: false };
+  },
+};
+STUBEOF
+
+# #335's own addition: `mr_thread_resolve`'s own-thread-authorship narrowing
+# is enforced through a LIVE GitLab lookup (resolveThreadAuthorRoleContext,
+# server.cjs) — proving that end to end needs a real (if fake) GitLab to
+# answer `GET /user` and `GET .../discussions/<id>`. Same "self-contained, no
+# real network call" discipline as tests/mcp-gitlab-client.test.sh: a stub
+# HTTP server this file starts itself, on loopback, ephemeral port. It runs
+# as a SEPARATE process (not inside this harness's own event loop) because
+# the harness drives the real server.cjs subprocess via `spawnSync`, which
+# blocks the whole calling process/event loop for the call's duration — an
+# in-process fixture server could never answer a request arriving during
+# that blocked window.
+PERM_SECRETS_DIR="$WORK_DIR/perm-secrets"
+mkdir -p "$PERM_SECRETS_DIR"
+printf 'reviewer-fixture-token\n' > "$PERM_SECRETS_DIR/reviewer.pat"
+printf 'qa-fixture-token\n' > "$PERM_SECRETS_DIR/qa.pat"
+
+cat > "$WORK_DIR/thread-fixture.cjs" <<'FIXTUREEOF'
+'use strict';
+// Standalone stub GitLab server for the mr_thread_resolve own-thread-
+// authorship enforcement cases below — a SEPARATE OS process from this
+// test's own harness, listening on loopback/ephemeral port, its assigned
+// port written to argv[2] once listening (the parent `sh` script polls for
+// that file rather than assuming a fixed port). Maps each fixture PAT token
+// to a pretend GitLab username via GET /user, and answers
+// GET /projects/:id/merge_requests/:mr/discussions/:id with a canned
+// first-note author for two fixed discussion ids.
+const http = require('http');
+const fs = require('fs');
+
+const portFile = process.argv[2];
+
+const TOKEN_TO_USERNAME = {
+  'reviewer-fixture-token': 'reviewer-user',
+  'qa-fixture-token': 'qa-user',
+};
+const DISCUSSION_AUTHORS = {
+  'own-thread-reviewer': 'reviewer-user',
+  'own-thread-qa': 'qa-user',
+};
+
+const server = http.createServer((req, res) => {
+  const token = req.headers['private-token'];
+  if (req.method === 'GET' && req.url === '/api/v4/user') {
+    const username = TOKEN_TO_USERNAME[token];
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ username: username || 'unknown-fixture-user' }));
+    return;
+  }
+  const match =
+    req.method === 'GET' &&
+    /^\/api\/v4\/projects\/\d+\/merge_requests\/\d+\/discussions\/([^/]+)$/.exec(req.url);
+  if (match) {
+    const author = DISCUSSION_AUTHORS[match[1]];
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ notes: author ? [{ author: { username: author } }] : [] }));
+    return;
+  }
+  res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ message: 'not found (mcp-gitlab-server.test.sh thread-fixture)' }));
+});
+
+server.listen(0, '127.0.0.1', () => {
+  fs.writeFileSync(portFile, String(server.address().port), 'utf8');
+});
+FIXTUREEOF
+
+FIXTURE_PORT_FILE="$WORK_DIR/fixture-port.txt"
+node "$WORK_DIR/thread-fixture.cjs" "$FIXTURE_PORT_FILE" &
+FIXTURE_PID=$!
+# Widen the existing cleanup trap to also stop the fixture process — no
+# other trap is registered on EXIT between here and the original one above.
+trap 'kill "$FIXTURE_PID" 2>/dev/null; rm -rf "$WORK_DIR"' EXIT
+
+FIXTURE_WAIT=0
+while [ ! -s "$FIXTURE_PORT_FILE" ] && [ "$FIXTURE_WAIT" -lt 50 ]; do
+  sleep 0.1
+  FIXTURE_WAIT=$((FIXTURE_WAIT + 1))
+done
+[ -s "$FIXTURE_PORT_FILE" ] || { echo "ERROR: thread-authorship fixture server did not start" >&2; exit 1; }
+FIXTURE_PORT="$(cat "$FIXTURE_PORT_FILE")"
+export MCP_GITLAB_THREAD_FIXTURE_HOST="http://127.0.0.1:$FIXTURE_PORT"
+export MCP_GITLAB_THREAD_FIXTURE_SECRETS_DIR="$PERM_SECRETS_DIR"
+
+cat > "$WORK_DIR/perm-harness.cjs" <<'PERMEOF'
+'use strict';
+const { spawnSync, spawn } = require('child_process');
+
+const serverPath = process.argv[2];
+const toolsDir = process.argv[3];
+
+let failCount = 0;
+function check(label, cond) {
+  console.log((cond ? 'PASS' : 'FAIL') + ' ' + label);
+  if (!cond) failCount++;
+}
+
+// Generic single-request helper — every case below (the original mr_merge
+// scenario, #334 rework r1's own additions, and #335's mr_thread_resolve
+// enforcement cases) drives the REAL server subprocess through this one
+// function, never policy.cjs's checkToolPermission directly (that is
+// tests/mcp-gitlab-permissions.test.sh's own job — see this file's header
+// Scenario 4). `extraEnv` (#335) carries the thread-authorship fixture's
+// own MCP_GITLAB_HOST/MCP_GITLAB_PROJECT_ID/MCP_GITLAB_SECRETS_DIR for the
+// ONE tool (mr_thread_resolve, given a real mrIid/discussionId) whose
+// permission gate makes a live GitLab call — every other case leaves it
+// undefined and touches no network at all.
+function callTool(name, args, role, extraEnv) {
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args || {} } }) + '\n';
+  const env = Object.assign({}, process.env, { MCP_GITLAB_TOOLS_DIR: toolsDir }, extraEnv || {});
+  if (role === undefined) {
+    delete env.MCP_GITLAB_ROLE;
+  } else {
+    env.MCP_GITLAB_ROLE = role;
+  }
+  const result = spawnSync(process.execPath, [serverPath], { input: request, encoding: 'utf8', env });
+  const lines = result.stdout.split('\n').filter((l) => l.trim().length > 0);
+  let frame = null;
+  try {
+    frame = lines.length > 0 ? JSON.parse(lines[0]) : null;
+  } catch {
+    frame = null;
+  }
+  return { result, frame };
+}
+
+function callMrMerge(role) {
+  return callTool('mr_merge', {}, role);
+}
+
+// Every non-Architect role this repository actually provisions
+// (project_params.md §7) — one refusal case each, all through the same
+// real, un-mocked mr_merge stub name.
+const EXECUTION_ROLES = ['coder', 'devops', 'tech-writer', 'reviewer', 'qa', 'runner'];
+
+for (const role of EXECUTION_ROLES) {
+  const { frame } = callMrMerge(role);
+  const isRefusedToolResult = Boolean(frame && frame.result && frame.result.isError === true && !frame.error);
+  check(`role-${role}-refused-architect-only-tool-as-tool-result`, isRefusedToolResult);
+  const text = isRefusedToolResult && frame.result.content[0] ? frame.result.content[0].text : '';
+  check(`role-${role}-refusal-names-role`, text.indexOf(role) !== -1);
+  check(`role-${role}-refusal-names-tool`, text.indexOf('mr_merge') !== -1);
+}
+
+const { frame: architectFrame } = callMrMerge('architect');
+check('architect-allowed-through-to-stub-handler', Boolean(architectFrame && architectFrame.result && architectFrame.result.isError === false));
+const architectText = architectFrame && architectFrame.result && architectFrame.result.content[0] ? architectFrame.result.content[0].text : '';
+check('architect-call-actually-reached-the-handler', architectText.indexOf('stub-mr-merge-handler-ran') !== -1);
+
+const { frame: missingRoleFrame, result: missingRoleResult } = callMrMerge(undefined);
+check(
+  'missing-role-is-refused-not-silently-allowed',
+  Boolean(missingRoleFrame && missingRoleFrame.error) ||
+    Boolean(missingRoleFrame && missingRoleFrame.result && missingRoleFrame.result.isError === true),
+);
+check('missing-role-never-reaches-the-handler', (missingRoleResult.stdout || '').indexOf('stub-mr-merge-handler-ran') === -1);
+
+const { frame: bogusRoleFrame, result: bogusRoleResult } = callMrMerge('not-a-real-role');
+check(
+  'unrecognized-role-is-refused-not-silently-allowed',
+  Boolean(bogusRoleFrame && bogusRoleFrame.error) ||
+    Boolean(bogusRoleFrame && bogusRoleFrame.result && bogusRoleFrame.result.isError === true),
+);
+check('unrecognized-role-never-reaches-the-handler', (bogusRoleResult.stdout || '').indexOf('stub-mr-merge-handler-ran') === -1);
+
+// =====================================================================
+// #334 rework r1 (handoff_signal) + #335 (mr_thread_resolve) — THE BOUNDARY
+// THESE TWO ROUNDS EXIST TO PIN. Round 1 wired the gate correctly for the
+// Architect-only refusal above, but checkToolPermission was handed no
+// session context ({}), so handoff_signal's own-Task-only narrowing and
+// mr_thread_resolve's own-thread-only narrowing (both context-driven)
+// fail-closed on EVERY call — including a legitimate one. #334 rework r1's
+// fix, kept permanently for handoff_signal (#335 deleted its narrowing
+// function outright — no live fact ever makes it enforceable, see
+// policy.cjs's own comment where it used to live), was to enforce the
+// TOOL-level grant only. #335 found mr_thread_resolve genuinely different:
+// server.cjs's own resolveThreadAuthorRoleContext resolves the needed fact
+// LIVE, from GitLab, so that rule is now actually enforced — the cases
+// below prove BOTH halves of that boundary on the REAL server call path: an
+// execution/review role's own everyday tools go through when they should
+// (handoff_signal always; mr_thread_resolve on its OWN thread), get refused
+// when they should not (mr_thread_resolve on the OTHER role's thread, or
+// with no mrIid/discussionId at all to verify against), and an
+// Architect-only tool (mr_merge, checked again below for the same roles)
+// stays refused exactly as before.
+// =====================================================================
+
+// Coder calling handoff_signal on its own Task — the single tracker
+// mutation an execution role is permitted at all (workflow.md §3).
+{
+  const { frame } = callTool('handoff_signal', { taskIid: 262 }, 'coder');
+  check('coder-handoff-signal-allowed', Boolean(frame && frame.result && frame.result.isError === false));
+  const text = frame && frame.result && frame.result.content[0] ? frame.result.content[0].text : '';
+  check('coder-handoff-signal-reached-handler', text.indexOf('stub-handoff-signal-handler-ran') !== -1);
+}
+
+// mr_thread_resolve with no mrIid/discussionId at all: resolveThreadAuthorRoleContext
+// has nothing to look up (no network attempted — see its own header), so
+// the call is refused for missing context, exactly like #335's own
+// mcp-gitlab-permissions.test.sh case for a bare checkToolPermission call.
+// This is a REVERSAL from the #334-rework-r1-era behaviour this file used
+// to pin (that version was ALLOWED, own-thread narrowing not yet wired).
+{
+  const { frame } = callTool('mr_thread_resolve', {}, 'reviewer');
+  check('reviewer-mr-thread-resolve-no-args-refused', Boolean(frame && frame.result && frame.result.isError === true && !frame.error));
+}
+{
+  const { frame } = callTool('mr_thread_resolve', {}, 'qa');
+  check('qa-mr-thread-resolve-no-args-refused', Boolean(frame && frame.result && frame.result.isError === true && !frame.error));
+}
+
+// #335's own enforcement cases: a real mrIid/discussionId, verified against
+// the thread-authorship fixture server started above. Reviewer/QA each
+// resolving their OWN thread is allowed and actually reaches the stub
+// handler; each resolving the OTHER role's thread is refused before the
+// handler ever runs (SKILL.md §5/§6's "never resolve a ... thread —
+// resolution is the Reviewer's/QA's own verification act", now backed by a
+// real server-side check rather than discipline alone).
+const FIXTURE_ENV = {
+  MCP_GITLAB_HOST: process.env.MCP_GITLAB_THREAD_FIXTURE_HOST,
+  MCP_GITLAB_PROJECT_ID: '1',
+  MCP_GITLAB_SECRETS_DIR: process.env.MCP_GITLAB_THREAD_FIXTURE_SECRETS_DIR,
+};
+
+// #335's own async call helper. `callTool` above uses `spawnSync`, which
+// writes the whole request then closes the child's stdin immediately — fine
+// for every OTHER tool here (every stub handler in this file resolves
+// synchronously fast), but fatal for a call that triggers
+// `resolveThreadAuthorRoleContext`'s own REAL network round trip:
+// `server.cjs`'s own `rl.on('close', () => process.exit(0))` fires the
+// instant stdin ends, killing the process before that in-flight lookup can
+// ever finish — this races and loses every time in practice (verified while
+// building this fixture: closing stdin immediately produced a clean exit
+// code 0 with EMPTY stdout AND stderr, the in-flight lookup simply
+// vanishing). A real MCP client (Claude Code) never closes stdin mid-session
+// this way — this is purely an artifact of `spawnSync`'s one-shot input
+// model, not a production defect — so the fix belongs here, not in
+// `server.cjs`: keep the child's stdin open until a full response LINE has
+// actually arrived, THEN end it, mirroring how a real client only closes
+// the pipe once it is done with the whole session.
+function callToolAsync(name, args, role, extraEnv) {
+  return new Promise((resolve) => {
+    const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args || {} } }) + '\n';
+    const env = Object.assign({}, process.env, { MCP_GITLAB_TOOLS_DIR: toolsDir }, extraEnv || {});
+    if (role === undefined) {
+      delete env.MCP_GITLAB_ROLE;
+    } else {
+      env.MCP_GITLAB_ROLE = role;
+    }
+    const child = spawn(process.execPath, [serverPath], { env });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (!settled && stdout.indexOf('\n') !== -1) {
+        settled = true;
+        const line = stdout.split('\n')[0];
+        let frame = null;
+        try {
+          frame = JSON.parse(line);
+        } catch {
+          frame = null;
+        }
+        child.once('close', () => resolve({ frame, result: { stdout, stderr } }));
+        child.stdin.end();
+      }
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        resolve({ frame: null, result: { stdout, stderr, error: err } });
+      }
+    });
+    child.stdin.write(request);
+  });
+}
+
+(async () => {
+  {
+    const { frame } = await callToolAsync('mr_thread_resolve', { mrIid: 7, discussionId: 'own-thread-reviewer' }, 'reviewer', FIXTURE_ENV);
+    check('reviewer-mr-thread-resolve-own-thread-allowed', Boolean(frame && frame.result && frame.result.isError === false));
+    const text = frame && frame.result && frame.result.content[0] ? frame.result.content[0].text : '';
+    check('reviewer-mr-thread-resolve-own-thread-reached-handler', text.indexOf('stub-mr-thread-resolve-handler-ran') !== -1);
+  }
+  {
+    const { frame } = await callToolAsync('mr_thread_resolve', { mrIid: 7, discussionId: 'own-thread-qa' }, 'reviewer', FIXTURE_ENV);
+    check('reviewer-mr-thread-resolve-other-thread-refused', Boolean(frame && frame.result && frame.result.isError === true && !frame.error));
+    const text = frame && frame.result && frame.result.content[0] ? frame.result.content[0].text : '';
+    check('reviewer-mr-thread-resolve-other-thread-names-real-author', text.indexOf('qa-user') !== -1);
+  }
+  {
+    const { frame } = await callToolAsync('mr_thread_resolve', { mrIid: 7, discussionId: 'own-thread-qa' }, 'qa', FIXTURE_ENV);
+    check('qa-mr-thread-resolve-own-thread-allowed', Boolean(frame && frame.result && frame.result.isError === false));
+    const text = frame && frame.result && frame.result.content[0] ? frame.result.content[0].text : '';
+    check('qa-mr-thread-resolve-own-thread-reached-handler', text.indexOf('stub-mr-thread-resolve-handler-ran') !== -1);
+  }
+  {
+    const { frame } = await callToolAsync('mr_thread_resolve', { mrIid: 7, discussionId: 'own-thread-reviewer' }, 'qa', FIXTURE_ENV);
+    check('qa-mr-thread-resolve-other-thread-refused', Boolean(frame && frame.result && frame.result.isError === true && !frame.error));
+  }
+
+  // DevOps calling what it normally calls: handoff_signal (its own tracker
+  // carve-out) and mr_create with draft:true (its own Draft-MR creation —
+  // narrowMrDraftOnly is untouched by this rework and still enforced: only
+  // draft:true is allowed, proven by mcp-gitlab-permissions.test.sh already;
+  // this just confirms the real call path reaches the same "allowed" result).
+  {
+    const { frame } = callTool('handoff_signal', { taskIid: 400 }, 'devops');
+    check('devops-handoff-signal-allowed', Boolean(frame && frame.result && frame.result.isError === false));
+  }
+  {
+    const { frame } = callTool('mr_create', { draft: true }, 'devops');
+    check('devops-mr-create-draft-allowed', Boolean(frame && frame.result && frame.result.isError === false));
+    const text = frame && frame.result && frame.result.content[0] ? frame.result.content[0].text : '';
+    check('devops-mr-create-reached-handler', text.indexOf('stub-mr-create-handler-ran') !== -1);
+  }
+
+  // The boundary is exact: the SAME roles that just went through on their own
+  // tools above are STILL refused an Architect-only tool — this rework widens
+  // nothing beyond the narrowing rules actually touched by #334/#335.
+  for (const role of ['coder', 'reviewer', 'qa', 'devops']) {
+    const { frame } = callMrMerge(role);
+    check(
+      `${role}-still-refused-mr-merge-after-narrowing-change`,
+      Boolean(frame && frame.result && frame.result.isError === true && !frame.error),
+    );
+  }
+
+  if (failCount > 0) {
+    process.exit(1);
+  }
+  console.log('PERMISSION-GATE-HARNESS-ALL-PASS');
+})().catch((err) => {
+  console.error('PERMISSION-GATE-HARNESS-UNCAUGHT: ' + (err && err.stack ? err.stack : err));
+  process.exit(1);
+});
+PERMEOF
+
+set +e
+PERM_OUTPUT="$(node "$WORK_DIR/perm-harness.cjs" "$SERVER" "$PERM_TOOLS_DIR" 2>&1)"
+PERM_EXIT=$?
+set -e
+
+printf '%s\n' "$PERM_OUTPUT"
+
+if [ "$PERM_EXIT" -ne 0 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [permission-gate-harness]: harness exited non-zero (see PASS/FAIL lines printed above)"
+fi
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -251,4 +751,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration)"
+echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration + per-role permission gate)"

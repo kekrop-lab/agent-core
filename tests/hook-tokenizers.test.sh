@@ -126,11 +126,34 @@
 # fixture — they reuse `$CM_PROJECT_DIR` exactly like every earlier
 # commit-message-guard.cjs case.
 #
+# #357 extends this SAME commit-message-guard.cjs block once more: the
+# heredoc-fed `-F <file>` resolution — `cat > <file> <<'EOF' ... EOF &&
+# git commit -F <file>`, this project's own recommended multi-line-message
+# idiom (`.claude/field-notes.md` §8), used to reach this hook's disk-read
+# fallback and fail open because <file> does not exist yet at interception
+# time (the live incident on this repository's own #356). These new cases
+# regression-lock `shell-tokenize.cjs`'s new `collectHeredocs()` accessor
+# feeding `commit-message-guard.cjs`'s own `findHeredocBodyForTarget()`/
+# `extractHeredocRedirectTarget()` (see both modules' own headers): a hit
+# inside the heredoc body itself, the attached-target (`>file`, no space)
+# and append (`>>`) redirect shapes, a shared-but-unresolved shell variable
+# target on both sides, a target MISMATCH correctly falling back to the
+# ordinary disk read, and — the subtlest one — a heredoc body correctly
+# OUTRANKING stale on-disk content at the very same path. None of the
+# target files these cases name is ever pre-created by this fixture, unlike
+# the pre-existing hit-msg.txt/clean-msg.txt pair — proving the hit is
+# found from the command string alone.
+#
 # Usage: sh tests/hook-tokenizers.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, hook, what was fed, and the hook's actual output) and exits
 # non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -1827,6 +1850,111 @@ if [ "$HOST_PLATFORM" = "win32" ]; then
 else
   echo "SKIP [commit-message-guard: msys-style-absolute--F-path-resolved-denied]: MSYS path translation is a documented no-op off Windows (see the hook's own header, item 3) — exercised for real on win32, this Task's own reproduction platform." >&2
 fi
+
+# --- Heredoc-fed -F <file> resolution (#357) — the defect this Task fixes:
+# --- the recommended idiom for a multi-line commit message
+# --- (`.claude/field-notes.md` §8) is `cat > <file> <<'EOF' ... EOF &&
+# --- git commit -F <file>`, and at interception time <file> does not exist
+# --- on disk yet (nothing after the point of interception has run). Before
+# --- this Task, commit-message-guard.cjs fell straight to the disk-read
+# --- fallback, found nothing, and silently skipped the occurrence — the
+# --- exact live incident on this project's own #356. None of the target
+# --- files below (heredoc-msg.txt, heredoc-clean.txt, heredoc-attach.txt,
+# --- heredoc-append.txt, heredoc-var.txt, unrelated-heredoc.txt) is ever
+# --- pre-created by this fixture — proving the hit is found from the
+# --- command string itself, never from a file this test happened to leave
+# --- lying around. ------------------------------------------------------
+CM_HEREDOC_HIT_CMD="$(cat <<SH
+cat > $CM_PROJECT_DIR/heredoc-msg.txt <<'EOF'
+Fixes #321
+EOF
+git commit -F $CM_PROJECT_DIR/heredoc-msg.txt
+SH
+)"
+run_cm_case "heredoc-fed--F-hit-denied" \
+  "$CM_HEREDOC_HIT_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+CM_HEREDOC_CLEAN_CMD="$(cat <<SH
+cat > $CM_PROJECT_DIR/heredoc-clean.txt <<'EOF'
+Part of #321
+EOF
+git commit -F $CM_PROJECT_DIR/heredoc-clean.txt
+SH
+)"
+run_cm_case "heredoc-fed--F-clean-allowed" \
+  "$CM_HEREDOC_CLEAN_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# Attached form, no space between the redirect operator and the target, and
+# an UNQUOTED delimiter (`extractHeredocRedirectTarget()`'s "attached word"
+# branch, `shell-tokenize.cjs`'s own `>file` shape).
+CM_HEREDOC_ATTACHED_CMD="$(cat <<SH
+cat >$CM_PROJECT_DIR/heredoc-attach.txt<<EOF
+Closes #55
+EOF
+git commit -F $CM_PROJECT_DIR/heredoc-attach.txt
+SH
+)"
+run_cm_case "heredoc-fed--F-attached-target-no-space-denied" \
+  "$CM_HEREDOC_ATTACHED_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# Append form (`>>`), separately recognized by extractHeredocRedirectTarget().
+CM_HEREDOC_APPEND_CMD="$(cat <<SH
+cat >> $CM_PROJECT_DIR/heredoc-append.txt <<'EOF'
+Resolves #66
+EOF
+git commit -F $CM_PROJECT_DIR/heredoc-append.txt
+SH
+)"
+run_cm_case "heredoc-fed--F-append-form-denied" \
+  "$CM_HEREDOC_APPEND_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# A shared, UNRESOLVED shell variable name on both sides ("$TARGET") still
+# matches — this hook never expands a variable anywhere, so the redirect
+# target and the -F argument are compared as the SAME literal, unexpanded
+# text (the header comment's own "Heredoc-fed -F <file> resolution" account).
+CM_HEREDOC_VAR_CMD="$(cat <<SH
+TARGET=$CM_PROJECT_DIR/heredoc-var.txt
+cat > "\$TARGET" <<'EOF'
+Implements #88
+EOF
+git commit -F "\$TARGET"
+SH
+)"
+run_cm_case "heredoc-fed--F-shared-variable-target-denied" \
+  "$CM_HEREDOC_VAR_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# A here-doc in the SAME command string, but writing to a DIFFERENT path
+# than the one -F names: no target match, so this falls back to the
+# ORDINARY disk-read path exactly as before this Task — proven here against
+# the pre-existing clean-msg.txt fixture (a real, readable file with no
+# closing-keyword hit).
+CM_HEREDOC_MISMATCH_CMD="$(cat <<SH
+cat > $CM_PROJECT_DIR/unrelated-heredoc.txt <<'EOF'
+Fixes #999
+EOF
+git commit -F $CM_PROJECT_DIR/clean-msg.txt
+SH
+)"
+run_cm_case "heredoc-target-mismatch-falls-back-to-disk-allowed" \
+  "$CM_HEREDOC_MISMATCH_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# The heredoc BODY governs over stale on-disk content at the SAME path, not
+# the other way round (the header comment's own "used INSTEAD of the
+# disk-read fallback" decision): hit-msg.txt already exists on disk with a
+# real closing-keyword hit (the $CM_PROJECT_DIR fixture above), but THIS
+# command string also heredoc-overwrites it with a clean body right before
+# the commit — the clean heredoc body is what -F will actually read once
+# `cat >` runs, so this must be allowed, not denied by the stale disk
+# content.
+CM_HEREDOC_OVERRIDES_STALE_CMD="$(cat <<SH
+cat > $CM_PROJECT_DIR/hit-msg.txt <<'EOF'
+Part of #123
+EOF
+git commit -F $CM_PROJECT_DIR/hit-msg.txt
+SH
+)"
+run_cm_case "heredoc-body-overrides-stale-disk-content-allowed" \
+  "$CM_HEREDOC_OVERRIDES_STALE_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
 
 # --- keyword rule genuinely DERIVED from tooling/closing-keyword-guard.sh,
 # --- not a second, hardcoded copy (#255's own defect class; this Task's own

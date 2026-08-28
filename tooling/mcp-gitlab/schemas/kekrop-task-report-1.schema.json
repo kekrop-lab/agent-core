@@ -23,10 +23,15 @@
       "properties": {
         "created": { "type": "string" },
         "closed": { "type": "string" },
-        "stage_seconds": { "type": "object" },
+        "stage_seconds": {
+          "type": "object",
+          "description": "Maps a status::* stage name to elapsed seconds. An unmeasured stage's value is 0, never null.",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
         "awaiting_answer": {
           "type": "object",
-          "properties": { "parks": { "type": "integer" }, "seconds": { "type": "integer" } }
+          "properties": { "parks": { "type": "integer", "minimum": 0 }, "seconds": { "type": "integer", "minimum": 0 } },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -54,7 +59,11 @@
           "started": { "type": "string" },
           "ended": {
             "type": ["string", "null"],
-            "description": "null (or absent at append time, always persisted as null) means the dispatch this entry records has not returned yet — closed later by report_patch_dispatch (#302)."
+            "description": "null (or absent at append time, always persisted as null) means the dispatch this entry records has not returned yet — closed later by report_patch_dispatch (#302), or swept closed by report_finalize itself if still open at Task close (#352, see autoClosed below)."
+          },
+          "autoClosed": {
+            "type": "boolean",
+            "description": "Additive, optional (#352) — absent on every entry report_finalize never had to sweep. true on an entry whose window was still open at finalize time: report_finalize set ended = started itself (an honest zero-length window, never a guessed duration) rather than refusing to close the Task. Never false; either present-and-true, or absent."
           },
           "input": { "type": ["number", "null"] },
           "output": { "type": ["number", "null"] },
@@ -70,23 +79,26 @@
     },
     "review": {
       "type": ["object", "null"],
+      "description": "An unmeasured count here (cap, threads, rejected, a by_severity bucket) is 0, never null.",
       "properties": {
-        "cap": { "type": "integer" },
+        "cap": { "type": "integer", "minimum": 0 },
         "rounds": {
           "type": "array",
           "items": {
             "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "round": { "type": "integer" },
-              "threads": { "type": "integer" },
-              "rejected": { "type": "integer" },
+              "round": { "type": "integer", "minimum": 0 },
+              "threads": { "type": "integer", "minimum": 0 },
+              "rejected": { "type": "integer", "minimum": 0 },
               "by_severity": {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
-                  "blocker": { "type": "integer" },
-                  "critical": { "type": "integer" },
-                  "major": { "type": "integer" },
-                  "minor": { "type": "integer" }
+                  "blocker": { "type": "integer", "minimum": 0 },
+                  "critical": { "type": "integer", "minimum": 0 },
+                  "major": { "type": "integer", "minimum": 0 },
+                  "minor": { "type": "integer", "minimum": 0 }
                 }
               }
             }
@@ -97,18 +109,29 @@
     },
     "qa": {
       "type": ["object", "null"],
+      "description": "An unmeasured count here (cap, bugs, red_tests, rejected, a by_severity bucket) is 0, never null.",
       "properties": {
-        "cap": { "type": "integer" },
+        "cap": { "type": "integer", "minimum": 0 },
         "rounds": {
           "type": "array",
           "items": {
             "type": "object",
+            "additionalProperties": false,
             "properties": {
-              "round": { "type": "integer" },
-              "bugs": { "type": "integer" },
-              "red_tests": { "type": "integer" },
-              "rejected": { "type": "integer" },
-              "by_severity": { "type": "object" }
+              "round": { "type": "integer", "minimum": 0 },
+              "bugs": { "type": "integer", "minimum": 0 },
+              "red_tests": { "type": "integer", "minimum": 0 },
+              "rejected": { "type": "integer", "minimum": 0 },
+              "by_severity": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "blocker": { "type": "integer", "minimum": 0 },
+                  "critical": { "type": "integer", "minimum": 0 },
+                  "major": { "type": "integer", "minimum": 0 },
+                  "minor": { "type": "integer", "minimum": 0 }
+                }
+              }
             }
           }
         }
@@ -119,26 +142,73 @@
       "type": ["array", "null"],
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
-          "id": { "type": "integer" },
+          "id": { "type": "integer", "minimum": 0 },
           "kind": { "type": "string", "enum": ["branch", "mr"] },
           "status": { "type": "string" },
-          "seconds": { "type": "integer" }
+          "seconds": { "type": "integer", "minimum": 0 }
         }
       }
     },
     "code": {
       "type": ["object", "null"],
+      "description": "An unmeasured count here (commits, files_changed, loc_added, loc_removed, tests_added) is 0, never null.",
       "properties": {
-        "commits": { "type": "integer" },
-        "files_changed": { "type": "integer" },
-        "loc_added": { "type": "integer" },
-        "loc_removed": { "type": "integer" },
+        "commits": { "type": "integer", "minimum": 0 },
+        "files_changed": { "type": "integer", "minimum": 0 },
+        "loc_added": { "type": "integer", "minimum": 0 },
+        "loc_removed": { "type": "integer", "minimum": 0 },
         "modules": { "type": "array", "items": { "type": "string" } },
-        "tests_added": { "type": "integer" }
+        "tests_added": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     },
-    "draft": { "type": "boolean", "description": "true from report_open until report_finalize flips it." }
+    "draft": { "type": "boolean", "description": "true from report_open until report_finalize flips it." },
+    "adoptionEntryText": {
+      "type": "string",
+      "description": "The adoption-entry answer core/task-close.md's Adoption-Entry Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). Absent entirely before report_finalize has ever run; report_get returns it as null in that case, never a missing key."
+    },
+    "followUpsText": {
+      "type": "string",
+      "description": "The follow-ups answer core/task-close.md's Follow-Ups Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). Absent entirely before report_finalize has ever run; report_get returns it as null in that case, never a missing key."
+    },
+    "legacyAnswersUnrecoverable": {
+      "type": "boolean",
+      "description": "Additive, optional (#350 rework r1) — present and true ONLY on a report migrated from the OLD pre-#350 prose format whose adoptionEntryText/followUpsText could not be recovered (the note carried literally one of the two paragraph markers, never both — a shape report_finalize's own required-both write path can never produce). Set exactly once, by scripts/migrate-report-adoption-followups.cjs, for exactly the notes it refuses to convert; report_get surfaces it explicitly so a null adoptionEntryText/followUpsText here reads as \"answers unrecoverable, legacy shape\" rather than being indistinguishable from \"no answer was ever recorded\". Absent (never false) on every other report."
+    },
+    "outcome": {
+      "type": ["object", "null"],
+      "description": "Additive, optional (#347) — absent-as-null on every report predating report_finalize's own \"outcome\" argument, no schema version bump. Set only when this report's own code.commits is 0 (a decision recorded with no shipped diff): {\"value\":\"no-change\"} (investigated, no code needed) or {\"value\":\"absorbed\",\"absorbedBy\":<iid>} (the code landed on another Task's branch). Hand-validated, beyond this shape, by tools/lib/report-schema.cjs's validateOutcome — including the code.commits precondition, which this JSON Schema file does not itself express.",
+      "properties": {
+        "value": { "type": "string", "enum": ["no-change", "absorbed"] },
+        "absorbedBy": { "type": "integer", "minimum": 1, "description": "Required exactly when value is \"absorbed\"; forbidden when value is \"no-change\"." }
+      },
+      "required": ["value"],
+      "additionalProperties": false
+    },
+    "corrections": {
+      "type": "array",
+      "description": "Additive, optional (#344) — absent entirely on a report predating report_correct_mined_fields, no schema version bump. One entry per report_correct_mined_fields call, appended, never rewritten or removed.",
+      "items": {
+        "type": "object",
+        "required": ["at", "reason", "fields"],
+        "additionalProperties": false,
+        "properties": {
+          "at": { "type": "string", "description": "Server-stamped instant the correction was applied, never caller-supplied." },
+          "reason": { "type": "string", "minLength": 1 },
+          "fields": {
+            "type": "object",
+            "description": "Maps a corrected mined-field name to its {from, to} pair — the superseded value is retained, never dropped.",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["from", "to"],
+              "additionalProperties": false,
+              "properties": { "from": {}, "to": {} }
+            }
+          }
+        }
+      }
+    }
   }
 }

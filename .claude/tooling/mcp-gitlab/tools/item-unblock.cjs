@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
 /*
  * tools/item-unblock.cjs — `item_unblock` (#253). The other half of "the
  * only way `blocked` moves" — and the one this Task's dispatch explicitly

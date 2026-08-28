@@ -8,11 +8,22 @@
  * needed. Returns the full item list AND the open-only subset, since the
  * release checklist wants "any item still open" while other callers may
  * want the complete membership.
+ *
+ * PAGINATION (#330): this endpoint used to be read as a single, unpaginated
+ * page — a milestone with more than GitLab's own default 20-row page holds
+ * silently lost the rest, with no signal that happened. Paginates to the
+ * end via gitlab.cjs's own `restPaginated` (#327's shared helper).
+ *
+ * `maxPages` (#355's sweep): optional pass-through to `restPaginated`'s own
+ * `opts.maxPages`, closing the same dead-end refusal `pipeline_list` had —
+ * a guard-exhaustion message naming a parameter this tool's own
+ * `inputSchema` did not expose. Full pagination stays the default.
  */
 
 'use strict';
 
 const ctxLib = require('../context.cjs');
+const { restPaginated } = require('../gitlab.cjs');
 
 // New field read here? scripts/contract-check.cjs's violationsForRest* /
 // violationsForWorkItems* must be re-derived (see that file's own header) —
@@ -34,6 +45,13 @@ module.exports = {
     type: 'object',
     properties: {
       milestoneId: { type: 'integer', description: 'Numeric milestone id.' },
+      maxPages: {
+        type: 'integer',
+        description:
+          'Safety-bound page count for the underlying pagination walk. This tool still paginates to the ' +
+          'complete matching set by default; raise this explicitly only if a genuinely large read exhausts ' +
+          'the default page-guard bound and its refusal names this parameter.',
+      },
     },
     required: ['milestoneId'],
     additionalProperties: false,
@@ -45,11 +63,9 @@ module.exports = {
     }
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();
-      const res = await client.rest({
-        method: 'GET',
-        path: ctxLib.projectPath(projectId, `/milestones/${milestoneId}/issues`),
-      });
-      const list = Array.isArray(res.json) ? res.json : [];
+      const opts = {};
+      if (args && Number.isInteger(args.maxPages) && args.maxPages > 0) opts.maxPages = args.maxPages;
+      const list = await restPaginated(client, ctxLib.projectPath(projectId, `/milestones/${milestoneId}/issues`), undefined, opts);
       const items = list.map(shapeItem);
       const openItems = items.filter((it) => it.state === 'opened');
       return ctxLib.textResult({ items, openItems });

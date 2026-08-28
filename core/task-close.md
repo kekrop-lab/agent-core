@@ -26,6 +26,20 @@ Issue identifier (or `null` if the Task is standalone) so per-Issue roll-ups nee
 schema reserves `"backfill": true` for a possible later change of mind, but the standing stance is
 **NO backfill** — telemetry starts from adoption, older closed Tasks get no retroactive report.
 
+**The report carries machine data and nothing else — stated here outright, not only enforced at the
+gate.** Every field the schema defines, mined or live-recorded, is a number, a string drawn from a
+closed shape (a stage name, a status, a model id), or a nested record built from those — never a prose
+sentence standing in for one. This is not merely the summary table's own convention: `report_finalize`
+validates the mined fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`) against the JSON Schema
+above field by field and **refuses** a call where one of them is prose instead of the structured shape
+the schema declares — naming the offending field path, what was found, and what was expected. It does
+not repair or coerce what it is given. **Where the knowledge exists but has no structured field to hold
+it — a narrative worth keeping about how a Task actually ran — it is written as an ordinary comment
+posted next to the report, on the same Task** (`comment_post`), never crammed into a mined field as
+prose to make the gate pass. That channel already exists, costs nothing, and carries no length limit;
+the report itself is not the place for it, and no free-text field is ever added to the schema to hold
+it either.
+
 ## Schema Core (Illustrative)
 
 ```json
@@ -56,9 +70,61 @@ schema reserves `"backfill": true` for a possible later change of mind, but the 
     {"id": 3, "kind": "mr", "status": "success", "seconds": 63}
   ],
   "code": {"commits": 5, "files_changed": 9, "loc_added": 210, "loc_removed": 40,
-           "modules": ["<module>"], "tests_added": 7}
+           "modules": ["<module>"], "tests_added": 7},
+  "outcome": null,
+  "adoptionEntryText": "...", "followUpsText": "..."
 }
 ```
+
+**`legacyAnswersUnrecoverable`, since `kekrop-lab/agent-core/instructions`'s own Task #350 rework r1.**
+Additive, optional — absent (never `false`) on every report except the small set the one-off migration
+above genuinely could not recover. A report migrated from the old prose format can carry a body with
+literally only ONE of `adoptionEntryText`/`followUpsText`'s two paragraph markers (a shape
+`report_finalize`'s own required-both write path can never produce), and the migration refuses to guess
+which answer, if either, the surviving marker belongs to. Left unmigrated, such a report would read back
+`adoptionEntryText: null, followUpsText: null` through `report_get` — silently indistinguishable from a
+Task that simply never recorded an answer, the exact defect class this Task exists to remove, reproduced
+one layer down. `scripts/migrate-report-adoption-followups.cjs` instead writes both fields `null` PLUS
+this explicit `true` marker for exactly the notes it cannot recover, and `report_get` surfaces it
+unconditionally — a caller reads `legacyAnswersUnrecoverable` rather than having to re-derive the
+distinction from the raw note body.
+
+**`adoptionEntryText`/`followUpsText`, since `kekrop-lab/agent-core/instructions`'s own Task #350 —
+ordinary fields, not a surrounding prose paragraph.** Both are `null`/absent until `report_finalize` runs
+(it requires both, non-empty, every time — see the Adoption-Entry / Follow-Ups Recording sections
+below), then persist as plain strings inside this same fence, escaped exactly like any other string
+value here. `report_finalize` still renders a matching prose paragraph beside the fence too, but that
+rendering is write-only, for a human skimming the comment — nothing ever parses it back out again; a
+consumer reads the two answers back from these two fields alone. This replaced an earlier design (#346)
+that stored both answers ONLY as prose paragraphs outside the fence and parsed them back out by
+position — closed here rather than patched further, because one sub-shape of that prose format was
+proven mathematically indistinguishable from a different, legitimate report (see
+`tooling/mcp-gitlab/tools/lib/report-schema.cjs`'s own decision record on `renderReportComment`).
+
+**`outcome`, since `kekrop-lab/agent-core/instructions`'s own Task #347 — a Task can ship a decision
+instead of a diff.** A real Task can investigate, conclude, and correctly write no code at all — the
+motivating case: `kekrop-lab/agent-core/instructions`'s own Task #339 tested a hypothesis against a
+live instance and disproved it, confirming two other Tasks already worked; nothing was implemented, its
+branch was deleted, and its MR never merged. `code.commits: 0` on its own reads identically to a
+mid-cycle milestone assignment that simply never shipped — a mistake the reconciliation guard
+(`tooling/milestone-reconcile.sh`, this file's own "Per-Project Parameters" pointer to
+`core/workflow.md` §12 step 8) exists to catch. `outcome` is what tells the two apart, **mechanically**,
+from the Task's own finalized report — never a label (an `absorbed` outcome carries the absorbing
+Task's own iid, and a label per iid is not an option) and never a status (this project's own status
+family is single-valued, states a pipeline POSITION rather than an end REASON, and — where the project
+keeps no terminal `status::*` at all — carries nowhere to record it once the Task closes). Additive and
+optional — absent (read as `null`) on every report finalized before this field existed, no schema
+version bump, the same "a mining consumer already ignores fields it does not recognize" reasoning the
+`dispatches[]` token fields below already rely on. **Populated only when `code.commits` is `0`** — an
+outcome justifies the ABSENCE of a diff, so it has nothing to justify once a diff exists, and
+`report_finalize` refuses one supplied alongside a positive `code.commits`. Exactly two values:
+`{"value": "no-change"}` (investigated, no code was needed — #339's own shape) or
+`{"value": "absorbed", "absorbedBy": <iid>}` (the code landed on another Task's branch). A Task that was
+simply decided against never reaches this field at all: it has its milestone removed and so never lands
+in the reconciliation guard's "milestoned but not merged" bucket to begin with — that existing mechanism
+is not duplicated here. Whether a named `absorbedBy` iid actually merged in the same release range is
+verified mechanically, by `tooling/milestone-reconcile-outcome.cjs`, never taken on the strength of the
+claim alone: `outcome: absorbed` is the one value that makes a claim about ANOTHER Task's own work.
 
 **`dispatches[]` token fields, since `kekrop-lab/agent-core/instructions`'s own Task #245.** `input`
 (fresh, uncached input tokens), `output`, `cache_read`, `cache_write` and `cache_write_1h` (the
@@ -85,6 +151,18 @@ the split cannot be measured for a given dispatch, every one of these fields —
 `null`, never the old, differently-scaled figure: a field that silently carries two incommensurable
 meanings across entries is worse than an honest gap (`AGENTS.md` Part 1 §3, zero hallucination).
 
+**`dispatches[]` entry `autoClosed`, since `kekrop-lab/agent-core/instructions`'s own Task #352.**
+Additive and optional, exactly like the token fields above — absent on every entry `report_finalize`
+never had to sweep, and on every report finalized before this field existed. Present, and always `true`
+when present, on an entry whose window `report_finalize` itself closed because it was still open at
+finalize time (see the "At close, the Architect finalizes" bullet under Data Principles below): the
+entry's `ended` was set equal to its own `started` — a zero-length window — rather than to the finalize
+call's own wall-clock time, so the recorded duration is honestly zero, never a guessed positive one. The
+field is a fact about HOW the window closed, not a duration itself, and is never read as one: a mining
+consumer sums `ended - started` exactly as before and gets zero for this entry, the same as it would for
+any other zero-length window, with no new branch to add on the read side. Its only other effect is on
+round mining, described where that mining is defined below.
+
 ## Data Principles
 
 **Raw-first principle.** The report stores **raw counts and per-event records, never derived
@@ -101,29 +179,48 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     literal. Project-specific bindings (which of these forms a project's roles actually emit) live in
     the consumer's reviewer/QA `project_patterns.md`. Threads are bucketed into `review.rounds` /
     `qa.rounds` entries by their creation timestamps against the reviewer/QA dispatch windows already
-    recorded live in `dispatches` (one round per dispatch window, never a total).
+    recorded live in `dispatches` (one round per dispatch window, never a total) — **except a window
+    `report_finalize` itself marked `autoClosed: true` (see the finalizing bullet below): that window
+    was never actually worked, so it produces no `review.rounds` / `qa.rounds` element at all**, never a
+    round of zeros standing in for a review/QA pass that never happened.
   * Pipelines API → the `pipelines` list, one record per run (`id`/`kind`/`status`/`seconds`), never
     pre-aggregated into `runs`/`failed`/totals.
   * Task branch diff against its merge-base with the default branch → `commits` / `loc_added` /
     `loc_removed` / `modules` / `tests_added` (net-new test methods, a mechanical count off the diff).
   * Task's `resource_label_events` (status-change timestamps) → `stage_seconds` and `awaiting_answer`
     parks/`seconds`.
+  * **A mined number that comes back empty is written as `0`, never `null`.** Zero review rounds means
+    `review.cap`/`review.rounds` entries carry `0` counts (or `rounds: []`), not `null` standing in for
+    "nothing to report" — `null` there is refused by `report_finalize`'s own schema validation, naming
+    the field path. This is narrower than, and does not extend to, the `dispatches[]` token-split
+    carve-out described below: `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h`/`tokens`
+    stay genuinely nullable because "unmeasured" and "measured zero" are different facts there; no
+    mined field has that same carve-out.
 
 * **Recorded live — only `dispatches[]`'s `role`/`kind`/`model`/`started`/`ended`.** Role, `kind`
-  (`initial`/`rework`), model and the dispatch window are known only to the orchestrating Architect at
-  dispatch time, so they are captured **as they happen**: at the Task's **first dispatch** the Architect
-  creates a draft comment on the Task carrying the schema with `"draft": true`; **every subsequent
-  dispatch appends a new entry to `dispatches`** (edit-in-place via the GitLab notes API).
-  **`role`/`kind`/`model`/`started` are known the moment a dispatch actually fires — before it returns —
-  and are appended right then; `ended` genuinely is not known yet at that moment and MAY be left open
-  (absent/`null`) rather than forcing the append to wait until the dispatch returns** (since
-  `kekrop-lab/agent-core/instructions`'s own Task #302): waiting for `ended` before ever writing the entry
-  re-creates the exact failure this live-capture beat exists to prevent — if the orchestrating session
-  dies while the dispatch is still running, nothing was ever recorded at all. Once a dispatch returns, its
-  entry's `ended` is closed in place — corrected, never re-appended as a second entry — the same tool
-  operation that later merges in the measured token split (next bullet); a consumer that vendors the
-  `tooling` layer performs both corrections with `report_patch_dispatch` (`docs/mcp-gitlab.md`), identified
-  by the entry's own `seq`.
+  (`initial`/`rework`) and model are known only to the orchestrating Architect at dispatch time, so they
+  are captured **as they happen**: at the Task's **first dispatch** the Architect creates a draft comment
+  on the Task carrying the schema with `"draft": true`; **every subsequent dispatch appends a new entry to
+  `dispatches`** (edit-in-place via the GitLab notes API). **The dispatch window itself —
+  `started`/`ended` — is never composed by the Architect and never accepted as input at all** (since
+  `kekrop-lab/agent-core/instructions`'s own Task #349, superseding #337's weaker "accept a caller value,
+  cross-check it against a server clock" compromise): the tool that appends the entry stamps `started`
+  from its own clock, at the instant the call is handled; a caller-supplied `started` or `ended` is
+  refused outright, the same way any other stray key on the entry is. `role`/`kind`/`model` are known the
+  moment a dispatch actually fires — before it returns — and are appended right then, with the window left
+  open (`ended` always `null` at append time) rather than forcing the append to wait until the dispatch
+  returns (since `kekrop-lab/agent-core/instructions`'s own Task #302): waiting for `ended` before ever
+  writing the entry re-creates the exact failure this live-capture beat exists to prevent — if the
+  orchestrating session dies while the dispatch is still running, nothing was ever recorded at all. Once a
+  dispatch returns, its entry's `ended` is closed in place — corrected, never re-appended as a second
+  entry, and stamped the same way `started` was (this tool's own clock, never a caller-supplied value) —
+  the same tool operation that later merges in the measured token split (next bullet); a consumer that
+  vendors the `tooling` layer requests both corrections with `report_patch_dispatch` (`docs/mcp-gitlab.md`,
+  a boolean `close: true` to close the window), identified by the entry's own `seq`. A window already
+  written wrongly, on a report already finalized, is repaired only by a one-off backfill script deriving
+  the true window from the tracker's own history (`resource_label_events`, `handoff::done`) — never a
+  standing tool capability; a consumer that vendors the `tooling` layer gets the same script
+  (`scripts/backfill-dispatch-windows.cjs`) to run over its own already-damaged reports.
 
 * **The token fields are not part of that live capture — they are measured after the fact, from the
   dispatched session's own local transcript.** The orchestrating Architect never observes the split at
@@ -178,15 +275,64 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     (or, for a backfill, over many sessions on that machine at once), never wired into a pipeline.
 
 * **At close, the Architect finalizes** the draft into the closing report: fills in every mined field,
-  sets `mr`, and flips `"draft": false`. **Finalizing refuses while any `dispatches[]` entry still has
-  an open window (`ended` absent/`null`), naming the offending `seq`(s)** — since
-  `kekrop-lab/agent-core/instructions`'s own Task #302, MR !331 review round 1: once `draft` flips to
-  `false`, the tool that closes a window (`report_patch_dispatch`) refuses forever on an already-
-  finalized report, so an entry left open past this point could never be closed again — the exact class
-  of "known but nowhere to go" data this schema's Data Principles exist to prevent, simply relocated
-  from append time to finalize time rather than fixed. Refusing here, instead of letting it through,
-  keeps "finalized" meaning "complete" and turns an otherwise unfixable state into an actionable error
-  at the one moment the Architect can still call `report_patch_dispatch` and close it.
+  sets `mr`, and flips `"draft": false`. **Finalizing SWEEPS every `dispatches[]` entry whose window is
+  still open (`ended` absent/`null`) instead of refusing** — since
+  `kekrop-lab/agent-core/instructions`'s own Task #352, superseding #302's "refuse and name the
+  offending `seq`(s)" (MR !331 review round 1). #302's own underlying reason still holds, unchanged:
+  once `draft` flips to `false`, the tool that closes a window (`report_patch_dispatch`) refuses forever
+  on an already-finalized report, so an entry left open past this point could never be closed again —
+  only the way that fact is served changed, not the fact itself. Rather than turn it into a refusal that
+  blocks the close, `report_finalize` now closes every still-open entry itself: it writes `ended =
+  started` (a zero-length window — honest about there being nothing to measure, never a guessed
+  duration) and marks the entry `autoClosed: true`, then proceeds with finalization. The list of zeroed
+  `seq`(s) is returned in the tool's result, so the sweep is automatic but never silent: the rare case
+  where it zeros a window a role genuinely worked in (the Architect forgot to close a returned role's
+  own window before finalizing) stays visible after the fact in the report itself, rather than
+  dissolving into an ordinary closed entry indistinguishable from one honestly measured. The entry stays
+  in `dispatches[]` exactly as before otherwise — the fact that a dispatch was attempted, and cut short,
+  is never erased — and, per the round-bucketing bullet above, an `autoClosed` entry mines no
+  `review.rounds` / `qa.rounds` element of its own.
+
+* **Finalizing REQUIRES an explicit mined-fields answer — never an omitted one** (since
+  `kekrop-lab/agent-core/instructions`'s own Task #344, caught on this system's own close of Task #333: a
+  malformed tool call had dropped the mined-fields argument entirely, and `report_finalize` accepted the
+  call anyway, flipping `draft: false` with every mined field left `null` — a record indistinguishable
+  from a Task that genuinely had nothing to mine). The fix is not merely "make the argument required": an
+  empty object is exactly as silent as an omitted one, so it is refused the same way. The one honest way
+  to say a Task genuinely has nothing to mine (e.g. a pure tracker chore, never dispatched to an
+  execution role, that never grew a branch to diff) is the literal sentinel string `"none"` — an
+  affirmative marker the Architect must actually type, never a default a malformed call can silently fall
+  into. A consumer that vendors the `tooling` layer gets this refusal built into `report_finalize` itself
+  (`tools/lib/report-schema.cjs`'s own decision record carries the full reasoning); a consumer that closes
+  Tasks by some other means adopts the same rule: an omitted or empty mined-fields answer is never treated
+  as "nothing to report", only an explicit "none" is.
+
+* **An already-finalized report's mined fields are correctable — deliberately, and differently from how
+  `dispatches[]`'s `started`/`ended` are NOT** (Task #344, the other half of the #333 incident: once
+  `report_finalize` has run, nothing could ever fix a wrong mined field before this Task — a second
+  `report_finalize` call is refused, and `report_patch_dispatch` reaches `dispatches[]` only). The
+  reasoning that makes a correction path SAFE here, where Task #337 deliberately made the SAME-shaped gap
+  on `dispatches[]`'s `started`/`ended` permanent instead (kept permanent by Task #349, which additionally
+  closed off the CAUSE of a wrong value in the first place — see the "Recorded live" bullet above):
+  `started`/`ended` are eyewitness facts about an instant that happened once and can never be remeasured
+  once missed or wrongly observed, so "correcting" one is a second guess dressed up as data — exactly the
+  risk #337 closed off. Every mined field, by
+  contrast, is a COMPUTATION over tracker history that stays immutable once a Task is closed (MR
+  discussion threads, the pipelines API, `resource_label_events`, the branch's own merged diff) —
+  re-running the same computation later yields the same answer, so a mined value botched by a bad call is
+  a recomputable fact, not a lost measurement. A consumer that vendors the `tooling` layer gets this as a
+  DISTINCT tool, `report_correct_mined_fields`, never a second finalize and never a silent overwrite: it
+  appends one entry to an additive, optional `corrections` array on the report (absent entirely on a
+  report that predates this Task, no schema version bump — a mining consumer that does not recognize the
+  key already ignores it, same as the `dispatches[]` token fields before it), recording `at`
+  (server-stamped, never caller-supplied — a correction is always applied live), the caller's own
+  `reason`, and — for every field the call touched — **both** the superseded `from` value and the new `to`
+  value; the superseded value is retained, never dropped, because a correction record that kept only the
+  new value would still be a silent overwrite wearing an audit-shaped label. `corrections` only ever
+  grows: a correction is never itself corrected in place, and a mistaken correction is fixed by appending
+  another one alongside it, the same append-only discipline `dispatches[]` already follows. This tool
+  applies only to an already-finalized report (`draft: false`) — a report still open uses
+  `report_finalize`/`report_append_dispatch` as before.
 
 * **The close does NOT trigger any dashboard rebuild.** Posting the finalized report is the last step
   of the close. Dashboard and reporting tooling mine the reports on their own schedule/trigger,
@@ -201,11 +347,26 @@ project with no version file skips a checklist step it does not need), closing a
 question before the JSON report is finalized: **did this Task introduce a consumer-facing knob** — a
 value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer now face a
 choice they did not face before, or a default that changed under them? The answer, either way, is
-recorded in the closing comment itself, outside the JSON fence, **because this is where the knowledge
+recorded in the closing comment itself — as of `kekrop-lab/agent-core/instructions`'s own Task #350, an
+ordinary field (`adoptionEntryText`) INSIDE the JSON fence, exactly like every other report field, never
+a surrounding prose paragraph parsed back out of the comment — **because this is where the knowledge
 actually exists**: the release checklist's release-notes step (`workflow.md` §12, step 9) later
 **collects** this answer across every Task the reconciled milestone closed, it never re-derives it from a
 diff or a tracker title — collection, not archaeology, is only possible if the answer is already written
-down here, at the one moment someone actually knows it.
+down here, at the one moment someone actually knows it. **A consumer that vendors the `tooling` layer
+reads this recorded answer back through `report_get`'s own `adoptionEntryText` field** (#346 first made
+this answer readable back at all, from a prose paragraph beside the fence; #350 moved it INSIDE the fence
+instead, closing a residual #346's own anchoring fix could narrow but never fully close — see
+`tooling/mcp-gitlab/tools/lib/report-schema.cjs`'s own decision record for the proof). `report_get`
+returns the answer unconditionally, `null` before the report is finalized. A consumer that closes Tasks
+by some other means keeps the same guarantee by whatever mechanism records and re-reads that same
+comment — the requirement is that a recorded answer be genuinely readable back, not merely written once.
+A report already written the old way (the answer as a prose paragraph, absent from the fence) needs a
+one-off migration before `report_get` can see it again — a consumer that vendors the `tooling` layer runs
+`scripts/migrate-report-adoption-followups.cjs` once, over its own existing reports, at the release that
+picks up this change (see that script's own header). A small legacy shape the migration genuinely cannot
+recover is marked `legacyAnswersUnrecoverable: true` instead of being left unmigrated — see this
+section's own `legacyAnswersUnrecoverable` entry above.
 
 * **If yes,** the closing comment carries the entry text itself, already in the project's own fixed shape
   for such entries (typically: what appeared / who it concerns / what to decide / what happens if it is
@@ -234,12 +395,16 @@ must make.
 ## Follow-Ups Recording (Part of Every Task Close)
 
 Closing a Task, the Architect records the follow-ups the Task produced during its run — Tasks created
-directly, mid-run, via `workflow.md` §7's follow-up path (marker label, no milestone, `status::backlog`
-+ `depends-on: none`, no invented label) and naming this Task as their origin. The answer, either way, is
-recorded in the closing comment itself, outside the JSON fence, next to the adoption-entry answer above
-— the same reasoning applies verbatim: the knowledge belongs to the Task that hit the loose end, and the
-run-end collection (`workflow.md` §11) or a later release pass only **collects** what is written down
-here, it never re-derives a follow-up list from a diff or the tracker's creation log.
+directly, mid-run, via `workflow.md` §7's follow-up path (marker label, no milestone, `status::backlog`,
+no invented label, and a `depends-on` recording only a known dependency, never an inferred one) and
+naming this Task as their origin. The answer, either way, is
+recorded in the closing comment itself — as an ordinary field (`followUpsText`) INSIDE the JSON fence,
+next to the adoption-entry field above, since #350 (see that section's own account of why) — the same
+reasoning applies verbatim: the knowledge belongs to the Task that hit the loose end, and the run-end
+collection (`workflow.md` §11) or a later release pass only **collects** what is written down here, it
+never re-derives a follow-up list from a diff or the tracker's creation log. **A consumer that vendors
+the `tooling` layer reads it back the same way the adoption-entry answer above is** — through
+`report_get`'s own `followUpsText` field, `null` before the report is finalized (#346, redone by #350).
 
 * **If at least one follow-up was created,** the closing comment lists each by iid and a one-line
   subject.

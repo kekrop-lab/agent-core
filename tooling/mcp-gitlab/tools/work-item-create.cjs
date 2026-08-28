@@ -10,28 +10,53 @@
  * milestone must exist and be open. See work-items.cjs for the shared
  * GraphQL/REST plumbing this handler drives.
  *
+ * STRUCTURAL-LABEL REFUSAL IS SHARED, NOT OWNED HERE (#345): the
+ * "structuralAttempt" check below consults `structuralFamilyOf`
+ * (tools/lib/user-label-guard.cjs), the SAME function `label_add`/
+ * `label_remove`/`work_item_update` consult — never a second, hand-typed
+ * list of family prefixes. That file's own header records the full family
+ * table and the reasoning; this file only special-cases "follow-up" out of
+ * the generic refusal, because creation is the one place it may legitimately
+ * be requested (see the dedicated block below).
+ *
  * `follow-up` (#269): this is the ONE place a caller may legitimately ask
  * for that label at all (`tools/lib/user-label-guard.cjs` refuses it
  * everywhere else — label_add/label_remove included — because it is a
  * PROVENANCE marker, not a user label; see that file's header for the full
- * reasoning). Requesting it here enforces THREE of workflow.md §7's own
- * follow-up invariants, all of them mechanically checkable from this call's
- * own arguments: no milestone at all; depends-on: none (never an inferred
- * dependency); and — added in #269 rework round 1, after a review finding
- * that the first pass silently omitted it while explicitly disclaiming its
- * sibling below — the origin invariant: "Its origin — the Task or MR
- * discussion it came out of — is named in its description as a plain `#N`
- * reference, never a closing keyword" (workflow.md §7, the sentence right
- * after the four constraint bullets). This is checked here as a NECESSARY
- * but not sufficient condition, exactly like the other two: `a.english`
- * must contain at least one line with a bare `#<digits>` reference that is
- * not itself part of a closing-keyword hit (reusing
+ * reasoning). Requesting it here enforces TWO of workflow.md §7's own
+ * follow-up invariants, both mechanically checkable from this call's own
+ * arguments: no milestone at all; and — added in #269 rework round 1, after
+ * a review finding that the first pass silently omitted it while explicitly
+ * disclaiming its sibling below — the origin invariant: "Its origin — the
+ * Task or MR discussion it came out of — is named in its description as a
+ * plain `#N` reference, never a closing keyword" (workflow.md §7, the
+ * sentence right after the four constraint bullets). This is checked here
+ * as a NECESSARY but not sufficient condition, exactly like the milestone
+ * check: `a.english` must contain at least one line with a bare `#<digits>`
+ * reference that is not itself part of a closing-keyword hit (reusing
  * `tools/lib/closing-keywords.cjs`'s own HIT_RE, derived from
  * closing-keyword-guard.sh's KEYWORD_RE/REF_RE, rather than a second copy
  * of that pattern). It cannot prove the reference actually names the
  * correct originating Task/MR — no tool call can, short of re-reading the
  * caller's mind — only that SOME plain `#N` reference is present and that
  * it is not wrapped in "Closes #N"/"Fixes #N"/etc.
+ *
+ * `depends-on` (#332, reversing #269's original stance): workflow.md §7's
+ * third constraint bans an INFERRED dependency, never the field itself — a
+ * dependency the creator has actually observed (a concrete, already-named
+ * overlapping resource surface with a specific other item, per §7/§11) must
+ * be recordable, or the very obligation §11 places on the Architect to
+ * record such an overlap at planning time cannot be honoured for a
+ * follow-up. Whether a given `dependsOn` entry is "known" or "guessed" is a
+ * fact about the CALLER's own reasoning, never something this call's
+ * arguments can prove either way — so this tool no longer refuses a
+ * non-empty `dependsOn` on a follow-up outright (dropped here, #332); it is
+ * instead validated exactly like on any other item it creates: each internal
+ * entry must resolve to an existing Task/Issue (the `checkInternalDependsOnState`
+ * lookup below), and `blocked` is derived from it the SAME way (#324) —
+ * no follow-up-specific carve-out remains on this field at all. Enforcing
+ * "known, not inferred" itself stays where workflow.md §7 puts it: on the
+ * creator's own judgment at the moment of creation, never on this tool.
  *
  * A fourth invariant (status::backlog, never status::ready) needs no
  * separate check here — it already holds for EVERY Task/Issue this tool
@@ -53,8 +78,9 @@
  *     fourth invariant above does not: `kind` is a closed vocabulary
  *     (`policy.validateKind`, checked above by `kindCheck`), and a literal
  *     `kind::*` string passed through `labels` is already refused by
- *     `structuralAttempt`/`wi.KIND_LABEL_RE` — this tool structurally
- *     cannot invent a new `kind::*`, follow-up or not.
+ *     `structuralAttempt` (`structuralFamilyOf`, tools/lib/user-label-guard.cjs
+ *     — #345) — this tool structurally cannot invent a new `kind::*`,
+ *     follow-up or not.
  *   - The `module::*` half is UNCHECKABLE here, the same class as the
  *     fifth invariant above, and for the same shape of reason: whether a
  *     `module::*` name passed through `labels` already exists in the
@@ -90,6 +116,146 @@
  *     judgment against them — and stays enforced there, by not calling this
  *     tool with an uninvented label in the first place, exactly as §7's own
  *     text already says ("stays the user's call").
+ *
+ * `blocked` (#324, workflow.md §7's "Creation-time consequence"): derived
+ * inside this SAME handler, in the SAME write as kind::/status::/repo:: —
+ * never a second, follow-up call (§3: "always derived ... never set or
+ * left off independently") — and still refused as caller input, exactly
+ * like every other structural label (`structuralAttempt` above). See the
+ * dedicated comment at its call site below for the mechanics; this
+ * paragraph only records the one-line rule this file's header was missing
+ * before #324: any `dependsOn` entry of kind `external` -> blocked always
+ * (an opaque reference never resolves); any internal (`task`/`issue`)
+ * entry whose target is still open at creation time -> blocked; otherwise
+ * -> not blocked. `policy.deriveBlocked` is the single source of that
+ * arithmetic — this file supplies it the depends-on list and the
+ * just-looked-up closed-iid set, nothing more.
+ *
+ * ---------------------------------------------------------------------
+ * Full audit (#324's own Scope item 4): every workflow.md §2/§3/§7 rule
+ * that is mechanically checkable from a work_item_create call's own
+ * arguments plus the lookups it already makes, landed in exactly one of
+ * two buckets below. Nothing in §2/§3/§7 is left unaccounted for.
+ *
+ * ENFORCED AND TESTED (tests/mcp-gitlab-work-items.test.sh unless noted):
+ *   - §2 label vocabulary per item type (Issue: issue::/kind::/repo::;
+ *     Task: kind::/status::/repo::), depends-on required — the required-
+ *     field cases (Case 1) plus the happy-path label assertions (Case 6).
+ *   - §2/§3 status:: / issue:: must be the graph's own entry state, never
+ *     an arbitrary node — `statusCheck` (Case 2).
+ *   - §2 repo::* is server-set, never caller-supplied — `repoAttempt`
+ *     guard plus the downstream "exactly-one-repo" structural rule
+ *     (Case 5, Case 11a/11b).
+ *   - §2 depends-on's machine-readable form (fixed serialization, comma-
+ *     separated tokens, `depends-on: none`) — `policy.validateDependsOnList`
+ *     / `renderDescription`, exercised by the happy-path round trip
+ *     (Case 6) and the schema-layer stray-key refusal
+ *     (tests/mcp-gitlab-schema-validate.test.sh, "dependsOn[0].bogus").
+ *   - §3/§7 the `blocked` creation-time consequence itself — #324's own
+ *     derivation matrix (see the dedicated test block for the full case
+ *     list), the one-request write-shape assertion, and the "blocked"
+ *     literal still refused as input (regression case carried forward
+ *     from before #324).
+ *   - #345: EVERY structural family (kind::/status::/issue::/repo::/
+ *     blocked/handoff::/review::/qa::) is refused through "labels" via the
+ *     ONE shared `structuralFamilyOf` (Case 5h) — handoff::/review::/qa::
+ *     were previously not even checked by this tool's own hand-typed list.
+ *   - §7 an unresolved internal depends-on entry refuses creation and
+ *     creates nothing — Case 7 (kept green by #324's own refactor: the
+ *     combined existence+state lookup still refuses on a 404 exactly as
+ *     the old two-lookup form did).
+ *   - §7 a non-open milestone / a Task parented to a Task / an Issue given
+ *     a parent all refuse ahead of any creation — Case 3, Case 4.
+ *   - §7 follow-up's mechanically-checkable constraints (marker accepted
+ *     only here; no milestone; the plain `#N` origin reference, never a
+ *     closing keyword) — Case 5b, 5d, 5e. `dependsOn: []` is still accepted
+ *     unchanged (Case 5c); a non-empty `dependsOn` on a follow-up is no
+ *     longer refused (#332) — it is instead exercised by the SAME
+ *     internal-resolution / `blocked`-derivation cases every other item
+ *     goes through (Case 7, #324's derivation matrix), with two dedicated
+ *     follow-up cases added for the open- and closed-dependency shapes
+ *     (Case 5f/5g). The `kind::*` half of "no invented label" needs no
+ *     separate case, for the same structural reason the sixth invariant
+ *     above already gives.
+ *   - §2 `kind` is a closed, portable vocabulary (`policy.validateKind`) —
+ *     was enforced but UNTESTED at both the policy layer and this tool's
+ *     own boundary before #324; closed by #324's own
+ *     "create-invalid-kind-refused" case.
+ *
+ * EXPLICITLY UNENFORCEABLE HERE (named, not silently absent):
+ *   - §3/§7 "who is calling" (creation authority is the Architect's
+ *     alone; a follow-up's own "who creates one" is the same fact) — not
+ *     readable from this call's own arguments; already named above (the
+ *     fifth invariant).
+ *   - §2/§7 `module::*` — whether a `module::*` label is pre-existing or
+ *     being invented, and whether the project even permits the family at
+ *     all, is project-state/project-policy this call cannot read; already
+ *     named above (the sixth invariant, module:: half).
+ *   - §7 a follow-up's `depends-on` being "known" rather than "inferred"
+ *     (#332) — whether the caller actually observed a concrete overlapping
+ *     resource surface with the specific item named, or is only guessing at
+ *     a plausible order, is a fact about the CALLER's own reasoning at the
+ *     moment of creation, not about this call's arguments; already named
+ *     above (the third invariant). This tool enforces only what §7 itself
+ *     leaves mechanical: the named dependency must resolve to a real item.
+ *   - §2 the description-language header block (when this project's
+ *     `communication_language` resolves to non-English, every description
+ *     opens with a summary block in that language) — `renderDescription`
+ *     renders whatever `summaryLanguage` the caller supplies faithfully,
+ *     but nothing here can check that value against the project's actual
+ *     `communication_language`: that setting lives in the git-ignored,
+ *     local `.claude/agent_config.md`, which this portable, vendored
+ *     `tooling/` module never reads (the same vendoring boundary the
+ *     `module::*` reasoning above already draws between project policy
+ *     and portable code). Getting `summaryLanguage` right stays the
+ *     calling Architect's own responsibility.
+ *   - §7 "every created item carries a mandatory milestone value" where
+ *     the project uses milestones at all — WHETHER a given project uses
+ *     milestones is a `project_params.md` fact ("none: this project cuts
+ *     no releases" is an explicit, legitimate answer there), not GitLab
+ *     state this call could probe for; a missing `milestoneId` is
+ *     therefore never refused here, on either side of that project fact.
+ *   - §7 the cross-project tracker boundary — not applicable to this
+ *     call at all, in either direction: `work_item_create` has no
+ *     cross-project argument and only ever addresses the single project
+ *     `context.cjs` resolves the client against, so there is no
+ *     cross-project write this handler could make to refuse in the first
+ *     place; the boundary is enforced by the absence of the capability,
+ *     not by a check.
+ *   - §7 "found outside an active Task run" vs. "found inside one" (which
+ *     of the two bug-creation channels applies) — a fact about workflow
+ *     context, not about this call's own arguments; this tool creates
+ *     whatever `kind::bug` Task it is asked to create either way, exactly
+ *     like any other Task (§7: "no route is prescribed for a `kind::bug`
+ *     Task").
+ *   - §3 the label-mutation mechanic ("via MCP tools, never `glab`
+ *     command-line flag syntax") binds WHICH TOOL an agent chooses to
+ *     call, not anything expressible inside one `work_item_create`
+ *     argument set — there is no `glab` code path inside this handler to
+ *     refuse.
+ *   - §7 follow-up's four constraints holding on `work_item_update` too
+ *     (a caller adding a milestone/dependsOn to an existing `follow-up`
+ *     item afterward) is a DELIBERATE asymmetry, not a hole — decided and
+ *     reasoned in `work-item-update.cjs`'s own header, not repeated here.
+ *   - §2 the mandatory-per-project `repo::<...>` backfill on a Task that
+ *     predates the marker, and §7's "recorded at the source, collected
+ *     later" (a Task's closing report records its own follow-ups) are
+ *     both facts about EXISTING items / a DIFFERENT tool's (`task-close.md`)
+ *     own bookkeeping, not this call's own creation-time behaviour.
+ *   - §3's Blocked-Label Sweep (`task-close.md`) — the removal-side half
+ *     `blocked`'s own Task text flags as "inside the audit's reach" — is a
+ *     manual, two-direction Architect AUDIT PROCEDURE run at Task close
+ *     (`core/task-close.md`'s own text), not a single mechanical operation
+ *     any one tool performs end-to-end: it is carried out BY the Architect
+ *     USING the general-purpose `item_block`/`item_unblock`/
+ *     `work_item_list` tools already covered by their own test files
+ *     (tests/mcp-gitlab-status.test.sh; item_block's idempotency is also
+ *     exercised directly against a #324-derived-blocked item in
+ *     tests/mcp-gitlab-work-items.test.sh). There is no dedicated
+ *     "sweep" tool or function to be enforced-but-untested in the first
+ *     place — the sweep IS the Architect applying those already-tested
+ *     primitives twice, by hand, per the procedure `task-close.md` writes
+ *     out in prose.
  */
 
 'use strict';
@@ -97,7 +263,7 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
-const { FOLLOW_UP_LABEL } = require('./lib/user-label-guard.cjs');
+const { FOLLOW_UP_LABEL, structuralFamilyOf } = require('./lib/user-label-guard.cjs');
 const { buildHitRegex } = require('./lib/closing-keywords.cjs');
 
 // A bare "#<digits>" reference — workflow.md §7's "plain `#N` reference".
@@ -239,7 +405,8 @@ module.exports = {
       labels: {
         type: 'array',
         description:
-          'Optional extra user labels. Never a repo::/status::/issue::/kind:: name — those are structurally owned. ' +
+          'Optional extra user labels. Never a repo::/status::/issue::/kind::/handoff::/review::/qa:: name or ' +
+          '"blocked" — those are structurally owned. ' +
           '"follow-up" is accepted here only (workflow.md §7 provenance marker) and requires no "milestoneId", an ' +
           'empty "dependsOn", and a plain "#N" origin reference (never a closing keyword) somewhere in "english".',
         items: { type: 'string' },
@@ -287,39 +454,53 @@ module.exports = {
       return ctxLib.refusedResult('an Issue takes no parent (workflow.md\'s own hierarchy rule)');
     }
 
+    // Structural-family membership is decided by ONE source, consulted here
+    // exactly like label_add/label_remove already do (#345 — see
+    // tools/lib/user-label-guard.cjs's own header for why the two lists this
+    // block used to carry, one here and one in work-item-update.cjs, were
+    // the actual defect, not merely an omission of three names). "repo::" is
+    // checked first and separately so its refusal keeps this tool's own
+    // specific wording ("set by the server ..."); "follow-up" is excluded
+    // from the generic refusal below because this IS the one place it may
+    // legitimately be requested — see the dedicated block further down.
     const extraLabels = Array.isArray(a.labels) ? a.labels : [];
-    const repoAttempt = extraLabels.find((l) => wi.REPO_LABEL_RE.test(l));
+    const repoAttempt = extraLabels.find((l) => structuralFamilyOf(l) === 'repo::');
     if (repoAttempt) {
       return ctxLib.refusedResult(
         `"${repoAttempt}" is a repo::* label — set by the server from its own config, never an accepted input`,
       );
     }
-    const structuralAttempt = extraLabels.find(
-      (l) => wi.KIND_LABEL_RE.test(l) || wi.STATUS_LABEL_RE.test(l) || wi.ISSUE_STATUS_LABEL_RE.test(l) || l === policy.BLOCKED_LABEL,
-    );
+    const structuralAttempt = extraLabels.find((l) => {
+      const family = structuralFamilyOf(l);
+      return family && family !== 'repo::' && l !== FOLLOW_UP_LABEL;
+    });
     if (structuralAttempt) {
       return ctxLib.refusedResult(
-        `"${structuralAttempt}" belongs to a structural label family — use the dedicated "kind"/"status" fields instead of "labels"`,
+        `"${structuralAttempt}" belongs to a structural label family — use the dedicated operation or field for it ` +
+          'instead of "labels" (kind:: -> the "kind" field; status::/issue:: -> the "status" field at creation, ' +
+          'status_transition afterward; blocked -> derived automatically from "dependsOn"; handoff:: -> ' +
+          'handoff_signal/handoff_accept; review::/qa:: -> mr_label_verify)',
       );
     }
 
     // follow-up (#269): a provenance marker, not a user label — see this
     // file's own header and tools/lib/user-label-guard.cjs's for why. Its
-    // three mechanically-checkable creation-time invariants (workflow.md
-    // §7: "no milestone", "depends-on: none", and the origin "plain `#N`
-    // reference, never a closing keyword") are enforced HERE, since this is
-    // the only place the label may be requested at all.
+    // two mechanically-checkable creation-time invariants (workflow.md §7:
+    // "no milestone", and the origin "plain `#N` reference, never a closing
+    // keyword") are enforced HERE, since this is the only place the label
+    // may be requested at all. The THIRD invariant, "depends-on records what
+    // is actually known, never a guess" (workflow.md §7), is deliberately
+    // NOT enforced as "dependsOn must be empty" any more (relaxed here):
+    // "known" vs. "inferred" is a judgment call about the CALLER's own
+    // evidence, not something this tool can read from its arguments — a
+    // non-empty dependsOn on a follow-up is validated exactly like on any
+    // other item (below: it must resolve to existing items) and no longer
+    // refused outright.
     if (extraLabels.includes(FOLLOW_UP_LABEL)) {
       if (a.milestoneId !== undefined && a.milestoneId !== null) {
         return ctxLib.refusedResult(
           `"${FOLLOW_UP_LABEL}" is a provenance marker for an unplanned, mid-run addition (workflow.md §7) — a ` +
             'follow-up is by definition unscheduled, so it cannot also carry a "milestoneId"',
-        );
-      }
-      if (a.dependsOn.length > 0) {
-        return ctxLib.refusedResult(
-          `"${FOLLOW_UP_LABEL}" requires "dependsOn: []" (workflow.md §7's "depends-on: none" — never an inferred ` +
-            'dependency for a follow-up)',
         );
       }
       if (!hasPlainOriginReference(a.english)) {
@@ -362,18 +543,34 @@ module.exports = {
         if (!milestoneCheck.ok) return ctxLib.refusedResult(milestoneCheck.reason, milestoneCheck);
       }
 
-      // Internal depends-on entries must resolve to existing items.
-      const unresolved = await wi.findUnresolvedInternalDependsOn(client, projectId, a.dependsOn);
+      // Internal depends-on entries must resolve to existing items — and,
+      // in the SAME round of lookups (workflow.md §7's "creation-time
+      // consequence": blocked is derived in the SAME creation step, never
+      // a follow-up call), report which of them are already closed, so
+      // `blocked` can be derived below without a second, independent pass
+      // over the same iids (#324).
+      const { unresolved, closedInternalIids } = await wi.checkInternalDependsOnState(client, projectId, a.dependsOn);
       if (unresolved.length > 0) {
         return ctxLib.refusedResult('one or more internal depends-on entries do not resolve to an existing item', {
           unresolved,
         });
       }
 
+      // `blocked` (#324, workflow.md §3/§7): derived here — never accepted
+      // as caller input (the structuralAttempt guard above already refuses
+      // that literal string in "labels") — from the SAME depends-on list
+      // and the state just looked up above, via policy.cjs's own
+      // `deriveBlocked`: the SAME pure function item_unblock's own handler
+      // is built on, never a second, hand-rolled copy of "what counts as
+      // open". Included in the SAME finalLabels/add_labels write below as
+      // kind::/status::/repo:: — never a second, follow-up PUT.
+      const derivedBlocked = policy.deriveBlocked(a.dependsOn, closedInternalIids);
+
       // Assemble and structurally validate the final label set before creating anything.
       const statusLabel = a.status;
       const kindLabel = `kind::${a.kind}`;
       const finalLabels = [kindLabel, statusLabel, repoLabel].concat(extraLabels);
+      if (derivedBlocked.blocked) finalLabels.push(policy.BLOCKED_LABEL);
       const labelSetCheck = policy.validateLabelSet(itemTypeLower, finalLabels);
       if (!labelSetCheck.ok) return ctxLib.refusedResult(labelSetCheck.reason, labelSetCheck);
 

@@ -33,7 +33,11 @@
 #   1. status_transition: a legal and an illegal transition, per item type
 #      (Task status::* and Issue issue::*).
 #   2. status_transition: single-request coupling — exactly ONE PUT, add
-#      and remove together — for a legal transition.
+#      and remove together — for a legal transition. 2a (#341): resuming a
+#      Task out of status::awaiting-answer additionally clears
+#      handoff::answered in that SAME PUT, whether or not the Task actually
+#      carried it (the quick-action-forgotten case still resumes cleanly,
+#      never refused).
 #   3. handoff_accept: single-request coupling — exactly ONE PUT, removing
 #      handoff::done AND the old status:: label while adding the new one,
 #      all in the SAME request.
@@ -41,14 +45,22 @@
 #      mutated (no PUT sent at all).
 #   5. item_unblock deferred (not performed) with an external reference,
 #      even once every internal dependency has closed — nothing mutated.
-#   6. handoff_signal on someone else's Task refused by the PERMISSION
-#      layer (policy.cjs's narrowHandoffOwnTaskOnly) — the same rule
-#      tests/mcp-gitlab-permissions.test.sh exercises, asserted here too
-#      because #253's own Oracle names it directly.
+#   6. FINAL, #335 (see policy.cjs's own comment where narrowHandoffOwnTaskOnly
+#      used to live): handoff_signal on someone else's Task is ALLOWED by the
+#      PERMISSION layer, not refused — that narrowing function is deleted
+#      outright, permanently, not merely unwired (there is no live GitLab-side
+#      fact this server could ever check "the session's own Task" against).
+#      Asserted here too, alongside the own-Task case, because #253's own
+#      Oracle named this rule directly and this file must not silently drift
+#      from what tests/mcp-gitlab-permissions.test.sh already pins.
 #   7. A structural label refused through label_add — and (#269) "follow-up"
 #      refused through BOTH label_add and label_remove, since it is a
 #      provenance marker rather than a structural family with its own
 #      dedicated operation (tools/lib/user-label-guard.cjs's own reasoning).
+#  7a. #345: EVERY structural family (kind::/status::/issue::/repo::/
+#      blocked/handoff::/review::/qa::) refused through BOTH label_add and
+#      label_remove — closing the coverage gap on the families this file
+#      never had a case for at all (kind::/issue::/review::/qa::).
 #   8. item_close (#270, extended to Issue at rework r1): single-request
 #      coupling — exactly ONE PUT. Task arm: removing the status:: label AND
 #      closing (state_event: close) together, adding none. Issue arm: adding
@@ -67,6 +79,21 @@
 #      Task and a still-open Issue (nothing to reopen either way).
 #  10. mr_label_verify (#270): happy path — one PUT against the merge
 #      request, add_labels only.
+#  11. status_transition's Issue-intake language-block gate (#323):
+#      non-English project + no block refused on BOTH legal edges out of
+#      issue::backlog, with the refusal naming its own rule and
+#      work_item_update; non-English project + block present allowed;
+#      English project allowed with no block, through all three fallback
+#      paths (no agent_config.md, empty key, unrecognized value); the gate
+#      is scoped to leaving issue::backlog only (ungated once past it); a
+#      Task's own status::* is never gated by this at all. Rework r1: an
+#      en-US regional English subtag is allowed, and a plausible-but-fake
+#      language token (zz) is refused (a documented, deliberate departure
+#      from manifesto.md §0). Rework r2: two real locale shapes the r1
+#      regex still missed and silently let through the fallback instead
+#      of arming the gate — ru_RU (POSIX underscore notation) and
+#      zh-Hans-CN (three-part BCP-47 language+script+region) are both now
+#      recognized non-English and refused.
 #
 # Plus the surrounding happy paths and "nothing to do" refusals every case
 # above needs a working comparison against (item_block, handoff_signal,
@@ -76,6 +103,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -176,6 +208,19 @@ function dependsOnDescription(dependsOn) {
   return r.text;
 }
 
+// Same shape, but with a REAL non-English language summary block (#323's
+// own gate needs a fixture that is not "plain English, no block").
+function dependsOnDescriptionWithRuBlock(dependsOn) {
+  const r = policy.renderDescription({
+    summary: 'Тело на русском',
+    summaryLanguage: 'ru',
+    english: 'English body',
+    dependsOn,
+  });
+  if (!r.ok) throw new Error('fixture: renderDescription failed: ' + JSON.stringify(r));
+  return r.text;
+}
+
 // ---- Task fixtures ---------------------------------------------------
 seed(30, 'Task', 'Legal/illegal transition subject', ['kind::chore', 'status::backlog', 'repo::agent-core'], dependsOnDescription([]));
 seed(31, 'Task', 'handoff_signal happy path', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
@@ -207,6 +252,12 @@ seed(
   dependsOnDescription([{ link: 39, kind: 'task' }]),
 );
 seed(40, 'Task', 'item_block happy path', ['kind::chore', 'status::backlog', 'repo::agent-core'], dependsOnDescription([]));
+// status_transition resume-from-park coupling fixtures (#341, workflow.md
+// §11's scope item 3): resuming out of status::awaiting-answer must clear
+// handoff::answered in the SAME PUT, whether or not the Task actually
+// carries it (the quick-action-forgotten case still resumes cleanly).
+seed(105, 'Task', 'status_transition: resume from park removes handoff::answered, coupled', ['kind::chore', 'status::awaiting-answer', 'repo::agent-core', 'handoff::answered'], dependsOnDescription([]));
+seed(106, 'Task', 'status_transition: resume from park with handoff::answered absent — no-op removal, not a refusal', ['kind::chore', 'status::awaiting-answer', 'repo::agent-core'], dependsOnDescription([]));
 seed(
   41,
   'Task',
@@ -218,6 +269,26 @@ seed(
 // ---- Issue fixtures ----------------------------------------------------
 seed(50, 'Issue', 'Legal issue transition', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
 seed(51, 'Issue', 'Illegal issue transition (terminal)', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
+
+// ---- Issue-intake language-block gate fixtures (#323) ------------------
+// A refused call never mutates the item (asserted below), so the SAME
+// no-block/backlog fixture (90) is reused for both edges leaving
+// issue::backlog (-> issue::planned AND -> issue::resolved).
+seed(90, 'Issue', 'language gate: no block, non-English project, refused', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(91, 'Issue', 'language gate: has ru block, non-English project, allowed', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescriptionWithRuBlock([]));
+seed(96, 'Issue', 'language gate: no block, English project (no agent_config.md), allowed', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(97, 'Issue', 'language gate: no block, English project (empty key), allowed', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(98, 'Issue', 'language gate: no block, English project (unrecognized value), allowed', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(99, 'Issue', 'language gate: no block, non-English project, past entry state (issue::planned) — ungated', ['kind::chore', 'issue::planned', 'repo::agent-core'], dependsOnDescription([]));
+seed(100, 'Task', 'language gate: Task status::* is never gated', ['kind::chore', 'status::backlog', 'repo::agent-core'], dependsOnDescription([]));
+// rework r1 (#323): the two shapes the original test set missed.
+seed(101, 'Issue', 'language gate: no block, project language en-US (regional English subtag), allowed', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(102, 'Issue', 'language gate: no block, project language "zz" (plausible but non-existent), refused — pinned known departure from §0', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+// rework r2 (#323): two real locale shapes the r1 regex still missed and
+// silently let through the older unrecognized->English fallback instead of
+// arming the gate — pinned now that LANGUAGE_TOKEN_RE is widened to cover them.
+seed(103, 'Issue', 'language gate: no block, project language "ru_RU" (POSIX underscore locale notation), refused', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
+seed(104, 'Issue', 'language gate: no block, project language "zh-Hans-CN" (three-part BCP-47 language+script+region), refused', ['kind::chore', 'issue::backlog', 'repo::agent-core'], dependsOnDescription([]));
 
 // ---- item_close/item_reopen fixtures (#270) ----------------------------
 seed(60, 'Task', 'item_close happy path', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
@@ -402,6 +473,15 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // Points at a scratch file that never exists: every scenario below except
+  // section 11 (the language-block gate itself, #323) must resolve
+  // communication_language to English regardless of what THIS MACHINE's own
+  // real .claude/agent_config.md happens to say (field-notes.md's own
+  // "self-contained, no dependency on the machine's real file" bar) —
+  // tools/lib/language-config.cjs reads this env var VERBATIM, never
+  // falling back to a real cwd-relative file once it is set.
+  const NO_AGENT_CONFIG = path.join(workDir, 'agent-config-absent.md');
+  process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
 
   // =====================================================================
   // 1. status_transition: legal + illegal, per item type.
@@ -440,6 +520,43 @@ async function main() {
     assertEq('coupling-status-transition-add-labels', b.add_labels, 'issue::resolved');
     assertEq('coupling-status-transition-remove-labels', b.remove_labels, 'issue::planned');
   }
+
+  // =====================================================================
+  // 2a. status_transition: resuming out of status::awaiting-answer removes
+  // handoff::answered in the SAME PUT, coupled (#341) — mirrors
+  // handoff_accept's own handoff::done coupling below, for the opposite
+  // direction of the park mechanic.
+  // =====================================================================
+  requestLog.length = 0;
+  const resumeWithAnswered = await statusTransition.handler({ iid: 105, to: 'status::impl', parkedFrom: 'status::impl' });
+  assertTrue('resume-with-answered-ok', resumeWithAnswered.isError === false, JSON.stringify(resumeWithAnswered));
+  const resumeWithAnsweredPuts = requestsMatching('PUT', /\/issues\/105$/);
+  assertEq('resume-with-answered-exactly-one-put', resumeWithAnsweredPuts.length, 1);
+  if (resumeWithAnsweredPuts.length === 1) {
+    const b = resumeWithAnsweredPuts[0].body;
+    assertEq('resume-with-answered-add-labels', b.add_labels, 'status::impl');
+    const removed = String(b.remove_labels || '').split(',').sort();
+    assertEq('resume-with-answered-remove-labels', removed.join(','), ['handoff::answered', 'status::awaiting-answer'].sort().join(','));
+  }
+  assertTrue('resume-with-answered-handoff-gone', !items.get(105).labels.has('handoff::answered'), Array.from(items.get(105).labels).join(','));
+  assertTrue('resume-with-answered-park-gone', !items.get(105).labels.has('status::awaiting-answer'), Array.from(items.get(105).labels).join(','));
+  assertTrue('resume-with-answered-now-impl', items.get(105).labels.has('status::impl'), Array.from(items.get(105).labels).join(','));
+
+  // Same resume, but handoff::answered was never set (the quick-action-
+  // forgotten case, or the Architect resuming a still-waiting Task by hand):
+  // still exactly one PUT, still names handoff::answered in remove_labels
+  // (a harmless no-op — GitLab ignores removing an absent label), never a
+  // refusal.
+  requestLog.length = 0;
+  const resumeWithoutAnswered = await statusTransition.handler({ iid: 106, to: 'status::impl', parkedFrom: 'status::impl' });
+  assertTrue('resume-without-answered-ok', resumeWithoutAnswered.isError === false, JSON.stringify(resumeWithoutAnswered));
+  const resumeWithoutAnsweredPuts = requestsMatching('PUT', /\/issues\/106$/);
+  assertEq('resume-without-answered-exactly-one-put', resumeWithoutAnsweredPuts.length, 1);
+  if (resumeWithoutAnsweredPuts.length === 1) {
+    const removed = String(resumeWithoutAnsweredPuts[0].body.remove_labels || '').split(',').sort();
+    assertEq('resume-without-answered-remove-labels', removed.join(','), ['handoff::answered', 'status::awaiting-answer'].sort().join(','));
+  }
+  assertTrue('resume-without-answered-now-impl', items.get(106).labels.has('status::impl'), Array.from(items.get(106).labels).join(','));
 
   // =====================================================================
   // 3. handoff_accept: single-request coupling.
@@ -516,10 +633,12 @@ async function main() {
   assertTrue('block-happy-now-blocked', items.get(40).labels.has('blocked'), Array.from(items.get(40).labels).join(','));
 
   // =====================================================================
-  // 6. handoff_signal on someone else's Task refused (permission layer).
+  // 6. FINAL, #335: handoff_signal on someone else's Task is ALLOWED, not
+  //    refused — narrowHandoffOwnTaskOnly no longer exists at all (deleted,
+  //    not merely unwired — policy.cjs's own comment where it used to live).
   // =====================================================================
   const misdirectedHandoff = policy.checkToolPermission('coder', 'handoff_signal', { taskIid: 999 }, { ownTaskIid: 31 });
-  assertTrue('handoff-signal-wrong-task-refused', misdirectedHandoff.ok === false, JSON.stringify(misdirectedHandoff));
+  assertTrue('handoff-signal-wrong-task-allowed-narrowing-not-enforced', misdirectedHandoff.ok === true, JSON.stringify(misdirectedHandoff));
   const ownHandoffPermission = policy.checkToolPermission('coder', 'handoff_signal', { taskIid: 31 }, { ownTaskIid: 31 });
   assertTrue('handoff-signal-own-task-allowed', ownHandoffPermission.ok === true, JSON.stringify(ownHandoffPermission));
 
@@ -548,6 +667,56 @@ async function main() {
 
   const handoffViaAdd = await labelAdd.handler({ iid: 41, label: 'handoff::done' });
   assertTrue('label-add-handoff-refused', handoffViaAdd.isError === true, JSON.stringify(handoffViaAdd));
+
+  // =====================================================================
+  // 7a. #345 — EVERY structural family refused through BOTH label_add and
+  // label_remove, via the ONE canonical source (structuralFamilyOf,
+  // tools/lib/user-label-guard.cjs) work_item_create/work_item_update now
+  // consult too. label_add/label_remove already refused all of these
+  // correctly before #345 (this file's own case 7 above already proved
+  // status::/blocked/handoff:: through label_add, and repo:: through
+  // label_remove below) — this loop closes the coverage gap on the
+  // REMAINING families (kind::/issue::/review::/qa::) neither tool had an
+  // assertion for anywhere in this repository before now, and pins the
+  // full set through both tools in one place.
+  // =====================================================================
+  const structuralFamilyLabels = [
+    'kind::chore',
+    'status::impl',
+    'issue::planned',
+    'repo::agent-core',
+    'blocked',
+    'handoff::done',
+    'review::approved',
+    'qa::passed',
+  ];
+  for (const structuralLabel of structuralFamilyLabels) {
+    requestLog.length = 0;
+    const addRes = await labelAdd.handler({ iid: 41, label: structuralLabel });
+    assertTrue(
+      'label-add-structural-family-refused-' + structuralLabel,
+      addRes.isError === true,
+      'expected label_add to refuse "' + structuralLabel + '" — got: ' + JSON.stringify(addRes),
+    );
+    assertEq(
+      'label-add-structural-family-no-put-' + structuralLabel,
+      requestsMatching('PUT', /\/issues\/41$/).length,
+      0,
+    );
+
+    requestLog.length = 0;
+    const removeRes = await labelRemove.handler({ iid: 41, label: structuralLabel });
+    assertTrue(
+      'label-remove-structural-family-refused-' + structuralLabel,
+      removeRes.isError === true,
+      'expected label_remove to refuse "' + structuralLabel + '" — got: ' + JSON.stringify(removeRes),
+    );
+    assertEq(
+      'label-remove-structural-family-no-put-' + structuralLabel,
+      requestsMatching('PUT', /\/issues\/41$/).length,
+      0,
+    );
+  }
 
   // follow-up (#269): a PROVENANCE marker, not a user label — label_add must
   // refuse it exactly like the structural families above, since attaching it
@@ -731,6 +900,216 @@ async function main() {
   assertTrue('mr-label-verify-remove-refused', mrLabelRemoveRefused.isError === true, JSON.stringify(mrLabelRemoveRefused));
   assertEq('mr-label-verify-remove-no-put-sent', requestsMatching('PUT', /\/merge_requests\/70$/).length, 0);
 
+  // =====================================================================
+  // 11. Issue-intake language-block gate (#323) — tools/lib/language-config.cjs
+  //     plus status-transition.cjs's own ADDITIONAL check. Offline scratch
+  //     agent_config.md files, never this machine's real one (the env-var
+  //     override set at the top of main() is swapped per case below and
+  //     restored to NO_AGENT_CONFIG afterward, so every other scenario in
+  //     this file stays unaffected by whichever value this block leaves
+  //     behind).
+  // =====================================================================
+  const RU_AGENT_CONFIG = path.join(workDir, 'agent-config-ru.md');
+  fs.writeFileSync(RU_AGENT_CONFIG, '    communication_language: ru\n', 'utf8');
+  const EMPTY_KEY_AGENT_CONFIG = path.join(workDir, 'agent-config-empty-key.md');
+  fs.writeFileSync(EMPTY_KEY_AGENT_CONFIG, '    communication_language:\n', 'utf8');
+  const UNRECOGNIZED_AGENT_CONFIG = path.join(workDir, 'agent-config-unrecognized.md');
+  fs.writeFileSync(UNRECOGNIZED_AGENT_CONFIG, '    communication_language: bananas123\n', 'utf8');
+
+  // 11a. Non-English project, no block: refused on BOTH legal edges out of
+  // issue::backlog — and the refusal names its own rule. A refused call
+  // never mutates the item, so the same fixture is reused for both edges.
+  process.env.MCP_GITLAB_AGENT_CONFIG = RU_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateNoBlockToPlanned = await statusTransition.handler({ iid: 90, to: 'issue::planned' });
+  assertTrue('language-gate-no-block-to-planned-refused', gateNoBlockToPlanned.isError === true, JSON.stringify(gateNoBlockToPlanned));
+  assertTrue(
+    'language-gate-no-block-to-planned-names-rule',
+    /issue-intake-language-block/.test(textOf(gateNoBlockToPlanned)),
+    textOf(gateNoBlockToPlanned),
+  );
+  assertTrue(
+    'language-gate-no-block-to-planned-mentions-work-item-update',
+    /work_item_update/.test(textOf(gateNoBlockToPlanned)),
+    textOf(gateNoBlockToPlanned),
+  );
+  assertEq('language-gate-no-block-to-planned-no-put-sent', requestsMatching('PUT', /\/issues\/90$/).length, 0);
+  assertTrue('language-gate-no-block-still-backlog', items.get(90).labels.has('issue::backlog'), Array.from(items.get(90).labels).join(','));
+
+  requestLog.length = 0;
+  const gateNoBlockToResolved = await statusTransition.handler({ iid: 90, to: 'issue::resolved' });
+  assertTrue('language-gate-no-block-to-resolved-refused', gateNoBlockToResolved.isError === true, JSON.stringify(gateNoBlockToResolved));
+  assertEq('language-gate-no-block-to-resolved-no-put-sent', requestsMatching('PUT', /\/issues\/90$/).length, 0);
+
+  // 11b. Non-English project, block already present: allowed, one PUT.
+  requestLog.length = 0;
+  const gateHasBlock = await statusTransition.handler({ iid: 91, to: 'issue::planned' });
+  assertTrue('language-gate-has-block-ok', gateHasBlock.isError === false, JSON.stringify(gateHasBlock));
+  assertEq('language-gate-has-block-exactly-one-put', requestsMatching('PUT', /\/issues\/91$/).length, 1);
+  assertTrue('language-gate-has-block-now-planned', items.get(91).labels.has('issue::planned'), Array.from(items.get(91).labels).join(','));
+
+  // 11c. English project, no block, three fallback paths: all allowed.
+  process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG; // absent file
+  requestLog.length = 0;
+  const gateEnglishNoFile = await statusTransition.handler({ iid: 96, to: 'issue::planned' });
+  assertTrue('language-gate-english-no-file-ok', gateEnglishNoFile.isError === false, JSON.stringify(gateEnglishNoFile));
+  assertEq('language-gate-english-no-file-exactly-one-put', requestsMatching('PUT', /\/issues\/96$/).length, 1);
+
+  process.env.MCP_GITLAB_AGENT_CONFIG = EMPTY_KEY_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateEnglishEmptyKey = await statusTransition.handler({ iid: 97, to: 'issue::planned' });
+  assertTrue('language-gate-english-empty-key-ok', gateEnglishEmptyKey.isError === false, JSON.stringify(gateEnglishEmptyKey));
+  assertEq('language-gate-english-empty-key-exactly-one-put', requestsMatching('PUT', /\/issues\/97$/).length, 1);
+
+  process.env.MCP_GITLAB_AGENT_CONFIG = UNRECOGNIZED_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateEnglishUnrecognized = await statusTransition.handler({ iid: 98, to: 'issue::planned' });
+  assertTrue('language-gate-english-unrecognized-ok', gateEnglishUnrecognized.isError === false, JSON.stringify(gateEnglishUnrecognized));
+  assertEq('language-gate-english-unrecognized-exactly-one-put', requestsMatching('PUT', /\/issues\/98$/).length, 1);
+
+  // 11d. Non-English project, no block, but already PAST the entry state
+  // (issue::planned) — the gate is scoped to leaving issue::backlog only;
+  // it must not fire here.
+  process.env.MCP_GITLAB_AGENT_CONFIG = RU_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gatePastEntryState = await statusTransition.handler({ iid: 99, to: 'issue::resolved' });
+  assertTrue('language-gate-past-entry-state-ok', gatePastEntryState.isError === false, JSON.stringify(gatePastEntryState));
+  assertEq('language-gate-past-entry-state-exactly-one-put', requestsMatching('PUT', /\/issues\/99$/).length, 1);
+
+  // 11e. Non-English project, Task's own status::* is never gated.
+  requestLog.length = 0;
+  const gateTaskUngated = await statusTransition.handler({ iid: 100, to: 'status::planning' });
+  assertTrue('language-gate-task-ungated-ok', gateTaskUngated.isError === false, JSON.stringify(gateTaskUngated));
+  assertEq('language-gate-task-ungated-exactly-one-put', requestsMatching('PUT', /\/issues\/100$/).length, 1);
+
+  // 11f. rework r1 (#323): the two shapes the original test set missed —
+  // both pin/prove tools/lib/language-config.cjs's own resolution directly
+  // through the gate that consumes it.
+
+  // Minor (self-resolved by the Reviewer): a regional English subtag
+  // ("en-US") is valid token SHAPE by this file's own documented rule
+  // (see its header — "pt-BR"/"zh-Hans" are cited as valid subtag
+  // examples) and is unambiguously English. Before the fix this fell
+  // through ENGLISH_TOKENS's exact match, resolved isEnglish:false, and
+  // wrongly armed the gate on an English project; the fix compares on the
+  // base subtag instead. Allowed, one PUT — same shape as 11c above.
+  const EN_US_AGENT_CONFIG = path.join(workDir, 'agent-config-en-us.md');
+  fs.writeFileSync(EN_US_AGENT_CONFIG, '    communication_language: en-US\n', 'utf8');
+  process.env.MCP_GITLAB_AGENT_CONFIG = EN_US_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateEnglishRegionalSubtag = await statusTransition.handler({ iid: 101, to: 'issue::planned' });
+  assertTrue(
+    'language-gate-en-us-subtag-ok',
+    gateEnglishRegionalSubtag.isError === false,
+    JSON.stringify(gateEnglishRegionalSubtag),
+  );
+  assertEq('language-gate-en-us-subtag-exactly-one-put', requestsMatching('PUT', /\/issues\/101$/).length, 1);
+
+  // Major: a plausible-looking but non-existent language token ("zz") is
+  // shape-valid (LANGUAGE_TOKEN_RE accepts any 2+-letter run) and is NOT
+  // English, so it is treated as "recognized non-English" and arms the
+  // gate for a language that does not exist — a deliberate, documented
+  // departure from manifesto.md §0's strict fallback (see
+  // language-config.cjs's own header, "KNOWN, DELIBERATE DEPARTURE FROM
+  // §0"), never a silent one. This pins that accepted trade-off: the call
+  // is refused exactly like a real non-English project with no block
+  // (11a above), not silently allowed the way §0's letter alone would
+  // require. Distinguishing a real-but-unlisted language from a
+  // plausible fake one needs a closed ISO-639 table this module was
+  // written to avoid owning (see the same header comment) — narrowing to
+  // this repository's own en/ru vocabulary was rejected instead, since
+  // this file ships to every consumer via core/ and a consumer's own
+  // language is legitimately anything real.
+  const ZZ_AGENT_CONFIG = path.join(workDir, 'agent-config-zz.md');
+  fs.writeFileSync(ZZ_AGENT_CONFIG, '    communication_language: zz\n', 'utf8');
+  process.env.MCP_GITLAB_AGENT_CONFIG = ZZ_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gatePlausibleFakeLanguage = await statusTransition.handler({ iid: 102, to: 'issue::planned' });
+  assertTrue(
+    'language-gate-plausible-fake-language-refused',
+    gatePlausibleFakeLanguage.isError === true,
+    JSON.stringify(gatePlausibleFakeLanguage),
+  );
+  assertTrue(
+    'language-gate-plausible-fake-language-names-rule',
+    /issue-intake-language-block/.test(textOf(gatePlausibleFakeLanguage)),
+    textOf(gatePlausibleFakeLanguage),
+  );
+  assertEq('language-gate-plausible-fake-language-no-put-sent', requestsMatching('PUT', /\/issues\/102$/).length, 0);
+  assertTrue(
+    'language-gate-plausible-fake-language-still-backlog',
+    items.get(102).labels.has('issue::backlog'),
+    Array.from(items.get(102).labels).join(','),
+  );
+
+  // 11g. rework r2 (#323): the reviewer proved, with `node` against the
+  // actual regex, that rework r1's own safety claim ("always a spurious
+  // refusal, never a silently-skipped required block") was false for a
+  // value that fails LANGUAGE_TOKEN_RE outright — it falls into the OLDER
+  // "unrecognized -> English" fallback instead, and the gate never fires
+  // for a genuinely non-English project. `ru_RU` (POSIX underscore locale
+  // notation) is exactly that case: before this rework the regex accepted
+  // only a single hyphenated subtag, so `ru_RU` failed the shape test,
+  // resolved isEnglish:true, and the gate wrongly allowed the call through
+  // with no block. LANGUAGE_TOKEN_RE now accepts `_` as an alternate
+  // separator, so this is recognized non-English and refused exactly like
+  // the plain `ru` case (11a above).
+  const RU_UNDERSCORE_AGENT_CONFIG = path.join(workDir, 'agent-config-ru-underscore.md');
+  fs.writeFileSync(RU_UNDERSCORE_AGENT_CONFIG, '    communication_language: ru_RU\n', 'utf8');
+  process.env.MCP_GITLAB_AGENT_CONFIG = RU_UNDERSCORE_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateRuUnderscore = await statusTransition.handler({ iid: 103, to: 'issue::planned' });
+  assertTrue(
+    'language-gate-ru-underscore-refused',
+    gateRuUnderscore.isError === true,
+    JSON.stringify(gateRuUnderscore),
+  );
+  assertTrue(
+    'language-gate-ru-underscore-names-rule',
+    /issue-intake-language-block/.test(textOf(gateRuUnderscore)),
+    textOf(gateRuUnderscore),
+  );
+  assertEq('language-gate-ru-underscore-no-put-sent', requestsMatching('PUT', /\/issues\/103$/).length, 0);
+  assertTrue(
+    'language-gate-ru-underscore-still-backlog',
+    items.get(103).labels.has('issue::backlog'),
+    Array.from(items.get(103).labels).join(','),
+  );
+
+  // Same defect, second real shape: `zh-Hans-CN`, a full three-part BCP-47
+  // language+script+region tag. This file's own header already cited
+  // `zh-Hans` (two parts) as valid shape — the region-qualified three-part
+  // form is the expected next step for the same real language, not an edge
+  // case. Before this rework the regex allowed at most ONE subtag group, so
+  // the three-part form failed the shape test and silently fell through to
+  // English, exactly the same silent-skip bug as the underscore case above.
+  const ZH_HANS_CN_AGENT_CONFIG = path.join(workDir, 'agent-config-zh-hans-cn.md');
+  fs.writeFileSync(ZH_HANS_CN_AGENT_CONFIG, '    communication_language: zh-Hans-CN\n', 'utf8');
+  process.env.MCP_GITLAB_AGENT_CONFIG = ZH_HANS_CN_AGENT_CONFIG;
+  requestLog.length = 0;
+  const gateZhHansCn = await statusTransition.handler({ iid: 104, to: 'issue::planned' });
+  assertTrue(
+    'language-gate-zh-hans-cn-refused',
+    gateZhHansCn.isError === true,
+    JSON.stringify(gateZhHansCn),
+  );
+  assertTrue(
+    'language-gate-zh-hans-cn-names-rule',
+    /issue-intake-language-block/.test(textOf(gateZhHansCn)),
+    textOf(gateZhHansCn),
+  );
+  assertEq('language-gate-zh-hans-cn-no-put-sent', requestsMatching('PUT', /\/issues\/104$/).length, 0);
+  assertTrue(
+    'language-gate-zh-hans-cn-still-backlog',
+    items.get(104).labels.has('issue::backlog'),
+    Array.from(items.get(104).labels).join(','),
+  );
+
+  // Restore the "absent" default so nothing below (there is nothing below
+  // today, but a future addition should not have to remember this) is
+  // affected by whichever config this section left active.
+  process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
+
   server.close();
 
   if (failCount > 0) {
@@ -743,10 +1122,20 @@ async function main() {
     'OK: all mcp-gitlab-status.test.sh cases passed (status_transition legal/illegal per type, single-request ' +
       'coupling for status_transition and handoff_accept, item_unblock refused on open internal dependency and ' +
       'deferred (not performed) on an external reference, item_block/item_unblock/handoff_signal happy paths, ' +
-      'handoff_signal on someone else\'s Task refused by the permission layer, structural labels refused through ' +
-      'label_add/label_remove, follow-up refused through label_add/label_remove as a provenance marker (#269), ' +
+      'handoff_signal on someone else\'s Task ALLOWED by the permission layer (own-Task narrowing permanently not ' +
+      'enforced, #335), structural labels refused through ' +
+      'label_add/label_remove, EVERY structural family (kind::/status::/issue::/repo::/blocked/handoff::/' +
+      'review::/qa::) refused through both label_add and label_remove via the one canonical source (#345), ' +
+      'follow-up refused through label_add/label_remove as a provenance marker (#269), ' +
       'label_add/label_remove user-label happy paths, item_close/item_reopen single-request coupling and their ' +
-      'own refusals, mr_label_verify happy path and add-only refusal)\n',
+      'own refusals, mr_label_verify happy path and add-only refusal, status_transition\'s Issue-intake ' +
+      'language-block gate (#323) on both edges out of issue::backlog, allowed with a block or in an English ' +
+      'project (all three fallback paths), scoped to the entry state only, and never gating a Task; rework r1 ' +
+      '(#323): an en-US regional English subtag is allowed and a plausible-but-non-existent language token ' +
+      '(zz) is refused, pinning language-config.cjs\'s documented departure from manifesto.md §0; rework r2 ' +
+      '(#323): ru_RU (POSIX underscore locale notation) and zh-Hans-CN (three-part BCP-47 language+script+' +
+      'region) are both recognized non-English and refused, pinning the widened LANGUAGE_TOKEN_RE against the ' +
+      'silent-skip gap the reviewer proved against the pre-widening regex)\n',
   );
 }
 

@@ -127,6 +127,45 @@
  * (over-cautious, never under-catching) direction every heuristic in this
  * module already leans toward.
  *
+ * Here-doc body SURFACING, whole (#357, closing tooling/hooks/
+ * commit-message-guard.cjs's own blind spot to the `cat > <file> <<'EOF'
+ * ... EOF && git commit -F <file>` idiom `.claude/field-notes.md` §8 itself
+ * recommends): distinct from the `$(...)`/backtick surfacing above, which
+ * only pulls a SUBSTITUTION found INSIDE a body back out. This is the body
+ * TEXT ITSELF, for every here-doc, quoted or not — `tokenize()` now also
+ * records, in encounter order, `{delim, quoted, body, precedingWords}` for
+ * each one it consumes, attached as `tokens.heredocs` (a non-index own
+ * property, exactly like `tokens.substitutions` — every existing caller
+ * that indexes/iterates/`JSON.stringify()`s `tokens` is unaffected).
+ * `collectHeredocs(tokens)` below is the one-line accessor, parallel to
+ * `collectSubstitutions()`. `body` is the exact source slice between the
+ * opening line and the terminator line (terminator excluded), for BOTH the
+ * quoted and unquoted case — unlike the substitution-surfacing feature
+ * above, a caller wanting the body TEXT itself needs it regardless of
+ * whether its own expansions were suppressed; a caller that also cares
+ * about expansion inside it already has `collectSubstitutions()` for that
+ * half. `precedingWords` is the escape-processed `value` of every word
+ * token belonging to the SAME still-open simple command as the `<<`/`<<-`
+ * operator itself — i.e. exactly the words `groupSegments()` would put in
+ * this here-doc's own segment, captured at the moment the operator is
+ * recognized (after an explicit `flushWord()`, so a word glued directly
+ * onto the operator with no separating space, e.g. `cat >file<<EOF`, is
+ * included too). It exists for exactly one purpose so far: a caller
+ * matching a `>`/`>>` redirect TARGET against something else it already
+ * knows the literal text of (`commit-message-guard.cjs`'s own
+ * `extractHeredocRedirectTarget()`) without re-deriving segment-cutting
+ * logic a second time — `wordsSinceLastOpValues()` below computes it by
+ * scanning backward from the in-progress `tokens` array for the last `op`
+ * entry, the same boundary `groupSegments()` itself cuts at, so the two can
+ * never disagree about where one simple command ends and the next begins.
+ * Deliberately NOT itself a redirect-target parser: this module has no
+ * concept of "the target of a `>`" at all (`>`/`>>` are not recognized
+ * operators here — see `tryParseHeredocStart()`'s own comment on why a
+ * plain redirect character is not this tokenizer's concern); it hands a
+ * caller the raw word list for the surrounding simple command and lets that
+ * caller's OWN heuristic decide what, if anything, looks like a redirect
+ * target in it.
+ *
  * Deliberately still a heuristic, not a shell parser, and the following
  * are known, accepted gaps rather than oversights: no variable expansion,
  * no alias/function resolution, no `&`-backgrounding reordering (segments
@@ -439,13 +478,15 @@ function tryParseHeredocStart(command, startIdx) {
  * matching line before the end of the string) consumes straight to the end
  * of the string — the fail-open direction — and no further queued here-doc
  * has anything left to consume. Returns the index to resume tokenizing
- * from.
+ * from. `heredocsOut` (#357) receives one `{delim, quoted, body,
+ * precedingWords}` record per queued here-doc, terminated or not — see the
+ * module header, "Here-doc body SURFACING, whole".
  */
-function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions) {
+function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions, heredocsOut) {
   const n = command.length;
   let i = afterNewlineIdx;
   for (let k = 0; k < pending.length; k++) {
-    const { delim, stripTabs, quoted } = pending[k];
+    const { delim, stripTabs, quoted, precedingWords } = pending[k];
     const isLast = k === pending.length - 1;
     const bodyStart = i; // #316 — remember where THIS here-doc's own body begins
     for (;;) {
@@ -460,6 +501,9 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions) 
         // terminator line, so [bodyStart, i) is exactly the body content,
         // excluding the terminator line itself.
         if (!quoted) scanForSubstitutions(command, bodyStart, i, substitutions);
+        // #357 — the body TEXT itself, quoted or not (see the module
+        // header, "Here-doc body SURFACING, whole").
+        heredocsOut.push({ delim, quoted, body: command.slice(bodyStart, i), precedingWords: precedingWords || [] });
         if (nlIdx === -1) {
           i = n; // terminator was itself the last line, no trailing newline
         } else if (isLast) {
@@ -475,6 +519,7 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions) 
         // of the string, the same fail-open-toward-checking-more direction
         // as everywhere else in this module.
         if (!quoted) scanForSubstitutions(command, bodyStart, n, substitutions);
+        heredocsOut.push({ delim, quoted, body: command.slice(bodyStart, n), precedingWords: precedingWords || [] });
         i = n;
         break;
       }
@@ -483,6 +528,31 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions) 
     if (i >= n) break; // nothing left on which any remaining queued here-doc could match
   }
   return i;
+}
+
+/**
+ * Scans `tokens` (the in-progress token array `tokenize()` has built SO
+ * FAR) backward for the last `{type: 'op', ...}` entry and returns the
+ * escape-processed `value` of every `{type: 'word', ...}` entry after it,
+ * in order — exactly the word list `groupSegments()` would later put in the
+ * STILL-OPEN simple command at this point, without re-deriving
+ * `groupSegments()`'s own cutting logic a second time (#357; see the
+ * module header, "Here-doc body SURFACING, whole", for why a here-doc
+ * needs this and what it is used for).
+ */
+function wordsSinceLastOpValues(tokens) {
+  let start = 0;
+  for (let k = tokens.length - 1; k >= 0; k--) {
+    if (tokens[k].type === 'op') {
+      start = k + 1;
+      break;
+    }
+  }
+  const out = [];
+  for (let k = start; k < tokens.length; k++) {
+    if (tokens[k].type === 'word') out.push(tokens[k].value);
+  }
+  return out;
 }
 
 /**
@@ -498,8 +568,9 @@ function tokenize(command) {
   // names the position of whichever char actually opens the next word,
   // regardless of which branch (quote, backslash, substitution, plain char)
   // turns out to be the one that does it.
-  let pendingHeredocs = []; // queued {delim, stripTabs, quoted} entries awaiting their bodies
+  let pendingHeredocs = []; // queued {delim, stripTabs, quoted, precedingWords} entries awaiting their bodies
   const substitutions = []; // #316 — every $(...)/backtick body surfaced at THIS level, in order
+  const heredocs = []; // #357 — every here-doc's own {delim, quoted, body, precedingWords}, in order
   const n = command.length;
   let i = 0;
 
@@ -658,7 +729,7 @@ function tokenize(command) {
     // transition), exactly like a POSIX shell treats it.
     if (c === '\n') {
       if (pendingHeredocs.length) {
-        i = consumeHeredocBodies(command, i + 1, pendingHeredocs, substitutions);
+        i = consumeHeredocBodies(command, i + 1, pendingHeredocs, substitutions, heredocs);
         pendingHeredocs = [];
         continue;
       }
@@ -722,7 +793,12 @@ function tokenize(command) {
       const heredoc = tryParseHeredocStart(command, i);
       if (heredoc) {
         flushWord();
-        pendingHeredocs.push({ delim: heredoc.delim, stripTabs: heredoc.stripTabs, quoted: heredoc.quoted });
+        // #357 — captured AFTER flushWord() so a word glued directly onto
+        // the operator (`cat >file<<EOF`, no separating space) is already
+        // in `tokens` and therefore included — see the module header,
+        // "Here-doc body SURFACING, whole".
+        const precedingWords = wordsSinceLastOpValues(tokens);
+        pendingHeredocs.push({ delim: heredoc.delim, stripTabs: heredoc.stripTabs, quoted: heredoc.quoted, precedingWords });
         i = heredoc.nextIndex;
         continue;
       }
@@ -752,6 +828,9 @@ function tokenize(command) {
   // `collectSubstitutions()` below is the one accessor a caller actually
   // uses. See this module's own header, "Substitution surfacing".
   tokens.substitutions = substitutions;
+  // #357 — attach the surfaced here-doc list the same additive way; see
+  // this module's own header, "Here-doc body SURFACING, whole".
+  tokens.heredocs = heredocs;
   return tokens;
 }
 
@@ -808,10 +887,21 @@ function collectSubstitutions(tokens) {
   return (tokens && tokens.substitutions) || [];
 }
 
+/**
+ * Returns every here-doc `{delim, quoted, body, precedingWords}` record
+ * `tokenize()` surfaced for this command text, in encounter order — see
+ * this module's own header, "Here-doc body SURFACING, whole" (#357), for
+ * the full account of what each field means and its known limits.
+ */
+function collectHeredocs(tokens) {
+  return (tokens && tokens.heredocs) || [];
+}
+
 module.exports = {
   ENV_ASSIGN_RE,
   tokenize,
   groupSegments,
   commandBasename,
   collectSubstitutions,
+  collectHeredocs,
 };

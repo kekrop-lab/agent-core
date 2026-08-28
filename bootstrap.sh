@@ -94,7 +94,7 @@
 #      on every run) and prunes its vendored `ci/*.yml` files for free too
 #      (step 3's ordinary stale-file removal, same as any other file of a
 #      dropped layer — no special-cased code needed for either), plus
-#      the eight hook entries in <target>/.claude/settings.json pointing at the
+#      the nine hook entries in <target>/.claude/settings.json pointing at the
 #      vendored .claude/tooling/hooks/ scripts — EXCEPT gitlab-fence.cjs and
 #      its file-tool sibling gitlab-secrets-file-fence.cjs (#273), which are
 #      wired only when the target itself has a committed .mcp.json
@@ -118,7 +118,7 @@
 #      decision for the target directory, which no file can seed) — PLUS the
 #      top-level
 #      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the eight hook entries,
+#      subagent-status-line.cjs renderer, same as the nine hook entries,
 #      unless the consumer has already pointed that key at a command of its
 #      own — that customization is left untouched), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
@@ -1587,6 +1587,18 @@ const COMMIT_MESSAGE_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-message-guard.cjs"',
   statusMessage: 'commit-message-guard (deny a git commit whose message carries a closing keyword)',
 };
+// worktree-isolation-guard.cjs (#356) — wired UNCONDITIONALLY, same reasoning
+// as BASH_HOST_GUARD/COMMIT_MESSAGE_GUARD above: it has nothing to do with
+// MCP adoption either way (it protects the shared checkout's own branch
+// state via plain `git`, gitlab-fence.cjs's own one carve-out), so there is
+// no "adopted the replacement" condition to gate on. See that hook's own
+// header comment for the full rationale.
+const WORKTREE_ISOLATION_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs"',
+  statusMessage: 'worktree-isolation-guard (deny a dispatched role\'s checkout/switch/stash/reset/branch -f on the shared checkout)',
+};
 const GITLAB_FENCE = {
   type: 'command',
   shell: 'bash',
@@ -1610,7 +1622,7 @@ const GITLAB_SECRETS_FILE_FENCE = {
 // Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
 // key (like `statusLine`), not an array a consumer could have several of.
 // Matched by the same "does the command mention our script" marker used for
-// the eight hook entries above, so a consumer's own unrelated customization
+// the nine hook entries above, so a consumer's own unrelated customization
 // (a command that does NOT mention subagent-status-line.cjs) survives a
 // re-vendor untouched — only a key that is absent, or already points at OUR
 // script, gets (re)written to the canonical value below.
@@ -1845,6 +1857,7 @@ upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Sk
 upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE_ISOLATION_GUARD, 'Bash');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized

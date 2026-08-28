@@ -4,10 +4,15 @@ Stack- and project-specific instances for the DevOps role in **this** repo. Swap
 file only on reuse — `SKILL.md` stays untouched.
 
 ## "Build system"
-* There is none in the ordinary sense: this repo ships markdown + one bash script (`bootstrap.sh`).
-  DevOps's mechanical surface here is CI (`.gitlab-ci.yml`) + the drift guard
-  (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually runs — see
-  `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
+* There is none in the ordinary sense: this repo ships markdown, shell (`bootstrap.sh`,
+  `tooling/*.sh`), and — since the `tooling/mcp-gitlab/` GitLab MCP server and its `tests/` oracle
+  suite landed — a Node/CommonJS surface too (`tooling/mcp-gitlab/**/*.cjs`, a handful of sibling
+  `tooling/*.cjs` tools, `scripts/*.cjs`, and `tests/**/*.test.sh` plus their `.cjs` fixtures). None of
+  it compiles: a `.cjs` file runs directly under `node`, with no `package.json`, no npm dependency and
+  no build/bundle step anywhere in the repository (`tooling/mcp-gitlab/server.cjs`'s and `gitlab.cjs`'s
+  own header comments say so explicitly). DevOps's mechanical surface here is CI (`.gitlab-ci.yml`) +
+  the drift guard (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually
+  runs — see `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
 
 ## `instructions-drift` CI job
 * `.gitlab-ci.yml` `instructions-drift` job (mirrors the consumers' own job of the same name):
@@ -21,9 +26,56 @@ file only on reuse — `SKILL.md` stays untouched.
   .claude/instructions.yml` green on a clean tree; a hand-edit of any vendored `.claude/*` file must
   turn it red; revert restores green. Run this locally before relying on the CI job.
 
+## The `tests/*.test.sh` verify jobs
+* This repo carries no compiler/lint tool, but it does carry a genuine, growing table-driven test
+  suite at the repository root, `tests/*.test.sh` (POSIX `sh`, a few `#!/usr/bin/env bash`), each one
+  exercising a specific `tooling/*.sh` script or `tooling/mcp-gitlab/**/*.cjs` module. `.gitlab-ci.yml`
+  runs each one as its own named `stage: verify` job — `sh tests/<name>.test.sh` (or `bash` for the
+  bash-shebang ones) — **with one deliberate exception**: `mcp-gitlab-test` is the sole job that globs,
+  `for t in tests/mcp-gitlab-*.test.sh; do sh "$t"; done`, so every file matching that one naming
+  pattern is picked up with no further `.gitlab-ci.yml` edit. **Every other new `tests/*.test.sh` file
+  needs its own new job added here** — in practice this is done about as often by whichever role's Task
+  adds the test file, in the same commit, as it is by DevOps separately (`coder/project_patterns.md`'s
+  "Wiring a new test file" has the actual commit examples on both sides); do not assume a new non-glob
+  test file runs on its own regardless of who wired it. Unifying every test file under one glob, the
+  way `mcp-gitlab-test` already does, is a known, tracked gap (#328) — not something to fold in as a
+  side effect of an unrelated change. **A new test file also needs the `tests/lib/mark-ran.sh` source
+  line and its job's own `artifacts:` stanza — see the next bullet.**
+* Node (`nodejs` via `apk add`) is installed on the jobs that need it — every `tooling/mcp-gitlab/`
+  test and a handful of sibling `tooling/*.cjs` oracles; `git` is installed on the jobs whose oracle
+  builds a scratch git repository (see each job's own header comment in `.gitlab-ci.yml` for the
+  per-job rationale — it is written there once per job, not duplicated here).
+* Clean-success signature: each job's own `OK: ...` line, distinct per test file — `.gitlab-ci.yml`'s
+  own per-job comment quotes the current one; do not hand-transcribe a second copy here that can drift.
+* **`check-tests-wired` (Task #333) proves every one of these files actually ran — by execution
+  evidence, never by reading `.gitlab-ci.yml` text, and it is no longer answerable locally before a
+  push.** Every `tests/*.test.sh` file sources `tests/lib/mark-ran.sh` at its own top (before any other
+  work, so a test that runs and then fails still leaves its marker), which writes a marker into
+  `tests/.markers/` (git-ignored). Every job above that invokes a test file publishes that directory as
+  a `when: always` artifact. A separate collector job, `check-tests-wired`, in its own `wire-check`
+  stage strictly after `verify` (not itself one of the `verify`-stage jobs above), runs
+  `node scripts/check-tests-wired.cjs` — a plain comparison of the collected marker set against the
+  real `tests/` directory listing — and fails the pipeline on any file with no marker. **A brand-new
+  `tests/*.test.sh` file that forgets the `mark-ran.sh` source line, or whose job forgets the
+  `artifacts:` stanza, fails this collector red (`unwired`) — loud, not a silent pass, and the point of
+  the model.** This replaced three earlier rounds of `.gitlab-ci.yml`-text inference (shell scanning,
+  then a hand-declared manifest, then a cross-checked manifest) that each closed one false-`wired`
+  vector and opened another; see `scripts/check-tests-wired.cjs`'s own header for the full history.
+  Unlike the rest of this suite, a bare local `node scripts/check-tests-wired.cjs` run — with no prior
+  full run of the suite that would have generated real markers — reports every file `unwired`, which is
+  the accepted, honest cost of this model, not a defect to work around.
+
 ## Compiler / lint gate
-* N/A — no compiled artifacts. The closest analogue would be a shellcheck/markdown-lint pass, which
-  this repo does not yet run; do not invent one that isn't wired.
+* N/A — no compiled artifacts, and still no shellcheck/markdown-lint/ESLint pass wired for either the
+  shell or the `.cjs` surface; do not invent one that isn't wired. The `tests/*.test.sh` suite above is
+  this repo's actual mechanical check for `tooling/`-level correctness — it is a test suite, not a
+  lint gate, but it is the nearest thing that actually runs per MR.
+* The **expensive leg** (`workflow.md` §5, `project_params.md` §4) is `scripts/contract-check.cjs`
+  (Task #289): asserts the hand-written GitLab HTTP fakes under `tests/mcp-gitlab-*.test.sh` still
+  match the shape/vocabulary the LIVE GitLab instance actually returns. It runs on a `vX.Y.Z` tag
+  pipeline and on a `chore/release-vX.Y.Z` branch pipeline (`.gitlab-ci.yml`'s `contract-check` job,
+  stage `publish`), never per ordinary MR — `scripts/**` and this job's CI wiring are DevOps's/the
+  Architect's surface, not the Coder's (`coder/project_patterns.md`'s "Off-limits").
 
 ## Release / version-bump recipe (SKILL §6)
 * N/A — no `${revision}`/build-file version to bump. A "release" here is a `git tag`, driven by the

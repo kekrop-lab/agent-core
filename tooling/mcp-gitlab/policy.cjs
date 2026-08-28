@@ -143,11 +143,14 @@
  *     from a role's own matrix entry is refused, so a brand-new tool added
  *     to the server later cannot silently widen any role's authority; only
  *     the Architect gets blanket access. `checkToolPermission` never learns
- *     the caller's role itself — the caller (the eventual server-side
- *     enforcement point, out of THIS Task's scope — see "Out of scope"
- *     below) supplies an already-resolved role string, exactly like every
- *     other validator here is handed already-parsed data rather than asked
- *     to go fetch it. Two Architect-only, illustrative tool names
+ *     the caller's role itself — the caller supplies an already-resolved
+ *     role string, exactly like every other validator here is handed
+ *     already-parsed data rather than asked to go fetch it. That caller was,
+ *     at the time this was written (#262), "the eventual server-side
+ *     enforcement point, out of THIS Task's scope" — a gap that stood for a
+ *     long time: `server.cjs` did not actually call this function on its
+ *     live "tools/call" path until #334 wired it in (`handleToolsCall`,
+ *     keyed on `MCP_GITLAB_ROLE`). Two Architect-only, illustrative tool names
  *     (`status_transition`, `mr_merge`) are deliberately named in
  *     TOOL_SUGGESTIONS despite not being registered by any tool module yet:
  *     they exist only so a refusal on them can name the Architect-only
@@ -1166,12 +1169,19 @@ const FULL_ACCESS_ROLES = ['architect'];
 // Reviewer finds its own threads to resolve, the Architect mines them),
 // exactly the same reasoning as mr_discussions's own counts-only sibling
 // immediately above.
+// #326 adds pipeline_jobs: listing one pipeline's own jobs (id, name,
+// stage, status, duration, web URL) mutates nothing, exactly like
+// pipeline_list/pipeline_get/job_log already sitting in this same list —
+// it exists to make job_log/job_retry's own jobId reachable at all, so it
+// gets the identical every-role-including-Runner read access those two
+// pipeline-level reads already have, not a narrower one.
 const READ_TOOLS = [
   'health',
   'branch_get',
   'branch_compare',
   'pipeline_list',
   'pipeline_get',
+  'pipeline_jobs',
   'job_log',
   'milestone_list',
   'milestone_get',
@@ -1227,6 +1237,11 @@ const ARCHITECT_ONLY_TOOLS = [
   // report_append_dispatch immediately above, over the same record.
   'report_patch_dispatch',
   'report_finalize',
+  // #344's report_correct_mined_fields: the only way to change a mined
+  // field on an ALREADY-finalized report — never a silent overwrite (see
+  // that tool's own header) — the same Architect-exclusive authority as
+  // report_finalize immediately above, over the same record.
+  'report_correct_mined_fields',
   'park_ask',
   'park_answer',
   'comment_post',
@@ -1303,41 +1318,93 @@ const ARCHITECT_ONLY_TOOLS = [
   'release_delete',
   'pipeline_retry',
   'job_retry',
+  // #322's sibling_issue_create: the one cross-project WRITE workflow.md §7
+  // grants at all is the Architect's own — filing a NEW Issue into a
+  // DIFFERENT project's tracker. No non-Architect role's ROLE_TOOL_MATRIX
+  // entry names it and it is absent from READ_TOOLS, so the same
+  // default-deny posture already governing every other name in this list
+  // covers it too; listed here so it is a documented, intentional inventory
+  // entry rather than a future edit "discovering" it missing by mistake.
+  'sibling_issue_create',
+  // #353's project_settings_get: reads a project's own live merge-gate/
+  // branch settings (merge_method, squash_option,
+  // remove_source_branch_after_merge, only_allow_merge_if_pipeline_succeeds,
+  // only_allow_merge_if_all_discussions_are_resolved, default_branch) — the
+  // re-check core/workflow.md §12 step 2 needs against project_params.md at
+  // every release cut, which is the Architect's own checklist step. No
+  // non-Architect role's ROLE_TOOL_MATRIX entry names it and it is absent
+  // from READ_TOOLS, on purpose: unlike the other read-only tools in that
+  // list, this one exists ONLY to serve an Architect-owned release step, not
+  // a fact any execution role needs day to day — a narrow, deliberately
+  // scoped read, never a generic "GET any project field" pass-through the
+  // fence exists to close (#248/#259's own doctrine: a missing operation is
+  // a missing TOOL, never grounds to open a general channel).
+  'project_settings_get',
 ];
 
 /**
- * Narrowing rule: an execution or review/QA role's `handoff_signal` call
- * must target the session's OWN Task — never another one (workflow.md §3's
- * single execution-role carve-out, "adding handoff::done to ... ITS OWN
- * Task"). `args.taskIid` is the call's own target; `context.ownTaskIid` is
- * the session's declared own-Task fact, supplied by the caller exactly like
- * `role` itself (never taken from `args`, so a call cannot simply claim to
- * be about its own Task by asserting a matching value where none exists).
+ * NO `narrowHandoffOwnTaskOnly` FUNCTION HERE — DELETED BY DESIGN (#335,
+ * closing the #334 rework r1 exemption). #334 rework r1 first wrote this
+ * rule ("`handoff_signal` may only target the session's OWN Task",
+ * workflow.md §3's execution-role carve-out) and left it defined-but-unwired
+ * because `checkToolPermission` had no `context.ownTaskIid` to consult.
+ * #335's own scope was to settle that exemption one way or the other rather
+ * than let it sit — this rule is deleted, not fixed, because there is no
+ * live fact this server could ever check it against, in a way
+ * `narrowResolveOwnThreadOnly` (kept, and now actually wired — see below)
+ * genuinely does not share:
+ *
+ *   - A GitLab MR thread's author is an INTRINSIC, GitLab-recorded property
+ *     of the THREAD ITSELF — `GET .../discussions/<id>` returns it
+ *     regardless of who asks or when, so the server can independently VERIFY
+ *     a claim about it (fetch the real note, read its real author, compare
+ *     to who is actually calling — see `resolveThreadAuthorRoleContext` in
+ *     `server.cjs`).
+ *   - "The session's own Task" has no GitLab-side counterpart at all. This
+ *     server resolves a caller's identity to a ROLE (`coder`, `reviewer`,
+ *     ...) — a fact fixed for the whole process lifetime and already fully
+ *     enforced by `ROLE_TOOL_MATRIX` itself — never to a Task iid, which
+ *     changes on every call and is never recorded anywhere GitLab-side as
+ *     "the Task this particular call is about". A dispatched sub-session
+ *     reuses the SAME per-role process across every Task that role is ever
+ *     handed over the process's lifetime, including concurrent Tasks in
+ *     separate worktrees under one role identity (`.claude/field-notes.md`
+ *     §11, §7) — there is no per-call slot for this fact to live in even in
+ *     principle, and a caller-supplied `context.ownTaskIid` would be exactly
+ *     the same kind of unverifiable claim `args.taskIid` already is:
+ *     checking one caller-supplied value against another proves nothing.
+ *   - The three candidates #335's own Task text asked to be weighed: (1) a
+ *     caller-claimed value the server verifies against the tracker — dead
+ *     on arrival here, per the point above, there is no tracker-side truth
+ *     to verify a Task-ownership claim against; (2) one server process per
+ *     dispatched ROLE — already true (`.mcp.json` registers a separate
+ *     `mcp-gitlab-<role>` server per role) and does not help: the unresolved
+ *     axis was never "which role", it was "which Task", and one process per
+ *     role is reused across every Task, and every concurrent worktree, that
+ *     role is ever dispatched to; (3) the rule belongs outside the server —
+ *     correct here. It already lives in SKILL.md §7 ("add ... to your OWN
+ *     Task") as the acting role's own discipline, backed by a real,
+ *     already-existing downstream safety net: `handoff_accept` is the
+ *     Architect's own deliberate, human-verified act — the Architect checks
+ *     the actual diff/report against the NAMED Task before ever advancing
+ *     its status, so a handoff signalled on the wrong Task is caught before
+ *     it has any consequence, never silently trusted through. A post-hoc
+ *     `resource_label_events` audit (the fourth option `check-status-
+ *     transitions.cjs` already models for a related class of breach) was
+ *     considered and rejected for the same underlying reason as candidate 1:
+ *     an audit needs an independent fact to compare against, and none
+ *     exists here — `check-status-transitions.cjs` catches an illegal
+ *     status EDGE because workflow.md §3's graph is itself the independent
+ *     fact; there is no graph of "which Task belongs to which dispatch" to
+ *     check a `handoff::done` add against.
+ *
+ * `ROLE_TOOL_MATRIX` below still maps `handoff_signal` to `null` for every
+ * role that carries it — the TOOL-level grant ("may this role call
+ * `handoff_signal` at all") is enforced; "only on its own Task" is, and
+ * stays, the acting role's own discipline plus the Architect's own review —
+ * never this server's job, not because nobody got round to it, but because
+ * this architecture gives the server no fact to enforce it with.
  */
-function narrowHandoffOwnTaskOnly(args, context) {
-  const targetTaskIid = args && args.taskIid;
-  if (targetTaskIid === undefined || targetTaskIid === null) {
-    return refuse('permission-narrow', 'handoff_signal requires a "taskIid" argument naming the target Task', {
-      args,
-    });
-  }
-  const ownTaskIid = context && context.ownTaskIid;
-  if (ownTaskIid === undefined || ownTaskIid === null) {
-    return refuse(
-      'permission-narrow',
-      'handoff_signal requires the session context to declare its own Task iid (ownTaskIid)',
-      { context },
-    );
-  }
-  if (String(targetTaskIid) !== String(ownTaskIid)) {
-    return refuse(
-      'permission-narrow',
-      `handoff_signal may only target the session's own Task (#${ownTaskIid}), not #${targetTaskIid}`,
-      { targetTaskIid, ownTaskIid },
-    );
-  }
-  return null;
-}
 
 /**
  * Narrowing rule: Coder / DevOps / Tech-Writer may create or update a
@@ -1365,19 +1432,49 @@ function narrowMrDraftOnly(args) {
  * could satisfy an `args.threadAuthorRole` check for ANY thread simply by
  * naming itself as that thread's author, making the rule vacuous as
  * originally coded. `context` is the trusted channel a narrowing rule reads
- * a caller-independent fact from, exactly like `context.ownTaskIid` in
- * narrowHandoffOwnTaskOnly above. Unlike `ownTaskIid` (a fixed, per-session
- * constant), which role authored a given thread varies per thread, so this
- * fact cannot be a static session property — the trusted caller (the
- * server-side wiring around `checkToolPermission`, out of THIS module's
- * scope: see the file header's "no network call" note and #250/#251) must
- * resolve it per call, BEFORE invoking this check, by fetching the target
- * discussion (`GET .../discussions/<id>`), reading its first note's author
- * username, and mapping that username to a role via this project's own
- * role -> username table (project_params.md §7's "Agent identities"), then
- * passing the result in as `context.threadAuthorRole`. This function itself
- * still makes no network call and does no lookup of its own — it only
- * refuses to trust the same fact when it arrives via `args` instead.
+ * a caller-independent fact from.
+ *
+ * WIRED INTO `ROLE_TOOL_MATRIX` (#335, replacing #334 rework r1's
+ * deliberate non-wiring). #334 rework r1 assumed this rule needed the exact
+ * same missing per-dispatch identity channel `narrowHandoffOwnTaskOnly`
+ * needed, and unwired both together with one shared rationale. #335 found
+ * that assumption wrong for THIS rule specifically: unlike "the session's
+ * own Task" (a fact with no GitLab-side counterpart at all — see the
+ * comment where `narrowHandoffOwnTaskOnly` used to live, just above), "who
+ * actually authored this specific thread" IS a GitLab-recorded fact,
+ * intrinsic to the thread itself and independent of any session/dispatch
+ * state — `GET .../discussions/<id>` returns the same real author no matter
+ * who asks or when. And the CALLING identity is independently knowable too,
+ * without any project-specific config: `GET /user`, authenticated with
+ * WHATEVER PAT this process is holding, returns exactly who that PAT
+ * belongs to, straight from GitLab. Comparing those two live facts —
+ * "who does GitLab say created this thread" vs. "who does GitLab say I
+ * am" — answers the question with NO caller-supplied claim anywhere in the
+ * chain, and needs no project-specific "username -> role" table (this
+ * project's own `PROJECT_CONFIG_SCHEMA`/`loadProjectConfig` above stay
+ * exactly as unused as before; a role's own username never has to be
+ * looked up to run this check, only compared for equality against another
+ * username fetched the same way). `server.cjs`'s own
+ * `resolveThreadAuthorRoleContext` does exactly this, BEFORE calling
+ * `checkToolPermission`, and sets `context.threadAuthorRole` to `role`
+ * itself when the two usernames match (trivially "yes, mine") or to the
+ * actual GitLab username of the real author when they do not (a more
+ * useful refusal message than a guessed role name, and this function
+ * neither needs nor assumes it is a recognized role string — see the
+ * inequality check below, which works identically either way). This
+ * function itself still makes no network call of its own (this module's
+ * own header, "no network call") — the two live reads happen in
+ * `server.cjs`, which is where a narrowing rule needing a genuinely
+ * per-call fact was always documented as having to resolve it (this
+ * doc-comment's own text, unchanged from before #335: "the trusted caller
+ * ... must resolve it per call, BEFORE invoking this check").
+ *
+ * A caller that omits `mrIid`/`discussionId` from `args`, or names a
+ * discussion GitLab cannot find, or hits any other lookup failure, gets NO
+ * `context.threadAuthorRole` at all (`server.cjs` fails that lookup CLOSED,
+ * never open) — this function's own "missing context" refusal below covers
+ * that case exactly as it always did; it is not a new failure mode this
+ * wiring introduces.
  */
 function narrowResolveOwnThreadOnly(args, context, role) {
   const threadAuthorRole = context && context.threadAuthorRole;
@@ -1432,11 +1529,31 @@ function narrowApprovalLabelOnly(args, context, role) {
 // function consulted after the tool-name match already succeeded. `reads`
 // gates every role that may call any tool in READ_TOOLS; Runner's own entry
 // has no `tools` beyond that.
+//
+// FINAL STATE, #335 (replacing #334 rework r1's shared "both unenforced,
+// for one shared reason" holding position — the two rules turned out NOT to
+// be architecturally identical once actually weighed):
+//
+//   - `handoff_signal` maps to `null` for every role that carries it — TOOL
+//     level grant only, no argument-level narrowing. PERMANENT: there is no
+//     function to wire in any more (see the comment where
+//     `narrowHandoffOwnTaskOnly` used to live, above) — "own Task only"
+//     stays the acting role's own discipline plus the Architect's own
+//     `handoff_accept` review, by deliberate, recorded decision, not by
+//     omission.
+//   - `mr_thread_resolve` maps to `narrowResolveOwnThreadOnly` for
+//     Reviewer/QA — NOW ENFORCED. `server.cjs`'s own
+//     `resolveThreadAuthorRoleContext` resolves `context.threadAuthorRole`
+//     live, from GitLab itself, before this matrix is ever consulted for
+//     this tool — see that function's own header and
+//     `narrowResolveOwnThreadOnly`'s own doc-comment above for the full
+//     mechanism (two live GitLab reads, no project-specific config, no
+//     per-dispatch identity channel needed).
 const ROLE_TOOL_MATRIX = {
   coder: {
     reads: true,
     tools: {
-      handoff_signal: narrowHandoffOwnTaskOnly,
+      handoff_signal: null, // no argument-level narrowing — permanent, see comment above the matrix
       mr_create: narrowMrDraftOnly,
       mr_update: narrowMrDraftOnly,
       mr_thread_reply: null,
@@ -1445,7 +1562,7 @@ const ROLE_TOOL_MATRIX = {
   devops: {
     reads: true,
     tools: {
-      handoff_signal: narrowHandoffOwnTaskOnly,
+      handoff_signal: null, // no argument-level narrowing — permanent, see comment above the matrix
       mr_create: narrowMrDraftOnly,
       mr_update: narrowMrDraftOnly,
       mr_thread_reply: null,
@@ -1454,7 +1571,7 @@ const ROLE_TOOL_MATRIX = {
   'tech-writer': {
     reads: true,
     tools: {
-      handoff_signal: narrowHandoffOwnTaskOnly,
+      handoff_signal: null, // no argument-level narrowing — permanent, see comment above the matrix
       mr_create: narrowMrDraftOnly,
       mr_update: narrowMrDraftOnly,
       mr_thread_reply: null,
@@ -1463,20 +1580,20 @@ const ROLE_TOOL_MATRIX = {
   reviewer: {
     reads: true,
     tools: {
-      handoff_signal: narrowHandoffOwnTaskOnly,
+      handoff_signal: null, // no argument-level narrowing — permanent, see comment above the matrix
       mr_thread_create: null,
       mr_thread_reply: null,
-      mr_thread_resolve: narrowResolveOwnThreadOnly,
+      mr_thread_resolve: narrowResolveOwnThreadOnly, // enforced — see comment above the matrix
       mr_label_verify: narrowApprovalLabelOnly,
     },
   },
   qa: {
     reads: true,
     tools: {
-      handoff_signal: narrowHandoffOwnTaskOnly,
+      handoff_signal: null, // no argument-level narrowing — permanent, see comment above the matrix
       mr_thread_create: null,
       mr_thread_reply: null,
-      mr_thread_resolve: narrowResolveOwnThreadOnly,
+      mr_thread_resolve: narrowResolveOwnThreadOnly, // enforced — see comment above the matrix
       mr_label_verify: narrowApprovalLabelOnly,
     },
   },
@@ -1516,6 +1633,19 @@ function permittedToolsFor(role) {
  * `reads`) is refused, regardless of whether that tool is registered by any
  * real module — this check is deliberately independent of server.cjs's own
  * tool registry, exactly like every other rule in this file.
+ *
+ * `context` remains part of this function's own signature for two reasons
+ * now (#335): `narrowMrDraftOnly`/`narrowApprovalLabelOnly` still run here
+ * reading only `args`, and — as of #335 — `narrowResolveOwnThreadOnly`
+ * genuinely reads `context.threadAuthorRole`, resolved live by `server.cjs`'s
+ * own `resolveThreadAuthorRoleContext` before this function is ever called
+ * for `mr_thread_resolve` (see that rule's own doc-comment and the comment
+ * above `ROLE_TOOL_MATRIX` for the mechanism). `handoff_signal` still maps to
+ * `null` — no narrowing function is consulted for it at all, permanently
+ * (see the comment where `narrowHandoffOwnTaskOnly` used to live, above): a
+ * real per-call fact exists for thread authorship but not for "the session's
+ * own Task", so the two rules #334 rework r1 originally unwired together for
+ * one shared reason ended up resolved differently.
  */
 function checkToolPermission(role, tool, args, context) {
   if (typeof role !== 'string' || role.trim() === '') {
@@ -1579,6 +1709,34 @@ function checkToolPermission(role, tool, args, context) {
  * defaults to `[]`, which vacuously skips the staleness direction — the
  * caller must supply a real inventory (e.g. read from tools/*.cjs) for
  * that direction to mean anything.
+ *
+ * DELIBERATELY NOT EXTENDED TO ASSERT `server.cjs` ACTUALLY CALLS
+ * `checkToolPermission` (#334's own "is this specific failure now
+ * impossible to reintroduce silently" question). This function is a pure,
+ * offline comparison over DATA (`readTools`/`roleToolMatrix`/
+ * `architectOnlyTools`) — it has no way to observe a CALL PATH at all,
+ * because it never reads `server.cjs`'s own source or runs it. The only two
+ * ways to extend it toward "is the gate actually wired" both reproduce the
+ * exact class of failure this whole Task exists to fix: (a) a textual
+ * search for `checkToolPermission(` inside `server.cjs`'s source would pass
+ * even if that call sat on a dead branch, behind a stale conditional, or
+ * had been commented out — proving the CHARACTERS exist, not that the
+ * dispatch path actually reaches them, i.e. exactly the gap between
+ * "documented" and "enforced" #334 itself is about; (b) monkey-patching or
+ * mocking `checkToolPermission` and asserting it was invoked would require
+ * either a test double this module does not provide (and should not, to
+ * stay a pure function with no test-only seams) or a require-cache trick
+ * fragile enough to break on the next unrelated refactor. The genuinely
+ * strong guarantee is BEHAVIOURAL, not textual: `tests/mcp-gitlab-server.
+ * test.sh`'s own permission-gate section drives real `tools/call` requests
+ * through the REAL, un-mocked `server.cjs` subprocess and asserts the
+ * ACTUAL refusal a non-Architect role gets calling a real
+ * ARCHITECT_ONLY_TOOLS name — that test is red against any future
+ * regression that silently un-wires the gate (deleting the call, gating it
+ * on the wrong condition, swallowing the refusal), in a way no static
+ * "is this text present" check inside this file ever could be, because it
+ * exercises the call path itself rather than inferring something about it
+ * from source text.
  */
 function checkArchitectOnlyToolsConsistency(options) {
   const opts = options || {};

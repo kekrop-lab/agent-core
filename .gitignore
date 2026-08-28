@@ -24,3 +24,8 @@ Desktop.ini
 ### Maven build output (pom.xml, Task #107 — a build now genuinely exists here) ###
 /target/
 /.flattened-pom.xml
+
+### tests/*.test.sh execution-evidence markers (Task #333) — written by
+### tests/lib/mark-ran.sh, read by scripts/check-tests-wired.cjs; throwaway
+### local/CI workspace state, never committed ###
+/tests/.markers/

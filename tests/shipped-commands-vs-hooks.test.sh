@@ -13,18 +13,29 @@
 #      (the same "add a file, not a job" discipline tests/mcp-gitlab-*.test.sh
 #      already follows for its own directory).
 #   2. Extracts every ```bash fenced block out of each file, in order.
-#   3. Feeds each block to EVERY PreToolUse hook bootstrap.sh wires on the
-#      Bash matcher (.claude/settings.json's own "matcher": "Bash" hooks
-#      list — NOT gitlab-secrets-file-fence.cjs, which sits on the
-#      Read|Write|Edit|Glob|Grep matcher instead): glab-identity.cjs,
-#      bash-host-guard.cjs, gitlab-fence.cjs, commit-message-guard.cjs — as a
-#      real hook payload on stdin. The payload shape and the allow/deny
-#      verdict check (grep the raw hook stdout for the literal substring
-#      `"permissionDecision":"deny"`, exactly as `assert_case()` in
-#      tests/hook-tokenizers.test.sh already does — every hook here calls
-#      `process.exit(0)` on EITHER verdict, so the exit code is never the
-#      signal) are copied from that same sibling file's `payload_for()` /
-#      `assert_case()` idiom, not reinvented.
+#   3. Feeds each block to every Bash-matcher PreToolUse hook this oracle can
+#      MEANINGFULLY exercise with the minimal `{tool_name, tool_input:
+#      {command}}` payload it builds (.claude/settings.json's own
+#      "matcher": "Bash" hooks list — NOT gitlab-secrets-file-fence.cjs,
+#      which sits on the Read|Write|Edit|Glob|Grep matcher instead):
+#      glab-identity.cjs, bash-host-guard.cjs, gitlab-fence.cjs,
+#      commit-message-guard.cjs — as a real hook payload on stdin. The
+#      payload shape and the allow/deny verdict check (grep the raw hook
+#      stdout for the literal substring `"permissionDecision":"deny"`,
+#      exactly as `assert_case()` in tests/hook-tokenizers.test.sh already
+#      does — every hook here calls `process.exit(0)` on EITHER verdict, so
+#      the exit code is never the signal) are copied from that same sibling
+#      file's `payload_for()` / `assert_case()` idiom, not reinvented.
+#      **`worktree-isolation-guard.cjs` (#356), also wired on the Bash
+#      matcher, is deliberately NOT in this list** — it never even reaches
+#      its own git-subcommand check without a `transcript_path` naming an
+#      active EXECUTION role (see that hook's own header), a field this
+#      harness's minimal payload never supplies on purpose (a shipped
+#      command file has no real dispatched-role transcript to simulate
+#      here), so adding it to this list would only ever assert "allow",
+#      which is not a check. That hook has its own dedicated oracle instead
+#      (`tests/worktree-isolation-guard.test.sh`), fixture-built exactly for
+#      the fields it actually reads.
 #   4. Fails red on any `deny`, printing the offending command file, which
 #      block (1-indexed), which hook denied it, and that hook's own
 #      `permissionDecisionReason` text.
@@ -71,6 +82,11 @@
 # case (file, block, hook, the fed command, and the hook's own reason text)
 # and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"

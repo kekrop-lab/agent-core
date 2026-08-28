@@ -96,6 +96,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -228,8 +233,8 @@ const server = http.createServer((req, res) => {
     const method = req.method;
     const base = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
 
-    function json(status, obj) {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    function json(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
 
@@ -248,13 +253,20 @@ const server = http.createServer((req, res) => {
     const discussionsMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/discussions$'));
     if (discussionsMatch && method === 'GET') {
       const iid = Number(discussionsMatch[1]);
-      return json(200, discussionsByMr.get(iid) || []);
+      // TASK #343: countUnresolvedDiscussions (mr-support.cjs) reads this
+      // endpoint through fetchAllPages/restPaginated, which now reads
+      // X-Next-Page rather than the response's own length to decide "last
+      // page".
+      return json(200, discussionsByMr.get(iid) || [], { 'X-Next-Page': '' });
     }
 
     const commitsMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/commits$'));
     if (commitsMatch && method === 'GET') {
       const iid = Number(commitsMatch[1]);
-      return json(200, commitsByMr.get(iid) || []);
+      // TASK #343: mr-merge.cjs's closing-keyword leg reads this endpoint
+      // through fetchAllPages/restPaginated, which now reads X-Next-Page
+      // rather than the response's own length to decide "last page".
+      return json(200, commitsByMr.get(iid) || [], { 'X-Next-Page': '' });
     }
 
     const mrMatch = pathname.match(new RegExp('^' + base + '/(\\d+)$'));

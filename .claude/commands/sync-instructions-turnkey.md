@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.0.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -173,7 +173,9 @@ layer after all — declining it now does not foreclose adopting it in a later, 
 ### Results
 
 * **Merged** — the working copy is back on the default branch, up to date, with the merged
-  `chore/agent-core-<tag>` branch deleted both locally and remotely.
+  `chore/agent-core-<tag>` branch deleted both locally and remotely. **MCP tool changes require a
+  session restart:** any fix to `.claude/tooling/mcp-gitlab/` that just merged will land inert until
+  the session (and its MCP server process) restarts and reloads the modules (see `field-notes.md` §12).
 * **Refused, pipeline not yet green** — `mr_merge` merges synchronously against an already-green
   pipeline; it has no `merge_when_pipeline_succeeds` equivalent to queue behind. Re-run Step C later
   (or just re-invoke this command) once the MR's pipeline has finished.

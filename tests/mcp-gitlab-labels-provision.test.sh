@@ -77,6 +77,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -173,7 +178,15 @@ const server = http.createServer((req, res) => {
       const all = Array.from(existingLabels.values());
       const start = (page - 1) * perPage;
       const batch = all.slice(start, start + perPage);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      // TASK #343: fetchExistingLabelNames delegates onto gitlab.cjs's
+      // restPaginated, which now reads X-Next-Page (never batch length) to
+      // decide "last page" — computed fresh from the current label count on
+      // every request, since existingLabels can grow mid-test.
+      const totalPages = Math.max(1, Math.ceil(all.length / perPage));
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Next-Page': page < totalPages ? String(page + 1) : '',
+      });
       res.end(JSON.stringify(batch));
       return;
     }
@@ -271,6 +284,7 @@ async function main() {
     'issue::backlog',
     'repo::other-project',
     'handoff::done',
+    'handoff::answered',
     'qa::passed',
     'review::approved',
     'blocked',

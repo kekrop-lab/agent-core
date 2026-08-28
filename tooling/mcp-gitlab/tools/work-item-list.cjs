@@ -6,6 +6,19 @@
  * never a REST-side filter GitLab's issues-list endpoint does not offer;
  * every other filter maps onto that endpoint's own REST query params.
  * Read-only — routed via policy.cjs's READ_TOOLS, reachable by every role.
+ *
+ * PAGINATION (#355's sweep of the tools #330/#343 touched): unlike
+ * `pipeline_list`, full pagination stays this tool's DEFAULT — the
+ * unfiltered issues list is not a fact-of-life ever-growing feed nobody
+ * needs complete (`pipeline_list`'s own rework r2 reasoning), it is the
+ * primitive a run's own frontier computation reads as complete, and its
+ * ordinary caller narrows it with `state`/`labels`/`milestoneTitle` anyway.
+ * What was still wrong: if `listIssues`'s own `restPaginated` walk ever DID
+ * exhaust its page-guard bound, the refusal told the caller to "raise
+ * maxPages explicitly" while no `maxPages` property existed on this tool's
+ * `inputSchema` at all — the same dead end `pipeline_list` had. `maxPages`
+ * is now an optional pass-through so that refusal names a lever this tool
+ * actually exposes.
  */
 
 'use strict';
@@ -26,6 +39,14 @@ module.exports = {
       labels: { type: 'array', items: { type: 'string' }, description: 'Optional label names, ANDed.' },
       milestoneTitle: { type: 'string', description: 'Optional milestone TITLE (GitLab\'s own issues-list filter is title-based, not id-based).' },
       parent: { type: 'integer', description: 'Optional parent iid — restricts results to that parent\'s children.' },
+      maxPages: {
+        type: 'integer',
+        description:
+          'Safety-bound page count for the underlying pagination walk (unfiltered/large-result reads ' +
+          'only — ignored when "parent" is given). This tool still paginates to the complete matching ' +
+          'set by default; raise this explicitly only if a genuinely large, unfiltered read exhausts ' +
+          'the default page-guard bound and its refusal names this parameter.',
+      },
     },
     additionalProperties: false,
   },
@@ -82,6 +103,7 @@ module.exports = {
         state: a.state,
         labels: a.labels,
         milestoneTitle: a.milestoneTitle,
+        maxPages: a.maxPages,
       });
       return ctxLib.textResult({ items: issues.map(wi.shapeListEntry) });
     });

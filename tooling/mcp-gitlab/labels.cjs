@@ -18,6 +18,14 @@
  * rules, `validateLabelSet`) must be able to GUARANTEE it exists on a fresh
  * consumer project, or its own rules are unenforceable there.
  *
+ * `handoff::answered` (#341) is provisioned here for the SAME reason
+ * `provision-tracker.sh`'s own header states for the four hand-typed
+ * signalling names below: an already-provisioned project (this one
+ * included) never re-runs that onboarding script, so `labels_ensure` is the
+ * only path that ever brings a NEW signalling label into existence on it —
+ * this module and that script must keep listing the identical set, by hand,
+ * on both sides.
+ *
  * NEVER DESTROY A LABEL — the hard rule this whole module is graded on
  * (field-notes.md §1, restated here because it is this file's own
  * governing constraint, not merely a cross-reference): deleting a project
@@ -41,11 +49,15 @@
  * `require`, exactly the same precedent policy.cjs itself already uses for
  * `check-status-transitions.cjs`'s `ALLOWED_TRANSITIONS` — never a second,
  * hand-typed copy of "the label vocabulary" (#261's own dispatch
- * instruction). Only FOUR pure signalling labels have no equivalent
- * anywhere in policy.cjs at all (`handoff::done`, `qa::passed`,
- * `review::approved`, `follow-up`) — those are the one legitimate
- * hand-typed name set in this module, because there is nothing to derive
- * them from.
+ * instruction). Only FIVE pure signalling labels have no equivalent
+ * anywhere in policy.cjs at all (`handoff::done`, `handoff::answered`,
+ * `qa::passed`, `review::approved`, `follow-up`) — those are the one
+ * legitimate hand-typed name set in this module, because there is nothing to
+ * derive them from. `handoff::answered` (#341) joined this set for the
+ * identical reason the other four are here: it is a signalling label read
+ * relative to `status::awaiting-answer`, never a `status::` value of its
+ * own (workflow.md §3's own distinction between the two families), so
+ * policy.cjs's status graphs have nothing to derive it from either.
  *
  * COLOURS/DESCRIPTIONS ARE TRANSCRIBED BY HAND from
  * `tooling/provision-tracker.sh`'s own `LABELS` table — that script is
@@ -74,7 +86,7 @@
 'use strict';
 
 const policy = require('./policy.cjs');
-const { GitlabRequestError } = require('./gitlab.cjs');
+const { GitlabRequestError, restPaginated } = require('./gitlab.cjs');
 
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — same two-shape convention policy.cjs's own
@@ -121,8 +133,8 @@ const ISSUE_STATUS_LABEL_NAMES = Array.from(
 const BLOCKED_LABEL_NAME = policy.BLOCKED_LABEL;
 
 // The one hand-typed set — see header comment: nothing in policy.cjs governs
-// these four, so there is nothing to derive them from.
-const SIGNALLING_LABEL_NAMES = ['handoff::done', 'qa::passed', 'review::approved', 'follow-up'];
+// these five, so there is nothing to derive them from.
+const SIGNALLING_LABEL_NAMES = ['handoff::done', 'handoff::answered', 'qa::passed', 'review::approved', 'follow-up'];
 
 const MANDATORY_LABEL_NAMES = Array.from(
   new Set(
@@ -176,6 +188,11 @@ const LABEL_METADATA = {
     description:
       "Completion flag set by the finishing execution role on its own Task: step done, ball in Architect's court. Orthogonal to status::*; read relative to it. A claim, not an oracle.",
   },
+  'handoff::answered': {
+    color: '#5cb85c',
+    description:
+      'The user answered a park question (kekrop-task-park/1): ball back in Architect\'s court. Removed coupled with the resume out of status::awaiting-answer, same discipline as handoff::done. status::awaiting-answer without it means still waiting on the user.',
+  },
   'qa::passed': {
     color: '#5cb85c',
     description:
@@ -194,7 +211,7 @@ const LABEL_METADATA = {
   'follow-up': {
     color: '#F39C12',
     description:
-      "Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on: none. Filter to review in bulk what was created on your behalf",
+      "Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on records only a known dependency (never inferred). Filter to review in bulk what was created on your behalf",
   },
 };
 
@@ -297,21 +314,17 @@ const REPO_LABEL_DEFAULT_DESCRIPTION =
  * matched to that same precedent; a project with more labels than that is
  * out of scope for this safety bound).
  */
+// #330: used to be its own duplicated page-walking loop that, unlike
+// gitlab.cjs's restPaginated (#327), handed back whatever it had collected
+// so far when the page-guard bound was exhausted instead of refusing — the
+// exact defect #327 fixed one level down, reintroduced here. Now delegates
+// to restPaginated, the one place that loop is written, and folds the
+// result into the same Set shape every caller here already expects.
 async function fetchExistingLabelNames(client, projectId) {
+  const list = await restPaginated(client, `/projects/${projectId}/labels`);
   const names = new Set();
-  const perPage = 100;
-  for (let page = 1; page <= 20; page += 1) {
-    // eslint-disable-next-line no-await-in-loop -- pagination is inherently sequential
-    const res = await client.rest({
-      method: 'GET',
-      path: `/projects/${projectId}/labels`,
-      query: { per_page: perPage, page },
-    });
-    const batch = Array.isArray(res.json) ? res.json : [];
-    for (const label of batch) {
-      if (label && typeof label.name === 'string') names.add(label.name);
-    }
-    if (batch.length < perPage) break;
+  for (const label of list) {
+    if (label && typeof label.name === 'string') names.add(label.name);
   }
   return names;
 }

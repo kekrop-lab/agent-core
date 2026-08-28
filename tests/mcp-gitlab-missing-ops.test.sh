@@ -61,6 +61,11 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -141,8 +146,8 @@ const server = http.createServer((req, res) => {
     const p = u.pathname;
     requestLog.push({ method: req.method, path: p });
 
-    const send = (status, payload, contentType) => {
-      res.writeHead(status, { 'Content-Type': contentType || 'application/json; charset=utf-8' });
+    const send = (status, payload, contentType, extraHeaders) => {
+      res.writeHead(status, Object.assign({ 'Content-Type': contentType || 'application/json; charset=utf-8' }, extraHeaders));
       res.end(typeof payload === 'string' ? payload : JSON.stringify(payload));
     };
 
@@ -247,9 +252,12 @@ const server = http.createServer((req, res) => {
         forceVariableListPermissionDenied = false;
         return send(403, { message: '403 Forbidden' });
       }
+      // TASK #343: variable_list goes through gitlab.cjs's restPaginated,
+      // which now reads X-Next-Page rather than the response's own length
+      // to decide "last page".
       return send(200, [
         { key: 'EXISTING_KEY', value: 'old-value', variable_type: 'env_var', protected: false, masked: false, raw: false, environment_scope: '*', description: null },
-      ]);
+      ], undefined, { 'X-Next-Page': '' });
     }
 
     // A bare 403 with no reason — the field-notes.md §6 trap this Task's own

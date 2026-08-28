@@ -48,15 +48,33 @@
  *      presence in the event stream is itself the finding, independent of
  *      whichever specific labels are involved.
  *
- *   3. handoff_without_advance — a `handoff::done` REMOVE event occurs in
- *      an action that carries no `status::*` label event at all (neither an
- *      add nor a remove). core/workflow.md §3's coupled mechanic requires
- *      removing `handoff::done` and moving the status together, in the same
- *      action; closing a Task legitimately removes the current `status::*`
- *      label (no replacement — the terminal step) in the SAME action as
- *      clearing `handoff::done`, so a status REMOVE alone still counts as
- *      "the coupled mechanic honoured" — only a `handoff::done` removal
- *      with NO status event whatsoever, add or remove, is the violation.
+ *   3. handoff_without_advance — a `handoff::done` OR `handoff::answered`
+ *      REMOVE event occurs in an action that carries no `status::*` label
+ *      event at all (neither an add nor a remove). core/workflow.md §3's
+ *      coupled mechanic requires removing `handoff::done` and moving the
+ *      status together, in the same action; closing a Task legitimately
+ *      removes the current `status::*` label (no replacement — the terminal
+ *      step) in the SAME action as clearing `handoff::done`, so a status
+ *      REMOVE alone still counts as "the coupled mechanic honoured" — only a
+ *      handoff removal with NO status event whatsoever, add or remove, is
+ *      the violation.
+ *
+ *      DECIDED (#341, workflow.md §11's scope item 3): this finding EXTENDS
+ *      to `handoff::answered`, deliberately, rather than staying scoped to
+ *      `handoff::done` alone. The two labels are removed by the exact same
+ *      shape of coupled action — `status-transition.cjs`'s own resume-out-
+ *      of-`status::awaiting-answer` path removes `handoff::answered` in the
+ *      SAME PUT as the status move, the identical discipline
+ *      `handoff-accept.cjs` already applies to `handoff::done` — so a
+ *      `handoff::answered` REMOVE with no accompanying status event is
+ *      exactly as diagnostic of "the coupled mechanic broke" as a
+ *      `handoff::done` one is; there is no plausible legitimate path that
+ *      removes it any other way. Treating them identically also means one
+ *      finding kind, not two near-duplicate ones, for a reader to learn.
+ *      This inherits the SAME blind spot the `handoff::done` check always
+ *      had (a future legitimate removal path this script does not know
+ *      about would go unflagged as "clean" rather than miscategorized) —
+ *      that risk is not new here, only shared across a second label.
  *
  * Blind spot, on the record rather than papered over: a deleted or renamed
  * label anonymizes its own history (field-notes.md §1) — a past event whose
@@ -82,7 +100,10 @@
 const fs = require('fs');
 
 const STATUS_PREFIX = 'status::';
-const HANDOFF_DONE = 'handoff::done';
+// Both signalling labels the "coupled removal" check watches (#341) — see
+// the "What it checks" §3 header comment above for why handoff::answered
+// was folded into the SAME finding rather than given one of its own.
+const HANDOFF_LABEL_NAMES = ['handoff::done', 'handoff::answered'];
 const AWAITING_ANSWER = 'status::awaiting-answer';
 
 // The SAME table core/workflow.md §3 documents in prose/markdown form; this
@@ -129,7 +150,7 @@ function relevantKind(event) {
   if (!event || (event.label === null || event.label === undefined)) return 'unclassifiable';
   const name = event.label && event.label.name;
   if (typeof name !== 'string') return 'unclassifiable';
-  if (name === HANDOFF_DONE) return 'handoff';
+  if (HANDOFF_LABEL_NAMES.includes(name)) return 'handoff';
   if (name.startsWith(STATUS_PREFIX)) return 'status';
   return null;
 }
@@ -257,6 +278,7 @@ function checkTransitions(events) {
           kind: 'handoff_without_advance',
           id: e.raw.id,
           createdAt: e.raw.created_at,
+          label: e.raw.label.name,
         });
       }
     }
@@ -295,7 +317,7 @@ function formatFinding(f) {
         'handoff_without_advance',
         f.id,
         f.createdAt,
-        'handoff::done removed with no status::* label event (add or remove) in the same action',
+        `${f.label} removed with no status::* label event (add or remove) in the same action`,
       ].join('\t');
     default:
       return `unknown-finding-kind\t\t\t${JSON.stringify(f)}`;
@@ -326,7 +348,7 @@ function main() {
   const findings = checkTransitions(events);
 
   if (findings.length === 0) {
-    process.stdout.write(`OK: no illegal status::* transitions, no overlapping status::* labels, no unadvanced handoff::done removals (${events.length} event(s) scanned)\n`);
+    process.stdout.write(`OK: no illegal status::* transitions, no overlapping status::* labels, no unadvanced handoff::done/handoff::answered removals (${events.length} event(s) scanned)\n`);
     return;
   }
 

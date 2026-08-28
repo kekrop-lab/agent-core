@@ -49,7 +49,9 @@
  * Reused, never restated:
  *   - `./shell-tokenize.cjs` for quote-aware, order-sensitive command
  *     parsing — the SAME shared tokenizer `glab-identity.cjs` and
- *     `bash-host-guard.cjs` already consume (#204).
+ *     `bash-host-guard.cjs` already consume (#204) — including its
+ *     `collectHeredocs()` accessor (#357) for the heredoc-fed `-F <file>`
+ *     resolution below.
  *   - `./command-resolve.cjs` for wrapper resolution (#276 rework r1, added
  *     THIS rework round — see "Wrapper resolution" below for the full
  *     account of why this was missing before and what changed).
@@ -203,15 +205,18 @@
  *      stated gap, not an oversight: this repository's own dominant commit
  *      form is plain `git commit -F <file>` (`.claude/field-notes.md` §8),
  *      never a bundled short option.
- *   3. A `-F <file>`/`--file <file>` argument is resolved against the
- *      Bash tool's own working directory (the hook payload's `cwd` field,
- *      falling back to `CLAUDE_PROJECT_DIR` then `process.cwd()`) and READ
- *      FROM DISK. On a Windows host, an MSYS-style absolute path as it
- *      would actually appear in a Bash-tool command line (`/c/dev/...`,
- *      the form this project's own environment instructions mandate — and
- *      `/tmp/...`, a special MSYS mount with no drive-letter prefix at all,
- *      the shape a plain `mktemp -d` produces) is translated to its native
- *      form (`C:/dev/...`) before Node's own `fs` module — which does not
+ *   3. A `-F <file>`/`--file <file>` argument is resolved FIRST against any
+ *      here-doc this same command string ALSO writes to that exact path —
+ *      see "Heredoc-fed -F <file> resolution (#357)" below — and only when
+ *      that resolves nothing does it fall back to the Bash tool's own
+ *      working directory (the hook payload's `cwd` field, falling back to
+ *      `CLAUDE_PROJECT_DIR` then `process.cwd()`) and READ FROM DISK. On a
+ *      Windows host, an MSYS-style absolute path as it would actually
+ *      appear in a Bash-tool command line (`/c/dev/...`, the form this
+ *      project's own environment instructions mandate — and `/tmp/...`, a
+ *      special MSYS mount with no drive-letter prefix at all, the shape a
+ *      plain `mktemp -d` produces) is translated to its native form
+ *      (`C:/dev/...`) before Node's own `fs` module — which does not
  *      understand MSYS notation — is asked to read it; see
  *      `toNativePath()` below. It tries `cygpath -w` first (the real MSYS
  *      mount table, whatever it says — this is what correctly resolves
@@ -229,14 +234,61 @@
  *      `.claude/field-notes.md` §8 that form is independently documented as
  *      unreliable in this environment anyway, so it is essentially dead
  *      code here in practice, not a live bypass. A `-F <file>` naming a
- *      path this hook cannot resolve, or cannot read (including: the file
- *      does not exist yet because it is created LATER in the SAME command
- *      string, e.g. by a heredoc-fed `cat >` before the `&&`-chained
- *      `git commit` — this hook runs BEFORE the Bash tool executes anything,
- *      so nothing after the point of interception has happened yet), is
- *      silently NOT scanned for that one occurrence — fail open per
- *      occurrence, not a hard refusal of the whole invocation, exactly the
- *      "must not become a nuisance" instruction this Task was given.
+ *      path this hook cannot resolve, cannot match to a here-doc in the
+ *      same command string, AND cannot read from disk either (including a
+ *      genuinely absent, unrelated file, or one outside the recognized
+ *      MSYS/drive-letter shapes) is silently NOT scanned for that one
+ *      occurrence — fail open per occurrence, not a hard refusal of the
+ *      whole invocation, exactly the "must not become a nuisance"
+ *      instruction this Task was given.
+ *
+ * Heredoc-fed `-F <file>` resolution (#357) — closes the blind spot named
+ * on this repository's own #356: a multi-line commit message goes through
+ * `-F <file>` here (`.claude/field-notes.md` §8 documents multi-line `-m`
+ * as unreliable), and the recommended idiom writes that file with a
+ * heredoc in the SAME command string, e.g. `cat > <file> <<'EOF' ... EOF &&
+ * git commit -F <file>`. At interception time the file does not exist on
+ * disk yet (nothing after the point of interception has run), so the
+ * former behaviour fell straight to the disk-read fallback above, found
+ * nothing, and silently skipped that occurrence — the cheapest of the
+ * three protection legs (this hook, the CI `closing-keyword-guard` job,
+ * `mr_merge`) doing nothing in exactly the one case it exists for. The
+ * heredoc BODY is nevertheless raw text already sitting in the command
+ * string this hook holds — `shell-tokenize.cjs`'s `collectHeredocs()`
+ * (#357, added alongside this fix) now surfaces it, so this hook parses it
+ * rather than guessing: for every `-F`/`--file` fragment found in a
+ * segment, `findHeredocBodyForTarget()` below scans the here-docs
+ * `collectHeredocs()` surfaced at the SAME tokenize() level (never a
+ * different one — a `-c`/`eval`/substitution recursion level's own
+ * here-docs are scoped to that level's own string, exactly like its own
+ * `git commit` invocations already are) for one whose OWN redirect target
+ * — `extractHeredocRedirectTarget()`'s reading of that here-doc's
+ * `precedingWords` — is the EXACT SAME literal text as the `-F` argument.
+ * Matched on literal, unresolved text on both sides (no variable
+ * expansion attempted on either the redirect target or the `-F` argument —
+ * this hook never resolves a shell variable anywhere, see the "known,
+ * accepted gaps" this file already documents), so `cat > "$MSG" <<'EOF' ...
+ * EOF && git commit -F "$MSG"` matches (both sides read literally as the
+ * text `$MSG`) exactly as well as a literal shared filename does. Only
+ * `>`/`>>` targets are recognized (`extractHeredocRedirectTarget()`'s own
+ * heuristic, mirroring `shell-tokenize.cjs`'s own stated position that it
+ * has no concept of a redirect operator at all) — a file-descriptor-
+ * prefixed redirect (`2>file`) is not this shape and is not matched. When
+ * more than one here-doc in the same command string targets the same
+ * literal path, the LAST one (in encounter order) wins — the same
+ * "last write wins" semantics a real `>` truncation would produce for
+ * repeated writes to one path. A match is used INSTEAD of the disk-read
+ * fallback (the heredoc body is what will actually populate the file once
+ * this command runs; a stale on-disk file at that same path, if one
+ * happens to already exist, is not what `-F` will actually read after
+ * `cat >` overwrites it). No match — a `-F <file>` whose target this
+ * command string never writes via a recognized `>`/`>>` here-doc redirect,
+ * a filename computed some other way (a `$(...)` substitution, a variable
+ * set in a DIFFERENT, earlier command this hook cannot see), or a genuinely
+ * pre-existing file — falls through to the disk-read fallback exactly as
+ * before this Task. Every OTHER documented fail-open case in this header
+ * (`-F -`, a path outside the tree, the interactive editor) is
+ * DELIBERATELY untouched by this Task — see this Task's own "Done when".
  *   4. `--amend` combined with `-m`/`-F`/`-am` above is covered exactly like
  *      any other commit carrying one of those flags — the new text overrides
  *      whatever `--amend` would otherwise have reused, and that is what gets
@@ -625,11 +677,62 @@ function readMessageFile(candidate, cwdInput) {
   }
 }
 
+/**
+ * Reads a `>`/`>>` redirect TARGET off the end of `words` (a here-doc's own
+ * `precedingWords`, see `shell-tokenize.cjs`'s header, "Here-doc body
+ * SURFACING, whole") — the last recognized `>`/`>>` shape wins, matching
+ * real shell semantics where the LAST redirect for a given fd is the one
+ * that takes effect. Recognizes both the separated form (`>` / `>>` as its
+ * own word, target the NEXT word) and the attached form with no
+ * intervening space (`>file`, `>>file`, target the remainder of that SAME
+ * word) — both forms this project's own recommended idiom
+ * (`.claude/field-notes.md` §8) and ordinary shell usage produce. Returns
+ * `null` when no recognized redirect shape is present at all — this
+ * function has no concept of a file-descriptor-prefixed redirect (`2>file`)
+ * or of any other shell construct; a genuinely more exotic redirect shape
+ * is simply not matched, the fail-open direction for THIS helper (the
+ * caller's own disk-read fallback remains the backstop either way).
+ */
+function extractHeredocRedirectTarget(words) {
+  for (let i = words.length - 1; i >= 0; i--) {
+    const w = words[i];
+    if (w === '>' || w === '>>') {
+      return i + 1 < words.length ? words[i + 1] : null;
+    }
+    if (w.startsWith('>>') && w.length > 2) return w.slice(2);
+    if (w.startsWith('>') && w.length > 1) return w.slice(1);
+  }
+  return null;
+}
+
+/**
+ * Finds the here-doc among `heredocs` (one tokenize() level's own
+ * `collectHeredocs()` output) whose OWN redirect target
+ * (`extractHeredocRedirectTarget()` of its `precedingWords`) is the EXACT
+ * SAME literal text as `targetCandidate` (a `-F`/`--file` argument's own
+ * value) — see the header comment, "Heredoc-fed -F <file> resolution
+ * (#357)", for the full account, including why literal (unresolved) text
+ * matching is the right comparison here. Scans from the END so that when
+ * more than one here-doc targets the same literal path, the LAST one
+ * (encounter order) wins, matching real "last write wins" `>` truncation
+ * semantics. Returns the matching heredoc record, or `null`.
+ */
+function findHeredocBodyForTarget(heredocs, targetCandidate) {
+  for (let i = heredocs.length - 1; i >= 0; i--) {
+    const target = extractHeredocRedirectTarget(heredocs[i].precedingWords || []);
+    if (target !== null && target === targetCandidate) return heredocs[i];
+  }
+  return null;
+}
+
 function denyMessage(hitLine, source) {
   const howText =
     source === 'file'
       ? 'the message file passed via `-F`/`--file`'
-      : 'the `-m`/`--message` text';
+      : source === 'heredoc'
+        ? 'the here-doc body that would populate the `-F`/`--file` message file once this command ' +
+          'actually runs (#357 — resolved from the command string itself, before the file exists on disk)'
+        : 'the `-m`/`--message` text';
   return (
     '**Blocked: `git commit` message carries a closing-keyword reference.** ' +
     'A closing keyword next to an item reference ("Closes #N", "Fixes #N", "Resolves #N", ' +
@@ -714,16 +817,31 @@ function messagesForGitCommitSegment(segment) {
  * single already-tokenized segment `resolveCommand()` can unwrap in place.
  * Appends every fragment found into `outMessages` (mutated in place,
  * matching the accumulation style this hook already used before this
- * rework).
+ * rework). A `-F`/`--file` fragment is resolved against the here-docs THIS
+ * SAME tokenize() level surfaced (#357 — see the header comment, "Heredoc-fed
+ * -F <file> resolution") before it is pushed: a match is pushed as a
+ * `{source: 'heredoc', value: <body>}` fragment instead of the original
+ * `{source: 'file', ...}` one, so `main()`'s own scan loop never needs to
+ * touch disk for it at all.
  */
 function collectGitCommitMessages(commandText, depth, outMessages) {
   const tokens = shellTokenize.tokenize(commandText);
   const segments = shellTokenize.groupSegments(tokens);
+  const heredocs = shellTokenize.collectHeredocs(tokens);
 
   for (const segment of segments) {
     const fragments = messagesForGitCommitSegment(segment);
     if (fragments !== null) {
-      for (const frag of fragments) outMessages.push(frag);
+      for (const frag of fragments) {
+        if (frag.source === 'file') {
+          const hd = findHeredocBodyForTarget(heredocs, frag.value);
+          if (hd) {
+            outMessages.push({ source: 'heredoc', value: hd.body });
+            continue;
+          }
+        }
+        outMessages.push(frag);
+      }
       continue;
     }
 
@@ -824,7 +942,11 @@ function main() {
   }
 
   for (const frag of allMessages) {
-    const text = frag.source === 'inline' ? frag.value : readMessageFile(frag.value, cwdInput);
+    // #357 — a 'heredoc' fragment already carries the resolved body text
+    // (see collectGitCommitMessages()'s own comment); only a 'file'
+    // fragment still needs a disk read.
+    const text =
+      frag.source === 'inline' || frag.source === 'heredoc' ? frag.value : readMessageFile(frag.value, cwdInput);
     if (text === null || text === undefined) continue; // unreadable file / stdin — not scanned
     // Scanned RAW — no masking of any kind (see the header comment, "NO
     // MASKING", for why the former backtick-span exemption was removed).

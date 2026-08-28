@@ -20,15 +20,31 @@
 #   1. Per role, one ALLOWED and one REFUSED call.
 #   2. Deny-by-default: an unregistered/unknown tool name is refused for
 #      every non-Architect role, and allowed for the Architect.
-#   3. The narrowing case: an execution/review role signalling handoff on
-#      someone else's Task is refused, even though the tool itself is on
-#      that role's own matrix entry.
+#   3. FINAL, #335 (deleted narrowHandoffOwnTaskOnly outright — see
+#      policy.cjs's own comment where that function used to live, right
+#      above ROLE_TOOL_MATRIX): handoff_signal has no argument-level
+#      narrowing at all any more, permanently — there is no live GitLab-side
+#      fact this server could ever check "the session's own Task" against.
+#      This section pins that boundary: handoff_signal is allowed for a role
+#      that carries the tool at all, REGARDLESS of taskIid or ownTaskIid
+#      context (own Task, someone else's Task, or no context at all) —
+#      proving the TOOL-level grant is everything this tool is gated by.
 #   4. mr_create/mr_update draft-only narrowing: refused without draft:true.
 #   5. mr_label_verify add-only narrowing: refused on action:"remove", even
 #      for the role's own, otherwise-valid approval label.
-#   6. mr_thread_resolve own-thread narrowing: threadAuthorRole is read from
-#      the trusted session CONTEXT, never from the call's own args — a
-#      mismatched context is refused, and an args-only claim is ignored.
+#   6. UPDATED, #335 (replacing #334 rework r1's "deliberately NOT wired"
+#      holding position — reversed for THIS rule specifically):
+#      mr_thread_resolve's own-thread-only narrowing (narrowResolveOwnThreadOnly)
+#      is NOW ENFORCED. Unlike handoff_signal's rule, a real per-call fact
+#      exists for thread authorship (server.cjs's own
+#      resolveThreadAuthorRoleContext resolves it live from GitLab — see its
+#      own header), so #335 wired this one into ROLE_TOOL_MATRIX for real.
+#      This section drives checkToolPermission DIRECTLY with an explicit
+#      context.threadAuthorRole claim (proving the FUNCTION enforces it
+#      correctly, independent of how server.cjs produces that context in
+#      production): own-thread allowed, the other role's thread refused,
+#      and — a REVERSAL from the #334 rework r1 behaviour this file used to
+#      pin — no context supplied at all is now refused too, not allowed.
 #   7. #257's routing: a read-only tool (branch_get/pipeline_list) reachable
 #      by every role via READ_TOOLS, an Architect-only tool (branch_create)
 #      refused for a non-Architect role by the default-deny posture.
@@ -56,16 +72,44 @@
 #      no-inventory-supplied skip case, and the REAL, current tools/*.cjs
 #      inventory -> consistent.
 #
-# Every narrowing rule above is exercised in BOTH directions (allow and
-# refuse), and each refusal case is one that would flip to "ok":true if its
-# narrowing function were simply deleted from ROLE_TOOL_MATRIX — not merely
-# a case the rule happens to also cover (mcp-gitlab review, MR !278: the
-# oracle previously exercised only the allowing direction of some rules).
+# Every WIRED narrowing rule above (narrowMrDraftOnly, narrowApprovalLabelOnly,
+# and — as of #335 — narrowResolveOwnThreadOnly) is exercised in BOTH
+# directions (allow and refuse), and each refusal case is one that would flip
+# to "ok":true if its narrowing function were simply deleted from
+# ROLE_TOOL_MATRIX — not merely a case the rule happens to also cover
+# (mcp-gitlab review, MR !278: the oracle previously exercised only the
+# allowing direction of some rules). Item 3 above (handoff_signal) is the one
+# rule with NO narrowing function at all any more (#335 deleted it outright,
+# see policy.cjs's own comment) and is exercised the opposite way on purpose:
+# proving the "on someone else's Task" case is ALLOWED, not refused — the
+# permanent state, not a placeholder for a future rewiring.
+#
+# SCOPE, MADE EXPLICIT (#334, still true): every case in this file drives
+# policy.cjs's own `checkToolPermission` DIRECTLY, via its `permission` CLI
+# subcommand — it proves the FUNCTION decides correctly, never that
+# anything on a real server's own call path actually invokes it (including,
+# for item 6's mr_thread_resolve cases, that the LIVE context resolution in
+# server.cjs actually produces the `threadAuthorRole` claims this file feeds
+# in by hand). The BEHAVIOURAL counterpart — real "tools/call" requests
+# driven through a real `server.cjs` subprocess, asserting the actual
+# refusal a non-Architect role gets, AND (as of #335) that
+# `resolveThreadAuthorRoleContext`'s own live GitLab lookups actually gate
+# `mr_thread_resolve` end to end — lives in `tests/mcp-gitlab-server.test.sh`'s
+# own permission-gate section.
+# Keep both: this file is still the right place for exhaustive per-rule
+# coverage (every narrowing function, both directions, consistency checks);
+# the server test is the right place for "is the gate actually wired", a
+# question this file's own shape cannot answer.
 #
 # Usage: sh tests/mcp-gitlab-permissions.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
 set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -159,22 +203,26 @@ for ROLE in coder devops tech-writer reviewer qa runner; do
 done
 
 # =====================================================================
-# 3. Narrowing: handoff_signal on the session's OWN Task is allowed; on
-#    someone else's Task it is refused — for every role that carries the
-#    carve-out at all (Runner deliberately excluded, asserted above).
+# 3. NOT ENFORCED (#334 rework r1, Architect decision — see the file header
+#    for the full record): handoff_signal is allowed for a role that carries
+#    the tool at all, REGARDLESS of taskIid/ownTaskIid — own Task, someone
+#    else's Task, or no context supplied at all. Every case below WOULD flip
+#    to "ok":false if narrowHandoffOwnTaskOnly were rewired back into
+#    ROLE_TOOL_MATRIX for this tool — that is exactly what this section pins
+#    against regressing silently.
 # =====================================================================
 for ROLE in coder devops tech-writer reviewer qa; do
   run_cli "$ROLE" handoff_signal '{"taskIid":262}' '{"ownTaskIid":262}'
-  assert_contains "narrowing: $ROLE allowed handoff_signal on its own Task" '"ok":true' "$CLI_OUT"
+  assert_contains "tool-level: $ROLE allowed handoff_signal on its own Task" '"ok":true' "$CLI_OUT"
 
   run_cli "$ROLE" handoff_signal '{"taskIid":999}' '{"ownTaskIid":262}'
-  assert_contains "narrowing: $ROLE refused handoff_signal on someone else's Task" '"ok":false' "$CLI_OUT"
-  assert_contains "narrowing: $ROLE refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+  assert_contains "not-enforced: $ROLE allowed handoff_signal on a DIFFERENT Task too (own-Task narrowing is not applied)" '"ok":true' "$CLI_OUT"
 done
 
-# A call with no ownTaskIid context at all is refused too, not waved through.
+# Even with no session context at all, the call is allowed — the tool-level
+# grant no longer depends on ownTaskIid ever being supplied.
 run_cli coder handoff_signal '{"taskIid":262}'
-assert_contains "narrowing: missing session context (ownTaskIid) refused, not assumed" '"ok":false' "$CLI_OUT"
+assert_contains "not-enforced: missing session context (ownTaskIid) no longer refused" '"ok":true' "$CLI_OUT"
 
 # =====================================================================
 # 4. Narrowing: mr_create/mr_update draft-only, per role that carries the
@@ -215,30 +263,36 @@ assert_contains "narrowing: qa refused removing its own approval label" '"ok":fa
 assert_contains "narrowing: qa add-only refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
 
 # =====================================================================
-# 6. Narrowing: mr_thread_resolve own-thread-only. threadAuthorRole is a
-#    session CONTEXT fact (never a call argument — mcp-gitlab review, MR
-#    !278, Blocker finding): a role may resolve a thread whose resolved
-#    author role (in context) matches its own, and is refused otherwise,
-#    even though a call could freely CLAIM any threadAuthorRole in args.
+# 6. ENFORCED (#335, replacing #334 rework r1's "not enforced" — see the
+#    file header for the full record). mr_thread_resolve's own-thread-only
+#    narrowing (threadAuthorRole, a session CONTEXT fact — mcp-gitlab
+#    review, MR !278, Blocker finding) is now wired into ROLE_TOOL_MATRIX:
+#    a role resolving its OWN thread is allowed, the OTHER role's thread is
+#    refused, and no context at all is refused too (production never omits
+#    it for this tool — server.cjs's resolveThreadAuthorRoleContext always
+#    supplies one, even when it is `{}` on a lookup failure — so a missing
+#    context here means "cannot verify the claim", refused exactly like an
+#    explicit mismatch). Each refusal below would flip to "ok":true if
+#    narrowResolveOwnThreadOnly were deleted from ROLE_TOOL_MATRIX.
 # =====================================================================
 run_cli reviewer mr_thread_resolve '{}' '{"threadAuthorRole":"reviewer"}'
-assert_contains "narrowing: reviewer allowed resolving its own thread" '"ok":true' "$CLI_OUT"
+assert_contains "enforced: reviewer allowed resolving its own thread" '"ok":true' "$CLI_OUT"
 
 run_cli reviewer mr_thread_resolve '{}' '{"threadAuthorRole":"qa"}'
-assert_contains "narrowing: reviewer refused resolving qa's thread" '"ok":false' "$CLI_OUT"
-assert_contains "narrowing: reviewer mr_thread_resolve refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+assert_contains "enforced: reviewer refused resolving qa's thread" '"ok":false' "$CLI_OUT"
+assert_contains "enforced: refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
 
 run_cli qa mr_thread_resolve '{}' '{"threadAuthorRole":"qa"}'
-assert_contains "narrowing: qa allowed resolving its own thread" '"ok":true' "$CLI_OUT"
+assert_contains "enforced: qa allowed resolving its own thread" '"ok":true' "$CLI_OUT"
 
 run_cli qa mr_thread_resolve '{}' '{"threadAuthorRole":"reviewer"}'
-assert_contains "narrowing: qa refused resolving reviewer's thread" '"ok":false' "$CLI_OUT"
+assert_contains "enforced: qa refused resolving reviewer's thread" '"ok":false' "$CLI_OUT"
 
-# A caller CLAIMING authorship via args (never context) must not be trusted —
-# this is the exact defect the Blocker finding named: with no context at
-# all, the call is refused even though args names a matching role.
+# No context at all is refused too — a REVERSAL from the #334 rework r1
+# behaviour this file used to pin (that version allowed a missing context).
 run_cli reviewer mr_thread_resolve '{"threadAuthorRole":"reviewer"}'
-assert_contains "narrowing: mr_thread_resolve ignores an args-only authorship claim" '"ok":false' "$CLI_OUT"
+assert_contains "enforced: mr_thread_resolve refused with no session context at all" '"ok":false' "$CLI_OUT"
+assert_contains "enforced: missing-context refusal names the reason" 'requires the session context' "$CLI_OUT"
 
 # =====================================================================
 # 7. Refusal shape: a refusal on an Architect-only tool names the
@@ -435,4 +489,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-permissions.test.sh cases passed (per-role allow+refuse, deny-by-default, handoff-own-Task/mr-draft-only/mr-label-add-only/thread-resolve-own-thread narrowing, #257 and #254 read-tool/Architect-only-tool routing, ARCHITECT_ONLY_TOOLS consistency both directions, tool-modules-consistency real-inventory sweep)"
+echo "OK: all mcp-gitlab-permissions.test.sh cases passed (per-role allow+refuse, deny-by-default, mr-draft-only/mr-label-add-only/thread-resolve-own-thread narrowing enforced, handoff-own-Task permanently NOT enforced per #335, #257 and #254 read-tool/Architect-only-tool routing, ARCHITECT_ONLY_TOOLS consistency both directions, tool-modules-consistency real-inventory sweep)"

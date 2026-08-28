@@ -42,13 +42,13 @@
  * remove... whatever is not covered is named in the output, not
  * omitted"). NOT_COVERED below enumerates every stub endpoint this script
  * does not exercise, one line per tests/mcp-gitlab-*.test.sh file, printed
- * unconditionally on every run — informational, never a failure. Twelve of
- * the fifteen tests/mcp-gitlab-*.test.sh files (updated count, Task #292 —
- * see that Task's own header section below for the two files this count grew
- * by) stub an actual GitLab-shaped HTTP fake and are accounted for, endpoint
- * by endpoint, in either CONTRACT_POINTS' own `standsFor` or NOT_COVERED. The
- * other three (permissions, policy, server) carry no such fake at all — pure
- * local-logic or subprocess-JSON-RPC oracles, verified by grep for
+ * unconditionally on every run — informational, never a failure. Thirteen of
+ * the fifteen tests/mcp-gitlab-*.test.sh files (updated count, TASK #338 —
+ * see that Task's own header section below for why "server" moved out of the
+ * no-fake list below) stub an actual GitLab-shaped HTTP fake and are
+ * accounted for, endpoint by endpoint, in either CONTRACT_POINTS' own
+ * `standsFor` or NOT_COVERED. The other two (permissions, policy) carry no
+ * such fake at all — pure local-logic oracles, verified by grep for
  * `createServer(` returning zero hits in each — and are named separately in
  * NO_GITLAB_FAKE_TO_COMPARE, so a reader sees why they are silent rather
  * than wondering whether they were simply forgotten. Two deliberate scope
@@ -980,6 +980,255 @@
  * field, and a new bad fixture proves a missing `source_branch` is
  * flagged.
  *
+ * TASK #329 — the defect this file's own written derivation method
+ * (REWORK #292 R1 finding 2, TASK #294) still let through, closed
+ * mechanically rather than by one more manual sweep.
+ *
+ *   1. THE NAMED GAP. #326 added `tools/pipeline-jobs.cjs` over `GET
+ *      /projects/:id/pipelines/:pipeline_id/jobs` — no CONTRACT_POINTS
+ *      entry, no NOT_COVERED mention, nothing, unlike its immediate
+ *      siblings `pipeline_get`/`pipeline_list` just above. Closed here: new
+ *      `violationsForRestPipelineJob` (id/name/stage/status/duration/
+ *      web_url — every field `pipeline-jobs.cjs`'s own `shapeJob()`
+ *      destructures) and a new `rest-pipeline-jobs` CONTRACT_POINTS entry,
+ *      discovering a real pipeline then a real job off it, never a
+ *      hardcoded id, same as every other point in this file.
+ *
+ *   2. THE SWEEP (this Task's own scope item 2 — its own first real
+ *      output, reported in full in this Task's own report/MR thread, not
+ *      restated here). Every `tooling/mcp-gitlab/**\/*.cjs` file making a
+ *      REST GET read call (`client.rest({method:'GET',...})`,
+ *      `restPaginated(...)` or `fetchAllPages(...)`) was checked against
+ *      whether its own basename appears anywhere in THIS file's text —
+ *      mechanized as the new `scripts/check-contract-coverage.cjs` (see
+ *      that script's own header for the full method and why it checks
+ *      THIS DIRECTION, tool-file-named-in-contract-check rather than the
+ *      reverse). Exactly TWO files came back with zero mentions:
+ *      `pipeline-jobs.cjs` (item 1 above) and `tools/sibling-issue-create.
+ *      cjs` (#322, entirely unrelated to #326 — landed with no
+ *      contract-check mention of its own either). Classified, not left
+ *      silent:
+ *        - `sibling-issue-create.cjs`'s `GET /projects/:targetPath` reads
+ *          `id`/`path_with_namespace` off the SAME REST endpoint
+ *          `rest-project` already checks (`/projects/:id`, on a different
+ *          — target, not this — project id/path) — a strict SUBSET of
+ *          `violationsForRestProject`'s own checks (it does not read
+ *          `default_branch`), the identical "discoverability only, no new
+ *          field, correctly no NEW assertion function needed" shape
+ *          REWORK #289 R3's own FINAL RE-DERIVATION already carved out for
+ *          five other files. NOT independently probed live against a
+ *          second, foreign project by `rest-project`'s own contract point
+ *          — doing so would need this script to already know a second
+ *          project to read, which it does not, and inventing one would
+ *          widen this script's own "no mutation, ever" scope in a
+ *          different direction than this Task's own text asked for.
+ *        - `sibling-issue-create.cjs`'s `GET /projects/:id/issues/:iid`
+ *          reads `web_url` — genuinely NOT checked before this Task; fixed
+ *          directly (`violationsForRestIssue`'s own header, "TASK #329").
+ *          `milestone-items.cjs`'s own `shapeItem()` reads the identical
+ *          field off the identical endpoint, independently — the SAME fix
+ *          covers both, one real gap, two production readers.
+ *      Neither file needed a NEW CONTRACT_POINTS entry of its own — both
+ *      read shapes/fields an EXISTING entry already checks (rest-project,
+ *      rest-issue) once the one real field gap above was closed — so both
+ *      are now accounted for by this file's own text naming them here,
+ *      which is also what makes `check-contract-coverage.cjs` treat them
+ *      as covered (see that script's own "RIGHT side" definition).
+ *
+ *   3. A STUB FILE NAMED NOWHERE. `tests/mcp-gitlab-label-events.test.sh`
+ *      (added after #289's original twelve-file sweep, for the dedicated
+ *      `label_events` tool) stubs BOTH `GET .../issues/:iid/
+ *      resource_label_events` and `GET .../merge_requests/:iid/
+ *      resource_label_events` — neither the file itself nor the
+ *      merge_request variant was ever named in NOT_COVERED (only the OLDER,
+ *      narrower issues-only stub inside `misc.test.sh` was). Added to
+ *      NOT_COVERED below — genuinely no assertion function exists for this
+ *      shape (the raw event feed, never mined — same "no mutation, ever"
+ *      reasoning already covers a read-only feed with nothing this script
+ *      would gain by probing it: `label_events` never writes, but there is
+ *      also no live vocabulary risk here worth the added live call, the
+ *      same judgment call already made for `resource_label_events` under
+ *      `misc.test.sh`).
+ *
+ *   4. A SECOND BLIND SPOT IN THIS FILE'S OWN WRITTEN DERIVATION METHOD
+ *      (TASK #294's own steps a/b, informational — `check-contract-
+ *      coverage.cjs` supersedes it for THIS question going forward, so
+ *      this is a record of why the manual method missed what it missed,
+ *      not a call to re-run it). Step (a) greps for `\.rest(\|\.graphql(`;
+ *      step (b) extends that to `fetchAllPages(` (`tools/lib/mr-support.
+ *      cjs`'s own pagination helper). Neither step ever mentions
+ *      `restPaginated()` — `gitlab.cjs`'s OWN, separate pagination helper
+ *      (#327), which `fetchAllPages()` itself is built on but which SIX
+ *      files call directly: `label-events.cjs`, `milestone-items.cjs`,
+ *      `milestone-list.cjs`, `pipeline-jobs.cjs`, `pipeline-list.cjs`,
+ *      `variable-list.cjs`. Five of the six happen to already be named in
+ *      this file's text regardless (their own endpoints were derived and
+ *      pointed correctly, by hand, at some point after #327 shipped) —
+ *      only `pipeline-jobs.cjs` (item 1 above) had NOTHING, which is
+ *      exactly how the named gap survived a written method that would, on
+ *      paper, have looked total. `check-contract-coverage.cjs` recognizes
+ *      `restPaginated(` directly, structurally, rather than inheriting
+ *      this same blind spot a third time.
+ *
+ *   5. THE MECHANICAL CHECK ITSELF (this Task's own scope item 3):
+ *      `scripts/check-contract-coverage.cjs`, wired into `.gitlab-ci.yml`
+ *      on every MR pipeline (`check-contract-coverage`) alongside its own
+ *      table-driven oracle (`check-contract-coverage-test`) — see that
+ *      script's own header for the full design, and this Task's own report
+ *      for why it compares real call sites against this file's real text
+ *      rather than reproducing the "two lists, neither examined" shape
+ *      this Task's own dispatch named as the trap to avoid.
+ *
+ * TASK #338 — #329's own fourth zone (a numbered TASK/REWORK derivation
+ * section) correctly kept 17 real REST-GET-reading files from false-
+ * flagging as uncovered, but `check-contract-coverage.cjs`'s summary line
+ * gave them the SAME confidence as the 18 backed by a real assertion —
+ * this Task's own scope item 1 is that script's problem, not this one's;
+ * item 2 is HERE: convert as many of the 17 as genuinely feasible into a
+ * real, structural zone (an existing assertion's own JSDoc naming the new
+ * reader, a new CONTRACT_POINTS entry, or an existing NOT_COVERED/
+ * NO_GITLAB_FAKE_TO_COMPARE entry naming the new reader), and report why
+ * for whichever cannot.
+ *
+ *   1. SIX OF THE SEVENTEEN WERE ALREADY A SUBSET OF SOMETHING REAL, AND ONE
+ *      MORE (`mr-get.cjs`) SHARES THE SAME LIVE-CHECKED ENDPOINT FOR A
+ *      DIFFERENT, HONEST REASON — the prose zone was hiding a TRUTH, not
+ *      standing in for a missing one, but not the identical truth for all
+ *      seven (see the `mr-get.cjs` correction below). Six already carried
+ *      their OWN "this read is a subset of <point>'s own checked fields"
+ *      pointer comment — the fact was correct, it simply never got
+ *      mirrored into THIS file's own structural zones, which is the only
+ *      place `check-contract-coverage.cjs` is willing to look (REWORK #329
+ *      R1's own reasoning about not trusting a tool file's own claim,
+ *      applied here to confirm each claim independently before repeating
+ *      it). Added, by basename, to the JSDoc of the assertion function
+ *      each one is a genuine subset of: `branch-create.cjs` (rest-project —
+ *      `default_branch`), `milestone-close.cjs` (rest-issue —
+ *      `iid`/`title`/`state`, read off `/milestones/:id/issues`, the same
+ *      fields on the same issue resource), `mr-thread-reply.cjs` and
+ *      `server.cjs`'s own `resolveThreadAuthorRoleContext` (rest-mr-
+ *      discussions — `notes[].body` and `notes[].author.username`
+ *      respectively, off the single-discussion-by-id endpoint, the same
+ *      resource shape as the discussion-list entries this point already
+ *      checks), and `milestone-create.cjs`/`milestone-rename.cjs` (rest-
+ *      milestone — `id`/`iid`/`title`/`state`, read back through
+ *      gitlab.cjs's own generic write-verify refetch, but the EXTRACT
+ *      function is this file's own — genuinely a reader, not merely a
+ *      mutation echo).
+ *
+ *      `mr-get.cjs` is NOT one of the six — CORRECTED, REWORK #338 R1 (MR
+ *      !380 review, Critical finding): this item originally filed it
+ *      alongside the six as "a genuine subset", which is false. `mr-
+ *      get.cjs`'s handler forwards the ENTIRE unfiltered `GET /projects/
+ *      :id/merge_requests/:iid` response to its own caller — no
+ *      destructuring at all (`tools/mr-get.cjs`, `JSON.stringify(
+ *      res.json)`) — so its own caller sees every field this endpoint
+ *      returns: a SUPERSET of what `violationsForRestMergeRequest` checks,
+ *      never a subset. What justifies keeping its mention on that same
+ *      assertion's own JSDoc is a DIFFERENT, honest fact, not the "subset"
+ *      one: the `rest-merge-request` contract point's own `run()` already
+ *      fetches this IDENTICAL full response as its own `evidence` before
+ *      asserting only the fields listed there — so the endpoint mr-get.cjs
+ *      reads is exercised live, end to end, on every run, regardless of
+ *      subset-or-superset framing. Only the fields BEYOND that checked
+ *      subset stay unverified — disclosed, not hidden; see
+ *      `violationsForRestMergeRequest`'s own JSDoc, corrected the same way.
+ *
+ *   2. ONE WAS A GENUINE, PREVIOUSLY UNNOTICED GAP, NOW CLOSED LIVE.
+ *      `server.cjs`'s own `resolveThreadAuthorRoleContext` (#335) also
+ *      calls `GET /user` (`whoami`) to learn the calling identity's own
+ *      username — a DIFFERENT endpoint, never checked by anything. Closed
+ *      with a genuinely new twelfth contract point, `rest-whoami`
+ *      (`violationsForRestWhoami`, below) — the simplest point in this
+ *      file: no discovery walk needed at all (an authenticated token
+ *      always resolves an identity), checks only the one field production
+ *      code actually reads. Its own stand-in fake already existed and was
+ *      previously MISCLASSIFIED: `tests/mcp-gitlab-server.test.sh` gained
+ *      its own loopback GitLab-shaped fixture at #335 (`GET /api/v4/user`
+ *      and `GET .../discussions/:id`, both real, both HTTP) to prove
+ *      `mr_thread_resolve`'s own-thread-authorship narrowing end to end —
+ *      but this file's NO_GITLAB_FAKE_TO_COMPARE array still listed it as
+ *      carrying "no HTTP fake, no network, no token" (a claim that WAS
+ *      true when #329 wrote it, and went stale the moment #335 landed
+ *      without anyone re-checking this file's own text against it — the
+ *      exact "a marked section can go stale, not merely lie" residual
+ *      #329's own Reviewer already named as out of scope, reproduced here
+ *      for real rather than hypothetically). Verified: `grep -c
+ *      "createServer(" tests/mcp-gitlab-server.test.sh` now returns 1, not
+ *      0. Fixed by REMOVING `tests/mcp-gitlab-server.test.sh` from
+ *      NO_GITLAB_FAKE_TO_COMPARE (two entries remain: permissions, policy —
+ *      genuinely still pure local-logic, re-verified the same way) and
+ *      letting `rest-whoami`'s own `standsFor` name that file's own
+ *      thread-fixture directly, alongside a `server.cjs` mention added to
+ *      rest-mr-discussions's own JSDoc for the discussion-GET half (item 1
+ *      above).
+ *
+ *   3. THE REMAINING NINE WERE GENUINELY NOT FEASIBLE AS A NEW LIVE
+ *      ASSERTION — not "not attempted", each checked and reported:
+ *      `job-log.cjs` destructures NOTHING off its own response (`res.text`,
+ *      a raw trace body — REWORK
+ *      #294 R2's own prior finding, re-confirmed); `labels.cjs`/
+ *      `branch-compare.cjs`/`label-events.cjs`/`tag-create.cjs`/
+ *      `release-create.cjs`/`variable-get.cjs`/`variable-list.cjs`/
+ *      `variable-set.cjs` each read an endpoint a NOT_COVERED entry
+ *      ALREADY excludes for a real, stated reason (mutation-only surface,
+ *      or — for the three `variable-*.cjs` tools — a Maintainer+ role floor
+ *      this script's own token is not guaranteed to hold, `tests/mcp-
+ *      gitlab-missing-ops.test.sh`'s own entry) — genuinely nothing for a
+ *      NEW CONTRACT_POINTS entry to add here, since the fake this class of
+ *      endpoint would be checked against does not exist and building a
+ *      live probe against a role-gated CI/CD-variable endpoint is the
+ *      wrong kind of value to go near regardless (that entry's own text,
+ *      unchanged). Each of these basenames is instead added directly to
+ *      the SAME NOT_COVERED entry that already excludes its endpoint — an
+ *      honest move from the prose zone into the explicit-exclusion zone,
+ *      not a new exclusion invented for this Task.
+ *
+ *      `notes.cjs` is NOT one of the nine — CORRECTED, REWORK #338 R1 (MR
+ *      !380 review, Major finding): this item originally filed it here on
+ *      the claim that `listNotes()` "reads only `.body`", already excluded
+ *      by `tests/mcp-gitlab-report.test.sh`'s own NOT_COVERED entry — that
+ *      claim was false. `comment-update.cjs` matches its target note by
+ *      `.id` (`notes.find((n) => n.id === noteId)`), every `report-*.cjs`
+ *      tool built on `listNotes()` (`report-append-dispatch.cjs`, `report-
+ *      finalize.cjs`, `report-get.cjs`, `report-open.cjs`, `report-patch-
+ *      dispatch.cjs`) targets the note it updates by `found.note.id`, and
+ *      `comments-list.cjs` additionally reads `.author.username`/
+ *      `.created_at`. None of those four fields is a write-verify-echo
+ *      concern the way BODY CONTENT matching is (the actual, narrower
+ *      reason `.body` alone stays excluded here) — reading an EXISTING
+ *      note's `id`/`author.username`/`created_at` off a read-only GET is
+ *      exactly the same live, no-mutation shape/vocabulary check every
+ *      other contract point in this file already performs (rest-issue,
+ *      rest-merge-request, ...). Given a genuine new live contract point
+ *      instead, `rest-note` (`violationsForRestNote`, below), rather than
+ *      staying folded into a NOT_COVERED entry whose stated reason never
+ *      covered three of the four fields its own reader actually consumes.
+ *      `tests/mcp-gitlab-report.test.sh`'s own NOT_COVERED entry is
+ *      narrowed to name only the two mutations it still excludes (POST
+ *      create, PUT update) — see that entry's own text, corrected the same
+ *      way.
+ *
+ *   4. WHAT THE PROSE ZONE MEANS NOW (this Task's own scope item 3). A
+ *      SHRINKING BACKLOG, not a permanent category: `check-contract-
+ *      coverage.cjs` now reports its own size on every run (that script's
+ *      own header, "PROSE ZONE POLICY"), and this Task shrinks it from
+ *      seventeen files to zero — every one of the seventeen now has a real
+ *      structural home (assertion, contract point, or explicit exclusion).
+ *      The fourth zone itself is NOT removed from `check-contract-
+ *      coverage.cjs`: the "REWORK #294 R2" paragraph above (and this
+ *      Task's own section here) stay as real, load-bearing derivation
+ *      history — deleting them would not make the underlying investigation
+ *      any less true, only harder to find — but the guard's own prose-
+ *      backed COUNT going forward is the signal: zero means every claim of
+ *      coverage in this file currently rests on something structural a
+ *      human can check directly (a real function, a real array entry), a
+ *      nonzero count on a future run means a newly-landed file's real
+ *      backing (if any exists) was never migrated out of prose, and should
+ *      be closed the same way this Task closed these seventeen — read the
+ *      call site, confirm the fields, add ONE truthful mention in the
+ *      right structural zone — not left standing as an unverified balance.
+ *
  * USAGE
  *   node scripts/contract-check.cjs --self-test-only
  *   node scripts/contract-check.cjs --host <base-url> --project <full-path>
@@ -1208,12 +1457,70 @@ function violationsForWorkItemsResponse(body) {
   return out;
 }
 
-/** REST GET /projects/:id — tests/mcp-gitlab-misc.test.sh and tests/mcp-gitlab-work-items.test.sh's own `projectBase` GET stand in for this. */
+/**
+ * REST GET /projects/:id — tests/mcp-gitlab-misc.test.sh and
+ * tests/mcp-gitlab-work-items.test.sh's own `projectBase` GET stand in for
+ * this. Also stands for `branch-create.cjs`'s own default-branch lookup
+ * (TASK #338): a strict SUBSET of this check — it reads only
+ * `default_branch`, already asserted below — never a new field, so no new
+ * assertion function is needed for it.
+ */
 function violationsForRestProject(obj) {
   const out = [];
   if (!obj || typeof obj.id !== 'number') out.push('project: missing/invalid numeric id');
   if (!obj || !isNonEmptyString(obj.path_with_namespace)) out.push('project: missing path_with_namespace');
   if (!obj || !isNonEmptyString(obj.default_branch)) out.push('project: missing default_branch');
+  return out;
+}
+
+/**
+ * REST GET /projects/:id — the SAME endpoint violationsForRestProject
+ * checks above, but a DIFFERENT, non-overlapping set of fields: TASK #353's
+ * project-settings-get.cjs reads the five merge-gate/branch-settings fields
+ * this function checks (plus default_branch, already asserted above), never
+ * id/path_with_namespace — a genuinely new reader of new fields on an
+ * already-covered endpoint, per #329's own guard ("a new REST-reading tool
+ * ... must carry its own contract point"), not a strict subset of an
+ * existing check the way branch-create.cjs's default-branch-only lookup is
+ * (see the comment immediately above).
+ *
+ * merge_method / squash_option vocabulary is GitLab's own PUBLICLY
+ * DOCUMENTED REST API enum (Projects API, "Edit project"/"Get single
+ * project") — disclosed here as such, not independently re-verified against
+ * THIS instance's own live response the way e.g. REST_ISSUE_TYPE_VOCAB
+ * above was (this Task's own scope note: "within this run there is nothing
+ * to exercise it with beyond the offline tests" — a live contract-check run
+ * against this instance is the mechanism that would catch a real divergence
+ * here, exactly the way it already does for every other vocabulary check in
+ * this file).
+ */
+const PROJECT_MERGE_METHOD_VOCAB = ['merge', 'rebase_merge', 'ff'];
+const PROJECT_SQUASH_OPTION_VOCAB = ['never', 'always', 'default_on', 'default_off'];
+
+function violationsForRestProjectSettings(obj) {
+  const out = [];
+  if (!obj || typeof obj.merge_method !== 'string' || !PROJECT_MERGE_METHOD_VOCAB.includes(obj.merge_method)) {
+    out.push(
+      `project: merge_method vocabulary mismatch — got ${JSON.stringify(obj && obj.merge_method)}, ` +
+        `want one of ${PROJECT_MERGE_METHOD_VOCAB.join('/')} (project-settings-get.cjs's own mergeMethod field)`,
+    );
+  }
+  if (!obj || typeof obj.squash_option !== 'string' || !PROJECT_SQUASH_OPTION_VOCAB.includes(obj.squash_option)) {
+    out.push(
+      `project: squash_option vocabulary mismatch — got ${JSON.stringify(obj && obj.squash_option)}, ` +
+        `want one of ${PROJECT_SQUASH_OPTION_VOCAB.join('/')} (project-settings-get.cjs's own squashOption field)`,
+    );
+  }
+  for (const field of [
+    'remove_source_branch_after_merge',
+    'only_allow_merge_if_pipeline_succeeds',
+    'only_allow_merge_if_all_discussions_are_resolved',
+  ]) {
+    if (!obj || typeof obj[field] !== 'boolean') {
+      out.push(`project: ${field} must be an exact boolean — got ${JSON.stringify(obj && obj[field])} (project-settings-get.cjs reads it directly)`);
+    }
+  }
+  if (!obj || !isNonEmptyString(obj.default_branch)) out.push('project: missing default_branch (project-settings-get.cjs\'s own defaultBranch field — same check as violationsForRestProject above, over the identical response)');
   return out;
 }
 
@@ -1259,12 +1566,39 @@ function violationsForRestIssueMilestoneRef(m) {
  * SAME response — none of which was checked, and the gap was named nowhere.
  * All four are now checked. (item-unblock.cjs's own fetchIssueState() reads
  * `state` off the identical GET response too — a second, independent
- * production reader of a field already checked, not a new one.)
+ * production reader of a field already checked, not a new one. #324's own
+ * work-items.cjs `checkInternalDependsOnState()` — driving work_item_create's
+ * "blocked" derivation — is a THIRD independent reader of the same `state`
+ * field off the same GET response; same reasoning, still not a new field.)
+ *
+ * TASK #329 — `web_url` added. This Task's own sweep (mechanized by the new
+ * scripts/check-contract-coverage.cjs) re-derived every REST-GET-reading
+ * file's own destructured fields, the same #289 R2 method, and found
+ * `web_url` read off this IDENTICAL response by TWO independent production
+ * readers that were never checked here: `milestone-items.cjs`'s own
+ * `shapeItem()` (`webUrl: it.web_url`, no fallback) and
+ * `sibling-issue-create.cjs`'s own post-create read (`issueRes.json &&
+ * issueRes.json.web_url`, defensively falling back to `null` — the fallback
+ * itself is evidence the author was NOT confident this field is always
+ * present, exactly the kind of unverified assumption this file exists to
+ * pin down rather than leave standing). Checked the same way every other
+ * `web_url` field in this file already is (`violationsForRestMergeRequest`/
+ * `violationsForRestPipeline`/`violationsForRestMilestone`'s own identical
+ * `isNonEmptyString` clause).
+ *
+ * TASK #338 — also stands for `milestone-close.cjs`'s own open-item check
+ * (`GET /projects/:id/milestones/:id/issues`): a strict SUBSET of this
+ * check — it reads only `iid`/`title`/`state` off each returned issue,
+ * all three already asserted below, off the SAME issue resource shape
+ * (a milestone's own issues list, not a new endpoint family).
  */
 function violationsForRestIssue(obj) {
   const out = [];
   if (!obj || typeof obj.iid !== 'number') out.push('issue: missing/invalid numeric iid');
   if (!obj || typeof obj.title !== 'string') out.push('issue: missing title');
+  if (!obj || !isNonEmptyString(obj.web_url)) {
+    out.push('issue: missing/invalid web_url (milestone-items.cjs/sibling-issue-create.cjs both read it off THIS response)');
+  }
   if (!obj || typeof obj.state !== 'string' || (obj.state !== 'opened' && obj.state !== 'closed')) {
     out.push(
       `issue: state vocabulary mismatch — got ${JSON.stringify(obj && obj.state)}, want exactly "opened" or ` +
@@ -1331,6 +1665,24 @@ function violationsForRestIssue(obj) {
  * identical GET-by-iid response to decide whether a re-vendor MR is
  * exempt from the review::approved/qa::passed legs) — see this file's own
  * header, "TASK #317".
+ *
+ * TASK #338 — also stands for `mr-get.cjs`'s own `mr_get` tool, which calls
+ * this IDENTICAL `GET /projects/:id/merge_requests/:iid` endpoint.
+ * CORRECTED, REWORK #338 R1 (MR !380 review, Critical finding): this used
+ * to claim mr-get.cjs's own read was a SUBSET of the fields checked below —
+ * false. `mr-get.cjs` returns the response UNFILTERED (`JSON.stringify(
+ * res.json)`, no destructuring at all), so its own caller sees every field
+ * this endpoint returns — a SUPERSET of the fields checked below, never a
+ * subset. What stays true, and is the real reason no new assertion
+ * function is needed: this contract point's own `run()` (below) already
+ * fetches and records this IDENTICAL full response as its own `evidence`
+ * before asserting only the fields listed here, so the endpoint mr-get.cjs
+ * reads is exercised live on every run regardless. Only the fields BEYOND
+ * this checked subset stay unverified — disclosed, not hidden: chasing an
+ * exhaustive field-by-field assertion against GitLab's own full response
+ * schema is out of scope here the same way it is for every other contract
+ * point in this file (none asserts every field its own evidence object
+ * carries, only the ones production code is proven to read).
  */
 function violationsForRestMergeRequest(obj) {
   const out = [];
@@ -1516,6 +1868,46 @@ function violationsForRestPipelineListEntry(obj) {
 }
 
 /**
+ * REST GET /projects/:id/pipelines/:pipeline_id/jobs (LIST, one entry) —
+ * TASK #329, this repository's own scope item 1. `pipeline-jobs.cjs`'s own
+ * `shapeJob()` reshapes id/name/stage/status/duration/web_url off every job
+ * in the response — every one of the six is checked below, the same bar the
+ * rest of this file's `violationsForRest*` functions were re-derived to
+ * (#289 R2's own method: read the real production call site, check every
+ * field it destructures, not merely the field(s) a single bug report named).
+ *
+ * `status` reuses the SAME vocabulary `violationsForRestPipeline`/
+ * `violationsForRestPipelineListEntry` already check — GitLab CI jobs and
+ * pipelines share one underlying state machine, confirmed against
+ * `tests/mcp-gitlab-pipeline-jobs.test.sh`'s own fixture (`success`,
+ * `failed`, `skipped` all present there, all in this list already).
+ *
+ * `duration` is the ONE field this shape legitimately carries as `null` —
+ * `tests/mcp-gitlab-pipeline-jobs.test.sh`'s own `skipped` job fixture
+ * (never run) is `duration: null`; a still-running/queued job is `null` the
+ * same way a still-running PIPELINE's own `duration` is (see
+ * `violationsForRestPipeline`'s own precedent) — never itself a violation.
+ */
+function violationsForRestPipelineJob(obj) {
+  const out = [];
+  const validStatuses = [
+    'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+  ];
+  if (!obj || typeof obj.id !== 'number') out.push('pipeline_job: missing/invalid numeric id');
+  if (!obj || !isNonEmptyString(obj.name)) out.push('pipeline_job: missing/invalid name');
+  if (!obj || !isNonEmptyString(obj.stage)) out.push('pipeline_job: missing/invalid stage');
+  if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
+    out.push(`pipeline_job: status vocabulary mismatch — got ${JSON.stringify(obj && obj.status)}`);
+  }
+  if (obj && obj.duration !== null && obj.duration !== undefined && typeof obj.duration !== 'number') {
+    out.push(`pipeline_job: duration present but neither a number nor null: ${JSON.stringify(obj.duration)}`);
+  }
+  if (!obj || !isNonEmptyString(obj.web_url)) out.push('pipeline_job: missing/invalid web_url');
+  return out;
+}
+
+/**
  * REST GET /projects/:id/milestones(/:id) — tests/mcp-gitlab-misc.test.sh's
  * and tests/mcp-gitlab-work-items.test.sh's own milestone stubs stand in for
  * this. Same field, "state", GitLab's REST AND GraphQL Milestone type both
@@ -1529,6 +1921,15 @@ function violationsForRestPipelineListEntry(obj) {
  * milestone 137 — unlike the MR and pipeline list-vs-single divergences
  * elsewhere in this file), so no discover-then-fetch-single restructuring
  * was needed here, only the missing field checks.
+ *
+ * TASK #338 — also stands for `milestone-create.cjs`/`milestone-rename.cjs`:
+ * both read `id`/`iid`/`title`/`state` back off gitlab.cjs's own generic
+ * write-verify refetch (a GET against this identical milestone resource),
+ * all four already checked below — the refetch call itself lives in
+ * gitlab.cjs, but the EXTRACT function that reads `title` off it, and the
+ * final `{id,iid,title,state}` shape each tool returns to its own caller,
+ * are these two tools' own code, so they are genuine readers of this
+ * shape, not a mutation echo with nothing to check.
  */
 function violationsForRestMilestone(obj) {
   const out = [];
@@ -1604,6 +2005,19 @@ const NOTE_TYPE_VOCAB = [null, 'DiffNote', 'DiscussionNote'];
  * and countUnresolvedDiscussions (`n.resolvable === true && n.resolved ===
  * false`) already read it the same defensive way, never assuming the key is
  * present.
+ *
+ * TASK #338 — also stands for two readers of the SINGLE-discussion-by-id
+ * endpoint (`GET .../merge_requests/:iid/discussions/:discussionId`, the
+ * identical discussion resource shape this point checks on the LIST
+ * endpoint above — GitLab returns one discussion object either way):
+ * `mr-thread-reply.cjs`'s own post-write verify refetch reads
+ * `notes[].body` (already checked above), and `server.cjs`'s own
+ * `resolveThreadAuthorRoleContext` (#335, `mr_thread_resolve`'s own-
+ * thread-authorship narrowing) reads `notes[0].author.username` (already
+ * checked above as `notes[].author.username`). Neither is a new field or
+ * needs a new assertion function; `server.cjs`'s OTHER read on this same
+ * code path — `GET /user` — is a different endpoint entirely, closed by
+ * the new `rest-whoami` contract point below, not here.
  */
 function violationsForRestMrDiscussions(discussions) {
   if (!Array.isArray(discussions)) return ['mr-discussions: response is not an array'];
@@ -1650,6 +2064,126 @@ function violationsForRestMrDiscussions(discussions) {
         }
       }
     }
+  }
+  return out;
+}
+
+/**
+ * REST GET /user (whoami) — TASK #338's own scope item 2, finding 2: the
+ * one genuine, previously-unnoticed gap the sweep for this Task found. The
+ * only production reader is `server.cjs`'s own `resolveThreadAuthorRoleContext`
+ * (#335, `mr_thread_resolve`'s own-thread-authorship narrowing), which reads
+ * exactly one field — `username`, the calling identity's own GitLab
+ * username, compared directly against the thread's own author username
+ * (both read live, no per-project role->username table). Stands for
+ * `tests/mcp-gitlab-server.test.sh`'s own loopback thread-fixture (added at
+ * #335), which answers this identical endpoint — see this file's own
+ * header, "TASK #338", for why that fixture used to be misclassified as
+ * carrying no GitLab fake at all.
+ */
+function violationsForRestWhoami(obj) {
+  const out = [];
+  if (!obj || !isNonEmptyString(obj.username)) out.push('whoami: missing/invalid username');
+  return out;
+}
+
+/**
+ * REST GET /projects/:id/issues/:iid/notes — `tools/lib/notes.cjs`'s own
+ * `listNotes()` (restPaginated over this endpoint) is the ONE shared reader
+ * every report/park/comment tool in the notes family is built on. Checks
+ * every field a real caller destructures off a returned note element: `id`
+ * (`comment-update.cjs`'s own `notes.find((n) => n.id === noteId)` match,
+ * and every `report-*.cjs` tool's own `found.note.id` used to target the
+ * note it updates), `body` (every report/park schema extractor, and
+ * `comments-list.cjs`'s own shaped output), and `author.username`/
+ * `created_at` (`comments-list.cjs`'s own shapeItem — the one caller that
+ * reads these two). `body` itself is checked only for TYPE (a non-empty
+ * string), never for content matching a specific known value — verifying a
+ * note's text matches what was WRITTEN is a write-verify-echo concern
+ * `gitlab.cjs`'s own `verify` block already owns on the write path (this
+ * file never mutates — file header, "Scope discipline"); reading an
+ * EXISTING note's shape live needs no mutation at all.
+ *
+ * TASK #338 — CORRECTS a false claim this file's own header used to carry
+ * (REWORK #329 R1's "genuinely not feasible" list, item 3, and REWORK #338
+ * R1's own correction of it): "`notes.cjs`'s `listNotes()` reads only
+ * `.body`" was never true — `comment-update.cjs` and every `report-*.cjs`
+ * tool also match on `.id` to target a note for update, and
+ * `comments-list.cjs` additionally reads `.author.username`/`.created_at`.
+ * The prose-zone/NOT_COVERED mention this file carried
+ * (`tests/mcp-gitlab-report.test.sh`'s own entry) excluded the ENTIRE
+ * endpoint on a reason ("comment-body verification is a mutation-echo
+ * concern") that only ever applied to `.body` CONTENT matching a known
+ * value — it never applied to `.id`/`.author.username`/`.created_at` at
+ * all, none of which needs any mutation to check: reading an EXISTING
+ * note's shape live is exactly the same read-only pattern every other
+ * contract point here already uses (rest-issue, rest-merge-request, ...).
+ * Given its own real live contract point instead of staying folded into a
+ * NOT_COVERED entry whose stated reason never covered three of its four
+ * fields.
+ */
+function violationsForRestNote(obj) {
+  const out = [];
+  if (!obj || typeof obj.id !== 'number') out.push('note: missing/invalid numeric id');
+  if (!obj || !isNonEmptyString(obj.body)) out.push('note: missing/invalid body');
+  if (!obj || !obj.author || !isNonEmptyString(obj.author.username)) {
+    out.push('note: missing/invalid author.username');
+  }
+  if (!obj || !isNonEmptyString(obj.created_at)) out.push('note: missing/invalid created_at');
+  return out;
+}
+
+/**
+ * TASK #343's own scope item 2 — NOT a shape/vocabulary check like every
+ * other function in this file (file header, "WHAT THIS CHECKS"): the
+ * disagreement class this checks is one a hand-written fake can never
+ * reproduce even in principle, since every fake in this project "honours
+ * the requested size exactly" (that file header's own words). Only a real
+ * GitLab response — or a proxy sitting in front of one — can ever fail this.
+ *
+ * Pins the two facts gitlab.cjs's restPaginated (#343) now depends on for
+ * every report tool that walks a REST list to completion:
+ *   (a) the response actually carries the `X-Next-Page` header restPaginated
+ *       reads as its own end-of-list signal (that function's own doc
+ *       comment records the deliberate choice, and its deliberate fail-stop
+ *       when the header is missing/unparseable) — an endpoint or a proxy
+ *       that drops it is exactly the case restPaginated now refuses on;
+ *   (b) a page GitLab itself says is NOT the last one (`X-Next-Page`
+ *       non-empty) actually carries the FULL requested `per_page` rows —
+ *       the live-vs-fake disagreement #339 tested for on this instance
+ *       (and disproved, today) and #343 exists to keep catching should the
+ *       answer ever change here, or differ on a consumer's own instance.
+ *
+ * `evidence` is `{label, requestedPerPage, body, headers}` — a single
+ * object, matching this file's own `fn(input)` self-test shape, rather than
+ * positional arguments spread across a live-only call site.
+ */
+function violationsForRestPaginationPage(evidence) {
+  const { label, requestedPerPage, body, headers } = evidence;
+  const out = [];
+  if (!Array.isArray(body)) {
+    out.push(`rest-pagination-headers(${label}): response body is not a JSON array`);
+    return out;
+  }
+  const rawNextPage = headers ? headers['x-next-page'] : undefined;
+  if (rawNextPage === undefined) {
+    out.push(
+      `rest-pagination-headers(${label}): response carries no X-Next-Page header at all — gitlab.cjs's ` +
+        'restPaginated (#343) reads this header as its own end-of-list signal and refuses rather than ' +
+        'guessing when it is absent; every report tool that walks this endpoint would now refuse instead ' +
+        'of silently truncating, but the signal the fix depends on is not actually present here',
+    );
+    return out;
+  }
+  const hasNextPage = rawNextPage.trim() !== '';
+  if (hasNextPage && body.length < requestedPerPage) {
+    out.push(
+      `rest-pagination-headers(${label}): requested per_page=${requestedPerPage} but got ${body.length} row(s) ` +
+        `on a page GitLab itself says is not the last one (X-Next-Page=${JSON.stringify(rawNextPage)}) — the ` +
+        '#343 disagreement class: the server (or a proxy in front of it) is capping the page size below what ' +
+        'was requested; every hand-written fake in this project honours the requested size exactly and can ' +
+        'never reproduce this',
+    );
   }
   return out;
 }
@@ -1802,11 +2336,63 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    name: 'restProjectSettings-good',
+    fn: violationsForRestProjectSettings,
+    input: {
+      merge_method: 'merge',
+      squash_option: 'default_off',
+      remove_source_branch_after_merge: true,
+      only_allow_merge_if_pipeline_succeeds: false,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+      default_branch: 'master',
+    },
+    expectClean: true,
+  },
+  {
+    name: 'restProjectSettings-bad-merge-method-vocabulary',
+    fn: violationsForRestProjectSettings,
+    input: {
+      merge_method: 'squash-and-merge-not-a-real-value',
+      squash_option: 'default_off',
+      remove_source_branch_after_merge: true,
+      only_allow_merge_if_pipeline_succeeds: false,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+      default_branch: 'master',
+    },
+    expectClean: false,
+  },
+  {
+    name: 'restProjectSettings-bad-boolean-as-string',
+    fn: violationsForRestProjectSettings,
+    input: {
+      merge_method: 'merge',
+      squash_option: 'default_off',
+      remove_source_branch_after_merge: 'true',
+      only_allow_merge_if_pipeline_succeeds: false,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+      default_branch: 'master',
+    },
+    expectClean: false,
+  },
+  {
+    name: 'restProjectSettings-bad-missing-default-branch',
+    fn: violationsForRestProjectSettings,
+    input: {
+      merge_method: 'merge',
+      squash_option: 'default_off',
+      remove_source_branch_after_merge: true,
+      only_allow_merge_if_pipeline_succeeds: false,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+    },
+    expectClean: false,
+  },
+  {
     name: 'restIssue-good',
     fn: violationsForRestIssue,
     input: {
       iid: 30,
       title: 'x',
+      web_url: 'http://localhost:8929/kekrop-lab/agent-core/instructions/-/issues/30',
       state: 'opened',
       labels: ['kind::chore', 'repo::agent-core'],
       issue_type: 'task',
@@ -1820,13 +2406,33 @@ const SELF_TEST_CASES = [
     // milestone: null is a legitimate, common value (no milestone assigned) —
     // its own field checks must not fire.
     fn: violationsForRestIssue,
-    input: { iid: 30, title: 'x', state: 'opened', labels: [], issue_type: 'issue', type: 'ISSUE', milestone: null },
+    input: {
+      iid: 30,
+      title: 'x',
+      web_url: 'http://localhost:8929/x',
+      state: 'opened',
+      labels: [],
+      issue_type: 'issue',
+      type: 'ISSUE',
+      milestone: null,
+    },
     expectClean: true,
+  },
+  {
+    // TASK #329 — the field this Task added a check for.
+    name: 'restIssue-bad-329-web-url-missing',
+    fn: violationsForRestIssue,
+    input: { iid: 30, title: 'x', state: 'opened', labels: [], issue_type: 'task', type: 'TASK', milestone: null },
+    mustMention: 'web_url',
+    expectClean: false,
   },
   {
     name: 'restIssue-bad-graphql-vocabulary-leaked-into-rest',
     fn: violationsForRestIssue,
-    input: { iid: 30, title: 'x', state: 'OPEN', labels: [], issue_type: 'task', type: 'TASK', milestone: null },
+    input: {
+      iid: 30, title: 'x', web_url: 'http://localhost:8929/x', state: 'OPEN', labels: [], issue_type: 'task',
+      type: 'TASK', milestone: null,
+    },
     expectClean: false,
   },
   {
@@ -2190,6 +2796,53 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    // TASK #329 — the fixture shape tests/mcp-gitlab-pipeline-jobs.test.sh's
+    // own stub server actually returns (its 'build'/success job).
+    name: 'restPipelineJob-good',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5001, name: 'build', stage: 'build', status: 'success', duration: 12.5,
+      web_url: 'https://example.test/jobs/5001',
+    },
+    expectClean: true,
+  },
+  {
+    // The stub's own 'lint'/skipped job — duration: null is legitimate (never run).
+    name: 'restPipelineJob-good-duration-null-skipped',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5003, name: 'lint', stage: 'test', status: 'skipped', duration: null,
+      web_url: 'https://example.test/jobs/5003',
+    },
+    expectClean: true,
+  },
+  {
+    name: 'restPipelineJob-bad-329-missing-name-stage-weburl',
+    fn: violationsForRestPipelineJob,
+    input: { id: 5001, status: 'success', duration: 12.5 },
+    expectClean: false,
+  },
+  {
+    name: 'restPipelineJob-bad-329-status-vocabulary-mismatch',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5001, name: 'build', stage: 'build', status: 'GraphQL-shaped-status',
+      duration: 12.5, web_url: 'https://example.test/jobs/5001',
+    },
+    mustMention: 'status vocabulary mismatch',
+    expectClean: false,
+  },
+  {
+    name: 'restPipelineJob-bad-329-duration-wrong-type',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5001, name: 'build', stage: 'build', status: 'success',
+      duration: '12.5', web_url: 'https://example.test/jobs/5001',
+    },
+    mustMention: 'duration',
+    expectClean: false,
+  },
+  {
     name: 'restMilestone-good',
     fn: violationsForRestMilestone,
     input: {
@@ -2354,6 +3007,93 @@ const SELF_TEST_CASES = [
     ],
     expectClean: false,
   },
+  {
+    // TASK #338.
+    name: 'restWhoami-good',
+    fn: violationsForRestWhoami,
+    input: { id: 7, username: 'kekrop-reviewer', name: 'Reviewer' },
+    expectClean: true,
+  },
+  {
+    // TASK #338 — the shape server.cjs's own resolveThreadAuthorRoleContext
+    // would silently mis-narrow against: no `username` at all.
+    name: 'restWhoami-bad-missing-username',
+    fn: violationsForRestWhoami,
+    input: { id: 7, name: 'Reviewer' },
+    mustMention: 'username',
+    expectClean: false,
+  },
+  {
+    // TASK #338, REWORK R1 — the exact shape tests/mcp-gitlab-report.test.sh's
+    // own stub POST handler returns for a created note.
+    name: 'restNote-good',
+    fn: violationsForRestNote,
+    input: { id: 42, body: 'some comment text', author: { username: 'kekrop-architect' }, created_at: '2026-08-28T09:36:25.114Z' },
+    expectClean: true,
+  },
+  {
+    // TASK #338, REWORK R1 — the shape comment-update.cjs's own
+    // `notes.find((n) => n.id === noteId)` match would silently never find
+    // a target for: no `id` at all.
+    name: 'restNote-bad-missing-id',
+    fn: violationsForRestNote,
+    input: { body: 'some comment text', author: { username: 'kekrop-architect' }, created_at: '2026-08-28T09:36:25.114Z' },
+    mustMention: 'id',
+    expectClean: false,
+  },
+  {
+    // TASK #338, REWORK R1 — the shape comments-list.cjs's own shapeItem
+    // (`n.author && n.author.username`) would silently produce `undefined`
+    // for: author present but its own username missing.
+    name: 'restNote-bad-missing-author-username',
+    fn: violationsForRestNote,
+    input: { id: 42, body: 'some comment text', author: {}, created_at: '2026-08-28T09:36:25.114Z' },
+    mustMention: 'author.username',
+    expectClean: false,
+  },
+  {
+    // TASK #338, REWORK R1 — the shape comments-list.cjs's own `createdAt:
+    // n.created_at` would silently carry `undefined` for.
+    name: 'restNote-bad-missing-created-at',
+    fn: violationsForRestNote,
+    input: { id: 42, body: 'some comment text', author: { username: 'kekrop-architect' } },
+    mustMention: 'created_at',
+    expectClean: false,
+  },
+  {
+    // TASK #343.
+    name: 'restPaginationPage-good-full-page-more-to-come',
+    fn: violationsForRestPaginationPage,
+    input: { label: 'pipelines', requestedPerPage: 2, body: [{}, {}], headers: { 'x-next-page': '2' } },
+    expectClean: true,
+  },
+  {
+    name: 'restPaginationPage-good-genuinely-last-page-short',
+    fn: violationsForRestPaginationPage,
+    input: { label: 'pipelines', requestedPerPage: 2, body: [{}], headers: { 'x-next-page': '' } },
+    expectClean: true,
+  },
+  {
+    // The #343 disagreement class itself: a page shorter than requested,
+    // while GitLab's own header says more pages remain.
+    name: 'restPaginationPage-bad-343-capped-below-request',
+    fn: violationsForRestPaginationPage,
+    input: { label: 'pipelines', requestedPerPage: 2, body: [{}], headers: { 'x-next-page': '2' } },
+    expectClean: false,
+    mustMention: '#343',
+  },
+  {
+    name: 'restPaginationPage-bad-no-next-page-header-at-all',
+    fn: violationsForRestPaginationPage,
+    input: { label: 'pipelines', requestedPerPage: 2, body: [{}, {}], headers: {} },
+    expectClean: false,
+  },
+  {
+    name: 'restPaginationPage-bad-response-not-an-array',
+    fn: violationsForRestPaginationPage,
+    input: { label: 'pipelines', requestedPerPage: 2, body: { oops: true }, headers: { 'x-next-page': '' } },
+    expectClean: false,
+  },
 ];
 
 function runSelfTest() {
@@ -2410,7 +3150,7 @@ function httpRequestJson(method, urlStr, token, bodyObj) {
             reject(new Error(`non-JSON response (status ${res.statusCode}) from ${method} ${urlStr}: ${text.slice(0, 300)}`));
             return;
           }
-          resolve({ status: res.statusCode, json });
+          resolve({ status: res.statusCode, json, headers: res.headers });
         });
       },
     );
@@ -2426,6 +3166,20 @@ async function restGet(host, token, apiPath) {
     throw new Error(`GET ${apiPath} -> HTTP ${res.status}: ${JSON.stringify(res.json)}`);
   }
   return res.json;
+}
+
+/**
+ * Same GET as restGet, but ALSO returns the response headers — TASK #343's
+ * own scope item 2, needed to compare the page size GitLab actually
+ * returned against the one requested (restGet alone discards headers
+ * entirely, since no contract point before this one ever needed them).
+ */
+async function restGetPage(host, token, apiPath) {
+  const res = await httpRequestJson('GET', `${host}/api/v4${apiPath}`, token, undefined);
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(`GET ${apiPath} -> HTTP ${res.status}: ${JSON.stringify(res.json)}`);
+  }
+  return { body: res.json, headers: res.headers };
 }
 
 async function graphql(host, token, query, variables) {
@@ -2492,6 +3246,20 @@ function buildContractPoints(workItemsSource) {
       run: async (host, token, project) => {
         const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}`);
         return { evidence: body, violations: violationsForRestProject(body) };
+      },
+    },
+    {
+      // TASK #353 — project-settings-get.cjs's own new reader over the
+      // IDENTICAL GET /projects/:id endpoint rest-project (above) already
+      // fetches, but a genuinely different field set (see
+      // violationsForRestProjectSettings's own doc comment) — #329's guard
+      // requires its own contract point rather than folding silently into
+      // rest-project's existing check.
+      name: 'rest-project-settings',
+      standsFor: 'tests/mcp-gitlab-project-settings.test.sh\'s own GET /projects/:id fixture (merge_method/squash_option/remove_source_branch_after_merge/only_allow_merge_if_pipeline_succeeds/only_allow_merge_if_all_discussions_are_resolved/default_branch).',
+      run: async (host, token, project) => {
+        const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}`);
+        return { evidence: body, violations: violationsForRestProjectSettings(body) };
       },
     },
     {
@@ -2566,6 +3334,30 @@ function buildContractPoints(workItemsSource) {
         const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipelines[0].id}`);
         const singleViolations = violationsForRestPipeline(body);
         return { evidence: { list: pipelines[0], single: body }, violations: [...listViolations, ...singleViolations] };
+      },
+    },
+    {
+      // TASK #329 — this repository's own scope item 1: pipeline_jobs
+      // (#326, `GET /projects/:id/pipelines/:pipeline_id/jobs`) landed with
+      // no contract point at all, unlike its immediate siblings
+      // pipeline_get/pipeline_list just above. Closed the same way every
+      // other list-shaped point in this file discovers its own evidence:
+      // never a hardcoded pipeline/job id.
+      name: 'rest-pipeline-jobs',
+      standsFor: 'tests/mcp-gitlab-pipeline-jobs.test.sh (its own `GET .../pipelines/:pipeline_id/jobs` stub).',
+      run: async (host, token, project) => {
+        const pipelines = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines?per_page=1`);
+        if (!Array.isArray(pipelines) || pipelines.length === 0) {
+          return { evidence: null, violations: ['rest-pipeline-jobs: SKIPPED — project has no pipelines to discover an id from'] };
+        }
+        const jobs = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipelines[0].id}/jobs?per_page=1`);
+        if (!Array.isArray(jobs) || jobs.length === 0) {
+          return {
+            evidence: null,
+            violations: [`rest-pipeline-jobs: SKIPPED — pipeline ${pipelines[0].id} has no jobs to check a shape against`],
+          };
+        }
+        return { evidence: jobs[0], violations: violationsForRestPipelineJob(jobs[0]) };
       },
     },
     {
@@ -2676,6 +3468,92 @@ function buildContractPoints(workItemsSource) {
         };
       },
     },
+    {
+      // TASK #338 — this repository's own scope item 2, finding 2: closes
+      // the one genuine gap the sweep for prose-backed readers found
+      // (server.cjs's own resolveThreadAuthorRoleContext, #335). No
+      // discovery walk needed, unlike almost every other point in this
+      // file — an authenticated token always resolves an identity, so
+      // there is no "does this project have one yet" question to ask
+      // first.
+      name: 'rest-whoami',
+      standsFor:
+        "tests/mcp-gitlab-server.test.sh's own loopback thread-fixture (added at #335): its own " +
+        "GET /api/v4/user handler answers with the SAME {username} shape this point checks live — see " +
+        'violationsForRestWhoami\'s own doc comment for why this file used to be misclassified as carrying ' +
+        'no GitLab fake at all.',
+      run: async (host, token, project) => {
+        const body = await restGet(host, token, '/user');
+        return { evidence: body, violations: violationsForRestWhoami(body) };
+      },
+    },
+    {
+      // TASK #338, REWORK R1 (MR !380 review, Major finding) — replaces the
+      // false "listNotes() reads only .body" claim this file's header used
+      // to carry with a real live contract point. Discovers an issue/task
+      // the same way rest-issue does (list, take the first), then reads
+      // that issue's own notes — SKIPPED (not a failure) if the project has
+      // no issues/tasks, or if the discovered one happens to carry no
+      // notes/comments yet.
+      name: 'rest-note',
+      standsFor:
+        "tests/mcp-gitlab-report.test.sh's own notes-by-task stub — its own POST handler returns exactly the " +
+        '{id, body, author: {username}, created_at} shape this point checks (see that file, "stub GitLab ' +
+        'server: one project, notes keyed per Task iid"). See violationsForRestNote\'s own doc comment for the ' +
+        'false ".body only" claim this corrects.',
+      run: async (host, token, project) => {
+        const issues = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues?per_page=1`);
+        if (!Array.isArray(issues) || issues.length === 0) {
+          return { evidence: null, violations: ['rest-note: SKIPPED — project has no issues/tasks to discover an iid from'] };
+        }
+        const notes = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues/${issues[0].iid}/notes?per_page=1`);
+        if (!Array.isArray(notes) || notes.length === 0) {
+          return { evidence: null, violations: ['rest-note: SKIPPED — discovered issue/task has no notes/comments to check'] };
+        }
+        return { evidence: notes[0], violations: violationsForRestNote(notes[0]) };
+      },
+    },
+    {
+      // TASK #343 — this repository's own scope item 2: a contract point
+      // comparing the page size a LIVE list endpoint actually returns
+      // against the one requested, for endpoints the report tooling
+      // (milestone-reconcile.sh, mine-severity.cjs, mine-dispatch-tokens.cjs)
+      // and this project's own MCP report tools (comments_list, mr_list,
+      // ...) depend on. See violationsForRestPaginationPage's own doc
+      // comment for why this is a disagreement class no hand-written fake
+      // can ever reproduce, and gitlab.cjs's restPaginated own doc comment
+      // for the header-reading fix this pins.
+      name: 'rest-pagination-headers',
+      standsFor:
+        'No tests/mcp-gitlab-*.test.sh fake needs correcting here for the SAME reason none of them could ever ' +
+        'fail this point: every one of them honours the requested page size exactly (file header, "WHAT THIS ' +
+        'CHECKS") — this contract point exists to catch the live instance (or a proxy in front of it) diverging ' +
+        'from that assumption, not to stand for any one fake\'s own stub. Checked against /pipelines and ' +
+        '/merge_requests, per_page=2 — the two REST list shapes report_tools/milestone-reconcile.sh\'s own ' +
+        '`rest_next_page()` and this project\'s comments_list/mr_list/pipeline_list MCP tools all read the same ' +
+        'way (gitlab.cjs\'s restPaginated).',
+      run: async (host, token, project) => {
+        const requestedPerPage = 2;
+        const targets = [
+          ['pipelines', `/projects/${encodeURIComponent(project)}/pipelines?per_page=${requestedPerPage}`],
+          [
+            'merge_requests',
+            `/projects/${encodeURIComponent(project)}/merge_requests` +
+              `?per_page=${requestedPerPage}&order_by=created_at&sort=desc`,
+          ],
+        ];
+        const violations = [];
+        const evidence = {};
+        for (const [label, apiPath] of targets) {
+          // eslint-disable-next-line no-await-in-loop -- two independent, sequential read-only GETs; no fan-out needed
+          const page = await restGetPage(host, token, apiPath);
+          const pointEvidence = { label, requestedPerPage, body: page.body, headers: page.headers };
+          evidence[label] = pointEvidence;
+          violations.push(...violationsForRestPaginationPage(pointEvidence));
+        }
+        return { evidence, violations };
+      },
+    },
   ];
 }
 
@@ -2688,7 +3566,20 @@ function buildContractPoints(workItemsSource) {
 const NOT_COVERED = [
   { file: 'tests/mcp-gitlab-client.test.sh', endpoints: 'POST/GET .../notes (comment create/read); GET /api/v4/whoami-echo (an identity probe this stub invents, not a real GitLab endpoint)' },
   { file: 'tests/mcp-gitlab-identity.test.sh', endpoints: 'GET .../issues/:iid/notes' },
-  { file: 'tests/mcp-gitlab-labels-provision.test.sh', endpoints: 'GET/POST .../labels (project label list/create)' },
+  {
+    // TASK #329 finding 3 (this file's own header) — added after #289's
+    // original sweep, for the dedicated label_events tool; never named here.
+    file: 'tests/mcp-gitlab-label-events.test.sh',
+    endpoints:
+      'GET .../issues/:iid/resource_label_events AND GET .../merge_requests/:iid/resource_label_events ' +
+      '(label_events, both itemType branches) — the raw event feed, never mined or aggregated by this ' +
+      "tool (its own header); same reasoning as misc.test.sh's own narrower issues-only stub below. " +
+      'Its own reader: label-events.cjs (TASK #338).',
+  },
+  {
+    file: 'tests/mcp-gitlab-labels-provision.test.sh',
+    endpoints: 'GET/POST .../labels (project label list/create). Its own reader: labels.cjs (TASK #338).',
+  },
   {
     file: 'tests/mcp-gitlab-legacy.test.sh',
     endpoints:
@@ -2701,14 +3592,28 @@ const NOT_COVERED = [
   {
     file: 'tests/mcp-gitlab-misc.test.sh',
     endpoints:
-      'POST/DELETE .../repository/branches; GET .../repository/compare; GET/POST .../repository/tags; ' +
-      'POST .../releases; GET .../jobs/:id/trace; GET/PUT/POST .../milestones (mutations + list-by-milestone); ' +
+      'POST/DELETE .../repository/branches; GET .../repository/compare (its own reader: branch-compare.cjs, ' +
+      'TASK #338); GET/POST .../repository/tags (its own reader: tag-create.cjs\'s existence-probe GET, ' +
+      'TASK #338); POST .../releases (its own reader: release-create.cjs\'s existence-probe GET against ' +
+      '.../repository/tags and its own post-write verify refetch against .../releases/:tag_name, TASK #338); ' +
+      'GET .../jobs/:id/trace (its own reader: job-log.cjs, which destructures nothing off the response at all ' +
+      '— TASK #338); GET/PUT/POST .../milestones (mutations + list-by-milestone); ' +
       'GET .../issues/:iid/resource_label_events; GET /projects/1 — a DISTINCT, narrower shape than rest-project ' +
       'checks live: {id, default_branch} only, no path_with_namespace (this stub exists solely for ' +
       "branch_create's own default-branch lookup — rework #289 r1)",
   },
   { file: 'tests/mcp-gitlab-mr.test.sh', endpoints: 'POST .../merge_requests (create); GET/PUT/POST .../discussions and .../discussions/:id/notes' },
-  { file: 'tests/mcp-gitlab-report.test.sh', endpoints: 'GET/POST .../notes; GET/PUT .../notes/:id' },
+  {
+    file: 'tests/mcp-gitlab-report.test.sh',
+    endpoints:
+      'POST .../notes (create); PUT .../notes/:id (update) — both mutations, squarely inside this file\'s own ' +
+      '"no mutation, ever" boundary (file header, "Scope discipline"). CORRECTED, REWORK #338 R1 (MR !380 ' +
+      'review, Major finding): the GET half (.../issues/:iid/notes) used to be named here too, on the false ' +
+      'claim that tools/lib/notes.cjs\'s listNotes() "reads only `.body`" — it also reads `.id`/' +
+      '`.author.username`/`.created_at` (see violationsForRestNote\'s own doc comment). Moved OUT of this ' +
+      'entry: the GET half is now the rest-note CONTRACT_POINTS entry, a real live check of listNotes()\'s ' +
+      'own shape.',
+  },
   {
     file: 'tests/mcp-gitlab-status.test.sh',
     endpoints:
@@ -2733,24 +3638,37 @@ const NOT_COVERED = [
       'behind a Maintainer+ project-role floor this script\'s own token is not guaranteed to hold ' +
       '(field-notes.md §6\'s documented bare-403-on-Developer trap) — probing a live CI/CD-variable endpoint ' +
       'for a shape check is also simply the wrong kind of value to go near for a check whose whole point is ' +
-      'never touching anything sensitive it does not have to.',
+      'never touching anything sensitive it does not have to. Own readers (TASK #338): variable-get.cjs and ' +
+      'variable-list.cjs read the two GET endpoints named above; variable-set.cjs makes the identical ' +
+      'existence-probe GET as its own first step, same endpoint, same role floor, same reasoning.',
   },
 ];
 
-// Three of the fifteen tests/mcp-gitlab-*.test.sh files hold no GitLab-shaped
+// Two of the fifteen tests/mcp-gitlab-*.test.sh files hold no GitLab-shaped
 // fake at all — verified by grep for `createServer(` returning zero hits in
 // each — so they have nothing for this script to compare against a live
 // response: permissions/policy are pure local-logic table-driven oracles
-// (role->tool matrix, policy.cjs), and the server skeleton test drives one
-// real mcp-gitlab subprocess through JSON-RPC framing, never GitLab's own
-// API. Listed here, separately from NOT_COVERED above, so a reader of this
-// script's output sees why these three of the fifteen are silent rather than
-// wondering whether they were simply forgotten — the exact ambiguity Task
-// #289's own scope-discipline text warns against.
+// (role->tool matrix, policy.cjs). Listed here, separately from NOT_COVERED
+// above, so a reader of this script's output sees why these two of the
+// fifteen are silent rather than wondering whether they were simply
+// forgotten — the exact ambiguity Task #289's own scope-discipline text
+// warns against.
+//
+// TASK #338 — `tests/mcp-gitlab-server.test.sh` used to be listed HERE too
+// ("stdio JSON-RPC skeleton ... no HTTP fake, no network, no token"), true
+// when #289 wrote it but stale from the moment #335 landed: that Task gave
+// this file its own loopback GitLab-shaped fixture (`GET /api/v4/user` and
+// `GET .../discussions/:id`, both real HTTP) to prove `mr_thread_resolve`'s
+// own-thread-authorship narrowing end to end, and nobody re-checked this
+// array's own claim against the file it described (`grep -c "createServer("
+// tests/mcp-gitlab-server.test.sh` now returns 1, not 0). Moved OUT of this
+// array — it does carry a real fake now — and its two endpoints are instead
+// accounted for structurally: `rest-whoami`'s own standsFor (the new
+// CONTRACT_POINTS entry below) and the `server.cjs` mention added to
+// rest-mr-discussions's own JSDoc.
 const NO_GITLAB_FAKE_TO_COMPARE = [
   { file: 'tests/mcp-gitlab-permissions.test.sh', reason: 'role/tool permission matrix — no HTTP fake, no network, no token' },
   { file: 'tests/mcp-gitlab-policy.test.sh', reason: 'tooling/mcp-gitlab/policy.cjs table-driven oracle — no HTTP fake, no network, no token' },
-  { file: 'tests/mcp-gitlab-server.test.sh', reason: 'stdio JSON-RPC skeleton driven through a real subprocess — no HTTP fake, no network, no token' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -2864,13 +3782,18 @@ module.exports = {
   violationsForWorkItemTypesResponse,
   violationsForWorkItemsResponse,
   violationsForRestProject,
+  violationsForRestProjectSettings,
   violationsForRestIssue,
   violationsForRestMergeRequest,
   violationsForRestMergeRequestListEntry,
   violationsForRestPipeline,
   violationsForRestPipelineListEntry,
+  violationsForRestPipelineJob,
   violationsForRestMilestone,
   violationsForRestBranch,
   violationsForRestMrDiscussions,
+  violationsForRestWhoami,
+  violationsForRestNote,
+  violationsForRestPaginationPage,
   extractBacktickConst,
 };
