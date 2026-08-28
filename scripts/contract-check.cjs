@@ -3632,8 +3632,17 @@ const NOT_COVERED = [
     endpoints:
       'POST .../variables (variable_set create branch), PUT .../variables/:key (variable_set update branch), ' +
       'DELETE .../repository/tags/:name (tag_delete), DELETE .../releases/:tag_name (release_delete), ' +
-      'POST .../pipelines/:id/retry (pipeline_retry), POST .../jobs/:id/retry (job_retry) — five mutations, ' +
-      'squarely inside this file\'s own "no mutation, ever" boundary (file header, "Scope discipline"). ' +
+      'POST .../pipelines/:id/retry (pipeline_retry), POST .../jobs/:id/retry (job_retry), ' +
+      'POST .../pipelines/:id/cancel (pipeline_cancel), POST .../jobs/:id/cancel (job_cancel, #361) — seven ' +
+      'mutations, squarely inside this file\'s own "no mutation, ever" boundary (file header, "Scope ' +
+      'discipline"). pipeline_cancel\'s own precheck read, GET .../pipelines/:id, needs no separate mention ' +
+      'here — it is the SAME endpoint/shape the live rest-pipeline CONTRACT_POINTS entry below already ' +
+      'checks (pipeline-get.cjs reads it too). job_cancel\'s own precheck read, GET .../jobs/:job_id (a ' +
+      'SINGLE job by id), is genuinely uncovered by any existing CONTRACT_POINTS entry — rest-pipeline-jobs ' +
+      'below checks the LIST shape (.../pipelines/:id/jobs), a distinct endpoint; adding a live contract ' +
+      'point for the single-job GET is a legitimate follow-up, not added here (#361\'s own scope: two new ' +
+      'tools plus their own local-fixture tests, never a new live CONTRACT_POINTS entry this Task had no ' +
+      'live channel to verify from the Coder role — see pipeline-cancel.cjs/job-cancel.cjs\'s own headers). ' +
       'GET .../variables (variable_list) and GET .../variables/:key (variable_get) are read-only but gated ' +
       'behind a Maintainer+ project-role floor this script\'s own token is not guaranteed to hold ' +
       '(field-notes.md §6\'s documented bare-403-on-Developer trap) — probing a live CI/CD-variable endpoint ' +

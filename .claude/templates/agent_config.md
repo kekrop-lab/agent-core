@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core -->
 # Agent Configuration (TEMPLATE)
 
 **Ships ready to use — one key, already answered.** Copy to `.claude/agent_config.md` and change the
@@ -43,5 +43,11 @@ English name.
 
 **Fallback:** if this file is missing, the key is absent or empty, or the value is one the agent cannot
 resolve to a language, agents default to **English**.
+
+**One caller reads this value programmatically, not just as prose an agent follows:** the Issue-intake
+language-block gate resolves it through `tooling/mcp-gitlab/tools/lib/language-config.cjs`, which
+recognizes "non-English" by a plausible-language-token *shape* rather than a closed list of real
+languages — that module's own header documents exactly what shapes it accepts and the trade-off that
+choice makes; read it there before assuming this value is checked against a real language list.
 
     communication_language: en

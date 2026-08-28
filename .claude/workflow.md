@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
@@ -93,10 +93,11 @@ not an override.
   * `repo::<...>` — group-level repository marker, shared across the projects in the group. Deliberately
     **not** provisioned per project: creating a project-level copy would shadow the shared group label.
   * `status::<...>` — the lifecycle, §3.
-  * `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up` — the signalling labels.
-    `blocked`'s lifecycle — who adds it and when, who removes it and when — is §3 and §7 (creation),
-    plus `task-close.md`'s sweep, never §6: §6 never mentions it. `follow-up`'s lifecycle is §7 alone —
-    it marks a Task created directly, mid-run, as a loose end.
+  * `handoff::done`, `handoff::answered`, `review::approved`, `qa::passed`, `blocked`, `follow-up` — the
+    signalling labels. `blocked`'s lifecycle — who adds it and when, who removes it and when — is §3 and
+    §7 (creation), plus `task-close.md`'s sweep, never §6: §6 never mentions it. `follow-up`'s lifecycle
+    is §7 alone — it marks a Task created directly, mid-run, as a loose end. `handoff::answered`'s
+    lifecycle is §11's comment-channel section: it is `handoff::done`'s own mirror for the park state.
 * **Which of those the project actually carries** — the exact `kind::*`/`issue::*`/`status::*` spellings
   in use, and any label the project omits or adds — is recorded in `project_params.md`
   ("Label vocabulary"). Renaming any label above means auditing every reference to it in `.claude/`.
@@ -137,6 +138,15 @@ one coupled action — never leaving both labels on the Issue, and never leaving
   line, with no blank line before it, is a Markdown setext heading, not a separator). The English
   body stays canonical; the project-language contract (code, identifiers, commits — English always)
   is untouched. When it resolves to English, descriptions are plain English — no block.
+* **Exception: an item arriving through the cross-project channel.** An Issue a sibling project's
+  Architect files here through §7's cross-project channel legitimately arrives with a plain English
+  body and no summary block, even when this project's own `communication_language` resolves to
+  something other than English — the filing project cannot know that value, so English with no block
+  is the only thing it could have written. This is **not** a violation of the rule above; it is the
+  one case the rule expects on arrival. It does not relax the rule for anything created inside this
+  project: the receiving project's own Architect adds the missing block at intake, in the same act
+  that already sets status, parent, milestone and any `module::` label for that item (§7) — the
+  exception describes a moment the item passes through, never a permanent exemption.
 
 ## 3. Status Lifecycle, Ownership & Handoff **(referenced by number — keep)**
 
@@ -230,8 +240,12 @@ while a Task stays open; it does not re-decide which stage is a given project's 
 oracle at `tests/check-status-transitions.test.sh` — same shape as `tooling/mine-severity.cjs`) reads a
 Task's `resource_label_events` (`GET projects/:id/issues/:iid/resource_label_events`) and reports, without
 mutating anything: any `status::*` transition outside the table above; a Task that carried two
-`status::*` labels at once; and a `handoff::done` removed with no `status::*` label event — add or
-remove alike — in the same action, i.e. the coupled mechanic below, broken. An event whose `label` came
+`status::*` labels at once; and a `handoff::done` or `handoff::answered` removed with no `status::*`
+label event — add or remove alike — in the same action, i.e. the coupled mechanic below (or the
+`handoff::answered` resume coupling, below), broken. The check treats both signalling labels identically
+on purpose: each is removed only by the same shape of coupled action (`handoff_accept` for
+`handoff::done`, `status_transition`'s resume-from-park for `handoff::answered`), so a removal with no
+accompanying status event is exactly as diagnostic for one as for the other. An event whose `label` came
 back `null` — the anonymized trace a deleted or renamed label leaves behind (`field-notes.md` §1) — is
 reported as unclassifiable, never silently skipped: the script's own blind spot is on the record rather
 than papered over. It exits non-zero on any finding.
@@ -240,7 +254,10 @@ than papered over. It exits non-zero on any finding.
 to its own Task — never removing it, never touching any other label. The set of Tasks carrying it is
 the Architect's inbox. Acting on a handoff is a **single coupled action**: verify the work, then
 **remove `handoff::done` AND advance `status::*` together** — never one without the other, or the Task
-is left inconsistent.
+is left inconsistent. **`handoff::answered` is the same mechanic, running in the opposite direction, for
+the park state specifically** — set on an answer, read against `status::awaiting-answer` rather than
+against an execution role's own Task, and removed only coupled with the resume out of the park state
+(§11's own comment-channel section documents it in full; not restated here).
 
 **Label mutation mechanic (CRITICAL — additive/subtractive only).** Labels are mutated via MCP tools
 named in each context below, never via `glab` command-line flag syntax — that style bypasses the
@@ -557,7 +574,14 @@ simply is not reachable.
   anything — the same "report, never create" rule §7's "Who creates one" already states for inside its
   own project (§3). Status, parent, milestone and any `module::` label on that new item are the
   receiving project's own Architect's call — setting them from outside is deciding another project's
-  planning, not reporting into it. This is the tracker-side twin of the filesystem boundary each
+  planning, not reporting into it. **The receiving side's own intake obligation.** Such an item
+  arrives with a plain English body and no summary block, by construction (§2's exception above): the
+  filing project cannot know the receiving project's `communication_language`. When that value resolves
+  to something other than English, the receiving project's own Architect adds the description's summary
+  block, in that language, in the SAME act that already sets status/parent/milestone/`module::` above —
+  not a later tracker pass, not "eventually". The English body stays canonical and is never rewritten
+  or translated away; §2's existing block/blank-line/`---`/English-body shape applies unchanged. This is
+  the tracker-side twin of the filesystem boundary each
   `agents/*.md` loader already states ("the working directory you were given is the only tree you write
   to"): the two describe one rule, not two. Everything else is spelled out here, not left to a principle
   a role has to infer under pressure:
@@ -627,8 +651,42 @@ simply is not reachable.
     way of reviewing in bulk what was created on their behalf;
   * **no milestone** — a follow-up is by definition unscheduled; assigning one would be a guess wearing
     the shape of a decision, not the mandatory-milestone bullet above applied honestly;
-  * **`status::backlog` and `depends-on: none`** — never `status::ready` (nobody has agreed it yet) and
-    never an inferred dependency;
+  * **`status::backlog`, always** — never `status::ready` (nobody has agreed it yet); **and
+    `depends-on` records what is actually known, never a guess.** The ban is on an **inferred**
+    dependency, not on the field itself. The two are told apart by one checkable test, not by
+    how confident the creator feels: a dependency is **known** only when the named other item was
+    **still open, or closing in the same act that surfaces the overlap**, at the moment the
+    overlap was identified — filing the follow-up while its source's own run is still current
+    counts, even where a separate mechanical constraint (a `follow-up` must carry `depends-on:
+    none` at creation, above) delays the literal field write to a `work_item_update` made after
+    that source has since closed — **and** the creator can point to a *concrete,
+    already-observed* fact of one of the two kinds §11 itself recognizes as a real ordering edge:
+    genuine run-time mutual exclusion over a shared resource (a database, a fixed host port, a
+    build cache, a licence server, a shared test tenant — §11's resource-dependency bullet), or
+    the follow-up's own outcome would annul or supersede the source Task's already-landed result
+    (the same relationship §11's pre-run requirements consistency check names as its outcome 2,
+    "one Task's result annuls or supersedes the other's"). **A shared file or directory surface,
+    on its own, is not this kind of fact** (§11): touching the same file is not run-time mutual
+    exclusion, and it says nothing by itself about whether either result would annul the other —
+    what a shared file surface actually calls for is decided by the requirements-consistency check
+    at planning time (§11), never recorded as a follow-up's `depends-on` after the fact. Both
+    conditions above are load-bearing, not just the fact named: §11's own reason
+    for this field is scheduling — a `depends-on` records an overlap that can still produce a
+    merge conflict, or from which `blocked` (above) is derived. Once the named item has already
+    closed before the overlap was ever identified, neither risk exists any more: there is nothing
+    left to schedule concurrently and nothing left for `blocked` to derive. What remains at that
+    point is provenance — which item this follow-up's subject matter traces to — and provenance
+    belongs in the plain `#N` origin reference below, not in `depends-on`. This narrows only what
+    a directly-created follow-up may record in this field at creation; it does not reopen
+    `depends-on`'s own permanent-record rule above for an edge already recorded there by some
+    other path — an already-recorded edge is never removed just because the item it names later
+    closes. A dependency is **inferred**, and stays `none`, whenever the creator is instead
+    reasoning about likely convenience, probable ordering, or "this probably wants to land after
+    that" without a concrete fact of either kind above to name, or whenever it is genuinely unclear
+    which of the two applies: on that uncertainty, record `none` rather than guess. `depends-on:
+    none` remains the ordinary case for a follow-up with no such open, concretely-grounded source —
+    which includes the common case of a follow-up filed only after the item it traces to has already
+    closed;
   * **no invented label** — a `module::*`, or a `kind::*` the project does not already carry, stays the
     user's call exactly as §2/§3 already say; a follow-up that would need one is described in prose
     instead of blocked on a new label.
@@ -798,7 +856,23 @@ state and writing it swaps the identity of every other concurrent session.
   **unconditionally**, like `bash-host-guard.cjs` — it has nothing to do with `tooling/mcp-gitlab/`
   adoption either way (`git` is `gitlab-fence.cjs`'s own one deliberate carve-out), so it is never gated
   on a committed `.mcp.json`.
-* Those eight are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`worktree-isolation-guard.cjs`** (PreToolUse, matcher `Bash`) **denies** a dispatched execution role's
+  own `git checkout`/`switch`/`stash`/`reset`, or a force-moving `branch -f`/`--force`, when the call's own
+  working directory is the shared main checkout rather than a worktree of its own — the mechanical half of
+  §11's worktree-isolation precondition, closing the gap a real incident hit: nothing before this hook
+  stopped a dispatched role from mutating the shared checkout's branch state at all, only instruction text
+  said not to (`field-notes.md` §7). It never fires for the Architect's own interactive session — recovering
+  a corrupted shared checkout is the Architect's own job, and a `PreToolUse` payload carries no field naming
+  which role issued a call, so it reuses the same `[Claude Log | <Role>]` banner scan
+  `session-hygiene.cjs` already relies on (the LAST banner in the shared transcript is read as the
+  currently-active role) rather than inventing a new signal. Its refusal names the reason and says what to
+  do instead: stop and escalate, exactly as the incident's own Coder did, never "fix" branch state from
+  inside the dispatched session. See that hook's own header comment for the full reasoning, its
+  best-effort limit on genuinely parallel dispatch, and why it fails open rather than closed on a broken
+  dependency (unlike `gitlab-fence.cjs`, it protects a recoverable workflow property, not a hard
+  credential/security boundary). Wired **unconditionally**, like `bash-host-guard.cjs` and
+  `commit-message-guard.cjs` — it has nothing to do with `tooling/mcp-gitlab/` adoption either way.
+* Those nine are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any **project-specific** hook beyond them is recorded in `project_params.md`
   ("Project-specific hooks"), including what it blocks.
 
@@ -855,6 +929,16 @@ exactly what it is: slower feedback, never a live risk of a wrongly closed item.
   directly); once it runs, the cost (orphaned handles, a pinned core, until the host is cleaned up by
   hand or rebooted — `field-notes.md` §10) is already paid, and there is no cheaper, earlier catch that
   could have been missed instead.
+* `worktree-isolation-guard.cjs` is likewise **a boundary with no detector standing before it**: nothing
+  else here catches a dispatched role's branch-mutating command before it actually runs against the shared
+  checkout. §11's own round-loop `git status --porcelain` check is a separate, AFTER-the-fact catch — it
+  runs once a dispatch batch has already returned, not before the mutating command itself — so it is not a
+  detector in this section's sense either; it is the mitigation that exists precisely because, before this
+  hook, nothing stood in front of the mutation at all. A gap in this hook (an unrecognized global-flag
+  shape ahead of the git subcommand, the banner-scan's own best-effort limit under genuinely parallel
+  dispatch — both named in its own header comment) is the underlying defect, the same as
+  `gitlab-fence.cjs`'s and `bash-host-guard.cjs`'s own no-detector guards above, not a cheap early catch
+  with something behind it.
 * `session-hygiene.cjs` is a **boundary only for the path it actually gates**: a `Skill` tool call inside
   an interactive session. Its own header names it "Layer 3, the only hard gate" of the one-session-one-role
   contract, standing behind two textual layers (the manifesto §8 preflight instruction, each role's own
@@ -955,6 +1039,88 @@ the manual `/clear`-per-role flow stays valid.
 
   so a reader can always tell the two apart, and an Architect-authored answer is never presented as the
   user's own words.
+* **Transcribe before acting.** A chat answer is not durable until it is written to the Task: the
+  Architect records it via `park_answer` **BEFORE** acting on it in any way — resuming the Task,
+  dispatching against it, anything. Acting on it first and transcribing "eventually" leaves the actual
+  decision living only in a session transcript that ends; the whole point of the comment channel above is
+  that the tracker, not the transcript, is the source of truth, and a source of truth written after the
+  fact it was already acted on is not one.
+* **The `handoff::answered` direction signal.** The comment channel above is truthful but silent about
+  *direction*: nothing about `status::awaiting-answer` on its own says which of two opposite states a
+  parked Task is actually in — "waiting on the user" and "the user answered, waiting on the Architect"
+  are both spelled with the identical label. `handoff::answered` closes that gap, modelled directly on
+  the existing `handoff::done` (above): additive, set by whoever produces the answer, and removed only in
+  the same coupled action that consumes it — never on its own.
+  * `status::awaiting-answer` **without** `handoff::answered` — still waiting on the user. This is the
+    user's own board filter: *which Tasks still want something from me?*
+  * `status::awaiting-answer` **with** `handoff::answered` — answered; the Architect's own inbox, exactly
+    as the `handoff::done` set is an execution role's.
+  * `park_answer` (the MCP tool) adds it right after posting the answer comment, when the Architect
+    transcribes an answer from chat — but this is two sequential HTTP calls (post the note, then patch
+    the label), never one atomic request; GitLab's REST API has no endpoint that does both together.
+    **If the label patch fails after the note has already posted** (network blip, transient 5xx), the
+    Task is left with the answer comment but no `handoff::answered` — `park_answer` still surfaces this
+    loudly, as a refused tool result, so it is never silently lost at the call site. There is no other
+    tool in this family to recover with, though: as of #345, `label_add`/`label_remove` and
+    `work_item_update`/`work_item_create`'s own `labels` input all consult one shared structural-family
+    guard and refuse the entire `handoff::` family on purpose (that family's own dedicated operations are
+    `handoff_signal`/`handoff_accept`, neither of which touches `handoff::answered`). Before #345 this was
+    NOT true for `work_item_update`/`work_item_create` — they never imported that guard at all, and their
+    own hand-typed check covered only `kind::`/`status::`/`issue::`/`repo::`/`blocked` — so
+    `park_answer`'s own `patchIssue` call is, as of #345, the ONLY path that can set it.
+    Recovery is therefore outside this tool family — set the label directly in the tracker's own web UI —
+    never a retry of `park_answer` itself, since the note it posts is not idempotent and a retry would
+    duplicate the answer comment. **This failure is invisible to the non-agent-author fallback two bullets below**,
+    because a chat-transcribed note is authored by the Architect's own agent identity, never the user's;
+    the actual signature to look for on the awaiting-answer board is a Task whose newest comment parses
+    as a `kekrop-task-park/1` answer (regardless of author) while `handoff::answered` is still absent.
+  * **The user's own path needs no agent running at all** — this is the design's deliberately
+    zero-infrastructure half, and it is written here because this is where the user will actually look
+    for how to answer. Answering directly in the tracker's web UI sets the label with a GitLab quick
+    action on its own line inside the answer comment itself: `/label ~"handoff::answered"`.
+  * It is removed only coupled with the resume, never on its own: the resume out of
+    `status::awaiting-answer` (`status_transition` called with `parkedFrom`) clears `handoff::answered`
+    in the SAME request that moves the status back to the stage it was parked from — this direction (the
+    removal, on resume) genuinely is the single-request coupling discipline this section already applies
+    to `handoff::done` and `handoff_accept`; only the add side above is the honest, weaker, two-call
+    guarantee.
+* **Session-start awareness pass (the Architect's own first-action duty, not a hook).** The mid-run
+  re-check (below) only runs while a run is actually open — the ordinary case of a run ending on a park
+  leaves nothing scanning for an answer that lands afterward, as a plain tracker comment, with nobody
+  watching until the user raises it again themselves. Closing that gap costs one of two shapes, and the
+  choice is deliberate, not left open for each project to re-litigate: a real `SessionStart` hook (a
+  script, plus a live GitLab read and a credential on **every** session start, including a dispatched
+  execution role's own sub-session, which never has any use for this fact at all) against an explicit
+  first-action duty in the Architect's own contract (free — an ordinary tool call the Architect already
+  has reachable — but only as strong as the Architect actually performing it, every time, unenforced by
+  any mechanism). **The duty wins.** A hook's cost is paid on every session of every role regardless of
+  whether that session is even the Architect's own interactive one, to surface a fact only the Architect
+  ever acts on; a documented first-action duty costs nothing extra on top of a tool call the role already
+  makes routinely, and it asks no more trust of the Architect than this same section already places in it
+  for every other read-then-decide step here (the readiness pre-pass, the mid-run re-check itself). So:
+  **at the start of an interactive session, before anything else, the Architect lists every open Task
+  carrying `status::awaiting-answer` and reports which of them also carry `handoff::answered`** (answered
+  — the Architect's own inbox, act on these first) **and which do not** (still waiting on the user, report
+  and move on) — the same distinction the label exists to make visible, read once at session start
+  instead of only mid-run.
+  * **The same pass catches the forgotten quick action.** A parked Task's newest comment being from a
+    non-agent author **is** the answer, regardless of whether `handoff::answered` actually landed — the
+    user is the only non-agent identity this tracker ever sees, so a human-authored comment on a Task
+    nobody else is touching has no other explanation. The pass therefore also flags a parked Task whose
+    newest comment's author is not one of this project's own agent identities (§9) but which carries no
+    `handoff::answered` — the belt-and-braces for the one weak spot the quick-action design has: a user
+    who plain-replies with no `/label` line at all. This is not optional the way the hook-vs-duty
+    trade-off above was a choice between two shapes — it is the one check that keeps the zero-
+    infrastructure design honest.
+  * **The non-agent-author check above cannot catch `park_answer`'s own failure window (#341).** `park_answer`
+    sets `handoff::answered` in a second, separate call after posting the note (see above) — when that
+    second call fails, the newest comment is still authored by the Architect's own agent identity, not
+    the user, so the non-agent-author heuristic never fires for it. The pass therefore ALSO flags a
+    parked Task whose newest comment parses as a `kekrop-task-park/1` answer — of either kind, own-author
+    or not — while `handoff::answered` is absent: that pattern is this specific failure's signature,
+    independent of who posted the note. Recovery has to happen outside this tool family (no MCP tool can
+    set `handoff::answered` on its own — see above), never a retry of `park_answer` (its note is not
+    idempotent).
 * **The run.** A gate (`/dispatch`, `/close`, or `/turnkey`) authorizes a **run** over the work item(s) it
   names — the unit the authorization is scoped to, not a turn, not a round, not a single dispatch batch.
   The authorization holds for the run's entire duration, however many turns that takes. **A
@@ -1019,37 +1185,97 @@ the manual `/clear`-per-role flow stays valid.
 * **The round loop.** Compute the **frontier** — the next pending stage of every in-flight Task, plus
   every newly admissible Task (below) — and, for every Task newly entering the frontier at its first
   (impl) stage, **open its branch and Draft MR together first** (§4, §6) so the dispatch prompt below
-  can carry the MR iid; only then dispatch the whole frontier as **one parallel batch**
-  (several `Agent` calls in a single message); wait for all of them; **check the shared main checkout for
-  unexpected modifications** — `git status --porcelain` is the cheap form, run once per returned batch,
-  before the next step and before any `status::*` transition — and deal with anything it finds: discard
-  it when it duplicates what the Task's own branch already carries, escalate otherwise; never merge it in
-  silently and never leave it sitting on the default branch (the mechanics — one shared `.git/config`,
-  a second repo-writing session colliding with a worktree-isolated one — are `field-notes.md` §7, not
-  restated here; this check is the orchestrator's own mechanical half of the write-boundary rule stated
-  to each dispatched role in its own agent-def); apply each Task's coupled
-  `remove handoff::done` + `status::*` advance (§3); merge what is mergeable (serially, below); recompute
-  the frontier in two ordered steps, never the reverse, because Admissibility (below) now reads `blocked`
-  as part of its own predicate — triggering the label's removal on "just became admissible" would check
-  that predicate against the very label the removal is about to change: a bare-iid Task still carrying
-  `blocked` could never clear it this way, since admissible requires the label already gone and the old
-  wording only removed the label once admissible, with no error raised on the resulting deadlock.
-  **First**, remove `blocked` (§3) from
-  any Task whose **bare-iid** dependencies have all just closed — a criterion stated on the bare-iid half
-  alone, never on the word "admissible" — but never for a Task whose `depends-on` names at least one
-  opaque reference (§7): this recompute has no way to know whether that reference has actually been
-  resolved, and removing the label there would be exactly the guess §3's hand-clear exists to prevent.
-  **Second**, only once that label update is applied, (re-)check each Task's admissibility (below) for
-  entry to the frontier, and re-check every Task this run parked at `status::awaiting-answer` for an
-  answer (the mid-run re-check, below). Repeat until it is empty. **The round barrier is accepted and
-  named:** a slow stage holds its round — continuous, per-Task scheduling is out of scope.
+  can carry the MR iid. What happens next forks on whether isolation is confirmed (below) for every Task
+  about to run concurrently:
+  * **Confirmed isolation — continuous scheduling (the default once Task #356's confirmation step passes).**
+    Dispatch does not wait for a whole batch: as each sub-session returns, its own outcome runs through
+    the critical section below (apply its coupled `remove handoff::done` + `status::*` advance, §3; merge
+    it if mergeable; recompute the frontier) and the next admissible Task is dispatched immediately, up
+    to the parallelism cap — nobody waits for a slower sibling still mid-stage. A Task whose own isolation
+    cannot be confirmed is never folded into this: it is dispatched alone, with nothing else in flight
+    concurrently, exactly as "Parallel dispatch requires recorded isolation" below already requires: that
+    rule is what continuous scheduling reads to decide, per Task, whether it may overlap with what is
+    already running.
+  * **Isolation not confirmed — the round barrier, unchanged.** Where a run's harness cannot confirm
+    `isolation: "worktree"` (no harness support, and the manual recipe's own `git worktree list` check
+    does not name a distinct worktree per item), the run degrades to the same shape continuous scheduling
+    replaces: dispatch
+    the frontier as **one parallel batch** (several `Agent` calls in a single message); wait for all of
+    them; **check the shared main checkout for unexpected modifications** — `git status --porcelain` is
+    the cheap form, run once per returned batch, before the next step and before any `status::*`
+    transition — and deal with anything it finds: discard it when it duplicates what the Task's own
+    branch already carries, escalate otherwise; never merge it in silently and never leave it sitting on
+    the default branch (the mechanics — one shared `.git/config`, a second repo-writing session colliding
+    with a worktree-isolated one — are `field-notes.md` §7, not restated here; this check is the
+    orchestrator's own mechanical half of the write-boundary rule stated to each dispatched role in its
+    own agent-def); then run the same critical section below once, for the whole batch, before dispatching
+    the next one. **This is the one place the round barrier survives, and it survives on purpose:**
+    without confirmed isolation, dirt appearing in the shared checkout while agents are still running is
+    indistinguishable from another session's unfinished work — the wait is what makes the shared-checkout
+    check meaningful at all. A project whose harness never confirms isolation therefore never loses this
+    check; it only ever loses the wait once isolation IS confirmed (below).
+  * **The shared-checkout check relocates under confirmed isolation; it is not retired.**
+    `worktree-isolation-guard.cjs` (§10) is not a substitute for it, and is not claimed to be one:
+    the hook denies only a role's own `git checkout`/`switch`/`stash`/`reset` and a force-moving
+    `branch -f`/`--force`, issued through the `Bash` tool, against the shared main checkout — §10 itself
+    classifies that as the guard's own narrower property, with no detector standing in front of it for
+    that property alone. It fires on none of: an Edit/Write-tool write by absolute path into the shared
+    checkout; `git add`/`commit`/`mv`/`rm`/`push` there; a plain `cp`/`sed -i`/`rm`; or
+    `git -C <mainCheckout> checkout ...` run from a worktree's own cwd (the hook's own documented gap,
+    §10). The retired per-batch `git status --porcelain` sample caught **any** unexpected modification of
+    the shared checkout, by any mechanism — a strictly broader property than the guard's own, and one
+    nothing else stands in front of. What confirmed isolation actually changes is not what needs
+    watching, but *why the watch is now unambiguous*: with every dispatched role writing only inside its
+    own worktree, no legitimate explanation is left for dirt in the shared checkout — under the
+    round-barrier fallback a stray modification could still be another session's unfinished work; under
+    confirmed isolation it can only be a violation. That argues for keeping the sample and running it
+    MORE often, not for dropping it: it relocates into the critical section itself (below) and runs once
+    per entry to that section — every return under continuous scheduling, once per batch under the
+    fallback — rather than once per whole batch, with the identical handling the fallback path already
+    uses (discard it when it duplicates what the returning Task's own branch already carries, escalate
+    otherwise; never merge it in silently and never leave it sitting on the default branch). This is
+    strictly more frequent, and therefore strictly more informative, than the per-batch sampling it
+    replaces, never less — a relocation, not a narrowing.
+  * **The critical section: shared-checkout check, then frontier recompute, then merge — serialized, one
+    at a time, never overlapping with itself.** This is the only part of dispatch that stays serial once
+    isolation is confirmed; the sub-sessions themselves do not (below). Before anything else, check the
+    shared main checkout for unexpected modifications — `git status --porcelain` — the relocated sample
+    described above, run on every entry to this section rather than once per batch, and handled exactly as
+    the round-barrier fallback already handles it (discard/escalate, above). Then the frontier recompute
+    proceeds, in two ordered steps, never the reverse, because Admissibility (below) now reads `blocked`
+    as part of its own predicate —
+    triggering the label's removal on "just became admissible" would check that predicate against the
+    very label the removal is about to change: a bare-iid Task still carrying `blocked` could never clear
+    it this way, since admissible requires the label already gone and the old wording only removed the
+    label once admissible, with no error raised on the resulting deadlock. **First**, remove `blocked`
+    (§3) from any Task whose **bare-iid** dependencies have all just closed — a criterion stated on the
+    bare-iid half alone, never on the word "admissible" — but never for a Task whose `depends-on` names at
+    least one opaque reference (§7): this recompute has no way to know whether that reference has actually
+    been resolved, and removing the label there would be exactly the guess §3's hand-clear exists to
+    prevent. **Second**, only once that label update is applied, (re-)check each Task's admissibility
+    (below) for entry to the frontier, and re-check every Task this run parked at `status::awaiting-answer`
+    for an answer (the mid-run re-check, below). Then merge what is mergeable (serially, dependency then
+    iid order, "Merges are serial" below) — merging is part of this same one-at-a-time section, not a
+    separate queue that could run alongside a second recompute. Two returning sub-sessions never recompute
+    or merge at the same instant; each queues for this section in turn. Repeat until the frontier is
+    empty. **What this section does NOT serialize:** a Task's own implementation/review/QA stage runs
+    concurrently with every other in-flight Task's own stage, up to the parallelism cap — that concurrency
+    is the entire point of removing the wait-for-the-whole-batch barrier; only the bookkeeping around it
+    (label transitions, merges) stays single-threaded.
+  * **Nothing else about the round loop changes.** The Architect stays the sole status authority — a
+    returning sub-session never applies its own `status::*` transition, continuous scheduling only changes
+    *when* the Architect applies it relative to other Tasks in flight, never *who* does. The parallelism
+    cap (`project_params.md`, "Branching & concurrency") is honoured exactly as before: continuous
+    scheduling fills a freed slot as soon as the critical section frees it, it never raises the cap itself.
 * **The mid-run re-check.** The frontier recompute above gains one step: re-read every Task this run
   parked at `status::awaiting-answer` and admit any that has been answered (per the comment channel
   above) — remove `status::awaiting-answer`, restore the `status::*` its question comment named as
-  `stage`, and let it re-enter the frontier from there. It runs at both points the frontier is already
-  recomputed: at the end of each round, and additionally the moment a dispatch slot frees while a round
-  is still in flight — so an answer does not sit idle behind the round's slowest Task, waiting for the
-  round barrier above. Stated as a cost, not hidden: this is one tracker read per parked Task per
+  `stage`, and let it re-enter the frontier from there. It runs at every recompute the critical section
+  above performs: under continuous scheduling that is every time a sub-session returns (an answer is
+  picked up at the very next recompute, never held behind a round that no longer exists); under the
+  degraded round-barrier path it runs at the end of each round, and additionally the moment a dispatch
+  slot frees while a round is still in flight — so an answer does not sit idle behind the round's slowest
+  Task either way. Stated as a cost, not hidden: this is one tracker read per parked Task per
   recompute — the run is already re-reading Tasks on every transition (the invariant above), so the
   shape is not new. **A parked Task whose answer turns out to be new scope or a changed plan is NOT
   admitted by this step** — the run-ending cases above still govern it exactly as if the answer had
@@ -1063,9 +1289,10 @@ the manual `/clear`-per-role flow stays valid.
   authoritative there: such a Task is never admissible while `blocked` is still on it, however its
   bare-iid dependencies read. `blocked` (§3) stays a derived, orthogonal marker for the bare-iid half —
   *derived* means mechanically computed from `depends-on` on the fixed rule of §3/§7 (added at creation
-  when a named dependency is still open, removed by the close sweep or this round's frontier recompute),
-  never optional decoration and never set or left off at an acting role's discretion there. For the
-  opaque half, §3 names the one legitimate exception to that same sentence: the Architect's hand-clear.
+  when a named dependency is still open, removed by the close sweep or the critical section's own
+  frontier recompute), never optional decoration and never set or left off at an acting role's discretion
+  there. For the opaque half, §3 names the one legitimate exception to that same sentence: the
+  Architect's hand-clear.
   The description field is authoritative for the bare-iid half; `blocked` is authoritative for the
   opaque half. The field's machine-readable form is fixed (§7): its first line is a comma-separated list
   of bare-iid and/or opaque tokens, or `depends-on: none` — free prose is allowed only on the lines that
@@ -1074,36 +1301,82 @@ the manual `/clear`-per-role flow stays valid.
   cross-project API call** — the opaque half is checked only by reading the label already on the Task,
   never by resolving the reference itself.
 * **An overlapping resource surface is a dependency**, recorded with an explicit `depends-on` at
-  planning time — a file surface, a database, a fixed host port, a build cache, a licence server, a
-  shared test tenant are a dependency in exactly the same sense and are recorded the same way. The file
-  case stays named because it is the common one; it is no longer the whole rule. The scheduler
-  never infers one — a gate does not plan — so an un-recorded overlap is a planning defect, and a
-  run is entitled to assume the graph it was handed is complete. **A cycle in the graph HALTs
-  before anything is dispatched.**
+  planning time — but only where the overlap is genuine **run-time mutual exclusion**: a database, a
+  fixed host port, a build cache, a licence server, a shared test tenant cannot both be held by two
+  concurrent runs at once, so the answer is isolating one from the other (the recipe below). **A shared
+  file or directory surface is not this kind of dependency.** Two Tasks touching the same file are not
+  competing for exclusive use of anything — both changes land, and git merges them, usually unattended.
+  The file's name is also a poor predictor of a real ordering edge in either direction: a shared file
+  with no actual conflict gets serialized for nothing, while a real conflict spread across several files
+  with no name in common produces no signal at all. What a shared file surface actually calls for is
+  decided by the pre-run requirements consistency check below, never by the file's identity. The
+  scheduler never infers a resource dependency of the genuine kind above — a gate does not plan — so an
+  un-recorded overlap is a planning defect, and a run is entitled to assume the graph it was handed is
+  complete. **A cycle in the graph HALTs before anything is dispatched.**
 * **Parallel dispatch requires recorded isolation of every resource a concurrent run touches, worktree
   included** (§4). Where a project has not recorded it in `project_params.md` ("Branching &
-  concurrency"), a multi-item run **degrades to serial silently** — parallelism is never assumed. A
-  worktree is a fresh checkout (`field-notes.md` §7): the git-ignored files a dispatched role reads are
-  absent from it, and whoever prepares the worktree copies them in **before** dispatching into it — but
-  the copied set is **the dispatched role's own credential** — `.claude/secrets/gitlab/<role>.pat`, or
-  the shared `agent.pat` where the project runs the solo-mode identity shape (§9) — plus the local agent
-  config, never the secrets directory wholesale: a directory copy hands every dispatched role every
-  other role's authority, exactly what per-role identities (§9) exist to prevent. A harness-provided
-  "run this agent in a fresh worktree" option leaves no such moment and cannot be used for this
-  purpose. Where a project's gate command is broader than a Task's own surface — a reactor-wide build,
-  a full test suite — every item in a run contends for
-  whatever that gate touches, including a Task that changed nothing near it; this is the common case,
-  not an exotic one, and it is what turns a narrow rig limitation into a run-wide constraint. The number
-  of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`
-  ("Branching & concurrency").
-* **Recording a shared resource's name (above) is not the same question as what to do with it — this is
-  the recipe for the second question.** A project whose `project_params.md` names a resource that lives
-  outside every worktree (a database, a rig started from a committed compose file, any other stateful
-  service a concurrent run touches) still needs to provision it per run without colliding with another
-  run or with the resource's own prior, possibly crashed, state. **Provisioning it is the dispatched
-  role's own step, run from inside its worktree** — never a precondition the Architect pre-satisfies
-  once from the main checkout, which only re-creates the single-shared-instance collision this section
-  exists to avoid. Three parts, each stack-neutral:
+  concurrency"), a multi-item run **degrades to serial silently** — parallelism is never assumed. **This
+  precondition is CHECKED, not merely recorded (Task #356):** a line in `project_params.md` nobody reads
+  back at dispatch time is not a confirmation — that gap is exactly what let a real incident through
+  (`project_params.md` §3 named worktree isolation as this project's own concurrency model; nothing ever
+  read that line back before the parallel dispatch that corrupted a live run). Before dispatching a Task
+  that will run concurrently with another already in flight — a batch under the round-barrier fallback,
+  or any overlapping dispatch under continuous scheduling (above) — the Architect confirms isolation is
+  ACTUALLY in force for every item about to run concurrently — not assumed from the config value alone —
+  per the mechanism below; an item it cannot confirm is dispatched alone, with nothing else in flight
+  concurrently, never overlapping another whose isolation is unconfirmed.
+  * **Mechanism: the `Agent` tool's `isolation: "worktree"` parameter**, when the harness in use supports
+    it, is the primary way to satisfy this precondition — pass it on every dispatch that will run
+    alongside another in the same parallel batch. It supersedes the harness-worktree caveat this bullet
+    used to carry (below): the credential half of "no such moment to copy anything in" is **already
+    solved** — a dispatched role resolves its own PAT via `git`, never a worktree-local copy
+    (`field-notes.md` §7, "A role dispatched into a linked worktree needs no PAT file copied into it";
+    `project_params.md` §3 records this project's own instance of it) — so a harness-created worktree with
+    no pre-dispatch copying moment is no longer disqualifying for that credential.
+  * **What a harness-created worktree still cannot carry in: the git-ignored local `agent_config.md`
+    (`communication_language`, `manifesto.md` §0).** Unlike the PAT, this file has no `git`-resolvable
+    fallback — nothing about it is derivable from the repository's own git state, so there is no
+    equivalent trick to reach for. **The accepted, deliberate answer (Task #356): a role dispatched this
+    way falls back to English for its user-facing text**, exactly as `manifesto.md` §0 already specifies
+    for "file absent" generally — this is now a **named consequence of choosing `isolation: "worktree"`**,
+    not an accident a project discovers later. A project unwilling to accept an English-only dispatched
+    role does not use the harness-native mechanism for that role: it falls back to the manual recipe below
+    instead, which keeps the pre-dispatch moment `agent_config.md` needs.
+  * **Where the harness does not support `isolation: "worktree"` at all**, the manual recipe stands:
+    whoever prepares the worktree creates it with `git worktree add` and copies in the git-ignored files a
+    dispatched role reads **before** dispatching into it — the copied set is **the dispatched role's own
+    credential** — `.claude/secrets/gitlab/<role>.pat`, or the shared `agent.pat` where the project runs
+    the solo-mode identity shape (§9) — no longer strictly needed given the `git`-resolved fallback above,
+    but still harmless to copy — **plus** the local agent config (`agent_config.md`, which this recipe's
+    own pre-dispatch moment CAN still carry in, unlike the harness-native path above) — never the secrets
+    directory wholesale: a directory copy hands every dispatched role every other role's authority, exactly
+    what per-role identities (§9) exist to prevent.
+  * **Confirming isolation, mechanically, before the batch:** either the dispatch call itself named
+    `isolation: "worktree"` for every item in the batch (the harness's own contract is the confirmation),
+    or, for the manual recipe, `git worktree list` names a distinct worktree for every item about to be
+    dispatched. An item satisfying neither is not isolated — it does not enter this batch; see "the round
+    loop" above for where this check sits relative to the frontier recompute. **`worktree-isolation-guard.cjs`**
+    (§10 above) is the mechanical backstop behind this precondition, not a substitute for
+    checking it here: it denies a dispatched execution role's own branch-mutating git command against the
+    shared main checkout, so a role that ends up there anyway (this precondition skipped, or a harness
+    that silently declined the parameter) still cannot reproduce the incident — but a run that never checks
+    isolation at all still degrades every item to a slow, single-writer batch of one, needlessly, which is
+    why the check belongs here and not only in the backstop.
+  * Where a project's gate command is broader than a Task's own surface — a reactor-wide build,
+    a full test suite — every item in a run contends for
+    whatever that gate touches, including a Task that changed nothing near it; this is the common case,
+    not an exotic one, and it is what turns a narrow rig limitation into a run-wide constraint. The number
+    of sub-sessions in flight at once is a project parameter, recorded in `project_params.md`
+    ("Branching & concurrency").
+* **Recording a genuine shared resource's name (above) is not the same question as what to do with
+  it — this is the recipe for the second question, and it is the "isolate it" recipe, not the "merge
+  it" one below.** A project whose `project_params.md` names a resource that lives outside every
+  worktree (a database, a rig started from a committed compose file, any other stateful service a
+  concurrent run touches) still needs to provision it per run without colliding with another run or
+  with the resource's own prior, possibly crashed, state. **Provisioning it is the dispatched role's own
+  step, run from inside its worktree** — never a precondition the Architect pre-satisfies once from the
+  main checkout, which only re-creates the single-shared-instance collision this section exists to
+  avoid. Three parts, each stack-neutral:
   1. **Name the per-run instance from the run, not from the checkout.** Derive it from the dispatching
      Task's iid (e.g. a resource/container/database name embedding `task-<iid>`) so two concurrent runs
      can never address the same instance, and the instance's owner is legible from its own name alone.
@@ -1133,6 +1406,44 @@ the manual `/clear`-per-role flow stays valid.
   PostgreSQL and docker compose are the measured example this recipe was harvested from, not the
   contract — the recipe itself names no stack, and a project records its own instantiation of it (the
   actual command, the actual resource kind) in its own `project_params.md`, not here.
+* **Merging a content-overlap surface (a shared file) is a different recipe from the one above, not a
+  variant of it.** Two Tasks editing the same file are never isolated from each other the way step 1-3
+  above isolates a database instance — both are dispatched, both land, and git combines them at the
+  point the run already merges everything anyway (below, "Merges are serial"). There is nothing to
+  provision and nothing to name per run for a file: doing so would only serialize work git would have
+  combined unattended. What a shared file surface actually needs is decided once, before either Task is
+  dispatched, by the pre-run requirements consistency check next — never by isolating the file itself.
+* **Pre-run requirements consistency check — read before the first dispatch of a run, not inferred from
+  a file name.** When a run covers more than one Task, the Architect reads their descriptions — never
+  their code, which does not exist yet — against each other once, before dispatching any of them. This
+  is cheap by construction: the requirements are already written down, and the right moment to catch a
+  collision is while the graph is still being decided, not after implementation has produced something
+  to diff. It replaces a shared file as the signal (above): two Tasks that share no file at all can
+  still require contradictory or mutually-annulling outcomes, and two Tasks that touch every line of the
+  same file can be entirely independent in what they require. There are exactly three outcomes, and they
+  are not interchangeable:
+  1. **The requirements contradict each other** — this is not a dependency at all, it is a **planning
+     defect**. Recording an ordering edge would only hide the contradiction behind a merge order and let
+     both Tasks proceed as if it did not exist; the fix is to rewrite one Task's requirements before
+     either is dispatched.
+  2. **One Task's result annuls or supersedes the other's** (one Task's output would be silently undone
+     or made meaningless by the other landing after it) — this is a real ordering edge, but the reason
+     is what each Task does, never a file they happen to share. Record an explicit `depends-on` and
+     dispatch in strict order.
+  3. **No semantic overlap** — dispatch both in parallel. Whatever files they happen to share are git's
+     problem to merge (above), not the graph's.
+* **What catches a silently wrong merge where no executable gate exists.** Outcome 3 above, or an
+  ordinary git merge of two Tasks whose requirements never collided at all, can still land wrong without
+  anything failing loudly: most of what a project like this one merges is prose, configuration or
+  instruction text, with no compiler and no test able to indict a bad combination of two clean edits.
+  `depends-on` cannot catch this either — it orders two Tasks against each other, it never verifies what
+  either one actually produced. The catch for this failure mode is a **mechanical document-versus-reality
+  check**: a script that reads the merged artifact's current, real state and compares it against what
+  the documentation claims about it, run as its own gate rather than assumed from "the merge was clean".
+  A project builds one of these per surface once that surface is identified as prone to this failure;
+  it is not a byproduct of dependency tracking, and narrowing the resource-dependency rule above to
+  genuine mutual exclusion, without building this, trades a known, budgeted cost (serializing on a
+  file name) for an unmeasured one (a silently wrong prose or configuration merge nothing catches).
 * **Parking is per Task**, distinct from the run-level suspension above: a parked Task suspends itself
   and its dependents while the rest of the run continues.
 * **Merges are serial**, in dependency order and then iid order; after each merge, re-check the next
@@ -1209,7 +1520,8 @@ the manual `/clear`-per-role flow stays valid.
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document — and re-check the merge-gate
      enforcement states recorded in `project_params.md` ("Merge strategy") against what the host
-     actually answers (§6)
+     actually answers (§6), via the `project_settings_get` MCP tool where the project's own tool family
+     provides one (Architect-only; see `docs/mcp-gitlab.md` "Operations — reference index")
   3. set the single-source version to `X.Y.Z` — dispatched to **DevOps** (skip where there is no
      version file to set)
   4. run the release-verification recipe at the target version — **DevOps** reports the proof (§5)
@@ -1263,19 +1575,43 @@ the manual `/clear`-per-role flow stays valid.
      carry no Task and no milestone by design and never block, but are counted and listed so a Task MR on a
      misnamed branch can never vanish into the same hole), or **unattributable** (neither pattern matched,
      or the landing commit itself could not be pinned down with confidence — reported, never silently
-     dropped from the comparison). It prints three lists — **merged but unmilestoned** (an attributed Task
+     dropped from the comparison). It prints four lists — **merged but unmilestoned** (an attributed Task
      that shipped but is missing the milestone: the exact failure mode this step exists to catch),
-     **milestoned but not merged** (a mid-cycle plan hypothesis that did not ship and must be removed or
-     moved to the next milestone), and **unattributable** as defined above — exiting non-zero while any of
-     the three is non-empty (the excluded count/list is reported alongside but never blocks). Step 8 is not
-     done while any of those three lists is non-empty, unless every remaining entry is explicitly justified
-     (e.g. a Task closed with no MR at all, which correctly carries no milestone and so never appears in
-     git truth to begin with). Then close the milestone — **Architect**
+     **milestoned but not merged** (a mid-cycle plan hypothesis, workflow.md §12, that carries the milestone
+     with no matching landing commit in range), **unattributable** as defined above, and a fourth,
+     **never-blocking** list, **no-diff decisions** (below) — exiting non-zero while any of the first three
+     is non-empty (the excluded count/list, and the no-diff-decisions list, are reported alongside but
+     never block).
+     **A Task can correctly land in "milestoned but not merged" with nothing to fix at all: it shipped a
+     decision instead of a diff** (a real Task with a real result — investigated, concluded, and correctly
+     wrote no code — e.g. a hypothesis tested against the live instance and disproved, confirming other
+     work already in place; its branch is deleted and its MR never merged, exactly as a genuine
+     reconciliation failure would look on the surface). The oracle that tells the two apart is never the
+     branch, which proves nothing once deleted — it is the Task's own **finalized execution report**
+     (`core/task-close.md`'s `outcome` field): every iid in the raw "milestoned but not merged" diff is
+     classified against its own report by four rules, applied in this order — (1) `code.commits > 0` with
+     no matching merge always blocks (a genuine miss, stronger than checking nothing); (2) `code.commits ==
+     0` with an `outcome` recorded does NOT block, and is printed in the fourth, non-blocking **no-diff
+     decisions** list instead; (3) `code.commits == 0` with no `outcome` recorded blocks (a no-diff Task
+     that never recorded why); (4) `outcome: absorbed` additionally requires the named absorbing iid to
+     itself be a merged landing commit in this SAME range — verified mechanically, never taken on the
+     claim alone, since it is the one outcome value that asserts something about another Task's own work;
+     unverified, it still blocks. A Task that was simply decided against, rather than investigated to a
+     conclusion, never reaches this classification at all: its milestone is removed and it never appears in
+     git truth to begin with — the existing "decided not to do" mechanism, not duplicated here. Step 8 is
+     not done while any of the first three lists is non-empty, unless every remaining entry is explicitly
+     justified (e.g. a Task closed with no MR at all, which correctly carries no milestone and so never
+     appears in git truth to begin with). Then close the milestone — **Architect**
   9. write release notes for `v<X.Y.Z>`. Source is the version milestone's closed items as reconciled
-     by step 8 — the complete and exact content of the release, by construction **once step 8's three
-     blocking lists are confirmed empty (or every remaining entry explicitly justified) — never on an unreconciled
+     by step 8 — the complete and exact content of the release, by construction **once step 8's blocking
+     lists are confirmed empty (or every remaining entry explicitly justified) — never on an unreconciled
      milestone, which is a guess wearing the shape of a source of truth**; no commit-log mining,
-     no memory. Assembly is dispatched to **Tech-Writer**: one line per shipped item, rewritten for the
+     no memory. **A Task that shipped a decision instead of a diff is included the same as any other
+     reconciled item — step 8's own no-diff-decisions list is where this step reads WHICH Tasks those
+     are and why (`outcome`, `core/task-close.md`), never re-derived here from an empty commit range: the
+     knowledge already exists at that Task's own close, the same "collect, never re-derive" discipline
+     this step already applies to the adoption-notes channel below.** Assembly is dispatched to
+     **Tech-Writer**: one line per shipped item, rewritten for the
      reader (what changes for a consumer, never a raw copy of a tracker title), grouped by the project's
      own layer/module structure, internal housekeeping (self-maintenance chores) collapsed into a single
      line or omitted, no tracker iid links (the items are internal to this tracker); the SemVer bump and
@@ -1306,7 +1642,10 @@ the manual `/clear`-per-role flow stays valid.
      run — never a description of it:** an entry that says a new capability is available and leaves the
      reader to reconstruct the invocation has not been written, it has been announced. Where a project
      keeps one, walk the same reconciled milestone's closed Tasks and read each one's closing report
-     (`task-close.md`) for its recorded adoption-entry answer: a Task that introduced a consumer-facing
+     (`task-close.md`) for its recorded adoption-entry answer — **a consumer that vendors the `tooling`
+     layer reads it back through `report_get`'s own `adoptionEntryText` field** (`task-close.md`'s
+     Adoption-Entry Recording section; #346 closed the gap where `report_finalize` wrote this answer on
+     every close but no tool could read it back): a Task that introduced a consumer-facing
      knob records, at its own close, either the entry text already drafted in the project's own fixed
      shape for such entries, or an explicit "no entry needed" with its reason. This step **collects**
      those recorded answers; it never authors an entry from the diff or the milestone list itself — the

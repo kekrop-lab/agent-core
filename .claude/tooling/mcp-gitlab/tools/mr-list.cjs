@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/mr-list.cjs — the "mr_list" tool (#255, child of the mcp-gitlab
  * server Issue #248). Lists merge requests on a project, optionally
@@ -13,6 +13,12 @@
  * ROLE_TOOL_MATRIX / READ_TOOLS entry names "mr_list" (#262's own
  * READ_TOOLS is currently `['health']` only). Named in the implementing
  * Coder's summary for the Architect to route, exactly like #257/#254.
+ *
+ * `maxPages` (#355's sweep): optional pass-through to `fetchAllPages`'s own
+ * `opts` (a thin delegate onto `restPaginated`) — closes the dead end this
+ * tool's own guard-exhaustion refusal used to be (naming "maxPages" while
+ * this tool's `inputSchema` exposed no such property). Full pagination
+ * stays the default.
  */
 
 'use strict';
@@ -31,6 +37,13 @@ module.exports = {
       sourceBranch: { type: 'string', description: 'Optional filter.' },
       targetBranch: { type: 'string', description: 'Optional filter.' },
       state: { type: 'string', enum: VALID_STATES, description: 'Optional filter, default "opened".' },
+      maxPages: {
+        type: 'integer',
+        description:
+          'Safety-bound page count for the underlying pagination walk. This tool still paginates to the ' +
+          'complete matching set by default; raise this explicitly only if a genuinely large read exhausts ' +
+          'the default page-guard bound and its refusal names this parameter.',
+      },
     },
     required: [],
     additionalProperties: false,
@@ -45,11 +58,19 @@ module.exports = {
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();
 
-      const items = await fetchAllPages(client, ctxLib.projectPath(projectId, '/merge_requests'), {
-        source_branch: a.sourceBranch,
-        target_branch: a.targetBranch,
-        state: a.state || 'opened',
-      });
+      const opts = {};
+      if (Number.isInteger(a.maxPages) && a.maxPages > 0) opts.maxPages = a.maxPages;
+
+      const items = await fetchAllPages(
+        client,
+        ctxLib.projectPath(projectId, '/merge_requests'),
+        {
+          source_branch: a.sourceBranch,
+          target_branch: a.targetBranch,
+          state: a.state || 'opened',
+        },
+        opts,
+      );
 
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own

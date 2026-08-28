@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
 # release checklist's step 7 (core/workflow.md §12): the version milestone's
@@ -98,7 +98,7 @@
 #
 # It then prints, in order: the excluded-branch count and list (informational,
 # never blocks), followed by THREE lists that together exit non-zero while any
-# of them is non-empty:
+# of them is non-empty, plus a fourth, NEVER-blocking list:
 #   * "merged but unmilestoned" — an attributed Task whose landing commit is
 #     in range but the Task is missing the milestone (the failure mode this
 #     script exists to catch: a mid-cycle assignment that was simply never
@@ -106,13 +106,33 @@
 #   * "milestoned but not merged" — a Task carrying the milestone with no
 #     matching landing commit in the range (a plan hypothesis, workflow.md
 #     §12, that did not ship and must be removed or moved to the next
-#     milestone).
+#     milestone) — narrowed since #347 (core/workflow.md §12 step 8): a Task
+#     can also land here because it shipped a DECISION instead of a diff
+#     (the motivating case, #339 — a disproved hypothesis, code.commits: 0,
+#     branch deleted, MR never merged), which is a correct outcome, not a
+#     mistake. Every iid the raw comm(1) diff finds here is therefore
+#     classified against its own finalized execution report by
+#     tooling/milestone-reconcile-outcome.cjs's four rules (see that
+#     module's own header for the rules verbatim) BEFORE this list is
+#     printed: a positive code.commits with nothing merged, code.commits: 0
+#     with no recorded outcome, or an outcome: absorbed naming an iid that
+#     itself did not merge in this same range all still land here and still
+#     block; code.commits: 0 with a recorded "no-change" or a verified
+#     "absorbed" outcome is moved to the fourth, non-blocking list instead
+#     (below) — an item is NEVER silently dropped from EITHER list, it is
+#     always exactly one or the other.
 #   * "unattributable" — see the bucket description above.
-# Step 7 is not done while any of the three blocking lists is non-empty, unless a human
+#   * "no-diff decisions" (#347, NEVER blocks) — the milestoned-but-not-
+#     merged items the four rules above classified as a genuine no-diff
+#     decision rather than a reconciliation failure. core/workflow.md §12
+#     step 9 collects this EXACT list when assembling release notes, rather
+#     than inferring a no-diff decision from an empty diff by hand.
+# Step 7 is not done while any of the three BLOCKING lists is non-empty
+# (the fourth, "no-diff decisions", never gates it), unless a human
 # explicitly justifies each remaining entry (e.g. a Task closed with no MR at
 # all, which correctly carries no milestone and therefore never appears in
 # git truth to begin with) — that judgment call is the Architect's, not this
-# script's; the script's job stops at reporting all three lists honestly. A
+# script's; the script's job stops at reporting all four lists honestly. A
 # GraphQL or REST request failure, or a page whose body does not parse as the
 # expected shape, is always a hard error (see check_gql_ok / check_rest_ok /
 # the shape checks in the pagination loops below) — a malformed-but-HTTP-200
@@ -160,7 +180,15 @@
 # nothing that is true only of one project.
 #
 # Dependencies: sh, git, curl, coreutils (sort, comm, mktemp, grep -E, sed),
-# awk. No yq, no python — same dependency stance as the rest of this layer.
+# awk. No yq, no python — same dependency stance as the rest of this layer,
+# EXCEPT: node (#347) — required only when the raw "milestoned but not
+# merged" bucket is non-empty, to classify each iid's own finalized
+# execution report (tooling/milestone-reconcile-outcome.cjs) against
+# core/workflow.md §12 step 8's four rules. That parsing is real, nested,
+# escaped JSON markdown text — genuinely not the flat shape every other
+# REST/GraphQL response this script reads already is — so it is handed to
+# Node rather than attempted with grep/sed/awk alone. A run whose raw bucket
+# is empty needs no Node at all.
 #
 # Usage:
 #   GITLAB_TOKEN=<pat> milestone-reconcile.sh \
@@ -283,16 +311,27 @@
 #   via a curl -K config read from stdin, never as a curl argument — argv
 #   is world-readable on the host.
 #
-# Exit status: 0 when all three blocking lists (merged-but-unmilestoned,
-# milestoned-but-not-merged, unattributable) are empty (milestone reconciled;
-# the excluded-branch count never affects this); 1 when any is non-empty, or
-# on any precondition/request/parse failure.
+# Exit status: 0 when all three blocking lists (merged-but-unmilestoned, the
+# STILL-BLOCKING subset of milestoned-but-not-merged per #347's four rules,
+# unattributable) are empty (milestone reconciled; the excluded-branch count
+# and the non-blocking "no-diff decisions" list never affect this); 1 when
+# any blocking list is non-empty, or on any precondition/request/parse
+# failure.
 # ---------------------------------------------------------------------------
 set -eu
 
 usage() {
   sed -n '/^# Usage:/,/^# Exit status:/p' "$0" | sed 's/^# \{0,1\}//'
 }
+
+# Resolved once, at the top, so the four-rule "milestoned but not merged"
+# classification below (#347, core/workflow.md §12 step 8) can find its own
+# Node module regardless of the caller's cwd. tooling/milestone-reconcile.sh
+# and tooling/mcp-gitlab/ ship in the same vendored layer (both under
+# tooling/), so this sibling path is always available wherever this script
+# is — in the source tree or vendored to .claude/tooling/.
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+OUTCOME_CLASSIFIER="$SCRIPT_DIR/milestone-reconcile-outcome.cjs"
 
 HOST=""
 PROJECT=""
@@ -649,6 +688,56 @@ mr_field_sha() {
   # null; only the sha case matches, so an absent value correctly yields "".
   printf '%s' "$1" | grep -oE "\"$2\":\"[0-9a-f]+\"" | head -1 | sed "s/^\"$2\":\"//; s/\"\$//"
 }
+
+# #347, core/workflow.md §12 step 8: fetches Task $1's notes (REST
+# projects/:id/issues/:iid/notes, paginated) and writes them as ONE valid
+# JSON array to $NOTES_FILE. A Task's kekrop-task-report/1 report note is
+# edited IN PLACE at its original creation position, so it can sit anywhere
+# in the note stream — every page is fetched and concatenated, never just
+# the first, so OUTCOME_CLASSIFIER (below) can scan the whole thing the same
+# way report-schema.cjs's own findReportNote does. This is the one place in
+# this script that reads a note BODY, which is real, nested, escaped JSON
+# markdown text — genuinely not the flat, grep/sed-safe shape every other
+# REST/GraphQL response this script reads already is (see this file's own
+# header, "Dependencies") — so it is handed to Node rather than parsed here.
+fetch_task_notes() {
+  NOTES_TASK_IID="$1"
+  NOTES_FILE="$WORK_DIR/notes-$NOTES_TASK_IID.json"
+  PAGE=1
+  FIRST=1
+  printf '[' > "$NOTES_FILE"
+  while :; do
+    HTTP_CODE="$(rest_get "$HOST/api/v4/projects/$PROJECT_ENC/issues/$NOTES_TASK_IID/notes" \
+      --data-urlencode "per_page=100" \
+      --data-urlencode "page=$PAGE")"
+    check_rest_ok "$HTTP_CODE" "GET issues/$NOTES_TASK_IID/notes page $PAGE"
+    check_rest_list_shape "GET issues/$NOTES_TASK_IID/notes page $PAGE"
+    NEXT_PAGE="$(rest_next_page)"
+    # Strip the page's own outer '[' ']' (always a single line — the same
+    # REST array shape enumerate_merged_mrs already relies on) and splice
+    # its contents into the running array, comma-joining pages rather than
+    # concatenating bracketed arrays end to end.
+    PAGE_BODY="$(sed -e 's/^\[//' -e 's/\]$//' "$REST_BODY_FILE")"
+    if [ -n "$PAGE_BODY" ]; then
+      if [ "$FIRST" -eq 1 ]; then
+        printf '%s' "$PAGE_BODY" >> "$NOTES_FILE"
+        FIRST=0
+      else
+        printf ',%s' "$PAGE_BODY" >> "$NOTES_FILE"
+      fi
+    fi
+    [ -n "$NEXT_PAGE" ] || break
+    PAGE="$NEXT_PAGE"
+  done
+  printf ']' >> "$NOTES_FILE"
+}
+
+# $1 = a file with one non-negative integer per line (e.g. $GIT_IIDS_FILE).
+# Empty input yields "[]", never a bare "" that would fail JSON.parse.
+build_json_number_array() {
+  awk 'BEGIN{printf "["} {printf (NR>1?",":"") $0} END{printf "]"}' "$1"
+}
+
 echo "== verifying milestone '$MILESTONE' exists on $PROJECT =="
 HTTP_CODE="$(graphql_post "query { project(fullPath: \"$PROJECT\") { milestones(title: \"$MILESTONE\") { nodes { id } } } }")"
 check_gql_ok "$HTTP_CODE"
@@ -801,6 +890,43 @@ MILESTONED_UNMERGED_FILE="$WORK_DIR/milestoned-unmerged.txt"
 comm -23 "$GIT_IIDS_FILE" "$MILESTONE_IIDS_FILE" > "$MERGED_UNMILESTONED_FILE"
 comm -13 "$GIT_IIDS_FILE" "$MILESTONE_IIDS_FILE" > "$MILESTONED_UNMERGED_FILE"
 
+# #347, core/workflow.md §12 step 8: every item landing in the RAW
+# "milestoned but not merged" bucket above is no longer blocking by default
+# — a closed Task can correctly carry NO matching landing commit here when
+# it shipped a DECISION instead of a diff (the motivating case: #339, a
+# disproved hypothesis, code.commits: 0, branch deleted, MR never merged).
+# Each iid is classified against its own finalized execution report by
+# tooling/milestone-reconcile-outcome.cjs's four rules, splitting this raw
+# bucket into a still-blocking subset (BLOCKED_MILESTONED_UNMERGED_FILE) and
+# a new, NEVER-blocking "no-diff decisions" list (NO_DIFF_DECISIONS_FILE) —
+# never a third, silent outcome: every iid in the raw bucket lands in
+# exactly one of the two.
+BLOCKED_MILESTONED_UNMERGED_FILE="$WORK_DIR/blocked-milestoned-unmerged.txt"
+NO_DIFF_DECISIONS_FILE="$WORK_DIR/no-diff-decisions.txt"
+: > "$BLOCKED_MILESTONED_UNMERGED_FILE"
+: > "$NO_DIFF_DECISIONS_FILE"
+if [ -s "$MILESTONED_UNMERGED_FILE" ]; then
+  [ -f "$OUTCOME_CLASSIFIER" ] || { echo "ERROR: $OUTCOME_CLASSIFIER not found — cannot classify the 'milestoned but not merged' bucket (#347)" >&2; exit 1; }
+  command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH — required to read each milestoned-but-unmerged Task's execution report (#347)" >&2; exit 1; }
+  MERGED_IIDS_JSON="$(build_json_number_array "$GIT_IIDS_FILE")"
+  while IFS= read -r CLASSIFY_IID; do
+    [ -n "$CLASSIFY_IID" ] || continue
+    fetch_task_notes "$CLASSIFY_IID"
+    OUTCOME_PAYLOAD_FILE="$WORK_DIR/outcome-payload-$CLASSIFY_IID.json"
+    {
+      printf '{"notes":'
+      cat "$NOTES_FILE"
+      printf ',"mergedIidsInRange":%s}' "$MERGED_IIDS_JSON"
+    } > "$OUTCOME_PAYLOAD_FILE"
+    CLASSIFY_RESULT="$(node "$OUTCOME_CLASSIFIER" < "$OUTCOME_PAYLOAD_FILE")"
+    case "$CLASSIFY_RESULT" in
+      BLOCK:*) echo "#$CLASSIFY_IID: ${CLASSIFY_RESULT#BLOCK: }" >> "$BLOCKED_MILESTONED_UNMERGED_FILE" ;;
+      NO-DIFF:*) echo "#$CLASSIFY_IID: ${CLASSIFY_RESULT#NO-DIFF: }" >> "$NO_DIFF_DECISIONS_FILE" ;;
+      *) echo "ERROR: $OUTCOME_CLASSIFIER produced unexpected output for #$CLASSIFY_IID: $CLASSIFY_RESULT" >&2; exit 1 ;;
+    esac
+  done < "$MILESTONED_UNMERGED_FILE"
+fi
+
 EXCLUDED_COUNT="$(wc -l < "$EXCLUDED_FILE" | tr -d ' ')"
 echo
 echo "== excluded as non-task branches — $EXCLUDED_COUNT MR(s) in $PREV_TAG..$RELEASE_REF matching --exclude-branch-regex ('$EXCLUDE_BRANCH_REGEX'); informational only, never blocks =="
@@ -819,9 +945,9 @@ else
 fi
 
 echo
-echo "== milestoned but not merged — carry the $MILESTONE milestone but no matching Task landing commit in $PREV_TAG..$RELEASE_REF =="
-if [ -s "$MILESTONED_UNMERGED_FILE" ]; then
-  sed 's/^/  #/' "$MILESTONED_UNMERGED_FILE"
+echo "== milestoned but not merged — carry the $MILESTONE milestone with no matching Task landing commit in $PREV_TAG..$RELEASE_REF, AND whose own finalized execution report does not account for the missing diff (core/workflow.md §12 step 8's four rules — a positive code.commits with nothing merged, code.commits: 0 with no recorded outcome, or an outcome: absorbed naming an iid that itself did not merge in this same range) =="
+if [ -s "$BLOCKED_MILESTONED_UNMERGED_FILE" ]; then
+  sed 's/^/  /' "$BLOCKED_MILESTONED_UNMERGED_FILE"
 else
   echo "  (none)"
 fi
@@ -835,7 +961,15 @@ else
 fi
 
 echo
-if [ -s "$MERGED_UNMILESTONED_FILE" ] || [ -s "$MILESTONED_UNMERGED_FILE" ] || [ -s "$UNATTRIBUTABLE_FILE" ]; then
+echo "== no-diff decisions — milestoned Tasks with code.commits: 0 and a recorded outcome (core/workflow.md §12 step 8, #347); informational only, NEVER blocks. core/workflow.md §12 step 9 collects this exact list rather than inferring a no-diff decision from an empty diff =="
+if [ -s "$NO_DIFF_DECISIONS_FILE" ]; then
+  sed 's/^/  /' "$NO_DIFF_DECISIONS_FILE"
+else
+  echo "  (none)"
+fi
+
+echo
+if [ -s "$MERGED_UNMILESTONED_FILE" ] || [ -s "$BLOCKED_MILESTONED_UNMERGED_FILE" ] || [ -s "$UNATTRIBUTABLE_FILE" ]; then
   echo "ERROR: milestone '$MILESTONE' is not reconciled against git truth ($PREV_TAG..$RELEASE_REF) — see the list(s) above." >&2
   exit 1
 fi

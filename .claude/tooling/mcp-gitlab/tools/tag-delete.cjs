@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/tag-delete.cjs — `tag_delete` (#288). Deletes a tag by name — the
  * missing counterpart to `tag_create.cjs`, needed live when v2.0.0 was

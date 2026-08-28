@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -7,6 +7,60 @@
  * Task's own scope ("Status transitions, blocking, handoff — the next
  * Task"). Every argument beyond "iid" is optional; an absent one is left
  * untouched.
+ *
+ * #324's audit — the `follow-up` asymmetry, decided (not a hole): this tool
+ * happily lets a caller add a `milestoneId` to an item that already carries
+ * `follow-up`, even though `work_item_create` (see that file's own header)
+ * refuses to create one with a milestone at all. (`dependsOn` is NOT part of
+ * this asymmetry any more: as of #332, `work_item_create` validates a
+ * follow-up's `dependsOn` exactly like on any other item it creates —
+ * accepted when known, never refused outright — the same way this tool
+ * already did; see that file's own header for why the old blanket refusal
+ * there was wrong.) Observed live in this run: the Architect assigned a
+ * milestone and dependencies to #327/#328 (both `follow-up`) immediately
+ * after they were created. This is DELIBERATE, not a gap this Task closes,
+ * for a semantic reason, not merely
+ * a convenience: §7's four follow-up constraints ("no milestone", "never an
+ * inferred dependency") describe what the `follow-up` LABEL certifies about
+ * the item's ORIGIN — an unplanned, mid-run addition that nobody had yet
+ * agreed to schedule at the moment it was created — never a standing
+ * constraint on the item's whole remaining lifetime. There is no removal
+ * path for `follow-up` at all (`tools/lib/user-label-guard.cjs`'s own
+ * header: "a PROVENANCE marker ... no removal path"), precisely because it
+ * is meant to answer "how did this get created?" forever, not "is this
+ * still unscheduled?" right now. Once the Architect actually triages a
+ * follow-up — the ordinary planning step every other Task goes through —
+ * assigning it a milestone and real dependencies is that triage working as
+ * intended, not a violation of the marker's own meaning; re-enforcing the
+ * four constraints here would instead make `follow-up` mean "permanently
+ * unplannable", which §7 never says. `work_item_update`'s refusal to accept
+ * `status`/`repo`/`blocked` (immediately above) is a DIFFERENT class of
+ * rule — those are structurally OWNED fields, never a caller's to set at
+ * all, on any item — and stays exactly as it is; this paragraph is about
+ * `milestoneId`/`dependsOn`, which remain ordinary, mutable Task fields for
+ * every item, `follow-up` included.
+ *
+ * STRUCTURAL-LABEL REFUSAL IS SHARED, NOT OWNED HERE (#345): this tool used
+ * to carry its OWN "structuralAttempt" check on the "labels" array —
+ * kind::/status::/issue::/blocked only, never kept in sync with
+ * label_add/label_remove's own (already complete) list. The gap: a caller
+ * could call `work_item_update({iid, labels: ['handoff::done']})` — or
+ * `review::approved`, or `qa::passed` — and it went through as an ordinary
+ * user label, defeating the merge-gate legs those two families carry
+ * (workflow.md §6) and the single-request coupling `handoff_accept` exists
+ * for (§3). Found by the Reviewer of MR !376 (#341) while checking an
+ * unrelated claim. LATENT, NOT LIVE, at the time this was found:
+ * `work_item_update` is Architect-only — see tools/lib/user-label-guard.cjs's
+ * own header for the ROLE_TOOL_MATRIX/ARCHITECT_ONLY_TOOLS proof — but the
+ * fix belongs at this layer regardless, per that same file's reasoning.
+ * Fixed by consulting `structuralFamilyOf` (tools/lib/user-label-guard.cjs)
+ * — the SAME function `label_add`/`label_remove`/`work_item_create` consult
+ * — instead of a second, independent list. ONE side effect, not a separate
+ * decision: "follow-up" is now refused here too (it never was before,
+ * because the old list never named it either) — consistent with
+ * work_item_create's own header, which already documented follow-up as
+ * having no legitimate path onto an item except at creation; this tool
+ * simply never enforced that until the two lists collapsed into one.
  */
 
 'use strict';
@@ -14,6 +68,7 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
+const { structuralFamilyOf } = require('./lib/user-label-guard.cjs');
 
 module.exports = {
   name: 'work_item_update',
@@ -51,7 +106,9 @@ module.exports = {
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
       labels: {
         type: 'array',
-        description: 'Optional extra user labels to ADD. Never a repo::/status::/issue::/kind:: name — those are structurally owned.',
+        description:
+          'Optional extra user labels to ADD. Never a repo::/status::/issue::/kind::/handoff::/review::/qa:: name, ' +
+          '"blocked" or "follow-up" — those are structurally owned, or (follow-up) settable only at creation.',
         items: { type: 'string' },
       },
     },
@@ -105,17 +162,29 @@ module.exports = {
       if (!kindCheck.ok) return ctxLib.refusedResult(kindCheck.reason, kindCheck);
     }
 
+    // Structural-family membership is decided by ONE source (#345) —
+    // `structuralFamilyOf`, tools/lib/user-label-guard.cjs — the SAME
+    // function label_add/label_remove/work_item_create consult, never a
+    // second, independently-maintained list. "repo::" is checked first and
+    // separately so its refusal keeps this tool's own specific wording.
+    // Unlike work_item_create, there is no exception for "follow-up" here:
+    // this tool has no legitimate path to attach that provenance marker to
+    // an item after creation (tools/lib/user-label-guard.cjs's own header).
     const extraLabels = Array.isArray(a.labels) ? a.labels : [];
-    const repoAttempt = extraLabels.find((l) => wi.REPO_LABEL_RE.test(l));
+    const repoAttempt = extraLabels.find((l) => structuralFamilyOf(l) === 'repo::');
     if (repoAttempt) {
       return ctxLib.refusedResult(`"${repoAttempt}" is a repo::* label — structurally owned, never an accepted input`);
     }
-    const structuralAttempt = extraLabels.find(
-      (l) => wi.KIND_LABEL_RE.test(l) || wi.STATUS_LABEL_RE.test(l) || wi.ISSUE_STATUS_LABEL_RE.test(l) || l === policy.BLOCKED_LABEL,
-    );
+    const structuralAttempt = extraLabels.find((l) => {
+      const family = structuralFamilyOf(l);
+      return family && family !== 'repo::';
+    });
     if (structuralAttempt) {
       return ctxLib.refusedResult(
-        `"${structuralAttempt}" belongs to a structural label family — use the dedicated "kind" field instead of "labels"`,
+        `"${structuralAttempt}" belongs to a structural label family — use the dedicated operation or field for it ` +
+          'instead of "labels" (kind:: -> the "kind" field; status::/issue:: -> status_transition; blocked -> ' +
+          'item_block/item_unblock; handoff:: -> handoff_signal/handoff_accept; review::/qa:: -> mr_label_verify; ' +
+          'follow-up -> settable only at creation, via work_item_create)',
       );
     }
 

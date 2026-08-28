@@ -40,14 +40,16 @@
  *
  * HOW THIS TOOL PROVES THE TARGET EXISTS AND IS REACHABLE, BEFORE CREATING
  * ANYTHING (a decision this Task's own dispatch left to the implementer):
- * a single `GET /projects/<url-encoded targetPath>` resolves the numeric id
- * AND the canonical `path_with_namespace` (used for every GraphQL call
- * below, rather than trusting the caller's own string to already be
- * canonical) in one round trip, before any mutation. A 404 here is refused
- * honestly as "not found, or not reachable with this PAT" — GitLab itself
- * answers a nonexistent project and one this token cannot even READ with
- * the identical 404, never distinguishing the two to an unauthorized
- * caller, so this tool does not pretend to know which one it is either.
+ * a single `GET /projects/<url-encoded targetPath>` resolves the numeric id,
+ * the canonical `path_with_namespace` (used for every GraphQL call below,
+ * rather than trusting the caller's own string to already be canonical) AND
+ * — #360 — the `default_branch`, needed to read the target's own committed
+ * `.mcp.json` off that branch below, at no extra round trip, in one round
+ * trip total, before any mutation. A 404 here is refused honestly as "not
+ * found, or not reachable with this PAT" — GitLab itself answers a
+ * nonexistent project and one this token cannot even READ with the
+ * identical 404, never distinguishing the two to an unauthorized caller, so
+ * this tool does not pretend to know which one it is either.
  *
  * WHAT HAPPENS WHEN THE TARGET IS READABLE BUT NOT WRITABLE (the second
  * half of that same implementer decision): GitLab's Owner-of-the-group PAT
@@ -66,14 +68,39 @@
  * surfacing GitLab's own opaque error text raw.
  *
  * "DOES THE TARGET VENDOR agent-core?" — answered from the tracker alone,
- * never by reading the sibling's own working tree (§7 grants no such
- * access; `.claude/instructions.yml` would be more direct evidence but is
- * simply unreachable from here). The check is the target's own LABEL
- * VOCABULARY: every mandatory `kind::*` name (`policy.KIND_VALUES`, the
- * same portable set this project's own `work_item_create` already checks
- * the CALLER's `kind` argument against) must already exist there, AND
- * exactly one `repo::*` label must be present — zero or more than one is a
- * refusal, never a guess at which one is "the" repo label.
+ * never by reading the sibling's own WORKING TREE (a checkout on this
+ * machine may not even exist — §7 grants no such access; `.mcp.json` is
+ * read differently, over the ordinary GitLab API, see below). It is
+ * answered in two parts now, not one:
+ *   1. LABEL VOCABULARY: every mandatory `kind::*` name (`policy.KIND_VALUES`,
+ *      the same portable set this project's own `work_item_create` already
+ *      checks the CALLER's `kind` argument against) must already exist on
+ *      the target — `resolveTargetVocabulary` below.
+ *   2. `repo::*` RESOLUTION (#360, replacing the original #322 design,
+ *      which never worked — not one successful call since it landed):
+ *      NEVER inferred by counting the target's own `repo::*` labels. A
+ *      `repo::*` label is GROUP-level by construction (`workflow.md` §2;
+ *      `provision-tracker.sh`'s "WHAT IS DELIBERATELY NOT PROVISIONED"
+ *      block), so `GET /projects/:id/labels` (whose
+ *      `include_ancestor_groups` defaults to true) returns EVERY `repo::*`
+ *      in the group on EVERY project in it, never just the target's own —
+ *      a count-based "exactly one" check refuses every call, 100% of the
+ *      time. Instead this tool reads the target's own DECLARATION: its
+ *      committed `.mcp.json` (tracked in git, read here over the ordinary
+ *      GitLab API — an API read `workflow.md` §7 permits, never a
+ *      working-tree read, and NOT "simply unreachable from here" as an
+ *      earlier version of this header once claimed), specifically the
+ *      `MCP_GITLAB_REPO_LABEL` value every `mcpServers.*.env` block carries
+ *      (`bootstrap.sh --mcp-repo-label`). Every entry that declares the key
+ *      must agree, or this refuses rather than picking one. The existence
+ *      check against the target's own label set is KEPT, but demoted to
+ *      VALIDATION (catching a renamed or stale label), never the discovery
+ *      mechanism itself. See `resolveTargetProject`, `fetchTargetMcpJson`
+ *      and `resolveDeclaredRepoLabel` below for the actual mechanics. (Nor
+ *      does `repo::*` use the target's own full project path, as that same
+ *      earlier header version also claimed — this project's own path is
+ *      `kekrop-lab/agent-core/instructions`, its `repo::*` label is the
+ *      unrelated, shorter `repo::agent-core`.)
  *
  * ENGLISH BODY, NO LANGUAGE BLOCK: this tool always renders with
  * `summaryLanguage: 'en'` and `summary === english` — the one shape
@@ -101,8 +128,9 @@
  * NO OTHER CROSS-PROJECT OPERATION IS ADDED HERE OR ANYWHERE ELSE BY THIS
  * TASK. This is the one write; reading it back, commenting on it, changing
  * its labels later, or closing it are all still absent from this whole
- * tool family, on purpose (#322's own Scope, item 9) — this module makes
- * exactly one REST read (existence + labels) and one GraphQL mutation
+ * tool family, on purpose (#322's own Scope, item 9) — this module makes a
+ * handful of REST reads (project existence/default_branch, labels, and —
+ * #360 — the target's own committed `.mcp.json`) and one GraphQL mutation
  * (create) plus the one REST PATCH every create-then-label flow in this
  * family already uses (`wi.patchIssue`, reused as-is — it takes a
  * `projectId` as a plain argument, not from session context, so it already
@@ -193,6 +221,7 @@ async function resolveTargetProject(client, targetPath) {
   }
   const projectId = json && json.id;
   const fullPath = json && json.path_with_namespace;
+  const defaultBranch = json && json.default_branch;
   if (!Number.isInteger(projectId) || typeof fullPath !== 'string' || fullPath.trim() === '') {
     return refuse(
       'target-project',
@@ -200,10 +229,18 @@ async function resolveTargetProject(client, targetPath) {
       { targetPath },
     );
   }
-  return ok('target-project', { projectId, fullPath });
+  if (typeof defaultBranch !== 'string' || defaultBranch.trim() === '') {
+    return refuse(
+      'target-project',
+      `target project "${targetPath}" reports no usable "default_branch" (an empty repository has none) — ` +
+        'cannot read its committed ".mcp.json" without one',
+      { targetPath },
+    );
+  }
+  return ok('target-project', { projectId, fullPath, defaultBranch });
 }
 
-/** Answers "does the target vendor agent-core?" from its own label vocabulary alone (file header) and resolves the single repo::* to set. */
+/** Answers "does the target vendor agent-core?" from its own mandatory kind::* label vocabulary (file header, part 1). repo::* resolution is a SEPARATE step below (part 2) — never derived from this same label listing. */
 async function resolveTargetVocabulary(client, projectId, targetPath) {
   const existing = await labelsLib.fetchExistingLabelNames(client, projectId);
 
@@ -217,17 +254,103 @@ async function resolveTargetVocabulary(client, projectId, targetPath) {
     );
   }
 
-  const repoMatches = Array.from(existing).filter((name) => wi.REPO_LABEL_RE.test(name));
-  if (repoMatches.length !== 1) {
+  return ok('target-vocabulary', { existingLabels: existing });
+}
+
+const MCP_JSON_PATH = '.mcp.json';
+const REPO_LABEL_ENV_KEY = 'MCP_GITLAB_REPO_LABEL';
+
+/**
+ * Reads the target's own committed `.mcp.json` off its default branch, over
+ * the ordinary GitLab API (file header, part 2) — never the sibling's own
+ * working tree, which may not even exist on this machine. A 404 here means
+ * the target carries no such file at the root of that branch; anything else
+ * that is not usable JSON with an `mcpServers` object is refused as
+ * malformed, before this tool ever tries to read a value out of it.
+ */
+async function fetchTargetMcpJson(client, projectId, defaultBranch, targetPath) {
+  let res;
+  try {
+    res = await client.rest({
+      method: 'GET',
+      path: `/projects/${projectId}/repository/files/${encodeURIComponent(MCP_JSON_PATH)}/raw`,
+      query: { ref: defaultBranch },
+    });
+  } catch (e) {
+    if (e instanceof GitlabRequestError && e.statusCode === 404) {
+      return refuse(
+        'target-mcp-json-missing',
+        `target project "${targetPath}" carries no "${MCP_JSON_PATH}" at the root of its default branch ` +
+          `(${defaultBranch}) — it must declare its own ${REPO_LABEL_ENV_KEY} there (bootstrap.sh ` +
+          '--mcp-repo-label) before sibling_issue_create can resolve which repo::* label to set',
+        { targetPath, defaultBranch },
+      );
+    }
+    throw e;
+  }
+  if (!res.json || typeof res.json !== 'object' || Array.isArray(res.json) || typeof res.json.mcpServers !== 'object' || res.json.mcpServers === null) {
     return refuse(
-      'target-repo-label',
-      `target project "${targetPath}" carries ${repoMatches.length} repo::* label(s) — exactly one is required ` +
-        'to resolve which repo::* to set on the new Issue',
-      { targetPath, repoMatches },
+      'target-mcp-json-malformed',
+      `target project "${targetPath}"'s "${MCP_JSON_PATH}" is not valid JSON, or carries no "mcpServers" object`,
+      { targetPath },
+    );
+  }
+  return ok('target-mcp-json', { mcpJson: res.json });
+}
+
+/**
+ * Resolves the single repo::* label the target itself declares, from every
+ * `mcpServers.*.env` entry that carries `MCP_GITLAB_REPO_LABEL` (file
+ * header, part 2, requirements 1-4 of #360's own dispatch) — never a count
+ * over the target's own label listing. Refuses when: no entry declares the
+ * key at all; entries that do declare it disagree; or the agreed value does
+ * not look like a `repo::*` name. Does NOT check the value against the
+ * target's own label set — that is a SEPARATE validation step the caller
+ * performs afterward (requirement 3: existence-check kept, but as
+ * validation, never discovery).
+ */
+function resolveDeclaredRepoLabel(mcpJson, targetPath) {
+  const servers = mcpJson.mcpServers || {};
+  const declared = [];
+  for (const serverSpec of Object.values(servers)) {
+    const env = serverSpec && typeof serverSpec === 'object' ? serverSpec.env : null;
+    const value = env && typeof env === 'object' ? env[REPO_LABEL_ENV_KEY] : undefined;
+    if (typeof value === 'string' && value.trim() !== '') {
+      declared.push(value.trim());
+    }
+  }
+
+  if (declared.length === 0) {
+    return refuse(
+      'target-repo-label-undeclared',
+      `target project "${targetPath}"'s "${MCP_JSON_PATH}" declares ${REPO_LABEL_ENV_KEY} in no ` +
+        '"mcpServers.*.env" entry — run "bootstrap.sh --mcp-repo-label repo::<name>" there',
+      { targetPath },
     );
   }
 
-  return ok('target-vocabulary', { repoLabel: repoMatches[0] });
+  const distinct = Array.from(new Set(declared));
+  if (distinct.length > 1) {
+    return refuse(
+      'target-repo-label-mismatch',
+      `target project "${targetPath}"'s "${MCP_JSON_PATH}" declares disagreeing ${REPO_LABEL_ENV_KEY} values ` +
+        `across its "mcpServers.*.env" entries: ${distinct.join(', ')} — fix it there before this tool can ` +
+        'pick one',
+      { targetPath, values: distinct },
+    );
+  }
+
+  const [repoLabel] = distinct;
+  if (!wi.REPO_LABEL_RE.test(repoLabel)) {
+    return refuse(
+      'target-repo-label-invalid',
+      `target project "${targetPath}"'s declared ${REPO_LABEL_ENV_KEY} value "${repoLabel}" is not a "repo::" ` +
+        'name',
+      { targetPath, repoLabel },
+    );
+  }
+
+  return ok('target-repo-label-declared', { repoLabel });
 }
 
 /** Resolves the target's own "Issue" work-item type id by name — never "Task", never a caller argument (file header). */
@@ -258,9 +381,10 @@ module.exports = {
   description:
     'Architect-only: creates a NEW Issue in a DIFFERENT project\'s tracker — the one cross-project write ' +
     'workflow.md §7 grants. Target named by full path (e.g. "group/subgroup/project"); "kind" is a required ' +
-    'argument from the portable set; repo::* is read from the target project\'s own labels, never supplied ' +
-    '(refused on zero or more than one match); the body is always English with no language block. Returns the ' +
-    'new Issue\'s iid and web URL.',
+    'argument from the portable set; repo::* is read from the target project\'s own committed ".mcp.json" ' +
+    'declaration (MCP_GITLAB_REPO_LABEL), never inferred from its label listing and never supplied as an ' +
+    'argument (refused on no declaration, disagreeing declarations, or a value absent from the target\'s own ' +
+    'labels); the body is always English with no language block. Returns the new Issue\'s iid and web URL.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -320,11 +444,32 @@ module.exports = {
 
       const targetCheck = await resolveTargetProject(client, a.targetPath);
       if (!targetCheck.ok) return ctxLib.refusedResult(targetCheck.reason, targetCheck);
-      const { projectId, fullPath } = targetCheck;
+      const { projectId, fullPath, defaultBranch } = targetCheck;
 
       const vocabCheck = await resolveTargetVocabulary(client, projectId, fullPath);
       if (!vocabCheck.ok) return ctxLib.refusedResult(vocabCheck.reason, vocabCheck);
-      const { repoLabel } = vocabCheck;
+      const { existingLabels } = vocabCheck;
+
+      const mcpJsonCheck = await fetchTargetMcpJson(client, projectId, defaultBranch, fullPath);
+      if (!mcpJsonCheck.ok) return ctxLib.refusedResult(mcpJsonCheck.reason, mcpJsonCheck);
+
+      const declaredCheck = resolveDeclaredRepoLabel(mcpJsonCheck.mcpJson, fullPath);
+      if (!declaredCheck.ok) return ctxLib.refusedResult(declaredCheck.reason, declaredCheck);
+      const { repoLabel } = declaredCheck;
+
+      // Requirement 3 (file header, part 2): the existence check against the
+      // target's own label set is KEPT, but only as VALIDATION now — it
+      // catches a declared label that was renamed or went stale on the
+      // target, never the discovery mechanism itself (that is
+      // resolveDeclaredRepoLabel above).
+      if (!existingLabels.has(repoLabel)) {
+        return ctxLib.refusedResult(
+          `target project "${fullPath}" declares ${REPO_LABEL_ENV_KEY}="${repoLabel}" in its "${MCP_JSON_PATH}" ` +
+            'but does not itself carry that label (renamed or stale) — fix the label there, or re-run ' +
+            '"bootstrap.sh --mcp-repo-label" to match',
+          { targetPath: fullPath, repoLabel, rule: 'target-repo-label-missing' },
+        );
+      }
 
       const typeCheck = await resolveIssueTypeId(client, fullPath, fullPath);
       if (!typeCheck.ok) return ctxLib.refusedResult(typeCheck.reason, typeCheck);

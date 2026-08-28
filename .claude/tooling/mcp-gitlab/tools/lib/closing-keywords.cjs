@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/lib/closing-keywords.cjs — the mr_create/mr_update closing-keyword
  * refusal (#255, child of the mcp-gitlab server Issue #248). #255's own
@@ -14,20 +14,39 @@
  * reconstructs the exact HIT_RE that script itself builds from them (its own
  * construction, quoted verbatim from closing-keyword-guard.sh):
  *
- *   HIT_RE="\\b${KEYWORD_RE}\\b:? +.{0,20}${REF_RE}"
+ *   HIT_RE="\\b${KEYWORD_RE}\\b:? +(issues? +)?${REF_RE}"
+ *
+ * The connective glue between KEYWORD_RE and REF_RE — `:? +(issues? +)?` —
+ * is itself hand-copied here, NOT read off disk the way KEYWORD_RE/REF_RE
+ * are: it is plain, fixed regex syntax, not a shell-variable assignment
+ * `extractShellVar` could pull out. #357 (which narrowed this glue from an
+ * arbitrary `.{0,20}` filler to GitLab's own actual `(issues? +)?`
+ * connective — see closing-keyword-guard.sh's own header, "Window width",
+ * for the evidence and the defect the old, wider glue caused) is the
+ * concrete reminder of what that means in practice: a future change to
+ * closing-keyword-guard.sh's OWN HIT_RE construction (not to
+ * KEYWORD_RE/REF_RE's contents, which this module already re-reads
+ * automatically) must update this quoted-verbatim copy in the SAME change,
+ * or this module's `buildHitRegex()` — and every caller through it,
+ * `commit-message-guard.cjs` and `mr_merge`'s own commits/title/description
+ * legs alike — silently drifts from the shell script it exists to mirror.
+ * `validateDerivedPattern` below (CONTROL_MUST_MATCH/CONTROL_MUST_NOT_MATCH)
+ * catches a KEYWORD_RE/REF_RE gone empty or wrong, but it cannot catch THIS
+ * class of drift — both a `.{0,20}` glue and a `(issues? +)?` one pass the
+ * same two-sample control set, since neither control case exercises the
+ * glue's own width at all.
  *
  * The shell double-quoted `\\b` is a literal backslash-b — a word-boundary
  * token understood identically by a JS RegExp — and every other construct
- * here (alternation, `{0,20}` bounded repetition, an optional group) is
- * already plain POSIX ERE compatible with JS regex syntax verbatim; nothing
- * needs translating beyond copying the string. closing-keyword-guard.sh
- * scans one candidate LINE at a time (`grep -inE`); this module preserves
- * that exact per-line semantics (split on newlines, test each line
- * separately) rather than testing the whole multi-line text as one string —
- * loosening "the keyword and the reference share a line" into "somewhere in
- * the same text" would accept less and refuse more than the shell script
- * actually does, silently diverging from the single source this exists to
- * avoid duplicating.
+ * here (alternation, an optional group with `?`) is already plain POSIX ERE
+ * compatible with JS regex syntax verbatim; nothing needs translating beyond
+ * copying the string. closing-keyword-guard.sh scans one candidate LINE at a
+ * time (`grep -inE`); this module preserves that exact per-line semantics
+ * (split on newlines, test each line separately) rather than testing the
+ * whole multi-line text as one string — loosening "the keyword and the
+ * reference share a line" into "somewhere in the same text" would accept
+ * less and refuse more than the shell script actually does, silently
+ * diverging from the single source this exists to avoid duplicating.
  *
  * Deliberately narrower than the shell script's own scope: this module never
  * touches git or the network — a pure text-in, refusal-shape-out function,
@@ -140,12 +159,14 @@ const CONTROL_MUST_MATCH = ['Closes #123', 'Fixes #456'];
 // "See #123" rather than a bare "#123": a bare reference has no whitespace
 // before the "#", so it would trivially pass even a degenerate empty-values
 // pattern (KEYWORD_RE='' and REF_RE='' still collapse the whole pattern to
-// "\b\b:? +.{0,20}", which needs nothing more than a word boundary followed
-// by whitespace — a bare "#123" has no leading word/whitespace to supply
-// that, so it would falsely look safe). "See #123" keeps the "a plain #123
-// reference with no keyword" shape while still containing a preceding word
-// and space, which is exactly what exposes that same degenerate pattern as
-// a false match — confirmed live (#255 review round 2 rework).
+// "\b\b:? +(issues? +)?", which needs nothing more than a word boundary
+// followed by whitespace — a bare "#123" has no leading word/whitespace to
+// supply that, so it would falsely look safe). "See #123" keeps the "a
+// plain #123 reference with no keyword" shape while still containing a
+// preceding word and space, which is exactly what exposes that same
+// degenerate pattern as a false match — confirmed live (#255 review round 2
+// rework; re-confirmed against the #357-narrowed glue too, see
+// buildHitRegex's own test coverage).
 const CONTROL_MUST_NOT_MATCH = ['See #123'];
 
 /**
@@ -197,7 +218,12 @@ function buildHitRegex(guardScriptPath) {
   }
   const keywordRe = extractShellVar(source, 'KEYWORD_RE', scriptPath);
   const refRe = extractShellVar(source, 'REF_RE', scriptPath);
-  const pattern = `\\b${keywordRe}\\b:? +.{0,20}${refRe}`;
+  // The `:? +(issues? +)?` glue is hand-copied from closing-keyword-guard.sh's
+  // own HIT_RE construction — see this module's own header comment, "Node
+  // cannot `require` a POSIX shell script", for why this one piece cannot be
+  // read off disk the way KEYWORD_RE/REF_RE are, and why a future change to
+  // the shell script's own glue must update this line in the SAME change.
+  const pattern = `\\b${keywordRe}\\b:? +(issues? +)?${refRe}`;
   const regex = new RegExp(pattern, 'i');
   validateDerivedPattern(regex, scriptPath);
   return regex;

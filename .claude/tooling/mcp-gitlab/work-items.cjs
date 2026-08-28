@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/work-items.cjs — the GraphQL/REST plumbing shared by the five
  * work-item tools (#252, child of the mcp-gitlab server Issue #248):
@@ -45,7 +45,7 @@
 'use strict';
 
 const policy = require('./policy.cjs');
-const { GitlabRequestError } = require('./gitlab.cjs');
+const { GitlabRequestError, restPaginated } = require('./gitlab.cjs');
 
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — same two-shape convention every validator in
@@ -353,6 +353,47 @@ async function findUnresolvedInternalDependsOn(client, projectId, dependsOnList)
   return unresolved;
 }
 
+/**
+ * Combined existence + state check for INTERNAL (task/issue) depends-on
+ * entries — ONE round of GitLab lookups serving both things
+ * `work_item_create` needs from the same list (#324): which entries fail
+ * to resolve at all (the pre-existing "unresolved" refusal, the same
+ * outcome `findUnresolvedInternalDependsOn` above reports), and which
+ * RESOLVED ones are already closed — so `blocked` (workflow.md §7's
+ * "creation-time consequence") can be derived in the SAME creation step,
+ * never a second, independent round of lookups over the same iids.
+ * External entries are skipped entirely here, exactly like
+ * `findUnresolvedInternalDependsOn` — never resolved, per policy.cjs's own
+ * doctrine; `policy.deriveBlocked` treats their mere presence as
+ * always-open regardless of what this function reports.
+ * Returns `{ unresolved, closedInternalIids }`: `unresolved` is the same
+ * shape `findUnresolvedInternalDependsOn` returns (entries whose GET
+ * 404'd); `closedInternalIids` is every internal entry's `link` whose
+ * GitLab `state` reads "closed" — exactly the second argument
+ * `policy.deriveBlocked` expects.
+ */
+async function checkInternalDependsOnState(client, projectId, dependsOnList) {
+  const unresolved = [];
+  const closedInternalIids = [];
+  for (const entry of dependsOnList) {
+    if (!entry || entry.kind === 'external') continue;
+    let json;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- dependency existence/state checks are inherently sequential, one small list per call
+      const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues/${entry.link}` });
+      json = res.json;
+    } catch (e) {
+      if (e instanceof GitlabRequestError && e.statusCode === 404) {
+        unresolved.push(entry);
+        continue;
+      }
+      throw e;
+    }
+    if (json && json.state === 'closed') closedInternalIids.push(entry.link);
+  }
+  return { unresolved, closedInternalIids };
+}
+
 /** Creates a plain `relates_to` link for every INTERNAL depends-on entry (#252's own Scope: "also create a plain related link for navigation" — decoration, not truth; this project's own depends-on field stays authoritative, GitLab CE has no blocking link type). */
 async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList) {
   const created = [];
@@ -478,14 +519,37 @@ async function patchIssue(client, projectId, iid, { title, description, addLabel
   return res.json;
 }
 
-/** Lists issues (Issues and Tasks alike) via REST, with the state/labels/milestone-title filters GitLab's own issues-list endpoint supports. */
-async function listIssues(client, projectId, { state, labels, milestoneTitle } = {}) {
-  const query = { per_page: 100 };
+/**
+ * Lists issues (Issues and Tasks alike) via REST, with the state/labels/
+ * milestone-title filters GitLab's own issues-list endpoint supports.
+ * Paginates to the end via gitlab.cjs's own `restPaginated` (#330; #327's
+ * shared helper) — this used to stop at a hardcoded `per_page: 100` with no
+ * loop past it, so a project with more than 100 matching items silently
+ * lost the rest. `work_item_list` (and, through it, a run's own frontier
+ * computation) reads this list as complete; a short read here silently
+ * drops work items from a run's scope. Full pagination is deliberately KEPT
+ * as the default here (#355's sweep) — unlike `pipeline_list`, this list's
+ * completeness is load-bearing for scope computation and its typical caller
+ * (state-filtered) stays small; the fix below is narrower than the one
+ * `pipeline_list` got.
+ *
+ * `maxPages`, when given, is passed straight through to `restPaginated`
+ * (#355's sweep of the tools #330/#343 touched): before this, an exhausted
+ * page-guard here threw a refusal telling the caller to "raise maxPages
+ * explicitly" with no such parameter reachable through `work_item_list`'s
+ * own `inputSchema` at all — the identical dead end `pipeline_list` had.
+ * This does NOT change the default (still full pagination, on purpose, see
+ * above) — it only gives a caller who is genuinely listing more than the
+ * generic 2000-row safety bound covers a real way past it.
+ */
+async function listIssues(client, projectId, { state, labels, milestoneTitle, maxPages } = {}) {
+  const query = {};
   if (typeof state === 'string' && state.trim() !== '') query.state = state;
   if (Array.isArray(labels) && labels.length > 0) query.labels = labels.join(',');
   if (typeof milestoneTitle === 'string' && milestoneTitle.trim() !== '') query.milestone = milestoneTitle;
-  const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues`, query });
-  return Array.isArray(res.json) ? res.json : [];
+  const opts = {};
+  if (Number.isInteger(maxPages) && maxPages > 0) opts.maxPages = maxPages;
+  return restPaginated(client, `/projects/${projectId}/issues`, query, opts);
 }
 
 // New field read here? scripts/contract-check.cjs's violationsForRest* /
@@ -514,6 +578,7 @@ module.exports = {
   shapeWorkItem,
   resolveOpenMilestone,
   findUnresolvedInternalDependsOn,
+  checkInternalDependsOnState,
   createRelatesToLinks,
   createWorkItem,
   setWorkItemParent,

@@ -66,6 +66,17 @@
             "statusMessage": "commit-message-guard (deny a git commit whose message carries a closing keyword)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs\"",
+            "statusMessage": "worktree-isolation-guard (deny a dispatched role's checkout/switch/stash/reset/branch -f on the shared checkout)"
+          }
+        ]
       }
     ],
     "SessionStart": [

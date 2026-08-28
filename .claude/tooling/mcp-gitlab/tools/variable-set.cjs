@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/variable-set.cjs — `variable_set` (#288). Create-or-update (upsert)
  * ONE CI/CD variable by key: probes with a GET first (the same

@@ -47,7 +47,10 @@
 #      pin — no context supplied at all is now refused too, not allowed.
 #   7. #257's routing: a read-only tool (branch_get/pipeline_list) reachable
 #      by every role via READ_TOOLS, an Architect-only tool (branch_create)
-#      refused for a non-Architect role by the default-deny posture.
+#      refused for a non-Architect role by the default-deny posture. #361
+#      extends this same section with pipeline_cancel/job_cancel, the same
+#      shape as pipeline_retry/job_retry already carry via
+#      ARCHITECT_ONLY_TOOLS — refused for coder, allowed for architect.
 #   8. ARCHITECT_ONLY_TOOLS consistency (#257 review, MR !282, Major
 #      finding): checkArchitectOnlyToolsConsistency fails in BOTH
 #      directions -- a listed name reachable by a non-Architect role, and a
@@ -327,6 +330,22 @@ assert_contains "routing: coder allowed pipeline_list (reads)" '"ok":true' "$CLI
 run_cli coder branch_create '{"name":"x"}'
 assert_contains "routing: coder refused branch_create (Architect-only)" '"ok":false' "$CLI_OUT"
 assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+# #361's pipeline_cancel/job_cancel — Architect-only, same authority as
+# pipeline_retry/job_retry right beside them: a non-Architect role is
+# refused by the same default-deny posture, the Architect is allowed.
+run_cli coder pipeline_cancel '{"pipelineId":1}'
+assert_contains "routing: coder refused pipeline_cancel (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli coder job_cancel '{"jobId":1}'
+assert_contains "routing: coder refused job_cancel (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect pipeline_cancel '{"pipelineId":1}'
+assert_contains "routing: architect allowed pipeline_cancel" '"ok":true' "$CLI_OUT"
+run_cli architect job_cancel '{"jobId":1}'
+assert_contains "routing: architect allowed job_cancel" '"ok":true' "$CLI_OUT"
 
 # =====================================================================
 # 10. Routing for #254's execution-report/park/comment tools: report_get

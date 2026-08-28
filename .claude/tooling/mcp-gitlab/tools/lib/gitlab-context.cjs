@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/lib/gitlab-context.cjs — resolves the GitLab connection facts a
  * report/park/comment tool needs (host, numeric project id, the acting
@@ -29,8 +29,9 @@
  * handler in THIS family therefore only ever asks its OWN argument object
  * for the business data a call is about (e.g. `taskIid`, `role` INSIDE a
  * `dispatches[]` entry) — never for which GitLab instance/project/PAT to
- * use, exactly the shape `narrowHandoffOwnTaskOnly`'s `context.ownTaskIid`
- * already established in `policy.cjs`.
+ * use, the same separation `policy.cjs`'s narrowing rules keep between
+ * caller-controlled `args` and a trusted, out-of-band `context` (see
+ * `narrowResolveOwnThreadOnly`'s own doc-comment there).
  *
  * Required:
  *   MCP_GITLAB_HOST        base URL, no trailing /api (e.g. http://localhost:8929)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -100,6 +100,22 @@
  *     rest({method, path, query, body, verify}) -> Promise<{statusCode, headers, json, text}>,
  *     graphql({query, variables, verify}) -> Promise<{statusCode, data}>,
  *   }
+ *   restPaginated(client, reqPath, query, {perPage, maxPages}) -> Promise<array>
+ *     (#327) follows a REST list endpoint's `page`/`per_page` to the end and
+ *     returns the concatenated array, so a caller never receives a silently
+ *     partial page shaped exactly like a complete one; throws rather than
+ *     truncating if `maxPages` (default 20, 2000 rows at the default
+ *     `perPage` of 100) is exhausted. Takes an already-built client, not a
+ *     token — same shape as `tools/lib/mr-support.cjs`'s own `fetchAllPages`.
+ *     End-of-list is READ, not inferred (#343): the walk stops on GitLab's
+ *     own `X-Next-Page` response header coming back empty, never on a page
+ *     being merely shorter than the requested `per_page` — the server is
+ *     never obligated to honour that number, so a page shorter than asked
+ *     for is not proof it was the last one. A response carrying no usable
+ *     `X-Next-Page` header (absent, or present but not a plain integer) is a
+ *     fail-stop naming the endpoint and page, on purpose: silently falling
+ *     back to the old length comparison would reinstate the exact silent
+ *     truncation this function exists to close.
  *   hasPatFile(role, secretsDir) -> true (fail-stops the same way
  *     createClient's internal token read does — GitlabTokenError naming the
  *     exact file path — on a missing or empty PAT file) so a caller — e.g. a
@@ -616,6 +632,117 @@ async function restRequest(ctx, { method, path: reqPath, query, body, verify } =
   throw scrubError(lastErr || new GitlabRequestError('rest() exhausted retries with no captured error'), ctx.token);
 }
 
+/**
+ * Fetches EVERY page of a paginated REST LIST endpoint and returns the
+ * concatenated array — the canonical fix for #327: GitLab's own REST list
+ * endpoints default to 20 rows per page and signal nothing when a response
+ * is only the first page of a longer list, so a caller reading `res.json`
+ * directly cannot tell a complete history from a truncated one.
+ *
+ * END-OF-LIST SIGNAL (#343 — read GitLab's own header, never infer from a
+ * quantity it never promised to honour). This function used to stop when a
+ * page came back shorter than the requested `per_page` — a length
+ * comparison, not a signal: nothing obligates a GitLab instance (or a proxy
+ * sitting in front of one) to hand back exactly `per_page` rows on every
+ * non-final page, and a lower ceiling of the endpoint's own, or a proxy
+ * capping the response, would make that comparison end the walk on the very
+ * first page, silently — exactly the truncation #327 existed to remove, one
+ * level down. #339 tested and disproved that THIS instance does that today
+ * (35/35, 21/21, a 100-row control page all honoured the request exactly),
+ * but "true here today" is not the same claim as "true everywhere, always".
+ * GitLab's REST list responses carry an explicit signal instead — the
+ * `X-Next-Page` header: the next page number while more remain, and an
+ * EMPTY string on the last page. This function now reads that header and
+ * ignores the batch's own length entirely for the termination decision.
+ *
+ * FAILURE BEHAVIOUR ON A MISSING/UNPARSEABLE HEADER — chosen deliberately,
+ * not left to fall through. A response carrying no `X-Next-Page` header at
+ * all, or one that is present but not a plain non-negative integer, throws
+ * `GitlabRequestError` immediately, naming the endpoint and the page it
+ * happened on. The alternative — quietly falling back to the old
+ * length-comparison inference when the header is missing — would reinstate
+ * the exact hole this rewrite closes, just one call cheaper to trigger: an
+ * endpoint or proxy that drops the header is indistinguishable, under that
+ * fallback, from one that genuinely caps the page size, and both would then
+ * silently truncate exactly as before. A loud, immediate failure is strictly
+ * safer for every caller of this function — every one of them already
+ * treats "the list could not be verified complete" as fatal (see the
+ * maxPages-exhaustion throw below, present since #327) — than a quiet
+ * partial answer shaped exactly like a complete one.
+ *
+ * `client` is any object exposing `rest()` in the shape `createClient()`
+ * returns (this function does no client-identity checking of its own — a
+ * hand-built stand-in used only by a test oracle works exactly the same
+ * way, as long as it also returns realistic `headers`). `reqPath`/`query`
+ * are passed straight through to `rest()`, with `page`/`per_page`
+ * added/overridden on every call.
+ *
+ * Bounded at `maxPages` (default 20, i.e. up to 2000 rows at the default
+ * `perPage` of 100) as a deliberate safety bound — the same one
+ * `labels.cjs`'s own `fetchExistingLabelNames` and
+ * `tools/lib/mr-support.cjs`'s own `fetchAllPages` already use for the same
+ * reason. Unlike those two, exhausting the bound here THROWS rather than
+ * silently returning whatever was fetched so far: returning fewer rows than
+ * the endpoint actually holds, with no signal that happened, is exactly the
+ * defect this function exists to close, and a bound so generous it is hit
+ * in practice is itself a finding worth raising, not something to paper
+ * over silently.
+ */
+async function restPaginated(client, reqPath, query, opts) {
+  if (!client || typeof client.rest !== 'function') {
+    throw new GitlabRequestError('restPaginated() requires a client exposing rest()');
+  }
+  const perPage = (opts && opts.perPage) || 100;
+  const maxPages = (opts && opts.maxPages) || 20;
+  const items = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    // eslint-disable-next-line no-await-in-loop -- pagination is inherently sequential
+    const res = await client.rest({
+      method: 'GET',
+      path: reqPath,
+      query: Object.assign({}, query, { per_page: perPage, page }),
+    });
+    const batch = Array.isArray(res.json) ? res.json : [];
+    items.push(...batch);
+    if (isLastPage(res.headers, reqPath, page)) return items;
+  }
+  throw new GitlabRequestError(
+    `restPaginated() exhausted its ${maxPages}-page safety bound (${maxPages * perPage} rows) fetching ` +
+      `${reqPath} without reaching the end of the list — raise maxPages explicitly if that many rows is ` +
+      'genuinely expected here; never silently return a partial list',
+    { path: reqPath, maxPages, perPage },
+  );
+}
+
+/**
+ * Reads GitLab's own `X-Next-Page` response header (#343) to decide whether
+ * `restPaginated`'s walk is done — see that function's own doc comment for
+ * the full "why a length comparison is not a signal" reasoning and the
+ * deliberate fail-stop this implements. `headers` is the lowercased header
+ * map Node's own `http`/`https` client already hands back (`res.headers`),
+ * so the lookup key is always `x-next-page`, never a case variant.
+ *
+ * Returns `true` when the header is present and empty (GitLab's own
+ * "no more pages" value) — the walk should stop. Returns `false` when the
+ * header is present and holds a plain non-negative integer — more pages
+ * remain. Throws when the header is absent entirely, or present but not one
+ * of those two shapes: this function has no better signal to fall back on,
+ * and guessing would reintroduce the exact silent-truncation hole #343
+ * exists to close.
+ */
+function isLastPage(headers, reqPath, page) {
+  const raw = headers && headers['x-next-page'];
+  if (raw === '') return true;
+  if (typeof raw === 'string' && /^[0-9]+$/.test(raw.trim())) return false;
+  throw new GitlabRequestError(
+    `restPaginated(): ${reqPath} page ${page} carried no usable "X-Next-Page" response header ` +
+      `(got ${JSON.stringify(raw)}) — refusing to fall back to page-length inference, since a server or proxy ` +
+      'free to cap the page size below the request would then silently truncate the walk on exactly that ' +
+      'inference; this is a loud failure on purpose (see restPaginated\'s own doc comment)',
+    { path: reqPath, page, xNextPage: raw },
+  );
+}
+
 // ---------------------------------------------------------------------
 // GraphQL
 // ---------------------------------------------------------------------
@@ -714,6 +841,7 @@ function createClient({ host, role, secretsDir, timeoutMs } = {}) {
 
 module.exports = {
   createClient,
+  restPaginated,
   hasPatFile,
   scrubString,
   scrubDeep,

@@ -10,23 +10,36 @@
 # automatically by the shared mcp-gitlab-test CI job's own
 # tests/mcp-gitlab-*.test.sh glob — no .gitlab-ci.yml edit needed.
 #
+# REWRITTEN FOR #360: the tool never worked at all — it required the
+# target's own GET /projects/:id/labels response to carry EXACTLY ONE
+# repo::* label, but that endpoint includes ancestor GROUP labels by
+# default, and repo::* is deliberately group-level (workflow.md §2), so
+# every real target reports >=2 and every call refused. The rewritten tool
+# reads the target's own DECLARATION instead — its committed ".mcp.json",
+# specifically MCP_GITLAB_REPO_LABEL on every "mcpServers.*.env" block — and
+# keeps the existence check against the target's labels only as VALIDATION.
+# The old case 6 ("two repo::* labels is refused") is GONE — it encoded the
+# defect as intended behaviour; a target now legitimately reports many
+# repo::* labels and that alone is no longer refused.
+#
 # Self-contained: NO real network call and NO real GitLab token. The whole
 # test drives a stub HTTP server this file starts itself, on loopback
-# (127.0.0.1, ephemeral port), modelling FIVE distinct "sibling" projects by
-# full path — a properly-vendored one, one missing the mandatory kind::*
-# vocabulary, one with zero repo::* labels, one with two repo::* labels, and
-# one that is readable but whose GraphQL mutation reports a write-permission
-# failure — plus one full path the stub knows nothing about at all (a 404).
-# A throwaway PAT file is written into a scratch directory; connection facts
-# go through the environment (MCP_GITLAB_HOST/ROLE/PROJECT_ID/SECRETS_DIR),
-# never a "tools/call" argument, matching every other tool in this family
+# (127.0.0.1, ephemeral port), modelling several "sibling" projects by full
+# path, each with its own /projects/:id GET (id + path_with_namespace +
+# default_branch), /projects/:id/labels GET, and — new for #360 — a
+# /projects/:id/repository/files/.mcp.json/raw GET keyed on the project's
+# own default_branch via the "ref" query param. A throwaway PAT file is
+# written into a scratch directory; connection facts go through the
+# environment (MCP_GITLAB_HOST/ROLE/PROJECT_ID/SECRETS_DIR), never a
+# "tools/call" argument, matching every other tool in this family
 # (context.cjs). MCP_GITLAB_PROJECT_ID is set to a value this tool never
 # reads — sibling_issue_create resolves its OWN target project id from
 # "targetPath" on every call, never from the session's own local project.
 #
 # Cases (per #322's own Scope item 10 plus the two questions its own
-# dispatch left to the implementer — named below where each is answered;
-# rework round 1 corrects case 1 below and adds cases 1b/1c):
+# dispatch left to the implementer, rework round 1's cases 1b/1c, and #360's
+# own rewrite of the repo::* resolution mechanism and its own required
+# coverage list):
 #   1. policy.cjs's own checkToolPermission still refuses every
 #      non-Architect role and allows the Architect, asserted directly
 #      against that pure function — proves the FUNCTION works, not that
@@ -53,12 +66,33 @@
 #   4. A target missing the mandatory kind::* vocabulary is refused, naming
 #      "target-vendors-agent-core" — the "does this target vendor
 #      agent-core" check answered from label vocabulary alone, never a file
-#      read.
-#   5. A target with ZERO repo::* labels is refused, naming
-#      "target-repo-label" and reporting 0 matches.
-#   6. A target with TWO repo::* labels is refused, naming
-#      "target-repo-label" and reporting 2 matches.
-#   7. A target the stub reports as readable but whose GraphQL create
+#      read. Checked BEFORE any ".mcp.json" read, so it never even reaches
+#      the stub's repository-files route.
+#   5. A target with NO ".mcp.json" at the root of its default branch (the
+#      stub's repository-files route 404s) is refused, naming
+#      "target-mcp-json-missing" and pointing at "bootstrap.sh
+#      --mcp-repo-label".
+#   6. A target whose ".mcp.json" is not usable JSON (or carries no
+#      "mcpServers" object) is refused, naming "target-mcp-json-malformed".
+#   7. A target whose ".mcp.json" declares MCP_GITLAB_REPO_LABEL in NO
+#      "mcpServers.*.env" entry is refused, naming
+#      "target-repo-label-undeclared".
+#   8. A target whose ".mcp.json" entries DISAGREE on MCP_GITLAB_REPO_LABEL
+#      is refused, naming "target-repo-label-mismatch" and listing both
+#      distinct values.
+#   9. A target whose agreed MCP_GITLAB_REPO_LABEL value is not a "repo::"
+#      name is refused, naming "target-repo-label-invalid".
+#   10. A target whose agreed MCP_GITLAB_REPO_LABEL value IS a well-formed
+#      "repo::" name but is ABSENT from the target's own label listing
+#      (renamed/stale) is refused, naming "target-repo-label-missing" — the
+#      existence check, now VALIDATION rather than discovery (requirement 3).
+#   11. A target reporting TWO group-level repo::* labels in its own
+#      /labels listing (ancestor-group visibility, the exact shape that
+#      broke every call before #360) is NO LONGER a refusal on that basis
+#      alone — proven by the happy-path target itself carrying two repo::*
+#      labels and still succeeding, resolving the one its own ".mcp.json"
+#      actually declares.
+#   12. A target the stub reports as readable but whose GraphQL create
 #      mutation reports a write-permission failure (GitLab's own shape: a
 #      top-level GraphQL error, HTTP 200, never a REST 403) is refused
 #      naming "sibling-issue-write-permission" and stating the cause
@@ -67,14 +101,18 @@
 #      own answer to "what happens when the identity cannot write". No PUT
 #      is sent to the stub for this case — refused before any label/
 #      description write.
-#   8. Happy path against the properly-vendored target: the created Issue
-#      carries EXACTLY the "kind::" and "repo::" labels (no issue::backlog,
-#      no status of any kind — workflow.md §7's own "status ... is the
-#      receiving project's own Architect's call", never this tool's), its
-#      description round-trips through policy.renderDescription with NO
-#      language header (english-only) and an explicit empty depends-on
-#      block, and the tool's own result carries the created iid and the
-#      stub's own web_url verbatim.
+#   13. Happy path against the properly-vendored target: repo::* resolved
+#      from its own ".mcp.json" declaration (multiple agreeing
+#      "mcpServers.*.env" entries), validated present in its own label
+#      listing (which also carries a SECOND, unrelated repo::* label — case
+#      11 above); the created Issue carries EXACTLY the "kind::" and
+#      "repo::" labels (no issue::backlog, no status of any kind —
+#      workflow.md §7's own "status ... is the receiving project's own
+#      Architect's call", never this tool's), its description round-trips
+#      through policy.renderDescription with NO language header
+#      (english-only) and an explicit empty depends-on block, and the
+#      tool's own result carries the created iid and the stub's own web_url
+#      verbatim.
 #
 # Usage: sh tests/mcp-gitlab-sibling-issue-create.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -146,20 +184,109 @@ function jsonOf(res) {
   return JSON.parse(textOf(res));
 }
 
-// ---- stub GitLab: five sibling projects, keyed by full path -------------
+// ---- stub GitLab: several sibling projects, keyed by full path ----------
 const GOOD_PATH = 'kekrop-lab/dashboards/dashboard';
 const NO_VENDOR_PATH = 'kekrop-lab/no-vendor/project';
-const NO_REPO_PATH = 'kekrop-lab/no-repo/project';
-const TWO_REPO_PATH = 'kekrop-lab/two-repo/project';
+const NO_MCP_JSON_PATH = 'kekrop-lab/no-mcp-json/project';
+const MALFORMED_MCP_JSON_PATH = 'kekrop-lab/malformed-mcp-json/project';
+const UNDECLARED_PATH = 'kekrop-lab/undeclared-repo-label/project';
+const MISMATCH_PATH = 'kekrop-lab/mismatch-repo-label/project';
+const INVALID_VALUE_PATH = 'kekrop-lab/invalid-repo-label/project';
+const STALE_LABEL_PATH = 'kekrop-lab/stale-repo-label/project';
 const NO_WRITE_PATH = 'kekrop-lab/no-write/project';
 const MISSING_PATH = 'kekrop-lab/does-not-exist/project';
 
+const DEFAULT_BRANCH = 'main';
+
+// Builds one ".mcp.json"-shaped object, agreeing on MCP_GITLAB_REPO_LABEL
+// across every named server entry — the ordinary, well-formed shape
+// bootstrap.sh --mcp-repo-label produces (docs/mcp-gitlab.md "Registration").
+function mcpJsonAgreeing(repoLabel, serverNames) {
+  const mcpServers = {};
+  for (const name of serverNames) {
+    mcpServers[name] = {
+      command: 'node',
+      args: ['tooling/mcp-gitlab/server.cjs'],
+      env: {
+        MCP_GITLAB_HOST: 'http://localhost:8929',
+        MCP_GITLAB_PROJECT_ID: '999',
+        MCP_GITLAB_ROLE: name.replace('mcp-gitlab-', ''),
+        MCP_GITLAB_REPO_LABEL: repoLabel,
+      },
+    };
+  }
+  return { mcpServers };
+}
+
 const PROJECTS = {
-  [GOOD_PATH]: { id: 50, labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::dashboard', 'status::backlog'] },
-  [NO_VENDOR_PATH]: { id: 51, labels: ['repo::no-vendor'] }, // no kind::* at all
-  [NO_REPO_PATH]: { id: 52, labels: ['kind::chore', 'kind::feature', 'kind::bug'] }, // zero repo::*
-  [TWO_REPO_PATH]: { id: 53, labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::a', 'repo::b'] },
-  [NO_WRITE_PATH]: { id: 54, labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::no-write'] },
+  [GOOD_PATH]: {
+    id: 50,
+    defaultBranch: DEFAULT_BRANCH,
+    // TWO repo::* labels visible (ancestor-group shape, case 11) — no
+    // longer a refusal on its own; the tool must resolve "repo::dashboard"
+    // from the ".mcp.json" declaration below, never by counting these.
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::dashboard', 'repo::some-other-project', 'status::backlog'],
+    mcpJson: mcpJsonAgreeing('repo::dashboard', ['mcp-gitlab-architect', 'mcp-gitlab-coder']),
+  },
+  [NO_VENDOR_PATH]: {
+    id: 51,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['repo::no-vendor'], // no kind::* at all — refused before any ".mcp.json" read
+    mcpJson: null,
+  },
+  [NO_MCP_JSON_PATH]: {
+    id: 52,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::no-mcp-json'],
+    mcpJson: undefined, // marks "no file at all" — the stub 404s the raw route
+  },
+  [MALFORMED_MCP_JSON_PATH]: {
+    id: 53,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::malformed'],
+    mcpJsonRawOverride: 'this is not valid JSON at all {{{',
+  },
+  [UNDECLARED_PATH]: {
+    id: 54,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::undeclared'],
+    mcpJson: { mcpServers: { 'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_HOST: 'x' } } } },
+  },
+  [MISMATCH_PATH]: {
+    id: 55,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::mismatch-a', 'repo::mismatch-b'],
+    mcpJson: {
+      mcpServers: {
+        'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_REPO_LABEL: 'repo::mismatch-a' } },
+        'mcp-gitlab-coder': { command: 'node', args: [], env: { MCP_GITLAB_REPO_LABEL: 'repo::mismatch-b' } },
+      },
+    },
+  },
+  [INVALID_VALUE_PATH]: {
+    id: 56,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug'],
+    mcpJson: {
+      mcpServers: {
+        'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_REPO_LABEL: 'not-a-repo-label' } },
+      },
+    },
+  },
+  [STALE_LABEL_PATH]: {
+    id: 57,
+    defaultBranch: DEFAULT_BRANCH,
+    // Well-formed repo::* value declared, but the target does NOT actually
+    // carry that label itself (renamed/stale) — case 10.
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::something-else'],
+    mcpJson: mcpJsonAgreeing('repo::stale', ['mcp-gitlab-architect']),
+  },
+  [NO_WRITE_PATH]: {
+    id: 58,
+    defaultBranch: DEFAULT_BRANCH,
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::no-write'],
+    mcpJson: mcpJsonAgreeing('repo::no-write', ['mcp-gitlab-architect']),
+  },
 };
 const PROJECT_BY_ID = {};
 for (const [fullPath, proj] of Object.entries(PROJECTS)) {
@@ -170,6 +297,7 @@ const ISSUE_TYPE_GID = 'gid://gitlab/WorkItems::Type/8';
 let nextIid = 500;
 
 const issuePutRequests = [];
+const mcpJsonRequests = [];
 
 function handleGraphQL(body) {
   const q = String(body.query || '');
@@ -227,6 +355,11 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify(obj));
     }
 
+    function sendRaw(status, text, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'text/plain; charset=utf-8' }, extraHeaders));
+      res.end(text);
+    }
+
     if (req.method === 'POST' && pathname === '/api/graphql') {
       send(200, handleGraphQL(parsedBody));
       return;
@@ -240,7 +373,7 @@ const server = http.createServer((req, res) => {
         send(404, { message: '404 Project Not Found' });
         return;
       }
-      send(200, { id: proj.id, path_with_namespace: decoded });
+      send(200, { id: proj.id, path_with_namespace: decoded, default_branch: proj.defaultBranch });
       return;
     }
 
@@ -251,11 +384,37 @@ const server = http.createServer((req, res) => {
       const page = Number(url.searchParams.get('page') || '1');
       const names = entry ? entry.labels : [];
       const batch = page === 1 ? names : [];
-      // TASK #343: this repo::* discovery read goes through
+      // TASK #343: this discovery read goes through
       // fetchExistingLabelNames/restPaginated, which now reads X-Next-Page
       // rather than the response's own length to decide "last page" — this
       // fixture is genuinely single-page, so it always reports empty.
       send(200, batch.map((name) => ({ name })), { 'X-Next-Page': '' });
+      return;
+    }
+
+    // #360: the target's own committed ".mcp.json", read at its own
+    // default_branch via the "ref" query param — GitLab's raw-file
+    // endpoint, never the sibling's own working tree.
+    const mcpJsonMatch = pathname.match(/^\/api\/v4\/projects\/(\d+)\/repository\/files\/([^/]+)\/raw$/);
+    if (req.method === 'GET' && mcpJsonMatch) {
+      const projectId = Number(mcpJsonMatch[1]);
+      const decodedFile = decodeURIComponent(mcpJsonMatch[2]);
+      const entry = Object.values(PROJECTS).find((p) => p.id === projectId);
+      const ref = url.searchParams.get('ref');
+      mcpJsonRequests.push({ projectId, decodedFile, ref });
+      if (decodedFile !== '.mcp.json' || !entry || entry.defaultBranch !== ref) {
+        send(404, { message: '404 File Not Found' });
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(entry, 'mcpJsonRawOverride')) {
+        sendRaw(200, entry.mcpJsonRawOverride);
+        return;
+      }
+      if (entry.mcpJson === undefined || entry.mcpJson === null) {
+        send(404, { message: '404 File Not Found' });
+        return;
+      }
+      sendRaw(200, JSON.stringify(entry.mcpJson));
       return;
     }
 
@@ -384,31 +543,83 @@ async function main() {
     JSON.stringify(missingTarget),
   );
 
-  // ===== Case 4: missing kind::* vocabulary -> "target-vendors-agent-core".
+  // ===== Case 4: missing kind::* vocabulary -> "target-vendors-agent-core",
+  // refused before any ".mcp.json" read is ever attempted.
+  const mcpJsonRequestsBeforeNoVendor = mcpJsonRequests.length;
   const noVendor = await tool.handler(baseArgs({ targetPath: NO_VENDOR_PATH }));
   assertTrue(
     'no-vendor-refused',
     noVendor.isError === true && /"rule":"target-vendors-agent-core"/.test(textOf(noVendor)),
     JSON.stringify(noVendor),
   );
-
-  // ===== Case 5: zero repo::* labels -> "target-repo-label", 0 matches.
-  const noRepo = await tool.handler(baseArgs({ targetPath: NO_REPO_PATH }));
   assertTrue(
-    'no-repo-label-refused',
-    noRepo.isError === true && /"rule":"target-repo-label"/.test(textOf(noRepo)) && /carries 0 repo/.test(textOf(noRepo)),
-    JSON.stringify(noRepo),
+    'no-vendor-no-mcp-json-read',
+    mcpJsonRequests.length === mcpJsonRequestsBeforeNoVendor,
+    'the kind::* vendor check must refuse before any ".mcp.json" read is attempted',
   );
 
-  // ===== Case 6: two repo::* labels -> "target-repo-label", 2 matches.
-  const twoRepo = await tool.handler(baseArgs({ targetPath: TWO_REPO_PATH }));
+  // ===== Case 5: no ".mcp.json" at the target's default branch ->
+  // "target-mcp-json-missing".
+  const noMcpJson = await tool.handler(baseArgs({ targetPath: NO_MCP_JSON_PATH }));
   assertTrue(
-    'two-repo-labels-refused',
-    twoRepo.isError === true && /"rule":"target-repo-label"/.test(textOf(twoRepo)) && /carries 2 repo/.test(textOf(twoRepo)),
-    JSON.stringify(twoRepo),
+    'no-mcp-json-refused',
+    noMcpJson.isError === true &&
+      /"rule":"target-mcp-json-missing"/.test(textOf(noMcpJson)) &&
+      /mcp-repo-label/.test(textOf(noMcpJson)),
+    JSON.stringify(noMcpJson),
   );
 
-  // ===== Case 7: readable but not writable -> "sibling-issue-write-permission",
+  // ===== Case 6: ".mcp.json" is not usable JSON -> "target-mcp-json-malformed".
+  const malformedMcpJson = await tool.handler(baseArgs({ targetPath: MALFORMED_MCP_JSON_PATH }));
+  assertTrue(
+    'malformed-mcp-json-refused',
+    malformedMcpJson.isError === true && /"rule":"target-mcp-json-malformed"/.test(textOf(malformedMcpJson)),
+    JSON.stringify(malformedMcpJson),
+  );
+
+  // ===== Case 7: MCP_GITLAB_REPO_LABEL declared in no entry ->
+  // "target-repo-label-undeclared".
+  const undeclared = await tool.handler(baseArgs({ targetPath: UNDECLARED_PATH }));
+  assertTrue(
+    'undeclared-repo-label-refused',
+    undeclared.isError === true && /"rule":"target-repo-label-undeclared"/.test(textOf(undeclared)),
+    JSON.stringify(undeclared),
+  );
+
+  // ===== Case 8: entries disagree -> "target-repo-label-mismatch", naming
+  // both distinct values.
+  const mismatch = await tool.handler(baseArgs({ targetPath: MISMATCH_PATH }));
+  assertTrue(
+    'mismatch-repo-label-refused',
+    mismatch.isError === true &&
+      /"rule":"target-repo-label-mismatch"/.test(textOf(mismatch)) &&
+      /repo::mismatch-a/.test(textOf(mismatch)) &&
+      /repo::mismatch-b/.test(textOf(mismatch)),
+    JSON.stringify(mismatch),
+  );
+
+  // ===== Case 9: agreed value is not a "repo::" name ->
+  // "target-repo-label-invalid".
+  const invalidValue = await tool.handler(baseArgs({ targetPath: INVALID_VALUE_PATH }));
+  assertTrue(
+    'invalid-repo-label-value-refused',
+    invalidValue.isError === true && /"rule":"target-repo-label-invalid"/.test(textOf(invalidValue)),
+    JSON.stringify(invalidValue),
+  );
+
+  // ===== Case 10: well-formed declared value absent from the target's own
+  // labels (renamed/stale) -> "target-repo-label-missing" — the existence
+  // check, now VALIDATION rather than discovery.
+  const staleLabel = await tool.handler(baseArgs({ targetPath: STALE_LABEL_PATH }));
+  assertTrue(
+    'stale-repo-label-refused',
+    staleLabel.isError === true &&
+      /"rule":"target-repo-label-missing"/.test(textOf(staleLabel)) &&
+      /repo::stale/.test(textOf(staleLabel)),
+    JSON.stringify(staleLabel),
+  );
+
+  // ===== Case 12: readable but not writable -> "sibling-issue-write-permission",
   // naming the cause explicitly, and no PUT sent at all.
   const putCountBeforeNoWrite = issuePutRequests.length;
   const noWrite = await tool.handler(baseArgs({ targetPath: NO_WRITE_PATH }));
@@ -426,7 +637,10 @@ async function main() {
     'a write-permission refusal must send no label/description PUT at all',
   );
 
-  // ===== Case 8: happy path.
+  // ===== Case 13 (+ case 11 folded in): happy path against the
+  // properly-vendored target, which itself carries TWO repo::* labels
+  // (case 11) — no longer a refusal on its own; the tool resolves the one
+  // its own ".mcp.json" actually declares.
   const happy = await tool.handler(baseArgs({ kind: 'feature', title: 'Malformed report comments', english: 'The dashboard could not file this Issue itself; see the originating discussion.' }));
   assertTrue('happy-not-error', happy.isError === false, JSON.stringify(happy));
   if (happy.isError === false) {
@@ -483,9 +697,11 @@ async function main() {
     'OK: all mcp-gitlab-sibling-issue-create.test.sh cases passed (policy.checkToolPermission refuses ' +
       'non-Architect + allows Architect, the tool\'s OWN handler refuses non-Architect and allows Architect ' +
       'through its in-handler role gate, invalid-kind refused before any network call, unresolvable target ' +
-      'refused, missing-kind::-vocabulary refused, zero/two repo::* refused, readable-but-not-writable refused ' +
-      'with no PUT sent, happy path: kind::/repo::-only labels, english-only depends-on:[] description round ' +
-      'trip, iid + web_url returned)\n',
+      'refused, missing-kind::-vocabulary refused before any .mcp.json read, .mcp.json missing/malformed ' +
+      'refused, MCP_GITLAB_REPO_LABEL undeclared/mismatched/invalid-value/stale-label all refused, ' +
+      'readable-but-not-writable refused with no PUT sent, happy path resolving repo::* from .mcp.json against ' +
+      'a target carrying TWO repo::* labels: kind::/repo::-only labels, english-only depends-on:[] description ' +
+      'round trip, iid + web_url returned)\n',
   );
 }
 

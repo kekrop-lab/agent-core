@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
@@ -36,6 +36,7 @@
 'use strict';
 
 const policy = require('../../policy.cjs');
+const { restPaginated } = require('../../gitlab.cjs');
 const { buildHitRegex } = require('./closing-keywords.cjs');
 
 function ok(rule, extra) {
@@ -143,26 +144,26 @@ function buildPosition(diffRefs, { newPath, newLine, oldPath, oldLine } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Paginated fetch — same bounded-pagination precedent as labels.cjs's own
-// fetchExistingLabelNames (20 pages of 100; a project with more items than
-// that on one MR is out of scope for this safety bound).
+// Paginated fetch — #330: this used to be its own duplicated page-walking
+// loop (and so did labels.cjs's fetchExistingLabelNames), and unlike
+// gitlab.cjs's restPaginated (#327), neither of those copies refused when
+// the page-guard bound was exhausted — each just handed back whatever it had
+// collected so far, the exact "partial answer indistinguishable from a
+// complete one" defect #327 fixed one level down. `fetchAllPages` is now a
+// thin delegate onto restPaginated, the one place that loop is written —
+// same signature and behaviour every existing caller here already expects,
+// now with the loud refusal instead of the silent cap.
+//
+// `opts` (#355's sweep): optional fourth argument, passed straight through
+// to `restPaginated`'s own `opts` (currently only `maxPages` matters to any
+// caller). Every existing call site that omits it keeps its prior behaviour
+// exactly — `mr_list` is the only caller that now passes a `maxPages`
+// override, closing the dead end its own guard-exhaustion refusal used to
+// be (naming "maxPages" while its `inputSchema` exposed no such property).
 // ---------------------------------------------------------------------------
 
-async function fetchAllPages(client, reqPath, query) {
-  const items = [];
-  const perPage = 100;
-  for (let page = 1; page <= 20; page += 1) {
-    // eslint-disable-next-line no-await-in-loop -- pagination is inherently sequential
-    const res = await client.rest({
-      method: 'GET',
-      path: reqPath,
-      query: Object.assign({}, query, { per_page: perPage, page }),
-    });
-    const batch = Array.isArray(res.json) ? res.json : [];
-    items.push(...batch);
-    if (batch.length < perPage) break;
-  }
-  return items;
+function fetchAllPages(client, reqPath, query, opts) {
+  return restPaginated(client, reqPath, query, opts);
 }
 
 // ---------------------------------------------------------------------------

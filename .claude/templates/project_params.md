@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -53,7 +53,7 @@ provisioned something else.
 * `kind::` — `chore`, `feature`, `bug`
 * `issue::` — `backlog`, `planned`, `resolved`
 * `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
-* signalling — `handoff::done`, `review::approved`, `qa::passed`, `blocked`, `follow-up`
+* signalling — `handoff::done`, `handoff::answered`, `review::approved`, `qa::passed`, `blocked`, `follow-up`
 * `module::` — created organically, one per module, by the Architect only. Currently in use: `<none yet>`
 * `repo::` — group-level, shared across the group. This project's marker: `<repo::your-repo>`
 

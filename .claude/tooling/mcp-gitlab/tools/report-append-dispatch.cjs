@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
@@ -7,15 +7,23 @@
  * `dispatches[]` is the only place the split lives. Architect-only — see
  * report-open.cjs's header for the permission-matrix reasoning.
  *
- * `ended` is OPTIONAL as of #302 (gap 1): a caller MAY append an entry the
- * moment a dispatch actually fires, before it returns and while the window
- * is genuinely still open, rather than being forced to hold the append
- * until the dispatch's own end is already known. `report-patch-dispatch.cjs`
- * — a SEPARATE tool, deliberately not folded into this one — is the only
- * place that closes an already-appended entry's `ended` and/or merges its
- * measured token split; this module only ever CREATES a new entry, never
- * edits one already appended (see report-schema.cjs's own header on the
- * validate/apply split for the reasoning).
+ * `started` is STAMPED BY THIS SERVER, from its own clock, at the moment
+ * this call is handled — never a caller input (#349; superseded #337's
+ * "accept a caller value, cross-check it against the server clock"
+ * compromise, which #349 measured as still letting a wrong-but-plausible
+ * value through silently and permanently, since `report_patch_dispatch`
+ * never touches `started` once appended). See `report-schema.cjs`'s
+ * `nowIso()` for the full decision record. `ended` is always persisted
+ * `null` (window open) at append time — `report-patch-dispatch.cjs` is the
+ * only place that ever closes it, also from the server's own clock, never
+ * from a caller-supplied timestamp.
+ *
+ * `report-patch-dispatch.cjs` — a SEPARATE tool, deliberately not folded
+ * into this one — is the only place that closes an already-appended
+ * entry's `ended` and/or merges its measured token split; this module only
+ * ever CREATES a new entry, never edits one already appended (see
+ * report-schema.cjs's own header on the validate/apply split for the
+ * reasoning).
  */
 
 'use strict';
@@ -27,13 +35,16 @@ const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs')
 module.exports = {
   name: 'report_append_dispatch',
   description:
-    'Appends one dispatches[] entry (role, kind, model family+id, window, token split) to a Task\'s ' +
-    'open report. "ended" and the token split may be omitted/null at append time — a window still open ' +
-    '(the dispatch has not returned yet) is recorded honestly rather than forced to wait; ' +
-    'report_patch_dispatch closes them into this same entry later. Refuses an unrecognized model family, ' +
-    'a partial token split, a tokens value that does not equal input+output+cache_read+cache_write, a ' +
-    'cache_write_1h greater than cache_write, or an entry carrying any key other than ' +
-    'role/kind/model/started/ended plus the six token-split fields.',
+    'Appends one dispatches[] entry (role, kind, model family+id, token split) to a Task\'s open report. ' +
+    'The window\'s "started" is stamped by THIS SERVER, from its own clock, the instant this call is ' +
+    'handled — it is never accepted as caller input (#349); the window always starts OPEN ("ended" is ' +
+    'always persisted null at append time) and report_patch_dispatch closes it later, also from the ' +
+    'server\'s own clock. The token split may be omitted/null at append time — measured after the fact and ' +
+    'merged in later via report_patch_dispatch. Refuses an unrecognized model family, a partial token ' +
+    'split, a tokens value that does not equal input+output+cache_read+cache_write, a cache_write_1h ' +
+    'greater than cache_write, or an entry carrying any key other than role/kind/model plus the six ' +
+    'token-split fields — in particular, a "started" or "ended" key on the entry is refused outright as ' +
+    'an unrecognized/forbidden key: neither may ever be supplied by a caller, by design.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -55,11 +66,6 @@ module.exports = {
             // actually read is exactly {family, id} — see report-schema.cjs.
             additionalProperties: false,
           },
-          started: { type: 'string' },
-          // Optional (#302 gap 1): absent/null means the window is still
-          // open — the dispatch this entry records has not returned yet.
-          // report_patch_dispatch closes it later, into this same entry.
-          ended: { type: ['string', 'null'] },
           // Flat, directly on the dispatch entry — never nested under a
           // `tokens` sub-object — matching core/task-close.md's Schema Core
           // and the shipped kekrop-task-report-1.schema.json exactly. All
@@ -70,15 +76,22 @@ module.exports = {
           cache_write: { type: ['number', 'null'] },
           cache_write_1h: { type: ['number', 'null'] },
           tokens: { type: ['number', 'null'] },
+          // NOTE (#349): "started"/"ended" are deliberately ABSENT from this
+          // property list — this server stamps both itself, from its own
+          // clock, never from caller input. Listing either here (even as an
+          // optional property) would put the ability back within reach; see
+          // report-schema.cjs's nowIso() for the full decision record.
         },
-        required: ['role', 'kind', 'model', 'started'],
-        // #304: reconciled with report-schema.cjs's own DISPATCH_ENTRY_FIELDS
-        // (`role`/`kind`/`model`/`started`/`ended` plus the six token-split
-        // fields, exactly the property set above) — was previously missing
-        // here, unlike report-patch-dispatch.cjs's sibling "patch" schema,
-        // which already had it. validateDispatchEntry's own
-        // "dispatch-entry-unknown-field" rule stays in place as the second
-        // line for a caller invoking it directly (server.cjs's own header).
+        required: ['role', 'kind', 'model'],
+        // #304/#349: reconciled with report-schema.cjs's own
+        // DISPATCH_ENTRY_INPUT_FIELDS (`role`/`kind`/`model` plus the six
+        // token-split fields, exactly the property set above).
+        // validateDispatchEntry's own "dispatch-entry-unknown-field" rule
+        // stays in place as the second line for a caller invoking it
+        // directly (server.cjs's own header) — `server.cjs` never validates
+        // a call's own arguments against this inputSchema before invoking
+        // the handler, so `additionalProperties: false` here is
+        // documentation, not enforcement, on its own.
         additionalProperties: false,
       },
     },

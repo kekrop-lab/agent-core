@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/server.cjs — the stdio JSON-RPC skeleton for this repository's
  * own GitLab MCP server (#248, this Task: #250). Node, `.cjs`, standard
@@ -44,7 +44,41 @@
  * detects: malformed JSON, an unknown method, an unknown tool name, a
  * "tools/call" whose "arguments" do not conform to the target tool's own
  * `inputSchema` (see the next paragraph), or a tool handler that threw an
- * unexpected exception (a bug, not a deliberate refusal).
+ * unexpected exception (a bug, not a deliberate refusal). A ROLE-PERMISSION
+ * REFUSAL (see "THE PER-ROLE PERMISSION GATE" below, #334) is the SAME
+ * "tool result" bucket as a handler's own business refusal, never a
+ * transport error: the tool NAME is real and well-known, only THIS caller's
+ * role may not invoke it — exactly the shape `policy.cjs`'s own
+ * `checkToolPermission` already returns (`{ok:false, reason, ...}`, never a
+ * bare boolean), read and acted on by the caller the same way every other
+ * refusal in this family is.
+ *
+ * THE PER-ROLE PERMISSION GATE (#334) — `handleToolsCall` below resolves the
+ * caller's own role from `MCP_GITLAB_ROLE` and calls `policy.cjs`'s
+ * `checkToolPermission(role, tool.name, args, context)` BEFORE the target
+ * tool's `inputSchema` is even checked, let alone its handler run. `context`
+ * is `{}` for every tool except `mr_thread_resolve`, for which it is
+ * resolved live by `resolveThreadAuthorRoleContext` (#335 — see that
+ * function's own header, and the comment at this gate's own call site,
+ * below, for the full record). Before #334 this
+ * file never `require()`d `policy.cjs` at all: `checkToolPermission`,
+ * `ARCHITECT_ONLY_TOOLS` and `ROLE_TOOL_MATRIX` were data with no consumer on
+ * the live call path, so every `mcp-gitlab-<role>` process — all of them
+ * registering the identical, unfiltered tool registry — let any role invoke
+ * any tool its own GitLab project permissions happened not to block, an
+ * Architect-only tool (`mr_merge`, `status_transition`, `release_delete`,
+ * `pipeline_retry`, `job_retry`, `sibling_issue_create`, ...) included. An
+ * unset or unrecognized `MCP_GITLAB_ROLE` is refused here too — the SAME
+ * fail-stop shape `context.cjs`'s own `resolveContext()` already applies for
+ * every GitLab-touching tool (never a default/ambient role) — but resolved
+ * INDEPENDENTLY of `MCP_GITLAB_HOST`/`MCP_GITLAB_PROJECT_ID`: this gate must
+ * run for every "tools/call", including one whose own tool (e.g. "health")
+ * needs no GitLab connection at all, and gating it on unrelated connectivity
+ * configuration would refuse a harmless call for the wrong reason. See
+ * `resolveCallerRole()`'s own comment below for why this is a deliberate,
+ * narrower re-implementation rather than a call to either existing
+ * `resolveContext()` (this file's sibling `context.cjs`, or
+ * `tools/lib/gitlab-context.cjs`).
  *
  * EVERY "tools/call" IS VALIDATED AGAINST THE TARGET TOOL'S OWN
  * `inputSchema` BEFORE THE HANDLER EVER RUNS (#304) — `schema-validate.cjs`,
@@ -104,11 +138,22 @@
  * agrees with the actual enforcement data (`READ_TOOLS` + `ROLE_TOOL_MATRIX`)
  * in both directions and fails the pipeline when a new tool's name is
  * reachable by nobody-in-particular or is inconsistently listed — but that
- * assertion is a safety net, not the primary signal: a tool a Task adds and
- * never routes anywhere is refused by every role at call time regardless
- * (default-deny), which is a correctness bug this comment exists to head
- * off before the pipeline has to say so. Route the new tool name in the
- * SAME commit that adds its module.
+ * assertion is a safety net, not the primary signal. `checkToolPermission`
+ * ITSELF is what actually enforces the matrix at call time: `handleToolsCall`
+ * below calls it, keyed on `MCP_GITLAB_ROLE`, for every "tools/call", before
+ * the target tool's own handler ever runs (#334 — see "THE PER-ROLE
+ * PERMISSION GATE" above). CORRECTED, #334: this paragraph used to claim a
+ * tool a Task adds and never routes anywhere "is refused by every role at
+ * call time regardless (default-deny)" — that was false until #334 landed;
+ * before it, this file never `require()`d `policy.cjs` at all, so nothing on
+ * the call path consulted `ARCHITECT_ONLY_TOOLS`/`ROLE_TOOL_MATRIX` for ANY
+ * tool, routed or not. The claim is true now, as a consequence of the gate
+ * above — but the un-routed case is still worth naming: an un-routed tool is
+ * refused for every non-Architect role by the default-deny posture (correct,
+ * but unhelpful — it behaves exactly like a deliberately Architect-only tool,
+ * silently, until `architect-only-consistency` or `tool-modules-consistency`
+ * catches the omission). Route the new tool name in the SAME commit that
+ * adds its module.
  *
  * MISSING OR INVALID CONFIGURATION — this file's own bootstrap
  * precondition is the tools directory itself: it must exist, and every
@@ -123,11 +168,16 @@
  * directory itself, the one bad module file, or — for a schema failure —
  * the module file plus the tool name and the exact unsupported construct) —
  * never a stack trace, never a silent partial registry. This is
- * deliberately the ONLY configuration this skeleton itself understands;
- * a GitLab-specific settings file (credentials, project id, label
- * vocabulary) is out of this Task's scope by its own "Out of scope"
+ * deliberately the ONLY configuration this skeleton itself understands FOR
+ * TOOL DISCOVERY; a GitLab-specific settings file (credentials, project id,
+ * label vocabulary) is out of this Task's scope by its own "Out of scope"
  * section and belongs to the tool modules that will need it, not to the
- * transport skeleton.
+ * transport skeleton — narrowed by #335's own exception, immediately below:
+ * this file DOES build one real GitLab client of its own, via `context.cjs`,
+ * but only for `mr_thread_resolve`'s own-thread-authorship check
+ * (`resolveThreadAuthorRoleContext`), never for tool discovery or startup
+ * itself. That is a permission-gate concern (like `policy.cjs`, required
+ * here since #334), not a second competing tool-connectivity convention.
  *
  * STATELESS BY DESIGN. Nothing is cached between calls in this file —
  * every "tools/call" is handled independently, with no session state
@@ -144,6 +194,8 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.cjs');
+const policy = require('./policy.cjs');
+const ctxLib = require('./context.cjs');
 
 const SERVER_NAME = 'mcp-gitlab';
 const SERVER_VERSION = '0.1.0';
@@ -282,6 +334,134 @@ function resultFrame(id, result) {
   return { jsonrpc: '2.0', id, result };
 }
 
+/**
+ * Resolves and validates the caller's own role from `MCP_GITLAB_ROLE` — the
+ * SAME env var `context.cjs`'s `resolveContext()` and
+ * `tools/lib/gitlab-context.cjs`'s own `resolveContext()` already validate
+ * against `policy.ROLES` for every GitLab-touching tool. This is a
+ * DELIBERATE, narrower re-implementation, not a call to either of those:
+ * both of them also require `MCP_GITLAB_HOST`/`MCP_GITLAB_PROJECT_ID` to be
+ * set, because every tool THEY resolve context for actually talks to
+ * GitLab. The permission gate below has to run for EVERY "tools/call",
+ * including one whose own tool needs no GitLab connection at all (`health`
+ * is the standing example) — coupling role resolution to unrelated
+ * connectivity configuration would refuse a harmless call for the wrong
+ * reason, and would make the transport skeleton itself depend on
+ * GitLab-specific configuration it otherwise knows nothing about (this
+ * file's own "MISSING OR INVALID CONFIGURATION" section above is explicit
+ * that GitLab settings are out of THIS file's scope). Same fail-stop shape
+ * either way: missing or unrecognized is a deployment misconfiguration this
+ * server cannot proceed past, thrown rather than returned — never a
+ * default/ambient role.
+ */
+function resolveCallerRole() {
+  const role = process.env.MCP_GITLAB_ROLE;
+  if (typeof role !== 'string' || role.trim() === '') {
+    throw new Error('mcp-gitlab misconfiguration: MCP_GITLAB_ROLE is required and not set');
+  }
+  if (!policy.ROLES.includes(role)) {
+    throw new Error(
+      `mcp-gitlab misconfiguration: MCP_GITLAB_ROLE must be one of ${JSON.stringify(policy.ROLES)}, got ${JSON.stringify(role)}`,
+    );
+  }
+  return role;
+}
+
+/**
+ * Builds the "tools/call" result for a `policy.checkToolPermission` refusal
+ * — a REFUSED PRECONDITION (see this file's own header), never a transport
+ * error: the tool name is real, only this role may not call it. Mirrors the
+ * shape every other refusal in this tool family already uses
+ * (`ctxLib.refusedResult` in `context.cjs`): a JSON text blob carrying
+ * `error` plus whatever extra fields the refusal itself supplied.
+ */
+function permissionRefusedToolResult(permission) {
+  const payload = { error: permission.reason, role: permission.role, tool: permission.tool };
+  if (permission.allowed) payload.allowed = permission.allowed;
+  if (permission.suggestion) payload.suggestion = permission.suggestion;
+  return { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: true };
+}
+
+/**
+ * Resolves the ONE per-call fact `narrowResolveOwnThreadOnly` (policy.cjs)
+ * needs — `context.threadAuthorRole` — for the `mr_thread_resolve` tool
+ * ONLY (#335, replacing #334 rework r1's "no channel exists" holding
+ * position for this rule specifically — `handoff_signal`'s own-Task-only
+ * rule stays genuinely unfixable, see policy.cjs's own comment where
+ * `narrowHandoffOwnTaskOnly` used to live).
+ *
+ * TWO LIVE, READ-ONLY GITLAB CALLS, NO CALLER-SUPPLIED CLAIM TRUSTED
+ * ANYWHERE:
+ *   1. `GET /user` — "who does GitLab say I am", using WHATEVER PAT this
+ *      role's own process is holding (`ctxLib.getClient()` reads it exactly
+ *      the way every other tool in this family does; this function invents
+ *      no new credential path).
+ *   2. `GET .../discussions/<id>` — the target thread's own first note,
+ *      whose `author.username` is GitLab's own record of who actually
+ *      created it — not anything the calling agent's own "arguments" object
+ *      could assert its way around (policy.cjs's own header on this rule:
+ *      `args` is caller-controlled, `context` is not).
+ *
+ * NO PROJECT-SPECIFIC "ROLE -> USERNAME" TABLE IS NEEDED, unlike what this
+ * rule's own doc-comment assumed before #335: comparing two live GitLab
+ * identities directly — "is the thread's real author the same identity as
+ * the one calling right now" — answers the actual question without ever
+ * mapping a username to a role name. That keeps this file exactly as
+ * portable as the rest of this vendored server (no project fact hardcoded
+ * here — `project_patterns.md`'s "Portability is the correctness
+ * criterion"). When the two usernames match, `threadAuthorRole` is set to
+ * the CALLING role itself (trivially true — this identity created this
+ * thread, so it equals `role` in `narrowResolveOwnThreadOnly`'s own
+ * comparison by construction); when they differ, it is set to the actual
+ * author's GitLab USERNAME rather than a guessed role name — the refusal
+ * message ends up naming a real, checkable identity instead of an inferred
+ * one, and the inequality check works identically either way since a role
+ * name and a GitLab username are never spelled the same.
+ *
+ * FAILS CLOSED, NEVER OPEN. A syntactically malformed `args` (missing or
+ * non-integer `mrIid`, missing or blank `discussionId`) returns `{}`
+ * immediately, with no lookup attempted at all — schema validation, which
+ * runs immediately after this gate, rejects that shape properly, and `{}`
+ * alone already drives `narrowResolveOwnThreadOnly`'s own "requires session
+ * context" refusal, an accurate-enough outcome for a malformed call. Any
+ * OTHER failure (GitLab unreachable, the discussion genuinely absent, an
+ * unexpected response shape) is caught here and ALSO turned into `{}` —
+ * "cannot verify this claim" refuses the call exactly like "verified: not
+ * yours" would, never silently falls through to "assume it's fine". The
+ * actual error is logged to stderr (never stdout — this file's own
+ * "stdout carries protocol frames only" invariant) so a human can see WHY a
+ * call was refused, rather than the failure being swallowed without a
+ * trace.
+ */
+async function resolveThreadAuthorRoleContext(role, args) {
+  const mrIid = args && args.mrIid;
+  const discussionId = args && args.discussionId;
+  if (!Number.isInteger(mrIid) || mrIid <= 0 || typeof discussionId !== 'string' || discussionId.trim() === '') {
+    return {};
+  }
+  try {
+    const { client, projectId } = ctxLib.getClient();
+    const [whoami, discussion] = await Promise.all([
+      client.rest({ method: 'GET', path: '/user' }),
+      client.rest({
+        method: 'GET',
+        path: ctxLib.projectPath(projectId, `/merge_requests/${mrIid}/discussions/${discussionId}`),
+      }),
+    ]);
+    const myUsername = whoami.json && whoami.json.username;
+    const notes = Array.isArray(discussion.json && discussion.json.notes) ? discussion.json.notes : [];
+    const firstNote = notes[0];
+    const authorUsername = firstNote && firstNote.author && firstNote.author.username;
+    if (typeof myUsername !== 'string' || typeof authorUsername !== 'string') {
+      return {};
+    }
+    return { threadAuthorRole: authorUsername === myUsername ? role : authorUsername };
+  } catch (err) {
+    logError(`could not resolve mr_thread_resolve thread authorship (refusing closed): ${err.message}`);
+    return {};
+  }
+}
+
 /** Normalizes whatever a tool handler returned into a valid tools/call result. */
 function normalizeToolResult(raw) {
   if (raw && typeof raw === 'object' && Array.isArray(raw.content)) {
@@ -302,7 +482,52 @@ async function handleToolsCall(registry, id, params) {
     writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, `unknown tool "${params.name}"`));
     return;
   }
+
+  // THE PER-ROLE PERMISSION GATE (#334, this file's own header). Resolved
+  // and checked BEFORE schema validation, let alone the handler: a role that
+  // may not call this tool at all should never learn anything about its
+  // argument shape either. A misconfigured/unrecognized MCP_GITLAB_ROLE is a
+  // deployment problem this server cannot proceed past — refused the same
+  // way any other server-side precondition failure is, as a transport-level
+  // error naming exactly what is wrong, never silently treated as an
+  // implicit "allow".
+  let role;
+  try {
+    role = resolveCallerRole();
+  } catch (err) {
+    writeFrame(errorFrame(id, RPC_ERROR.INTERNAL_ERROR, err.message));
+    return;
+  }
+
   const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+
+  // #335, FINAL STATE (replacing #334 rework r1's "context is always {}"
+  // holding position for BOTH context-reading narrowing rules — one of the
+  // two turned out to have a real per-call fact behind it after all).
+  // `context` is `{}` for every tool except `mr_thread_resolve`, resolved
+  // live for that one tool by `resolveThreadAuthorRoleContext` below — see
+  // its own header for the full mechanism (two live, read-only GitLab
+  // calls: "who does GitLab say authored this thread" vs. "who does GitLab
+  // say I am", no project-specific config, no per-dispatch identity channel
+  // needed). `handoff_signal`'s own-Task-only rule has no such counterpart —
+  // deleted outright, not merely left unwired (see the comment where
+  // `narrowHandoffOwnTaskOnly` used to live in policy.cjs) — so `context`
+  // stays `{}` for it permanently, by recorded decision, not because this
+  // call site could not be bothered to supply more. THIS GATE ENFORCES BOTH
+  // the TOOL-LEVEL permission decision ("may this role call this tool at
+  // all") AND, for `mr_thread_resolve` specifically, the ARGUMENT-level
+  // own-thread narrowing — `handoff_signal` still gets tool-level
+  // enforcement only, exactly as before. If a FUTURE narrowing rule is added
+  // that genuinely reads `context` for some OTHER tool, it needs its own
+  // resolution step here the same way `mr_thread_resolve` now has one; `{}`
+  // is not a blanket promise that every other tool's context is safe to
+  // omit forever, only that none currently needs anything more.
+  const context = tool.name === 'mr_thread_resolve' ? await resolveThreadAuthorRoleContext(role, args) : {};
+  const permission = policy.checkToolPermission(role, tool.name, args, context);
+  if (!permission.ok) {
+    writeFrame(resultFrame(id, permissionRefusedToolResult(permission)));
+    return;
+  }
 
   // THE CENTRAL CHECK (#304): validate `args` against this tool's own
   // `inputSchema` BEFORE the handler ever sees them — closing the class of

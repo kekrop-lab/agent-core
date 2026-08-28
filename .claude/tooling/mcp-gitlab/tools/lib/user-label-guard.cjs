@@ -1,20 +1,74 @@
-// VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 /*
- * tools/lib/user-label-guard.cjs — the structural-family refusal shared by
- * `label_add` and `label_remove` (#253). Neither tool creates or destroys a
- * GitLab label object; both only add/remove an already-existing one on one
- * item. Both must still refuse every structural family this repository's
- * tool suite already owns through a DEDICATED operation instead:
+ * tools/lib/user-label-guard.cjs — the SINGLE canonical source of
+ * structural-family membership for the whole label-mutating/creating tool
+ * surface: `label_add`, `label_remove` (#253, its original callers) and, as
+ * of #345, `work_item_update` and `work_item_create` too. Every one of the
+ * four tools that ever accepts a caller-supplied label name refuses a
+ * structural family through THIS function and no other — see the #345
+ * comment further down for why that used to be false and what broke because
+ * of it.
  *
- *   status:: / issue::   -> status_transition
- *   kind::               -> work_item_update's own "kind" field
+ * Neither label_add nor label_remove creates or destroys a GitLab label
+ * object; both only add/remove an already-existing one on one item.
+ * work_item_create/work_item_update accept a caller's "labels" array
+ * alongside their own dedicated fields (kind/status/parent/...). All four
+ * must refuse every structural family this repository's tool suite already
+ * owns through a DEDICATED operation instead:
+ *
+ *   status:: / issue::   -> status_transition (or work_item_create's own
+ *                            "status" field, at creation time)
+ *   kind::               -> work_item_create/work_item_update's own "kind"
+ *                            field
  *   repo::                -> set by the server itself at work_item_create,
  *                            never an accepted input anywhere (context.cjs)
- *   blocked               -> item_block / item_unblock
+ *   blocked               -> item_block / item_unblock (work_item_create
+ *                            derives it itself, from dependsOn — never a
+ *                            caller-supplied label)
  *   handoff::              -> handoff_signal / handoff_accept
  *   review:: / qa::        -> mr_label_verify
  *   follow-up              -> work_item_create's own invariant enforcement
- *                            (see below)
+ *                            (see below) — the ONE place this label may be
+ *                            requested at all; work_item_update refuses it
+ *                            unconditionally, exactly like label_add/
+ *                            label_remove, since there is no legitimate path
+ *                            to attach it to an item after creation
+ *
+ * WHY THIS FILE, AND NOT TWO (#345): `work_item_update` and
+ * `work_item_create` used to carry their OWN, hand-typed "structuralAttempt"
+ * check — a second list that covered only kind::/status::/issue::/repo::/
+ * blocked and simply never named handoff::/review::/qa:: at all, because
+ * nobody had to keep it in sync with this file's own, already-complete list.
+ * `work_item_update({iid, labels: ['handoff::done']})` (and review::approved,
+ * qa::passed) went straight through as an ordinary user label. Found by the
+ * Reviewer of MR !376 (#341) while checking an unrelated claim, not by
+ * looking for it. Fixing only the three missing names would have left the
+ * mechanism that produced the gap fully intact — a rename or a new
+ * structural family added here tomorrow would silently reopen the same hole
+ * in those two tools all over again. Both tools now import and call
+ * `structuralFamilyOf` from THIS module instead of maintaining their own
+ * list — there is exactly one place in this codebase that decides "is this
+ * label name structural", and it is this function.
+ *
+ * LATENT, NOT LIVE, at the time this was found: `work_item_create` and
+ * `work_item_update` are both listed in policy.cjs's `ARCHITECT_ONLY_TOOLS`
+ * and neither name appears in READ_TOOLS or in any non-Architect role's own
+ * `ROLE_TOOL_MATRIX` entry (`coder`/`devops`/`tech-writer`/`reviewer`/`qa`/
+ * `runner` — policy.cjs, search `ROLE_TOOL_MATRIX`) — `checkToolPermission`'s
+ * default-deny posture already refuses either tool for every execution
+ * role, and `checkArchitectOnlyToolsConsistency` (tested against the
+ * module's own REAL, unmodified data by
+ * tests/mcp-gitlab-permissions.test.sh's scenario 8) already proves that
+ * inventory self-consistent. So no execution role could reach this gap
+ * through the MCP server as shipped: only the Architect identity could ever
+ * have called `work_item_update`/`work_item_create` with a `labels`
+ * argument, and the Architect is trusted with the tracker anyway. The fix
+ * still belongs here, at this layer, regardless of who could reach it today
+ * — leaning on the role matrix as the ONLY thing enforcing a rule this
+ * guard exists to enforce directly is the exact "a rule exists, nothing
+ * checks it" shape #345's own milestone spent its length removing; a future
+ * role addition or matrix edit must not silently reopen a hole this
+ * function already closes unconditionally.
  *
  * ANSWERED (#269): "follow-up" IS a provenance marker, not an ordinary user
  * label — refused here exactly like the seven families above, reversing the
@@ -31,17 +85,17 @@
  *     or false about a moment that has already passed, not a property that
  *     can still be toggled about the item's current state the way a `module::*`
  *     user label can.
- *   - §7's own four constraints (marker label, no milestone, status::backlog
- *     + depends-on: none, no invented label) exist, in its own words, so a
- *     follow-up is not "noise indistinguishable from agreed-and-planned
+ *   - §7's own four constraints (marker label, no milestone, status::backlog,
+ *     no invented label — and a depends-on that records only a KNOWN
+ *     dependency, never an inferred one, #332) exist, in their own words, so
+ *     a follow-up is not "noise indistinguishable from agreed-and-planned
  *     work" — i.e. so that FINDING the label lets a reader trust those facts
  *     about the item without re-checking them. A label attachable after the
- *     fact, to an item already carrying a milestone or a non-empty
- *     depends-on, would make that trust false on arrival: the marker would
- *     read "created directly, mid-run, as a loose end: no milestone,
- *     status::backlog, depends-on: none" (this project's own
- *     LABEL_METADATA['follow-up'] text, labels.cjs) about an item for which
- *     none of that was true.
+ *     fact, to an item already carrying a milestone, would make that trust
+ *     false on arrival: the marker would read "created directly, mid-run,
+ *     as a loose end: no milestone, status::backlog, depends-on records
+ *     only a known dependency" (this project's own LABEL_METADATA['follow-up']
+ *     text, labels.cjs) about an item for which none of that was true.
  *   - The gap named in #269 (label_add refusing every structural family but
  *     this one) exists ONLY because this file was written narrower than
  *     `labels.cjs`'s own `isStructuralLabelName` on the day #253 shipped —
@@ -53,9 +107,12 @@
  * Consequence: follow-up has no dedicated add/remove OPERATION the way
  * status::/blocked/handoff:: do (there is no "mark this follow-up" tool) —
  * its one legitimate path is work_item_create itself, at creation, which
- * enforces the mechanically-checkable half of §7's invariants (no milestone,
- * depends-on: none) whenever a caller includes "follow-up" in its own
- * "labels" input; see tools/work-item-create.cjs. status::backlog is already
+ * enforces the mechanically-checkable half of §7's invariants (no
+ * milestone; a depends-on entry is validated exactly like on any other
+ * item — never refused outright — since #332, because "known, not
+ * inferred" is the creator's own judgment call, unenforceable from this
+ * call's arguments alone) whenever a caller includes "follow-up" in its
+ * own "labels" input; see tools/work-item-create.cjs. status::backlog is already
  * guaranteed there by construction (Task/Issue's own entry-state check,
  * policy.cjs's TASK_GRAPH/ISSUE_GRAPH), so it needs no separate check.
  * label_remove refuses it too, for the same reason `blocked` is never a free
@@ -71,6 +128,17 @@
 
 'use strict';
 
+// `blocked` is DERIVED from policy.cjs's own `BLOCKED_LABEL` (#345), the
+// same precedent labels.cjs's own mandatory-family name sets already follow
+// for kind::/status::/issue:: — never a second, hand-typed 'blocked' string
+// that could drift from policy.cjs's own value. The prefix families below
+// (status::, issue::, kind::, repo::, handoff::, review::, qa::) and the
+// exact-match `follow-up` have no policy.cjs counterpart to derive from —
+// same as labels.cjs's own SIGNALLING_LABEL_NAMES comment: nothing in
+// policy.cjs governs what a HANDOFF or a VERIFY label is named, so this
+// stays the one legitimate hand-typed set for those seven names.
+const policy = require('../../policy.cjs');
+
 const STRUCTURAL_FAMILY_RES = [
   { re: /^status::/, family: 'status::' },
   { re: /^issue::/, family: 'issue::' },
@@ -80,7 +148,7 @@ const STRUCTURAL_FAMILY_RES = [
   { re: /^review::/, family: 'review::' },
   { re: /^qa::/, family: 'qa::' },
 ];
-const BLOCKED_LABEL_EXACT = 'blocked';
+const BLOCKED_LABEL_EXACT = policy.BLOCKED_LABEL;
 const FOLLOW_UP_LABEL_EXACT = 'follow-up';
 
 /**
@@ -88,7 +156,8 @@ const FOLLOW_UP_LABEL_EXACT = 'follow-up';
  * the two exact-match cases, "blocked" and "follow-up") when `label` belongs
  * to a structural family this tool suite already owns a dedicated operation
  * or invariant enforcement for, or `null` when it is a genuine user label
- * label_add/label_remove may freely touch.
+ * every caller of this function (label_add, label_remove, work_item_create,
+ * work_item_update — #345) may freely touch.
  */
 function structuralFamilyOf(label) {
   if (typeof label !== 'string') return null;

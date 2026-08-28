@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # closing-keyword guard — the mechanical pre-merge check behind
 # core/workflow.md §6: a closing keyword ("Closes
@@ -66,55 +66,90 @@
 # identically for any consumer of this vendored `tooling/` layer, against any
 # git host, even with no MR reference supplied at all.
 #
-# Window width — a decision, recorded here so it reads as decided rather
-# than as something the next reader reopens: the connective-filler window
-# between keyword and reference (HIT_RE below, "up to 20 characters of
-# connective filler") is deliberately WIDER than an adjacency-only
-# predicate would be, and it stays that way — but only ONE of GitLab's own
-# closing-reference forms actually depends on it, established by measuring
-# rather than asserting: replace ".{0,20}" above with ".{0,0}" (keyword and
-# reference forced strictly adjacent, zero filler) and run
-# tests/closing-keyword-guard.test.sh. The cases that fall are exactly the
-# ones whose reference sits behind a connective word — "Resolves issue #N",
-# "Fixes issue #N" — because GitLab's own default pattern allows an
-# optional "issues? " connective there and an adjacency-only predicate
-# would MISS it: a false negative, letting a real auto-close through
-# unflagged. GitLab's own comma/"and" list form ("Closes #N, #M and #P")
-# does NOT fall under that same zero-width predicate and is NOT a reason
-# for the window: its FIRST reference sits immediately after the keyword
-# through a single space, so even the zero-filler predicate still catches
-# the line on that one adjacent reference — the guard flags a LINE, not
-# every reference on it, so one adjacent hit is enough regardless of how
-# the rest of the list is spaced. The window's justification therefore
-# rests on the connective form alone, not on the list form as well.
+# Window width (#357 — CORRECTED from the pre-#357 wording this paragraph
+# used to carry, which reconstructed GitLab's connective from memory rather
+# than evidence and, as a direct result, was itself the defect: it argued
+# for a "short but still ARBITRARY" ".{0,20}" filler window, which is
+# EXACTLY what let "closed by #272" (a genuine false positive: `by ` is
+# not a GitLab connective at all) hold a branch red on this project's own
+# #356, needing an authorized force-push to clear). GitLab's actual
+# connective, established from evidence rather than memory (see the
+# provenance paragraph below for exactly what was read and where): between
+# the keyword's own trailing whitespace and the reference, GitLab admits
+# ONLY an optional literal "issue"/"issues" word, itself followed by
+# mandatory whitespace — nothing else, no arbitrary filler of any width.
+# HIT_RE below now spells that exact connective, `(issues? +)?`, in place
+# of the old, unjustified ".{0,20}". Re-running the ".{0,0}" measurement
+# the pre-#357 paragraph used (keyword and reference forced strictly
+# adjacent, zero connective at all) against
+# tests/closing-keyword-guard.test.sh still identifies the SAME cases as
+# needing SOME connective allowance — "Resolves issue #N", "Fixes issue
+# #N" — confirming the connective is real and still needed; what was wrong
+# was never "whether to allow a connective", only "how wide", and the fix
+# is to spell the real one instead of over-approximating it.
 #
-# The price paid to keep the window wide enough for that one form is a
-# false positive the same window also accepts, on purpose: a phrase like
-# "fix to #N" (a keyword, a short connective, a reference — not a genuine
-# GitLab closing reference; GitLab itself would act on none of it) falls
-# inside the same window and still gets flagged (confirmed by the same
-# ".{0,0}" measurement above — that case falls too, back to uncaught, the
-# moment the window is removed). A false negative on the connective form is
-# categorically worse than that false positive, so the window stays wide
-# rather than narrowing to strict adjacency. Modeling GitLab's connective
-# exactly instead of this bounded window was considered and rejected, for
-# the same access limit the keyword-list provenance paragraph above already
-# accepts: this script is vendored into an arbitrary consumer's repository
-# and cannot read that instance's own `issue_closing_pattern` (Admin Area >
-# Settings > General > Issue closing pattern) — an exact model of the
-# DEFAULT pattern would be MORE wrong, not less, on an instance whose admin
-# customized that setting, silently widening exactly the gap a narrower
-# window exists to close.
+# The price of the OLD wide window is gone, not merely reduced: "fix to
+# #N" (a keyword, a short connective, a reference — never a genuine GitLab
+# closing reference) is no longer flagged either, since "to " is not
+# GitLab's own "issues? " connective and the narrowed HIT_RE no longer
+# admits it — a strict improvement, not a new trade-off to record. GitLab's
+# own comma/"and" list form ("Closes #1, #2 and #3") is unaffected by this
+# change for the same reason it was unaffected by the old window: its
+# FIRST reference sits immediately after the keyword through a single
+# space, with no connective involved at all, so the narrowed HIT_RE still
+# catches the line on that one adjacent reference regardless of how the
+# rest of the list is spaced.
 #
-# The price of keeping the window wide is small, and it is paid BEFORE the
-# commit exists rather than after: tooling/hooks/commit-message-guard.cjs
-# takes its predicate from this very script (`buildHitRegex()` reads this
-# file's own KEYWORD_RE/REF_RE off disk at call time and reconstructs this
-# script's own HIT_RE construction verbatim — one predicate, never a second
-# hand-copied one) and refuses a `git commit` whose message would trip it.
-# So the accepted false positive costs a rewritten line at commit time, not
-# a branch already stuck at the merge gate with the commit already
-# published.
+# What is STILL a deliberate, recorded gap, not fixed by this narrowing:
+# an instance whose admin customized `issue_closing_pattern` away from the
+# documented default (Admin Area > Settings > General > Issue closing
+# pattern) may accept a DIFFERENT connective than "issues? " — this script
+# is vendored into an arbitrary consumer's repository and cannot read that
+# instance's own live setting (the same access limit the keyword-list
+# provenance paragraph above already accepts), so HIT_RE stays pinned to
+# the DOCUMENTED DEFAULT connective, exactly like KEYWORD_RE is pinned to
+# the documented default keyword list. On such a customized instance this
+# script can now UNDER-catch a real closing reference whose connective it
+# does not recognize — the false-negative risk that paragraph already
+# names for the keyword list applies identically here; a project on a
+# customized instance needs its own override, out of scope for this
+# portable script, same as every other project-specific fact.
+#
+# Evidence this correction is based on (GitLab's DEFAULT
+# `issue_closing_pattern`, read directly rather than reconstructed from
+# memory, per this Task's own instruction): `gitlab-org/gitlab`'s own
+# `config/gitlab.yml.example` (branch `master`, read live for this Task),
+# the commented-out `issue_closing_pattern:` default value —
+#   '\b((?:[Cc]los(?:e[sd]?|ing)|\b[Ff]ix(?:e[sd]|ing)?|\b[Rr]esolv(?:e[sd]?|ing)|\b[Ii]mplement(?:s|ed|ing)?)(:?) +(?:(?:issues? +)?%{issue_ref}(?:(?: *,? +and +| *,? *)?)|([A-Z][A-Z0-9_]+-\d+))+)'
+# — consumed by `Gitlab::ClosingIssueExtractor::ISSUE_CLOSING_REGEX`
+# (`lib/gitlab/closing_issue_extractor.rb`, same branch, same read), which
+# substitutes `%{issue_ref}` with the real issue-reference pattern and
+# freezes the result as the regex GitLab actually scans commit messages and
+# MR descriptions with. Confirms, byte for byte: the keyword group and its
+# four-inflection shape (already matched by KEYWORD_RE above); the optional
+# colon directly after the keyword, then MANDATORY whitespace (already
+# matched by `:? +` in HIT_RE below); and — the fact this correction acts
+# on — between that mandatory whitespace and the reference itself, ONLY an
+# optional `(?:issues? +)?` connective, never an arbitrary-width filler.
+# https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically
+# (already cited above for the keyword vocabulary) documents the keyword
+# list and the reference forms but not this exact connective shape — the
+# connective's own evidence is the source file and the shipped default
+# config value above, not the docs page.
+#
+# tooling/hooks/commit-message-guard.cjs shares this script's predicate, not
+# a perfectly automatic one: `buildHitRegex()`
+# (tooling/mcp-gitlab/tools/lib/closing-keywords.cjs) reads this file's own
+# KEYWORD_RE/REF_RE off disk at call time and reconstructs HIT_RE from them,
+# but the connective glue between them, `:? +(issues? +)?`, is hand-copied
+# there rather than read off disk — that module's own header explains why
+# (fixed regex syntax, not a shell-variable assignment `extractShellVar`
+# could pull out) — so a future change to HIT_RE's own construction here
+# must update that copy in the SAME change, or the two silently drift apart.
+# Kept in sync, a genuine closing-keyword hit is refused BEFORE the commit
+# exists, at `git commit` time, rather than only later at the merge gate —
+# where fixing it needs a rework/rewrite of an already-published commit
+# instead of a retyped commit message.
 #
 # Usage:
 #   sh tooling/closing-keyword-guard.sh --default-branch <branch> [--ref <ref>]
@@ -338,17 +373,17 @@ KEYWORD_RE='(close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves
 REF_RE='([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+'
 # Keyword, then an optional colon and AT LEAST ONE whitespace character —
 # mirroring the shape of GitLab's own ISSUE_CLOSING_REGEX, which requires
-# whitespace immediately (modulo one optional colon) after the keyword — then
-# up to 20 characters of connective filler ("the ", "issue ", ", and " ...)
-# on the SAME line, then a reference. Requiring the whitespace is what keeps
-# a conventional-commit prefix like "fix(#270): ..." from tripping this
+# whitespace immediately (modulo one optional colon) after the keyword —
+# then GitLab's own optional connective, "issue"/"issues" plus mandatory
+# whitespace, and NOTHING wider (#357 — see the header comment, "Window
+# width", for the evidence this connective shape is based on and the
+# defect the old, arbitrary ".{0,20}" filler window caused), then a
+# reference. Requiring the whitespace after the keyword is what keeps a
+# conventional-commit prefix like "fix(#270): ..." from tripping this
 # guard the way GitLab itself never would — no whitespace directly follows
-# the keyword there, so GitLab computes no closing reference from it either.
-# The short, still-bounded window after the mandatory whitespace is what
-# keeps this a "keyword directly targeting a reference" check rather than a
-# match on any commit that happens to mention both a verb and a hash number
-# somewhere in an unrelated sentence.
-HIT_RE="\\b${KEYWORD_RE}\\b:? +.{0,20}${REF_RE}"
+# the keyword there, so GitLab computes no closing reference from it
+# either.
+HIT_RE="\\b${KEYWORD_RE}\\b:? +(issues? +)?${REF_RE}"
 
 RANGE="${DEFAULT_BRANCH}..${REF}"
 

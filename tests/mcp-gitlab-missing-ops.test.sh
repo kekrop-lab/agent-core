@@ -5,7 +5,10 @@
 # CI/CD variables (variable_list, variable_get, variable_set), tag and
 # Release deletion (tag_delete, release_delete), and pipeline/job retry
 # (pipeline_retry, job_retry) — plus the shared context.cjs helper this Task
-# adds, withPermissionFloorHint. Same shape and spirit as
+# adds, withPermissionFloorHint. #361 extends this same file with the two
+# tools closing the one remaining no-tool-at-all gap: pipeline_cancel/
+# job_cancel (field-notes.md §9's "cancel any superseded pipelines" line had
+# no tool to perform it with). Same shape and spirit as
 # tests/mcp-gitlab-misc.test.sh: deliberately at the repository ROOT,
 # outside every vendored layer (core/, tooling/, stack/*) — nothing here is
 # added to .claude/instructions.yml and the drift manifest does not grow.
@@ -25,8 +28,9 @@
 # edits neither .gitlab-ci.yml nor .claude/project_params.md.
 #
 # NEVER exercises a destructive operation against real GitLab state (#288's
-# own instruction) — every case here runs entirely against this file's own
-# stub server, proving behaviour against a fake, never a live instance.
+# own instruction, extended to #361's two cancel tools too) — every case
+# here runs entirely against this file's own stub server, proving behaviour
+# against a fake, never a live instance.
 #
 # Cases:
 #   One ALLOWED case per tool (7): variable_list, variable_get, variable_set
@@ -56,6 +60,19 @@
 #     - job_retry's returned id differs from the requested jobId (GitLab
 #       creates a new job on retry — unlike pipeline_retry, whose id is
 #       unchanged).
+#   #361's pipeline_cancel/job_cancel, per tool:
+#     - happy path: a "running" pipeline/job is cancelled (the precheck GET
+#       reports "running", the POST cancel is reached and its "canceled"
+#       response is returned).
+#     - an ALREADY-terminal pipeline/job (precheck GET reports "success") is
+#       refused, naming that exact state in the refusal text, and the cancel
+#       POST is never even reached (checked against requestLog) — proving
+#       this is a real precondition check, not a silent success.
+#     - a nonexistent id (precheck GET 404s) is refused, the same
+#       asToolResult -> refused-tool-result path every other tool in this
+#       family already uses.
+#     - a non-integer id is refused before any network call at all, same
+#       shape as pipeline_retry/job_retry's own precondition refusal above.
 #
 # Usage: sh tests/mcp-gitlab-missing-ops.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -117,6 +134,8 @@ let tagDeleteReceived = false;
 let releaseDeleteReceived = false;
 let pipelineRetryReceived = false;
 let jobRetryReceived = false;
+let pipelineCancelReceived = false;
+let jobCancelReceived = false;
 
 // The variable created via variable_set's own CREATE branch is stored here
 // so its post-write verify re-fetch (performVerification's own automatic
@@ -313,6 +332,41 @@ const server = http.createServer((req, res) => {
       return send(403, { message: '403 Forbidden: Unable to retry this job' });
     }
 
+    // ---- #361: pipeline_cancel / job_cancel -----------------------------------
+
+    // Happy path — the precheck GET reports "running", cancelable.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/700') {
+      return send(200, { id: 700, status: 'running', web_url: 'w-pipeline-700' });
+    }
+    if (req.method === 'POST' && p === '/api/v4/projects/1/pipelines/700/cancel') {
+      pipelineCancelReceived = true;
+      return send(200, { id: 700, status: 'canceled', web_url: 'w-pipeline-700' });
+    }
+    // Already-terminal — the precheck GET reports "success"; the handler
+    // must refuse WITHOUT ever reaching the cancel POST below (there is no
+    // route registered for it, and requestLog is checked directly).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/701') {
+      return send(200, { id: 701, status: 'success', web_url: 'w-pipeline-701' });
+    }
+    // Nonexistent id — the precheck GET itself 404s.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/702') {
+      return send(404, { message: '404 Pipeline Not Found' });
+    }
+
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/800') {
+      return send(200, { id: 800, name: 'build', status: 'running', web_url: 'w-job-800' });
+    }
+    if (req.method === 'POST' && p === '/api/v4/projects/1/jobs/800/cancel') {
+      jobCancelReceived = true;
+      return send(200, { id: 800, name: 'build', status: 'canceled', web_url: 'w-job-800' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/801') {
+      return send(200, { id: 801, name: 'build', status: 'success', web_url: 'w-job-801' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/802') {
+      return send(404, { message: '404 Job Not Found' });
+    }
+
     return send(404, { message: 'not found in stub: ' + req.method + ' ' + p });
   });
 });
@@ -435,6 +489,23 @@ async function main() {
     assertTrue('job_retry-new-id', parsed.id === 999 && parsed.id !== 5, 'job_retry must report the NEW job id (999), never the retried jobId (5): ' + jobRetryRes.content[0].text);
   }
 
+  // #361: pipeline_cancel/job_cancel happy path — precheck GET reports
+  // "running" (cancelable), the cancel POST is reached and its "canceled"
+  // response is returned.
+  const pipelineCancelRes = await callOk('pipeline_cancel', 'pipeline-cancel.cjs', { pipelineId: 700 });
+  assertTrue('pipeline_cancel-received', pipelineCancelReceived, 'pipeline_cancel success case never reached the stub POST cancel');
+  if (pipelineCancelRes) {
+    const parsed = JSON.parse(pipelineCancelRes.content[0].text);
+    assertTrue('pipeline_cancel-shape', parsed.id === 700 && parsed.status === 'canceled', 'pipeline_cancel did not report the cancelled pipeline: ' + pipelineCancelRes.content[0].text);
+  }
+
+  const jobCancelRes = await callOk('job_cancel', 'job-cancel.cjs', { jobId: 800 });
+  assertTrue('job_cancel-received', jobCancelReceived, 'job_cancel success case never reached the stub POST cancel');
+  if (jobCancelRes) {
+    const parsed = JSON.parse(jobCancelRes.content[0].text);
+    assertTrue('job_cancel-shape', parsed.id === 800 && parsed.status === 'canceled', 'job_cancel did not report the cancelled job: ' + jobCancelRes.content[0].text);
+  }
+
   // ---- Precondition refusals — no network call at all ----------------------
 
   const beforeBadKeyGet = requestLog.length;
@@ -462,6 +533,14 @@ async function main() {
   const beforeJobRetryBadId = requestLog.length;
   await callRefused('job_retry-bad-id', 'job-retry.cjs', { jobId: 0 });
   assertTrue('job_retry-bad-id-no-network', requestLog.length === beforeJobRetryBadId, 'a bad jobId should refuse before any network call, but a request was made');
+
+  const beforePipelineCancelBadId = requestLog.length;
+  await callRefused('pipeline_cancel-bad-id', 'pipeline-cancel.cjs', { pipelineId: -1 });
+  assertTrue('pipeline_cancel-bad-id-no-network', requestLog.length === beforePipelineCancelBadId, 'a bad pipelineId should refuse before any network call, but a request was made');
+
+  const beforeJobCancelBadId = requestLog.length;
+  await callRefused('job_cancel-bad-id', 'job-cancel.cjs', { jobId: 0 });
+  assertTrue('job_cancel-bad-id-no-network', requestLog.length === beforeJobCancelBadId, 'a bad jobId should refuse before any network call, but a request was made');
 
   const beforeTagDeleteEmpty = requestLog.length;
   await callRefused('tag_delete-empty-name', 'tag-delete.cjs', { name: '' });
@@ -526,6 +605,45 @@ async function main() {
     assertTrue('job_retry-refused-verbatim', jobRetryRefusedRes.content[0].text.indexOf('Unable to retry this job') !== -1, 'job_retry did not report GitLab\'s own refusal message verbatim: ' + jobRetryRefusedRes.content[0].text);
   }
 
+  // #361: pipeline_cancel/job_cancel — an ALREADY-terminal pipeline/job
+  // (precheck GET reports "success") is refused, naming that exact status,
+  // and the cancel POST is NEVER reached — there is no stub route for it,
+  // so requestLog itself proves the precondition check ran instead of a
+  // silent success.
+  const beforePipelineCancelTerminal = requestLog.length;
+  const pipelineCancelTerminalRes = await callRefused('pipeline_cancel-terminal', 'pipeline-cancel.cjs', { pipelineId: 701 });
+  if (pipelineCancelTerminalRes) {
+    assertTrue('pipeline_cancel-terminal-names-status', pipelineCancelTerminalRes.content[0].text.indexOf('success') !== -1, 'pipeline_cancel refusal did not name the actual terminal status found: ' + pipelineCancelTerminalRes.content[0].text);
+  }
+  assertTrue(
+    'pipeline_cancel-terminal-no-cancel-post',
+    requestLog.slice(beforePipelineCancelTerminal).every((r) => !(r.method === 'POST' && r.path === '/api/v4/projects/1/pipelines/701/cancel')),
+    'pipeline_cancel must never POST cancel against an already-terminal pipeline — not a silent success',
+  );
+
+  const beforeJobCancelTerminal = requestLog.length;
+  const jobCancelTerminalRes = await callRefused('job_cancel-terminal', 'job-cancel.cjs', { jobId: 801 });
+  if (jobCancelTerminalRes) {
+    assertTrue('job_cancel-terminal-names-status', jobCancelTerminalRes.content[0].text.indexOf('success') !== -1, 'job_cancel refusal did not name the actual terminal status found: ' + jobCancelTerminalRes.content[0].text);
+  }
+  assertTrue(
+    'job_cancel-terminal-no-cancel-post',
+    requestLog.slice(beforeJobCancelTerminal).every((r) => !(r.method === 'POST' && r.path === '/api/v4/projects/1/jobs/801/cancel')),
+    'job_cancel must never POST cancel against an already-terminal job — not a silent success',
+  );
+
+  // A nonexistent id — the precheck GET itself 404s, same asToolResult ->
+  // refused-tool-result path every other tool in this family already uses.
+  const pipelineCancelMissingRes = await callRefused('pipeline_cancel-nonexistent', 'pipeline-cancel.cjs', { pipelineId: 702 });
+  if (pipelineCancelMissingRes) {
+    assertTrue('pipeline_cancel-nonexistent-verbatim', pipelineCancelMissingRes.content[0].text.indexOf('404 Pipeline Not Found') !== -1, 'pipeline_cancel did not report GitLab\'s own not-found message verbatim: ' + pipelineCancelMissingRes.content[0].text);
+  }
+
+  const jobCancelMissingRes = await callRefused('job_cancel-nonexistent', 'job-cancel.cjs', { jobId: 802 });
+  if (jobCancelMissingRes) {
+    assertTrue('job_cancel-nonexistent-verbatim', jobCancelMissingRes.content[0].text.indexOf('404 Job Not Found') !== -1, 'job_cancel did not report GitLab\'s own not-found message verbatim: ' + jobCancelMissingRes.content[0].text);
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -536,11 +654,13 @@ async function main() {
   }
   process.stdout.write(
     'OK: all mcp-gitlab-missing-ops.test.sh cases passed (one case per tool: variable_list/get/set ' +
-      '(create+update branches), tag_delete, release_delete, pipeline_retry, job_retry, plus precondition ' +
-      'refusals with no network call, the 403-only permission-floor hint (and its non-rewrite on a 500), ' +
-      'GitLab\'s own protected-tag/not-found/retry-refusal messages reported verbatim, variable_set never ' +
-      'echoing its own secret value (success path + write-error raw-body-withheld path + verification-' +
-      'mismatch path), and job_retry\'s new-id-vs-old-id contract)\n',
+      '(create+update branches), tag_delete, release_delete, pipeline_retry, job_retry, pipeline_cancel, ' +
+      'job_cancel, plus precondition refusals with no network call, the 403-only permission-floor hint ' +
+      '(and its non-rewrite on a 500), GitLab\'s own protected-tag/not-found/retry-refusal messages ' +
+      'reported verbatim, variable_set never echoing its own secret value (success path + write-error ' +
+      'raw-body-withheld path + verification-mismatch path), job_retry\'s new-id-vs-old-id contract, and ' +
+      'pipeline_cancel/job_cancel\'s precheck-then-act contract — an already-terminal pipeline/job is ' +
+      'refused, naming the actual status, with the cancel POST never reached)\n',
   );
 }
 

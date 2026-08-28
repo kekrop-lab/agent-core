@@ -469,7 +469,15 @@ only the Release object, never the underlying tag — call `tag_delete` separate
 
 **Pipeline and job operations:** `pipeline_get`, `pipeline_list`, `pipeline_retry`; `pipeline_jobs` (#326 —
 one pipeline's own jobs: id, name, stage, status, duration, web URL; the enumeration step that makes
-`job_log`/`job_retry`'s own `jobId` reachable at all); `job_log`, `job_retry`.
+`job_log`/`job_retry`'s own `jobId` reachable at all); `job_log`, `job_retry`; `pipeline_cancel` /
+`job_cancel` (#361, Architect-only, same authority as `pipeline_retry`/`job_retry` right beside them —
+closes the one no-tool-at-all gap left in this family: nothing could stop a RUNNING or STUCK
+pipeline/job, only act on already-finished work. Each reads the target's CURRENT status first (the same
+`GET .../pipelines/:id` / `GET .../jobs/:job_id` a precheck, not GitLab's own POST response shape) and
+refuses, naming the actual status found, when it is already terminal — never a silent success — before
+ever issuing the cancel `POST`; a nonexistent id 404s at that same precheck. One pipeline or one job per
+call, by explicit id — no "cancel every pipeline on the branch", no cascade, no automation; the decision
+to cancel stays the human's/Architect's).
 
 **Project CI/CD variable operations (#288, Architect-only):** `variable_list` (values omitted — see its
 own header), `variable_get` (one named key, including its value), `variable_set` (create-or-update; the
@@ -486,6 +494,25 @@ off `GET /projects/:id` (`merge_method`, `squash_option`, `remove_source_branch_
 arguments at all (host/project come from the session's own context, #258); a deliberately narrow,
 single-purpose read, never a generic "GET any project field" pass-through — the fence's own doctrine is
 that a missing operation is a missing TOOL, never grounds to open a general channel (#248/#259).
+
+**Cross-project operations (Architect-only):** `sibling_issue_create` — the one cross-project WRITE
+`core/workflow.md` §7 grants: files a NEW Issue in a DIFFERENT project's tracker, named by full path
+(`targetPath`), with labels set only at creation and limited to `kind::` and `repo::*`. Its `repo::*`
+value is **read from the target's own declaration, never inferred from its label listing** (#360,
+replacing #322's original design, which never worked — not one successful call since it landed): a
+`repo::*` label is group-level by construction (`core/workflow.md` §2), so `GET /projects/:id/labels`
+(whose `include_ancestor_groups` defaults to true) returns every `repo::*` in the group on every project
+in it, never just the target's own, and a count-based "exactly one" check refused every call, 100% of
+the time. The tool instead reads the target's own committed `.mcp.json` off its default branch (an
+ordinary GitLab API read — `GET /projects/:id/repository/files/.mcp.json/raw?ref=<default_branch>` —
+never the sibling's own working tree, which may not even exist on this machine), specifically the
+`MCP_GITLAB_REPO_LABEL` value every `mcpServers.*.env` block carries (`bootstrap.sh --mcp-repo-label`).
+Every entry that declares the key must agree — a disagreement is a refusal, never a pick. The existence
+check against the target's own label set is **kept**, but only as validation (catching a renamed or
+stale label), never as the discovery mechanism. Every refusal names what to fix: no `.mcp.json` at the
+target; the key declared nowhere; disagreeing declarations; a declared value that is not a `repo::*`
+name; a declared label absent from the target's own labels. See `tools/sibling-issue-create.cjs`'s own
+header for the full mechanics.
 
 **Parking operations (durable "waiting for user" state):** `park_ask`; `park_answer` (posts the answer
 comment, then adds `handoff::answered` as a second, sequential call — NOT one atomic request, #341; a
