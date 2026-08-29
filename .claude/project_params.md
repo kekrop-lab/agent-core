@@ -51,9 +51,8 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
   at that same adoption.
 * **Deleting a label anonymizes its history rather than erasing it** — every surviving
   `resource_label_events` row that named `kind::constraint`, `status::closed` or `status::in-progress`
-  now reads `label: null` (`field-notes.md` §1). Both deletions accepted this cost deliberately, on the
-  record, in exchange for a vocabulary that no longer carries a kind the vendored model dropped, or
-  contradicts it with a terminal label of its own.
+  now reads `label: null` (`field-notes.md` §1). Why both deletions accepted that cost anyway:
+  `docs/decisions/project_params.md` §2.
 
 ## 3. Branching & concurrency (`workflow.md` §4)
 
@@ -93,11 +92,8 @@ The *shape* of this project's gate deviates from the methodology — see `workfl
 **Format (since Task #340): every CI-job fact is a DECLARED FIELD in the `ci-job-facts` block below,
 never a claim made in prose.** `scripts/check-ci-params-drift.cjs` parses that block ONLY and compares
 it, field by field, to what `.gitlab-ci.yml` actually says — no other text in this file, including this
-paragraph, is ever read by that checker. This exists because prose drifted twice: Task #331 found nine
-stale image/install claims, and the syntax-heuristic classifier built to replace it (MR !372) was
-bypassed and re-patched twice more. The user's ruling: "a document we check mechanically must not be
-prose in an arbitrary style — it must be checkable facts." Full model: `scripts/check-ci-params-drift.cjs`'s
-own header.
+paragraph, is ever read by that checker. Full model: `scripts/check-ci-params-drift.cjs`'s own header.
+Why this format was adopted: `docs/decisions/project_params.md` §4.
 
 * **Cheap leg — the drift guard**, run from the repo root: `sh tooling/instructions-drift.sh` (source;
   agent-core's own `.claude/` is pinned to the last tag between releases). CI: the `instructions-drift`
@@ -142,9 +138,9 @@ own header.
 * Proof of work beyond the portable minimum: nothing extra — MR iid, pipeline id/status, and the
   drift-guard output line for any `.claude/`-touching change.
 * **Pipeline auto-cancel / `interruptible` (Task #300).** `auto_cancel_pending_pipelines` was already
-  `enabled`, yet two superseded pipelines (2866, 2890) ran to completion during #279 and held runner
-  slots — GitLab additionally requires every job of a still-`running` pipeline to be `interruptible:
-  true` (default `false`, absent from this file before this Task) before it actually cancels them.
+  `enabled` — GitLab additionally requires every job of a still-`running` pipeline to be `interruptible:
+  true` (default `false`, absent from this file before this Task) before it actually cancels them (why
+  this was worth adding: `docs/decisions/project_params.md` §4).
   **Drawn by CONSEQUENCE, not stage name:** `interruptible: true` on every read/compute-only job (every
   `verify` job, plus `contract-check` despite its `publish` placement, plus `check-tests-wired`); NOT on
   a job that performs an external write (`publish-release`, `publish-maven-parent`,
@@ -259,6 +255,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/worktree-isolation-guard.test.sh"
     ],
     "successSignature": "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, and env-wrapped alike), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, and never fires for the Architect's own session or an unrecognized cwd"
+  },
+  {
+    "job": "commit-identity-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/commit-identity-guard.test.sh"
+    ],
+    "successSignature": "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row), fails open when project_params.md/§7 is absent, and denies a missing, wrong-domain, cross-role-mismatched, partially-set, or decoy-section identity"
   },
   {
     "job": "mine-severity-test",
@@ -511,73 +518,36 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/check-ci-params-drift.test.sh"
     ],
     "successSignature": "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + fatal block-missing/block-duplicated/invalid-json + four historical bypass classes structurally immune both directions)"
+  },
+  {
+    "job": "check-task-numbers",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh scripts/check-task-numbers.sh"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-task-numbers-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-task-numbers.test.sh"
+    ],
+    "successSignature": "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + recursive multi-file clean scan spanning core/ and stack/)"
   }
 ]
 ```
 
-### Per-job context (history only — not read by any checker)
+### Per-job context
 
-Task numbers and a one-line why, for orientation only — nothing here is compared to `.gitlab-ci.yml` by
-anything; a stale note here blocks no pipeline, which is why the facts live in the checked block above
-instead of here.
-
-* `publish-release` — publishes the release snapshot + tag to the public mirror
-  (`scripts/publish-release.sh`); Task #84 fixed its `CI_API_V4_URL` container-unreachable defect.
-* `publish-maven-parent` (Task #107) — publishes `pom.xml` to this project's own Maven Package Registry;
-  artifact version = tag version; auth via `CI_JOB_TOKEN`; same container-unreachable fix as above
-  (rework r1, MR !117).
-* `contract-check` — see the "Expensive leg" bullet above.
-* `closing-keyword-guard` — see the dedicated bullet above (MR title/description channel not wired).
-* `closing-keyword-guard-test` (#201) — oracle for `tooling/closing-keyword-guard.sh`.
-* `hook-tokenizers-test` (#205, extended #259/#273/#276) — oracle for `shell-tokenize.cjs` and the five
-  hooks built on it; needs `git` (scratch repos for `gitlab-fence.cjs`'s `.mcp.json` reads).
-* `worktree-isolation-guard-test` (#356) — oracle for `worktree-isolation-guard.cjs`; needs `git` (a real
-  scratch repo plus a genuine linked worktree).
-* `sync-instructions-layers-test` (#214) — oracle for `discover_layers()` in `sync-instructions.sh`;
-  bash shebang, needs `git`.
-* `shipped-commands-vs-hooks-test` (#315) — oracle checking every fenced bash block in shipped command
-  files against every wired PreToolUse hook; had no §4 entry until #331 found the gap.
-* `mine-severity-test` (#220, matcher #219) — oracle for `tooling/mine-severity.cjs`.
-* `milestone-reconcile-outcome-test` (#347) — oracle for `tooling/milestone-reconcile-outcome.cjs` (the
-  "milestoned but not merged" decision rules `workflow.md` §12 step 8 applies, concrete case #339).
-* `check-status-transitions-test` (#240, checker #233) — oracle for `check-status-transitions.cjs`.
-* `mine-dispatch-tokens-test` (#246) — oracle for `mine-dispatch-tokens.cjs`, against synthetic fixtures.
-* `backfill-dispatch-tokens-test` (#247) — oracle for `backfill-dispatch-tokens.cjs`, offline mode only.
-* `mcp-gitlab-test` (#250, family #248) — ONE shared job for every `tests/mcp-gitlab-*.test.sh` (the sole
-  glob in this file). Needs `git` since #272 (`mcp-gitlab-client.test.sh` builds a scratch worktree).
-* `git-credential-agent-test` (#264) — oracle for `git-credential-agent.sh`; speaks git's smart-HTTP
-  protocol directly (`tests/fixtures/git-credential-agent/smart-http-bridge.cjs`), since this image's
-  `git` ships no `git http-backend`.
-* `merge-gate-legs-test` (#244) — oracle for `merge-gate-legs.sh`'s pure classification logic (#235).
-* `bootstrap-target-resolution-test` (#275, extended #301/#303) — oracle for `bootstrap.sh`'s `--target`
-  canonicalization, ARMED/NOT-wired/ARMING-CHECK-FAILED/DISARMED, and the `.mcp.json`/`settings.json`
-  value-level comparison; extracts real snippets by anchor-line range.
-* `bootstrap-mcp-json-test` (#290) — oracle for `bootstrap.sh`'s `.mcp.json` generation/merge; locks a
-  `deepEqual()`-vs-`JSON.stringify()` fix (hand-formatted file must survive a no-op re-run byte-identical).
-* `backfill-report-mined-fields-transport-test` (#321 rework r3; the oracle itself is rework r2) — oracle
-  for `transportFor()`/`apiRequest()` in `backfill-report-mined-fields.cjs`, against a real
-  `http.createServer()`. Its own Task round exists because r2 landed the file wired into no job at all
-  (pipeline 3062 went green without it running) — `check-tests-wired` now catches exactly that gap.
-* `check-tests-wired` (#328, replaced #333) — the execution-evidence collector: every `tests/*.test.sh`
-  sources `tests/lib/mark-ran.sh`; every job that runs one publishes `tests/.markers/` as a
-  `when: always` artifact; this job (its own `wire-check` stage, after `verify`) does a plain set
-  comparison — see `scripts/check-tests-wired.cjs`'s header for the three abandoned inference models it
-  replaced.
-* `check-tests-wired-test` (#328, rewritten #333) — oracle for `check-tests-wired.cjs`.
-* `check-contract-coverage` (#329, extended #338) — mechanical check that every REST-GET-reading path
-  under `tooling/mcp-gitlab/` is named in `contract-check.cjs` (or excluded with a reason); #338 added the
-  per-zone `BREAKDOWN:` line (assertion-backed / contract-point-backed / excluded / prose-backed); closes
-  the "two lists, neither examined" gap `tools/pipeline-jobs.cjs` (#326) fell through.
-* `check-contract-coverage-test` (#329, rework r1, #338) — oracle for `check-contract-coverage.cjs`.
-* `check-ci-params-drift` (#340) — the mechanical check behind this whole section's own format; see
-  `check-ci-params-drift.cjs`'s header for the model and its predecessor's history (#331, MR !372).
-* `check-ci-params-drift-test` (#340) — oracle for `check-ci-params-drift.cjs`, including the four
-  historical bypass-class immunity cases the intro above refers to.
-* `instructions-drift` (`bootstrap.sh`-managed) — runs the vendored drift guard; see "Known noise" above.
-* `sync-instructions` (`bootstrap.sh`-managed, `when: manual`) — the sync button: clones agent-core at a
-  resolved tag, runs `tooling/apply.sh`, pushes a result branch and opens a bump-MR; needs the masked
-  group-level `AGENT_CORE_SYNC_TOKEN` variable (`api` + `write_repository`) — full contract:
-  `.claude/tooling/sync-instructions.sh`.
+Task numbers and the one-line why behind each job — history, not read by any checker — moved to
+`docs/decisions/project_params.md` §4 (`core/workflow.md` §8's rules-not-rationale split).
 
 ## 5. Merge strategy (`workflow.md` §6)
 
@@ -586,7 +556,7 @@ instead of here.
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`
@@ -654,142 +624,18 @@ instead of here.
 
 ## 8. Project-specific hooks (`workflow.md` §10)
 
-**None beyond `bootstrap.sh`'s own wires.** `bootstrap.sh` currently wires **eight** hook entries —
+**None beyond `bootstrap.sh`'s own wires.** `bootstrap.sh` currently wires **nine** hook entries —
 `session-hygiene.cjs`, `glab-identity.cjs`, `bash-host-guard.cjs`, `commit-message-guard.cjs` (#276),
-`gitlab-fence.cjs` (#259), `gitlab-secrets-file-fence.cjs` (#273), `architect-default.txt`,
-`version-check.cjs` — plus the top-level `subagentStatusLine` key (`subagent-status-line.cjs`). This
-project's default interactive role is **Architect** (`architect-default.txt`).
+`commit-identity-guard.cjs` (#376), `gitlab-fence.cjs` (#259), `gitlab-secrets-file-fence.cjs` (#273),
+`architect-default.txt`, `version-check.cjs` — plus the top-level `subagentStatusLine` key
+(`subagent-status-line.cjs`). (`worktree-isolation-guard.cjs`, #356, is a tenth, wired the same
+unconditional way — see `core/workflow.md` §10 for the authoritative, currently-accurate list and
+count.) This project's default interactive role is **Architect** (`architect-default.txt`).
 
-* **This repository's own lag:** `gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs` are already live
-  in this repo's own `.claude/tooling/hooks/`/`.claude/settings.json` (confirmed against
-  `.claude/instructions.yml`, pinned `v2.0.0`). **`commit-message-guard.cjs` (#276) and its shared
-  dependency `tooling/hooks/command-resolve.cjs` are currently source-only** — wired into
-  `bootstrap.sh`'s managed block but not yet in this repo's own `.claude/settings.json`/
-  `.claude/tooling/hooks/` — until the next self-re-vendor after the release shipping #276 (the normal
-  one-tag lag, `workflow_overrides.md` §12); a fresh consumer vendoring at or after that tag is
-  protected from day one.
-
-**Task #276 — why a `PreToolUse` hook, not an MCP tool or an agent-def step.** Three candidates, decided
-on merit: (1) an MCP tool the role commits through — rejected, `git` is deliberately kept OUTSIDE
-`tooling/mcp-gitlab/` (`gitlab-fence.cjs`'s own carve-out), and routing commits through MCP would mean
-widening that carve-out or duplicating `git commit`'s own semantics for one check; (2) a prose step in
-the role's agent-def — rejected, this already failed four times (#228, #254, #255, #274) because a role
-composing a commit body writes "fixes #N" without a beat of hesitation; (3) a `PreToolUse` hook on
-`Bash` recognizing `git commit` — **accepted**, it intercepts the actual tool call mechanically
-regardless of how careful the composing role was. Built as `tooling/hooks/commit-message-guard.cjs`,
-reusing `shell-tokenize.cjs` for parsing and `closing-keywords.cjs`'s `buildHitRegex()`/`findHit()` for
-the keyword rule (never a second hand-copied vocabulary). Wired **unconditionally**, like
-`bash-host-guard.cjs` — deliberately NOT gated on `.mcp.json` adoption, since it has nothing to do with
-`tooling/mcp-gitlab/`.
-
-* **What it does NOT catch** (`commit-message-guard.cjs`'s own header carries the authoritative
-  account): `-C`/`--reuse-message`, `-c`/`--reedit-message`, `--fixup` (reuse/edit an EXISTING message,
-  not text typed fresh); `--amend` with no message flag or a bare `git commit` (hands off to an
-  interactive editor); `-F -` (stdin); a `-F <file>` created later in the SAME command string; a bundled
-  short option other than the special-cased `-am`; an unrecognized global-option shape; `find ... -exec
-  git commit ... \;`; an unrecognized process launcher (`setsid`, `ionice`, `chrt`, `flock`, `stdbuf`,
-  `su -c`, `sudo`, `doas`, `script -c`, `unbuffer`, GNU `parallel`, `watch`) and `env -S`'s
-  argv-resplitting form (`eval`/`exec` are NOT in this list — see below); a wrapper's
-  RUNTIME-substituted argument (`xargs -I{} sh -c "{}"` fed the real invocation as data over a pipe);
-  `eval "$cmd"` (a VARIABLE, not static text); an `eval` operand spanning MULTIPLE bare operands; `git
-  merge -F <file>` (out of scope — this project's merges to its default branch happen through the
-  GitLab API, never a local `git merge`, `workflow_overrides.md` §12). Every one of these is still
-  covered by two after-commit legs: `mr_merge` (#256, merge time, whole commit range) and the CI
-  `closing-keyword-guard` job (§4, every MR pipeline).
-* **Wrapper resolution (#276 rework r1, Reviewer-measured, Major).** `env`/`sh -c`/`timeout`/`xargs`/
-  chained wrappers/a bare `(...)` subshell all reached a real `git commit` unimpeded before this fix.
-  `resolveCommand()`/`skipLeadingFlags()`/`PROCESS_WRAPPER_RESOLVERS`/`findShellDashC()` were extracted
-  out of `gitlab-fence.cjs` into a shared `tooling/hooks/command-resolve.cjs`, which both hooks now
-  `require()` — the same "one table, one source" discipline `shell-tokenize.cjs` (#204) and
-  `gitlab-host-discovery.cjs` (#275) already established, since a wrapper one hook sees through and the other
-  does not is a bug by construction here (unlike `SECRETS_PATH_RE`, #273's own deliberately-duplicated
-  case, where the two consumers never needed to agree). The extraction also gained
-  `stripBareSubshellParens()` for both hooks for free. `command-resolve.cjs` carries the same
-  source-only lag noted above.
-* **No masking (#276 rework r1, Reviewer-measured, Blocker).** The original hook exempted a
-  backtick-quoted span before scanning, mirroring the MR description channel's own Markdown exemption. A
-  live Reviewer test proved this wrong for a commit message: GitLab parses a commit message's closing
-  references as raw text, never through a Markdown renderer, so a backtick-quoted `` `Fixes #1` `` closed
-  the issue anyway. The exemption is now GONE — every message fragment is scanned raw, so a commit
-  message can no longer quote a closing keyword next to a reference at all, not even as a documentation
-  example. The refusal text states the two safe ways to write the same thing: split the keyword
-  (`Close` + `s #N`), or reference the item as a plain `#N` with no keyword immediately before it.
-* **Module load failure fails CLOSED, per-hook scope (#276 rework r2, Reviewer-measured, Blocker, note
-  15715).** Deleting/corrupting `command-resolve.cjs` used to disable EVERY check BOTH hooks make,
-  silently (both fell through to `allow()`). Now each hook decides "closed" independently:
-  `gitlab-fence.cjs` denies the ENTIRE command outright (no `git` carve-out, since that carve-out itself
-  depends on the missing resolution); `commit-message-guard.cjs` denies only a command whose RAW text
-  contains the word `commit` (a crude literal scan, narrower because this hook's own scope was already
-  one subcommand family). Mutation-proved in `tests/hook-tokenizers.test.sh`.
-* **`eval`/`exec` resolution (#276 rework r2, Reviewer-measured, Major, note 15716).** `eval glab
-  whoami` and `eval git commit -m "Fixes #123"` bypassed both hooks before this fix. `exec` is an ordinary
-  `PROCESS_WRAPPER_RESOLVERS` prefix wrapper; `eval` re-parses its whole operand list as one joined
-  string (`evalOperandString()`, bounded by `MAX_RECURSION_DEPTH`) — verified tractable for static text.
-  Two named, accepted limits: `eval "$cmd"` (a variable, no static token) and an `eval` operand spanning
-  multiple bare operands (`eval git commit -m "Fixes #123"` genuinely gives `-m` only `Fixes`, matching
-  real `eval` semantics, not a hook defect) — both regression-locked as accepted-allow cases.
-* **Quote-split degraded scan (#276 rework r3, Reviewer-measured).** The raw `\bcommit\b` scan
-  under-denied `git com''mit ...` (a genuine `git commit` in real bash) since the literal substring
-  `commit` never appears. Fixed via `stripQuotesForDegradedScan()` (every bare `'`/`"` byte stripped
-  before the test). Two named residual gaps: a backslash-escaped split (`com\mit`) and a
-  command/parameter-substitution split (`co$()mmit`, `co${x}mmit`) — `gitlab-fence.cjs` does not share
-  this class (its degraded mode denies unconditionally, with no raw-text scan to have a hole in).
-  Regression-locked in `tests/hook-tokenizers.test.sh`.
-
-**Wiring rule — the fence arms only where its replacement is actually present (#259 rework r2/r3,
-extended to `gitlab-secrets-file-fence.cjs` at #273).** `gitlab-fence.cjs` (denies `glab`/`curl`/`wget`
-and secrets-path references on `Bash`) and `gitlab-secrets-file-fence.cjs` (same secrets-path reference
-on `Read`/`Write`/`Edit`/`Glob`/`Grep`) have NO replacement beyond `tooling/mcp-gitlab/`, a separately
-adopted MCP server — unlike the other six hooks, which are wired unconditionally: arming either one
-unconditionally would repeat, one level up at the consumer, the same defect #270 exists to prevent at
-the operation. `bootstrap.sh`'s
-`wire_settings_json()` gates ONLY these two entries on the target having a committed `.mcp.json` at git
-HEAD naming a determinable GitLab host — via the target's own `gitlab-host-discovery.cjs`
-`discoverGitlabHostResult()` (the identical function `gitlab-fence.cjs` itself uses, one function body,
-not two). No `.mcp.json`, an unparsable one, an empty `mcpServers`, or one naming no usable
-`MCP_GITLAB_HOST` (or more than one) reads as "not adopted": the fence is left un-wired, or actively
-DISARMED if it was previously armed — the fail-toward-NOT-arming direction, opposite of the hooks' own
-fail-closed leg, so an unconfigured consumer never ends up with these operations denied and no
-replacement in reach. Every run reports `ARMED`/`NOT wired`/`DISARMED` as a visible log line. **This
-repository is itself such a consumer:** its own `.mcp.json` (#258, one entry per role) is committed at
-HEAD, so it is armed too.
-
-**MCP server pre-approval for a dispatched sub-session (Task #301).** Found during #300: a dispatched
-sub-session whose only GitLab channel is `tooling/mcp-gitlab/` found all seven `mcp-gitlab-*` servers
-`⏸ Pending approval`, unable to do anything. Two separate gates, established empirically (`claude mcp
-list`, cross-checked with a real `claude -p` call):
-
-* **Workspace trust** (`hasTrustDialogAccepted` in the user's global `~/.claude.json`) — one-time,
-  per-machine, per-directory; no committed file can seed it, and non-interactive `-p` mode does NOT
-  auto-grant it.
-* **Server pre-approval** — an `enabledMcpjsonServers` array or `enableAllProjectMcpServers` flag. Once
-  trust holds, both keys and both settings files (committed/git-ignored) work identically; before trust,
-  none do.
-* **The explicit list, in the COMMITTED `.claude/settings.json`** (never the blanket flag, never the
-  git-ignored local file) is what `bootstrap.sh` writes — the only combination that survives a fresh
-  clone through `bootstrap.sh` itself.
-* **A dispatched sub-session reads BOTH gates from the TOP-LEVEL session's own project directory**, never
-  from whatever cwd the dispatch prompt hands it — a linked worktree carries no `~/.claude.json` entry
-  and no `settings.local.json` of its own, yet works once the outer session is trusted and approved.
-* **Implementation:** `wire_settings_json()`'s `merge_js` loads `policy.cjs`'s `ROLES` export (the same
-  source `.mcp.json` generation uses) and writes/prunes the `mcp-gitlab-<role>` names in
-  `enabledMcpjsonServers`, merged (never clobbering an unrelated entry), gated on the identical
-  `mcpJsonCommitted()` condition the fence uses — reporting `ARMED`/`DISARMED`/`NOT wired`/`ARMING CHECK
-  FAILED` every run, with its own distinct failure case for a `policy.cjs` load failure.
-* **What no file can do:** every `ARMED` run prints that the operator must still separately run `claude`
-  interactively in the target directory at least once, before the first dispatched sub-session, and
-  accept its trust prompt (`docs/mcp-gitlab.md` "Approval"; `field-notes.md` §11).
-* **Rehearsed end-to-end (Task #301):** a throwaway repo, bootstrapped from a real tag, confirmed `NOT
-  wired` before `.mcp.json` was committed, `ARMED` (all 7 names) after, idempotent on a third run, an
-  unrelated existing entry preserved, `DISARMED` (only the 7 names removed) once `.mcp.json` left HEAD
-  again; with the one manual trust step applied, a `claude -p` session reached a real
-  `mcp__mcp-gitlab-devops__health` call and got `OK: health check passed.`
-* **This machine's own state:** the main checkout's `.claude/settings.local.json` still carries a
-  manually-added `enabledMcpjsonServers` workaround from the #300 run, now redundant once this repo's own
-  `.claude/settings.json` carries the same list via its next self-re-vendor. Removing it is a decision
-  for whoever holds that checkout, not any dispatched role.
-* **Scope check:** no other generated surface is affected by this Task — only `.mcp.json` and
-  `.claude/settings.json`; `stack/java` names nothing MCP-related.
+Decision record — why a `PreToolUse` hook rather than an MCP tool or an agent-def step, the
+commit-message-guard mechanics, the fence's arm-only-where-adopted rule, and the MCP server
+pre-approval mechanism — moved to `docs/decisions/project_params.md` §8 (`core/workflow.md` §8's
+rules-not-rationale split).
 
 ## 9. Release & versioning (`workflow.md` §12)
 
@@ -838,16 +684,13 @@ list`, cross-checked with a real `claude -p` call):
     scope/role/expiry are NOT independently re-readable at Developer (`GET projects/3/variables` → 403,
     `GET projects/3/access_tokens/20` → 401) — carried forward from Task #293's own close. **Accepted
     cost:** protecting `chore/release-v*` exposes every job on that pipeline to EVERY protected CI/CD
-    variable, `PUBLIC_PUBLISH_TOKEN` included (previously reached only `master` and `v*` tags) — the
-    tradeoff of choosing this option over lowering `push_access_level` instead.
+    variable, `PUBLIC_PUBLISH_TOKEN` included (previously reached only `master` and `v*` tags) —
+    alternative weighed: `docs/decisions/project_params.md` §9.
 * **Release-branch push authority** (`workflow.md` §12 steps 2/9, dispatched to Tech-Writer): the
   `chore/release-v*` protected-branch rule above sits above every execution identity (all Developer).
   **The Architect performs the push; a dispatched role commits its work and returns** (Task #320) — the
-  Architect's Owner (50) clears the Maintainer (40) bar. The alternative (lowering `push_access_level`
-  to Developer) was rejected: the CI/CD-variable exposure above comes from the *ref* being protected,
-  not from who may push to it, so lowering it would change nothing there; the Architect-pushes option
-  was chosen because it is documentation-only, while lowering the access level is a live, Owner-only,
-  separately-authorized settings mutation.
+  Architect's Owner (50) clears the Maintainer (40) bar. Why the alternative (lowering
+  `push_access_level` to Developer) was rejected instead: `docs/decisions/project_params.md` §9.
 * **Protected tags:** pattern `v*`, `create_access_levels` = access level `30` (Developers +
   Maintainers) — tag creation is **not** restricted to the Architect; every execution identity clears
   the bar. Recorded at the `v1.26.0` cut (2026-08-20), re-read unchanged at `v2.0.0` (2026-08-23).
@@ -863,10 +706,7 @@ list`, cross-checked with a real `claude -p` call):
   * **major** — either (a) a break in the vendoring mechanism itself (none cut on this basis so far), or
     (b) a release the maintainer deliberately marks **significant** (a judgement call at the cut, reason
     recorded in that release's own milestone description). **`v2.0.0` is the first major, cut on basis
-    (b)** — its milestone records why: the MCP gateway to GitLab, requiring every consumer to adopt the
-    server, the rewritten instruction text, and the machine-readable `depends-on` format; by basis (a)
-    alone it would not have been one (a plain re-vendor succeeds; the new fences stay disarmed until
-    adopted).
+    (b)** — see its own milestone description for why.
   * **minor** — new/reshaped instruction content a consumer picks up by re-vendoring: a new vendored
     file/layer, new role behavior, a new project-side stub (the normal bump — `v1.1.0`, `v1.3.0`,
     `v1.4.0`, `v1.5.0`, `v1.6.0`).

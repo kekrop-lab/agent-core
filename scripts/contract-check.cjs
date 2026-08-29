@@ -1908,6 +1908,38 @@ function violationsForRestPipelineJob(obj) {
 }
 
 /**
+ * REST GET /projects/:id/jobs/:job_id (SINGLE job by id) — TASK #367. A
+ * DISTINCT endpoint from the LIST just above (`.../pipelines/:pipeline_id/
+ * jobs`, what `violationsForRestPipelineJob` checks): `job_cancel`'s own
+ * precheck read (`tools/job-cancel.cjs`) calls this single-job endpoint, not
+ * the list one, and no live contract point covered it before this Task.
+ *
+ * Checks EXACTLY the field job-cancel.cjs's own precheck reads off this
+ * response — `current.json.status`, nothing else (see this Task's own
+ * scope: "checking exactly the fields job-cancel.cjs reads"). `job_log.cjs`
+ * reads a DIFFERENT endpoint (`.../jobs/:job_id/trace`, a plain-text
+ * response, `res.text` not `res.json`) and destructures nothing off THIS
+ * shape at all, so it adds no field to check here.
+ *
+ * `status` reuses the identical vocabulary `violationsForRestPipeline`/
+ * `violationsForRestPipelineJob` already check above — this file's own
+ * `rest-pipeline-jobs` entry already established that GitLab CI jobs and
+ * pipelines share one status vocabulary; a single job by id is the same
+ * underlying resource type, never a distinct one.
+ */
+function violationsForRestJob(obj) {
+  const out = [];
+  const validStatuses = [
+    'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+  ];
+  if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
+    out.push(`job: status vocabulary mismatch — got ${JSON.stringify(obj && obj.status)}`);
+  }
+  return out;
+}
+
+/**
  * REST GET /projects/:id/milestones(/:id) — tests/mcp-gitlab-misc.test.sh's
  * and tests/mcp-gitlab-work-items.test.sh's own milestone stubs stand in for
  * this. Same field, "state", GitLab's REST AND GraphQL Milestone type both
@@ -2843,6 +2875,40 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    // TASK #367 — the fixture shape tests/mcp-gitlab-missing-ops.test.sh's
+    // own single-job-by-id stub actually returns (its running job/800).
+    // job-cancel.cjs's own precheck reads only `status` off this response —
+    // the extra id/name/web_url fields here are exactly as real GitLab sends
+    // them, never checked by this function, and their presence is not itself
+    // a violation either way.
+    name: 'restJob-good',
+    fn: violationsForRestJob,
+    input: { id: 800, name: 'build', status: 'running', web_url: 'w-job-800' },
+    expectClean: true,
+  },
+  {
+    // The stub's own terminal job/801 — job_cancel's own precheck reads this
+    // exact shape for an already-finished job too (the refusal path).
+    name: 'restJob-good-terminal-status',
+    fn: violationsForRestJob,
+    input: { id: 801, name: 'build', status: 'success', web_url: 'w-job-801' },
+    expectClean: true,
+  },
+  {
+    name: 'restJob-bad-367-status-vocabulary-mismatch',
+    fn: violationsForRestJob,
+    input: { id: 800, name: 'build', status: 'GraphQL-shaped-status', web_url: 'w-job-800' },
+    mustMention: 'status vocabulary mismatch',
+    expectClean: false,
+  },
+  {
+    name: 'restJob-bad-367-status-missing',
+    fn: violationsForRestJob,
+    input: { id: 800, name: 'build', web_url: 'w-job-800' },
+    mustMention: 'status vocabulary mismatch',
+    expectClean: false,
+  },
+  {
     name: 'restMilestone-good',
     fn: violationsForRestMilestone,
     input: {
@@ -3212,6 +3278,15 @@ function extractBacktickConst(sourceText, constName) {
 // past a genuinely thread-free merged MR without an unbounded loop.
 const MR_DISCUSSIONS_DISCOVERY_WINDOW = 20;
 
+// rest-job's own discovery window (TASK #367) — mirrors rest-mr-discussions'
+// candidate-walk above rather than reinventing one. How many of the
+// most-recent pipelines this walk is willing to try, in order, before giving
+// up. Needed because "the most recent pipeline, its first job" (the pairing
+// rest-pipeline-jobs above still uses) can land on a pipeline with zero jobs
+// at all (e.g. one still being created) — exactly the SKIP this contract
+// point must never emit (see standsFor on the entry below).
+const JOB_DISCOVERY_WINDOW = 20;
+
 function buildContractPoints(workItemsSource) {
   const WORK_ITEM_TYPE_IDS_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_TYPE_IDS_QUERY');
   const WORK_ITEM_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_QUERY');
@@ -3358,6 +3433,69 @@ function buildContractPoints(workItemsSource) {
           };
         }
         return { evidence: jobs[0], violations: violationsForRestPipelineJob(jobs[0]) };
+      },
+    },
+    {
+      // TASK #367 — job_cancel's own precheck read, GET .../jobs/:job_id (a
+      // SINGLE job by id, DISTINCT from the LIST endpoint rest-pipeline-jobs
+      // just above checks), had no live contract point at all: recorded
+      // honestly in NOT_COVERED as a genuine gap since #361, closed here.
+      // DISCOVERY reuses rest-mr-discussions' own candidate-walk pattern
+      // (this file's own header, "TASK #292") rather than pairing "the most
+      // recent pipeline" with "its first job" the way rest-pipeline-jobs
+      // above still does — that naive pairing is exactly what SKIPs when the
+      // single most-recent pipeline happens to have zero jobs, and this
+      // Task's own scope forbids a SKIP path here. Walks up to
+      // JOB_DISCOVERY_WINDOW of the most-recent pipelines, in order, taking
+      // the first job id found on ANY of them, then fetches that SPECIFIC
+      // job by id off the single-job endpoint job-cancel.cjs itself reads —
+      // never trusting the pipeline-jobs LIST response to stand in for it.
+      // NO SKIP PATH: this project runs CI on every push (`.gitlab-ci.yml`),
+      // so JOB_DISCOVERY_WINDOW consecutive pipelines with not one job
+      // between them would mean the discovery query itself is broken, not
+      // that the project genuinely has no jobs to check — a loud FAIL
+      // instead, same reasoning as rest-mr-discussions.
+      name: 'rest-job',
+      standsFor:
+        'job-cancel.cjs\'s own precheck read (tools/job-cancel.cjs: `current.json.status`, the one field it ' +
+        'destructures off GET .../jobs/:job_id) — tests/mcp-gitlab-missing-ops.test.sh\'s own single-job-by-id ' +
+        'stub. job_log.cjs reads a DIFFERENT endpoint (.../jobs/:job_id/trace, a plain-text response read off ' +
+        '`res.text`, never `res.json`) and destructures nothing off THIS shape, so it stands for nothing here.',
+      run: async (host, token, project) => {
+        const pipelines = await restGet(
+          host, token, `/projects/${encodeURIComponent(project)}/pipelines?per_page=${JOB_DISCOVERY_WINDOW}`,
+        );
+        if (!Array.isArray(pipelines) || pipelines.length === 0) {
+          return {
+            evidence: null,
+            violations: [
+              'rest-job: FAILED — the pipelines discovery query returned zero pipelines. This project runs CI ' +
+                'on every push; a genuinely empty result here means the discovery query itself is broken, not ' +
+                'that the project has no pipelines to discover a job from — this contract point never SKIPs on ' +
+                'that account (see standsFor).',
+            ],
+          };
+        }
+        for (const pipeline of pipelines) {
+          // eslint-disable-next-line no-await-in-loop -- deterministic, bounded discovery walk (see standsFor);
+          // the whole point is to stop at the FIRST pipeline that actually has a job, not to fan out.
+          const jobs = await restGet(
+            host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=1`,
+          );
+          if (Array.isArray(jobs) && jobs.length > 0) {
+            // eslint-disable-next-line no-await-in-loop -- see above; fetches the SINGLE-job endpoint under test.
+            const job = await restGet(host, token, `/projects/${encodeURIComponent(project)}/jobs/${jobs[0].id}`);
+            return { evidence: job, violations: violationsForRestJob(job) };
+          }
+        }
+        return {
+          evidence: null,
+          violations: [
+            `rest-job: FAILED — none of the ${pipelines.length} most-recent pipelines had a single job to check ` +
+              'a shape against. This project runs CI on every push, so that many consecutive job-free pipelines ' +
+              'is a genuine anomaly, not a state this contract point silently waves through (see standsFor).',
+          ],
+        };
       },
     },
     {
@@ -3635,14 +3773,14 @@ const NOT_COVERED = [
       'POST .../pipelines/:id/retry (pipeline_retry), POST .../jobs/:id/retry (job_retry), ' +
       'POST .../pipelines/:id/cancel (pipeline_cancel), POST .../jobs/:id/cancel (job_cancel, #361) — seven ' +
       'mutations, squarely inside this file\'s own "no mutation, ever" boundary (file header, "Scope ' +
-      'discipline"). pipeline_cancel\'s own precheck read, GET .../pipelines/:id, needs no separate mention ' +
-      'here — it is the SAME endpoint/shape the live rest-pipeline CONTRACT_POINTS entry below already ' +
-      'checks (pipeline-get.cjs reads it too). job_cancel\'s own precheck read, GET .../jobs/:job_id (a ' +
-      'SINGLE job by id), is genuinely uncovered by any existing CONTRACT_POINTS entry — rest-pipeline-jobs ' +
-      'below checks the LIST shape (.../pipelines/:id/jobs), a distinct endpoint; adding a live contract ' +
-      'point for the single-job GET is a legitimate follow-up, not added here (#361\'s own scope: two new ' +
-      'tools plus their own local-fixture tests, never a new live CONTRACT_POINTS entry this Task had no ' +
-      'live channel to verify from the Coder role — see pipeline-cancel.cjs/job-cancel.cjs\'s own headers). ' +
+      'discipline"). pipeline-cancel.cjs\'s own precheck read (its own tool file — pipeline_cancel is the ' +
+      'tool name), GET .../pipelines/:id, needs no separate mention here — it is the SAME endpoint/shape ' +
+      'the live rest-pipeline CONTRACT_POINTS entry below already checks (pipeline-get.cjs reads it too). ' +
+      'job_cancel\'s own precheck read, GET .../jobs/:job_id (a ' +
+      'SINGLE job by id), likewise needs no separate mention here any more (TASK #367, closing the gap this ' +
+      'entry used to name honestly) — it is now the rest-job CONTRACT_POINTS entry below, a real live check ' +
+      'of the one field (`status`) job-cancel.cjs actually reads off it; rest-pipeline-jobs still checks a ' +
+      'genuinely distinct endpoint, the LIST shape (.../pipelines/:id/jobs). ' +
       'GET .../variables (variable_list) and GET .../variables/:key (variable_get) are read-only but gated ' +
       'behind a Maintainer+ project-role floor this script\'s own token is not guaranteed to hold ' +
       '(field-notes.md §6\'s documented bare-403-on-Developer trap) — probing a live CI/CD-variable endpoint ' +

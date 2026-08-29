@@ -15,77 +15,44 @@ rather than with one invented blanket answer.
 
 * Language: **Markdown** (the instruction content — the actual product), **POSIX sh/Bash**
   (`bootstrap.sh`, most of `tooling/*.sh`, most of `tests/*.test.sh`), and **Node.js/CommonJS**
-  (`tooling/mcp-gitlab/**/*.cjs` — the GitLab MCP server: `server.cjs`, `gitlab.cjs`, `policy.cjs`,
-  `work-items.cjs`, `labels.cjs`, `context.cjs`, `schema-validate.cjs`, `tools/*.cjs`, `tools/lib/*.cjs`
-  — plus a handful of `tooling/*.cjs` helpers outside that directory, e.g. `mine-severity.cjs`,
-  `check-status-transitions.cjs`, `mine-dispatch-tokens.cjs`, `backfill-dispatch-tokens.cjs`, and the
-  `.cjs` test harnesses/fixtures under `tests/`). No Java, no JVM, no `stack/<name>/` layer selected for
-  this repo's own `.claude/` — `stack/java/` is authored here for other people's projects, it is not a
-  fact about this code.
+  (`tooling/**/*.cjs` — every `.cjs` file anywhere under `tooling/`, the GitLab MCP server included
+  (`tooling/mcp-gitlab/**/*.cjs`) as well as `tooling/hooks/*.cjs` and the sibling helper scripts
+  directly under `tooling/`; `tests/**/*.cjs` — the `.cjs` test harnesses/fixtures). These globs are the
+  rule, not a snapshot of today's tree — read them, never a name list, when you need to know what
+  counts as Node/`.cjs` surface here. No Java, no JVM, no `stack/<name>/` layer selected for this repo's
+  own `.claude/` — `stack/java/` is authored here for other people's projects, it is not a fact about
+  this code.
 * **Node has no package manager surface here.** There is no `package.json` anywhere in this repository
-  and no `npm install` step, by design (`tooling/mcp-gitlab/server.cjs` and `gitlab.cjs` both say so in
-  their own header comments): every `.cjs` file uses only Node's built-in modules (`http`/`https`,
-  `child_process`, `fs`, `path`, ...), never a third-party dependency. Do not add one, and do not invent
-  a `package.json`/lockfile on your own initiative — that is an architectural decision, not a Coder-side
-  addition. `node` itself must be on `PATH` to run anything under `tooling/mcp-gitlab/` or its tests; CI
-  installs it via `apk add --no-cache nodejs` (see `.gitlab-ci.yml`'s own per-job comments).
+  and none is to be added: every `.cjs` file uses only Node's built-in modules, never a third-party
+  dependency. Do not add one, and do not invent a `package.json`/lockfile on your own initiative — that
+  is an architectural decision, not a Coder-side addition. `node` itself must be on `PATH` to run
+  anything under `tooling/**/*.cjs` or `tests/**/*.cjs`.
 * Build tool: **none.** There is no compile step for either the shell or the Node surface — a `.cjs`
-  file is run directly (`node tooling/mcp-gitlab/policy.cjs ...`, `node scripts/contract-check.cjs ...`),
-  never bundled or transpiled.
-* Roots the Coder may touch (task permitting):
-  * `core/**`, `stack/**` — the vendored instruction content this repo authors for consumers.
-  * `tooling/**` — every shell script AND every `.cjs` module, including the whole
-    `tooling/mcp-gitlab/` server (its `schemas/` subdirectory included).
-  * `tests/**` — the repository's own table-driven oracle suite, including `tests/fixtures/**`
-    (synthetic fixture data the oracles read, never real tracker/session data). This root is
-    genuinely, routinely Coder work, not merely tolerated: recent history (`git log -- tests/`) shows
-    the `kekrop-coder` identity editing it directly, task after task. **A Task whose deliverable is
-    test coverage for `tooling/` code is ordinary Coder work here, not a reason to stop** — see "Test
-    stack for new code" below; do not read the old "no test framework, STOP and raise it" wording that
-    used to stand here as still governing (it described a repository state that no longer exists).
-  * `bootstrap.sh`, `README.md`, `docs/**`.
-  * The per-project files under `.claude/` listed below.
+  file is run directly, never bundled or transpiled.
+* Roots the Coder may touch (task permitting): `core/**`, `stack/**` (the vendored instruction content
+  this repo authors for consumers); `tooling/**` (every shell script and every `.cjs` module, the whole
+  `tooling/mcp-gitlab/` server included); `tests/**` (the repository's own table-driven oracle suite,
+  including its fixtures — genuinely routine Coder work, see "Test stack for new code" below); plus
+  `bootstrap.sh`, `README.md`, `docs/**`, and the per-project files under `.claude/` listed below.
 * **Off-limits: every vendored file under `.claude/` that `.claude/instructions.yml` lists**, and
   `.claude/instructions.yml` itself. Those are under the drift guard and are NEVER hand-edited — a hand
   edit changes the hash and turns the pipeline red. A fix for anything in them lands in `core/` or
   `tooling/` (the source), and reaches `.claude/` only through a deliberate `bootstrap.sh` re-run at a
-  new pinned tag. This is the contribution rule the whole repo exists to enforce (`README.md`
-  "Contribution rule"); breaking it here, in the source repo itself, is the worst possible place to
-  break it.
+  new pinned tag.
 * **Editable under `.claude/` (per-project, not vendored, not in the manifest):** `AGENTS.md`,
   `workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md`, every
   `skills/*/project_patterns.md`, `commands/` files this project writes itself, and the git-ignored
-  `agent_config.md` / `secrets/`. Those seam files are seeded once by `bootstrap.sh` and then owned
-  here — they are deliberately outside the drift guard, unlike the vendored `workflow.md` and
-  `module-lifecycle.md` (both on disk since the `v1.7.0` re-vendor, both in the manifest). When in
-  doubt, check `.claude/instructions.yml` — listed means off-limits.
-* **Mostly not the Coder's, even though these live outside `.claude/` and outside the vendored
-  manifest — but not an absolute wall either, verified against `git log` rather than assumed:**
-  * `scripts/**` (`contract-check.cjs`, `backfill-report-mined-fields.cjs`, `publish-release.sh`,
-    `install.sh.in`, `ci-maven-settings.xml`) — the release/CI-publish tier, run by CI jobs on a tag or
-    release-branch pipeline. Routinely DevOps's/the Architect's surface per `project_params.md` §4/§9,
-    but a Coder Task has authored real work here directly when the Task named it — e.g.
-    `scripts/publish-release.sh` plus the new `scripts/install.sh.in` (commit `ef4cb10`, #59) and a
-    repo-wide field-notes-citation sweep that touched `scripts/**` alongside `tooling/`/`tests/`
-    (commit `dc87359`, #283). Touch it when your Task's own scope names it; do not wander into it
-    otherwise.
-  * `.gitlab-ci.yml` and any other CI-owned config — mostly DevOps's, but a Coder Task that adds a new
-    test file routinely wires its own CI job in the same commit too (commits `080847c`, `55a7694`
-    #315, and the dedicated wiring commit `c6e2b9a` #240 — all `kekrop-coder`); see "Wiring a new test
-    file" below for the actual, mixed practice, not a strict role split.
-  * `adoption/**` — an entry often starts life mid-Task, not only at release time: whichever role's
-    Task introduces a consumer-facing change writes or extends `adoption/v<upcoming-version>.md`
-    directly, in the same commit as the change itself, when the Task's own dispatch calls for an
-    immediate consumer-facing note — e.g. `adoption/v2.0.4.md` (commit `644a320`, Task #321, Coder),
-    `adoption/v1.24.0.md` (commit `6519543`, DevOps), and `adoption/v1.17.3.md`/`v1.17.4.md` (Coder,
-    alongside the `stack/java/` changes they document). The Tech-Writer's own pass at release time
-    (`workflow.md` §12 step 9) then collects, reconciles and rewrites the file for consumer audience —
-    it is not the only writer into this directory, it is the actualization pass over what execution
-    roles already started. Absent an explicit instruction to write the file yourself, the ordinary path
-    stays the `adoptionEntryText` answer in your own Task's report (`report_finalize`), left for the
-    Tech-Writer's pass to fold in.
-  * `pom.xml` at the repository root — the published parent-POM artifact for the `stack/java/` layer
-    (`AGENTS.md` Part 2 §1); touch it only when a Task explicitly names it.
+  `agent_config.md` / `secrets/`. When in doubt, check `.claude/instructions.yml` — listed means
+  off-limits.
+* **Mostly not the Coder's, though not an absolute wall — touch only when your Task's scope names it:**
+  `scripts/**` (the release/CI-publish tier, run by CI jobs on a tag or release-branch pipeline;
+  routinely DevOps's/the Architect's surface per `project_params.md` §4/§9); `.gitlab-ci.yml` and other
+  CI-owned config (though a Coder Task that adds a new test file routinely wires its own CI job in the
+  same commit — see "Wiring a new test file" below); `adoption/**` (an entry often starts life mid-Task:
+  the ordinary path is the `adoptionEntryText` answer in your own Task's report, left for the
+  Tech-Writer's release-time pass to fold in — write the file directly only when your dispatch calls for
+  an immediate consumer-facing note); `pom.xml` at the repository root (the published parent-POM
+  artifact for the `stack/java/` layer, `AGENTS.md` Part 2 §1).
 
 ## Style & idiom
 

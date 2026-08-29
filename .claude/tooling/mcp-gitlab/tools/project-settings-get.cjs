@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
 /*
  * tools/project-settings-get.cjs — `project_settings_get` (#353). Closes the
  * gap `core/workflow.md` §12 step 2 hit: that release-checklist step re-reads

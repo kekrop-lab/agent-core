@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
 /*
  * backfill-dispatch-tokens — the batch counterpart of mine-dispatch-tokens.cjs
  * (#246): walks EVERY session transcript in a Claude Code project transcript

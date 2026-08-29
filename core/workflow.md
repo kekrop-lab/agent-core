@@ -279,12 +279,12 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
 
 * **Draft MR at dispatch.** The Architect opens the branch (§4) and its **Draft** merge request (task
   branch → default branch) together, at dispatch time, before the implementing role's sub-session
-  spawns, and is the MR's author; the dispatch prompt carries the MR iid to the role (§11). **Why:**
-  measured on a real project (`kekrop-lab/kekrop-framework/back/core` Task #144, on its own Task #141),
-  3 of 5 pipelines were redundant — a push landing before GitLab observes an MR spawns a branch pipeline
-  in addition to the MR pipeline; with the MR open from minute one, every push produces exactly one.
-  This saving materializes only where the project's own CI rules do not themselves spawn a duplicate
-  branch pipeline — a consumer obligation, not enforced here. **The implementing role's duty at
+  spawns, and is the MR's author; the dispatch prompt carries the MR iid to the role (§11). **Why:** a
+  push landing before GitLab observes an MR for that branch spawns a plain branch pipeline in addition
+  to the MR pipeline; with the MR open from the first push, every push produces exactly one instead —
+  the measured evidence behind this rule is `docs/decisions/workflow.md` §6. This saving materializes
+  only where the project's own CI rules do not themselves spawn a duplicate branch pipeline — a consumer
+  obligation, not enforced here. **The implementing role's duty at
   handoff is to verify the Draft MR still exists, never open a second one, never mark it ready.**
   Fallback: only when the MR is genuinely absent (an interrupted/malformed dispatch) does the
   implementing role create it itself (`mr_create`, `draft: true`). The MR is where the Reviewer and QA
@@ -408,16 +408,47 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
 * **`depends-on` is recorded in the same machine-readable form it is read in (§11), never free prose.**
   Its first line is a comma-separated list of tokens, or `depends-on: none`; free prose is allowed only
   on the lines that follow it. Applies to every work item, an Issue exactly like a Task (§2). A token is:
-  * **Bare iid** (`#12`) — an item in this project's own tracker, resolved mechanically when closed.
+  * **Bare iid** (`#<n>`) — an item in this project's own tracker, resolved mechanically when closed.
   * **Opaque reference** — any token not matching `#<n>` (recommended shape for a sibling project:
     `<group>/<project>#<iid>`; a non-tracker upstream is free text). No comma inside a token. **Never
     satisfied mechanically, ever** — no sweep, no frontier recompute, no cross-project API call —
     and **never edited out** of the field; `depends-on` is a permanent record, including cross-project
     edges.
-* **Creation-time consequence.** An item created naming at least one still-open bare-iid dependency, or
-  at least one opaque reference (which always counts as open), is created carrying `blocked` (§3) in the
-  same creation step. An item with `depends-on: none`, or with only already-closed bare-iid dependencies
-  and no opaque reference, is created without it.
+* **What counts as a real dependency — for every work item, an Issue exactly like a Task, not only a
+  follow-up (below).** `depends-on` records only a known dependency, never an inferred one, and never a
+  guess reasoned from likely convenience or a stated order of work. An entry is warranted only when a
+  concrete, already-observed fact of one of three kinds holds:
+  1. **Resource edge** — genuine run-time mutual exclusion over a shared resource (§11's own list: a
+     database, a fixed host port, a build cache, a licence server, a shared test tenant). A shared file or
+     directory surface alone is not this kind — §11 decides what a shared file actually calls for, never
+     this test.
+  2. **Result edge** — one item's outcome would annul or supersede another item's result, whether that
+     result has already landed or has yet to be produced (§11's pre-run requirements-consistency check
+     names this same edge, for the case where neither item has run yet).
+  3. **Epistemic edge** — one item's finding can falsify the premise the other's verdict rests on.
+     Abstractly: item A inspects some subject and pronounces a verdict against a rule it takes as
+     already settled; item B is concurrently the one actually establishing what that rule requires. If
+     B's eventual finding disagrees with what A assumed, A's verdict is not merely stale once B lands —
+     it never held, because the premise it was pronounced against was not yet a fixed fact when A made
+     it.
+
+  **A stated execution order never discharges this test.** Naming the order two items will be worked in
+  reads like the dependency question has already been answered, but "a sensible order" and "a dependency"
+  are different claims — only one of the three edges above actually answers it. On any uncertainty, or
+  reasoning from convenience/ordering rather than a concrete fact, record `depends-on: none`.
+* **Creation-time consequence, and for the rest of the item's life.** An item created naming at least one
+  still-open bare-iid dependency, or at least one opaque reference (which always counts as open), is
+  created carrying `blocked` (§3) in the same creation step. An item with `depends-on: none`, or with
+  only already-closed bare-iid dependencies and no opaque reference, is created without it. **The field
+  is maintained for the item's whole life, never fixed at creation:** a fact of one of the three kinds
+  above legitimately surfaces later — a blocking follow-up found mid-run, a blocking sibling Task agreed
+  on after the first was already filed — and a recorded dependency legitimately stops holding later too;
+  either way, `depends-on` is updated the moment the fact changes, on any open item, not only at filing.
+  Outside a dispatch run's own close sweep / frontier recompute (§11's admissibility rule, which already
+  keeps the bare-iid half of `blocked` derived automatically inside a run), keeping `blocked` in step with
+  a `depends-on` edit made at any other time is the Architect's own duty, performed in the same act as
+  that edit — the derived label follows the field, but nothing here performs that follow automatically
+  outside the run mechanic just cited.
 * **Where the project uses milestones** (`project_params.md`, "Milestones"; a project recording "none:
   this project cuts no releases" is exempt from this bullet with no override needed), every created item
   carries a **mandatory** `milestone` value, asked and recorded at creation — never silently
@@ -434,20 +465,15 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   * a **marker label** (project's own spelling, `project_params.md`) so the set is filterable in one
     query;
   * **no milestone** — unscheduled by definition;
-  * **`status::backlog`, always** — never `status::ready`; **`depends-on` records only a known
-    dependency, never an inferred one.** Known means: the named item was still open, or closing in the
-    same act that surfaced the overlap, at the moment it was identified (filing while the source Task's
-    own run is still current counts, even if the literal field write happens afterward via
-    `work_item_update`) **and** the creator can name a concrete, already-observed fact of one of two
-    kinds §11 recognizes as a real ordering edge — genuine run-time mutual exclusion over a shared
-    resource, or the follow-up's outcome would annul/supersede the source Task's already-landed result.
-    **A shared file/directory surface alone is not such a fact** — that is decided by §11's own
-    pre-run requirements-consistency check, never recorded as a follow-up's `depends-on` after the fact.
-    Once the named item has already closed before the overlap was identified, neither scheduling risk
-    exists any more; what remains is provenance, recorded as the plain `#N` origin reference below, not
-    `depends-on`. On any uncertainty, or reasoning from likely convenience/ordering rather than a
-    concrete fact, record `none` — the ordinary case, including a follow-up filed only after its source
-    has already closed;
+  * **`status::backlog`, always** — never `status::ready`; **a follow-up's `depends-on` defaults toward
+    `none`** — the ordinary case, since a follow-up is typically filed only after its own source Task has
+    already closed. Record an actual dependency only when the known-dependency test above is met, with
+    "known" meaning: the named item was still open, or closing in the same act that surfaced the overlap,
+    at the moment it was identified (filing while the source Task's own run is still current counts, even
+    if the literal field write happens afterward via `work_item_update`) **and** one of the three edges
+    above concretely holds. Once the named item has already closed before the overlap was identified,
+    neither scheduling risk exists any more; what remains is **provenance, not dependency** — recorded as
+    the plain `#N` origin reference below, never `depends-on`;
   * **no invented label** — a follow-up needing a new `module::*`/`kind::*` is described in prose
     instead.
 
@@ -481,6 +507,17 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   copy-paste example carries a placeholder, never a concrete value that will go stale. A line needs
   fixing only when it **both** rots **and** is copy-pasted. Which file, if any, carries this project's
   permitted current-version claim is a project fact (`project_params.md`, "Release & versioning").
+* **An instruction carries rules, not rationale.** It states only what to do, what not to do, and how
+  to do it; "why" belongs in it only as a last resort, and only where that "why" itself answers "how" or
+  "when" — i.e. the rule cannot be applied correctly without it. Decisions taken, alternatives weighed,
+  and history and rationale belong in `docs/` instead, mirroring the instruction files' own structure
+  and names so where to look is obvious (e.g. `docs/decisions/<same name>.md`), kept apart from any
+  topical documents `docs/` already holds so the two do not collide.
+* **A vendored instruction file carries no task-number references.** No `#<number>` naming a
+  tracker item — this project's own or any other's — appears in it: a vendored file ships into a
+  consumer with its own tracker and its own numbering, where such a reference resolves to nothing.
+  Provenance, history and the reasoning behind a decision belong in `docs/` instead (see the
+  bullet above), where a tracker number is appropriate and allowed.
 
 ## 9. Agent Identities **(referenced by number — keep; read by every `agents/<role>.md` loader)**
 
@@ -555,12 +592,18 @@ session.
   the commit-time counterpart of §6/§7's merge-time checks. Does not resolve
   `-C`/`-c`/`--reuse-message`/`--reedit-message`/`--fixup` or an editor-based commit to text. Wired
   unconditionally.
+* **`commit-identity-guard.cjs`** (PreToolUse, `Bash`) **denies** a `git commit` whose statically-known
+  `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` are missing, or set to
+  a username/email pair not actually recorded together in `project_params.md` §7's own agent-identity
+  table — read from that file live, at check time, never a second hand-copied list. The commit-time
+  mechanical counterpart of the prose-only "export these before every commit" instruction every
+  execution role's own agent-def already carries. Wired unconditionally.
 * **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) **denies** a dispatched execution role's own
   `git checkout`/`switch`/`stash`/`reset`, or a force-moving `branch -f`/`--force`, run against the
   shared main checkout rather than a worktree of its own. Never fires for the Architect's own
   interactive session (reuses the same banner scan as `session-hygiene.cjs` to identify the active
   role). Wired unconditionally.
-* These nine are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* These ten are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any project-specific hook beyond them is recorded in `project_params.md` ("Project-specific
   hooks"), including what it blocks.
 
@@ -664,7 +707,7 @@ the manual `/clear`-per-role flow stays valid.
     chat — two sequential HTTP calls, never atomic. **If the label patch fails after the note has
     posted**, the Task is left with the comment but no label; `park_answer` surfaces this as a refused
     tool result. No other tool can set `handoff::answered` (`label_add`/`label_remove` and
-    `work_item_update`/`work_item_create` all refuse the whole `handoff::` family, #345) — recovery is
+    `work_item_update`/`work_item_create` all refuse the whole `handoff::` family) — recovery is
     setting the label directly in the tracker's web UI, never a retry of `park_answer` (its note is not
     idempotent and would duplicate). This failure is invisible to the non-agent-author check below,
     since a chat-transcribed note is Architect-authored, not the user's — look instead for a Task whose
@@ -684,7 +727,7 @@ the manual `/clear`-per-role flow stays valid.
     non-agent author (the user is the only non-agent identity this tracker ever sees) **is** the answer
     regardless of whether `handoff::answered` landed — the pass flags such a Task if the label is still
     absent.
-  * **This cannot catch `park_answer`'s own failure window (#341)** — there the newest comment is still
+  * **This cannot catch `park_answer`'s own failure window** — there the newest comment is still
     Architect-authored. The pass therefore also flags a parked Task whose newest comment parses as a
     `kekrop-task-park/1` answer (either author) while `handoff::answered` is absent — that pattern is
     this specific failure's signature. Recovery is the same as above: the tracker's web UI, never a
@@ -713,7 +756,7 @@ the manual `/clear`-per-role flow stays valid.
 * **Dispatch prompt language.** Agent-to-agent plumbing, not a `communication_language` surface
   (`manifesto.md` §0) — English, except a verbatim quote of the user's own wording.
 * **Dispatch label.** `role · #iid · subject`, English regardless of `communication_language`; a rework
-  pass names its round: `reviewer · #120 · rework r1`.
+  pass names its round: `reviewer · #<iid> · rework r1`.
 * **Routing.** Every one of the six execution roles is dispatchable by default. A project not
   dispatching a role, or binding one to a `stack/<name>/` layer, records that in `workflow_overrides.md`
   §11 — a role not dispatched still needs an explicit `project_patterns.md` stub or its fail-stop halts
@@ -730,7 +773,7 @@ the manual `/clear`-per-role flow stays valid.
   that entry's window (`report_patch_dispatch`, `close: true`) the instant it returns — schema and
   rationale stay in `task-close.md`, never duplicated here. What happens next forks on whether isolation
   is **confirmed** for every Task about to run concurrently:
-  * **Confirmed isolation — continuous scheduling (the default once confirmed, #356).** Dispatch does
+  * **Confirmed isolation — continuous scheduling (the default once confirmed).** Dispatch does
     not wait for a batch: as each sub-session returns, its outcome runs through the critical section
     below (apply its coupled label transition, §3; merge it if mergeable; recompute the frontier) and
     the next admissible Task dispatches immediately, up to the parallelism cap. A Task whose isolation
@@ -787,8 +830,8 @@ the manual `/clear`-per-role flow stays valid.
   the graph it was handed is complete. **A cycle in the graph HALTs before anything is dispatched.**
 * **Parallel dispatch requires recorded isolation of every resource a concurrent run touches, worktree
   included** (§4). Where `project_params.md` ("Branching & concurrency") has not recorded it, a
-  multi-item run **degrades to serial silently**. **This precondition is CHECKED, not merely recorded
-  (#356):** before dispatching a Task that will run concurrently with another already in flight, the
+  multi-item run **degrades to serial silently**. **This precondition is CHECKED, not merely
+  recorded:** before dispatching a Task that will run concurrently with another already in flight, the
   Architect confirms isolation is **actually** in force for every item about to run concurrently — an
   item it cannot confirm is dispatched alone.
   * **Mechanism: the `Agent` tool's `isolation: "worktree"` parameter**, where the harness supports it —
@@ -797,7 +840,7 @@ the manual `/clear`-per-role flow stays valid.
     disqualifies it.
   * **What a harness-created worktree still cannot carry in: the git-ignored `agent_config.md`**
     (`communication_language`) — no `git`-resolvable fallback exists for it. **A role dispatched this way
-    falls back to English** (#356), the named consequence of choosing `isolation: "worktree"`. A project
+    falls back to English**, the named consequence of choosing `isolation: "worktree"`. A project
     unwilling to accept an English-only dispatched role uses the manual recipe instead.
   * **A harness-created worktree may not be checked out on the Task branch at all — it can land on a
     placeholder branch of the harness's own naming instead**, when the Task branch is already held by

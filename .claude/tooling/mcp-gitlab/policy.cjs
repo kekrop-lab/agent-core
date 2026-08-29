@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1319,6 +1319,16 @@ const ARCHITECT_ONLY_TOOLS = [
   'release_delete',
   'pipeline_retry',
   'job_retry',
+  // #361's pipeline_cancel/job_cancel: the missing cancel operation
+  // field-notes.md §9 prescribes ("cancel any superseded pipelines") but no
+  // tool could perform — cancelling is the same authority as retrying
+  // (pipeline_retry/job_retry immediately above), reserved for the
+  // human/Architect decision this Task's own Scope names explicitly ("the
+  // decision to cancel stays the human's/Architect's; the tool only
+  // executes it"). No non-Architect role's ROLE_TOOL_MATRIX entry names
+  // either, and both are absent from READ_TOOLS — these are writes.
+  'pipeline_cancel',
+  'job_cancel',
   // #322's sibling_issue_create: the one cross-project WRITE workflow.md §7
   // grants at all is the Architect's own — filing a NEW Issue into a
   // DIFFERENT project's tracker. No non-Architect role's ROLE_TOOL_MATRIX

@@ -126,6 +126,27 @@
 #  15. #324: item_block on an item work_item_create itself already derived
 #      as blocked is idempotent and sends no redundant write — the two
 #      mechanisms agree rather than fight.
+#  16. #369: work_item_update recomputes "blocked" in the SAME call whenever
+#      the update carries "dependsOn", via the SAME policy.deriveBlocked()
+#      every other call site uses — mirroring item_unblock's own three
+#      outcomes exactly, never "set the label to derived.blocked" directly:
+#      16a. adding a dependency after the fact (a known-open internal Task)
+#           SETS the label, in the same PUT's add_labels.
+#      16b. dropping the last dependency ("dependsOn: []") CLEARS it, in the
+#           same PUT's remove_labels.
+#      16c. an item naming only an external/opaque reference whose label was
+#           hand-cleared (the human prerogative workflow.md §3 describes,
+#           simulated directly on the fixture — no tool here performs it,
+#           and item_unblock itself refuses this exact case) is NOT restored
+#           by a later, unrelated update naming the same external reference.
+#      16d. the SAME external-only case, but starting from the label
+#           genuinely PRESENT (no hand-clear): an unrelated update naming the
+#           same external reference, with no open internal dependency, MUST
+#           leave the label standing -- outcome (b) is a true no-op in BOTH
+#           directions, not merely "was already absent, stayed absent" (16c
+#           alone cannot distinguish a correct no-op from a regression that
+#           blindly clears the label, since 16c's remove_labels is already a
+#           no-op either way; see the mutation this case catches below).
 #
 # Usage: sh tests/mcp-gitlab-work-items.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -1356,6 +1377,133 @@ async function main() {
     );
   }
 
+  // ===== Case 16 (#369): work_item_update recomputes "blocked" in the SAME
+  // call whenever the update carries "dependsOn" — mirroring item_unblock's
+  // own three outcomes exactly, never "set the label to derived.blocked"
+  // directly (16c below is the proof: the external/opaque case is NEVER
+  // touched mechanically, in either direction).
+  const beforeCase16Count = items.size;
+  const case16Created = jsonOf(
+    await workItemCreate.handler(validCreateArgs({ title: 'Case 16 base (#369)', dependsOn: [] })),
+  );
+  assertTrue('case16-base-created', items.size === beforeCase16Count + 1, 'expected exactly one item created');
+  assertTrue('case16-base-not-blocked', case16Created.labels.blocked === false, JSON.stringify(case16Created));
+
+  // ---- 16a: adding a dependency after the fact SETS the label -----------
+  const beforePutCount16a = issuePutRequests.length;
+  const addDepRes = await workItemUpdate.handler({
+    iid: case16Created.iid,
+    summary: 'Case 16 base (#369)',
+    summaryLanguage: 'en',
+    english: 'Case 16 base (#369)',
+    dependsOn: [{ link: 20, kind: 'task' }],
+  });
+  assertTrue('case16a-update-ok', addDepRes.isError === false, JSON.stringify(addDepRes));
+  const case16aUpdated = jsonOf(addDepRes);
+  assertTrue('case16a-blocked-set', case16aUpdated.labels.blocked === true, JSON.stringify(case16aUpdated));
+  const puts16a = issuePutRequests.slice(beforePutCount16a);
+  assertTrue('case16a-one-put', puts16a.length === 1, 'expected exactly one PUT, got ' + puts16a.length);
+  if (puts16a.length === 1) {
+    assertTrue(
+      'case16a-blocked-in-add-labels',
+      String(puts16a[0].body.add_labels || '').split(',').includes('blocked'),
+      JSON.stringify(puts16a[0].body),
+    );
+  }
+
+  // ---- 16b: removing the last dependency (dependsOn: []) CLEARS the label
+  const beforePutCount16b = issuePutRequests.length;
+  const removeDepRes = await workItemUpdate.handler({
+    iid: case16Created.iid,
+    summary: 'Case 16 base (#369)',
+    summaryLanguage: 'en',
+    english: 'Case 16 base (#369)',
+    dependsOn: [],
+  });
+  assertTrue('case16b-update-ok', removeDepRes.isError === false, JSON.stringify(removeDepRes));
+  const case16bUpdated = jsonOf(removeDepRes);
+  assertTrue('case16b-blocked-cleared', case16bUpdated.labels.blocked === false, JSON.stringify(case16bUpdated));
+  const puts16b = issuePutRequests.slice(beforePutCount16b);
+  assertTrue('case16b-one-put', puts16b.length === 1, 'expected exactly one PUT, got ' + puts16b.length);
+  if (puts16b.length === 1) {
+    assertTrue(
+      'case16b-blocked-in-remove-labels',
+      String(puts16b[0].body.remove_labels || '').split(',').includes('blocked'),
+      JSON.stringify(puts16b[0].body),
+    );
+  }
+
+  // ---- 16c: an opaque/external reference whose label was hand-cleared is
+  // NEVER brought back by an unrelated update — the server resolves neither
+  // direction of the opaque half (workflow.md §3). Create an item with only
+  // an external reference (derives "blocked": true at creation — the same
+  // "external-alone" matrix cell as Case 12), then simulate the Architect's
+  // own hand-clear directly on the fixture — no tool here performs it;
+  // item_unblock itself REFUSES to touch this exact case (its own outcome
+  // 2) — standing in for the out-of-band label_remove/Architect action
+  // workflow.md §3 describes. Proves an unrelated update naming the SAME
+  // external reference does not restore the label.
+  const case16cExternal = 'https://example.invalid/case-16c-hand-cleared';
+  const case16cCreated = jsonOf(
+    await workItemCreate.handler(
+      validCreateArgs({
+        title: 'Case 16c external, hand-cleared (#369)',
+        dependsOn: [{ link: case16cExternal, kind: 'external' }],
+      }),
+    ),
+  );
+  assertTrue('case16c-base-blocked-at-creation', case16cCreated.labels.blocked === true, JSON.stringify(case16cCreated));
+
+  // ---- 16d: the SAME external-only item, label genuinely PRESENT (no
+  // hand-clear) -- an unrelated update naming the same external reference,
+  // with no open internal dependency, must leave the label standing. This
+  // is the direction 16c alone cannot prove: 16c starts with the label
+  // already absent, so its remove_labels assertion is a no-op under BOTH a
+  // correct implementation and a regression that collapses outcome (b) into
+  // "always remove" -- 16c's own base fixture already had the label removed
+  // by the point any PUT is issued, so a PUT that (wrongly) omits the label
+  // from add_labels looks identical to one that (correctly) leaves it alone.
+  // Run this BEFORE the hand-clear below, while blocked is still true.
+  const beforePutCount16d = issuePutRequests.length;
+  const unrelatedUpdateRes16d = await workItemUpdate.handler({
+    iid: case16cCreated.iid,
+    summary: 'Case 16d external, label present (#369) - retitled',
+    summaryLanguage: 'en',
+    english: 'Case 16d external, label present (#369) - retitled',
+    dependsOn: [{ link: case16cExternal, kind: 'external' }],
+  });
+  assertTrue('case16d-update-ok', unrelatedUpdateRes16d.isError === false, JSON.stringify(unrelatedUpdateRes16d));
+  const case16dUpdated = jsonOf(unrelatedUpdateRes16d);
+  assertTrue('case16d-blocked-stays-true', case16dUpdated.labels.blocked === true, JSON.stringify(case16dUpdated));
+  const puts16d = issuePutRequests.slice(beforePutCount16d);
+  if (puts16d.length > 0) {
+    assertTrue(
+      'case16d-blocked-never-in-remove-labels',
+      !String(puts16d[puts16d.length - 1].body.remove_labels || '').split(',').includes('blocked'),
+      JSON.stringify(puts16d),
+    );
+  }
+  items.get(case16cCreated.iid).labels.delete('blocked');
+  const beforePutCount16c = issuePutRequests.length;
+  const unrelatedUpdateRes = await workItemUpdate.handler({
+    iid: case16cCreated.iid,
+    summary: 'Case 16c external, hand-cleared (#369) - retitled',
+    summaryLanguage: 'en',
+    english: 'Case 16c external, hand-cleared (#369) - retitled',
+    dependsOn: [{ link: case16cExternal, kind: 'external' }],
+  });
+  assertTrue('case16c-update-ok', unrelatedUpdateRes.isError === false, JSON.stringify(unrelatedUpdateRes));
+  const case16cUpdated = jsonOf(unrelatedUpdateRes);
+  assertTrue('case16c-blocked-not-restored', case16cUpdated.labels.blocked === false, JSON.stringify(case16cUpdated));
+  const puts16c = issuePutRequests.slice(beforePutCount16c);
+  if (puts16c.length > 0) {
+    assertTrue(
+      'case16c-blocked-never-in-add-labels',
+      !String(puts16c[puts16c.length - 1].body.add_labels || '').split(',').includes('blocked'),
+      JSON.stringify(puts16c),
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -1375,7 +1523,10 @@ async function main() {
       'list state+labels+milestoneTitle+parent filters (incl. parent+state, #286), missing/misconfigured ' +
       'MCP_GITLAB_REPO_LABEL refusals, blocked-derivation matrix for Task+Issue with one-PUT/same-add_labels ' +
       'write-shape assertions, milestone-unaffected-by-derivation, blocked-as-input still refused, ' +
-      'invalid-kind refused, item_block idempotent against an already-derived-blocked item (#324))\n',
+      'invalid-kind refused, item_block idempotent against an already-derived-blocked item (#324), ' +
+      'work_item_update recomputes blocked in the same call when dependsOn is given (#369): adding a ' +
+      'dependency after the fact sets it, dropping the last one clears it, and a hand-cleared label on an ' +
+      'item naming an external/opaque reference is never restored by an unrelated update)\n',
   );
 }
 

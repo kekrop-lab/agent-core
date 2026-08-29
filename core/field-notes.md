@@ -131,7 +131,7 @@ orchestrating session's own occasional `glab` use alike:
   * **`-K "$file"`, the config in a real temp file** — used ONLY when the call's own request body is
     itself already being fed to curl via stdin (`--data-binary @-`), so stdin cannot also carry the
     auth config. The file lives in a directory the script already cleans up (a `mktemp -d` under an
-    existing `trap ... EXIT`), never left behind. Verified empirically (Task #282) that a real GitLab
+    existing `trap ... EXIT`), never left behind. Verified empirically that a real GitLab
     instance accepts a request built this way — header from a temp file, non-ASCII body from a separate
     file — with the body surviving byte-for-byte; this is not merely assumed to work by analogy with the
     stdin form.
@@ -346,7 +346,7 @@ orchestrating session's own occasional `glab` use alike:
   each result's `ParentProcessId` against the live process list, and kill every one whose parent
   process no longer exists.
 
-## 11. MCP server approval for a dispatched sub-session (#301)
+## 11. MCP server approval for a dispatched sub-session
 
 * **The symptom reads as "broken tokens", not as "server not approved".** A dispatched sub-session
   whose ONLY channel to GitLab is a project-scoped MCP server (`tooling/mcp-gitlab/`) can find every

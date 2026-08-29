@@ -1,31 +1,38 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for #355: pipeline_list was unusable on a project with real history
-# and had a self-defeating refusal message. Measured live against project 3:
-# `{ref: "master", perPage: 5}` refused with "raise maxPages explicitly if
-# that many rows is genuinely expected here" while `pipeline_list`'s own
-# inputSchema carried NO `maxPages` property at all — a dead end with no way
-# to act on the message (defect #1). `{ref: "master", perPage: 100}` instead
-# returned 375 pipelines, ~101 KB on one line — unusable in an agent's
-# context, because this tool always paginated to "the complete matching
-# set" by default, and a project's pipeline history has no natural upper
-# bound (defect #2).
+# Oracle for #355 and #368. #355: pipeline_list was unusable on a project
+# with real history and had a self-defeating refusal message. Measured live
+# against project 3: `{ref: "master", perPage: 5}` refused with "raise
+# maxPages explicitly if that many rows is genuinely expected here" while
+# `pipeline_list`'s own inputSchema carried NO `maxPages` property at all —
+# a dead end with no way to act on the message (defect #1). `{ref: "master",
+# perPage: 100}` instead returned 375 pipelines, ~101 KB on one line —
+# unusable in an agent's context, because this tool always paginated to "the
+# complete matching set" by default, and a project's pipeline history has no
+# natural upper bound (defect #2).
 #
-# This file is deliberately proven RED against the pre-#355 code (see this
-# Task's own report for the reproduction: a fake serving more pages than the
-# tool's own bounded default window can hold, called with NO explicit
-# maxPages, used to come back with the full fixture and isError:false —
-# exactly the unbounded-output defect; the fix makes the same call refuse,
-# naming a lever the schema actually exposes).
+# #355's own rework r2 fixed defect #2 by lowering the bound it passed to
+# `restPaginated` for the default call too — which introduced a NEW defect,
+# found live 2026-08-29 (#368): `restPaginated`'s own contract is "exhausting
+# the bound THROWS, never returns a partial list" — right for a caller who
+# explicitly asked to see further, but that guard fired on every default
+# call anyway, since any real project's history is longer than a 20-row
+# window. The documented "bounded window of the newest ~20" was never
+# actually reachable; it was a guaranteed refusal. Case 1 below is this
+# file's proof that the default call now genuinely returns rows instead
+# (#368's own scope item 4), and Case 2 (renumbered from the old Case 1)
+# keeps #355's original defect-#1 coverage: an EXPLICIT maxPages still
+# carries restPaginated's real "throw rather than silently truncate"
+# contract when even that explicit bound is exhausted.
 #
 # Also covers the #355 sweep's other finding: work_item_list's own
 # `listIssues` (work-items.cjs) shares the same `restPaginated` guard, and
 # its own inputSchema carried no `maxPages` either — same dead-end message
 # shape, even though (unlike pipeline_list) its DEFAULT stays full
 # pagination on purpose (its own completeness is load-bearing for a run's
-# frontier computation — see work-items.cjs's own doc comment). Case 3 below
+# frontier computation — see work-items.cjs's own doc comment). Case 4 below
 # pins that `maxPages` now passes through as an escape hatch without
-# changing the default.
+# changing that default; #368 does not touch work_item_list at all.
 #
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
 # tooling/, stack/*) — nothing here is added to .claude/instructions.yml and
@@ -44,19 +51,24 @@
 # never exercise the header-reading termination this file must NOT weaken.
 #
 # Cases:
-#   1. pipeline_list, default args, against a fixture bigger than the
-#      tool's own bounded default window (perPage=20/maxPages=1): must
-#      REFUSE (never silently return a partial-shaped-as-complete list, and
-#      never the old unbounded full-set behaviour), and the refusal text
-#      must name `maxPages` — a parameter this tool's inputSchema genuinely
-#      exposes (asserted directly against inputSchema.properties, not just
-#      the message text, so the fix cannot regress to "sounds actionable but
-#      isn't" again).
-#   2. pipeline_list, same fixture, with maxPages raised explicitly: must
-#      succeed and reach the true end (a later page genuinely requested via
-#      the real X-Next-Page header — #343's own termination correctness is
-#      exercised, not bypassed, by this larger explicit window).
-#   3. work_item_list, default args, against a fixture LARGER than
+#   1. pipeline_list, default args (no maxPages given), against a fixture
+#      bigger than the tool's own default window (perPage=20/maxPages=1):
+#      must SUCCEED and return exactly the newest `perPage` rows — a
+#      deliberate window cut, never a throw (#368) — and must never have
+#      asked the stub for a second page (proving it is a bounded window, not
+#      a walk to the true end in disguise).
+#   2. pipeline_list, same fixture, with an EXPLICIT `maxPages` too small to
+#      reach the true end: must REFUSE (restPaginated's own contract still
+#      applies once the caller opts in by naming `maxPages` explicitly), and
+#      the refusal text must name `maxPages` — a parameter this tool's
+#      inputSchema genuinely exposes (asserted directly against
+#      inputSchema.properties, not just the message text).
+#   3. pipeline_list, same fixture, with `maxPages` raised explicitly far
+#      enough: must succeed and reach the true end (a later page genuinely
+#      requested via the real X-Next-Page header — #343's own termination
+#      correctness is exercised, not bypassed, by this larger explicit
+#      window).
+#   4. work_item_list, default args, against a fixture LARGER than
 #      restPaginated's own generic safety bound (more rows than 20 pages *
 #      its own default perPage would hold): must refuse naming `maxPages`,
 #      AND work_item_list's own inputSchema must expose that property — the
@@ -235,22 +247,54 @@ async function main() {
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
 
   // =====================================================================
-  // Case 1: pipeline_list, default args, against a fixture (60 rows) bigger
-  // than the tool's own bounded default window (perPage=20/maxPages=1 = 20
-  // rows). This is the RED case pre-#355: the old code always paginated to
-  // "the complete matching set" and returned isError:false with all 60
-  // rows — unbounded output with no signal it happened. The fix must
-  // refuse instead, and the refusal must name a lever the schema actually
-  // exposes (defect #1: the pre-#355 message named "maxPages" while no
-  // such inputSchema property existed on this tool at all).
+  // Case 1 (#368): pipeline_list, default args (NO maxPages given), against
+  // a fixture (60 rows) bigger than the tool's own default window
+  // (perPage=20/maxPages=1 = 20 rows). This is the RED case pre-#368: the
+  // r2 code reused restPaginated's own bound for this path, so exhausting
+  // it on ANY real history threw a guaranteed refusal — there was no
+  // window, only a permanently unreachable one. The fix must return the
+  // newest `perPage` rows instead, and must never have asked the stub for
+  // a second page — a bounded window is a deliberate cut, not a walk that
+  // merely stops early.
   // =====================================================================
   {
     const res = await pipelineList.handler({});
     assertTrue(
-      'pipeline-list-default-window-refuses',
+      'pipeline-list-default-window-succeeds',
+      res.isError === false,
+      'pipeline_list must return its default window, never throw, against a history longer than that window: ' +
+        JSON.stringify(res),
+    );
+    const payload = payloadOf(res);
+    const pipelines = Array.isArray(payload.pipelines) ? payload.pipelines : [];
+    assertTrue(
+      'pipeline-list-default-window-count',
+      pipelines.length === 20,
+      'expected exactly the default window (20 rows), got ' + pipelines.length,
+    );
+    assertTrue(
+      'pipeline-list-default-window-no-second-page',
+      !requestedPages.pipelineList.includes(2),
+      'default call must not walk past its own window: stub received page=2: ' +
+        JSON.stringify(requestedPages.pipelineList),
+    );
+  }
+
+  // =====================================================================
+  // Case 2 (#355's original coverage, renumbered): pipeline_list with an
+  // EXPLICIT maxPages too small to reach the true end. Naming maxPages
+  // explicitly opts back into restPaginated's own "throw rather than
+  // silently truncate" contract (#368's own boundary: that contract is
+  // untouched for a caller who actually asked for it) — the refusal must
+  // still name a lever the schema genuinely exposes (defect #1 from #355).
+  // =====================================================================
+  {
+    const res = await pipelineList.handler({ maxPages: 2 });
+    assertTrue(
+      'pipeline-list-explicit-maxpages-too-small-refuses',
       res.isError === true,
-      'pipeline_list must refuse (bounded default window) against a fixture larger than its own default, ' +
-        'never silently return the complete set: ' + JSON.stringify(res),
+      'an explicit maxPages that still falls short of the true end must refuse, never silently truncate: ' +
+        JSON.stringify(res),
     );
     const text = res.content[0].text;
     assertTrue('pipeline-list-refusal-names-maxpages', /maxpages/i.test(text), 'refusal does not name maxPages: ' + text);
@@ -263,11 +307,11 @@ async function main() {
   }
 
   // =====================================================================
-  // Case 2: pipeline_list, same fixture, maxPages raised explicitly — the
-  // escape hatch must genuinely work (not merely exist in the schema text),
-  // and must reach the TRUE end via the real X-Next-Page header (#343),
-  // never a page-length guess — proving the bounded default did not weaken
-  // pagination correctness, only its own default window.
+  // Case 3: pipeline_list, same fixture, maxPages raised explicitly far
+  // enough — the escape hatch must genuinely work (not merely exist in the
+  // schema text), and must reach the TRUE end via the real X-Next-Page
+  // header (#343), never a page-length guess — proving the default window
+  // does not weaken pagination correctness for a caller who opts out of it.
   // =====================================================================
   {
     const res = await pipelineList.handler({ maxPages: 4 });
@@ -288,7 +332,7 @@ async function main() {
   }
 
   // =====================================================================
-  // Case 3: work_item_list (listIssues), default args, against a 2500-row
+  // Case 4: work_item_list (listIssues), default args, against a 2500-row
   // fixture — more than restPaginated's own generic 20-page/100-per-page
   // (2000-row) safety bound, the Task's own scope item 4 ("a fake serving
   // more than the safety bound's worth of pages"). Unlike pipeline_list,
@@ -343,10 +387,11 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    'OK: all mcp-gitlab-pipeline-list-bounds.test.sh cases passed (pipeline_list refuses its own bounded ' +
-      'default window and names a genuinely-available maxPages lever, an explicit maxPages reaches the true ' +
-      'end via the real X-Next-Page header, and work_item_list\'s own generic-safety-bound refusal now names ' +
-      'and honours the same maxPages escape hatch without changing its own full-pagination default)',
+    'OK: all mcp-gitlab-pipeline-list-bounds.test.sh cases passed (pipeline_list\'s default call now returns ' +
+      'its bounded window of rows instead of throwing on a history longer than it (#368), an explicit maxPages ' +
+      'still carries restPaginated\'s own throw-on-exhaustion contract and reaches the true end via the real ' +
+      'X-Next-Page header when raised far enough, and work_item_list\'s own generic-safety-bound refusal still ' +
+      'names and honours the same maxPages escape hatch without changing its own full-pagination default)',
   );
 }
 

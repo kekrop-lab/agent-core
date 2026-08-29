@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
@@ -216,6 +216,62 @@ orchestrating session's own occasional `glab` use alike:
   just described; there is no way to add one safely without that restriction, and no fence-side fix closes
   it (matching variable expansion in a heuristic guard is undecidable in general, not merely unimplemented
   here).
+* **Under `isolation: "worktree"`, a dispatched role's worktree may be checked out on a placeholder
+  branch of the harness's own naming (e.g. `worktree-agent-<id>`), never on the Task branch itself.**
+  This is not a defect of the dispatch mechanism — it is the only outcome available to it against a
+  general git constraint that has nothing to do with GitLab, this project, or any particular harness:
+  `git worktree add <path> <branch>` refuses outright, unconditionally, whenever `<branch>` is already
+  checked out in ANY other worktree of the same repository, whoever created it. Verified empirically:
+  `git worktree add <scratch-path> <branch-checked-out-elsewhere>` fails with `fatal: '<branch>' is
+  already used by worktree at '<path>'` (exit 128) and registers nothing — the attempt is a clean
+  no-op, not a partial worktree left behind to clean up (`git worktree list` shows no trace of it
+  afterward). The collision this project actually hits is a rework round dispatched while an earlier
+  round's own worktree for the SAME Task is still sitting there holding the Task branch — but the
+  constraint itself is general: it fires identically for any two worktrees contending for one branch
+  name, on any project, under any harness that calls `git worktree add` this way; a harness could only
+  avoid the symptom by never reusing the Task branch name for the worktree it hands out, which is
+  exactly the placeholder-branch behaviour being described.
+* **Reaching into the other worktree to fix this is never the answer — two independent grounds, either
+  one alone forecloses it.** The workspace-boundary rule (never edit a checkout of this repository
+  anywhere else on the machine, never switch branches there) rules it out by instruction;
+  `worktree-isolation-guard.cjs` rules it out mechanically for the branch-mutating commands it covers.
+  And even absent both: attempting `git checkout <task-branch>` from the placeholder worktree hits the
+  identical git-level refusal above, since the branch is still held by the other worktree — there is no
+  git operation that legitimately moves a branch's checkout from one worktree to another without first
+  removing the worktree that holds it, which is not this role's decision to make.
+* **The recipe: create a differently-named local branch from the fetched remote tip, work there, push
+  to the Task branch by name.** From the placeholder worktree: `git fetch origin <task-branch>`, then
+  `git checkout -b <local-name> origin/<task-branch>` — a `-b` off a remote-tracking ref is a plain
+  new-branch creation, never a second checkout of `<task-branch>` itself, so the constraint above never
+  fires against it (the branch it creates carries a name nothing else holds). Verify no divergence
+  before doing any work: `git rev-parse HEAD` must equal `git rev-parse origin/<task-branch>` — nothing
+  else is expected to have pushed there since the fetch; a mismatch means someone else pushed in the
+  meantime and is a STOP, not something to silently rebase past. `checkout -b <local-name>
+  origin/<task-branch>` does set `<local-name>` to track `origin/<task-branch>` automatically — but
+  that tracking relationship is exactly why a **plain** `git push` from there fails, not why it would
+  succeed: under `push.default=simple` (Git's default since 2.0, and this project's actual effective
+  value — no override anywhere in it), a plain `git push` refuses client-side, before contacting the
+  remote at all, whenever the local branch name and its upstream branch name differ. Verified
+  empirically from exactly this starting state: `fatal: The upstream branch of your current branch does
+  not match the name of your current branch. ... git push origin HEAD:<task-branch>` (exit 128) —
+  nothing is sent. Commit as usual, then push by **explicit refspec**, never a bare `git push`:
+  `git push origin HEAD:<task-branch>` (the credential recipe above still applies — prepend its
+  `-c credential.helper=...` pair to the same command) — it lands on the Task's actual branch and its
+  already-open MR under the Task branch's own name, regardless of what the local branch is called in
+  this one worktree.
+* **Cleanup: a finished sub-session's worktree is the Architect's own step, at the same point it
+  already checks in on a dispatch batch, never a new `tooling/` script.** The candidate alternative — a
+  standalone sweep script — has no reliable signal of its own for "this worktree's sub-session is
+  actually done": only the orchestrating session knows a dispatch has handed off (`handoff::done`
+  observed, its work already pushed) and is not about to be reused for the next rework round in place;
+  a background sweep would have to reinvent that same check or risk removing a worktree still in use.
+  The Architect already performs a per-round check after every dispatch batch (§11's round loop); adding
+  `git worktree remove <path>` there, once a round's handoff is confirmed and nothing further is
+  expected from that specific worktree, costs nothing new and uses only what `git worktree` already
+  provides — no script, no new gate. `git worktree remove` itself still refuses uncommitted changes
+  unless forced (never force it — that would discard work with no recovery path); an orphaned worktree
+  from an interrupted or abandoned sub-session is the one case worth a manual `git worktree list` sweep
+  when noticed, not a reason to automate the common case away.
 
 ## 8. Commit-message mechanics (Bash tool)
 
@@ -255,7 +311,9 @@ orchestrating session's own occasional `glab` use alike:
   behavior on a known-good pipeline, and check whether the change even touches what that job exercises.
   If neither points at the change, say plainly that it is infrastructure — don't retry the job in a
   loop hoping the resource frees up, and cancel any superseded pipelines on older commits that may
-  still be holding slots.
+  still be holding slots, via the MCP `pipeline_cancel`/`job_cancel` tools (Architect-only, same
+  authority as `pipeline_retry`/`job_retry`) — never a hand-assembled `glab`/`curl` call, per this
+  file's own header.
 
 ## 10. Git-Bash `find /` on a Windows host — unbounded registry walk, orphaned handles
 

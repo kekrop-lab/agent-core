@@ -7,7 +7,7 @@
  * authoritative source for the bare-iid half — workflow.md §3), checks
  * every INTERNAL (task/issue) entry's real GitLab state, and hands the
  * result to `policy.cjs`'s `deriveBlocked` — the SAME pure function
- * work_item_create/work_item_update's own machinery is built on, never a
+ * `work_item_create` and (since #369) `work_item_update` also call, never a
  * second, hand-rolled copy of "what counts as open".
  *
  * THREE OUTCOMES, exactly the ones workflow.md §3/§11 name:

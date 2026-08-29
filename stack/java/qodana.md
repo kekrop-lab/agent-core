@@ -77,12 +77,10 @@ once it fires.
 
 **Read `invocations[].exitCode` in the report before trusting the finding count — every run, local or
 CI.** It is the one fact that tells a clean run (however many findings) apart from a broken one that
-happened to produce zero. The three cases below are scoped to
-`jetbrains/qodana-jvm-community:2026.2`, on the evidence of the task that added them (Task #224, filed
-from the consumer project `kekrop-lab/dnd-helper/back/core`'s #60/#61/#62 runs): that task's own
-preamble states every item below was measured on that image during those runs, not reasoned about.
-This paragraph reports that filing project's recorded observation, not a re-measurement performed for
-this document:
+happened to produce zero. The three cases below are scoped to `jetbrains/qodana-jvm-community:2026.2`:
+they were measured directly against that image during a dedicated set of runs, not reasoned about
+(`docs/decisions/qodana.md` records that filing project's own provenance for this observation — it is
+not a re-measurement performed for this document):
 
 * `0` — analysis completed; the `results` array, however long or short, reflects what was actually
   found.
@@ -133,8 +131,9 @@ merged past by overriding the red gate. Instead:
 **This is NOT `qodana.yaml`'s own `baseline:` key.** That key does not exist and is rejected at
 config load: measured against `jetbrains/qodana-jvm-community:2026.2` — the pinned image family this
 layer supports — setting `baseline:` in `qodana.yaml` fails the run before a single inspection runs,
-with `Unexpected keys in qodana.yaml: [baseline]` (Task #223). An earlier version of this document told
-a consumer to record deferrals there; that guidance was wrong and is now withdrawn. **If your
+with `Unexpected keys in qodana.yaml: [baseline]` — measured, not inferred from the schema
+(`docs/decisions/qodana.md` records this observation's own provenance). An earlier version of this
+document told a consumer to record deferrals there; that guidance was wrong and is now withdrawn. **If your
 `qodana.yaml` still carries a `baseline:` key, remove it** — it does nothing but break the very next
 run at config load — and switch to `QODANA_BASELINE` above instead.
 

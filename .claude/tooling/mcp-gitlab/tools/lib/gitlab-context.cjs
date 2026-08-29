@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/gitlab-context.cjs — resolves the GitLab connection facts a
  * report/park/comment tool needs (host, numeric project id, the acting

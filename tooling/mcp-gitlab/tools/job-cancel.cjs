@@ -1,25 +1,34 @@
 /*
- * tools/job-cancel.cjs — `job_cancel` (#361). Cancels one running/stuck job
- * by id (`POST projects/:id/jobs/:job_id/cancel`) — the write counterpart to
+ * tools/job-cancel.cjs — `job_cancel`. Cancels one running/stuck job by id
+ * (`POST projects/:id/jobs/:job_id/cancel`) — the write counterpart to
  * `job_log`'s own read and `job_retry`'s own already-finished-work-only
  * sibling. See `pipeline-cancel.cjs`'s own header for the full rationale
- * shared by both tools this Task adds (the `field-notes.md` §9 gap, the
- * Architect-only routing, and why this module reads the CURRENT status
- * first rather than assuming GitLab's `POST .../cancel` response shape for
- * an already-terminal job — not repeated in full here).
+ * shared by both tools (the `field-notes.md` §9 gap and the Architect-only
+ * routing — not repeated in full here).
  *
  * `GET /projects/:id/jobs/:job_id` (a single job's own info, distinct from
  * `job-log.cjs`'s `/jobs/:job_id/trace`) is the precheck read; a nonexistent
  * jobId 404s there and `asToolResult` turns that into a refusal exactly like
- * every other tool in this family.
+ * every other tool in this family. This ordinary, non-raced precheck path IS
+ * live-verified: `job_cancel` against a job already in status `success`
+ * refuses with `job <id> is already in a terminal state ("success") —
+ * cancel does not apply`, never issuing the POST at all. The
+ * `CANCELABLE_JOB_STATUSES` vocabulary below is likewise live-verified for
+ * THIS endpoint specifically (`GET /jobs/:job_id`), not merely carried over
+ * from the pipeline one it happens to match value-for-value.
  *
- * NOT ATOMIC — same named, unverified gap as `pipeline-cancel.cjs` (see its
- * own header for the full account). The precheck GET and the cancel POST
- * are two separate HTTP round-trips: a job that turns terminal in the gap
- * between them falls through to the POST anyway, and this module forwards
- * GitLab's own live response verbatim rather than re-detecting the
- * now-terminal state locally. That forwarded response shape stays
- * unverified against a real GitLab instance for this one raced path.
+ * NOT ATOMIC — same shape as `pipeline-cancel.cjs`, and its raced
+ * fall-through path is now live-verified too, with the identical defect
+ * found and fixed. The precheck GET and the cancel POST are two separate
+ * HTTP round-trips: a job that turns terminal in the gap between them falls
+ * through to the POST anyway. Driving `POST .../jobs/:job_id/cancel`
+ * directly (bypassing the precheck) against an already-terminal job
+ * established that GitLab answers with plain HTTP 201 and the job object
+ * UNCHANGED — `status` still reads `"success"`, not `"canceled"` — the same
+ * shape of no-op-reported-as-success as the pipeline endpoint, differing
+ * only in the HTTP status code used (201 here vs. 200 there). This module
+ * now refuses such a fall-through response instead of forwarding it, naming
+ * the status GitLab actually returned — see the code below.
  */
 
 'use strict';
@@ -37,6 +46,14 @@ const CANCELABLE_JOB_STATUSES = [
   'running',
   'scheduled',
 ];
+
+// Terminal, live-verified job statuses MINUS "canceled" itself — see
+// pipeline-cancel.cjs's own NO_OP_TERMINAL_PIPELINE_STATUSES for the full
+// rationale (identical here): any of these four coming back on the
+// fall-through POST response means the job was already terminal by the time
+// the POST landed, and GitLab answered 201 with the object unchanged rather
+// than actually cancelling anything.
+const NO_OP_TERMINAL_JOB_STATUSES = ['success', 'failed', 'skipped', 'manual'];
 
 module.exports = {
   name: 'job_cancel',
@@ -80,6 +97,19 @@ module.exports = {
         path: ctxLib.projectPath(projectId, `/jobs/${jobId}/cancel`),
       });
       const j = res.json || {};
+
+      // Raced fall-through — same defect and fix as pipeline-cancel.cjs's
+      // own NO_OP_TERMINAL_PIPELINE_STATUSES check (live-verified: GitLab
+      // answers HTTP 201 with the job object unchanged). "canceled" itself
+      // is excluded: that IS the legitimate outcome of a real cancel, never
+      // a no-op.
+      if (NO_OP_TERMINAL_JOB_STATUSES.includes(j.status)) {
+        return ctxLib.refusedResult(
+          `job ${jobId} turned terminal ("${j.status}") between the precheck and the cancel call — cancel had no effect`,
+          { jobId, status: j.status },
+        );
+      }
+
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #292.

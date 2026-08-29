@@ -55,18 +55,23 @@
 #      (more than the 20-page/100-per-page safety bound restPaginated
 #      enforces): the tool call must come back as a REFUSAL naming the
 #      exhausted bound, never a short jobs list silently capped at 2000.
-#   5. pipeline_list      — 150 pipelines. UPDATED for #355 (which reversed
-#      #330's own "always full pagination" call once it was measured live as
-#      unusable output, ~101 KB for 375 real pipelines): the DEFAULT call now
-#      REFUSES against a 150-row fixture (bounded default window, perPage=20/
-#      maxPages=1) and the refusal must name `maxPages`, a lever this tool's
-#      own inputSchema now genuinely exposes; an explicit `maxPages` then
-#      resolves it and still reaches the true end (page 2+ genuinely
-#      requested); an explicit `perPage` together with a sufficient
-#      `maxPages` still bounds the per-request page SIZE only, never a
-#      separate cap on the total. See tests/mcp-gitlab-pipeline-list-bounds.
-#      test.sh for the dedicated #355 oracle (bounded-default design +
-#      work_item_list's own maxPages pass-through).
+#   5. pipeline_list      — 150 pipelines. UPDATED for #368 (previously
+#      updated for #355, which reversed #330's own "always full pagination"
+#      call once it was measured live as unusable output, ~101 KB for 375
+#      real pipelines): the DEFAULT call now SUCCEEDS against a 150-row
+#      fixture and returns exactly its bounded default window (perPage=20/
+#      maxPages=1), never a throw — #355's own r2 reused restPaginated's own
+#      bound for this path, which meant the bound was exhausted, and
+#      therefore thrown, on every real-history default call; #368 fixed
+#      that via restPaginated's own explicit `onExhaustion:'return'` opt-in
+#      (gitlab.cjs), never a second hand-rolled loop. An explicit `maxPages`
+#      still opts back into a real, bound-checked walk and reaches the true
+#      end (page 2+ genuinely requested); an explicit `perPage` together
+#      with a sufficient `maxPages` still bounds the per-request page SIZE
+#      only, never a separate cap on the total. See
+#      tests/mcp-gitlab-pipeline-list-bounds.test.sh for the dedicated #355/
+#      #368 oracle (bounded-default design + work_item_list's own maxPages
+#      pass-through).
 #   6. variable_list      — 150 CI/CD variables across two pages.
 #   7. work_item_list     — 150 issues across two pages (listIssues in
 #      work-items.cjs: how a run computes its own frontier — a short read
@@ -102,6 +107,14 @@
 #      exact shape a length-comparison terminator cannot tell apart from a
 #      genuinely last, merely-short, page. The walk must still reach every
 #      row across every page.
+#  14. restPaginated opts.onExhaustion:'return' (#368), called DIRECTLY
+#      against the same capped-page-size fixture shape as case 13 — proves
+#      the new non-throwing bounded-window mode shares that exact same
+#      X-Next-Page termination rather than a second, hand-rolled
+#      length-based loop (the defect class pipeline-list.cjs's own retired
+#      `fetchWindow()` reintroduced), and that it resolves with a genuinely
+#      partial accumulation — never throws — when its own maxPages bound is
+#      exhausted before the true end.
 #
 # Usage: sh tests/mcp-gitlab-pagination.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -456,33 +469,39 @@ async function main() {
   }
 
   // =====================================================================
-  // Case 5 (UPDATED for #355): pipeline_list's default is now a BOUNDED
-  // window (perPage=20/maxPages=1), never full pagination — a 150-row
-  // fixture exceeds that window, so the default call must REFUSE, and the
-  // refusal must name `maxPages`, a parameter this tool's own inputSchema
-  // now genuinely exposes (#355's defect #1: it used to name a parameter
-  // absent from the schema). Raising `maxPages` explicitly then reaches the
-  // true end. A separate explicit `perPage` + sufficient `maxPages` still
-  // bounds the per-request page SIZE only, never a second, independent cap
-  // on the total (#330's own decision, preserved).
+  // Case 5 (UPDATED for #368; previously updated for #355): pipeline_list's
+  // default is a BOUNDED WINDOW (perPage=20/maxPages=1), never full
+  // pagination and — since #368 — never a throw either: a 150-row fixture
+  // exceeds that window, so the default call must SUCCEED and return
+  // exactly the newest 20 rows, never a second page requested. #355's own
+  // r2 code reused restPaginated's own bound for this path, so exhausting
+  // it threw a guaranteed refusal on any real history; #368 replaced that
+  // with a genuinely non-throwing window fetch (see
+  // tests/mcp-gitlab-pipeline-list-bounds.test.sh for the dedicated oracle
+  // proving this in detail). Raising `maxPages` explicitly opts back into a
+  // real, bound-checked walk and reaches the true end. A separate explicit
+  // `perPage` + sufficient `maxPages` still bounds the per-request page
+  // SIZE only, never a second, independent cap on the total (#330's own
+  // decision, preserved).
   // =====================================================================
   {
     const res = await pipelineList.handler({});
     assertTrue(
-      'pipeline-list-default-bounded-refuses',
-      res.isError === true,
-      'default call must refuse against a 150-row fixture (bounded default window), got: ' + JSON.stringify(res),
+      'pipeline-list-default-window-succeeds',
+      res.isError === false,
+      'default call must return its bounded window, never throw, against a 150-row fixture: ' + JSON.stringify(res),
     );
-    const text = res.content[0].text;
+    const payload = payloadOf(res);
     assertTrue(
-      'pipeline-list-default-refusal-names-maxpages',
-      /maxpages/i.test(text),
-      'refusal does not name maxPages: ' + text,
+      'pipeline-list-default-window-count',
+      Array.isArray(payload.pipelines) && payload.pipelines.length === 20,
+      'expected exactly the default window (20 rows), got ' + JSON.stringify(payload.pipelines && payload.pipelines.length),
     );
     assertTrue(
-      'pipeline-list-default-refusal-lever-exists-in-schema',
-      pipelineList.inputSchema.properties.maxPages !== undefined,
-      'refusal names maxPages but pipeline_list\'s own inputSchema has no such property — the exact dead end #355 fixes',
+      'pipeline-list-default-window-no-second-page',
+      !requestedPages.pipelineList.includes(2),
+      'default call must not walk past its own window: stub received page=2 (' +
+        JSON.stringify(requestedPages.pipelineList) + ')',
     );
   }
   {
@@ -760,6 +779,84 @@ async function main() {
     );
   }
 
+  // =====================================================================
+  // Case 14 (#368): restPaginated's opts.onExhaustion:'return' mode — the
+  // explicit, opt-in, non-throwing bounded-window mode pipeline_list's
+  // default path now uses instead of a hand-duplicated second loop
+  // (tools/pipeline-list.cjs's own `fetchWindow()` used to reimplement this
+  // walk with `batch.length < perPage` as its stop condition — a
+  // length-comparison inference #343 already retired everywhere else in
+  // this codebase, and reintroduced here by that duplication). This case
+  // reuses Case 13's own capped-page-size fixture (short pages that are
+  // NOT actually last, verified only via X-Next-Page) to prove
+  // `onExhaustion:'return'` shares the EXACT SAME header-based termination
+  // as the default throwing mode — never a second, independently-wrong
+  // termination signal. A regression back to length inference would stop
+  // this walk after the very first short page and fail the count/order
+  // assertions below.
+  // =====================================================================
+  {
+    const RETURN_MODE_TOTAL = 12;
+    const RETURN_MODE_SERVER_CAP = 5; // shorter than the 10 requested — mirrors Case 13's own fixture shape
+    let returnModeRequestCount = 0;
+    const returnModeFakeClient = {
+      rest: async ({ query }) => {
+        returnModeRequestCount += 1;
+        const page = query.page;
+        const start = (page - 1) * RETURN_MODE_SERVER_CAP;
+        const remaining = Math.max(RETURN_MODE_TOTAL - start, 0);
+        const batch = [];
+        for (let i = 0; i < Math.min(RETURN_MODE_SERVER_CAP, remaining); i += 1) batch.push({ id: start + i });
+        const hasMore = start + batch.length < RETURN_MODE_TOTAL;
+        return { json: batch, headers: { 'x-next-page': hasMore ? String(page + 1) : '' } };
+      },
+    };
+
+    // maxPages (20) is generous enough to reach the real end — this half
+    // proves onExhaustion:'return' does NOT stop early on a short-but-not-
+    // last page, the exact defect class a length-inference terminator
+    // cannot avoid.
+    const returnModeResult = await restPaginated(
+      returnModeFakeClient,
+      '/projects/1/return-mode-endpoint',
+      {},
+      { perPage: 10, maxPages: 20, onExhaustion: 'return' },
+    );
+    assertTrue(
+      'restpaginated-return-mode-reaches-end-via-header-not-length',
+      returnModeResult.length === RETURN_MODE_TOTAL,
+      'onExhaustion:\'return\' must still walk to the real end via X-Next-Page, never stop on the first short ' +
+        'page: got ' + returnModeResult.length + ' of ' + RETURN_MODE_TOTAL,
+    );
+    assertTrue(
+      'restpaginated-return-mode-all-ids-present-in-order',
+      returnModeResult.every((item, idx) => item.id === idx),
+      'result is missing or misordered ids: ' + JSON.stringify(returnModeResult.map((i) => i.id)),
+    );
+
+    // maxPages (2) is too small to reach the real end — this half proves
+    // onExhaustion:'return' resolves with the partial accumulation instead
+    // of throwing, the one behavioural difference from the default mode.
+    returnModeRequestCount = 0;
+    const returnModePartial = await restPaginated(
+      returnModeFakeClient,
+      '/projects/1/return-mode-endpoint',
+      {},
+      { perPage: 10, maxPages: 2, onExhaustion: 'return' },
+    );
+    assertTrue(
+      'restpaginated-return-mode-exhaustion-resolves-not-throws',
+      Array.isArray(returnModePartial) && returnModePartial.length === RETURN_MODE_SERVER_CAP * 2,
+      'onExhaustion:\'return\' must resolve with the accumulated rows on bound exhaustion, never throw: got ' +
+        JSON.stringify(returnModePartial),
+    );
+    assertTrue(
+      'restpaginated-return-mode-exhaustion-request-count',
+      returnModeRequestCount === 2,
+      'expected exactly maxPages (2) requests before returning the partial accumulation, made ' + returnModeRequestCount,
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -771,9 +868,13 @@ async function main() {
     'OK: all mcp-gitlab-pagination.test.sh cases passed (milestone_list/milestone_items/pipeline_jobs/' +
       'pipeline_list/variable_list/work_item_list/comments_list/mr_list/labels_ensure each proven to walk to a ' +
       'real second page, a guard-exhaustion refusal for pipeline_jobs, pipeline_list\'s bounded-by-default ' +
-      'window (#355) refusing and naming a real maxPages lever, restPaginated\'s own guard-exhaustion contract pinned directly, ' +
-      'and restPaginated (#343) proven to walk to the real end of a list even when the server caps each page ' +
-      'below the requested per_page, via GitLab\'s own X-Next-Page header rather than a page-length inference)',
+      'window (#355/#368) returning rows instead of throwing while an explicit maxPages still reaches the true ' +
+      'end, restPaginated\'s own guard-exhaustion contract pinned directly, ' +
+      'restPaginated (#343) proven to walk to the real end of a list even when the server caps each page ' +
+      'below the requested per_page, via GitLab\'s own X-Next-Page header rather than a page-length inference, ' +
+      'and restPaginated\'s own opts.onExhaustion:\'return\' mode (#368) proven to share that identical ' +
+      'header-based termination -- never a second, length-inferring loop -- while resolving instead of throwing ' +
+      'on its own bound exhaustion)',
   );
 }
 

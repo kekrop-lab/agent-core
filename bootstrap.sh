@@ -1587,6 +1587,18 @@ const COMMIT_MESSAGE_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-message-guard.cjs"',
   statusMessage: 'commit-message-guard (deny a git commit whose message carries a closing keyword)',
 };
+// commit-identity-guard.cjs (#376) — wired UNCONDITIONALLY, same reasoning as
+// COMMIT_MESSAGE_GUARD immediately above (its own structural model): it has
+// nothing to do with MCP adoption either way (`git commit` is not, and was
+// never meant to be, an MCP tool call), so there is no "adopted the
+// replacement" condition to gate on. See that hook's own header comment for
+// the full rationale.
+const COMMIT_IDENTITY_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-identity-guard.cjs"',
+  statusMessage: 'commit-identity-guard (deny a git commit whose author/committer identity does not match project_params.md §7)',
+};
 // worktree-isolation-guard.cjs (#356) — wired UNCONDITIONALLY, same reasoning
 // as BASH_HOST_GUARD/COMMIT_MESSAGE_GUARD above: it has nothing to do with
 // MCP adoption either way (it protects the shared checkout's own branch
@@ -1857,6 +1869,7 @@ upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Sk
 upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDENTITY_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE_ISOLATION_GUARD, 'Bash');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own

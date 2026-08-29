@@ -388,10 +388,12 @@ the layer to the consumer, idempotently:
     Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
     seeded on an earlier run,
     both survive byte-for-byte.
-* `.claude/settings.json` — nine hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — ten hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
-  whose message carries a closing keyword; PreToolUse `worktree-isolation-guard.cjs` (Task #356) on the
+  whose message carries a closing keyword; PreToolUse `commit-identity-guard.cjs` (#376) on the `Bash`
+  matcher — denies a `git commit` whose author/committer identity does not match `project_params.md`
+  §7's own table; PreToolUse `worktree-isolation-guard.cjs` (Task #356) on the
   `Bash` matcher — denies a dispatched role's checkout/switch/stash/reset/branch -f on the shared
   checkout; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
   (#273) on the `Read|Write|Edit|Glob|Grep` matcher — the file-tool sibling of `gitlab-fence.cjs`'s own
@@ -401,7 +403,7 @@ the layer to the consumer, idempotently:
   `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the nine hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the ten hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and

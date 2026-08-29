@@ -82,7 +82,7 @@ the MR iid the same act just opened — the task-specifics, and the handoff/esca
 same dispatch-prompt language rule as the rest of the prompt (`.claude/workflow.md` §11 — English, except
 a verbatim quote of the user's own wording). The sub-session's short human-facing label follows the
 same convention pinned in `.claude/workflow.md` §11 ("Dispatch label"): `role · #iid · subject` — e.g.
-`coder · #120 · CI hook seeding`, or `reviewer · #120 · rework r1` for a rework pass — English
+`coder · #<iid> · CI hook seeding`, or `reviewer · #<iid> · rework r1` for a rework pass — English
 regardless of `communication_language`, like the prompt itself. Dispatch via the `Agent` tool with
 `subagent_type` set to the role. A model override (per the escalation rule in §6) may only be passed when the user has explicitly authorized it. Substitute `<iid>` /
 `<branch>`:

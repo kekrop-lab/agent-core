@@ -19,7 +19,8 @@
 #      "matcher": "Bash" hooks list — NOT gitlab-secrets-file-fence.cjs,
 #      which sits on the Read|Write|Edit|Glob|Grep matcher instead):
 #      glab-identity.cjs, bash-host-guard.cjs, gitlab-fence.cjs,
-#      commit-message-guard.cjs — as a real hook payload on stdin. The
+#      commit-message-guard.cjs, commit-identity-guard.cjs (#376) — as a real
+#      hook payload on stdin. The
 #      payload shape and the allow/deny verdict check (grep the raw hook
 #      stdout for the literal substring `"permissionDecision":"deny"`,
 #      exactly as `assert_case()` in tests/hook-tokenizers.test.sh already
@@ -95,11 +96,13 @@ GLAB_HOOK="$REPO_ROOT/tooling/hooks/glab-identity.cjs"
 FIND_HOOK="$REPO_ROOT/tooling/hooks/bash-host-guard.cjs"
 FENCE_HOOK="$REPO_ROOT/tooling/hooks/gitlab-fence.cjs"
 COMMIT_MSG_HOOK="$REPO_ROOT/tooling/hooks/commit-message-guard.cjs"
+COMMIT_IDENTITY_HOOK="$REPO_ROOT/tooling/hooks/commit-identity-guard.cjs"
 
 [ -f "$GLAB_HOOK" ] || { echo "ERROR: hook script not found at $GLAB_HOOK" >&2; exit 1; }
 [ -f "$FIND_HOOK" ] || { echo "ERROR: hook script not found at $FIND_HOOK" >&2; exit 1; }
 [ -f "$FENCE_HOOK" ] || { echo "ERROR: hook script not found at $FENCE_HOOK" >&2; exit 1; }
 [ -f "$COMMIT_MSG_HOOK" ] || { echo "ERROR: hook script not found at $COMMIT_MSG_HOOK" >&2; exit 1; }
+[ -f "$COMMIT_IDENTITY_HOOK" ] || { echo "ERROR: hook script not found at $COMMIT_IDENTITY_HOOK" >&2; exit 1; }
 
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 
@@ -212,12 +215,13 @@ for RELFILE in $COMMAND_FILES; do
     BLOCK_FILE="$OUT_DIR/block-$BLOCK_I.sh"
     TOTAL_BLOCKS=$((TOTAL_BLOCKS + 1))
 
-    for HOOK_LABEL in glab-identity bash-host-guard gitlab-fence commit-message-guard; do
+    for HOOK_LABEL in glab-identity bash-host-guard gitlab-fence commit-message-guard commit-identity-guard; do
       case "$HOOK_LABEL" in
         glab-identity) HOOK_PATH="$GLAB_HOOK" ;;
         bash-host-guard) HOOK_PATH="$FIND_HOOK" ;;
         gitlab-fence) HOOK_PATH="$FENCE_HOOK" ;;
         commit-message-guard) HOOK_PATH="$COMMIT_MSG_HOOK" ;;
+        commit-identity-guard) HOOK_PATH="$COMMIT_IDENTITY_HOOK" ;;
       esac
 
       # CLAUDE_PROJECT_DIR pinned to REPO_ROOT for every hook call: these

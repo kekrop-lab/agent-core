@@ -73,6 +73,13 @@
 #       family already uses.
 #     - a non-integer id is refused before any network call at all, same
 #       shape as pipeline_retry/job_retry's own precondition refusal above.
+#     - Task #366: the RACED fall-through — precheck GET reports a
+#       cancelable status, but the cancel POST comes back with the target
+#       already terminal. The stub's response shape (200/201, object
+#       unchanged, status still "success") is live-verified against a real
+#       GitLab instance, not invented — see pipeline-cancel.cjs's/
+#       job-cancel.cjs's own headers. Refused, naming the status found,
+#       never forwarded as success.
 #
 # Usage: sh tests/mcp-gitlab-missing-ops.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -367,6 +374,27 @@ const server = http.createServer((req, res) => {
       return send(404, { message: '404 Job Not Found' });
     }
 
+    // Raced fall-through — the precheck GET reports a cancelable status, but
+    // by the time the cancel POST lands the target has already turned
+    // terminal. The response shape below (HTTP 200 for the pipeline, HTTP
+    // 201 for the job, object UNCHANGED — status still "success", not
+    // "canceled") is live-verified against a real GitLab instance (Task
+    // #366's own exploration script, driven against pipeline 1286 / job
+    // 2888 — both already terminal — bypassing the precheck entirely), not
+    // invented for this fixture.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/703') {
+      return send(200, { id: 703, status: 'running', web_url: 'w-pipeline-703' });
+    }
+    if (req.method === 'POST' && p === '/api/v4/projects/1/pipelines/703/cancel') {
+      return send(200, { id: 703, status: 'success', web_url: 'w-pipeline-703' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/803') {
+      return send(200, { id: 803, name: 'build', status: 'running', web_url: 'w-job-803' });
+    }
+    if (req.method === 'POST' && p === '/api/v4/projects/1/jobs/803/cancel') {
+      return send(201, { id: 803, name: 'build', status: 'success', web_url: 'w-job-803' });
+    }
+
     return send(404, { message: 'not found in stub: ' + req.method + ' ' + p });
   });
 });
@@ -642,6 +670,39 @@ async function main() {
   const jobCancelMissingRes = await callRefused('job_cancel-nonexistent', 'job-cancel.cjs', { jobId: 802 });
   if (jobCancelMissingRes) {
     assertTrue('job_cancel-nonexistent-verbatim', jobCancelMissingRes.content[0].text.indexOf('404 Job Not Found') !== -1, 'job_cancel did not report GitLab\'s own not-found message verbatim: ' + jobCancelMissingRes.content[0].text);
+  }
+
+  // Task #366: the RACED fall-through path — precheck GET reports a
+  // cancelable status ("running"), but the cancel POST comes back with the
+  // target already terminal (live-verified GitLab response shape: 200/201,
+  // object unchanged). Must be refused, naming the status found, never
+  // forwarded as a success.
+  const pipelineCancelRacedRes = await callRefused('pipeline_cancel-raced-fallthrough', 'pipeline-cancel.cjs', { pipelineId: 703 });
+  if (pipelineCancelRacedRes) {
+    assertTrue(
+      'pipeline_cancel-raced-fallthrough-names-status',
+      pipelineCancelRacedRes.content[0].text.indexOf('success') !== -1,
+      'pipeline_cancel did not name the actual terminal status found on the raced fall-through: ' + pipelineCancelRacedRes.content[0].text,
+    );
+    assertTrue(
+      'pipeline_cancel-raced-fallthrough-not-forwarded-as-success',
+      pipelineCancelRacedRes.isError === true,
+      'pipeline_cancel must never forward a raced no-op cancel POST response as success',
+    );
+  }
+
+  const jobCancelRacedRes = await callRefused('job_cancel-raced-fallthrough', 'job-cancel.cjs', { jobId: 803 });
+  if (jobCancelRacedRes) {
+    assertTrue(
+      'job_cancel-raced-fallthrough-names-status',
+      jobCancelRacedRes.content[0].text.indexOf('success') !== -1,
+      'job_cancel did not name the actual terminal status found on the raced fall-through: ' + jobCancelRacedRes.content[0].text,
+    );
+    assertTrue(
+      'job_cancel-raced-fallthrough-not-forwarded-as-success',
+      jobCancelRacedRes.isError === true,
+      'job_cancel must never forward a raced no-op cancel POST response as success',
+    );
   }
 
   server.close();
