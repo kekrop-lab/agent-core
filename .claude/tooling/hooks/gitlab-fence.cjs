@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
@@ -437,24 +437,85 @@
  * the here-doc-body decision and the nested-quote-inside-substitution fix
  * this same Task made to the tokenizer itself.
  *
+ * Here-doc body recursion (#388) — CLOSED, no longer an accepted gap: this
+ * hook used to recurse into a `sh -c`/`bash -c` inner string, an `eval`
+ * operand string, and a `$(...)`/backtick substitution body, but NOT into a
+ * here-doc body fed to a shell's own stdin (`sh <<'EOF' ... EOF`, `bash
+ * <<EOF ... EOF` — no `-c` anywhere, so the `-c` recursion above never saw
+ * it) — a full, untested bypass of every leg this hook checks, exactly the
+ * class #381 found and fixed in `git-bans-guard.cjs` first (that hook's own
+ * header, "COVERAGE, STATED EXACTLY", is the fuller account; this hook's fix
+ * is modeled on it directly, reusing the SAME shared accessor rather than a
+ * private copy). `evaluateCommandString()` now also recurses into every
+ * `{delim, quoted, body}` record `shellTokenize.collectHeredocs()` surfaces
+ * at its own level — quoted or unquoted delimiter alike, since the body TEXT
+ * itself (as opposed to a substitution found INSIDE it, already covered
+ * above) is what a shell reads as its script regardless of whether the
+ * delimiter suppressed expansion — through the SAME pipeline as every other
+ * recursion here, bounded by the SAME `MAX_RECURSION_DEPTH`, combined with
+ * the substitution recursion under ONE bound check (mirroring
+ * `git-bans-guard.cjs`'s own `evaluateCommandString()` exactly): fail CLOSED
+ * at the bound, never silently allowed, exactly like every other recursion
+ * in this file. So `sh <<'EOF'\nglab api projects/3\nEOF` and `bash
+ * <<EOF\ncat .claude/secrets/gitlab/coder.pat\nEOF` are now denied exactly
+ * like their bare, unwrapped forms are; an ordinary here-doc whose body is
+ * plain prose stays allowed, same as before.
+ *
+ * Process substitution `<(...)`/`>(...)` — a DECIDED, NAMED accepted gap
+ * (#388), not silence: `shell-tokenize.cjs` has no concept of this
+ * construct at all — a bare `<` not followed by a second `<` (see the
+ * here-doc-start check above) falls through to `appendToWord()` one
+ * character at a time, so `diff <(glab api projects/3) /dev/null` tokenizes
+ * as ordinary words (`<(glab`, `api`, `projects/3)`, ...), never as a
+ * command word `glab` in COMMAND POSITION of any segment this hook
+ * evaluates — the hidden `glab`/`curl`/secrets-path reference passes
+ * unchecked. Covering it properly needs the SAME shape of work
+ * `$(...)`/backtick substitution surfacing got at #316: recognizing
+ * `<(`/`>(` as an opaque, paren-balanced span in the SHARED tokenizer and
+ * surfacing its inner body for recursive re-evaluation — not a private,
+ * hand-rolled scan inside this one hook, which would be exactly the
+ * "hand-derived second copy" defect class this file's own header already
+ * rejects for the wrapper table above ("Why an enumeration, and what it does
+ * not catch"). That tokenizer change ripples into every OTHER consumer of
+ * `shell-tokenize.cjs`'s substitution surfacing too (`glab-identity.cjs`,
+ * `bash-host-guard.cjs`, `commit-message-guard.cjs`, `git-bans-guard.cjs`,
+ * `commit-identity-guard.cjs`, `worktree-isolation-guard.cjs`) — a change of
+ * that shape and blast radius is this Task's own explicitly out-of-scope
+ * territory ("Do not change what the fence forbids — only where it looks",
+ * the same discipline #328 already applies to unifying `tests/*.test.sh`
+ * wiring in an unrelated Task), not something to fold in unreviewed
+ * alongside the here-doc fix above. Recorded here as a genuine, live gap —
+ * regression-locked in this hook's own oracle
+ * (`process-substitution-glab-not-denied-accepted-gap` in
+ * `tests/hook-tokenizers.test.sh`) so this claim cannot silently go stale —
+ * and named as a Follow-up for a dedicated Task, not left implied or
+ * silently "probably fine".
+ *
  * Deliberately still a heuristic, not a shell parser, and the following are
  * known, accepted gaps rather than oversights: no variable expansion (`curl
  * $GITLAB_HOST/...` is invisible to the host check), no alias/function
  * resolution, a `glab`/`curl`/`cat` call hidden inside a script this hook
- * cannot see (`bash foo.sh`, i.e. a shell invocation WITHOUT `-c`) is
- * invisible to it — a `$(...)`/backtick command substitution is NO LONGER on
- * this list, see "Substitution recursion" above (#316). `env`'s more exotic
+ * cannot see (`bash foo.sh`, i.e. a shell invocation WITHOUT `-c`, and
+ * without the stdin-here-doc shape #388 now covers) is invisible to it, and
+ * process substitution `<(...)`/`>(...)` (#388, see above) — a `$(...)`/
+ * backtick command substitution or a here-doc body fed to a shell's own
+ * stdin are NO LONGER on this list, see "Substitution recursion" (#316) and
+ * "Here-doc body recursion" (#388) above. `env`'s more exotic
  * flags (`-S`,
  * which itself re-splits a single string argument into a new argv — GNU
  * coreutils only) are not specially parsed; `resolveCommand()` treats any
  * unrecognized `env` flag as a bare flag to skip past, which is safe for the
  * common cases (`-i`, `-0`, `-v`, ...) but not a claim of exhaustive `env`
  * option coverage. The `sh -c`/`bash -c` recursion (and, as of #316, the
- * substitution recursion alongside it) is bounded at
- * `MAX_RECURSION_DEPTH` levels — a pathologically self-nesting string
- * beyond that depth is not followed further (fail-open ONLY at that one,
- * deliberately generous bound; nothing observed in practice needs more than
- * two or three levels). None of this is a hole a `glab` invocation can use
+ * substitution recursion, and the `find -exec` recursion, alongside it) is
+ * bounded at `MAX_RECURSION_DEPTH` levels — a pathologically self-nesting
+ * string beyond that depth is FAIL CLOSED, not open: content
+ * still left uninspected at the bound denies with
+ * `commandResolve.RECURSION_BOUND_DENY_MESSAGE`, it is never silently
+ * treated as allowed (see command-resolve.cjs's own header, "Recursion
+ * bound — fail CLOSED, not open", for the full decision and reason — this
+ * replaces the prior "fail-open ONLY at that one, deliberately generous
+ * bound" posture this paragraph used to describe). None of this is a hole a `glab` invocation can use
  * to route around the fence, though: `glab` itself is ALWAYS denied
  * outright, at the command-word position (after `env`/`-c` resolution),
  * regardless of what token(s) follow it — there is no argument shape that
@@ -579,7 +640,7 @@ const CURL_LIKE = new Set(['curl', 'wget']);
 // see the header comment above ("Wrapper resolution — SHARED with
 // commit-message-guard.cjs") and ./command-resolve.cjs's own header.
 const SHELL_WRAPPERS = commandResolve ? commandResolve.SHELL_WRAPPERS : new Set();
-const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 6;
+const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 12;
 
 // `.claude/secrets` anywhere in a command or argument token — see the
 // header comment ("Secrets-path matching") for why this is not
@@ -752,9 +813,15 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
     if (hostHit !== undefined) return curlDenyMessage(hostHit);
   }
 
-  if (SHELL_WRAPPERS.has(base) && depth < MAX_RECURSION_DEPTH) {
+  if (SHELL_WRAPPERS.has(base)) {
     const cIdx = findShellDashC(args);
     if (cIdx !== -1 && cIdx + 1 < args.length) {
+      // Fail CLOSED at the bound: a `-c` string is content this
+      // segment carries but the bound forbids inspecting; see
+      // command-resolve.cjs's own header, "Recursion bound — fail CLOSED,
+      // not open", for the full decision. Applied identically at every
+      // recursion checkpoint in this function.
+      if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const inner = args[cIdx + 1];
       const nested = evaluateCommandString(inner, depth + 1, getHostResult);
       if (nested !== null) return nested;
@@ -764,18 +831,23 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
   // `eval` — #276 rework r2, see command-resolve.cjs's own header, "eval and
   // exec". Its ENTIRE arg list (not a located flag's value, unlike the `-c`
   // case above) is the wrapped text, space-joined and re-parsed.
-  if (commandResolve.EVAL_WRAPPERS.has(base) && depth < MAX_RECURSION_DEPTH) {
+  if (commandResolve.EVAL_WRAPPERS.has(base)) {
     const evalString = commandResolve.evalOperandString(args);
     if (evalString !== null) {
+      if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const nested = evaluateCommandString(evalString, depth + 1, getHostResult);
       if (nested !== null) return nested;
     }
   }
 
-  if (base === 'find' && depth < MAX_RECURSION_DEPTH) {
-    for (const execArgs of extractFindExecSegments(args)) {
-      const nested = checkSegment(execArgs, depth + 1, getHostResult);
-      if (nested !== null) return nested;
+  if (base === 'find') {
+    const execSegments = extractFindExecSegments(args);
+    if (execSegments.length > 0) {
+      if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
+      for (const execArgs of execSegments) {
+        const nested = checkSegment(execArgs, depth + 1, getHostResult);
+        if (nested !== null) return nested;
+      }
     }
   }
 
@@ -813,12 +885,29 @@ function evaluateCommandString(commandText, depth, getHostResult) {
   // (never a second, parallel path) — the identical treatment a `-c`/`eval`
   // string already gets above, reusing shell-tokenize.cjs's new
   // collectSubstitutions() rather than growing a bespoke scan here. Bounded
-  // by the SAME MAX_RECURSION_DEPTH, same fail-open-at-the-bound direction:
-  // a substitution nested deeper than the bound is simply not followed
-  // further, exactly like an over-deep `-c`/`eval` chain already is not.
-  if (depth < MAX_RECURSION_DEPTH) {
-    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+  // by the SAME MAX_RECURSION_DEPTH: fail CLOSED, not open, once the
+  // bound is reached with a substitution body still left uninspected (see
+  // command-resolve.cjs's own header for the full decision); when there is
+  // no substitution/here-doc at this level at all, hitting the bound denies
+  // nothing, there is simply nothing left uninspected.
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  // #388 — recursively re-evaluate every here-doc body THIS level's own
+  // tokenize() pass surfaced, through this SAME function, exactly the
+  // treatment git-bans-guard.cjs's own evaluateCommandString() already gives
+  // it (see the header comment, "Here-doc body recursion") — never a private
+  // copy of that recursion. Combined with the substitution check above under
+  // ONE bound check, mirroring that sibling exactly: a segment carrying
+  // EITHER shape of unrecursed content at the bound fails CLOSED once, not
+  // via two independently-triggered checks.
+  const heredocs = shellTokenize.collectHeredocs(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
+    for (const body of substitutions) {
       const verdict = evaluateCommandString(body, depth + 1, getHostResult);
+      if (verdict !== null) return verdict;
+    }
+    for (const heredoc of heredocs) {
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult);
       if (verdict !== null) return verdict;
     }
   }

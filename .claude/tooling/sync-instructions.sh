@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -141,8 +141,24 @@
 # coreutils (sha256sum, sort -V, mktemp — used by apply.sh/bootstrap.sh
 # further down the chain), curl, and node (apply.sh needs it whenever the
 # `tooling` layer is selected, which it is here by construction — this job
-# only exists in a consumer that already vendored `tooling`). A git identity
-# (user.name/user.email) is NOT provided by the GitLab Runner itself — this
+# only exists in a consumer that already vendored `tooling`).
+#
+# apk-deps line below (matching the identical line added to
+# instructions-drift.sh's own header): the prose "Requires" sentence above is
+# for a human reader; this fixed-format line is the same fact in a form
+# tests/generated-ci-job-deps.test.sh can parse and diff, package for
+# package, against the literal `apk add --no-cache ...` line bootstrap.sh
+# generates for the `sync-instructions` CI job that runs this script — so a
+# dependency added to this script cannot drift away from the generated job's
+# own package list, silently, the way it once did for the sibling job.
+# `node`'s apk package name is `nodejs`, not `node` (the binary name the
+# prose above uses) — this line names the apk PACKAGE, since that is what
+# actually has to match. Keep this line and the job's own `apk add` list in
+# bootstrap.sh in sync by hand; the test above is what makes that checked,
+# not assumed.
+# apk-deps: bash, git, coreutils, nodejs, curl
+#
+# A git identity (user.name/user.email) is NOT provided by the GitLab Runner itself — this
 # script sets one locally on the target checkout before delegating to
 # apply.sh (step 3 below), from the predefined GITLAB_USER_NAME /
 # GITLAB_USER_EMAIL job variables, so apply.sh's commit (step 5 of its own

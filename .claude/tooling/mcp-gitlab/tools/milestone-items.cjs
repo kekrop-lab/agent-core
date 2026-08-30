@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-items.cjs — the items assigned to one milestone, Issues
  * and Tasks alike (#257's own Scope line: "milestone_items (open items,

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -50,11 +50,14 @@ rule-naming override (`manifesto.md` §9). A bare "do it" is not one.
 * **Issue** — a large step / boxed feature. Carries `issue::<...>`, `kind::<...>`, `repo::<...>`, and
   `depends-on` (§7, §11) — every work-item kind carries `depends-on`, an Issue exactly like a Task; an
   Issue can depend on another Issue or a Task.
-* **Task** — an executable slice of an Issue, parented to it; the unit dispatched, and the unit that
-  owns a branch (§4) and MR (§6). Carries `kind::<...>`, `status::<...>` (§3), `module::<...>` where
-  applicable, `depends-on`, and `repo::<...>` — the Task, not the Issue, is dispatched and boarded, so
-  it needs the marker even though `repo::` is a group-level label. The Architect backfills a missing
-  marker at the next tracker pass.
+* **Task** — an executable unit; when part of a large step, may be parented to its governing Issue,
+  otherwise standalone. The unit dispatched, and the unit that owns a branch (§4) and MR (§6). Carries
+  `kind::<...>`, `status::<...>` (§3), `module::<...>` where applicable, `depends-on`, and `repo::<...>`
+  — the Task, not the Issue, is dispatched and boarded, so it needs the marker even though `repo::` is a
+  group-level label. The Architect backfills a missing marker at the next tracker pass. **A Task's parent
+  may only be an Issue** (never another Task, never a bare project), when there is one; most Tasks run
+  standalone. No parent is set when the Task is independent work: a bug found outside a dispatch run, a
+  follow-up, a direct fix not nested in a larger effort.
 * **Label vocabulary is fixed and mechanical** — roles depend on the exact spellings.
   `tooling/provision-tracker.sh` creates it:
   * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`. A consumer MAY add its
@@ -96,8 +99,9 @@ is not admissible (same reading as §3's table).
 none. An Issue's terminal state, `issue::resolved`, is **reached and kept**, never removed, via the same
 coupled remove-old/add-new action as any other edge above — so an Issue always carries exactly one
 `issue::<...>` label. This is the **Parent-Issue Closure Sweep** (`task-close.md`): on every Task close,
-once it is confirmed to be its parent Issue's last open child, the sweep removes the parent's current
-`issue::<...>` and adds `issue::resolved` in one coupled action.
+if the Task carries a parent Issue, once it is confirmed to be that parent Issue's last open child, the
+sweep removes the parent's current `issue::<...>` and adds `issue::resolved` in one coupled action. A
+Task with no parent does not trigger the sweep.
 
 * **Description language.** When `communication_language` (`.claude/agent_config.md`, `manifesto.md`
   §0) resolves to a language other than English, every Issue/Task description opens with a summary
@@ -107,8 +111,8 @@ once it is confirmed to be its parent Issue's last open child, the sweep removes
 * **Exception: an item arriving through the cross-project channel (§7)** legitimately carries a plain
   English body and no summary block even when this project's `communication_language` is non-English —
   the filing project cannot know that value. This is expected on arrival, not a violation: the
-  receiving Architect adds the missing block at intake, in the same act that sets status, parent,
-  milestone and any `module::` label (§7).
+  receiving Architect adds the missing block at intake, in the same act that sets status, parent
+  (if warranted), milestone and any `module::` label (§7).
 
 ## 3. Status Lifecycle, Ownership & Handoff **(referenced by number — keep)**
 
@@ -224,18 +228,36 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   while any worktree — including the MAIN checkout — still has the branch checked out
   (`error: cannot delete branch '<b>' used by worktree at '<path>'`). For a Task isolated in its own
   worktree: `git worktree remove <path>` first, `git branch -d <branch>` second. `git worktree remove`
-  itself refuses uncommitted changes unless forced — never force it. `git worktree prune` sweeps only
+  itself refuses uncommitted changes unless forced — never force it blind. A worktree `git status`
+  reports as dirty is not always real work: it can come back with zero actual changed lines regardless
+  of what produced that state. The named, permitted exit (mechanics and the untracked-files case:
+  `field-notes.md` §7): save `git diff HEAD` to a file OUTSIDE the worktree — never inside the tree
+  `--force` is about to remove, or the saved patch goes with it — and check its size first. Empty —
+  nothing to lose, `--force` is safe and reversible in principle because the patch was captured.
+  Non-empty — the patch is saved, but discarding it is never this role's own call: STOP and ask the
+  user, never force past it silently. `git worktree prune` sweeps only
   already-gone worktree entries; it is not a substitute. Whether or not a worktree was used: a session
   that worked the MAIN checkout must leave it on the default branch before handoff, or the main checkout
-  itself blocks the deletion the same way a stray worktree would.
+  itself blocks the deletion the same way a stray worktree would. **The same recipe covers the harness's
+  own `worktree-agent-<id>` placeholder branch (`field-notes.md` §7) too, as its own object — never
+  assumed covered by "the branch" above**, since the placeholder is a different branch from the Task
+  branch itself: `git worktree remove <path>` first, `git branch -d worktree-agent-<id>` second, the
+  same `-d`, never `-D` — a placeholder can hold unmerged work exactly like a Task branch can.
 * **A second, independent failure: a stale remote-tracking ref**, on a project whose host deletes the
   source branch on merge (`remove_source_branch_after_merge`, §6) — with no worktree involved at all
   (`warning: not deleting branch '<b>' that is not yet merged to 'refs/remotes/origin/<b>', even though
   it is merged to HEAD`). `git branch -d` checks the branch against its **upstream**, not HEAD; the host
   already deleted the remote branch but the local tracking ref survives until pruned. `git fetch --prune`
-  before the deletion clears it, and `-d` then succeeds — still the honest check, never `-D`. When both
-  refusals apply to the same branch: `git worktree remove`, then `git fetch --prune`, then `git branch
-  -d`.
+  before the deletion clears it, and `-d` then succeeds — still the honest check, never `-D`.
+* **A third, independent failure: a stale LOCAL default branch.** `git branch -d` also checks the branch
+  against the **current** branch's own tip, not only the upstream above — measured directly in this
+  repository's main checkout: after an MR merged and after `git fetch --prune`, `git branch -d
+  task/387-check-task-numbers-tooling` still refused with "not fully merged", because local `master` had
+  not itself been fast-forwarded yet — `-d` was comparing against the stale local tip, not the remote's.
+  `git merge --ff-only origin/master` (or an equivalent update of the checked-out default branch) before
+  the deletion clears it, and `-d` then succeeds immediately. **The full order when every failure can
+  apply:** `git worktree remove`, then `git fetch --prune`, then bring the local default branch up to
+  date, then `git branch -d`.
 
 ## 5. Commit Discipline & Proof of Work **(referenced by number — keep)**
 
@@ -375,9 +397,9 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
 
 * Creation authority is unchanged from §3: the Architect is the **only** role that creates Issues, Tasks
   and labels. No mandatory staged draft, no separate bypass command — the Architect names what it is
-  about to create (titles, parent, `depends-on`, intended status, milestone) and creates it once the
-  user agrees, in the same exchange (`manifesto.md` §1's default analysis-and-plan mode governs that
-  moment). A project wanting the old staged-draft ceremony back records that in `workflow_overrides.md`
+  about to create (titles, parent if applicable, `depends-on`, intended status, milestone) and creates it
+  once the user agrees, in the same exchange (`manifesto.md` §1's default analysis-and-plan mode governs
+  that moment). A project wanting the old staged-draft ceremony back records that in `workflow_overrides.md`
   §7.
 * **Cross-project tracker boundary.** Outside the project you are working in, creation authority narrows
   to the Architect alone, and even the Architect is read-only there with **exactly one exception**:
@@ -385,18 +407,18 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   `kind::` and `repo::` (§2) — the `repo::` value resolved from the **target's own** `.mcp.json`
   declaration, never inferred from its label listing (group-level, so it lists every `repo::` in the
   group). Every other role stays read-only outside its own project, full stop: it reports a finding in
-  its final message instead of creating anything. Status, parent, milestone and any `module::` label on
-  the new item are the receiving project's own Architect's call, never set from outside. **Receiving-side
-  intake:** such an item arrives with a plain English body, no summary block (§2's exception, since the
-  filing project cannot know the receiving `communication_language`) — the receiving Architect adds the
-  block, in that language, in the SAME act that sets status/parent/milestone/`module::`, never a later
-  pass; the English body itself is never rewritten or translated. This is the tracker-side twin of the
+  its final message instead of creating anything. Status, parent (if applicable), milestone and any
+  `module::` label on the new item are the receiving project's own Architect's call, never set from
+  outside. **Receiving-side intake:** such an item arrives with a plain English body, no summary block
+  (§2's exception, since the filing project cannot know the receiving `communication_language`) — the
+  receiving Architect adds the block, in that language, in the SAME act that sets status/parent/milestone/
+  `module::`, never a later pass; the English body itself is never rewritten or translated. This is the tracker-side twin of the
   filesystem write-boundary every `agents/*.md` loader already states. Concretely, and binding the
   Architect exactly as hard as any execution role, even for a one-line obviously-correct fix (it still
   lands as a Task filed and planned in the other project's own session):
   * no file edit, commit, branch, push or MR in another project's repository;
-  * no other tracker mutation there — no `status::*` change, close, re-parent, milestone assignment,
-    label change on an existing item, comment or discussion reply;
+  * no other tracker mutation there — no `status::*` change, close, re-parent (or parent setting),
+    milestone assignment, label change on an existing item, comment or discussion reply;
   * no label creation there — the new item carries only labels that already exist on the receiving
     project.
 
@@ -518,7 +540,11 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   tracker item — this project's own or any other's — appears in it: a vendored file ships into a
   consumer with its own tracker and its own numbering, where such a reference resolves to nothing.
   Provenance, history and the reasoning behind a decision belong in `docs/` instead (see the
-  bullet above), where a tracker number is appropriate and allowed.
+  bullet above), where a tracker number is appropriate and allowed. **This rule is about
+  instruction prose, not code:** a comment inside a vendored *script* is not an instruction file
+  and is not covered — nobody reads a shipped script as a contract, the consumer just runs it, so a
+  tracker number in its comments costs the consumer nothing and gives the maintainer real defect
+  provenance instead.
 
 ## 9. Agent Identities **(referenced by number — keep; read by every `agents/<role>.md` loader)**
 
@@ -604,7 +630,29 @@ session.
   shared main checkout rather than a worktree of its own. Never fires for the Architect's own
   interactive session (reuses the same banner scan as `session-hygiene.cjs` to identify the active
   role). Wired unconditionally.
-* These ten are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`git-bans-guard.cjs`** (PreToolUse, `Bash`) **denies**, unconditionally: `git remote set-url` (a
+  shared `.git/config` mis-pointing every worktree's push credential), and the same `git config
+  [--replace-all] remote.<name>.url`/`pushurl` SET, which reaches that same shared state through a
+  different subcommand spelling (a plain read, e.g. `git config --get remote.<name>.url`, stays
+  allowed); a credential-shaped argument
+  (`://<user>:<secret>@`) anywhere on a `git` command line, including a `-c remote.<name>.url=`/
+  `-c remote.<name>.pushurl=` value — detected by SHAPE alone, never by reading a real secret; `git push
+  --force`/`-f`/`--force-with-lease`/a force-moving `+<refspec>`; and `--no-verify` (`git commit`'s own
+  `-n` alias included, `git push` excluded since its own `-n` means `--dry-run`) on `git commit`/
+  `git push`. The force-push and `--no-verify` legs are legitimate only with the user's explicit
+  permission, which this hook cannot see — it refuses unconditionally and states that the permission is
+  exercised as a separate action in the user's own terminal, never inferred from surrounding text. A
+  sibling of `worktree-isolation-guard.cjs` (branch state) and `commit-identity-guard.cjs` (commit
+  attribution), not a merge into either — its own subject (the network and bypassing this project's own
+  gates) is disjoint from both, and unlike `worktree-isolation-guard.cjs` it fires for every session, not
+  only a dispatched execution role. Wired unconditionally.
+* **`vendored-file-write-fence.cjs`** (PreToolUse, `Write|Edit`) **denies** a `Write` or `Edit` call
+  whose `file_path` names a path `.claude/instructions.yml` lists — the harness's own file-tool
+  counterpart to the drift guard, stopping a hand edit to a vendored file before it ever lands rather
+  than only reporting the resulting drift after the fact. `.claude/instructions.yml` itself, and every
+  project-owned neighbour under `.claude/` it does not list, stay freely editable. Fails open on an
+  absent, unreadable or unparsable manifest, and on any unexpected payload. Wired unconditionally.
+* These twelve are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any project-specific hook beyond them is recorded in `project_params.md` ("Project-specific
   hooks"), including what it blocks.
 
@@ -636,6 +684,11 @@ still refuses regardless.
   each is the only thing standing in front of its own mutation (spawning the runaway `find`; a
   branch-mutating command against the shared checkout) — a gap in either is the underlying defect, not a
   cheap early catch.
+* `vendored-file-write-fence.cjs` is an early **detector** for the same "no hand edit to a vendored
+  file" property the project's own drift guard already polices as this property's boundary (a project
+  wiring the `tooling` layer runs it as a merge-gate CI job, `project_params.md` §4) — it stops the edit
+  from ever landing in the working tree at all, strictly earlier than the boundary, never a replacement
+  for it; a gap in it costs a live drift-guard failure to catch instead, never a silent bypass.
 * `session-hygiene.cjs` is a **boundary only for the path it actually gates** — an interactive session's
   `Skill` call, standing behind two textual detectors (the manifesto §8 preflight, each role's own
   `SKILL.md` §0). **A dispatched sub-session never calls `Skill` at all**, so the hook never fires for
@@ -839,25 +892,29 @@ the manual `/clear`-per-role flow stays valid.
     pass it on every concurrent dispatch. A dispatched role resolves its own PAT via `git`
     (`field-notes.md` §7), so the credential half of the old harness-worktree caveat no longer
     disqualifies it.
-  * **What a harness-created worktree still cannot carry in: the git-ignored `agent_config.md`**
-    (`communication_language`) — no `git`-resolvable fallback exists for it. **A role dispatched this way
-    falls back to English**, the named consequence of choosing `isolation: "worktree"`. A project
-    unwilling to accept an English-only dispatched role uses the manual recipe instead.
+  * **What a harness-created worktree carries in beyond tracked content: whatever the project's own
+    `.worktreeinclude` lists — verified empirically, not merely read from the harness's own
+    documentation; format and mechanics: `field-notes.md` §7.** A project that ships one at its
+    repository root gets those git-ignored files — chiefly
+    `agent_config.md` (`communication_language`) — copied into every worktree the harness creates, no
+    dispatch-time step required. **A project that has not adopted `.worktreeinclude` still falls back
+    to English** for `communication_language` specifically — no `git`-resolvable fallback exists for
+    it either way, so the file is the only route that carries it in. A project unwilling to accept the
+    English fallback either adopts `.worktreeinclude` or escalates to the user (`manifesto.md` §3) —
+    never an improvised manual worktree of its own.
   * **A harness-created worktree may not be checked out on the Task branch at all — it can land on a
     placeholder branch of the harness's own naming instead**, when the Task branch is already held by
     another worktree (most commonly a still-live earlier round's own worktree for the same Task). This
     is a general git constraint (`field-notes.md` §7), not a defect of this mechanism. Work through it
     via the recipe there: a local branch created from the fetched remote tip, never a checkout of the
     Task branch itself, and never a reach into the other worktree.
-  * **Where the harness does not support it at all**, the manual recipe stands: whoever prepares the
-    worktree runs `git worktree add` and copies in the git-ignored files a dispatched role reads before
-    dispatch — the role's own PAT (no longer strictly needed, but harmless) plus `agent_config.md` —
-    never the secrets directory wholesale.
-  * **Confirming isolation, mechanically, before the batch:** either the dispatch call named `isolation:
-    "worktree"` for every item, or (manual recipe) `git worktree list` names a distinct worktree for
-    every item about to dispatch. An item satisfying neither does not enter the batch.
-    `worktree-isolation-guard.cjs` (§10) is the mechanical backstop behind this precondition, not a
-    substitute for checking it here.
+  * **Where a harness does not support `isolation: "worktree"` at all**, that is an escalation to the
+    user (`manifesto.md` §3), never an improvised `git worktree add` of its own — see `field-notes.md`
+    §7 for the measured reasons no manual fallback is offered.
+  * **Confirming isolation, mechanically, before the batch:** the dispatch call named `isolation:
+    "worktree"` for every item about to run concurrently. An item this cannot be confirmed for does not
+    enter the batch. `worktree-isolation-guard.cjs` (§10) is the mechanical backstop behind this
+    precondition, not a substitute for checking it here.
   * Where a project's gate command is broader than a Task's own surface (a reactor-wide build, a full
     test suite), every item in a run contends for whatever that gate touches — the common case, not an
     exotic one. The parallelism cap is a project parameter (`project_params.md`, "Branching &
@@ -945,8 +1002,51 @@ the manual `/clear`-per-role flow stays valid.
   **protected** ref (so an execution identity cannot cut a release alone) is recorded the same way.
 * **Who pushes to the release branch.** Where the release branch is protected above an execution role's
   own identity (`project_params.md`), a role dispatched for a checklist step that commits there (steps
-  2, 3, 4, 9) commits and returns without pushing — told so before it starts. **The Architect performs
-  that push.** Where no such protection exists, this is inert and every role pushes its own commits.
+  2, 3, 4, 9, and the adoption-notes-assembly point below) commits and returns without pushing — told so
+  before it starts. **The Architect performs that push.** Where no such protection exists, this is inert
+  and every role pushes its own commits.
+* **Adoption-notes assembly happens on the release branch, before step 6 — never inside step 9 — where
+  the project keeps that channel at all** (`project_params.md`'s adoption-notes-channel value). The file
+  records a decision a consumer must make (`task-close.md`'s adoption-entry answer), and it is a real
+  file in the repository (e.g. `adoption/v<X.Y.Z>.md`) — committing it needs a branch to commit it on.
+  Step 8's reconciliation runs after step 6 merges the release branch to the default branch; on a
+  consumer with `remove_source_branch_after_merge` on, that branch is already gone by then, so a step
+  that waited for step 8 before writing the file would have nothing left to write it on (found this way,
+  empirically, on a release whose branch happened to survive only because it was separately protected).
+  The fix is not "reconcile earlier" — step 8's git-truth confirmation genuinely cannot run before the
+  merge it confirms — it is assembling the file at the one point in the checklist where the release's
+  *content* is already final even though step 8's bookkeeping has not run yet: **step 5 does not let
+  step 6 open until the release branch's own pipeline is green with nothing further queued for it**, so
+  by that point every Task shipping in this release — including every "fix now" bug landed mid-triage —
+  is already closed with a finalized report. Assemble the file there: walk the milestone's currently
+  closed Tasks, read each one's recorded adoption-entry answer (`task-close.md` — a consumer vendoring
+  `tooling` reads it back via `report_get`'s `adoptionEntryText`), and where at least one collected entry
+  is non-empty, write/extend the file **on the release branch**, so it merges into the default branch as
+  part of step 6's own MR like every other release-branch commit, rather than needing a merge target of
+  its own that step 6 has already destroyed. Where the decision can only be acted on by running
+  something, the entry carries that command verbatim. Where none is non-empty, the file stays absent —
+  the normal, majority case, never a gap a CI job needs to assert against. **Confirmed mechanically, not
+  by counting:** run `tooling/milestone-reconcile-adoption.sh` (against the milestone title) before this
+  bullet is done — the sibling of step 8's own `tooling/milestone-reconcile.sh`, comparing this same set
+  of recorded adoption-entry answers against the file just assembled, so a Task's answer never silently
+  fails to make it in (the incident that motivated this bullet: 18 recorded, 1 in the file, caught only
+  by a human who happened to count). **This bullet is not done while that script's undercount check
+  blocks, unless every entry the count reports missing is explicitly justified** — the identical escape
+  step 8 already gives its own blocking lists ("unless every remaining entry is explicitly justified").
+  The ordinary, expected cause of an undercount is a legitimate CONSOLIDATION — several recorded entries
+  folded by the Tech-Writer into one `## ` section for readability, never by itself a silently-dropped
+  answer — versus a genuine gap; see the script's own header for a worked example and for why the
+  reverse direction (more sections than recorded entries) stays purely informational and never gates
+  this bullet at all. Assembled by **Tech-Writer**; reviewed by the **Architect**, same as the release
+  notes below. A project keeping no such channel skips this bullet, same as any other step named here
+  that does not apply (`workflow_overrides.md` §12).
+  **A Task whose adoption entry is recorded only after the release branch has already merged** — a
+  report finalized late, or an item step 8's reconciliation later sweeps INTO the milestone that this
+  assembly pass never saw — is never retrofitted into the file just merged and tagged: editing a release
+  already cut to add a footnote rewrites that release's own history for no real gain. It ships in the
+  **next** release's adoption-notes file instead, with a one-line note naming which version actually
+  carried its code — the same tolerance step 8 already extends to a Task whose citizenship in a release
+  does not perfectly match the branch it happened to land on.
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document, and re-check the merge-gate
@@ -969,7 +1069,12 @@ the manual `/clear`-per-role flow stays valid.
      * **defer to a later release** — next milestone, or none.
      Re-run the release branch's pipeline after every such merge; step 6 does not open on a red release
      branch.
-  6. open the MR and merge it to the default branch — **Architect**
+  6. open the MR and merge it to the default branch — **Architect**. Mirroring step 5's own gate just
+     above: step 6 does not open until the adoption-notes-assembly bullet above is done — including its
+     own `tooling/milestone-reconcile-adoption.sh` confirmation and, where it fires, that check's
+     documented explicit-justification override — never performed as a side-effect of this step, and
+     never skipped as mere descriptive context above it. A project keeping no adoption-notes channel
+     skips this gate the same way it skips the bullet itself (`workflow_overrides.md` §12).
   7. tag `v<X.Y.Z>` — **Architect**
   8. create the milestone `v<X.Y.Z>` (or rename the pre-created best-guess one, preserving its
      assignments), then **reconcile** it against git truth, both directions: sweep-assign it to every
@@ -1019,23 +1124,11 @@ the manual `/clear`-per-role flow stays valid.
      strictest channel** — where any channel mints its Release from the tag message, assembly and review
      happen before step 7 for every channel alike, never done twice.
 
-     **The same step also settles a project's adoption-notes channel, where it keeps one** — a second,
-     narrower artifact, never a rename of the first: one file per release (e.g. `v<X.Y.Z>.md`, directory
-     per `project_params.md`), holding one entry per shipped item that gives a consumer something to
-     actively decide — never a restatement of what merely changed. Where the decision can only be acted
-     on by running something, the entry carries that command verbatim. Walk the reconciled milestone's
-     closed Tasks and read each one's recorded adoption-entry answer (`task-close.md` — a consumer
-     vendoring `tooling` reads it back via `report_get`'s `adoptionEntryText`): a Task that introduced a
-     consumer-facing knob records, at its own close, either the drafted entry text or an explicit "no
-     entry needed" with reason. **This step collects those answers; it never authors one from the diff
-     itself.** Where at least one collected entry is non-empty, create/extend the file; where none is,
-     the file stays absent — the normal, majority case, never a gap a CI job needs to assert against.
-     **Keep the two artifacts distinguishable:** release notes are prose about what changed, grouped for
-     readability; an adoption entry is a decision the consumer must make, with an explicit consequence
-     for ignoring it. Assembly of both is the same Tech-Writer dispatch, from the same reconciled
-     milestone; review of both is the Architect's, before either is published. A project keeping no such
-     channel skips this paragraph, same as any other step named here that does not apply
-     (`workflow_overrides.md` §12).
+     **Keep this distinguishable from the project's adoption-notes channel, where it keeps one** — a
+     second, narrower artifact, never a rename of this one: release notes are prose about what changed,
+     grouped for readability, sourced and assembled here; an adoption entry is a decision the consumer
+     must make, with an explicit consequence for ignoring it, assembled **earlier, on the release
+     branch, before step 6** — see the "Adoption-notes assembly" bullet above, not this step.
   10. publish/deploy, per `project_params.md` — gated by the expensive-tier dependency above.
 * Steps that do not apply (no version file, nothing to build/publish, no milestones) are recorded as
   such in `workflow_overrides.md` §12 — skipped silently, they become an unmeasurable checklist nobody

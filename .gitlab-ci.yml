@@ -1321,70 +1321,154 @@ check-hooks-wired-test:
   script:
     - sh tests/check-hooks-wired.test.sh
 
-# revendor-rehearsal (#392) — rehearses this repository's own NEXT re-vendor
-# from local HEAD, in CI, before any tag is cut: runs the REAL bootstrap.sh
-# against a scratch target seeded from THIS commit (never a tag), then runs
-# the drift guard and the check-hooks-wired oracle against the resulting
-# copy — the same two checks a downstream consumer's own freshly-vendored
-# tree is held to, exercised here a tag early. This is what closes the gap
-# #391 measured by hand: a new tooling/ guard gets wired into
-# .claude/settings.json and added to the source tree in the same commit,
-# but the vendored copy that would let this repository's OWN sessions (and
-# these very two checks) exercise it does not exist until the next
-# deliberate re-vendor — so the guard that would have caught #391's own two
-# dangling references (git-bans-guard.cjs, vendored-file-write-fence.cjs)
-# stayed silent for exactly as long as that gap. Running check-hooks-wired
-# against the rehearsal copy (never this repository's own real tree, which
-# runs its hooks from SOURCE since #392 — see that script's own header) is
-# what keeps this rehearsal covering exactly what the repoint took away:
-# without it, this job would only prove the BYTES vendor cleanly, never
-# that a freshly-bootstrapped consumer's own .claude/settings.json actually
-# wires back up. The scratch target's own .mcp.json is seeded from this
-# repository's REAL, committed one and committed there BEFORE bootstrap.sh
-# runs (bootstrap.sh's own gitlab-fence arming decision reads a target's
-# COMMITTED .mcp.json, never a working-tree copy or the same run's own
-# generated one — see bootstrap.sh's own mcpJsonCommitted() header) so the
-# rehearsal arms gitlab-fence.cjs/gitlab-secrets-file-fence.cjs exactly like
-# this repository's own real vendored tree does; skipping this step would
-# leave those two files (plus their gitlab-host-discovery.cjs dependency)
-# permanently, spuriously orphan_on_disk on every run for a reason that is
-# not a re-vendor defect at all — and a red this job trains every reader to
-# ignore on sight is exactly the failure mode this rehearsal exists to
-# prevent (the identical principle instructions-drift.sh's own header states
-# for the CRLF false positive). No tag is cut, no branch is created, this
-# repository's own working copy is never touched — the scratch target and
-# its throwaway commit are discarded with mktemp -d's own directory when the
-# job ends; the commit's own identity is local-only, never pushed anywhere,
-# so it needs no role identity from project_params.md §7. Needs bash, git
-# and node — already present on agent-core-ci:1, no per-job apk add for
-# those — plus coreutils specifically for the drift guard: measured
-# directly, agent-core-ci:1's own `sha256sum` is BusyBox's, which has no
-# `--strict` flag at all (instructions-drift.sh's own check 1 relies on
-# GNU coreutils' `sha256sum -c --strict`, the same real dependency the
-# sibling `instructions-drift` job already declares by running on a bare
-# `alpine:3.20` image with `apk add --no-cache coreutils git` rather than
-# assuming any image already has it) — installed here the identical way,
-# right before the drift guard runs, rather than switching this job's own
-# base image away from agent-core-ci:1 (still needed for bash/node/git
-# throughout the rest of this same script). No token, no network, no
-# secret beyond this one package fetch (bootstrap.sh itself reads this
-# commit's own tree via `git show`, never a remote).
+# revendor-rehearsal (#392, rewritten #405) — rehearses the path a REAL
+# consumer actually takes on a re-sync: sync-instructions.sh -> apply.sh ->
+# bootstrap.sh, never bootstrap.sh called directly (that skipped two whole
+# layers — see #405's own measurement of why the pre-#405 version of this
+# job caught none of #405's three defects). The target this rehearsal lands
+# on is a scratch consumer already vendored at a REAL previous tag — not an
+# empty `mktemp -d` + `git init` (a FIRST vendor, a different, much less
+# demanding code path) — with its files already `git add -A`'d and committed
+# BEFORE sync-instructions.sh ever runs, exactly like a real consumer's
+# checkout. Crucially, this job contains no `git add -A` of its own anywhere
+# near the drift check: that line, sitting immediately before the check in
+# the pre-#405 version of this job, was itself the defect — it hand-performed
+# the exact remedy `tooling/apply.sh` omits (#405 defect 1), so the job was
+# green because it substituted for the bug rather than exercising it.
+#
+# PREVIOUS_TAG is the second-most-recent published release tag (`git tag
+# --sort=-v:refname`, second line) — never hardcoded, so this job keeps
+# testing "a consumer one release behind the one about to ship" as new tags
+# land, with no per-release edit here. Right now that resolves to v2.0.6,
+# which is not an arbitrary choice: v2.0.6 -> v2.0.7 is a REAL historical
+# release that added exactly six new vendored files — verified by diffing
+# the v2.0.6 and v2.0.7 tags' own `.claude/instructions.yml` MANIFESTS
+# (`git show <tag>:.claude/instructions.yml`, path column, sorted, `comm
+# -13`): `.claude/templates/.worktreeinclude`,
+# `.claude/tooling/check-hooks-wired.cjs`,
+# `.claude/tooling/hooks/git-bans-guard.cjs`,
+# `.claude/tooling/hooks/vendored-file-write-fence.cjs`,
+# `.claude/tooling/milestone-reconcile-adoption-outcome.cjs`,
+# `.claude/tooling/milestone-reconcile-adoption.sh`. Diffing the two tags'
+# `.claude/` TREES instead (rather than their manifests) is off by one and
+# misleads either direction — a tag's own `.claude/` tree still records the
+# PREVIOUS tag's vendored content, the one-tag lag `workflow_overrides.md`
+# §12 documents — which is exactly how two independent tree-diff reads in
+# one review round produced two different wrong counts (seven, then one)
+# before the manifest-diff above settled it. The manifest, not the tree, is
+# the vendored set by definition — the exact "a release that adds a new
+# vendored file" oracle case #405 asks for (defect 1's own trigger: a
+# brand-new path is untracked at the point `instructions-drift.sh`'s
+# `git ls-files`-based check runs, an existing modified-but-already-tracked
+# path is not). This job does not special-case that scenario — it falls out
+# of picking a real tag old enough to differ, which a "one tag behind"
+# scratch consumer genuinely can be.
+#
+# The scratch consumer's OWN `.claude/settings.json` is NOT taken from
+# PREVIOUS_TAG's real history (at v2.0.6 it still pointed at the canonical
+# `.claude/tooling/hooks/...` path — the #392 repoint didn't exist yet) but
+# copied from THIS repository's own CURRENT, real, hand-repointed
+# `.claude/settings.json` (`tooling/hooks/...`, AGENTS.md Part 2 §1): that is
+# what actually reproduces #405 defect 2's precondition — a consumer that
+# already applied its own deliberate hook-source decision on top of an older
+# vendored pin. Using PREVIOUS_TAG's own unmodified settings.json here would
+# make defect 2 unreachable by construction (nothing pre-vendored to
+# clobber).
+#
+# `tooling/` (source-mode's own anchor, see check-hooks-wired.cjs's own
+# header on `--source-hooks-dir`) is copied from THIS job's own CURRENT
+# checkout, never from PREVIOUS_TAG's snapshot: unlike `.claude/` (the
+# vendored COPY, genuinely frozen at whatever tag a consumer last synced),
+# `tooling/` is this repository's live SOURCE tree — it is not "vendored"
+# into itself at all, so there is no sense in which it could be "one tag
+# behind". Measured directly: seeding it from PREVIOUS_TAG instead makes
+# check-hooks-wired.cjs fail two genuine `missing_on_disk` findings for
+# git-bans-guard.cjs/vendored-file-write-fence.cjs — both landed in
+# `tooling/hooks/` after v2.0.6, so an already-repointed settings.json
+# (copied from HEAD, referencing all 13 of today's hooks) naming them
+# against a v2.0.6-era `tooling/hooks/` is an internally inconsistent
+# fixture, not a real consumer state.
+#
+# The manifest's `# source:` line is rewritten, once, before the seed commit,
+# to a `file://` URL naming THIS job's own checkout ($CI_PROJECT_DIR) —
+# sync-instructions.sh's host_of() carve-out for that scheme (#405) exists
+# for exactly this: no network dependency on the real (public-mirror or
+# self-hosted) source URL, and the tag being "released" is a local-only git
+# tag (`v99.99.99`, never pushed) on this job's own HEAD, so the
+# rehearsal always exercises the exact commit under test, never a stale
+# clone of it. The tag MUST be version-shaped (rework #405 r1): apply.sh's
+# collect_adoption_notes() filters adoption/vX.Y.Z.md files via
+# version_gt()/version_le(), both `sort -V`-based; a prose tag like the
+# previous `rehearsal-under-test` sorts lexically BEFORE every real vX.Y.Z
+# string, so the range check is vacuously false and the block always prints
+# "No adoption notes" regardless of what is actually in range — the exact
+# defect shape #405 exists to remove. `v99.99.99` sorts after every real
+# release tag this repository will plausibly ever cut, so the range
+# comparison is genuine.
+#
+# AGENT_CORE_SYNC_DRY_RUN=1 (#405) is the bounding mechanism: sync-
+# instructions.sh runs entirely unmodified in its resolve/clone/apply logic
+# — including the real apply.sh, the real bootstrap.sh, the real drift-guard
+# self-check — and stops on its own, by design, immediately after capturing
+# apply.sh's output, before the push-URL branch probe, before `git push`,
+# before the merge-request REST call. No AGENT_CORE_SYNC_TOKEN is read or
+# required in this mode; no branch is ever pushed anywhere and no MR is ever
+# opened — this repository's own real tracker and repository are untouched
+# by this job, exactly as the pre-#405 version of this job already promised
+# and, unlike that version, this one actually keeps by running the real
+# entry point under a real, documented bound rather than a reduced stand-in.
+#
+# check-hooks-wired.cjs still runs against the rehearsal copy (never this
+# repository's own real tree, which runs its hooks from SOURCE since #392)
+# for the same reason #392 wired it here originally: proving the vendored
+# copy's own settings.json wiring actually resolves, not merely that the
+# bytes vendor cleanly.
+#
+# `GIT_DEPTH: "0"` (full history) is required here, unlike most jobs in this
+# file: PREVIOUS_TAG resolution and `git worktree add --detach <tag>` both
+# need every tag reachable locally, which the pipeline's default shallow
+# checkout does not guarantee — same reasoning as `closing-keyword-guard`'s
+# own identical override just above.
+#
+# Needs bash, git and node — already present on agent-core-ci:1, no per-job
+# apk add for those — plus coreutils specifically for the drift guard:
+# measured directly, agent-core-ci:1's own `sha256sum` is BusyBox's, which
+# has no `--strict` flag at all (instructions-drift.sh's own check 1 relies
+# on GNU coreutils' `sha256sum -c --strict`, the same real dependency the
+# sibling `instructions-drift` job already declares) — installed here the
+# identical way, right before the drift guard runs, rather than switching
+# this job's own base image away from agent-core-ci:1 (still needed for
+# bash/node/git throughout the rest of this same script). No token, no
+# secret; the only network-shaped call left (the local `file://` clone) is
+# same-host filesystem access to this job's own checkout, not a real remote.
 revendor-rehearsal:
   stage: verify
   interruptible: true
   image: agent-core-ci:1
+  variables:
+    GIT_DEPTH: "0"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
+    - PREVIOUS_TAG="$(git tag --sort=-v:refname -l 'v[0-9]*.[0-9]*.[0-9]*' | sed -n '2p')"
+    - '[ -n "$PREVIOUS_TAG" ] || { echo "ERROR - could not resolve a second-latest release tag to rehearse from" >&2; exit 1; }'
+    - echo "Rehearsing a re-vendor from $PREVIOUS_TAG to HEAD ($CI_COMMIT_SHA)"
+    - OLD_TREE_DIR="$(mktemp -d)"
+    - git worktree add --detach -q "$OLD_TREE_DIR" "$PREVIOUS_TAG"
     - REHEARSAL_DIR="$(mktemp -d)"
     - git init -q "$REHEARSAL_DIR"
-    - cp .mcp.json "$REHEARSAL_DIR/.mcp.json"
-    - git -C "$REHEARSAL_DIR" add .mcp.json
-    - git -C "$REHEARSAL_DIR" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m "rehearsal - seed .mcp.json (never pushed)"
-    - bash bootstrap.sh --target "$REHEARSAL_DIR" --tag HEAD --layers core,tooling
-    - cd "$REHEARSAL_DIR"
-    - git add -A
+    - cp -r "$OLD_TREE_DIR/.claude" "$REHEARSAL_DIR/.claude"
+    - cp "$OLD_TREE_DIR/.mcp.json" "$REHEARSAL_DIR/.mcp.json"
+    - git worktree remove --force "$OLD_TREE_DIR"
+    - cp -r tooling "$REHEARSAL_DIR/tooling"
+    - cp .claude/settings.json "$REHEARSAL_DIR/.claude/settings.json"
+    - 'sed -i "s|^# source:.*|# source: file://$CI_PROJECT_DIR|" "$REHEARSAL_DIR/.claude/instructions.yml"'
+    - git -C "$REHEARSAL_DIR" add -A
+    - git -C "$REHEARSAL_DIR" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m "rehearsal - seed a consumer vendored at $PREVIOUS_TAG, with this project's own hook-source repoint already applied and its manifest source pointed at this job's own checkout (never pushed)"
+    - git tag -f v99.99.99 HEAD
     - apk add --no-cache coreutils >/dev/null
+    - cd "$REHEARSAL_DIR"
+    - AGENT_CORE_TAG=v99.99.99 AGENT_CORE_SYNC_DRY_RUN=1 bash "$CI_PROJECT_DIR/tooling/sync-instructions.sh"
     - sh .claude/tooling/instructions-drift.sh
     - node .claude/tooling/check-hooks-wired.cjs
 
@@ -1471,7 +1555,7 @@ instructions-drift-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.0.6). Anything written INSIDE this block is
+# layer (currently agent-core@v2.0.7). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

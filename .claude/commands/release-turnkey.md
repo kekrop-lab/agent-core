@@ -3,7 +3,7 @@ model: opus
 description: Human gate — run a milestone's remaining open work to completion by the existing dispatch/close machinery, then drive the §12 release checklist and cut the tag, in one authorization. Stops instead of cutting whenever anything is left parked, and asks instead of cutting whenever a follow-up surfaced during the run or an item was added to the milestone mid-run.
 argument-hint: [vX.Y.Z milestone, required]
 ---
-<!-- VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core -->
 
 # /release-turnkey
 
@@ -143,10 +143,11 @@ Read `.claude/workflow.md` §12 and follow it exactly as written, step by step, 
 command removes the human pause between the phases, never the procedure itself, exactly as `/turnkey`
 removes the pause between `/dispatch` and `/close` without touching either one's own steps. That includes
 step 3's DevOps dispatch (version single-sourcing), step 4's DevOps-reported release-verification proof,
-step 5's expensive-tier triage on the release branch, step 9's Tech-Writer dispatch (release notes and,
-where the project keeps one, the adoption-notes collection) and — **non-negotiable, never shortened** —
-step 8's mechanically-confirmed milestone reconciliation: an incomplete milestone reads exactly like a
-complete one, which is the whole reason step 8 runs a script instead of trusting recollection.
+step 5's expensive-tier triage on the release branch, the adoption-notes-assembly bullet that runs on the
+release branch once step 5 is green and before step 6 opens (where the project keeps that channel), step
+9's Tech-Writer dispatch (release notes) and — **non-negotiable, never shortened** — step 8's
+mechanically-confirmed milestone reconciliation: an incomplete milestone reads exactly like a complete
+one, which is the whole reason step 8 runs a script instead of trusting recollection.
 **Composition, not duplication:** this command references `.claude/workflow.md` §12 for every one of its
 ten steps and restates none of them — the same pointer-composition
 `.claude/commands/sync-instructions-turnkey.md` uses for `/sync-instructions` ("Do not copy that block

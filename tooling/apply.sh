@@ -22,12 +22,30 @@
 #      script never re-implements the copy/hash/manifest logic, and never
 #      duplicates the CI/settings.json wiring bootstrap.sh performs for the
 #      `tooling` layer.
-#   4. Verifies the result with the vendored drift guard (when the `tooling`
-#      layer is part of the sync), so a broken sync is caught here rather than
-#      in the consumer's pipeline.
-#   5. Commits the result on that branch, with an English commit message. Only
-#      reached once there is something to commit — an already-up-to-date
-#      target exits earlier, silently (see step 6 below).
+#   4. Stages the result (`git add -A`) and THEN verifies it with the
+#      vendored drift guard (when the `tooling` layer is part of the sync),
+#      so a broken sync is caught here rather than in the consumer's
+#      pipeline. **Staging before verifying is a deliberate ordering, not an
+#      incidental one (Task #405) — see this step's own inline comment for
+#      the full "what does this check actually verify" decision:
+#      `instructions-drift.sh` enumerates the vendored set via `git
+#      ls-files`, which only ever sees TRACKED paths; a target already
+#      vendored at a previous tag that gains even one brand-new file at this
+#      one is untracked at this exact point unless staged first. Checking
+#      the STAGED tree — "the tree as it is about to be committed" — is the
+#      one reading that can never diverge from what step 5 actually commits
+#      a moment later; checking the raw post-bootstrap working tree instead
+#      ("the tree as vendored", the other candidate reading) would need its
+#      own separate, non-`git`-based file walk to see an untracked path,
+#      duplicating `git ls-files`'s own logic for no benefit. Before #405 this
+#      script ran the guard BEFORE staging, so a first-ever re-vendor that
+#      added even one new file failed here with a file-list-drift error and
+#      nothing committed, on every release that shipped a new vendored file.
+#   5. Commits the ALREADY-STAGED result on that branch (no second `git add`
+#      needed — step 4 already staged the exact tree this commits), with an
+#      English commit message. Only reached once there is something to
+#      commit — an already-up-to-date target exits earlier, silently (see
+#      step 6 below).
 #   6. Prints, to stdout, the agent-core adoption notes (adoption/vX.Y.Z.md,
 #      never vendored — see docs/reference.md) covering the range just
 #      applied: every version strictly greater than the target's previous pin
@@ -281,20 +299,30 @@ BOOTSTRAP_ARGS=(--target "$TARGET" --layers "$LAYERS" --tag "$TAG" --source "$SO
 [ -n "$SOURCE_URL_ARG" ] && BOOTSTRAP_ARGS+=(--source-url "$SOURCE_URL_ARG")
 bash "$BOOTSTRAP" "${BOOTSTRAP_ARGS[@]}"
 
-# --- 4. Self-check with the vendored drift guard --------------------------
-# Same script the consumer's pipeline runs; running it here means a bad sync
-# fails at the point it was produced instead of in CI.
+# --- 4. Stage, THEN self-check with the vendored drift guard --------------
+# Staged FIRST, deliberately (Task #405) — see this script's own header,
+# step 4, for the full "what does this check actually verify" decision: this
+# checks the tree AS IT WILL BE COMMITTED (the staged index), never the raw
+# post-bootstrap working tree. instructions-drift.sh enumerates the vendored
+# set via `git ls-files`, which only ever sees TRACKED paths — a target
+# already vendored at a previous tag that gains even one brand-new file at
+# this one is untracked at this exact point unless staged first, and the
+# guard fails a false "file-list drift" on every single such release. The
+# tree was clean before bootstrap.sh ran (checked above), so everything
+# staged here is the sync and nothing else.
+git -C "$TARGET" add -A
+
 DRIFT_GUARD="$TARGET/.claude/tooling/instructions-drift.sh"
 if [ -f "$DRIFT_GUARD" ]; then
   echo "== self-check: running the vendored drift guard in $TARGET =="
   if ! ( cd "$TARGET" && sh .claude/tooling/instructions-drift.sh ); then
     # Be explicit about the state left behind: the vendored files are already
-    # written and the branch is already created, so the operator is looking at
-    # a dirty tree that this script will NOT commit.
+    # written AND staged (this script now stages before running this check,
+    # Task #405), and the branch is already created, so the operator is
+    # looking at a dirty-but-staged tree that this script will NOT commit.
     echo "ERROR: the drift self-check failed after vendoring — nothing was committed." >&2
     echo "       $TARGET is left with the new files on branch $BRANCH (dirty tree)." >&2
-    echo "       Some of those files (the executable ones — bootstrap.sh's" >&2
-    echo "       'git add --chmod=+x') are already STAGED in the index, not just" >&2
+    echo "       Every changed/new file is already STAGED in the index, not just" >&2
     echo "       written to disk: 'git checkout -- .' / 'git clean -fd' does NOT" >&2
     echo "       unstage them and will silently leave the sync behind." >&2
     echo "       Inspect the diff above: a file listed as unexpected is usually a" >&2
@@ -307,11 +335,7 @@ if [ -f "$DRIFT_GUARD" ]; then
   fi
 fi
 
-# --- 5. Commit ------------------------------------------------------------
-# The tree was clean before bootstrap.sh ran, so everything staged here is the
-# sync and nothing else.
-git -C "$TARGET" add -A
-
+# --- 5. Commit (the tree already staged by step 4 above) -------------------
 if git -C "$TARGET" diff --cached --quiet; then
   echo "Already in sync with agent-core@$TAG — nothing to commit (branch $BRANCH)."
   exit 0

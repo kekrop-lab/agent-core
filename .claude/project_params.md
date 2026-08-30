@@ -431,7 +431,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "bash tests/bootstrap-target-resolution.test.sh"
     ],
-    "successSignature": "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched)"
+    "successSignature": "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched + #405 a non-canonically-repointed hook (array-shaped and subagentStatusLine alike) survives a re-vendor byte-identical and is named in a summary line, while a co-existing already-canonical hook in the SAME run still gets refreshed)"
   },
   {
     "job": "bootstrap-mcp-json-test",
@@ -640,15 +640,25 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     ],
     "rules": "mr",
     "command": [
+      "PREVIOUS_TAG=\"$(git tag --sort=-v:refname -l 'v[0-9]*.[0-9]*.[0-9]*' | sed -n '2p')\"",
+      "'[ -n \"$PREVIOUS_TAG\" ] || { echo \"ERROR - could not resolve a second-latest release tag to rehearse from\" >&2; exit 1; }'",
+      "echo \"Rehearsing a re-vendor from $PREVIOUS_TAG to HEAD ($CI_COMMIT_SHA)\"",
+      "OLD_TREE_DIR=\"$(mktemp -d)\"",
+      "git worktree add --detach -q \"$OLD_TREE_DIR\" \"$PREVIOUS_TAG\"",
       "REHEARSAL_DIR=\"$(mktemp -d)\"",
       "git init -q \"$REHEARSAL_DIR\"",
-      "cp .mcp.json \"$REHEARSAL_DIR/.mcp.json\"",
-      "git -C \"$REHEARSAL_DIR\" add .mcp.json",
-      "git -C \"$REHEARSAL_DIR\" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m \"rehearsal - seed .mcp.json (never pushed)\"",
-      "bash bootstrap.sh --target \"$REHEARSAL_DIR\" --tag HEAD --layers core,tooling",
-      "cd \"$REHEARSAL_DIR\"",
-      "git add -A",
+      "cp -r \"$OLD_TREE_DIR/.claude\" \"$REHEARSAL_DIR/.claude\"",
+      "cp \"$OLD_TREE_DIR/.mcp.json\" \"$REHEARSAL_DIR/.mcp.json\"",
+      "git worktree remove --force \"$OLD_TREE_DIR\"",
+      "cp -r tooling \"$REHEARSAL_DIR/tooling\"",
+      "cp .claude/settings.json \"$REHEARSAL_DIR/.claude/settings.json\"",
+      "'sed -i \"s|^# source:.*|# source: file://$CI_PROJECT_DIR|\" \"$REHEARSAL_DIR/.claude/instructions.yml\"'",
+      "git -C \"$REHEARSAL_DIR\" add -A",
+      "git -C \"$REHEARSAL_DIR\" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m \"rehearsal - seed a consumer vendored at $PREVIOUS_TAG, with this project's own hook-source repoint already applied and its manifest source pointed at this job's own checkout (never pushed)\"",
+      "git tag -f v99.99.99 HEAD",
       "apk add --no-cache coreutils >/dev/null",
+      "cd \"$REHEARSAL_DIR\"",
+      "AGENT_CORE_TAG=v99.99.99 AGENT_CORE_SYNC_DRY_RUN=1 bash \"$CI_PROJECT_DIR/tooling/sync-instructions.sh\"",
       "sh .claude/tooling/instructions-drift.sh",
       "node .claude/tooling/check-hooks-wired.cjs"
     ],
@@ -707,7 +717,7 @@ Task numbers and the one-line why behind each job — history, not read by any c
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`

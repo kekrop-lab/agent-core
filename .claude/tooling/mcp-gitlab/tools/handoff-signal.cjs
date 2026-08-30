@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-signal.cjs — `handoff_signal` (#253). An execution role's
  * SINGLE tracker act (workflow.md §3): ADDS `handoff::done` to its own

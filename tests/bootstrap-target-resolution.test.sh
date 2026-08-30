@@ -669,6 +669,104 @@ if [ "$(cat "$SETTINGS_INVALID")" != "$INVALID_BEFORE" ]; then
     "settings.json content changed even though it was never valid JSON to begin with"
 fi
 
+# === Part D — a non-canonically-repointed hook survives a re-vendor
+# untouched (Task #405) ======================================================
+#
+# Before #405, upsert() matched an existing hook entry by MARKER alone (a
+# substring of `command`) and then unconditionally overwrote the WHOLE entry
+# — command (hence its path) included — with the canonical
+# `.claude/tooling/hooks/...` value. That is exactly what reverted this
+# repository's own #392 decision (AGENTS.md Part 2 §1: hooks run from
+# `tooling/hooks/...`, the SOURCE tree) on every self-re-vendor. The fix: an
+# existing entry is only refreshed when its OWN command already points at the
+# canonical path; found at any OTHER path, it is left completely untouched,
+# and named in a summary line — "genuinely absent, wire it" and "present at a
+# non-canonical path, leave it" must never be conflated. This case starts
+# from CANONICAL_CONTENT (a real first run's own output, Part C above) so the
+# "canonical path" baseline it repoints away from is never a hand-typed
+# lookalike.
+SETTINGS_REPOINTED="$WORK_DIR/settings-repointed.json"
+node -e '
+const fs = require("fs");
+const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+function repoint(command) {
+  return command.replace(
+    "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/",
+    "$CLAUDE_PROJECT_DIR/tooling/hooks/",
+  );
+}
+for (const key of Object.keys(data.hooks || {})) {
+  const groups = data.hooks[key];
+  if (!Array.isArray(groups)) continue;
+  for (const g of groups) {
+    if (!g || !Array.isArray(g.hooks)) continue;
+    for (const h of g.hooks) {
+      if (h && typeof h.command === "string" && h.command.includes("session-hygiene.cjs")) {
+        h.command = repoint(h.command);
+      }
+      // A second, already-canonical hook (glab-identity.cjs) is corrupted the
+      // SAME way Part C'"'"'s "genuine change" case corrupts session-hygiene.cjs
+      // — its statusMessage set to an obviously-wrong string — so this ONE run
+      // proves the repoint-detection above and the ordinary canonical-refresh
+      // path both fire correctly side by side, not just in isolation.
+      if (h && typeof h.command === "string" && h.command.includes("glab-identity.cjs")) {
+        h.statusMessage = "WRONG — corrupted by the test fixture";
+      }
+    }
+  }
+}
+if (data.subagentStatusLine && typeof data.subagentStatusLine.command === "string") {
+  data.subagentStatusLine.command = repoint(data.subagentStatusLine.command);
+}
+fs.writeFileSync(process.argv[2], JSON.stringify(data, null, 2) + "\n");
+' "$SETTINGS_VALCOMPARE_BASE" "$SETTINGS_REPOINTED"
+REPOINTED_SESSION_HYGIENE_BEFORE="$(node -e '
+const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+for (const g of data.hooks.PreToolUse) for (const h of g.hooks) if (h.command.includes("session-hygiene.cjs")) console.log(h.command);
+' "$SETTINGS_REPOINTED")"
+REPOINTED_SUBAGENT_BEFORE="$(node -e '
+console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).subagentStatusLine.command);
+' "$SETTINGS_REPOINTED")"
+case "$REPOINTED_SESSION_HYGIENE_BEFORE" in
+  *'/tooling/hooks/session-hygiene.cjs"'*) : ;;
+  *) fail "repointed setup: session-hygiene.cjs fixture must actually be at the non-canonical path" "got: $REPOINTED_SESSION_HYGIENE_BEFORE" ;;
+esac
+case "$REPOINTED_SESSION_HYGIENE_BEFORE" in
+  *'.claude/tooling/hooks/session-hygiene.cjs'*) fail "repointed setup: fixture must not accidentally still carry the canonical path too" "got: $REPOINTED_SESSION_HYGIENE_BEFORE" ;;
+  *) : ;;
+esac
+
+run_arming_check "$SETTINGS_REPOINTED" "$TARGET_VALCOMPARE" "$WORK_DIR" >/dev/null
+
+assert_contains "repointed: summary names session-hygiene.cjs as left untouched" \
+  "session-hygiene.cjs" "$(grep -F 'left untouched (already wired to a non-canonical path' "$LAST_ARMING_OUT_FILE" || true)"
+assert_contains "repointed: summary names subagent-status-line.cjs as left untouched" \
+  "subagent-status-line.cjs" "$(grep -F 'left untouched (already wired to a non-canonical path' "$LAST_ARMING_OUT_FILE" || true)"
+
+REPOINTED_SESSION_HYGIENE_AFTER="$(node -e '
+const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+for (const g of data.hooks.PreToolUse) for (const h of g.hooks) if (h.command.includes("session-hygiene.cjs")) console.log(h.command);
+' "$SETTINGS_REPOINTED")"
+if [ "$REPOINTED_SESSION_HYGIENE_AFTER" != "$REPOINTED_SESSION_HYGIENE_BEFORE" ]; then
+  fail "repointed: session-hygiene.cjs's own command must survive a re-vendor byte-identical" \
+    "before: $REPOINTED_SESSION_HYGIENE_BEFORE / after: $REPOINTED_SESSION_HYGIENE_AFTER — the non-canonical path was silently reverted"
+fi
+
+REPOINTED_SUBAGENT_AFTER="$(node -e '
+console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).subagentStatusLine.command);
+' "$SETTINGS_REPOINTED")"
+if [ "$REPOINTED_SUBAGENT_AFTER" != "$REPOINTED_SUBAGENT_BEFORE" ]; then
+  fail "repointed: subagentStatusLine's own command must survive a re-vendor byte-identical" \
+    "before: $REPOINTED_SUBAGENT_BEFORE / after: $REPOINTED_SUBAGENT_AFTER — the non-canonical path was silently reverted"
+fi
+
+REPOINTED_GLAB_STATUS_AFTER="$(node -e '
+const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+for (const g of data.hooks.PreToolUse) for (const h of g.hooks) if (h.command.includes("glab-identity.cjs")) console.log(h.statusMessage);
+' "$SETTINGS_REPOINTED")"
+assert_not_contains "repointed: the co-existing ALREADY-canonical hook (glab-identity.cjs) still gets refreshed" \
+  "WRONG" "$REPOINTED_GLAB_STATUS_AFTER"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -676,4 +774,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched)"
+echo "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched + #405 a non-canonically-repointed hook (array-shaped and subagentStatusLine alike) survives a re-vendor byte-identical and is named in a summary line, while a co-existing already-canonical hook in the SAME run still gets refreshed)"

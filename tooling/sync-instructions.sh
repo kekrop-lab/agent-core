@@ -58,6 +58,20 @@
 # effective layer set with the new layer added — `--layers` is a set, not an
 # addition, so a partial invocation would prune every layer already vendored.
 #
+# AGENT_CORE_SYNC_DRY_RUN (Task #405) — rehearsal/bounding mode, unset for
+# both real entry points (the CI sync-button job, the local slash command).
+# Exists so revendor-rehearsal (.gitlab-ci.yml) can run THIS script, exactly
+# as written, to exercise the real sync-instructions.sh -> apply.sh ->
+# bootstrap.sh chain a consumer actually takes, without ever pushing a
+# branch or opening a merge request — the one thing a rehearsal must never
+# do. See the `main()` body for the exact stop points (no AGENT_CORE_SYNC_TOKEN
+# required; no push-URL branch probe; exits right after apply.sh's own
+# output is captured, before `git push`/the MR REST call). A `file://` value
+# on the manifest's `# source:` line is a related, narrow carve-out (see
+# host_of()'s own header) that lets the rehearsal point SOURCE_URL at a
+# local mirror with no network dependency; it is never expected on a real
+# consumer's manifest.
+#
 # Credentials: AGENT_CORE_SYNC_TOKEN is used for pushing the result branch
 # and the MR REST call — both always against this consumer's own GitLab
 # instance, so the token always belongs there. It keeps top priority: in CI
@@ -157,11 +171,18 @@
 # not assumed.
 # apk-deps: bash, git, coreutils, nodejs, curl
 #
-# A git identity (user.name/user.email) is NOT provided by the GitLab Runner itself — this
-# script sets one locally on the target checkout before delegating to
-# apply.sh (step 3 below), from the predefined GITLAB_USER_NAME /
-# GITLAB_USER_EMAIL job variables, so apply.sh's commit (step 5 of its own
-# contract) never fails on a bare/unidentified container. Any value this
+# A git identity (user.name/user.email) is NOT provided by the GitLab Runner
+# itself — this script passes one to apply.sh INLINE, via GIT_AUTHOR_*/
+# GIT_COMMITTER_* on that invocation (step 3 below), from the predefined
+# GITLAB_USER_NAME/GITLAB_USER_EMAIL job variables, so apply.sh's commit
+# (step 5 of its own contract) never fails on a bare/unidentified container.
+# Task #405: this used to be `git config user.name`/`user.email` written to
+# the target checkout — banned by `field-notes.md` §7 (a shared checkout has
+# ONE `.git/config`; a value written here outlives this one sync and
+# clobbers whatever the checkout is left with next) and, since v2.0.7,
+# actively self-defeating: `commit-identity-guard.cjs` refuses every commit
+# while a repository-local identity is present, so an ordinary sync left a
+# consumer unable to commit at all afterward. Any value this
 # script passes across the curl/git argv boundary (MR title, branch names,
 # URLs) must stay pure ASCII: on a Windows host a non-ASCII argv value handed
 # to the native curl binary gets transcoded to ANSI, producing invalid UTF-8
@@ -227,7 +248,28 @@
 main() {
 set -euo pipefail
 
-if [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
+# AGENT_CORE_SYNC_DRY_RUN (Task #405) — rehearsal/bounding mode, never set by
+# either real entry point (the CI sync-button job or the local slash
+# command): it exists solely so revendor-rehearsal (.gitlab-ci.yml) can run
+# this REAL script, unmodified in its resolve/clone/apply logic, without ever
+# performing the one thing a rehearsal must never do twice over — pushing a
+# branch or opening a merge request against a real project. When set to "1",
+# this script: (a) never requires AGENT_CORE_SYNC_TOKEN (no credentialed
+# call is reached in this mode at all); (b) skips the "does this branch
+# already exist on the consumer" push-URL probe, since that probe itself
+# needs a credentialed network call; (c) still resolves/clones the source,
+# still runs apply.sh (including its own bootstrap.sh/drift-guard/commit
+# steps) exactly as a real sync would, so every one of that chain's defects
+# remains fully exercised; and (d) stops right after apply.sh's own output
+# is captured — before BEFORE_SHA/AFTER_SHA is even used to decide anything,
+# and long before `git push`/the MR REST call are reached — printing what
+# would have been pushed and exiting 0. See the two DRY_RUN branches further
+# down for the exact stop points; every other line in this script runs
+# identically in both modes.
+DRY_RUN="${AGENT_CORE_SYNC_DRY_RUN:-0}"
+AGENT_CORE_SYNC_TOKEN="${AGENT_CORE_SYNC_TOKEN:-}"
+
+if [ "$DRY_RUN" != 1 ] && [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
   # No pipeline variable — the local slash-command path. Resolve a PAT file
   # ourselves rather than requiring the command block to export one (see
   # this file's own header, "Credentials"). Resolved from the MAIN
@@ -245,16 +287,18 @@ if [ -z "${AGENT_CORE_SYNC_TOKEN:-}" ]; then
   fi
 fi
 
-[ -n "${AGENT_CORE_SYNC_TOKEN:-}" ] || {
-  echo "ERROR: AGENT_CORE_SYNC_TOKEN is not set, and no PAT file was found." >&2
-  echo "       CI: provision AGENT_CORE_SYNC_TOKEN as a masked, protected group-level" >&2
-  echo "       CI/CD variable on the group the consumer projects share (Developer role," >&2
-  echo "       scopes: api + write_repository), then re-run this job." >&2
-  echo "       Local: place a PAT with the same scopes at" >&2
-  echo "       <main-worktree-root>/.claude/secrets/gitlab/architect.pat (or agent.pat)," >&2
-  echo "       or export AGENT_CORE_SYNC_TOKEN yourself before running this script." >&2
-  exit 1
-}
+if [ "$DRY_RUN" != 1 ]; then
+  [ -n "${AGENT_CORE_SYNC_TOKEN:-}" ] || {
+    echo "ERROR: AGENT_CORE_SYNC_TOKEN is not set, and no PAT file was found." >&2
+    echo "       CI: provision AGENT_CORE_SYNC_TOKEN as a masked, protected group-level" >&2
+    echo "       CI/CD variable on the group the consumer projects share (Developer role," >&2
+    echo "       scopes: api + write_repository), then re-run this job." >&2
+    echo "       Local: place a PAT with the same scopes at" >&2
+    echo "       <main-worktree-root>/.claude/secrets/gitlab/architect.pat (or agent.pat)," >&2
+    echo "       or export AGENT_CORE_SYNC_TOKEN yourself before running this script." >&2
+    exit 1
+  }
+fi
 
 # The PAT is handed to curl through a config read from STDIN, never as an
 # argument (field-notes.md §7: the no-token-on-argv ban is general, not
@@ -368,10 +412,22 @@ auth_url() {
 # read as a different (and thus anonymous) one. Same explicit precondition
 # check as auth_url()/rewrite_host(): an unsupported scheme is a real
 # configuration error here, not a case to paper over.
+#
+# `file://*` (Task #405) is a second, deliberately narrow exception: a local
+# filesystem mirror is never "the same host" as any http(s) CI endpoint (so
+# SAME_HOST always computes 0 for it — see the SAME_HOST assignment below),
+# and auth_url() is therefore never actually called on it (that call is
+# itself gated on SAME_HOST=1). Returning the whole file:// URL verbatim as
+# its own "identity" is enough: it only ever needs to compare unequal to a
+# real ci_host, never to be parsed further. This exists solely to let
+# revendor-rehearsal (.gitlab-ci.yml) point SOURCE_URL at a local mirror of
+# this very repository with no network dependency — no real consumer's
+# manifest `# source:` line is ever expected to carry a file:// URL.
 host_of() {
   case "$1" in
     http://*|https://*) : ;;
-    *) echo "ERROR: unsupported URL scheme in '$1' (http/https only)" >&2; exit 1 ;;
+    file://*) printf '%s\n' "$1"; return 0 ;;
+    *) echo "ERROR: unsupported URL scheme in '$1' (http/https/file only)" >&2; exit 1 ;;
   esac
   scheme="${1%%://*}"
   rest="${1#*://}"
@@ -491,6 +547,11 @@ fi
 assert_pure_ascii "TAG" "$TAG"
 
 BRANCH="chore/agent-core-$TAG"
+
+if [ "$DRY_RUN" = 1 ]; then
+  echo "AGENT_CORE_SYNC_DRY_RUN is set — skipping the existing-branch push probe (needs a" \
+    "credentialed network call to $CI_PROJECT_PATH; rehearsal mode makes none)."
+else
 CONSUMER_PUSH_URL="$(auth_url "$NETWORK_CI_SERVER_URL")/${CI_PROJECT_PATH}.git"
 
 # Idempotent re-press: if an earlier press already pushed this exact branch
@@ -531,6 +592,7 @@ case "$ls_remote_exit" in
     exit 1
     ;;
 esac
+fi
 
 CLONE_DIR="$(mktemp -d)"
 trap 'rm -rf "$CLONE_DIR"' EXIT
@@ -710,12 +772,21 @@ NEW_LAYERS_BLOCK="$(printf '%s\n' "$NEW_LAYERS_OUTPUT" | awk -v b="$NEW_LAYERS_B
 # The GitLab Runner configures credential.helper / http.extraheader for the
 # push, but never a git identity — a bare CI image (e.g. alpine:3.20) has no
 # user.name/user.email and apply.sh's own commit (its step 5) fails with
-# "unable to auto-detect email address". Set one locally on THIS checkout
-# (no --global: the job's working copy is single-use) from the predefined
-# variables of whoever triggered the job, so the commit is attributed
-# meaningfully.
-git config user.name  "${GITLAB_USER_NAME:-agent-core sync}"
-git config user.email "${GITLAB_USER_EMAIL:-agent-core-sync@noreply.invalid}"
+# "unable to auto-detect email address" unless one is supplied. Task #405:
+# this identity is now passed INLINE, via GIT_AUTHOR_*/GIT_COMMITTER_* on
+# the apply.sh invocation a few lines below — never `git config user.*` on
+# this checkout. A repository-local `.git/config` identity is exactly what
+# `field-notes.md` §7 bans (a linked worktree/shared checkout has ONE
+# `.git/config`, so a value written here outlives this single-use job and
+# clobbers whatever the checkout is left with next) and exactly what
+# v2.0.7's own `commit-identity-guard.cjs` hook refuses every subsequent
+# commit against — before #405, an ordinary `/sync-instructions` run left a
+# consumer checkout it could no longer commit in at all. The values
+# themselves are unchanged: the predefined GITLAB_USER_NAME/GITLAB_USER_EMAIL
+# of whoever triggered the job, with the same fallback as before for a run
+# with neither set (e.g. a local slash-command press outside CI).
+GIT_SYNC_AUTHOR_NAME="${GITLAB_USER_NAME:-agent-core sync}"
+GIT_SYNC_AUTHOR_EMAIL="${GITLAB_USER_EMAIL:-agent-core-sync@noreply.invalid}"
 
 BEFORE_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || git rev-parse HEAD)"
 
@@ -744,7 +815,9 @@ ADOPTION_NOTES_BEGIN_MARKER="=== agent-core adoption notes ==="
 ADOPTION_NOTES_END_MARKER="=== end agent-core adoption notes ==="
 
 echo "== running agent-core@$TAG's own tooling/apply.sh =="
-APPLY_OUTPUT="$(bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL")"
+APPLY_OUTPUT="$(GIT_AUTHOR_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_AUTHOR_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
+  GIT_COMMITTER_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
+  bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL")"
 printf '%s\n' "$APPLY_OUTPUT"
 
 ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGIN_MARKER" -v e="$ADOPTION_NOTES_END_MARKER" '
@@ -754,6 +827,16 @@ ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGI
 ')"
 
 AFTER_SHA="$(git rev-parse --verify "refs/heads/$BRANCH")"
+
+if [ "$DRY_RUN" = 1 ]; then
+  if [ "$BEFORE_SHA" = "$AFTER_SHA" ]; then
+    echo "AGENT_CORE_SYNC_DRY_RUN: already in sync with agent-core@$TAG on $BRANCH — nothing would be pushed."
+  else
+    echo "AGENT_CORE_SYNC_DRY_RUN: sync landed locally on $BRANCH ($BEFORE_SHA -> $AFTER_SHA)." \
+      "Stopping before push/MR (rehearsal mode) — no branch pushed, no merge request opened."
+  fi
+  exit 0
+fi
 
 if [ "$BEFORE_SHA" = "$AFTER_SHA" ]; then
   echo "Already up to date with agent-core@$TAG — nothing to push, nothing to open."

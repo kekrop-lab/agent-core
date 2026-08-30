@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -183,7 +183,7 @@ source to see what you need to decide.
 You must review and make decisions on all adoption items **before merging the bump-MR** — once it merges,
 the decisions are already in the default branch and changes are harder to reason about.
 
-### New layers — if present (Task #139)
+### New layers — if present
 
 If a layer became available somewhere in the sync range and this working copy has not vendored it, and
 had not vendored it before that range began either, it is printed above between `=== agent-core new

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * command-resolve — the shared "what command does this segment actually
  * run" resolver: unwraps `NAME=value` assignment prefixes, `env` (including
@@ -107,10 +107,56 @@
  * across every check it makes per segment; `commit-message-guard.cjs`
  * recurses only to keep looking for a `git commit`).
  *
- * `MAX_RECURSION_DEPTH` — the single shared bound BOTH callers apply to
- * their own `-c`-string recursion (previously two independently-typed `= 6`
- * constants that happened to agree; now one number, so they cannot drift
- * apart from each other by accident).
+ * `MAX_RECURSION_DEPTH` — the single shared bound EVERY consumer of this
+ * module applies to its own nested-content recursion (`-c`/`eval` strings,
+ * `find -exec` clauses, `$(...)`/backtick substitution bodies, here-doc
+ * bodies): previously two independently-typed `= 6` constants that happened
+ * to agree; now one number, so they cannot drift apart from each other by
+ * accident. Raised from `6` to `12` (see "Recursion bound —
+ * fail CLOSED, not open" immediately below) — a deliberate, modest doubling
+ * of the prior, already-generous bound, not a guess: no case in this
+ * project's own oracle, and nothing observed in real usage, needs more than
+ * two or three levels of nesting (`gitlab-fence.cjs`'s own earlier header
+ * already said as much of the old `6`), so `12` leaves the fail-closed path
+ * below unreachable by any command a person would legitimately write, while
+ * keeping a real, finite bound in place — unbounded recursion is its own
+ * hazard (a pathologically self-nesting string costing unbounded
+ * tokenize()/groupSegments() work), so the bound is raised, never removed.
+ *
+ * Recursion bound — fail CLOSED, not open (Architect decision,
+ * recorded here because this is the ONE place it is made, not
+ * re-litigated per hook). Previously, EVERY consumer of this bound
+ * (`gitlab-fence.cjs`, `commit-message-guard.cjs`, `commit-identity-guard.cjs`,
+ * `git-bans-guard.cjs`, `worktree-isolation-guard.cjs`, `bash-host-guard.cjs`,
+ * `glab-identity.cjs`) treated hitting `MAX_RECURSION_DEPTH` the same way: stop recursing and
+ * silently answer as if nothing further was there — i.e. ALLOW. Measured
+ * live: a banned command (an unauthenticated `glab` call, in the
+ * reproduction) wrapped in one `$(...)` layer more than the bound reaches
+ * escaped every guard in this family unimpeded, while the SAME command
+ * wrapped one layer less was denied — the bound was trivially escapable by
+ * adding one more wrapper, for every mechanical ban this hook family
+ * enforces, not just one check in one hook. **The fix is a posture, not a
+ * detection improvement: a bound that stops looking and then answers
+ * "allow" is indistinguishable from one that looked and found nothing — so
+ * once the bound is reached WITH CONTENT STILL LEFT UNINSPECTED (a `-c`/
+ * `eval` string, a `find -exec` clause, a substitution body, or a here-doc
+ * body this level's own tokenize() pass surfaced but the bound forbids
+ * recursing into), the answer is DENY, never allow.** When nothing is left
+ * uninspected at the bound (no wrapped content present), there is nothing
+ * to fail closed ABOUT — that case still allows, exactly as before.
+ * `RECURSION_BOUND_DENY_MESSAGE` below is the ONE canonical refusal text
+ * every consumer uses for this case, verbatim, never a per-hook rewrite of
+ * it: it states plainly that the command nests deeper than the guard can
+ * inspect, and names the two legitimate routes — simplify the command, or
+ * run it, unwrapped, in your own terminal — never inviting a workaround of
+ * the guard itself. This module makes the decision and holds the one
+ * message; EACH CONSUMER still owns its own recursion control flow (this
+ * module has never itself driven that recursion — see "A LIBRARY, not a
+ * hook" above) and is responsible for returning this message at its own
+ * bound checkpoint instead of silently continuing past it — "no hook
+ * opting out" here means every consumer's checkpoint reads the SAME
+ * constant and the SAME message, not that this module reaches into a
+ * consumer's own loop.
  *
  * `eval` and `exec` (#276 rework r2) — a rework-round Reviewer pass found
  * both named nowhere in this module's own gap list, or either caller's, and
@@ -207,7 +253,25 @@ try {
 }
 
 const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'ksh', 'dash']);
-const MAX_RECURSION_DEPTH = 6;
+const MAX_RECURSION_DEPTH = 12;
+
+// The ONE canonical refusal text every consumer of MAX_RECURSION_DEPTH uses
+// when the bound is reached WITH content still left uninspected — see this
+// module's own header, "Recursion bound — fail CLOSED, not open",
+// for the full decision and its reason. Never rewritten per hook: the same
+// string, verbatim, from every caller, so a fail-closed refusal reads
+// identically regardless of which guard happened to hit the bound.
+const RECURSION_BOUND_DENY_MESSAGE =
+  '**Blocked: this command nests deeper than this guard can inspect** (more than ' +
+  MAX_RECURSION_DEPTH +
+  ' levels of `$(...)`/`` ` `` substitution, `sh -c`/`bash -c`, `eval`, `find -exec`, a here-doc ' +
+  'body, or any combination of these, nested inside one another). A bound that stops looking and ' +
+  'then answers "allow" would be indistinguishable from one that looked and found nothing, and would ' +
+  'make every mechanical ban this hook family enforces escapable by adding one more layer of ' +
+  'wrapping — so once the bound is reached with content still left uninspected, the answer is deny, ' +
+  'never allow. Simplify the command so it nests no deeper than the guard can inspect, or run it ' +
+  'yourself, unwrapped, in your own terminal — this guard is never something to route around from ' +
+  'inside this session.';
 
 // `eval` — a shell BUILTIN with no flags of its own (POSIX and bash agree:
 // `eval [arg ...]`), structurally like a `sh -c` wrapper in that its
@@ -431,6 +495,7 @@ module.exports = {
   SHELL_WRAPPERS,
   EVAL_WRAPPERS,
   MAX_RECURSION_DEPTH,
+  RECURSION_BOUND_DENY_MESSAGE,
   commandAndArgs,
   stripBareSubshellParens,
   resolveEnvCommand,

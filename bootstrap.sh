@@ -1895,13 +1895,56 @@ function group(hooks, key) {
   return hooks[key];
 }
 
+// Prefix every CANONICAL hook command embeds (see PRE_TOOL_USE/SESSION_START/
+// etc. above — every one of them reads its script from this exact path).
+// Task #405's own fix lives entirely in the branch below: distinguishing a
+// marker that is ABSENT (wire the canonical entry — unchanged behaviour) from
+// a marker that is PRESENT but pointing somewhere other than this canonical
+// path (leave the whole entry untouched, never touch it) from a marker that
+// is present AND already at this canonical path (refresh it — unchanged
+// behaviour, keeps type/shell/statusMessage fresh across a re-vendor for the
+// ordinary, non-repointed consumer).
+const CANONICAL_HOOK_PREFIX = '.claude/tooling/hooks/';
+
+// Names left untouched below because their marker was found at a
+// NON-canonical path — printed as one summary line after every upsert() call
+// has run (see the console.log call site further down), never silently.
+const nonCanonicalHooksLeftUntouched = [];
+
+/**
+ * Before #405: an existing entry matching `marker` was ALWAYS overwritten to
+ * `canonical` (`Object.assign(h, canonical)`, unconditionally) — including
+ * every field, `command` (hence its path) included. That is what reverted
+ * this repository's own #392 decision (AGENTS.md Part 2 §1 — hooks run from
+ * `tooling/hooks/...`, the SOURCE tree, never the vendored
+ * `.claude/tooling/hooks/...` copy) on every single self-re-vendor: this
+ * project's own `.claude/settings.json` has every hook command pointing at
+ * `tooling/hooks/...`, marker-matches fine (the check is `.includes(marker)`,
+ * path-agnostic), and got silently rewritten back to the canonical path
+ * every time, requiring a manual restore after every release.
+ *
+ * The fix: an existing entry is upserted (kept fresh) ONLY when its own
+ * `command` already contains the CANONICAL path
+ * (`.claude/tooling/hooks/<marker>`) — i.e. it was never repointed in the
+ * first place. An existing entry whose `command` contains `marker` at any
+ * OTHER path is a deliberate, project-owned decision (settings.json is
+ * project-owned, never vendored) and is left completely untouched: none of
+ * its fields are read or written. A marker not found at all still gets the
+ * canonical entry inserted fresh (`groups.push(...)` below, unchanged from
+ * before) — "genuinely absent, wire it" and "present at a non-canonical
+ * path, leave it" are two different findings, never conflated.
+ */
 function upsert(groups, marker, canonical, matcher) {
   for (const g of groups) {
     if (!g || !Array.isArray(g.hooks)) continue;
     for (const h of g.hooks) {
       if (h && typeof h.command === 'string' && h.command.includes(marker)) {
-        Object.assign(h, canonical);
-        if (matcher !== undefined) g.matcher = matcher;
+        if (h.command.includes(CANONICAL_HOOK_PREFIX + marker)) {
+          Object.assign(h, canonical);
+          if (matcher !== undefined) g.matcher = matcher;
+        } else {
+          nonCanonicalHooksLeftUntouched.push(marker);
+        }
         return;
       }
     }
@@ -2223,27 +2266,60 @@ upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
-// subagentStatusLine: same canonicalize-in-place contract as the six hook
+// subagentStatusLine: same canonicalize-in-place contract as the hook
 // entries above (always kept pointing at OUR vendored script, not a
 // set-only-if-absent default like the notification/model keys below), but
 // on a single scalar key rather than an array, so there is nothing to push
 // a duplicate entry into and nothing to migrate away from an older path.
+// Task #405: `existingIsOurs` used to match on the marker substring alone,
+// the exact same defect class `upsert()` had — a consumer that repointed
+// this command to `tooling/hooks/subagent-status-line.cjs` (this
+// repository's own real settings.json does exactly that, #392) still
+// `.includes(SUBAGENT_STATUS_LINE_MARKER)`, so `existingIsOurs` read true and
+// the canonical `.claude/tooling/hooks/...` path got rewritten back in on
+// every re-vendor — silently reverting the same project-owned decision
+// `upsert()`'s own fix addresses for the array-shaped hook entries. Now
+// gated on the CANONICAL path specifically, same rule as `upsert()`.
 let subagentStatusLineChanged = false;
 const existingSubagentStatusLine = data.subagentStatusLine;
 const existingIsOurs =
   existingSubagentStatusLine &&
   typeof existingSubagentStatusLine === 'object' &&
   typeof existingSubagentStatusLine.command === 'string' &&
-  existingSubagentStatusLine.command.includes(SUBAGENT_STATUS_LINE_MARKER);
+  existingSubagentStatusLine.command.includes(CANONICAL_HOOK_PREFIX + SUBAGENT_STATUS_LINE_MARKER);
 if (existingSubagentStatusLine === undefined || existingIsOurs) {
   if (JSON.stringify(existingSubagentStatusLine) !== JSON.stringify(SUBAGENT_STATUS_LINE)) {
     data.subagentStatusLine = Object.assign({}, SUBAGENT_STATUS_LINE);
     subagentStatusLineChanged = true;
   }
+} else if (
+  existingSubagentStatusLine &&
+  typeof existingSubagentStatusLine === 'object' &&
+  typeof existingSubagentStatusLine.command === 'string' &&
+  existingSubagentStatusLine.command.includes(SUBAGENT_STATUS_LINE_MARKER)
+) {
+  // Present, but repointed to a non-canonical path — a deliberate project
+  // decision (same finding `upsert()` reports for the array-shaped hooks),
+  // not "the consumer's own unrelated customization" (the case the comment
+  // below still covers): left untouched, but named in the summary line too.
+  nonCanonicalHooksLeftUntouched.push(SUBAGENT_STATUS_LINE_MARKER);
 }
 // else: the consumer has its own subagentStatusLine (a command that does not
-// mention our script) — that is a deliberate customization, left untouched,
-// same non-clobbering contract as the notification/model keys below.
+// mention our script at all) — that is a deliberate customization, left
+// untouched, same non-clobbering contract as the notification/model keys
+// below.
+
+// Task #405: printed unconditionally, even on the value-unchanged early exit
+// a few lines below — a consumer whose settings.json is fully repointed and
+// stays that way run after run should still see confirmation this run
+// respected it, not just the first run that discovered it.
+if (nonCanonicalHooksLeftUntouched.length > 0) {
+  console.log(
+    'hook wiring: left untouched (already wired to a non-canonical path — a deliberate ' +
+      'project decision): ' +
+      nonCanonicalHooksLeftUntouched.join(', '),
+  );
+}
 
 // Claude Code notification keys: set to true only when the key is absent —
 // an existing value (including an explicit `false`) is the consumer's own

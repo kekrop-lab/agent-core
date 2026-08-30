@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -17,7 +17,23 @@
 #
 # Self-contained: no network access to agent-core (`core/` itself is never
 # fetched — this script only reads files already on disk), no yq/python —
-# sh + coreutils (sha256sum, diff) + awk only.
+# sh + coreutils (sha256sum, diff) + awk + git only. Check 2 hard-depends on
+# `git` (it enumerates the vendored set via `git ls-files`, never a
+# filesystem walk) and refuses loudly up front if `git` is missing or the
+# working directory is not a git checkout — see check 2's own precondition
+# below.
+#
+# apk-deps line below: the same prose paragraph above names this script's
+# runtime dependencies for a human reader; this second, fixed-format line
+# exists so a MACHINE can read the identical fact. It is parsed by
+# tests/generated-ci-job-deps.test.sh and compared, package for package,
+# against the literal `apk add --no-cache ...` line bootstrap.sh generates
+# for the `instructions-drift` CI job that runs this script — so a dependency
+# added to this script (e.g. a hard `git` requirement) can never drift away
+# from the generated job's own package list, silently, ever again. Keep this
+# line and the job's own `apk add` list in bootstrap.sh in sync by hand;
+# the test above is what turns "in sync" from a hope into something checked.
+# apk-deps: coreutils, git
 #
 # Boundary, accepted deliberately rather than discovered as a gap: this guard
 # verifies that the vendored BYTES on disk match the manifest's recorded
@@ -44,15 +60,37 @@
 #   1. `sha256sum -c --strict` — every listed file's on-disk content still
 #      matches its recorded hash (header included); a missing file also
 #      fails here ("No such file or directory").
-#   2. A file-list diff — the set of files actually vendored on disk must
-#      equal exactly the manifest's file list. Catches an untracked/orphan
-#      vendored file that check 1 alone would never see (it only walks the
-#      manifest, not the disk).
+#   2. A file-list diff — the set of files actually VENDORED must equal
+#      exactly the manifest's file list. Catches an orphan vendored file
+#      that check 1 alone would never see (it only walks the manifest, not
+#      the tree).
 #
-#      Since Task #138, the on-disk half of this comparison is built as an
-#      EXCLUSION, not an inclusion: every regular file under .claude/ counts
-#      as vendored EXCEPT an explicit, commented set of project-owned paths
-#      (see is_project_owned() in check 2's own code below). The previous
+#      "The set of files actually vendored" is enumerated through git
+#      (`git ls-files`, scoped to .claude/), never by walking the
+#      filesystem — a deliberate decision, recorded here rather than left
+#      to be rediscovered as a gap. A file only ever reaches a consumer's
+#      own vendored snapshot by being committed in the first place, so the
+#      set this check reconciles against the manifest is, by construction,
+#      the TRACKED set — nothing untracked under .claude/ is this check's
+#      concern, on purpose. This narrows what check 2 used to catch: an
+#      untracked file dropped under .claude/ by hand (a stray local copy, a
+#      scratch edit never staged) no longer trips this guard. That is
+#      accepted, not a loophole — such a file could never have shipped to a
+#      consumer regardless. What it buys in return: this guard no longer
+#      confuses a git-ignored subtree full of untracked content sitting
+#      under .claude/ (a nested scratch checkout, a tool's own local state,
+#      anything neither vendored nor project-owned) for vendored drift —
+#      the filesystem walk this replaced could not tell the two apart, and
+#      had no way to, since it never asked git whether a file was tracked
+#      at all. There is no silent fallback to a filesystem walk if git
+#      cannot answer this (not a checkout, or `git` itself missing) — see
+#      the precondition check just before check 2 runs, below.
+#
+#      Since Task #138, the tracked-set half of this comparison is built as
+#      an EXCLUSION, not an inclusion: every file `git ls-files` reports
+#      under .claude/ counts as vendored EXCEPT an explicit, commented set
+#      of project-owned paths (see is_project_owned() in check 2's own code
+#      below). The previous
 #      shape did the opposite — a hand-enumerated destination set (named
 #      `echo` lines for the top-level .claude/*.md files, plus `find` over
 #      exactly five directories: skills, agents, stack, tooling, templates)
@@ -223,12 +261,29 @@ if [ "$SHA_STATUS" -ne 0 ]; then
   echo "== every check-1 failure above is line-endings-only; treating check 1 as passed =="
 fi
 
-echo "== verifying the vendored file set matches $MANIFEST (no orphan/untracked vendored file) =="
+echo "== verifying the vendored file set matches $MANIFEST (no orphan vendored file) =="
+
+# Enumerating the vendored set below depends on git, and on purpose has no
+# fallback to a filesystem walk if git cannot answer (see the header comment
+# above for why a filesystem walk was replaced in the first place: it could
+# not tell a tracked vendored file apart from untracked debris — a nested
+# scratch checkout, anything else neither vendored nor project-owned — that
+# happens to sit under .claude/). Failing loudly here, before check 2 does
+# anything else, keeps that "no silent fallback" property honest rather than
+# letting a missing git turn into a confusing failure two commands down.
+if ! command -v git >/dev/null 2>&1; then
+  echo "ERROR: git not found on PATH; this guard enumerates the vendored set via 'git ls-files' and never falls back to a filesystem walk" >&2
+  exit 1
+fi
+if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "ERROR: not a git checkout (git rev-parse --is-inside-work-tree failed); this guard enumerates the vendored set via 'git ls-files' and never falls back to a filesystem walk" >&2
+  exit 1
+fi
 
 awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-drift-manifest.txt
 
 # Paths under .claude/ that must NEVER be reported as vendored, however the
-# blanket `find .claude -type f` below enumerates the tree. This is the "once
+# `git ls-files` walk below enumerates the TRACKED tree. This is the "once
 # a year" side of the inversion described in the header comment above.
 # Matched with `case`, not one combined regex, so each line stays
 # independently readable, greppable and diffable. Grouped into three
@@ -343,14 +398,19 @@ is_project_owned() {
 }
 
 {
-  # Everything else under .claude/ counts as vendored by default — this is
+  # Every TRACKED file under .claude/ counts as vendored by default — this is
   # what makes a NEW vendored destination (a new core/*.md file, a new
   # tooling/ subpath, a new stack layer, or a wholly new top-level layer
   # directory should this repository ever grow one again) covered
-  # automatically, with nothing to remember to extend here.
-  find .claude -type f 2>/dev/null | while IFS= read -r f; do
+  # automatically, with nothing to remember to extend here, while anything
+  # untracked under .claude/ (a hand-dropped file, a nested scratch checkout
+  # some other process leaves there) is outside this loop entirely — git
+  # itself never lists it, so is_project_owned() is never even asked about
+  # it. `git ls-files` already only reports files git considers regular
+  # tracked content, so there is no `-type f` equivalent to restate here.
+  git ls-files -- .claude | while IFS= read -r f; do
     is_project_owned "$f" || printf '%s\n' "$f"
-  done || true
+  done
   # The one inclusion-shaped exception (see the header comment above): the
   # vendored command files, enumerated by name exactly as this check has
   # always enumerated the .claude/commands/ destination. Extend this list by

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -190,7 +190,8 @@ it blocks and where it lives.
   its Release from the annotated tag message instead — a project naming more than one channel here, with
   at least one of the latter shape, follows step 9's strictest-channel ordering for the whole release, not
   per channel>`
-* Adoption notes channel (`workflow.md` §12 step 9): `<none | directory path, e.g. adoption/>`
+* Adoption notes channel (`workflow.md` §12's adoption-notes-assembly bullet, assembled on the release
+  branch before step 6, never inside step 9): `<none | directory path, e.g. adoption/>`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
 * **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at

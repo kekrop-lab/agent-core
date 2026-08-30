@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash tool (#376). It
  * denies a `git commit` invocation whose statically-known
@@ -96,6 +96,57 @@
  * own scope line ("Do not widen the check beyond author/committer
  * conformance to the recorded table") asks for exactly this, no more.
  *
+ * WIDENING — checkout-local `git config user.name`/`user.email` (a second,
+ * independent leg alongside the env-var leg above): a resolved LOCAL
+ * identity in the checkout is exactly as real a hazard as a missing/wrong
+ * `GIT_AUTHOR_*`/`GIT_COMMITTER_*` pair, because every checkout of this
+ * repository shares one `.git/config` (a linked worktree included) — a
+ * value left there by an earlier dispatch silently outlives that dispatch's
+ * own session and is read by whichever role commits next, by `git config
+ * user.name` itself, and by anything else that trusts it (e.g. a sync
+ * script that intentionally preserves "your own identity" rather than
+ * overwrite it with a placeholder). Recorded decisions for this leg:
+ *   - CHANNEL: this same hook, not a new file, a session-preflight step, or
+ *     an `instructions-drift.sh` addition. It already owns both the
+ *     interception point (`PreToolUse` on a `git commit` Bash invocation)
+ *     and the §7 role table this leg's remedy message points back to — a
+ *     separate check with its own wiring would catch the same violation a
+ *     beat later (only at the next drift-guard/preflight run) and would
+ *     duplicate, not share, the table this hook already re-reads live.
+ *   - BEHAVIOUR: REFUSE, never auto-clear. Unsetting `user.name`/
+ *     `user.email` on the caller's behalf mutates the checkout's own state
+ *     without being asked to. The refusal message therefore names the
+ *     offending key(s) and the value(s) found, and spells out the exact
+ *     remedy (`git config --unset user.name` / `git config --unset
+ *     user.email`, run by whoever owns the checkout) rather than performing
+ *     it.
+ *   - SCOPE: `--local` only (`git config --local --get user.name`/
+ *     `user.email`), never the merged view a bare `git config user.name`
+ *     returns. A `--global`/system-level value is machine-wide state this
+ *     project has no authority over and no reason to block a commit for;
+ *     the hazard this leg exists to catch — a value silently shared across
+ *     every worktree of ONE checkout — lives only at the repository-local
+ *     level, which is also the only scope this hook can resolve without
+ *     reaching outside the checkout it was invoked against.
+ *   - FAIL-OPEN POSTURE: this leg is DELIBERATELY INDEPENDENT of
+ *     `.claude/project_params.md`/§7 — it fires purely off the checkout's
+ *     own `git config`, so a missing/unparsable `project_params.md` (the
+ *     existing fail-open condition for the author/committer-vs-table leg
+ *     above) never suppresses it. Symmetrically, this leg itself fails open
+ *     when the checkout is not a git repository at all, or `git` cannot be
+ *     invoked — `--local` itself errors in that case, which reads as "no
+ *     violation found", exactly like every other data-source failure this
+ *     hook already tolerates (see "Module load failure" and "Fail-open on
+ *     every other unexpected path" below). The `git config --local --get`
+ *     call itself is bounded by `GIT_CONFIG_TIMEOUT_MS` (same idiom as
+ *     `gitlab-host-discovery.cjs`'s own `GIT_SHOW_TIMEOUT_MS`) so a stuck
+ *     git process cannot hang this PreToolUse hook indefinitely; a timeout
+ *     is caught by the same try/catch and reads as "no violation found",
+ *     the identical fail-open shape as every other failure on this leg.
+ *   - CLEARING a value already present in a given checkout is a separate,
+ *     explicit action outside this hook's own change — this file only adds
+ *     the mechanical detection.
+ *
  * Reused, never restated:
  *   - `./shell-tokenize.cjs` for quote-aware, order-sensitive command
  *     parsing — the SAME shared tokenizer every hook in this family already
@@ -129,16 +180,21 @@
  *     segment's OWN leading `NAME=value` prefix set (a prefix on the command
  *     itself always wins over an earlier `export`, matching real shell
  *     semantics for one child process's environment).
- *   - `sh -c`/`bash -c`/`eval` wrapped strings, and `$(...)`/backtick
- *     substitution bodies, are recursed into exactly like
- *     `commit-message-guard.cjs` already does, bounded by the shared
- *     `MAX_RECURSION_DEPTH`. The exported map does NOT carry across a
- *     recursion boundary — each recursive call starts with an empty one —
- *     the SAME deliberate simplification `glab-identity.cjs`'s own header
- *     already documents and accepts for its own substitution recursion: real
- *     subshells DO inherit an exported variable, but the only consequence of
- *     not modeling that here is a possible OVER-cautious deny, never a new
- *     false allow.
+ *   - `sh -c`/`bash -c`/`eval` wrapped strings, `$(...)`/backtick
+ *     substitution bodies, AND every here-doc BODY (#397 — the exact class
+ *     #388 already closed in `gitlab-fence.cjs`, see that hook's own
+ *     header, "Here-doc body recursion": `sh <<EOF ... EOF` feeds its
+ *     script from stdin, never via `-c`, so a `git commit` hidden inside
+ *     such a body reached this hook's checks unimpeded before this Task)
+ *     are recursed into exactly like `commit-message-guard.cjs` already
+ *     does, bounded by the shared `MAX_RECURSION_DEPTH`, the substitution
+ *     and here-doc legs combined under ONE bound check. The exported map
+ *     does NOT carry across a recursion boundary — each recursive call
+ *     starts with an empty one — the SAME deliberate simplification
+ *     `glab-identity.cjs`'s own header already documents and accepts for
+ *     its own substitution recursion: real subshells DO inherit an
+ *     exported variable, but the only consequence of not modeling that
+ *     here is a possible OVER-cautious deny, never a new false allow.
  *   - An assignment passed as one of a WRAPPER's own arguments rather than
  *     as a shell prefix before the wrapper word (`env GIT_AUTHOR_NAME=x git
  *     commit ...`, as opposed to `GIT_AUTHOR_NAME=x env git commit ...`) is
@@ -188,6 +244,16 @@ try {
 } catch {
   commandResolve = null;
 }
+
+// `getLocalConfigValue()`'s `git config --local --get` is a local,
+// no-network read and normally returns in milliseconds, but this hook runs
+// synchronously in front of every `git commit` (PreToolUse) — a stuck git
+// process (e.g. lock contention) would hang every commit with no visible
+// cause. Same bound and naming idiom as `gitlab-host-discovery.cjs`'s own
+// `GIT_SHOW_TIMEOUT_MS`. A timeout is caught by the existing try/catch below
+// and returns `null`, i.e. it fails open, consistent with this leg's
+// documented FAIL-OPEN POSTURE (header comment, "WIDENING").
+const GIT_CONFIG_TIMEOUT_MS = 5000;
 
 // The four vars this hook cares about — see the header comment, "WHAT IS
 // CHECKED". Never widened to any other env var (#376's own boundary line).
@@ -333,6 +399,44 @@ function pairIsValid(table, name, email) {
 }
 
 /**
+ * Reads ONE `git config --local --get <key>` value from the checkout at
+ * `nativeCwd` (already run through `toNativePath()`) — see the header
+ * comment, "WIDENING" / SCOPE, for why `--local` specifically. Returns
+ * `null` — never throws — when the key is unset, when `nativeCwd` is not
+ * inside a git repository at all (`--local` itself fails in that case), or
+ * on any other `git` invocation failure (e.g. `git` not on `PATH`); the
+ * caller treats `null` as "no violation", never as an error to surface.
+ */
+function getLocalConfigValue(nativeCwd, key) {
+  try {
+    const out = execFileSync('git', ['-C', nativeCwd, 'config', '--local', '--get', key], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_CONFIG_TIMEOUT_MS,
+    }).toString();
+    const trimmed = out.replace(/\r?\n$/, '');
+    return trimmed === '' ? null : trimmed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The WIDENED leg itself (header comment, "WIDENING"): checks the checkout
+ * at `nativeCwd` for a resolved repository-local `user.name`/`user.email`.
+ * Returns a list of `{key, value}` problems — empty when neither is set, or
+ * when the check itself could not run (fails open, same as every other
+ * data-source failure this hook tolerates).
+ */
+function localConfigIdentityProblems(nativeCwd) {
+  const problems = [];
+  const name = getLocalConfigValue(nativeCwd, 'user.name');
+  if (name !== null) problems.push({ key: 'user.name', value: name });
+  const email = getLocalConfigValue(nativeCwd, 'user.email');
+  if (email !== null) problems.push({ key: 'user.email', value: email });
+  return problems;
+}
+
+/**
  * Resolves the index, among `gitArgs` (the words after the `git` token
  * itself), past `git`'s own GLOBAL options up to and including the literal
  * word `commit` — returns `true` when reached, `false` otherwise. Mirrors
@@ -398,12 +502,19 @@ function resolveGitCommitSegment(tokens) {
  * Walks every segment of `commandText`, collecting one `Map` (of whichever
  * of the four identity vars were determinable) per recognized `git commit`
  * occurrence — directly, or nested inside a `sh -c`/`eval` wrapper's own
- * inner string, or a `$(...)`/backtick substitution body, recursively, up to
- * `MAX_RECURSION_DEPTH` — see the header comment, "Segment/recursion shape",
- * for the full account of why the exported map resets at each recursion
- * boundary.
+ * inner string, a `$(...)`/backtick substitution body, or a here-doc BODY
+ * (#397), recursively, up to `MAX_RECURSION_DEPTH` — see the header
+ * comment, "Segment/recursion shape", for the full account of why the
+ * exported map resets at each recursion boundary. `outFlags.truncated` is
+ * set `true` the instant the bound is reached with a `-c`/`eval` string, a
+ * substitution body, or a here-doc body still left uninspected — this hook
+ * can no longer rule out an unverifiable identity hiding in there, so
+ * `main()` denies on that flag BEFORE it ever falls through to "no
+ * occurrences found" (see command-resolve.cjs's own header, "Recursion
+ * bound — fail CLOSED, not open", for the full decision this replaces the
+ * prior fail-open-at-the-bound posture with).
  */
-function collectGitCommitOccurrences(commandText, depth, outOccurrences) {
+function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlags) {
   const tokens = shellTokenize.tokenize(commandText);
   const segments = shellTokenize.groupSegments(tokens);
   const exportedMap = new Map();
@@ -429,7 +540,6 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences) {
       continue;
     }
 
-    if (depth >= commandResolve.MAX_RECURSION_DEPTH) continue;
     const { command, args } = commandResolve.resolveCommand(segment);
     if (command === null) continue;
     const base = shellTokenize.commandBasename(command);
@@ -437,19 +547,41 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences) {
     if (commandResolve.SHELL_WRAPPERS.has(base)) {
       const cIdx = commandResolve.findShellDashC(args);
       if (cIdx === -1 || cIdx + 1 >= args.length) continue;
-      collectGitCommitOccurrences(args[cIdx + 1], depth + 1, outOccurrences);
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+        outFlags.truncated = true;
+        continue;
+      }
+      collectGitCommitOccurrences(args[cIdx + 1], depth + 1, outOccurrences, outFlags);
       continue;
     }
 
     if (commandResolve.EVAL_WRAPPERS.has(base)) {
       const evalString = commandResolve.evalOperandString(args);
-      if (evalString !== null) collectGitCommitOccurrences(evalString, depth + 1, outOccurrences);
+      if (evalString === null) continue;
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+        outFlags.truncated = true;
+        continue;
+      }
+      collectGitCommitOccurrences(evalString, depth + 1, outOccurrences, outFlags);
     }
   }
 
-  if (depth < commandResolve.MAX_RECURSION_DEPTH) {
-    for (const body of shellTokenize.collectSubstitutions(tokens)) {
-      collectGitCommitOccurrences(body, depth + 1, outOccurrences);
+  // #397 — every here-doc BODY this level's own tokenize() pass surfaced is
+  // recursed into the same way a substitution body already is, combined
+  // under ONE bound check (see the header comment, "Segment/recursion
+  // shape"): fail CLOSED at the bound, never silently allowed.
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  const heredocs = shellTokenize.collectHeredocs(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+      outFlags.truncated = true;
+    } else {
+      for (const body of substitutions) {
+        collectGitCommitOccurrences(body, depth + 1, outOccurrences, outFlags);
+      }
+      for (const heredoc of heredocs) {
+        collectGitCommitOccurrences(heredoc.body, depth + 1, outOccurrences, outFlags);
+      }
     }
   }
 }
@@ -460,18 +592,22 @@ function denyMessage(problems, occurrence) {
     `AUTHOR_NAME=${g('GIT_AUTHOR_NAME')} AUTHOR_EMAIL=${g('GIT_AUTHOR_EMAIL')} ` +
     `COMMITTER_NAME=${g('GIT_COMMITTER_NAME')} COMMITTER_EMAIL=${g('GIT_COMMITTER_EMAIL')}`;
   return (
-    "**Blocked: `git commit` identity does not match this project's recorded role table.** " +
+    "**Blocked: `git commit` identity does not match this project's recorded role table, or the " +
+    'checkout itself carries a repository-local identity.** ' +
     'This project never sets `git config user.*` (a shared `.git/config` across every worktree, ' +
     '`.claude/field-notes.md` §7) — commit identity comes ONLY from `GIT_AUTHOR_NAME`/' +
     '`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL`, exported (or prefixed) inline ' +
     'in the SAME command string as this `git commit`, set to the exact username/email pair ' +
     'recorded for your role in `.claude/project_params.md` §7. A spoiled attribution, once pushed, ' +
-    'is repairable only by a force-push the release checklist does not itself authorize (#377). ' +
+    'is repairable only by a force-push the release checklist does not itself authorize. ' +
     'Problem(s): ' +
     problems.join('; ') +
     '. Found: ' +
     found +
-    '. Retry with all four vars set to a matching row from §7.'
+    '. Remedy: if a `user.name`/`user.email` problem is listed above, run `git config --unset ' +
+    'user.name` and/or `git config --unset user.email` yourself in this checkout — this hook never ' +
+    'clears it for you, since doing so would mutate your machine state unasked; then retry with all ' +
+    'four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` vars set to a matching row from §7.'
   );
 }
 
@@ -495,11 +631,21 @@ function main() {
   if (!shellTokenize || !commandResolve) return allow();
 
   const occurrences = [];
+  const recursionFlags = { truncated: false };
   try {
-    collectGitCommitOccurrences(command, 0, occurrences);
+    collectGitCommitOccurrences(command, 0, occurrences, recursionFlags);
   } catch {
     return allow();
   }
+
+  // Fail CLOSED, not open: a `-c`/`eval` string or a substitution
+  // body was left uninspected because it nests deeper than
+  // MAX_RECURSION_DEPTH — this hook can no longer rule out an unverifiable
+  // identity hiding in there, so it denies BEFORE the "no occurrences
+  // found" shortcut immediately below, regardless of what (if anything)
+  // was actually found elsewhere in the command.
+  if (recursionFlags.truncated) return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE);
+
   if (occurrences.length === 0) return allow();
 
   const cwdInput =
@@ -507,11 +653,26 @@ function main() {
     process.env.CLAUDE_PROJECT_DIR ||
     process.cwd();
 
+  // WIDENED LEG (header comment, "WIDENING") — deliberately evaluated BEFORE
+  // (and independently of) the identity-table load below: it fires purely
+  // off the checkout's own repository-local `git config`, so a missing or
+  // unparsable `.claude/project_params.md`/§7 — the existing fail-open
+  // condition for the author/committer-vs-table leg — never suppresses it.
+  const localConfigProblems = localConfigIdentityProblems(toNativePath(cwdInput));
+  const localConfigProblemStrings = localConfigProblems.map(
+    (p) => `checkout-local git config carries ${p.key}=${p.value}`,
+  );
+
   const table = loadIdentityTable(cwdInput);
-  if (table.length === 0) return allow(); // data-source failure — see header comment
+  const tableUsable = table.length > 0; // data-source failure — see header comment; scoped to THIS leg only
 
   for (const occ of occurrences) {
-    const problems = [];
+    const problems = [...localConfigProblemStrings];
+
+    if (!tableUsable) {
+      if (problems.length > 0) return deny(denyMessage(problems, occ));
+      continue;
+    }
 
     const authorName = occ.get('GIT_AUTHOR_NAME');
     const authorEmail = occ.get('GIT_AUTHOR_EMAIL');

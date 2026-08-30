@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.7 — do not edit here; open a task in agent-core
 /*
  * commit-message-guard — a PreToolUse hook on the Bash tool (#276). It
  * denies a `git commit` invocation whose statically-known new message text
@@ -179,6 +179,61 @@
  * closes at #316 — see that hook's own header for the fuller account,
  * including which quoting shape (double vs. single) a substitution needs to
  * be caught WITHOUT this hook's own `-c`/`eval` unwrap running first.
+ *
+ * Here-doc BODY recursion (#397) — CLOSED, a SEPARATE gap from the
+ * heredoc-fed `-F <file>` resolution above (#357), and independent of it:
+ * `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF` feeds its script from stdin,
+ * never via `-c`, so the `-c`/`eval` recursion in "Wrapper resolution"
+ * above never reaches it — a `git commit -m "Fixes #123"` line sitting
+ * inside such a body reached a real commit unimpeded before this Task,
+ * exactly the class #388 already closed in `gitlab-fence.cjs` (see that
+ * hook's own header, "Here-doc body recursion"). `collectGitCommitMessages()`
+ * now also recurses into every `{delim, quoted, body}` record
+ * `shellTokenize.collectHeredocs()` surfaces at its own level — the SAME
+ * `heredocs` array already computed for the `-F`/`--file` resolution
+ * above, never a second `collectHeredocs()` call — through this SAME
+ * function, combined with the substitution recursion under ONE bound
+ * check (mirroring `gitlab-fence.cjs`/`git-bans-guard.cjs` exactly): fail
+ * CLOSED at the bound, never silently allowed. This is UNCONDITIONAL —
+ * every heredoc body is re-scanned as its own possible command string,
+ * whether or not its own redirect target happened to match a `-F`
+ * argument — because a heredoc feeding a shell's stdin carries no `-F`
+ * relationship to resolve at all; it is simply executed. This does NOT
+ * disturb the `-F`/`--file` resolution one paragraph above: that logic
+ * reads a heredoc's body as literal MESSAGE TEXT keyed by its own redirect
+ * target, entirely on the segment-loop side of this function; this
+ * recursion instead treats every heredoc body as a fresh top-level command
+ * string and looks for a NESTED `git commit` inside it — the two consume
+ * the same `heredocs` array for two different questions, never each
+ * other's output. A heredoc body that IS ordinary commit-message prose
+ * (e.g. the `-F`-targeted bodies above) simply tokenizes to no recognized
+ * `git commit` segment on this second pass and contributes nothing new.
+ *
+ * The concrete cost of UNCONDITIONAL, named rather than left implicit
+ * (this project's own convention — see `gitlab-fence.cjs`'s "Process
+ * substitution... a DECIDED, NAMED accepted gap"): this second pass cannot
+ * tell "will be executed" from "will only be written to a file", so a
+ * heredoc that never runs its body still pays the price. Verified live,
+ * base `97f2cde` vs. head `542a2a5`: `cat > note.txt <<'EOF'\ngit commit -m
+ * "Fixes #123"\nEOF` — which only writes that text into `note.txt` via
+ * `cat` and never runs `git commit` at all — flips from `allow` to `deny`.
+ * Unlike this file's neighboring hooks (`gitlab-fence.cjs`,
+ * `bash-host-guard.cjs`), where a false deny only costs a nudge toward an
+ * MCP tool instead of a direct `glab`/`curl`/`cat` call, the cost here is
+ * real: this hook exists ONLY to guard an actual `git commit`, so an
+ * ordinary documentation or scratch-file write whose heredoc body happens
+ * to illustrate a bad commit-message idiom — an everyday thing to write,
+ * this very file's own header a few paragraphs up among the examples — is
+ * now falsely blocked even though no commit is ever created and nothing is
+ * at risk. Accepted anyway: telling "will run" apart from "will only be
+ * written" is exactly the class of parser this hook family has always
+ * declined to become, and the false-positive is cheap to work around
+ * (reword the illustrative line, or move it outside the heredoc) once a
+ * reader knows why it happened — which is the point of naming it here.
+ * Regression-locked as `heredoc-prose-line-denied-by-body-recursion` in
+ * `tests/hook-tokenizers.test.sh`, flipped at this same commit from
+ * `heredoc-prose-line-not-a-real-invocation-allowed` — read there for the
+ * full account.
  *
  * What is actually scanned — the boundary of "statically known new text",
  * stated as a bounded, explicit list rather than an open-ended parser:
@@ -802,6 +857,20 @@ function messagesForGitCommitSegment(segment) {
   return collectMessageFragments(commitArgs);
 }
 
+// A sentinel fragment pushed into `outMessages` in place of actually
+// recursing, once `MAX_RECURSION_DEPTH` is reached with wrapped content
+// still left uninspected (a `-c`/`eval` string, or a substitution body) —
+// see command-resolve.cjs's own header, "Recursion bound — fail CLOSED, not
+// open", for the full decision. This hook's own shape does not return a
+// deny verdict AT the recursion checkpoint the way `gitlab-fence.cjs`'s
+// `checkSegment()` does — it only ever ACCUMULATES fragments, deferring
+// every deny decision to `main()`'s own closing-keyword scan over
+// `outMessages` — so the bound is signalled the same way: as one more
+// fragment `main()` recognizes and denies on sight, before it ever reaches
+// the closing-keyword regex, precisely because content that could not be
+// inspected might carry a closing keyword this hook can no longer rule out.
+const RECURSION_BOUND_FRAGMENT = { source: 'recursion-bound', value: null };
+
 /**
  * Walks every segment of `commandText`, collecting every `git commit`
  * message fragment found — directly, or nested inside a `sh -c`/`bash -c`
@@ -818,12 +887,18 @@ function messagesForGitCommitSegment(segment) {
  * single already-tokenized segment `resolveCommand()` can unwrap in place.
  * Appends every fragment found into `outMessages` (mutated in place,
  * matching the accumulation style this hook already used before this
- * rework). A `-F`/`--file` fragment is resolved against the here-docs THIS
- * SAME tokenize() level surfaced (#357 — see the header comment, "Heredoc-fed
- * -F <file> resolution") before it is pushed: a match is pushed as a
- * `{source: 'heredoc', value: <body>}` fragment instead of the original
- * `{source: 'file', ...}` one, so `main()`'s own scan loop never needs to
- * touch disk for it at all.
+ * rework) — including a `RECURSION_BOUND_FRAGMENT` in place of
+ * any wrapped content the bound forbids recursing into (see that constant's
+ * own comment). A `-F`/`--file` fragment is resolved against the here-docs
+ * THIS SAME tokenize() level surfaced (#357 — see the header comment,
+ * "Heredoc-fed -F <file> resolution") before it is pushed: a match is
+ * pushed as a `{source: 'heredoc', value: <body>}` fragment instead of the
+ * original `{source: 'file', ...}` one, so `main()`'s own scan loop never
+ * needs to touch disk for it at all. Independently of that, EVERY heredoc
+ * body THIS SAME tokenize() level surfaced is also recursed into as its own
+ * possible command string (#397, see the header comment "Here-doc BODY
+ * recursion"), the same unconditional treatment substitution bodies already
+ * get below.
  */
 function collectGitCommitMessages(commandText, depth, outMessages) {
   const tokens = shellTokenize.tokenize(commandText);
@@ -846,7 +921,6 @@ function collectGitCommitMessages(commandText, depth, outMessages) {
       continue;
     }
 
-    if (depth >= commandResolve.MAX_RECURSION_DEPTH) continue;
     const { command, args } = commandResolve.resolveCommand(segment);
     if (command === null) continue;
     const base = shellTokenize.commandBasename(command);
@@ -854,13 +928,22 @@ function collectGitCommitMessages(commandText, depth, outMessages) {
     if (commandResolve.SHELL_WRAPPERS.has(base)) {
       const cIdx = commandResolve.findShellDashC(args);
       if (cIdx === -1 || cIdx + 1 >= args.length) continue;
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+        outMessages.push(RECURSION_BOUND_FRAGMENT);
+        continue;
+      }
       collectGitCommitMessages(args[cIdx + 1], depth + 1, outMessages);
       continue;
     }
 
     if (commandResolve.EVAL_WRAPPERS.has(base)) {
       const evalString = commandResolve.evalOperandString(args);
-      if (evalString !== null) collectGitCommitMessages(evalString, depth + 1, outMessages);
+      if (evalString === null) continue;
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+        outMessages.push(RECURSION_BOUND_FRAGMENT);
+        continue;
+      }
+      collectGitCommitMessages(evalString, depth + 1, outMessages);
     }
   }
 
@@ -868,11 +951,28 @@ function collectGitCommitMessages(commandText, depth, outMessages) {
   // level's own tokenize() pass surfaced, through this SAME function (never
   // a second, parallel scan) — a `git commit ...` hidden inside a
   // substitution is exactly as real as one inside a `-c`/`eval` string
-  // above. Bounded by the SAME MAX_RECURSION_DEPTH and the same
-  // fail-open-at-the-bound direction the `-c`/`eval` recursion already uses.
-  if (depth < commandResolve.MAX_RECURSION_DEPTH) {
-    for (const body of shellTokenize.collectSubstitutions(tokens)) {
-      collectGitCommitMessages(body, depth + 1, outMessages);
+  // above. #397 adds every here-doc BODY from the SAME `heredocs` array
+  // already computed above (never a second `collectHeredocs()` call) —
+  // a `git commit ...` fed to a shell's own stdin via `sh <<EOF ... EOF`
+  // (no `-c` anywhere, so the SHELL_WRAPPERS recursion above never sees it)
+  // is exactly as real as one inside a substitution. Combined under ONE
+  // bound check (mirroring gitlab-fence.cjs/git-bans-guard.cjs exactly):
+  // fail CLOSED, not open, once the bound is reached with EITHER shape of
+  // body still left uninspected (`RECURSION_BOUND_FRAGMENT`, same as the
+  // `-c`/`eval` cases above); when neither is present at this level at all,
+  // hitting the bound signals nothing, there is simply nothing left
+  // uninspected.
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+      outMessages.push(RECURSION_BOUND_FRAGMENT);
+    } else {
+      for (const body of substitutions) {
+        collectGitCommitMessages(body, depth + 1, outMessages);
+      }
+      for (const heredoc of heredocs) {
+        collectGitCommitMessages(heredoc.body, depth + 1, outMessages);
+      }
     }
   }
 }
@@ -929,6 +1029,20 @@ function main() {
 
   const allMessages = [];
   collectGitCommitMessages(command, 0, allMessages);
+
+  // Fail CLOSED, not open: a RECURSION_BOUND_FRAGMENT means content
+  // this command genuinely carries (a `-c`/`eval` string, or a substitution
+  // body) was left uninspected because it nests deeper than
+  // MAX_RECURSION_DEPTH — this hook can no longer rule out a closing
+  // keyword hiding in there, so it denies BEFORE the closing-keyword scan
+  // below, regardless of what (if anything) that scan would otherwise find.
+  // Checked ahead of the `allMessages.length === 0` shortcut immediately
+  // below, deliberately: a command that is ENTIRELY unresolvable content
+  // (no directly-visible `git commit` at all, only a wrapper nested past
+  // the bound) must still deny, not fall through as "no messages found".
+  if (allMessages.some((frag) => frag.source === 'recursion-bound')) {
+    return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE);
+  }
 
   if (allMessages.length === 0) return allow();
 
