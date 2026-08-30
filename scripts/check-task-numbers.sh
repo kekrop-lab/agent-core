@@ -8,17 +8,31 @@
 # Modelled on tooling/closing-keyword-guard.sh's own shape (a conservative,
 # documented heuristic; a plain FOUND/OK report; a --repo override for a
 # scratch checkout) — but this check is NOT itself vendored: it scans the
-# vendored layers this repository ships to consumers, core/** AND stack/**,
-# directories that exist only in THIS repository (the source of the
+# vendored layers this repository ships to consumers, core/, stack/ AND
+# tooling/, directories that exist only in THIS repository (the source of the
 # instructions), never in a consumer that has merely vendored them. It lives
 # in scripts/ for that reason, the same tier as scripts/check-ci-params-
 # drift.cjs and scripts/check-contract-coverage.cjs (real checks over this
 # repository's own tree, never shipped onward).
 #
+# Scan scope is cut on the prose-vs-code axis, not the tree axis: the *.md
+# filter below (never the root list) is what keeps this guard on prose a
+# consumer reads as contract — a comment inside a vendored *.sh/*.cjs script
+# is not prose, nobody proof-reads it, the consumer just runs the file, so an
+# internal tracker number there costs the consumer nothing while giving the
+# maintainer real defect provenance (coder/project_patterns.md). tooling/ is
+# included in VENDOR_DIRS below for the same reason core/ and stack/ already
+# were: it too ships to consumers (bootstrap.sh lands its two *.md files,
+# e.g. tooling/commands/sync-instructions.md, as the consumer's own
+# .claude/commands/*.md) — only its *.md files are prose; its ~945
+# tracker-number citations in *.cjs/*.sh files are the accepted, established
+# convention and stay out of this guard's reach by the *.md filter alone,
+# deliberately, not by an exclusion list.
+#
 # What it flags: a bare "#<digits>" token — the shape a GitLab task/issue
 # reference always takes ("Task #254", "(#347)", "superseding #337"), INCLUDING
 # one glued directly onto ordinary punctuation ("note:#254", "seen-#276") —
-# anywhere in a *.md file under core/ OR under stack/. Ordinary English
+# anywhere in a *.md file under core/, stack/ OR tooling/. Ordinary English
 # punctuation immediately before the "#" (a colon, hyphen, space, paren,
 # quote, backtick, or line start) is never treated as "path-like" — only an
 # actual path/URL/anchor character is.
@@ -58,13 +72,14 @@
 # Usage:
 #   sh scripts/check-task-numbers.sh [--repo <path>]
 #
-#   --repo   optional, default ".". Scan <repo>/core/**/*.md and
-#            <repo>/stack/**/*.md instead of ./core/**/*.md and
-#            ./stack/**/*.md — a scratch checkout the oracle test builds for
-#            itself, mirroring closing-keyword-guard.sh's own --repo flag.
-#            Whichever of the two directories actually exists under --repo
-#            is scanned; it is an error only when NEITHER is present, or
-#            when the ones present carry no *.md file at all.
+#   --repo   optional, default ".". Scan <repo>/core/**/*.md,
+#            <repo>/stack/**/*.md and <repo>/tooling/**/*.md instead of
+#            ./core/**/*.md, ./stack/**/*.md and ./tooling/**/*.md — a
+#            scratch checkout the oracle test builds for itself, mirroring
+#            closing-keyword-guard.sh's own --repo flag. Whichever of the
+#            three directories actually exists under --repo is scanned; it
+#            is an error only when NONE is present, or when the ones present
+#            carry no *.md file at all.
 #
 # Prints one "FOUND: <path>:<line>:<text>" line per offending occurrence
 # (skipping any line carrying the exemption marker above), then a single
@@ -89,9 +104,11 @@ while [ $# -gt 0 ]; do
 done
 
 # The vendored layers this repository ships to consumers — core/ always,
-# stack/<name>/ opt-in per stack. Scan whichever of these actually exists
-# under --repo (a scratch fixture routinely builds only one of the two).
-VENDOR_DIRS="core stack"
+# stack/<name>/ opt-in per stack, tooling/ for its two *.md files (its
+# *.cjs/*.sh files are excluded by the *.md filter below, not by this list —
+# see the header comment). Scan whichever of these actually exists under
+# --repo (a scratch fixture routinely builds only a subset).
+VENDOR_DIRS="core stack tooling"
 
 EXEMPT_MARKER='<!-- task-number-guard: allow -->'
 
@@ -124,7 +141,7 @@ for d in $VENDOR_DIRS; do
 done
 
 if [ "$FOUND_ANY_DIR" -eq 0 ]; then
-  echo "ERROR: neither '$REPO/core' nor '$REPO/stack' is a directory" >&2
+  echo "ERROR: none of '$REPO/core', '$REPO/stack', '$REPO/tooling' is a directory" >&2
   exit 1
 fi
 
@@ -132,7 +149,7 @@ sort -o "$FILES_LIST" "$FILES_LIST"
 
 FILE_COUNT="$(wc -l < "$FILES_LIST" | tr -d ' ')"
 if [ "$FILE_COUNT" -eq 0 ]; then
-  echo "ERROR: no *.md files found under '$REPO/core' or '$REPO/stack'" >&2
+  echo "ERROR: no *.md files found under '$REPO/core', '$REPO/stack' or '$REPO/tooling'" >&2
   exit 1
 fi
 
@@ -148,8 +165,8 @@ HIT_COUNT="$(wc -l < "$HITS_FILE" | tr -d ' ')"
 if [ "$HIT_COUNT" -gt 0 ]; then
   sed 's/^/FOUND: /' "$HITS_FILE"
   echo ""
-  echo "ERROR: $HIT_COUNT task-number reference(s) found in $FILE_COUNT scanned .md file(s) under '$REPO/core' and/or '$REPO/stack' (core/workflow.md §8: a vendored instruction file carries no task-number references) — restate the rule without the number, move the rationale to docs/, delete it if it carries nothing, or mark a genuine exception on that line with '$EXEMPT_MARKER'." >&2
+  echo "ERROR: $HIT_COUNT task-number reference(s) found in $FILE_COUNT scanned .md file(s) under '$REPO/core', '$REPO/stack' and/or '$REPO/tooling' (core/workflow.md §8: a vendored instruction file carries no task-number references) — restate the rule without the number, move the rationale to docs/, delete it if it carries nothing, or mark a genuine exception on that line with '$EXEMPT_MARKER'." >&2
   exit 1
 fi
 
-echo "OK: no task-number references found in $FILE_COUNT .md file(s) scanned under '$REPO/core' and/or '$REPO/stack'"
+echo "OK: no task-number references found in $FILE_COUNT .md file(s) scanned under '$REPO/core', '$REPO/stack' and/or '$REPO/tooling'"

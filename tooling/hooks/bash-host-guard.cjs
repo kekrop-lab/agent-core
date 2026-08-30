@@ -56,6 +56,20 @@
  *      as directly as case 1, just via the shell's current directory rather
  *      than an explicit argument.
  *
+ * Here-doc body recursion (#397) — CLOSED, no longer an accepted gap:
+ * `commandNeedsDenial()` below also recurses into every here-doc body
+ * `shell-tokenize.cjs`'s `collectHeredocs()` surfaces at each level, through
+ * the SAME function, combined with the substitution recursion under ONE
+ * bound check — the exact class #388 already closed in `gitlab-fence.cjs`
+ * (see that hook's own header, "Here-doc body recursion") and #381 closed
+ * in `git-bans-guard.cjs` first: `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF`
+ * feeds its script from stdin, never via `-c`, so no `-c`/`eval` unwrapping
+ * this hook never had anyway would have seen it either. `find /` sitting
+ * inside such a body reached a real unscoped walk unimpeded before this
+ * Task. `cwdIsRoot` does NOT carry across this recursion boundary either,
+ * same deliberate simplification as for a substitution body (see
+ * "Substitution recursion" above).
+ *
  * Deliberately erring toward under-denying, per the Task's own instruction:
  * a false deny on a legitimate scoped search (`find /c/dev/... -name
  * '*.md'`) is the worse failure, so ONLY the two conditions above trigger a
@@ -125,7 +139,17 @@ try {
 } catch {
   commandResolve = null;
 }
-const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 6;
+const MAX_RECURSION_DEPTH = commandResolve ? commandResolve.MAX_RECURSION_DEPTH : 12;
+
+// The ONE canonical fail-closed-at-the-bound message, reused from
+// command-resolve.cjs rather than a local rewrite (see that module's own
+// header, "Recursion bound — fail CLOSED, not open"); falls back to a
+// local literal on load failure, same discipline as MAX_RECURSION_DEPTH
+// immediately above.
+const RECURSION_BOUND_DENY_MESSAGE = commandResolve
+  ? commandResolve.RECURSION_BOUND_DENY_MESSAGE
+  : '**Blocked: this command nests deeper than this guard can inspect.** Simplify the command, or ' +
+    'run it yourself, unwrapped, in your own terminal.';
 
 function allow() {
   process.exit(0);
@@ -199,14 +223,19 @@ const DENY_MESSAGE =
 
 /**
  * Evaluates ONE command-line STRING (the top-level `tool_input.command`, or
- * a substitution body surfaced by THIS level's own tokenize() pass — #316)
- * for an unscoped-root `find` invocation, recursively descending into every
- * `$(...)`/backtick body this level's tokenizer surfaces, bounded by
- * `MAX_RECURSION_DEPTH` (fail-open AT the bound, same discipline
- * `gitlab-fence.cjs`'s own `-c`/`eval` recursion already uses). Returns true
- * the instant a denial-worthy `find` is found ANYWHERE (this level or any
- * recursion) — see the header comment, "Substitution recursion", for why
- * `cwdIsRoot` does NOT carry across a recursion boundary.
+ * a substitution/here-doc body surfaced by THIS level's own tokenize() pass
+ * — #316, #397) for an unscoped-root `find` invocation, recursively
+ * descending into every `$(...)`/backtick body AND every here-doc body this
+ * level's tokenizer surfaces, bounded by `MAX_RECURSION_DEPTH`. Returns
+ * `'match'` the instant a denial-worthy `find` is found ANYWHERE (this
+ * level or any recursion) — see the header comment, "Substitution
+ * recursion"/"Here-doc body recursion", for why `cwdIsRoot` does NOT carry
+ * across a recursion boundary — `'bound'` when the bound is reached with a
+ * substitution or here-doc body still left uninspected (fail CLOSED, not open,
+ * see command-resolve.cjs's own header, "Recursion bound — fail CLOSED,
+ * not open" — this replaces the prior "fail-open AT the bound" posture
+ * this function used to document), or `false` when neither applies. The
+ * caller (`main()`) picks the deny message from this three-way result.
  */
 function commandNeedsDenial(commandText, depth) {
   const tokens = shellTokenize.tokenize(commandText);
@@ -226,16 +255,28 @@ function commandNeedsDenial(commandText, depth) {
     if (base !== 'find') continue;
 
     const roots = findRootArgs(args);
-    if (roots.some(isDeniedRoot)) return true;
+    if (roots.some(isDeniedRoot)) return 'match';
 
     const indirectRoot =
       cwdIsRoot && (roots.length === 0 || roots.every((r) => r === '.' || r === './'));
-    if (indirectRoot) return true;
+    if (indirectRoot) return 'match';
   }
 
-  if (depth < MAX_RECURSION_DEPTH) {
-    for (const body of shellTokenize.collectSubstitutions(tokens)) {
-      if (commandNeedsDenial(body, depth + 1)) return true;
+  // #397 — every here-doc BODY this level's own tokenize() pass surfaced is
+  // recursed into the same way a substitution body already is, combined
+  // under ONE bound check (see the header comment, "Here-doc body
+  // recursion"): fail CLOSED at the bound, never silently allowed.
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  const heredocs = shellTokenize.collectHeredocs(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= MAX_RECURSION_DEPTH) return 'bound';
+    for (const body of substitutions) {
+      const verdict = commandNeedsDenial(body, depth + 1);
+      if (verdict) return verdict;
+    }
+    for (const heredoc of heredocs) {
+      const verdict = commandNeedsDenial(heredoc.body, depth + 1);
+      if (verdict) return verdict;
     }
   }
 
@@ -259,7 +300,9 @@ function main() {
   // than crash (see the header comment and #204's scope point 3).
   if (!shellTokenize) return allow();
 
-  if (commandNeedsDenial(command, 0)) return deny(DENY_MESSAGE);
+  const verdict = commandNeedsDenial(command, 0);
+  if (verdict === 'match') return deny(DENY_MESSAGE);
+  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE);
 
   return allow();
 }

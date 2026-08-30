@@ -62,7 +62,7 @@ After [chapter 2](#2-getting-to-a-working-setup), your repository contains three
 | Kind | Where | Who owns it |
 |---|---|---|
 | **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/module-lifecycle.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, ... | agent-core; updates by re-vendoring |
-| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md`, `.claude/skills/*/project_patterns.md` | you |
+| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.worktreeinclude`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md`, `.claude/skills/*/project_patterns.md` | you |
 | **Yours from the start** — `bootstrap.sh` never creates or touches them | `.claude/agent_config.md`, `.claude/secrets/`, your own slash commands | you |
 
 Two contracts ship as a **vendored half plus a project-owned half**, and it is worth learning the shape
@@ -160,7 +160,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.0.6    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.0.7    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -179,7 +179,7 @@ Downloading it from the **Assets** section of the release page in a browser give
 > * **Scope:** once per consumer project (and again on every re-vendor)
 > * **~1 min** · prerequisites: Step 1; `git`, `bash`, coreutils and `node` on your PATH
 > * **You get:** a populated `.claude/`, a checksum manifest, the three project-owned seam files, the
->   seven role `project_patterns.md` files, `.claude/AGENTS.md` and the root `CLAUDE.md` all seeded, and
+>   seven role `project_patterns.md` files, `.claude/AGENTS.md`, the root `.worktreeinclude` and `CLAUDE.md` all seeded, and
 >   the CI job block and the hooks wired
 
 From your consumer repository's working copy. This is the ordinary case and it runs exactly as printed —
@@ -219,7 +219,7 @@ Two variants modify that one command; neither is an extra run.
 >   entry.
 
 This is safe to run against a dirty working tree (the tag is never checked out over your files — only
-file contents are read from it) and writes only under `.claude/`, plus the repository-root `CLAUDE.md`
+file contents are read from it) and writes only under `.claude/`, plus the repository-root `.worktreeinclude` and `CLAUDE.md`
 (seeded only when absent — Step 4), plus the managed block in `.gitlab-ci.yml`, the hook entries, the
 two notification keys and the `model` key in `.claude/settings.json`, and the three missing-only lines it
 appends to `.gitignore`. It does **not**
@@ -308,14 +308,16 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
 
 1. **`.claude/`** — the vendored files themselves plus `.claude/instructions.yml` (the checksum
    manifest: `# source:`/`# tag:`/`# layers:` header, then one `sha256  path` line per vendored file),
-   plus eleven of the twelve seeded project-owned files that live under `.claude/` (the full list is the
+   plus the eleven seeded project-owned files that live under `.claude/` (the full list is the
    seeding table in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)) —
    each reported by name in the script's output as "seeded" or "left untouched".
-2. **`CLAUDE.md`** — the twelfth seeded file, and the one that is NOT under `.claude/`: the two-line
-   root import (`# <project> — Project Memory` + `@.claude/AGENTS.md`) that is what actually makes
-   Claude Code load `AGENTS.md` every session. Same never-overwrite contract as the eleven above; an
-   already-existing `CLAUDE.md` is left byte-for-byte alone and the script prints a reminder to add the
-   import by hand instead.
+2. **`.worktreeinclude` and `CLAUDE.md`** — the two seeded project-owned files that are NOT under `.claude/`:
+   `.worktreeinclude` (repository root) lists the git-ignored files this consumer keeps, and is never edited by
+   the script (seeded once when absent, yours after that); `CLAUDE.md` is the two-line root import
+   (`# <project> — Project Memory` + `@.claude/AGENTS.md`) that is what actually makes Claude Code load
+   `AGENTS.md` every session. Same never-overwrite contract as the eleven files above; an already-existing
+   `.worktreeinclude` or `CLAUDE.md` is left byte-for-byte alone and the script prints a reminder to add the
+   `AGENTS.md` import by hand to `CLAUDE.md` if it already existed.
 3. **`.gitlab-ci.yml`** — the agent-core **managed block**, delimited by
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job, the manual
    `sync-instructions` job, and — if you selected a layer that ships one — that layer's own CI job
@@ -333,8 +335,8 @@ A fifth file is changed, and `bootstrap.sh` is not what changed it: **`.gitignor
 your working copy and never reaches anyone else who clones the repository.
 
 ```sh
-git status   # everything new/changed should be under .claude/, plus CLAUDE.md, .gitlab-ci.yml, .gitignore
-git add .gitignore .claude CLAUDE.md .gitlab-ci.yml
+git status   # everything new/changed should be under .claude/, plus .worktreeinclude, CLAUDE.md, .gitlab-ci.yml, .gitignore
+git add .gitignore .claude .worktreeinclude CLAUDE.md .gitlab-ci.yml
 git commit -m "chore: vendor agent-core instructions (core,tooling) @ $TAG"
 git push
 ```
@@ -678,32 +680,28 @@ item is a behavior people mistake for a breakage the first time they meet it.
 ### The drift guard going red is the feature
 
 `instructions-drift` runs on every pipeline (wired by Step 2) and fails the build the instant a vendored
-file under `.claude/` is hand-edited or missing, or an extra file appears **inside the fixed vendored
-path set** that the manifest does not list. That set is enumerated by hand in the guard, point by point:
+file under `.claude/` is hand-edited or missing, or an extra vendored file appears that the manifest
+does not list. The guard identifies vendored files by an **exclusion**: it walks every file under
+`.claude/` via `git ls-files`, then removes the project-owned paths (seeded configuration files, your
+own local secrets, your own slash commands), leaving only what must be vendored. That set is then
+reconciled against the manifest — any mismatch fails the pipeline. Anything untracked in git is outside
+the guard's concern by construction. One exception: `.claude/commands/` is a shared namespace where
+your own commands live at the same path shape as vendored ones, so the guard still enumerates the
+currently-shipped vendored command file names by hand there — adding a new vendored command file
+requires updating that list.
 
-```
-.claude/manifesto.md            .claude/commands/dispatch.md
-.claude/field-notes.md          .claude/commands/close.md
-.claude/task-close.md           .claude/commands/turnkey.md
-.claude/workflow.md             .claude/commands/release-turnkey.md
-.claude/module-lifecycle.md     .claude/commands/sync-instructions.md
-.claude/stack/**                .claude/commands/sync-instructions-turnkey.md
-.claude/agents/*.md             .claude/skills/*/SKILL.md
-.claude/tooling/**              .claude/templates/**
-```
-
-Read the six `.claude/commands/` entries literally: the guard covers **exactly those six file
-names, never that directory**. Unlike `.claude/tooling/**` and `.claude/templates/**`, which are
-vendored-only and guarded whole, `.claude/commands/` is a shared namespace — any other command file you
-keep there stays yours.
-
-**Your own files under `.claude/` sit outside that set by design** and never trip this check, even
-though they too live under `.claude/`: `agent_config.md`, your own slash commands, and — the sharpest
-case — eleven of the twelve seeded files (the full list is the seeding table in
-[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). The twelfth, the
-root `CLAUDE.md`, sits outside `.claude/` altogether, so it was never in scope for this guard to begin
-with. You are *expected* to edit all twelve; guarding them would turn every honest answer into a red
+**Your own files under `.claude/` sit outside that check by design** and never trip this guard, even
+though they too live under `.claude/`: `.claude/agent_config.md`, `.claude/secrets/`, your own slash
+commands under `.claude/commands/`, and — the sharpest case — the eleven seeded project-owned
+files (the full list is the seeding table in
+[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). The other two,
+the root `CLAUDE.md` and `.worktreeinclude`, sit outside `.claude/` altogether, so they were never in scope for this guard to begin
+with. You are *expected* to edit all thirteen; guarding them would turn every honest answer into a red
 pipeline.
+
+**The guard requires `git` on the path and a working git checkout.** It uses `git ls-files` to enumerate
+the `.claude/` tree; if git is missing or the checkout is broken, the guard fails loudly with an error
+message naming what it could not do — never silently, never by falling back to a filesystem walk.
 
 So a red `instructions-drift` says one of exactly two things: someone edited a vendored file in place
 (fix it upstream instead — [chapter 6](#6-contribution-rule)), or your `.claude/` tree is out of sync

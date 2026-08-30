@@ -7,16 +7,16 @@
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
 # tooling/, stack/*) — scripts/check-task-numbers.sh itself is
 # project-specific and never vendored either (see its own header for why it
-# lives in scripts/, not tooling/: it scans core/ and stack/, directories
-# that exist only in THIS repository), so there is no consumer to keep this
-# oracle separate from in the first place; nothing here is added to
-# .claude/instructions.yml and the drift manifest does not grow.
+# lives in scripts/, not tooling/: it scans core/, stack/ AND tooling/,
+# directories that exist only in THIS repository), so there is no consumer
+# to keep this oracle separate from in the first place; nothing here is
+# added to .claude/instructions.yml and the drift manifest does not grow.
 #
 # Every case drives the REAL script end-to-end via --repo, against a
 # synthetic fixture tree built fresh per case under a scratch WORK_DIR —
-# never this repository's own real core/ or stack/ (the check-task-numbers
-# CI job is the one that runs the real script against the real tree; this
-# oracle only proves the tool's own logic).
+# never this repository's own real core/, stack/ or tooling/ (the
+# check-task-numbers CI job is the one that runs the real script against the
+# real tree; this oracle only proves the tool's own logic).
 #
 # Usage: sh tests/check-task-numbers.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -183,6 +183,37 @@ FAIL [structural: stack-reference-caught]: expected the guard to catch a task-nu
 $(printf '%s\n' "$STACKONLY_OUTPUT" | sed 's/^/    /')"
 fi
 
+# tooling/ is scanned on the SAME prose-vs-code axis as core/ and stack/:
+# a *.md file under it is caught exactly like one under core/ or stack/ (the
+# two real files this shape covers are tooling/commands/sync-instructions.md
+# and tooling/commands/sync-instructions-turnkey.md, which bootstrap.sh lands
+# in a consumer as its own .claude/commands/*.md — genuine prose); a
+# *.sh/*.cjs file under it is never scanned at all, however many "#<digits>"
+# tokens it carries — the guard's own *.md filter is what keeps it off code,
+# not a tooling/-specific exclusion, and this repository's own tooling/ tree
+# carries ~945 such citations in *.cjs/*.sh by established convention
+# (coder/project_patterns.md) that this guard must never flag.
+TOOLING_REPO="$WORK_DIR/repo-tooling"
+rm -rf "$TOOLING_REPO"
+mkdir -p "$TOOLING_REPO/core" "$TOOLING_REPO/tooling/commands" "$TOOLING_REPO/tooling/hooks"
+echo "clean core file, nothing to report." > "$TOOLING_REPO/core/clean.md"
+printf '%s\n' "See Task #139 for the new-layer detection this covers." > "$TOOLING_REPO/tooling/commands/sync-instructions.md"
+printf '%s\n' "// #386 — fail CLOSED, not open at the recursion bound." > "$TOOLING_REPO/tooling/hooks/example-guard.cjs"
+set +e
+TOOLING_OUTPUT="$(sh "$GUARD" --repo "$TOOLING_REPO" 2>&1)"
+TOOLING_RC=$?
+set -e
+TOOLING_SAW_MD_HIT=0
+printf '%s\n' "$TOOLING_OUTPUT" | grep -q '^FOUND:.*sync-instructions\.md' && TOOLING_SAW_MD_HIT=1
+TOOLING_SAW_CJS_HIT=0
+printf '%s\n' "$TOOLING_OUTPUT" | grep -q '^FOUND:.*example-guard\.cjs' && TOOLING_SAW_CJS_HIT=1
+if [ "$TOOLING_RC" -eq 0 ] || [ "$TOOLING_SAW_MD_HIT" -ne 1 ] || [ "$TOOLING_SAW_CJS_HIT" -ne 0 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [structural: tooling-md-caught-cjs-not]: expected the guard to catch the reference in tooling/commands/sync-instructions.md and ignore the one in tooling/hooks/example-guard.cjs; guard exited $TOOLING_RC:
+$(printf '%s\n' "$TOOLING_OUTPUT" | sed 's/^/    /')"
+fi
+
 # A clean multi-file, multi-subdirectory tree spanning BOTH core/ and
 # stack/: exactly one OK line naming every file, no FOUND lines, exit 0 —
 # proves the recursive find() walk actually reaches a nested file under
@@ -214,4 +245,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + recursive multi-file clean scan spanning core/ and stack/)"
+echo "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + a tooling/ *.md reference caught while a tooling/ *.cjs reference is never scanned + recursive multi-file clean scan spanning core/ and stack/)"

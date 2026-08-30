@@ -95,6 +95,18 @@
  * boundary, so a broken guard here must not block every Bash call in every
  * session).
  *
+ * Here-doc body recursion (#397) — CLOSED, no longer an accepted gap:
+ * `evaluateCommandString()` below also recurses into every here-doc body
+ * `shell-tokenize.cjs`'s `collectHeredocs()` surfaces at each level, through
+ * the SAME function, combined with the substitution recursion under ONE
+ * bound check — the exact class #388 already closed in `gitlab-fence.cjs`
+ * (see that hook's own header, "Here-doc body recursion") and #381 closed
+ * in `git-bans-guard.cjs` first: `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF`
+ * feeds its script from stdin, never via `-c`, so a mutating `git
+ * checkout`/`switch`/`stash`/`reset`/`branch -f` hidden in such a body
+ * reached the shared checkout unimpeded before this Task, exactly like it
+ * would if typed directly.
+ *
  * Fails OPEN (allows) on: unparsable stdin JSON, a missing/absent
  * `tool_input.command`, a missing/unreadable transcript (no way to
  * determine the active role), and a `git rev-parse` call that itself fails
@@ -309,17 +321,26 @@ function checkSegment(segment, depth) {
     return denyMessage(args.join(' '));
   }
 
-  if (commandResolve.SHELL_WRAPPERS.has(base) && depth < commandResolve.MAX_RECURSION_DEPTH) {
+  if (commandResolve.SHELL_WRAPPERS.has(base)) {
     const cIdx = commandResolve.findShellDashC(args);
     if (cIdx !== -1 && cIdx + 1 < args.length) {
+      // Fail CLOSED at the bound: see command-resolve.cjs's own
+      // header, "Recursion bound — fail CLOSED, not open". No hook in this
+      // family opts out, this one included, despite this guard's own
+      // narrower "not a hard security boundary" posture elsewhere (header
+      // comment) — that posture is about WHO it scopes to (a dispatched
+      // execution role only), not about silently under-inspecting content
+      // it does look at.
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const nested = evaluateCommandString(args[cIdx + 1], depth + 1);
       if (nested !== null) return nested;
     }
   }
 
-  if (commandResolve.EVAL_WRAPPERS.has(base) && depth < commandResolve.MAX_RECURSION_DEPTH) {
+  if (commandResolve.EVAL_WRAPPERS.has(base)) {
     const evalString = commandResolve.evalOperandString(args);
     if (evalString !== null) {
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const nested = evaluateCommandString(evalString, depth + 1);
       if (nested !== null) return nested;
     }
@@ -336,9 +357,23 @@ function evaluateCommandString(commandText, depth) {
     const verdict = checkSegment(segment, depth);
     if (verdict !== null) return verdict;
   }
-  if (depth < commandResolve.MAX_RECURSION_DEPTH) {
-    for (const body of shellTokenize.collectSubstitutions(tokens)) {
+
+  // Fail CLOSED, not open, once the bound is reached with a
+  // substitution or here-doc body still left uninspected; when neither is
+  // present at this level, hitting the bound denies nothing (see
+  // command-resolve.cjs's own header for the full decision). #397 adds the
+  // here-doc leg, combined with the substitution leg under this SAME bound
+  // check (see the header comment, "Here-doc body recursion").
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  const heredocs = shellTokenize.collectHeredocs(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
+    for (const body of substitutions) {
       const verdict = evaluateCommandString(body, depth + 1);
+      if (verdict !== null) return verdict;
+    }
+    for (const heredoc of heredocs) {
+      const verdict = evaluateCommandString(heredoc.body, depth + 1);
       if (verdict !== null) return verdict;
     }
   }

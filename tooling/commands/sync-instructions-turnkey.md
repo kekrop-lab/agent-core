@@ -16,7 +16,7 @@ project where a `.claude/` sync can genuinely change agent behaviour in a way wo
 that is your project, use `/sync-instructions` and merge by hand instead.
 
 **Mandatory pause when adoption notes are present, or a layer newly available in the sync range is not
-yet vendored here (Task #139).** If the sync range includes adoption notes and/or such a new-layer
+yet vendored here.** If the sync range includes adoption notes and/or such a new-layer
 report, the command stops at Step B to let you review them before proceeding to merge — a newly
 available layer is a decision exactly like an adoption note, and this command never adopts one on its
 own judgment. A documented pause on a decision is correct; if you do not want to accept a note's changes,
@@ -74,7 +74,7 @@ any required decisions in your project-owned configuration, or use `/sync-instru
 variant where you have more time to review before merge.
 
 **Likewise, if Step A printed a new-layer report** between `=== agent-core new layers ===` and `=== end
-agent-core new layers ===` markers (Task #139), **you must review it before proceeding to merge.** Each
+agent-core new layers ===` markers, **you must review it before proceeding to merge.** Each
 section names a layer that became available somewhere in this sync range and that this working copy has
 not vendored (and had not had the option to vendor before the range began — a layer you already declined
 earlier is never reported again, see `tooling/sync-instructions.sh`'s own header for the exact bound),

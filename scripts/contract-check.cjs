@@ -1229,6 +1229,30 @@
  *      call site, confirm the fields, add ONE truthful mention in the
  *      right structural zone — not left standing as an unverified balance.
  *
+ * TASK #403 — the #286 defect class found a THIRD time, this time outside
+ * this file's own coverage set entirely. `tooling/milestone-reconcile-
+ * adoption.sh` (and its sibling `tooling/milestone-reconcile.sh`) hand-build
+ * GraphQL `issues(milestoneTitle: ..., types: [TASK]) { nodes { iid state } }`
+ * and parse the response with a bare grep/sed — never through
+ * `tooling/mcp-gitlab/work-items.cjs`, so `violationsForWorkItemsResponse`'s
+ * own OPEN/CLOSED check (the DIFFERENT `WorkItemState` enum) never applied
+ * to it. The live instance answers `Project.issues[].state` lowercase
+ * (`IssueState`: opened/closed/locked — REST's own vocabulary), while
+ * `milestone-reconcile-adoption.sh`'s own regex demanded uppercase — zero
+ * matches, an empty classified set, and a printed `OK` having read no Task
+ * at all (Task #403's own live measurement). This is also why this file's
+ * OWN scope note near the top ("its coverage set is tests/mcp-gitlab-
+ * *.test.sh") was itself part of the gap: NEITHER of these two shell
+ * scripts is exercised by any `tests/mcp-gitlab-*.test.sh` fake — they talk
+ * to GraphQL directly, bypassing the MCP server this file's coverage set
+ * was scoped to, the same way `rest-pagination-headers` (TASK #343) already
+ * had to reach past that scope for `milestone-reconcile.sh`'s own pagination
+ * reading. Closed here with a genuine new live contract point,
+ * `graphql-issues-milestone-state` (`violationsForGraphqlIssuesMilestoneState`
+ * above) — not a NOT_COVERED entry, because unlike a mutation endpoint this
+ * one is a plain read this script can check live with zero risk of writing
+ * anything.
+ *
  * USAGE
  *   node scripts/contract-check.cjs --self-test-only
  *   node scripts/contract-check.cjs --host <base-url> --project <full-path>
@@ -1452,6 +1476,46 @@ function violationsForWorkItemsResponse(body) {
         // never make.
         out.push(...violationsForWorkItemTypeName(p && p.workItemType && p.workItemType.name, 'workItems: hierarchy parent'));
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * GraphQL `Project.issues(...).nodes[].state` — the #403 defect class,
+ * one field over from #286: `tooling/milestone-reconcile.sh` and
+ * `tooling/milestone-reconcile-adoption.sh` both hand-build
+ * `issues(milestoneTitle: ..., types: [TASK]) { nodes { iid state } }`
+ * (see their own headers) and parse the response with a bare grep/sed —
+ * neither goes through `tooling/mcp-gitlab/work-items.cjs`'s own
+ * `workItems(iids:...)` query, so violationsForWorkItemsResponse above
+ * (which checks the DIFFERENT `WorkItemState` enum: uppercase OPEN/CLOSED)
+ * never covers this shape at all. `Project.issues` returns plain `Issue`
+ * nodes, typed `state: IssueState!` — REST's own lowercase vocabulary
+ * (opened/closed/locked), never WorkItemState's. #403's own incident:
+ * `milestone-reconcile-adoption.sh` grepped for `"state":"(OPEN|CLOSED)"`
+ * (the WRONG, uppercase vocabulary) against this exact query's real
+ * response, matched zero rows, and printed `OK` having classified no Task
+ * at all — see this function's own SELF_TEST_CASES entry for the
+ * PROVED-CATCHES-#403 fixture, reproducing that regex's blind spot
+ * byte-for-byte.
+ */
+function violationsForGraphqlIssuesMilestoneState(body) {
+  const nodes = body && body.data && body.data.project && body.data.project.issues && body.data.project.issues.nodes;
+  if (!Array.isArray(nodes)) return ['graphql-issues-milestone-state: missing .data.project.issues.nodes array'];
+  const out = [];
+  for (const n of nodes) {
+    if (!n || typeof n.iid !== 'string' || !/^\d+$/.test(n.iid)) {
+      out.push(`graphql-issues-milestone-state: bad iid shape (must be a numeric STRING, not a number): ${JSON.stringify(n && n.iid)}`);
+    }
+    if (!n || typeof n.state !== 'string' || (n.state !== 'opened' && n.state !== 'closed' && n.state !== 'locked')) {
+      out.push(
+        `graphql-issues-milestone-state: state vocabulary mismatch — got ${JSON.stringify(n && n.state)}, want ` +
+          'exactly "opened", "closed" or "locked" (GraphQL IssueState enum — REST\'s own lowercase vocabulary, ' +
+          'never WorkItemState\'s uppercase OPEN/CLOSED; #403: milestone-reconcile.sh and ' +
+          'milestone-reconcile-adoption.sh both hand-build issues(...){iid state} and must track THIS ' +
+          'vocabulary, not WorkItemState\'s)',
+      );
     }
   }
   return out;
@@ -2353,6 +2417,31 @@ const SELF_TEST_CASES = [
     name: 'workItems-bad-r1-description-value-wrong-type',
     fn: violationsForWorkItemsResponse,
     input: { data: { project: { workItems: { nodes: [BAD_WORK_ITEM_NODE_DESCRIPTION_WRONG_TYPE] } } } },
+    expectClean: false,
+  },
+  {
+    name: 'graphqlIssuesMilestoneState-good',
+    fn: violationsForGraphqlIssuesMilestoneState,
+    input: { data: { project: { issues: { nodes: [{ iid: '402', state: 'closed' }, { iid: '87', state: 'opened' }] } } } },
+    expectClean: true,
+  },
+  {
+    // PROVED-CATCHES-#403: byte-for-byte the shape milestone-reconcile-adoption.sh's
+    // own broken regex (`grep -oE '"state":"(OPEN|CLOSED)"'`) demanded and the
+    // live instance never sends — an uppercase state on a Project.issues node.
+    // A fake seeded with this value would have hidden the same defect a
+    // second time; this fixture is what proves this contract point would not
+    // let it.
+    name: 'graphqlIssuesMilestoneState-bad-403-uppercase-state-vocabulary',
+    fn: violationsForGraphqlIssuesMilestoneState,
+    input: { data: { project: { issues: { nodes: [{ iid: '402', state: 'CLOSED' }] } } } },
+    expectClean: false,
+    mustMention: '#403',
+  },
+  {
+    name: 'graphqlIssuesMilestoneState-bad-iid-not-string',
+    fn: violationsForGraphqlIssuesMilestoneState,
+    input: { data: { project: { issues: { nodes: [{ iid: 402, state: 'closed' }] } } } },
     expectClean: false,
   },
   {
@@ -3692,6 +3781,31 @@ function buildContractPoints(workItemsSource) {
         return { evidence, violations };
       },
     },
+    {
+      // TASK #403 — see this file's own header, "TASK #403", for the
+      // incident and why this reaches past the tests/mcp-gitlab-*.test.sh
+      // coverage set entirely: milestone-reconcile.sh and
+      // milestone-reconcile-adoption.sh build this exact query by hand and
+      // parse it with grep/sed, never through work-items.cjs.
+      name: 'graphql-issues-milestone-state',
+      standsFor:
+        'No tests/mcp-gitlab-*.test.sh fake stands for this — milestone-reconcile.sh and ' +
+        'milestone-reconcile-adoption.sh both talk to GraphQL directly (curl, hand-built query), bypassing ' +
+        'the MCP server (tooling/mcp-gitlab/work-items.cjs) this file\'s coverage set is otherwise scoped to, ' +
+        'the same reason rest-pagination-headers above needed no tests/mcp-gitlab-*.test.sh entry either. ' +
+        'Checked live against Project.issues(types: [TASK], first: 5) — the same shape those two scripts query, ' +
+        'minus the --milestone filter (a WHERE clause, not a shape/vocabulary change) since this contract point ' +
+        'needs no specific milestone to exist to check the response shape and state vocabulary.',
+      run: async (host, token, project) => {
+        const body = await graphql(
+          host,
+          token,
+          'query($fullPath: ID!) { project(fullPath: $fullPath) { issues(types: [TASK], first: 5) { nodes { iid state } } } }',
+          { fullPath: project },
+        );
+        return { evidence: body, violations: violationsForGraphqlIssuesMilestoneState(body) };
+      },
+    },
   ];
 }
 
@@ -3855,7 +3969,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  process.stdout.write(`OK: self-test passed (${SELF_TEST_CASES.length} cases) — PROVED-CATCHES-#286: the reverted GraphQL/REST state-vocabulary fixture is flagged, the fixed one is not.\n`);
+  process.stdout.write(`OK: self-test passed (${SELF_TEST_CASES.length} cases) — PROVED-CATCHES-#286: the reverted GraphQL/REST state-vocabulary fixture is flagged, the fixed one is not; PROVED-CATCHES-#403: the same holds for Project.issues' own lowercase IssueState vocabulary.\n`);
 
   process.stdout.write('\n=== contract-check: named, not covered by this Task\'s scope ===\n');
   for (const n of NOT_COVERED) {

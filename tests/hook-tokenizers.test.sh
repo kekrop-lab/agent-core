@@ -485,21 +485,38 @@ $(printf '%s\n' "$CASE_ACTUAL_JSON" | sed 's/^/    /')"
 # =====================================================================
 
 # --- #203's own reproduction: a here-doc prose line beginning with "glab"
-# --- must be allowed, in all three delimiter shapes.
-run_glab_case "heredoc-bare-delim-prose-glab" \
+# --- must NOT be misread as a real invocation by the OUTER tokenizer — that
+# --- property (the whole heredoc body is ONE opaque unit at THIS level,
+# --- never naively re-split into per-line top-level segments; "echo after"
+# --- still runs as its own, genuinely separate segment once the heredoc
+# --- closes) is unchanged and still exercised by these three cases exactly
+# --- as before. #397 ADDS a SECOND, independent mechanism on top, though:
+# --- the body is now ALSO recursively re-tokenized as its own fresh
+# --- top-level command string (see the hook's own header, "Here-doc body
+# --- recursion") — and a prose line that happens to begin with the literal
+# --- word "glab" reads, under THAT fresh tokenize pass, exactly like a real
+# --- `glab ...` invocation in command position. All three expectations
+# --- below FLIP from `allow` to `deny` for that reason — the identical,
+# --- already-accepted trade-off #388 made for gitlab-fence.cjs (verified
+# --- live against gitlab-fence.cjs's own shipped, post-#388 code: a
+# --- `cat > note.txt <<EOF` heredoc whose body is merely written to a file,
+# --- never executed, still denies today, because this recursion is
+# --- unconditional — it does not attempt to tell "will be executed" apart
+# --- from "will just be read/stored", the same limit #388 already accepted).
+run_glab_case "heredoc-bare-delim-prose-glab-denied-by-body-recursion" \
   "$(printf 'python - <<PY\nused to slip past the guard and run under whatever identity the shared\nglab config held. Now held to the same rule.\nPY')" \
-  allow
+  deny
 
-run_glab_case "heredoc-quoted-delim-prose-glab" \
+run_glab_case "heredoc-quoted-delim-prose-glab-denied-by-body-recursion" \
   "$(printf "python - <<'PY'\nglab prose line, not a command\nPY\necho after")" \
-  allow
+  deny
 
-run_glab_case "heredoc-dash-variant-prose-glab" \
+run_glab_case "heredoc-dash-variant-prose-glab-denied-by-body-recursion" \
   "$(printf '%s' 'python - <<-PY
 	glab prose line under a tab-indented terminator
 	PY
 echo after')" \
-  allow
+  deny
 
 # --- #198's own genuine two-line tokenless call must STAY denied — the
 # --- here-doc fix must not weaken the newline-boundary fix that came before
@@ -600,9 +617,28 @@ $(glab api projects/3)
 EOF')" \
   deny
 
-run_glab_case "heredoc-quoted-delim-substitution-glab-not-scanned-allowed" \
+# #397 — this case's own expectation FLIPPED from `allow` to `deny`: before
+# #397, glab-identity.cjs never looked at a here-doc BODY as its own command
+# text at all in this recursion, only at whichever `$(...)`/backtick spans
+# shell-tokenize.cjs's collectSubstitutions() found INSIDE it — and a
+# QUOTED delimiter suppresses that scan entirely (real POSIX), so this exact
+# command used to reach `allow`. #397's own here-doc BODY recursion (see the
+# hook's own header, "Here-doc body recursion") is a SEPARATE, coarser
+# mechanism: it re-tokenizes the raw body TEXT itself as a fresh top-level
+# command string, through `commandNeedsDenial()` again — that fresh
+# tokenize() pass has no memory of the ORIGINAL delimiter's quoting, so it
+# finds the very same `$(glab api projects/3)` as its own substitution to
+# recurse into regardless, landing on the real unsatisfied `glab` call two
+# levels down. The narrower, still-true fact this case used to prove — that
+# `collectSubstitutions()` itself respects a quoted delimiter — is unchanged
+# by this Task (shell-tokenize.cjs was not touched); what changed is that a
+# SECOND, independent recursion now also catches this exact command, so the
+# hook's own overall verdict is `deny` either way. Mirrors gitlab-fence.cjs's
+# own identical flip at #388
+# ("heredoc-quoted-delim-substitution-glab-denied-by-body-recursion").
+run_glab_case "heredoc-quoted-delim-substitution-glab-denied-by-body-recursion" \
   "$(printf "cat <<'EOF'\n\$(glab api projects/3)\nEOF")" \
-  allow
+  deny
 
 # --- still allowed: a fix that only adds denials is half-tested ----------
 
@@ -649,17 +685,61 @@ run_glab_case "substitution-with-nested-escaped-quote-does-not-swallow-later-gla
   deny
 
 # =====================================================================
+# glab-identity.cjs here-doc BODY recursion (#397) — closing this hook's own
+# former "known, accepted gap": `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF`
+# feeds its script from stdin, never via `-c`, so this hook's own lack of
+# `-c`/`eval` unwrapping never saw it either — a FULL, untested bypass. Same
+# class #388 closed in gitlab-fence.cjs and #381 closed in
+# git-bans-guard.cjs first, applied here via the SAME shared
+# collectHeredocs() accessor. Every DENY case below was checked LIVE
+# against this Task's own branch base (this branch's git merge-base with
+# master) and confirmed `allow` there, the same mutation-proof convention
+# this file's own substitution-recursion block above established.
+# =====================================================================
+
+run_glab_case "heredoc-unquoted-delim-body-glab-denied" \
+  "$(printf 'sh <<EOF\nglab api projects/3\nEOF')" \
+  deny
+
+run_glab_case "heredoc-quoted-delim-body-glab-denied" \
+  "$(printf "sh <<'EOF'\nglab api projects/3\nEOF")" \
+  deny
+
+# A fix that only adds denials is half-tested — an ordinary here-doc whose
+# body is plain prose, fed to a real shell's stdin, must stay allowed.
+run_glab_case "heredoc-quoted-delim-body-prose-allowed" \
+  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" \
+  allow
+
+# A `glab` call INSIDE a here-doc body that carries its OWN satisfying
+# token stays allowed — this recursion must not become a nuisance for the
+# already-correct idiom, same regression lock the substitution block above
+# already established for that shape.
+run_glab_case "heredoc-unquoted-delim-body-glab-with-own-token-prefix-allowed" \
+  "$(printf 'sh <<EOF\nGITLAB_TOKEN=x glab api projects/3\nEOF')" \
+  allow
+
+# =====================================================================
 # bash-host-guard.cjs cases (expectation column is "on win32"; see
 # run_find_case's own comment for the off-Windows degradation)
 # =====================================================================
 
-run_find_case "heredoc-body-line-beginning-find-root" \
+# --- #203's own reproduction — same FLIP and same reasoning as
+# --- glab-identity.cjs's own identically-shaped block above ("Here-doc body
+# --- recursion" — #397): the OUTER tokenizer still treats the whole heredoc
+# --- body as ONE opaque unit, never naively re-split into per-line
+# --- top-level segments; what changed is the NEW, independent, unconditional
+# --- recursion into the body TEXT itself as a fresh command string, and
+# --- "find / used to look like a command" genuinely reads as a real
+# --- unscoped `find /` in command position under that fresh pass. Mirrors
+# --- the identical, already-accepted gitlab-fence.cjs trade-off.
+run_find_case "heredoc-body-line-beginning-find-root-denied-by-body-recursion" \
   "$(printf "python - <<PY\nfind / used to look like a command, it is prose\nPY")" \
-  allow
+  deny
 
-run_find_case "heredoc-quoted-delim-body-find-root" \
+run_find_case "heredoc-quoted-delim-body-find-root-denied-by-body-recursion" \
   "$(printf "python - <<'FF'\nfind / prose line\nFF\necho after")" \
-  allow
+  deny
 
 run_find_case "real-find-root-denied" \
   'find /' \
@@ -705,9 +785,28 @@ $(find /)
 EOF')" \
   deny
 
-run_find_case "heredoc-quoted-delim-substitution-find-root-not-scanned-allowed" \
+# #397 — this case's own expectation FLIPPED from `allow` to `deny`: before
+# #397, bash-host-guard.cjs never looked at a here-doc BODY as its own
+# command text at all in this recursion, only at whichever `$(...)`/backtick
+# spans shell-tokenize.cjs's collectSubstitutions() found INSIDE it — and a
+# QUOTED delimiter suppresses that scan entirely (real POSIX), so this exact
+# command used to reach `allow`. #397's own here-doc BODY recursion (see the
+# hook's own header, "Here-doc body recursion") is a SEPARATE, coarser
+# mechanism: it re-tokenizes the raw body TEXT itself as a fresh top-level
+# command string, through `commandNeedsDenial()` again — that fresh
+# tokenize() pass has no memory of the ORIGINAL delimiter's quoting, so it
+# finds the very same `$(find /)` as its own substitution to recurse into
+# regardless, landing on the real denial-worthy `find /` two levels down.
+# The narrower, still-true fact this case used to prove — that
+# `collectSubstitutions()` itself respects a quoted delimiter — is unchanged
+# by this Task (shell-tokenize.cjs was not touched); what changed is that a
+# SECOND, independent recursion now also catches this exact command, so the
+# hook's own overall verdict is `deny` either way. Mirrors gitlab-fence.cjs's
+# own identical flip at #388
+# ("heredoc-quoted-delim-substitution-glab-denied-by-body-recursion").
+run_find_case "heredoc-quoted-delim-substitution-find-root-denied-by-body-recursion" \
   "$(printf "cat <<'EOF'\n\$(find /)\nEOF")" \
-  allow
+  deny
 
 # --- still allowed ---------------------------------------------------------
 run_find_case "substitution-scoped-find-allowed" \
@@ -730,6 +829,35 @@ run_find_case "single-quoted-substitution-shaped-string-not-a-command-allowed" \
 run_find_case "substitution-with-nested-escaped-quote-does-not-swallow-later-find-root-denied" \
   'echo "$(echo \"x\")" && find /' \
   deny
+
+# =====================================================================
+# bash-host-guard.cjs here-doc BODY recursion (#397) — closing this hook's
+# own former "known, accepted gap": `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF`
+# feeds its script from stdin, never via `-c`, and this hook never had a
+# `-c`/`eval` unwrap in the first place — a FULL, untested bypass of the
+# unscoped-root-walk check. Same class #388 closed in gitlab-fence.cjs and
+# #381 closed in git-bans-guard.cjs first, applied here via the SAME shared
+# collectHeredocs() accessor. Every DENY case below was checked LIVE
+# against this Task's own branch base (this branch's git merge-base with
+# master) and confirmed `allow` there, the same mutation-proof convention
+# this file's own substitution-recursion block above established.
+# Expectation column is "on win32", same degradation rule as every other
+# run_find_case above.
+# =====================================================================
+
+run_find_case "heredoc-unquoted-delim-body-find-root-denied" \
+  "$(printf 'sh <<EOF\nfind /\nEOF')" \
+  deny
+
+run_find_case "heredoc-quoted-delim-body-find-root-denied" \
+  "$(printf "sh <<'EOF'\nfind /\nEOF")" \
+  deny
+
+# A fix that only adds denials is half-tested — an ordinary here-doc whose
+# body is plain prose, fed to a real shell's stdin, must stay allowed.
+run_find_case "heredoc-quoted-delim-body-prose-allowed" \
+  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" \
+  allow
 
 # =====================================================================
 # gitlab-fence.cjs cases (#259) — the Oracle's own table: a denied glab
@@ -1103,9 +1231,27 @@ run_fence_case "heredoc-unquoted-delim-substitution-glab-denied" \
   "$(printf 'cat <<EOF\n$(glab api projects/3)\nEOF')" \
   deny
 
-run_fence_case "heredoc-quoted-delim-substitution-glab-not-scanned-allowed" \
+# #388 — this case's own expectation FLIPPED from `allow` to `deny`: before
+# #388, gitlab-fence.cjs never looked at a here-doc BODY as its own command
+# text at all, only at whichever `$(...)`/backtick spans
+# shell-tokenize.cjs's scanForSubstitutions() found INSIDE it — and a QUOTED
+# delimiter suppresses that scan entirely (real POSIX), so this exact
+# command used to reach `allow`. #388's own here-doc BODY recursion (see the
+# hook's own header, "Here-doc body recursion") is a SEPARATE, coarser
+# mechanism: it re-tokenizes the raw body TEXT itself as a fresh top-level
+# command string, through `evaluateCommandString()` again — that fresh
+# tokenize() pass has no memory of the ORIGINAL delimiter's quoting (quoting
+# is a property of how the OUTER shell would have handled the body, not of
+# the body's own text), so it finds the very same `$(glab api projects/3)`
+# as a live substitution regardless. The narrower, still-true fact this case
+# used to prove — that `scanForSubstitutions()` itself respects a quoted
+# delimiter — is unchanged by this Task (shell-tokenize.cjs was not
+# touched); what changed is that a SECOND, independent recursion now also
+# catches this exact command, so the hook's own overall verdict is `deny`
+# either way.
+run_fence_case "heredoc-quoted-delim-substitution-glab-denied-by-body-recursion" \
   "$(printf "cat <<'EOF'\n\$(glab api projects/3)\nEOF")" \
-  allow
+  deny
 
 # --- still allowed: a fix that only adds denials is half-tested ----------
 
@@ -1142,6 +1288,69 @@ run_fence_case "single-quoted-substitution-shaped-string-not-a-command-allowed" 
 run_fence_case "substitution-with-nested-escaped-quote-does-not-swallow-later-glab-denied" \
   'echo "$(echo \"x\")" && glab api projects/3' \
   deny
+
+# =====================================================================
+# gitlab-fence.cjs here-doc BODY recursion cases (#388) — closing this
+# hook's own former "known, accepted gap": `sh <<EOF ... EOF` / `bash
+# <<'EOF' ... EOF` feeds its script from stdin, never via `-c`, so the
+# `-c`/`eval` recursion above never saw it — a FULL, untested bypass of
+# every leg this hook checks. Modeled directly on
+# `tests/git-bans-guard.test.sh`'s own `heredoc/*` cases for the identical
+# fix in that sibling hook (#381) — same shared `collectHeredocs()`
+# accessor, same recursion shape. Every DENY case below was checked LIVE
+# against this Task's own branch base (this branch's git merge-base with
+# `master`) and confirmed `allow` there, the same mutation-proof convention
+# this file's own substitution-recursion block above established. Quoted-
+# and unquoted-delimiter forms, across both the `glab` leg and the
+# secrets-path leg.
+# =====================================================================
+
+run_fence_case "heredoc-unquoted-delim-body-glab-denied" \
+  "$(printf 'sh <<EOF\nglab api projects/3\nEOF')" \
+  deny
+
+run_fence_case "heredoc-quoted-delim-body-glab-denied" \
+  "$(printf "sh <<'EOF'\nglab api projects/3\nEOF")" \
+  deny
+
+run_fence_case "heredoc-unquoted-delim-body-secrets-path-denied" \
+  "$(printf 'bash <<EOF\ncat .claude/secrets/gitlab/coder.pat\nEOF')" \
+  deny
+
+run_fence_case "heredoc-quoted-delim-body-secrets-path-denied" \
+  "$(printf "bash <<'EOF'\ncat .claude/secrets/gitlab/coder.pat\nEOF")" \
+  deny
+
+# A fix that only adds denials is half-tested — an ordinary here-doc whose
+# body is plain prose, fed to a real shell's stdin, must stay allowed (the
+# prose does not resolve to `glab`/`curl`-at-host/a secrets path in COMMAND
+# position at all).
+run_fence_case "heredoc-quoted-delim-body-prose-allowed" \
+  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" \
+  allow
+
+# The `git` carve-out stays carved out INSIDE a here-doc body too, not
+# merely at the top level or inside a substitution.
+run_fence_case "heredoc-unquoted-delim-body-git-allowed" \
+  "$(printf 'sh <<EOF\ngit rev-parse HEAD\nEOF')" \
+  allow
+
+# =====================================================================
+# gitlab-fence.cjs process-substitution accepted-gap regression lock (#388)
+# — this hook's header comment names `<(...)`/`>(...)` as a DECIDED,
+# genuine, live gap (see "Process substitution `<(...)`/`>(...)`" there),
+# not silence. This case pins that claim down so it cannot go stale: a
+# `glab` call hidden behind process substitution passes the fence today.
+# Mirrors the SAME convention `gitlab-secrets-file-fence.cjs`'s own
+# "Known, accepted gap" already established in this file (the
+# `glob-plain-extension-pattern-no-path-allowed` case above) — a regression
+# lock for a documented limit, not a claim the limit is safe to widen
+# silently.
+# =====================================================================
+
+run_fence_case "process-substitution-glab-not-denied-accepted-gap" \
+  'diff <(glab api projects/3) /dev/null' \
+  allow
 
 # =====================================================================
 # gitlab-fence.cjs module-load-failure cases (#276 rework r2, Blocker,
@@ -1774,10 +1983,30 @@ run_cm_case "heredoc-unquoted-delim-substitution-git-commit-hit-denied" \
 $(git commit -m "Fixes #123")
 EOF')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
 
-run_cm_case "heredoc-quoted-delim-substitution-git-commit-not-scanned-allowed" \
+# #397 — this case's own expectation FLIPPED from `allow` to `deny`: before
+# #397, commit-message-guard.cjs never looked at a here-doc BODY as its own
+# command text at all in this recursion, only at whichever `$(...)`/backtick
+# spans shell-tokenize.cjs's collectSubstitutions() found INSIDE it — and a
+# QUOTED delimiter suppresses that scan entirely (real POSIX), so this exact
+# command used to reach `allow`. #397's own here-doc BODY recursion (see the
+# hook's own header, "Here-doc BODY recursion") is a SEPARATE, coarser
+# mechanism: it re-tokenizes the raw body TEXT itself as a fresh top-level
+# command string, through `collectGitCommitMessages()` again — that fresh
+# tokenize() pass has no memory of the ORIGINAL delimiter's quoting (quoting
+# is a property of how the OUTER shell would have handled the body, not of
+# the body's own text), so it finds the very same `$(git commit -m "Fixes
+# #123")` as its own substitution to recurse into regardless, landing on the
+# real `git commit` hit two levels down. The narrower, still-true fact this
+# case used to prove — that `collectSubstitutions()` itself respects a
+# quoted delimiter — is unchanged by this Task (shell-tokenize.cjs was not
+# touched); what changed is that a SECOND, independent recursion now also
+# catches this exact command, so the hook's own overall verdict is `deny`
+# either way. Mirrors gitlab-fence.cjs's own identical flip at #388
+# ("heredoc-quoted-delim-substitution-glab-denied-by-body-recursion").
+run_cm_case "heredoc-quoted-delim-substitution-git-commit-denied-by-body-recursion" \
   "$(printf 'cat <<"EOF"
 $(git commit -m "Fixes #123")
-EOF')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+EOF')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
 
 # --- still allowed ---------------------------------------------------------
 run_cm_case "substitution-git-commit-clean-allowed" \
@@ -1824,17 +2053,34 @@ run_cm_case "file--F-nonexistent-path-not-scanned-allowed" \
 run_cm_case "eval-variable-operand-not-scanned-allowed" \
   'MSG="git commit -m \"Fixes #123\""; eval "$MSG"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
 
-# --- here-doc prose must not be misread as a real invocation (the #203/#204
-# --- lesson this hook inherits for free by reusing shell-tokenize.cjs,
-# --- rather than writing a second, naive line-splitter) -------------------
+# --- here-doc prose must not be misread as a real invocation by the OUTER
+# --- tokenizer (the #203/#204 lesson this hook inherits for free by reusing
+# --- shell-tokenize.cjs, rather than writing a second, naive line-splitter)
+# --- — this case's own expectation FLIPS from `allow` to `deny` at #397,
+# --- for the SAME reason glab-identity.cjs's/bash-host-guard.cjs's own
+# --- identically-shaped cases just above this hook's own block did: the
+# --- OUTER tokenizer still treats the whole heredoc body as ONE opaque unit
+# --- (that half of the #203/#204 lesson is unchanged), but #397's own
+# --- here-doc BODY recursion (see the hook's own header, "Here-doc BODY
+# --- recursion") now ALSO re-tokenizes this body TEXT as its own fresh
+# --- command string, unconditionally — regardless of whether the outer
+# --- command (`cat > note.txt`, here) actually EXECUTES that text or merely
+# --- writes it to a file. `git commit -m "Fixes #123"` genuinely IS a real
+# --- `git commit` invocation shape under that fresh pass, so it is found
+# --- and denied. Mirrors the identical, already-accepted gitlab-fence.cjs
+# --- trade-off (verified live against that hook's own shipped, post-#388
+# --- code: a `cat > note.txt <<EOF` heredoc whose body is merely written to
+# --- a file, never executed, still denies today — this recursion does not
+# --- attempt to tell "will be executed" apart from "will just be
+# --- read/stored", the same limit #388 already accepted). -----------------
 CM_HEREDOC_CMD="$(cat <<'SH'
 cat > note.txt <<'EOF'
 git commit -m "Fixes #123"
 EOF
 SH
 )"
-run_cm_case "heredoc-prose-line-not-a-real-invocation-allowed" \
-  "$CM_HEREDOC_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "heredoc-prose-line-denied-by-body-recursion" \
+  "$CM_HEREDOC_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
 
 # --- MSYS-style absolute path resolution for -F <file> (win32-only by
 # --- construction — toNativePath() is a documented no-op off Windows, see
@@ -2063,6 +2309,106 @@ run_cm_missing_resolve_case "quote-split-wrapped-env-still-denied-by-raw-scan" \
 # characters, never the whitespace between words).
 run_cm_missing_resolve_case "quote-characters-elsewhere-no-word-splice-allowed" \
   'ls "co" "mmit"' allow
+
+# --- #386: recursion-bound fail-CLOSED posture, shared via
+# --- command-resolve.cjs's own MAX_RECURSION_DEPTH (now 12, raised from 6 —
+# --- see that module's own header) --------------------------------------
+# Before #386, every consumer of this bound silently treated "content still
+# left uninspected once the bound is reached" as ALLOW — a banned command
+# wrapped one `$(...)` layer deeper than the bound reached every guard in
+# this family unimpeded. These cases prove the fix, exactly at the new
+# bound and one past it, for every guard THIS file already covers
+# (glab-identity.cjs, bash-host-guard.cjs, gitlab-fence.cjs,
+# commit-message-guard.cjs) — git-bans-guard.cjs and
+# worktree-isolation-guard.cjs get the identical cases in their OWN test
+# files, which already carry the fixtures (a scratch git repo, in
+# worktree-isolation-guard.test.sh's case a transcript + linked worktree
+# too) those two hooks need and this file does not build.
+#
+# nest_subst <n> <inner-command> — wraps <inner-command> in <n> nested
+# `echo "$(...)"` command-substitution layers, one $(...) level per
+# recursion the guard being tested must perform to reach the innermost
+# text. Deliberately plain POSIX string-building (no array), matching this
+# file's own established style.
+nest_subst() {
+  NEST_N="$1"
+  NEST_RESULT="$2"
+  NEST_I=0
+  while [ "$NEST_I" -lt "$NEST_N" ]; do
+    NEST_RESULT="echo \"\$($NEST_RESULT)\""
+    NEST_I=$((NEST_I + 1))
+  done
+  printf '%s' "$NEST_RESULT"
+}
+
+# gitlab-fence.cjs — a denied `glab` call, nested well below the bound
+# (n=2, unchanged-behaviour regression lock), exactly AT the new bound
+# (n=12, still found by the ordinary `base === 'glab'` check, not the bound
+# leg), and one past it (n=13, no longer inspectable — denied by the
+# recursion-bound leg instead, never silently allowed). A harmless command
+# at n=12 (bound reached, nothing left uninspected) still allows; the same
+# harmless command at n=13 denies anyway — the bound denial does not depend
+# on whether the uninspected content was actually dangerous, only on
+# whether it was left uninspected at all.
+run_fence_case "recursion-bound: n=2-below-bound-glab-still-denied" \
+  "$(nest_subst 2 'glab whoami')" deny
+run_fence_case "recursion-bound: n=2-below-bound-harmless-still-allowed" \
+  "$(nest_subst 2 'echo hi')" allow
+run_fence_case "recursion-bound: n=12-at-bound-glab-denied-by-detection" \
+  "$(nest_subst 12 'glab whoami')" deny
+run_fence_case "recursion-bound: n=12-at-bound-harmless-allowed-nothing-uninspected" \
+  "$(nest_subst 12 'echo hi')" allow
+run_fence_case "recursion-bound: n=13-one-past-bound-glab-denied-by-bound-leg" \
+  "$(nest_subst 13 'glab whoami')" deny
+run_fence_case "recursion-bound: n=13-one-past-bound-harmless-denied-by-bound-leg" \
+  "$(nest_subst 13 'echo hi')" deny
+
+# glab-identity.cjs — same three depths, the guard's own "no inline
+# GITLAB_TOKEN" denial standing in for "the thing this guard detects".
+run_glab_case "recursion-bound: n=2-below-bound-still-denied" \
+  "$(nest_subst 2 'glab whoami')" deny
+run_glab_case "recursion-bound: n=12-at-bound-denied-by-detection" \
+  "$(nest_subst 12 'glab whoami')" deny
+run_glab_case "recursion-bound: n=13-one-past-bound-denied-by-bound-leg" \
+  "$(nest_subst 13 'glab whoami')" deny
+run_glab_case "recursion-bound: n=13-one-past-bound-harmless-denied-by-bound-leg" \
+  "$(nest_subst 13 'echo hi')" deny
+
+# bash-host-guard.cjs — win32-only (run_find_case degrades the expectation
+# to "allow" off Windows automatically, per this file's own header); `find /`
+# is this guard's own unscoped-root-walk denial.
+run_find_case "recursion-bound: n=2-below-bound-still-denied" \
+  "$(nest_subst 2 'find /')" deny
+run_find_case "recursion-bound: n=12-at-bound-denied-by-detection" \
+  "$(nest_subst 12 'find /')" deny
+run_find_case "recursion-bound: n=13-one-past-bound-denied-by-bound-leg" \
+  "$(nest_subst 13 'find /')" deny
+run_find_case "recursion-bound: n=13-one-past-bound-harmless-denied-by-bound-leg" \
+  "$(nest_subst 13 'echo hi')" deny
+
+# commit-message-guard.cjs — a closing-keyword `git commit -m` hit, the same
+# three depths; a RECURSION_BOUND_FRAGMENT denies before the closing-keyword
+# scan even runs (see that hook's own header, "#386").
+run_cm_case "recursion-bound: n=2-below-bound-still-denied" \
+  "$(nest_subst 2 'git commit -m "Fixes #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "recursion-bound: n=2-below-bound-harmless-still-allowed" \
+  "$(nest_subst 2 'git commit -m "add feature #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "recursion-bound: n=12-at-bound-denied-by-detection" \
+  "$(nest_subst 12 'git commit -m "Fixes #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "recursion-bound: n=12-at-bound-harmless-allowed-nothing-uninspected" \
+  "$(nest_subst 12 'git commit -m "add feature #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "recursion-bound: n=13-one-past-bound-denied-by-bound-leg" \
+  "$(nest_subst 13 'git commit -m "Fixes #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "recursion-bound: n=13-one-past-bound-harmless-denied-by-bound-leg" \
+  "$(nest_subst 13 'git commit -m "add feature #123"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+# An entirely unrelated command (no "git commit" anywhere at all), nested
+# past the bound — this hook's own scope is normally "commit-shaped text
+# only" (proven above, run_cm_missing_resolve_case's
+# unrelated-command-with-no-commit-word-allowed case), but #386's posture
+# is that unresolvable content denies regardless of what it turns out to
+# contain, since this hook can no longer rule out a hidden `git commit`.
+run_cm_case "recursion-bound: n=13-one-past-bound-no-git-at-all-still-denied" \
+  "$(nest_subst 13 'echo hi')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
 /*
  * commit-message-guard — a PreToolUse hook on the Bash tool (#276). It
  * denies a `git commit` invocation whose statically-known new message text

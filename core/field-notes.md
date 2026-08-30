@@ -169,14 +169,38 @@ orchestrating session's own occasional `glab` use alike:
   repo-writing session at a time needs no isolation. This applies to any orchestrating session's own
   git operations too — don't switch branches or stash in a shared working copy while a dispatched
   session is actively using it.
-* **A linked worktree is a fresh checkout: the repository's git-ignored files are NOT in it.** `git
-  worktree add` materializes tracked content only, so everything deliberately kept out of version
-  control — credential/token files, the local agent configuration, caches — is simply absent from the
-  new directory. Whoever creates the worktree copies the git-ignored files the dispatched roles read
-  into it **before** dispatching anything; which files those are is a project fact, recorded in
-  `project_params.md`. **The PAT file(s) under `secrets/gitlab/` are the one deliberate exception** — see
-  the next bullet: a role resolves its own credential itself, from `git`, and needs nothing copied in
-  for that specifically.
+* **A linked worktree is a fresh checkout: the repository's git-ignored files are NOT in it — a
+  `.worktreeinclude` (next bullet) is the verified fix; a manual copy is only the fallback for a
+  project that has not adopted one.** `git worktree add` materializes tracked content only, so
+  everything deliberately kept out of version control — credential/token files, the local agent
+  configuration, caches — is simply absent from the new directory. A project that ships its own
+  `.worktreeinclude` at its repository root gets those files copied in automatically, at
+  worktree-creation time, with no dispatch-time step at all; a project without one still needs
+  whoever creates the worktree to copy the git-ignored files the dispatched roles read into it
+  **before** dispatching anything — which files those are is a project fact, recorded in
+  `project_params.md`. **The PAT file(s) under `secrets/gitlab/` are the one deliberate exception
+  either way** — see two bullets down: a role resolves its own credential itself, from `git`, and
+  needs nothing copied in for that specifically, and `.claude/secrets/` must never be listed in a
+  `.worktreeinclude` for the identical reason.
+* **`.worktreeinclude`: a plain path list at the repository ROOT, copied into every worktree the
+  harness creates — verified empirically by actually creating a worktree and inspecting it, not
+  merely read from the harness's own documentation, which is thin in places (its neighbouring
+  `symlinkDirectories` setting, a directory-symlinking mechanism this is not, is documented by a
+  single line with no format at all).** Syntax matches `.gitignore`: a `#`-prefixed line is a comment, a blank line is
+  skipped, a bare glob (`*.log`) matches by name anywhere it appears, a path ending in `/` copies
+  that directory and everything under it, and a plain relative path (nesting included, e.g.
+  `sub/dir/file.md`) copies that one file, creating any missing intermediate directories at the
+  destination. The list is read live from the CURRENT contents of the main working tree at
+  worktree-creation time — an uncommitted edit to `.worktreeinclude` takes effect immediately, and
+  the files it names need not be tracked at all (the common case, since the point is copying
+  git-ignored content that by definition has no committed version to check out). This means the
+  copy of `.worktreeinclude` that lands INSIDE the new worktree is an ordinary tracked file like any
+  other and reflects whatever commit the worktree is based on — it can legitimately differ from the
+  uncommitted version just read from the main tree to decide what to copy; the two are not the same
+  read and do not need to match. A symlink entry, and an entry whose destination would escape the
+  worktree through a committed symlink, are silently skipped rather than followed or copied. Never
+  list `.claude/secrets/` here (above) — a role resolves its own PAT from the main checkout through
+  `git`, never through a worktree-local copy.
 * **A role dispatched into a linked worktree needs no PAT file copied into it — resolve the secrets
   directory itself, from `git`, instead of assuming a worktree-local copy.** `git rev-parse
   --path-format=absolute --git-common-dir` names the SAME `.git` directory from the main checkout and
@@ -267,10 +291,38 @@ orchestrating session's own occasional `glab` use alike:
   The Architect already performs a per-round check after every dispatch batch (§11's round loop); adding
   `git worktree remove <path>` there, once a round's handoff is confirmed and nothing further is
   expected from that specific worktree, costs nothing new and uses only what `git worktree` already
-  provides — no script, no new gate. `git worktree remove` itself still refuses uncommitted changes
-  unless forced (never force it — that would discard work with no recovery path); an orphaned worktree
-  from an interrupted or abandoned sub-session is the one case worth a manual `git worktree list` sweep
-  when noticed, not a reason to automate the common case away.
+  provides — no script, no new gate. **That same step covers the placeholder's own branch, not only the
+  directory:** `git worktree remove <path>` first, then `git branch -d worktree-agent-<id>` (`workflow.md`
+  §4) — the directory and the branch underneath it are two separate objects and removing one never
+  removes the other. `git worktree remove` itself still refuses uncommitted changes unless forced, and
+  forcing it blind is never the answer — that would discard work with no recovery path.
+* **"Uncommitted changes" is not always real work — a worktree can come back `MM` (modified in both
+  index and worktree) under `git status --porcelain` with zero actual changed lines, whatever produced
+  that state.** Measured directly: two orphaned worktrees each showed several files in `MM` state under
+  `git status --porcelain`, while `git diff HEAD` in both was empty, 0 bytes — not one line of real work
+  in either; the exact mechanism that flagged them was not established, and the recipe below does not
+  depend on it. The named, permitted exit before any `--force`: run `git diff HEAD > <file>` from
+  inside the worktree, with `<file>` a path OUTSIDE the worktree (e.g. the main checkout, or any other
+  absolute path elsewhere) — never inside the tree `--force` is about to remove, or the saved patch is
+  destroyed along with it — and check the saved file's size. **Empty** — there is nothing to lose, the
+  removal is reversible in principle because the patch was captured, and `--force` is safe.
+  **Non-empty** — the patch is already saved on disk, but deciding to discard the worktree is
+  never this role's own call: STOP and ask the user, never force past it silently. This check covers
+  tracked modifications only; `git diff HEAD` says nothing about **untracked** files, a separate
+  condition it never shows — `git status --porcelain` lines starting `??`. Check for those too (e.g.
+  `git status --porcelain | grep '^??'`) before concluding the worktree is empty, and treat any hit the
+  same way as a non-empty diff: STOP and ask, rather than assume an empty tracked-diff means an empty
+  worktree. An orphaned worktree from an interrupted or abandoned sub-session is the one case worth a
+  manual `git worktree list` sweep when noticed, not a reason to automate the common case away.
+* **No manual `git worktree add` fallback is offered for a harness that does not support
+  `isolation: "worktree"` — measured, not a preference.** An unnamed manual path left every session
+  that reached it free to invent its own directory: four different naming schemes turned up under one
+  `C:\dev` tree (`agent-core-worktrees`, `agent-core-wt`, `dnd-helper-back-wt`,
+  `dnd-helper-back.worktrees`) against the single uniform, harness-managed `.claude/worktrees/<name>/`
+  default. A hand-created worktree also falls outside the harness's own automatic sweep, which clears
+  only the worktrees it created itself — so the manual path silently disabled cleanup on top of
+  scattering directories. A harness genuinely lacking the parameter is therefore an escalation to the
+  user (`manifesto.md` §3, `architect/SKILL.md` §6), never an improvised worktree path of your own.
 
 ## 8. Commit-message mechanics (Bash tool)
 

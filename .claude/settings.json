@@ -7,7 +7,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/session-hygiene.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/session-hygiene.cjs\"",
             "statusMessage": "Session-hygiene guard (one session = one role)"
           }
         ]
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/glab-identity.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/glab-identity.cjs\"",
             "statusMessage": "glab-identity guard (inline GITLAB_TOKEN required)"
           }
         ]
@@ -29,7 +29,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/bash-host-guard.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/bash-host-guard.cjs\"",
             "statusMessage": "bash-host-guard (deny unscoped MSYS-root find on Windows)"
           }
         ]
@@ -40,7 +40,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-fence.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/gitlab-fence.cjs\"",
             "statusMessage": "gitlab-fence (deny direct glab/curl/wget + PAT reads; use mcp-gitlab)"
           }
         ]
@@ -51,7 +51,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-secrets-file-fence.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/gitlab-secrets-file-fence.cjs\"",
             "statusMessage": "gitlab-secrets-file-fence (deny secrets-path Read/Write/Edit/Glob/Grep; use mcp-gitlab)"
           }
         ]
@@ -62,7 +62,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-message-guard.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/commit-message-guard.cjs\"",
             "statusMessage": "commit-message-guard (deny a git commit whose message carries a closing keyword)"
           }
         ]
@@ -73,8 +73,41 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/worktree-isolation-guard.cjs\"",
             "statusMessage": "worktree-isolation-guard (deny a dispatched role's checkout/switch/stash/reset/branch -f on the shared checkout)"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/commit-identity-guard.cjs\"",
+            "statusMessage": "commit-identity-guard (deny a git commit whose author/committer identity does not match project_params.md §7)"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/vendored-file-write-fence.cjs\"",
+            "statusMessage": "vendored-file-write-fence (deny a hand Write/Edit of a .claude/instructions.yml-listed file; fix lands in core/ or stack/<name>/)"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/git-bans-guard.cjs\"",
+            "statusMessage": "git-bans-guard (deny git remote set-url, a credential-shaped git argument, a force-push, or --no-verify)"
           }
         ]
       }
@@ -85,7 +118,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "cat \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/architect-default.txt\"",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/tooling/hooks/architect-default.txt\"",
             "statusMessage": "Default interactive role: Architect"
           }
         ]
@@ -96,7 +129,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/version-check.cjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/version-check.cjs\"",
             "statusMessage": "agent-core version check"
           }
         ]
@@ -108,7 +141,7 @@
   "model": "opus",
   "subagentStatusLine": {
     "type": "command",
-    "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs\""
+    "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/subagent-status-line.cjs\""
   },
   "enabledMcpjsonServers": [
     "mcp-gitlab-architect",

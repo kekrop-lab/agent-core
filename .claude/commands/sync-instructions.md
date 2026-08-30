@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 

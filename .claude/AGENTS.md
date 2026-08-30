@@ -84,6 +84,24 @@ a markdown + bash project, no stack layer applies.
   repository on instructions no consumer has yet, jumping the queue past the rule above. The rule is
   about which instruction *text* binds a role — running a script out of `tooling/` is a command, not an
   instruction source (`project_params.md` §4).
+* **This repository's own hooks run from `tooling/hooks/` (source), never `.claude/tooling/hooks/`
+  (vendored) — why that is legitimate here and nowhere else in `.claude/` (#392).** `.claude/settings.json`
+  is project-owned, never vendored (it is not in `.claude/instructions.yml`), so repointing it is not an
+  edit to shipped instruction text at all. The distinction that makes this safe is exactly the one drawn
+  above: `core/`/`stack/<name>/` are **prose a consumer reads as contract** — a rule nobody has shipped
+  to them yet must never bind them, so that content stays pinned to the last vendored tag, no exception,
+  including for this repository's own dogfooding sessions. A hook under `tooling/hooks/` **enforces**
+  instead of **saying** — it is a command a session's tool calls run through, never a sentence a role
+  reads and decides whether to follow. Running the stricter, not-yet-tagged version of a mechanical guard
+  a hour after it is written does not make anyone obey an unshipped RULE; it only switches on a
+  MECHANISM earlier, catching a mistake this session would otherwise make silently until the next
+  deliberate re-vendor (the exact gap `tooling/check-hooks-wired.cjs` measured empirically in #391:
+  `git-bans-guard.cjs`/`vendored-file-write-fence.cjs` wired in `.claude/settings.json` and absent from
+  the vendored tree for two tags straight). This is why the source/vendored split is drawn at `tooling/`
+  specifically and could never be drawn the same way for `core/`/`stack/<name>/`: there is no "run the
+  unshipped rule a session-tool-call early" analogue for prose — a role either reads the vendored
+  contract or it reads nothing, there is no third, stricter-but-earlier reading of a paragraph the way
+  there is a stricter-but-earlier execution of a hook.
 * **Tag / versioning policy (pointer, do not restate):** a consumer always vendors an explicit **tag**
   of this repository, never a branch tip (`docs/reference.md`'s "`bootstrap.sh` — flag reference and
   mechanics", the `--tag` flag). Cutting a new tag here — when, and which layer(s) changed — is recorded

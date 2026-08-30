@@ -71,9 +71,10 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
   is serialized instead. Every worktree shares this repository's single `.git/config`, so
   `field-notes.md` §7's identity/credential rules apply under either mode.
 * Parallelism cap (`workflow.md` §11): **3**.
-* A worktree carries none of this repository's git-ignored files: copy `.claude/agent_config.md` into
-  it before dispatching a role there, or it silently loses `communication_language` (no fail-stop guards
-  this).
+* This repository ships its own root `.worktreeinclude` (verified empirically, `field-notes.md` §7),
+  listing `.claude/agent_config.md`: the harness copies it into every worktree it creates
+  automatically, no dispatch-time step needed. Add an entry there, never a manual copy, should another
+  git-ignored file ever need the same treatment.
 * **`.claude/secrets/` is deliberately NOT copied into a worktree (#272).** A role resolves its own PAT
   itself, from `git`, instead: the MCP server's `readPatFileInternal()` and each role's own
   push-credential step both fall back to the MAIN worktree's `.claude/secrets/gitlab/<role>.pat` via
@@ -254,7 +255,18 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/worktree-isolation-guard.test.sh"
     ],
-    "successSignature": "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, and env-wrapped alike), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, and never fires for the Architect's own session or an unrecognized cwd"
+    "successSignature": "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike, as of #397), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, never fires for the Architect's own session or an unrecognized cwd, and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
+  },
+  {
+    "job": "git-bans-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/git-bans-guard.test.sh"
+    ],
+    "successSignature": "OK: git-bans-guard.cjs denies git remote set-url, git config [--replace-all] remote.<name>.url/pushurl sets (reads and unrelated keys stay allowed), a credential-shaped argument on a git command line (bare URL, -c remote.<name>.url=/pushurl=) without ever reproducing the matched secret in its own deny message, a force-push (-f/--force/--force-with-lease/+refspec), and --no-verify (git commit's own -n alias included, git push's own -n/--dry-run excluded) on git commit/git push — direct, sh -c-wrapped, env-wrapped, VAR=-prefixed, and here-doc-fed (quoted and unquoted delimiter alike) — while allowing an ordinary push, git remote -v/add, git push -n (dry-run), a non-git command containing the word push, a prose here-doc body, and the project's own sanctioned read-only credential-helper push recipe; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
   },
   {
     "job": "commit-identity-guard-test",
@@ -265,7 +277,18 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/commit-identity-guard.test.sh"
     ],
-    "successSignature": "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row), fails open when project_params.md/§7 is absent, and denies a missing, wrong-domain, cross-role-mismatched, partially-set, or decoy-section identity"
+    "successSignature": "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
+  },
+  {
+    "job": "vendored-file-write-fence-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/vendored-file-write-fence.test.sh"
+    ],
+    "successSignature": "OK: vendored-file-write-fence.cjs denies a Write or Edit whose file_path names a .claude/instructions.yml-listed path, allows the identical call for a project-owned neighbour, .claude/instructions.yml itself, and a path outside .claude/, and fails open when the manifest is absent or malformed"
   },
   {
     "job": "mine-severity-test",
@@ -288,6 +311,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/milestone-reconcile-outcome.test.sh"
     ],
     "successSignature": "OK: all milestone-reconcile-outcome.test.sh cases passed (rules 1-4 incl. #339's own no-change shape and an absorbed iid that never merged, extractOutcomeFacts against realistic REST-notes fixtures, and the CLI's stdin/stdout wiring)"
+  },
+  {
+    "job": "milestone-reconcile-adoption-outcome-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/milestone-reconcile-adoption-outcome.test.sh"
+    ],
+    "successSignature": "OK: all milestone-reconcile-adoption-outcome.test.sh cases passed (missing/no-entry-needed/requires-entry buckets incl. the case-insensitive, prefix-only sentinel match, extractAdoptionFacts against realistic REST-notes fixtures, and the CLI's stdin/stdout wiring)"
+  },
+  {
+    "job": "milestone-reconcile-adoption-state-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/milestone-reconcile-adoption-state.test.sh"
+    ],
+    "successSignature": "OK: milestone-reconcile-adoption.sh state-parsing cases passed (live lowercase vocabulary classifies correctly [#403 regression], iid/state parity mismatch refuses loudly, a genuinely empty milestone reports OK honestly, a multi-paragraph adoptionEntryText counts as one entry not several [#403 rework r1 regression], an embedded '#NNN: ' cross-reference inside adoptionEntryText never falsely trips the internal consistency assert [#403 rework r2 regression], equal counts over unequal heading-anchor sets is caught and blocks [#404 regression])"
   },
   {
     "job": "check-status-transitions-test",
@@ -400,6 +445,50 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused)"
   },
   {
+    "job": "bootstrap-gitattributes-block-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-gitattributes-block.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-gitattributes-block.test.sh table-driven cases passed (no file created / no-block CRLF-encoded file gets the block appended with foreign content byte-for-byte / stale block updated in place / block+foreign-both-sides CRLF byte-for-byte on both sides / no-trailing-newline foreign content byte-for-byte / duplicated marker pair fully stripped down to one, foreign content between and around byte-for-byte / marker substring inside an ordinary line never mistaken for the real marker / *.bat line added only when a real .bat file exists, .git-only .bat excluded / idempotent re-run byte-identical)"
+  },
+  {
+    "job": "bootstrap-gitlab-ci-crlf-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-gitlab-ci-crlf.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-gitlab-ci-crlf.test.sh table-driven cases passed (no file created / foreign CRLF job survives wire_gitlab_ci()'s own collapsing awk byte-for-byte / block+foreign-both-sides CRLF byte-for-byte on both sides / idempotent re-run byte-identical)"
+  },
+  {
+    "job": "bootstrap-worktreeinclude-seed-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-worktreeinclude-seed.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-worktreeinclude-seed.test.sh table-driven cases passed (core/templates/.worktreeinclude carries the .claude/secrets/ warning and the .claude/agent_config.md default entry, never a VENDORED header at the source + header_for() stamps a '#'-comment header for .worktreeinclude, never HTML-comment, while an unrelated extension is unaffected + seed_project_file()'s header-strip recognizes the '#'-comment form + the REAL .worktreeinclude call: no file present -> seeded byte-for-byte / file present with unrelated content -> left untouched / consumer deliberately emptied the file -> left untouched, never re-seeded / no template vendored -> silent no-op)"
+  },
+  {
+    "job": "generated-ci-job-deps-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/generated-ci-job-deps.test.sh"
+    ],
+    "successSignature": "OK: bootstrap.sh's generated instructions-drift/sync-instructions apk add lines match tooling/instructions-drift.sh's and tooling/sync-instructions.sh's own declared apk-deps, and the oracle itself catches the #378 historical defect shape (a script declaring git while its job installs only coreutils)"
+  },
+  {
     "job": "backfill-report-mined-fields-transport-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -470,11 +559,12 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "stage": "verify",
     "image": "alpine:3.20",
     "installs": [
-      "coreutils"
+      "coreutils",
+      "git"
     ],
     "rules": "default",
     "command": [
-      "apk add --no-cache coreutils >/dev/null",
+      "apk add --no-cache coreutils git >/dev/null",
       "sh .claude/tooling/instructions-drift.sh"
     ],
     "successSignature": "OK: vendored hashes and file list match $MANIFEST"
@@ -520,6 +610,51 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + fatal block-missing/block-duplicated/invalid-json + four historical bypass classes structurally immune both directions)"
   },
   {
+    "job": "check-hooks-wired",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node tooling/check-hooks-wired.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-hooks-wired-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-hooks-wired.test.sh"
+    ],
+    "successSignature": "OK: all check-hooks-wired.cjs table-driven cases passed (clean-tree + missing-reference + orphan + required-helper + multi-hop + non-cjs + unmatcher-shaped-key + both-directions + dedup + malformed-json + missing-hooks-dir + source-mode clean-pass/missing/orphan + source-mode leftover-vendored-ref missing/resolves + zero-refs-either-anchor never vacuous)"
+  },
+  {
+    "job": "revendor-rehearsal",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [
+      "coreutils"
+    ],
+    "rules": "mr",
+    "command": [
+      "REHEARSAL_DIR=\"$(mktemp -d)\"",
+      "git init -q \"$REHEARSAL_DIR\"",
+      "cp .mcp.json \"$REHEARSAL_DIR/.mcp.json\"",
+      "git -C \"$REHEARSAL_DIR\" add .mcp.json",
+      "git -C \"$REHEARSAL_DIR\" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m \"rehearsal - seed .mcp.json (never pushed)\"",
+      "bash bootstrap.sh --target \"$REHEARSAL_DIR\" --tag HEAD --layers core,tooling",
+      "cd \"$REHEARSAL_DIR\"",
+      "git add -A",
+      "apk add --no-cache coreutils >/dev/null",
+      "sh .claude/tooling/instructions-drift.sh",
+      "node .claude/tooling/check-hooks-wired.cjs"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "check-task-numbers",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -539,7 +674,23 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/check-task-numbers.test.sh"
     ],
-    "successSignature": "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + recursive multi-file clean scan spanning core/ and stack/)"
+    "successSignature": "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + a tooling/ *.md reference caught while a tooling/ *.cjs reference is never scanned + recursive multi-file clean scan spanning core/ and stack/)"
+  },
+  {
+    "job": "instructions-drift-test",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "bash",
+      "git",
+      "coreutils"
+    ],
+    "rules": "mr",
+    "command": [
+      "apk add --no-cache bash git coreutils >/dev/null",
+      "sh tests/instructions-drift.test.sh"
+    ],
+    "successSignature": "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout)"
   }
 ]
 ```
@@ -556,7 +707,7 @@ Task numbers and the one-line why behind each job — history, not read by any c
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`

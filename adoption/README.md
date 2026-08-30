@@ -24,9 +24,11 @@ qualifies (see "When an item belongs here" below).
 ## Shape of a file
 
 A short paragraph identifying the release may open the file, but the substance is **one section per
-item** — normally one `##` heading per item, its title naming the knob or change in a few words. Each
-section states, in this order, and explicitly enough that skipping straight to one field still answers
-its question on its own:
+item** — normally one `##` heading per item, its title naming the knob or change in a few words. As of
+this release, that heading is also mechanically required to lead with the originating Task's iid —
+`## #NNN — <title>` — see "No tracker references" below for the exact shape and why. Each section
+states, in this order, and explicitly enough that skipping straight to one field still answers its
+question on its own:
 
 * **What appeared** — the change itself, in plain prose: what is new or different, named precisely
   enough that a reader can match it against their own project (a file path, a job name, a variable
@@ -62,13 +64,41 @@ both humans and agents across every consumer, not a user-facing chat surface sub
 
 ## No tracker references
 
-An entry never names an internal tracker item — no bare `#<iid>`, no issue/task link, no "shipped
-across #N and #M" footer. Same rule, and the same reason, as the sibling release-notes artifact
-(`workflow.md` §12 step 8, "no tracker iid links (the items are internal to this tracker)"): this
-project's tracker is local-only and not mirrored to the public repository every consumer clones, so a
-tracker reference here is a dangling link to a reader who is not this project's own Architect. State
-the originating mechanism in plain prose instead (a file path, a job name, a hook name — whatever
-"What appeared" already names), never the iid that produced it.
+**In the BODY of an entry** — the four fields listed under "Shape of a file" above — the rule is
+absolute: an entry never names an internal tracker item there — no bare `#<iid>`, no issue/task link,
+no "shipped across #N and #M" footer. Same rule, and the same reason, as the sibling release-notes
+artifact (`workflow.md` §12 step 8, "no tracker iid links (the items are internal to this tracker)"):
+this project's tracker is local-only and not mirrored to the public repository every consumer clones,
+so a tracker reference in the body is a dangling link to a reader who is not this project's own
+Architect. State the originating mechanism in plain prose instead (a file path, a job name, a hook
+name — whatever "What appeared" already names), never the iid that produced it.
+
+**The `##` HEADING itself is the one deliberate exception, decided explicitly rather than left to
+accident.** A heading is REQUIRED to lead with the originating Task's iid, `## #NNN — <title>` (or, for
+a Tech-Writer consolidation folding several Tasks into one section, a comma-separated list — see
+`adoption/v2.0.6.md`'s `## #366, #368, #369 — MCP tools fix and recomputation`). This is not a
+dangling link the way an inline body reference would be: nobody reading the heading is asked to go
+look the number up, the descriptive title after the em dash stands on its own, and the number instead
+serves as a stable, mechanically-checkable **anchor** — the tooling identity key
+`tooling/milestone-reconcile-adoption.sh` needs to compare "which Tasks recorded an adoption answer"
+against "which sections this file actually carries" as SETS, not merely as counts (two errors in
+opposite directions otherwise cancel and a genuinely missing entry looks reconciled).
+
+**Decision record (2026-08-30, Task #404).** The heading anchor stays as the mechanical identity key.
+This is a **new interpretation** that splits heading from body — NOT a restatement of what the body-ban
+always meant, and NOT codification of universal prior practice; say so plainly rather than dressing a
+convenient reading up as continuity. The honest history: `v1.15.0` through `v2.0.3` — 21 of 25
+pre-existing files — use purely descriptive headings with no tracker anchor at all. The `#NNN — ` shape
+appears partway through `v2.0.4` and becomes consistent from `v2.0.5` on. It stays anyway, for two
+reasons worth recording rather than leaving as an accident: the shape has already shipped in three tags
+(`v2.0.4`, `v2.0.5`, `v2.0.6`), so changing it now would make this release inconsistent with its own
+recent predecessors; and a mechanical reconciliation needs some identity key, of which this is the only
+one already present in the artifact today. An alternative was considered and deliberately deferred: an
+HTML-comment anchor beneath the heading, invisible to a reader, machine-readable, and needing no
+reinterpretation of the ban at all. It was not taken now because it would mean rewriting every heading
+in this release's file mid-release; it remains available later. Older files keep their descriptive
+headings — nothing is retrofitted. The mechanical gate only ever runs against the current release's
+file.
 
 ## Worked example
 

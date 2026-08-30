@@ -336,18 +336,18 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 
 ## Adoption-Entry Recording (Part of Every Task Close)
 
-Where a project keeps a per-release adoption-notes channel (`workflow.md` §12, step 9 — one file per
-release naming what that release asks a consumer to decide, distinct from the prose release notes; a
-project that keeps no such channel has nothing to record here and skips this section silently, same as a
-project with no version file skips a checklist step it does not need), closing a Task asks one more
-question before the JSON report is finalized: **did this Task introduce a consumer-facing knob** — a
-value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer now face a
-choice they did not face before, or a default that changed under them? The answer, either way, is
-recorded in the closing comment itself — as an ordinary field (`adoptionEntryText`) INSIDE the JSON
-fence, exactly like every other report field, never
-a surrounding prose paragraph parsed back out of the comment — **because this is where the knowledge
-actually exists**: the release checklist's release-notes step (`workflow.md` §12, step 9) later
-**collects** this answer across every Task the reconciled milestone closed, it never re-derives it from a
+Where a project keeps a per-release adoption-notes channel (`workflow.md` §12's adoption-notes-assembly
+bullet — one file per release naming what that release asks a consumer to decide, distinct from the prose
+release notes; a project that keeps no such channel has nothing to record here and skips this section
+silently, same as a project with no version file skips a checklist step it does not need), closing a Task
+asks one more question before the JSON report is finalized: **did this Task introduce a consumer-facing
+knob** — a value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer
+now face a choice they did not face before, or a default that changed under them? The answer, either way,
+is recorded in the closing comment itself — as an ordinary field (`adoptionEntryText`) INSIDE the JSON
+fence, exactly like every other report field, never a surrounding prose paragraph parsed back out of the
+comment — **because this is where the knowledge actually exists**: the release checklist's
+adoption-notes-assembly bullet (`workflow.md` §12) later **collects** this answer across every Task closed
+by the time the release branch's own pipeline goes green, it never re-derives it from a
 diff or a tracker title — collection, not archaeology, is only possible if the answer is already written
 down here, at the one moment someone actually knows it. **A consumer that vendors the `tooling` layer
 reads this recorded answer back through `report_get`'s own `adoptionEntryText` field** (see
@@ -369,9 +369,9 @@ section's own `legacyAnswersUnrecoverable` entry above.
   the Reviewer's approval thread), not invented fresh from a stale diff at release time, and not left as a
   title for the release step to expand later. **Where "what to decide" is only actionable by running
   something, that field carries the command itself, verbatim and ready to run — never a description of
-  it** (the same requirement `workflow.md` §12 step 9 states for the release step's own collected
-  entries): a field that says a new capability is available and leaves the reader to reconstruct the
-  invocation has not been written, it has been announced.
+  it** (the same requirement `workflow.md` §12's adoption-notes-assembly bullet states for the release
+  step's own collected entries): a field that says a new capability is available and leaves the reader to
+  reconstruct the invocation has not been written, it has been announced.
 * **If no,** the closing comment states so explicitly, in one line, with the reason (e.g. "no adoption
   entry: internal refactor, no consumer-facing knob introduced"). An omitted line reads as "not checked",
   not as "not needed" — the negative answer is written down exactly like the positive one, or the release
@@ -383,9 +383,8 @@ section's own `legacyAnswersUnrecoverable` entry above.
 This is a **separate artifact from the JSON schema above by design, not an omission from it**: the schema
 is mined mechanically and holds only raw counts and per-event records (Data Principles, above); an
 adoption entry is authored prose, and the schema's raw-first principle does not apply to it — the same
-distinction the release-notes step draws between the two artifacts it produces (`workflow.md` §12, step
-9): release notes are prose for a reader about what changed, an adoption entry is a decision a consumer
-must make.
+distinction the release checklist draws between the two artifacts it produces (`workflow.md` §12): release
+notes are prose for a reader about what changed, an adoption entry is a decision a consumer must make.
 
 ## Follow-Ups Recording (Part of Every Task Close)
 
@@ -409,6 +408,45 @@ the `tooling` layer reads it back the same way the adoption-entry answer above i
   follows, or a later collection pass cannot tell a deliberate "none" from a skipped check.
 * A Task with no dispatched execution role — a pure tracker chore closed by the Architect alone — carries
   no line either way: there was no run in which a loose end could have surfaced.
+
+## Worktree Cleanup (Part of Every Task Close)
+
+The local worktree half of branch cleanup (`.claude/workflow.md` §4: remove the worktree first, then
+`git branch -d`, never `-D`, with `git fetch --prune` first where a stale remote-tracking ref blocks
+the delete) needs an **object to act on** — and neither the Task's branch name nor a path recorded at
+dispatch is a reliable one. A harness that materializes a worktree under `isolation: "worktree"` may
+check it out on a placeholder branch of its own naming, never the Task branch itself, when the Task
+branch is already held by another worktree (`field-notes.md` §7) — so a Task's own worktree cannot be
+located by branch name at all — and its path is not knowable at the moment the dispatch call is made,
+so recording it then is not available either.
+
+**Identification is therefore by two properties, checked together over `git worktree list`, never by
+branch name or a recorded path:**
+
+* its HEAD commit is already an ancestor of the default branch (its work has landed) —
+  `git merge-base --is-ancestor <worktree HEAD> <default branch>` exiting 0, with the HEAD taken from
+  `git worktree list --porcelain`'s own HEAD field; and
+* its own working tree is clean (`git status --porcelain`, run inside it, reports nothing).
+
+Both are observable from git alone and independent of whatever the harness happened to name the
+worktree or its branch — the only such property available at close time.
+
+* **Never `--force`, and never remove a worktree that does not meet BOTH properties.** A worktree whose
+  HEAD has not landed on the default branch, or that carries uncommitted changes, is **left in place**
+  and reported by path — it may hold unrecovered work. `git worktree remove` already refuses
+  uncommitted changes on its own; this rule never papers over that refusal by forcing it.
+* **The removal order itself is unchanged** — `.claude/workflow.md` §4 already states it in full;
+  follow it as written, including the `git fetch --prune` step where a stale remote-tracking ref blocks
+  the delete.
+* **Verifiable, not aspirational.** After the Task closes, the Architect re-reads `git worktree list`
+  and confirms it names no linked worktree meeting both properties above, and reports that check as
+  part of the close — not merely performs the removal once and assumes it stuck.
+* **No standalone sweep.** This check and the removal it may trigger are the Architect's own step, at
+  the point a Task actually closes — never a background sweep script polling `git worktree list` on its
+  own schedule. Only the session actually closing a Task knows a given worktree's sub-session is truly
+  done and not about to be reused for a rework round in place (`field-notes.md` §7); a background sweep
+  would have to reinvent that same check or risk removing a worktree still in use. Nothing under
+  `tooling/` is added for this.
 
 ## Blocked-Label Sweep (Part of Every Task Close)
 

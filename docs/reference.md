@@ -303,15 +303,16 @@ carried across into the target's git index, and the prune step's candidate-set m
 maintainer-grade detail, not needed to install or operate a consumer: see
 [`docs/internals.md`](internals.md#vendoring-mechanics).
 
-**Seeding (post-vendoring, runs regardless of `--layers`).** It writes **twelve** project-owned files.
-Eleven are copied from the `.claude/templates/` versions it has just vendored, with the VENDORED header
+**Seeding (post-vendoring, runs regardless of `--layers`).** It writes **thirteen** project-owned files.
+Twelve are copied from the `.claude/templates/` versions it has just vendored, with the VENDORED header
 stripped — the seeded copy belongs to the consumer, so a "do not edit here" banner on it would say the
-exact opposite of what it is for: the three seam files, `.claude/AGENTS.md` (its whole fill-in
+exact opposite of what it is for: the three seam files, `.worktreeinclude` (root, not under `.claude/` —
+see below), `.claude/AGENTS.md` (its whole fill-in
 preamble — everything above the first standalone `---` line — additionally stripped, since that prose is
 filling instructions for the template, not content for the consumer's file, per the template's own
 "Delete this preamble in your copy" instruction), and one `project_patterns.md` per vendored role (seven
 files, each with its own fill-in preamble — everything between its H1 and the first `##` heading —
-stripped the same way, and the ` (TEMPLATE)` suffix dropped from that H1). The twelfth, the root
+stripped the same way, and the ` (TEMPLATE)` suffix dropped from that H1). The thirteenth, the root
 `CLAUDE.md`, has no template to copy from at all: it is written directly, as the fixed two-line
 import the rest of this contract depends on:
 
@@ -320,26 +321,44 @@ import the rest of this contract depends on:
 | `.claude/workflow_overrides.md` | `.claude/templates/workflow_overrides.md` | ships filled with "no deviations" — edit only where this project genuinely differs |
 | `.claude/project_params.md` | `.claude/templates/project_params.md` | **open it and fill it in** (a role HALTs on a value still in `<...>` form) |
 | `.claude/module-lifecycle_overrides.md` | `.claude/templates/module-lifecycle_overrides.md` | ships filled for a project **with** modules — if this one has none, say so in its one-line §0 override |
+| `.worktreeinclude` (repository root, not under `.claude/`) | `.claude/templates/.worktreeinclude` | ships listing `.claude/agent_config.md` — add any other git-ignored project file this consumer keeps; never `.claude/secrets/` (see the seeded file's own header comment for why) |
 | `.claude/AGENTS.md` | `.claude/templates/AGENTS.md` | answer Part 2 §1 (domain, stack) — nothing else can write that for you |
 | `.claude/skills/<role>/project_patterns.md` (seven files) | `.claude/templates/project_patterns/<role>.md` | answer what it asks (fill every `<...>` placeholder, or take one of the two whole-file stock answers named in the preamble of the template) |
 | `CLAUDE.md` (repository root, not under `.claude/`) | — written directly, no template | the two-line import that loads `.claude/AGENTS.md` into every session |
 
-The six seeding messages above are genuinely different, which is why the script reports each in the
+The seven seeding messages above are genuinely different, which is why the script reports each in the
 sentence that fits rather than one blanket "fill it in". Seeding happens **only when the destination does
 not exist**: an existing file is reported and left byte-for-byte alone, never overwritten, because a
 consumer's filled-in tracker id, agent identities and recorded deviations (or, for `CLAUDE.md`, whatever
 memory content the consumer already had) are irreplaceable by anything this script knows — for the one
 file with no template, "already exists" additionally prints a reminder to add the `@.claude/AGENTS.md`
 import by hand, since merging into an existing memory file is the consumer's call, never the script's.
-None of the twelve is listed in `instructions.yml`, so all twelve are deliberately outside the drift
+None of the thirteen is listed in `instructions.yml`, so all thirteen are deliberately outside the drift
 guard — editing them is what they are for. When a template is absent (the layer carrying it was not
 selected, or the pinned tag predates it) that file is silently skipped, which is not an error; a
 role-patterns or `AGENTS.md` template that is present but missing its expected preamble-boundary shape
 (H1 + `##` for a role file, a standalone `---` line for `AGENTS.md`) is likewise skipped, with a warning,
 rather than seeding a broken file that the never-overwrite rule would then lock in place.
 
-That never-overwrite rule protects only these twelve destinations — **it does not protect a hand-written
+That never-overwrite rule protects only these thirteen destinations — **it does not protect a hand-written
 `.claude/module-lifecycle.md`**, which is a vendored path now and is replaced by the copy step above.
+
+**`.worktreeinclude` (#400).** A worktree gets no git-ignored files from `git worktree add` (tracked
+content only), so a role dispatched into one loses `.claude/agent_config.md` and silently falls back to
+English (`workflow.md` §11) unless something tells the harness to copy it in — this repository's own
+`.worktreeinclude` (root, not under `.claude/`; `field-notes.md` §7 has the verified format) is that
+file, and a consumer needs the identical one. It is seeded via the same `seed_project_file()`
+never-overwrite mechanism as the three seam files above — reusing it required generalizing its header
+strip to recognize either comment form `header_for()` can stamp a template with (the `<!-- -->`
+HTML-comment the three `.md` seam files get, or the `# ` form `.worktreeinclude` gets instead, added to
+`header_for()`'s own case list so its "never let a new extension fall through to the HTML-comment
+default" rule holds for a file whose own convention is `#`-comments, not HTML). Deliberately **not** a
+continuously-regenerated managed block like the `.gitattributes` block Task #398 added, because a
+`.worktreeinclude`'s content (which git-ignored files a project keeps) is project-owned data a consumer
+edits over time, not vendored-tree metadata agent-core needs to keep resynced across releases. Left
+unimplemented for one release deliberately (#393 scoped the empirical verification and this repository's
+own file, not the consumer-facing seed; #398 was concurrently changing `bootstrap.sh` and this was not
+its Task) — closed by #400.
 
 **Wiring (always, the `tooling` layer being unconditional).** After vendoring, `bootstrap.sh` connects
 the layer to the consumer, idempotently:
@@ -388,6 +407,36 @@ the layer to the consumer, idempotently:
     Nothing here is ever regenerated on a later sync: a hand-filled hook, and a stub this same step
     seeded on an earlier run,
     both survive byte-for-byte.
+* `.gitattributes` (Task #398) — the same agent-core **managed block** convention as `.gitlab-ci.yml`
+  above, reusing its exact marker text (`# >>> agent-core managed block (bootstrap.sh) — do not edit
+  inside >>>` / `# <<< agent-core managed block (bootstrap.sh) <<<`) and, more than the text, its
+  underlying mechanism: both files' wiring calls the same shared `strip_managed_block()` helper
+  (`ci_strip_managed_block()` for `.gitlab-ci.yml` is now a thin wrapper over it) to locate and remove a
+  stale block by marker, never by guessing at content — one stripping mechanism, not one per file.
+  Nothing declares a repository's own line endings by default, so a single committed CRLF blob (a
+  `.sh` checked out CRLF on Windows, say) breaks a Linux-image CI job outright rather than merely
+  looking odd in a diff; this block exists so every consumer declares that up front instead of
+  depending on whichever git configuration happened to be set on whoever's machine last committed.
+  * **Block content:** `* text=auto eol=lf` (normalize every text file to LF in the repository
+    regardless of the committing platform) and `*.sh text eol=lf` (additionally force LF on checkout
+    too, so a shell script never comes back CRLF on a Windows checkout even under
+    `core.autocrlf=true`); a third line, `*.bat text eol=crlf`, is added **only when the target tree
+    itself contains at least one `.bat` file** (`target_has_bat_files()`, case-insensitive, `.git`
+    pruned so a `.bat` blob sitting only in history — not checked out — never counts) — a rule for a
+    pattern that matches nothing in a given consumer is not seeded there.
+  * **The byte-for-byte guarantee:** the one property that matters more than the block's own content —
+    a consumer's own `.gitattributes` rules, above the block, below it, or both at once, survive
+    **byte-for-byte**, line endings included. `wire_gitattributes()` never reads, interprets or
+    reorders consumer content; it only strips its own previously-written block out by marker and
+    re-appends a freshly generated one, exactly like the `.gitlab-ci.yml` wiring does. On Windows
+    Git-Bash gawk specifically (the PC port's default text-translation file mode), every `awk`
+    invocation this wiring uses on foreign content — inside `strip_managed_block()` itself, and the
+    separate blank-line-collapsing `awk` in `wire_gitattributes()` that normalizes the spacing before
+    the block — passes `-v BINMODE=3`, forcing binary I/O so a foreign CRLF-terminated line survives
+    intact instead of being silently rewritten to LF; confirmed a no-op on Linux (busybox `awk` ignores
+    the unrecognized `-v` variable; real gawk's `BINMODE` only affects the DOS/Windows port). Marker
+    matching itself tolerates a CRLF-stored file the same way the `.gitlab-ci.yml` block's matching
+    does, so a Windows-edited consumer does not accumulate a second block per sync.
 * `.claude/settings.json` — ten hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
@@ -413,7 +462,7 @@ the layer to the consumer, idempotently:
   cost/capability default; an explicit consumer value or a per-session `/model` override always wins.
 
 Both wiring writers rewrite a file only when the result actually differs, and the seeding step writes
-nothing at all once all twelve project-owned files exist, so **a re-run at the same tag is a
+nothing at all once all thirteen project-owned files exist, so **a re-run at the same tag is a
 byte-identical no-op**.
 
 `bootstrap.sh` itself is **not** vendored into a consumer — the vendored *content* always comes from the
@@ -468,8 +517,10 @@ working copy.
 **Drift guard.** `tooling/instructions-drift.sh` is the CI-side enforcement of "instructions are never
 edited in place": it verifies every manifest hash (`sha256sum -c --strict`) *and* diffs the vendored file
 set on disk against the manifest's file list, so an orphan or a hand-edited file fails the pipeline
-(README chapter 4 lists the path set it walks). It is self-contained — `sh` + coreutils + `awk`, no network, no
-`yq`/`python`. Two call sites, one file: a consumer runs the vendored copy
+(README chapter 4 lists the path set it walks). It is self-contained — `sh` + coreutils + `awk` + `git`,
+no network, no `yq`/`python`; `git` is a hard dependency of the file-list check (it enumerates the
+vendored set via `git ls-files`, never a filesystem walk), and the guard refuses loudly, up front, if
+`git` is missing or the working directory is not a git checkout. Two call sites, one file: a consumer runs the vendored copy
 (`sh .claude/tooling/instructions-drift.sh`, wired by the managed block), while agent-core itself runs it
 from source (`sh tooling/instructions-drift.sh`), its own `.claude/` being vendored from an older pinned
 tag.

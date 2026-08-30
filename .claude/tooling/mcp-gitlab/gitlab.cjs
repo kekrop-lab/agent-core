@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -100,12 +100,19 @@
  *     rest({method, path, query, body, verify}) -> Promise<{statusCode, headers, json, text}>,
  *     graphql({query, variables, verify}) -> Promise<{statusCode, data}>,
  *   }
- *   restPaginated(client, reqPath, query, {perPage, maxPages}) -> Promise<array>
+ *   restPaginated(client, reqPath, query, {perPage, maxPages, onExhaustion}) -> Promise<array>
  *     (#327) follows a REST list endpoint's `page`/`per_page` to the end and
  *     returns the concatenated array, so a caller never receives a silently
  *     partial page shaped exactly like a complete one; throws rather than
  *     truncating if `maxPages` (default 20, 2000 rows at the default
- *     `perPage` of 100) is exhausted. Takes an already-built client, not a
+ *     `perPage` of 100) is exhausted — unless the caller opts into
+ *     `onExhaustion: 'return'` (default `'throw'`), which returns whatever
+ *     was accumulated so far instead: a deliberate, explicit, non-throwing
+ *     bounded-window mode for a caller who genuinely wants "the newest N
+ *     rows" and never claims completeness in the first place, so exhausting
+ *     a small bound is not an error to raise for it. Every existing caller
+ *     that never passes `onExhaustion` keeps today's throw contract
+ *     byte-for-byte. Takes an already-built client, not a
  *     token — same shape as `tools/lib/mr-support.cjs`'s own `fetchAllPages`.
  *     End-of-list is READ, not inferred (#343): the walk stops on GitLab's
  *     own `X-Next-Page` response header coming back empty, never on a page
@@ -687,6 +694,21 @@ async function restRequest(ctx, { method, path: reqPath, query, body, verify } =
  * defect this function exists to close, and a bound so generous it is hit
  * in practice is itself a finding worth raising, not something to paper
  * over silently.
+ *
+ * `opts.onExhaustion` — an explicit, opt-in escape from the throw above,
+ * for a caller that wants a deliberate bounded window rather than a
+ * verified-complete list. `'throw'` (the default, and the only behaviour
+ * this function had before this option existed) is what every pre-existing
+ * caller keeps getting, unchanged.
+ * `'return'` returns the rows accumulated so far instead of throwing once
+ * `maxPages` is exhausted — legitimate ONLY when the caller's own contract
+ * never claimed completeness in the first place (e.g. "the newest ~20
+ * pipelines"), so there is no silent-partial-list defect to guard against:
+ * nothing here was ever promised to be the true end. This does not touch
+ * `isLastPage()` / the `X-Next-Page` termination at all — both modes read
+ * the identical header-based signal on every page; `onExhaustion` only
+ * decides what happens when the loop's own `maxPages` bound runs out before
+ * that signal ever said "done".
  */
 async function restPaginated(client, reqPath, query, opts) {
   if (!client || typeof client.rest !== 'function') {
@@ -694,6 +716,14 @@ async function restPaginated(client, reqPath, query, opts) {
   }
   const perPage = (opts && opts.perPage) || 100;
   const maxPages = (opts && opts.maxPages) || 20;
+  const onExhaustion = (opts && opts.onExhaustion) || 'throw';
+  if (onExhaustion !== 'throw' && onExhaustion !== 'return') {
+    throw new GitlabRequestError(
+      `restPaginated() received an unrecognized opts.onExhaustion value ${JSON.stringify(onExhaustion)} — ` +
+        "only 'throw' (the default) or 'return' is accepted",
+      { path: reqPath, onExhaustion },
+    );
+  }
   const items = [];
   for (let page = 1; page <= maxPages; page += 1) {
     // eslint-disable-next-line no-await-in-loop -- pagination is inherently sequential
@@ -706,6 +736,7 @@ async function restPaginated(client, reqPath, query, opts) {
     items.push(...batch);
     if (isLastPage(res.headers, reqPath, page)) return items;
   }
+  if (onExhaustion === 'return') return items;
   throw new GitlabRequestError(
     `restPaginated() exhausted its ${maxPages}-page safety bound (${maxPages * perPage} rows) fetching ` +
       `${reqPath} without reaching the end of the list — raise maxPages explicitly if that many rows is ` +

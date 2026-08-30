@@ -157,7 +157,14 @@
 # of "top-level key") without a real JSON parser — which the dependency
 # stance below rules out. GraphQL lets the query ask for exactly `iid` and
 # nothing else, so a flat, line-oriented grep/sed extraction is actually
-# correct rather than merely convenient.
+# correct rather than merely convenient. Deliberately `iid` ONLY, never
+# `state` — immune, by construction, to #403's own defect (its sibling,
+# tooling/milestone-reconcile-adoption.sh, additionally requests `state` off
+# this same connection and got its casing wrong; see that script's own
+# header for the incident and fix). Every Task-type item carrying the
+# milestone is read here regardless of state; state itself is never
+# extracted, so there is no state-vocabulary comparison in this script to
+# get wrong.
 #
 # Why REST for git truth (merge requests), not GraphQL: the fields this
 # script needs — `merge_commit_sha`, `squash_commit_sha`, `source_branch` —

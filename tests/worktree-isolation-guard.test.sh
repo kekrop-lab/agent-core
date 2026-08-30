@@ -228,8 +228,73 @@ run_case "checkout/not-a-repo/coder" \
 run_case "non-git-command/main-checkout/coder" \
   "npm install" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
 
+# ---------------------------------------------------------------------------
+# #397 — here-doc BODY recursion, closing this hook's own former "known,
+# accepted gap": `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF` feeds its script
+# from stdin, never via `-c`, so the `-c`/`eval` recursion this hook already
+# has never reached it — a FULL, untested bypass of the mutating-git-verb
+# check. Same class #388 closed in gitlab-fence.cjs and #381 closed in
+# git-bans-guard.cjs first, applied here via the SAME shared
+# collectHeredocs() accessor. Every DENY case below was checked LIVE against
+# this Task's own branch base (this branch's git merge-base with master)
+# and confirmed `allow` there, the same mutation-proof convention this
+# file's own recursion-bound block below already establishes for the
+# substitution shape.
+# ---------------------------------------------------------------------------
+run_case "heredoc-unquoted-delim-body-checkout/main-checkout/coder" \
+  "$(printf 'sh <<EOF\ngit checkout other-branch\nEOF')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+run_case "heredoc-quoted-delim-body-checkout/main-checkout/coder" \
+  "$(printf "sh <<'EOF'\ngit checkout other-branch\nEOF")" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+
+# --- still allowed: a fix that only adds denials is half-tested ------------
+run_case "heredoc-unquoted-delim-body-checkout/own-worktree/coder" \
+  "$(printf 'sh <<EOF\ngit checkout other-branch\nEOF')" "$WORKTREE_DIR_CWD" "$CODER_TRANSCRIPT" allow
+run_case "heredoc-quoted-delim-body-prose/main-checkout/coder" \
+  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
+
+# ---------------------------------------------------------------------------
+# #386 — recursion-bound fail-CLOSED posture, shared via command-resolve.cjs's
+# own MAX_RECURSION_DEPTH (now 12, raised from 6 — see that module's own
+# header). Before #386, hitting the bound with content still left
+# uninspected silently answered ALLOW; a mutating `git checkout` wrapped one
+# `$(...)` layer deeper than the bound reached this guard unimpeded, against
+# the shared main checkout, a dispatched execution role's own session. These
+# cases prove the fix: below the bound (unchanged), exactly AT the new bound
+# (still found by ordinary detection), and one past it (denied by the
+# recursion-bound leg instead) — for both a denial-worthy command and a
+# harmless one, since the bound denial does not depend on whether the
+# uninspected content was actually dangerous. Run only against the shared
+# main checkout, with a Coder banner active — the exact combination this
+# hook's own detection fires for.
+#
+# nest_subst <n> <inner-command> — wraps <inner-command> in <n> nested
+# `echo "$(...)"` command-substitution layers.
+nest_subst() {
+  n_levels="$1"
+  result="$2"
+  i=0
+  while [ "$i" -lt "$n_levels" ]; do
+    result="echo \"\$($result)\""
+    i=$((i + 1))
+  done
+  printf '%s' "$result"
+}
+
+run_case "recursion-bound/n=2-below-bound-checkout-still-denied" \
+  "$(nest_subst 2 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+run_case "recursion-bound/n=2-below-bound-harmless-still-allowed" \
+  "$(nest_subst 2 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
+run_case "recursion-bound/n=12-at-bound-checkout-denied-by-detection" \
+  "$(nest_subst 12 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+run_case "recursion-bound/n=12-at-bound-harmless-allowed-nothing-uninspected" \
+  "$(nest_subst 12 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
+run_case "recursion-bound/n=13-one-past-bound-checkout-denied-by-bound-leg" \
+  "$(nest_subst 13 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+run_case "recursion-bound/n=13-one-past-bound-harmless-denied-by-bound-leg" \
+  "$(nest_subst 13 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, and env-wrapped alike), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, and never fires for the Architect's own session or an unrecognized cwd"
+echo "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike, as of #397), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, never fires for the Architect's own session or an unrecognized cwd, and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"

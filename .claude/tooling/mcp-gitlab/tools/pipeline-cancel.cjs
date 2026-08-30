@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-cancel.cjs — `pipeline_cancel` (#361). Cancels one running
  * or stuck pipeline (`POST projects/:id/pipelines/:pipeline_id/cancel`) —
@@ -13,22 +13,17 @@
  * `pipeline_retry`/`job_retry` right beside it: cancelling is the same power
  * as retrying.
  *
- * NOT A SILENT SUCCESS ON AN ALREADY-TERMINAL PIPELINE (#361's own Scope,
- * item 4). This module reads the pipeline's CURRENT status first (the same
- * `GET .../pipelines/:id` `pipeline-get.cjs` already uses) and refuses,
- * naming the actual status found, BEFORE ever issuing the cancel POST, when
- * that status is not one of the "active"/cancelable ones. This precheck-then-
- * act shape is a deliberate design choice, not an oversight: this Task's own
- * dispatch could not empirically verify, from the Coder role, what GitLab's
- * `POST .../cancel` response body itself looks like for an ALREADY-terminal
- * pipeline (no MCP tool existed yet to call it live, and the operation is
- * Architect-only besides — `field-notes.md`'s own header: an operation with
- * no matching tool is an escalation, never grounds to assemble a raw call by
- * hand, even for verification purposes). Reading the CURRENT status via the
- * already-proven `GET` path needs no such assumption at all, and a
- * nonexistent pipeline id is caught by the identical `GET` 404 —
- * `asToolResult` turns that into a refusal exactly like every other tool in
- * this family, no extra code needed here.
+ * NOT A SILENT SUCCESS ON AN ALREADY-TERMINAL PIPELINE — VERIFIED, NOT MERELY
+ * DESIGNED AROUND. This module reads the pipeline's CURRENT status first
+ * (the same `GET .../pipelines/:id` `pipeline-get.cjs` already uses) and
+ * refuses, naming the actual status found, BEFORE ever issuing the cancel
+ * POST, when that status is not one of the "active"/cancelable ones. This
+ * ordinary, non-raced precheck path IS live-verified: `pipeline_cancel`
+ * against a pipeline already in status `success` refuses with `pipeline
+ * <id> is already in a terminal state ("success") — cancel does not apply`,
+ * never issuing the POST at all. A nonexistent pipeline id is caught by the
+ * identical `GET` 404 — `asToolResult` turns that into a refusal exactly
+ * like every other tool in this family, no extra code needed here.
  *
  * The "active"/cancelable status vocabulary below (created,
  * waiting_for_resource, preparing, pending, running, scheduled) is this
@@ -37,24 +32,29 @@
  * covering the same field this module reads) minus the terminal values
  * (success, failed, canceled, skipped, manual) — never invented here.
  * `manual` is treated as non-cancelable/terminal-for-this-purpose: it is a
- * pipeline waiting on a person to trigger it, not "running or stuck" (this
- * Task's own framing of the gap), and this module does not assume GitLab's
- * cancel semantics for that state without a live check it has no channel to
- * perform.
+ * pipeline waiting on a person to trigger it, not "running or stuck", and
+ * this module does not assume GitLab's cancel semantics for that state
+ * without a live check.
  *
- * NOT ATOMIC — THE RACED PATH IS A NAMED, UNVERIFIED GAP, NOT A HIDDEN ONE.
- * The precheck GET and the cancel POST above are two separate HTTP
- * round-trips, not one atomic operation. If the pipeline turns terminal in
- * the gap between them (a real, if narrow, window), the precheck's own read
- * is already stale by the time the POST goes out, and the code falls
- * through to issuing it anyway. In that raced case this module forwards
- * whatever GitLab's own live cancel response contains, verbatim, rather
- * than re-detecting the now-terminal state locally — and that forwarded
- * response shape is exactly the live `POST .../cancel`-on-an-already-
- * terminal-target behaviour this Task could not verify empirically (see
- * above: no channel existed to provoke it). It remains unverified against a
- * real GitLab instance for this one raced path specifically; the precheck
- * only closes the non-raced majority case, not this one.
+ * NOT ATOMIC — THE RACED FALL-THROUGH PATH IS NOW LIVE-VERIFIED TOO, AND THE
+ * VERIFIED RESPONSE WAS A DEFECT THIS MODULE NOW GUARDS AGAINST. The
+ * precheck GET and the cancel POST above are two separate HTTP round-trips,
+ * not one atomic operation: if the pipeline turns terminal in the gap
+ * between them, the precheck's own read is already stale by the time the
+ * POST goes out, and the code falls through to issuing it anyway. Driving
+ * `POST .../pipelines/:id/cancel` directly (bypassing the precheck) against
+ * an already-terminal pipeline established that GitLab answers with plain
+ * HTTP 200 and the pipeline object UNCHANGED — `status` still reads
+ * `"success"`, not `"canceled"` — i.e. a genuine no-op reported with a
+ * success status code and a body indistinguishable in shape from a real
+ * cancel's response. Forwarding that verbatim, the way this module used to,
+ * would read to a caller as "cancelled" when nothing happened. The fix: a
+ * fall-through POST response whose `status` comes back as one of the
+ * terminal, non-`canceled` values (`success`, `failed`, `skipped`,
+ * `manual` — the live-verified vocabulary above, minus `canceled` itself,
+ * which is the legitimate outcome of an actual cancel) is treated as a
+ * raced no-op and refused, naming the status GitLab actually returned,
+ * exactly like the precheck's own refusal — never forwarded as success.
  */
 
 'use strict';
@@ -72,6 +72,15 @@ const CANCELABLE_PIPELINE_STATUSES = [
   'running',
   'scheduled',
 ];
+
+// Terminal, live-verified pipeline statuses MINUS "canceled" itself —
+// "canceled" is the legitimate outcome of an actual cancel, so it is never
+// treated as a no-op. Any of these four coming back on the fall-through POST
+// response means the raced no-op this file's own header documents: the
+// pipeline was already terminal by the time the POST landed, and GitLab
+// answered 200 with the object unchanged rather than actually cancelling
+// anything.
+const NO_OP_TERMINAL_PIPELINE_STATUSES = ['success', 'failed', 'skipped', 'manual'];
 
 module.exports = {
   name: 'pipeline_cancel',
@@ -114,6 +123,23 @@ module.exports = {
         path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}/cancel`),
       });
       const p = res.json || {};
+
+      // Raced fall-through: the precheck above read a cancelable status, but
+      // the pipeline turned terminal before this POST landed. GitLab answers
+      // such a call with plain HTTP 200 and the pipeline object UNCHANGED
+      // (live-verified — see this file's own header) rather than an error,
+      // so a caller reading only the HTTP status would see success. Refuse
+      // instead of forwarding it, naming the status GitLab actually found —
+      // "canceled" itself is excluded: that IS the legitimate outcome of a
+      // real cancel, never a no-op.
+      if (NO_OP_TERMINAL_PIPELINE_STATUSES.includes(p.status)) {
+        return ctxLib.refusedResult(
+          `pipeline ${pipelineId} turned terminal ("${p.status}") between the precheck and the cancel call — ` +
+            'cancel had no effect',
+          { pipelineId, status: p.status },
+        );
+      }
+
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #292.

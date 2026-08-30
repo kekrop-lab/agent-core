@@ -1,12 +1,24 @@
-// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
- * structurally-owned fields (repo::*, blocked) are not accepted as input at
+ * structurally-owned fields (repo::*, blocked) are not accepted as INPUT at
  * all, and neither is status — that is its own operation, out of this
  * Task's own scope ("Status transitions, blocking, handoff — the next
  * Task"). Every argument beyond "iid" is optional; an absent one is left
  * untouched.
+ *
+ * #369: "blocked" is never caller input here either, but it IS a derived
+ * OUTPUT of this call whenever the update carries "dependsOn" — the same
+ * status the create/unblock call sites already compute, via the SAME pure
+ * policy.deriveBlocked(), never a second hand-rolled copy of "what counts as
+ * open" (see the handler's own comment at the call site for the three
+ * mirrored outcomes and why the external/opaque case is deliberately left
+ * untouched rather than set to derived.blocked directly). Before this Task,
+ * `work_item_update` was the one caller-facing way to edit "dependsOn" post
+ * creation with no recomputation at all — a dependency added or dropped
+ * after the fact left "blocked" silently stale until someone noticed and
+ * called `item_block`/`item_unblock` by hand.
  *
  * #324's audit — the `follow-up` asymmetry, decided (not a hole): this tool
  * happily lets a caller add a `milestoneId` to an item that already carries
@@ -221,22 +233,51 @@ module.exports = {
         if (!milestoneCheck.ok) return ctxLib.refusedResult(milestoneCheck.reason, milestoneCheck);
       }
 
-      if (renderCheck && a.dependsOn.length > 0) {
-        const unresolved = await wi.findUnresolvedInternalDependsOn(client, projectId, a.dependsOn);
+      // #369: when the update carries "dependsOn", recompute "blocked" in
+      // this SAME call — one round of GitLab lookups (existence AND state,
+      // wi.checkInternalDependsOnState — the same combined check
+      // work_item_create uses, #324) feeding the SAME pure
+      // policy.deriveBlocked() every other call site already uses. Never a
+      // second, hand-rolled copy of "what counts as open".
+      let blockedDirective = null; // 'add' | 'remove' | null (leave untouched)
+      if (renderCheck) {
+        const { unresolved, closedInternalIids } = await wi.checkInternalDependsOnState(client, projectId, a.dependsOn);
         if (unresolved.length > 0) {
           return ctxLib.refusedResult('one or more internal depends-on entries do not resolve to an existing item', {
             unresolved,
           });
         }
+        // Mirror item_unblock's own three outcomes exactly — never "set the
+        // label to derived.blocked" directly, since that would also cover
+        // (and get wrong) the external/opaque case:
+        //   1. at least one open internal dependency -> label must be present;
+        //   2. none open internally, but an external/opaque reference is
+        //      present -> leave the label alone. The server never resolves
+        //      the opaque half in either direction (workflow.md §3): clearing
+        //      it is a human prerogative, and putting it back on the next
+        //      unrelated update would silently undo that hand-clear;
+        //   3. neither -> label must be absent (dependsOn: [] lands here too).
+        const derived = policy.deriveBlocked(a.dependsOn, closedInternalIids);
+        if (derived.openInternal.length > 0) {
+          blockedDirective = 'add';
+        } else if (derived.external.length === 0) {
+          blockedDirective = 'remove';
+        }
       }
+
+      const { labelTitles } = wi.parseWidgets(existing);
 
       const addLabels = extraLabels.slice();
       const removeLabels = [];
       if (kindCheck) {
-        const { labelTitles } = wi.parseWidgets(existing);
         const oldKind = labelTitles.find((l) => wi.KIND_LABEL_RE.test(l));
         if (oldKind && oldKind !== `kind::${a.kind}`) removeLabels.push(oldKind);
         addLabels.push(`kind::${a.kind}`);
+      }
+      if (blockedDirective === 'add' && !labelTitles.includes(policy.BLOCKED_LABEL)) {
+        addLabels.push(policy.BLOCKED_LABEL);
+      } else if (blockedDirective === 'remove' && labelTitles.includes(policy.BLOCKED_LABEL)) {
+        removeLabels.push(policy.BLOCKED_LABEL);
       }
 
       if (

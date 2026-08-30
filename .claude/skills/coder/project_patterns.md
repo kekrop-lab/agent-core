@@ -68,8 +68,10 @@ rather than with one invented blanket answer.
   reverse to a project's `workflow_overrides.md`: its sections are numbered by the vendored section they
   replace, never by their own sequence.
 * Shell: POSIX `sh` where the file's shebang says `#!/bin/sh` (most of `tooling/*.sh` and most of
-  `tests/*.test.sh` — the drift guard itself deliberately depends on sh + coreutils + awk only, no
-  yq/python); a few test files need real bash features (here-strings, `local`) and say so with
+  `tests/*.test.sh` — the drift guard itself deliberately depends on sh + coreutils + awk + git only
+  (git is a hard dependency of its file-list check, which enumerates the vendored set via
+  `git ls-files`, never a filesystem walk), no yq/python); a few test files need real bash features
+  (here-strings, `local`) and say so with
   `#!/usr/bin/env bash` in their own shebang — e.g. `tests/sync-instructions-layers.test.sh`,
   `tests/bootstrap-target-resolution.test.sh`. `set -eu` (or `-euo pipefail` for bash) stays either way.
 * Node/`.cjs`: CommonJS (`require`/`module.exports`), no build step, no third-party dependency (see
@@ -77,12 +79,20 @@ rather than with one invented blanket answer.
   responsibility, a header comment stating what the module owns and what it deliberately does not; a
   new tool under `tools/` is auto-discovered by `server.cjs`'s own registry from that directory, never
   hand-registered a second place.
-* Comments explain **why**, never what — and never by citing a tracker number **in a file that ships to
-  consumers** (`core/**`, `stack/**`, `tooling/**` including `tooling/mcp-gitlab/**`): a vendored
-  script's comments ship to consumers where an internal `#17` means nothing; state the reason instead.
-  This repository's own root-level `tests/*.test.sh` files are the one deliberate exception — they are
-  never vendored (see "Wiring a new test file" below) and routinely cite the Task that added them, the
-  same way this repo's own commit messages do.
+* Comments explain **why**, never what — and never by citing a tracker number **in a vendored `*.md`
+  file** (`core/**/*.md`, `stack/**/*.md`, `tooling/**/*.md` — every `*.md` file anywhere under
+  `tooling/`, recursively, not a fixed file list; today that scan only ever reaches the two
+  `tooling/commands/*.md` files `bootstrap.sh` lands in a consumer's own `.claude/commands/`, because
+  those are the only `*.md` files that currently exist under `tooling/`, but a future
+  `tooling/<anything>/*.md` would be caught the same way): that surface is prose a consumer reads as
+  contract, and an internal `#17` there resolves to nothing over there; state the reason instead. **A
+  comment in vendored *code* — `.sh`/`.cjs` under `tooling/**` including `tooling/mcp-gitlab/**` — is
+  explicitly allowed to cite one:** nobody proof-reads a shipped script as prose, the consumer just
+  runs it, so an internal tracker number there costs the consumer nothing while giving the maintainer
+  real defect provenance; this repo's own `scripts/check-task-numbers.sh` enforces exactly this axis
+  (`*.md` only) and not the tree. This repository's own root-level `tests/*.test.sh` files are a
+  further deliberate exception on top of that — they are never vendored (see "Wiring a new test file"
+  below) and routinely cite the Task that added them, the same way this repo's own commit messages do.
 
 ## Exception idiom (SKILL §3)
 

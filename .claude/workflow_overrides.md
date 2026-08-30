@@ -164,6 +164,19 @@ Two deltas to the vendored checklist:
   the mechanism forcing it on THIS project (the CI job reading its own private Release synchronously with
   the tag pipeline) is newer than the checklist and not implied by anything else in it.
 
+* **A green `revendor-rehearsal` CI job is a precondition for cutting the tag (#392).** That job (`.gitlab-ci.yml`,
+  `verify` stage, every MR pipeline) runs the real `bootstrap.sh` against a scratch target seeded from local
+  HEAD (never a tag), then runs the drift guard and `tooling/check-hooks-wired.cjs` against the resulting
+  copy — the same two checks a downstream consumer's own freshly-vendored tree is held to, exercised here a
+  tag early. This is deliberately NOT part of the vendored checklist (`core/workflow.md` §12): rehearsing a
+  re-vendor is meaningful only for a project that vendors FROM ITSELF, which is this repository's own
+  dogfooding situation (`AGENTS.md` Part 2 §1), not a fact about the portable methodology any other consumer
+  runs. In practice this precondition is already met by construction — the job runs on every ordinary MR
+  pipeline (`rules: mr`), so by the time a release branch is cut (step 1) the commit it is cut from already
+  carries a green run — but it is recorded here explicitly, as its own named precondition, per the same
+  discipline step 5 already applies to the expensive tier: a check that gates silently, by construction alone,
+  with no line anyone can point to, is one MR pipeline config change away from being quietly dropped.
+
 Ownership (the Architect owns releases, the cut is the user's call), the branch name, the tag, the release
 notes and the SemVer discipline are NOT overridden; the SemVer *policy text* for this project is a value
 and lives in `project_params.md` §9.

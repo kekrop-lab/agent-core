@@ -51,9 +51,11 @@ Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workf
    sha itself, so nothing needs composing by hand.
 2. Reconcile branch cleanup with what `mr_merge` reported (whether GitLab already removed the source
    branch) — do not blind-delete a branch GitLab already removed. Locally, that reconciliation includes
-   the worktree half `mr_merge` itself never performs (`.claude/workflow.md` §4): remove the Task's
-   worktree, if it used one, before running `git branch -d` — the delete fails otherwise, exactly as
-   §4 explains.
+   the worktree half `mr_merge` itself never performs: identify and remove whichever worktree(s) meet
+   the landed-and-clean criterion `.claude/task-close.md` defines (its own "Worktree Cleanup" section,
+   not restated here — the Task's branch name and any path recorded at dispatch are both unreliable),
+   before running `git branch -d` — the delete fails otherwise, exactly as `.claude/workflow.md` §4
+   explains.
 3. **Finalize the execution report** on the Task: fill in every mined field (MR threads by round and
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented

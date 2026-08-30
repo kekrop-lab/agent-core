@@ -1,11 +1,15 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for tooling/hooks/commit-identity-guard.cjs (Task #376) — the
-# PreToolUse Bash hook that denies a `git commit` invocation whose
-# statically-known `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/
-# `GIT_COMMITTER_EMAIL` are missing, or set to a username/email pair not
-# actually recorded together in a fixture `.claude/project_params.md` §7
-# table — read live from that file, never a second hand-copied table.
+# Oracle for tooling/hooks/commit-identity-guard.cjs (Task #376, widened by a
+# follow-up Task) — the PreToolUse Bash hook that denies a `git commit`
+# invocation whose statically-known `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/
+# `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` are missing, or set to a
+# username/email pair not actually recorded together in a fixture
+# `.claude/project_params.md` §7 table — read live from that file, never a
+# second hand-copied table — OR whose checkout carries a repository-local
+# `git config user.name`/`user.email` (the WIDENED leg: see that hook's own
+# header comment, "WIDENING", for the four recorded decisions this leg's own
+# cases below regression-lock).
 #
 # Every case runs the REAL hook script under Node, feeding it a
 # `{"tool_name":"Bash","tool_input":{"command":"..."},"cwd":"..."}` payload
@@ -22,7 +26,11 @@
 # a §7 pipe-table (Coder + Reviewer + Tech-Writer rows) plus an inline
 # `` `name` / `email` `` bullet (the Architect row's own real shape), AND
 # decoy `` `name` / `email` `` text outside the §7 section (in §6 and §8) to
-# prove the section-boundary slicing actually excludes it.
+# prove the section-boundary slicing actually excludes it. The WIDENED leg's
+# own cases additionally need a REAL scratch git repository (`git config
+# --local` errors outside one) — unlike the rest of this file's fixtures,
+# these are actual `git init`-ed directories, one clean and several carrying
+# a deliberately left-over `user.name`/`user.email` at the `--local` scope.
 #
 # Usage: sh tests/commit-identity-guard.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -41,6 +49,7 @@ HOOK="$REPO_ROOT/tooling/hooks/commit-identity-guard.cjs"
 
 [ -f "$HOOK" ] || { echo "ERROR: hook not found at $HOOK" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node is required" >&2; exit 1; }
+command -v git >/dev/null 2>&1 || { echo "ERROR: git is required (the WIDENED-leg fixtures are real scratch repos)" >&2; exit 1; }
 
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -102,6 +111,46 @@ PROJECT_DIR_CWD="$(to_native_path "$PROJECT_DIR")"
 EMPTY_DIR="$WORK_DIR/no-params"
 mkdir -p "$EMPTY_DIR/.claude"
 EMPTY_DIR_CWD="$(to_native_path "$EMPTY_DIR")"
+
+# ---------------------------------------------------------------------------
+# Fixtures for the WIDENED leg — real scratch git repositories, since
+# `git config --local` errors outside one (the hook's own `getLocalConfigValue`
+# treats that error as "no violation", exercised separately below by
+# PROJECT_DIR/EMPTY_DIR above, neither of which is a git repo).
+# ---------------------------------------------------------------------------
+GIT_PROJECT_CLEAN="$WORK_DIR/git-project-clean"
+mkdir -p "$GIT_PROJECT_CLEAN/.claude"
+cp "$PROJECT_DIR/.claude/project_params.md" "$GIT_PROJECT_CLEAN/.claude/project_params.md"
+git init -q "$GIT_PROJECT_CLEAN"
+GIT_PROJECT_CLEAN_CWD="$(to_native_path "$GIT_PROJECT_CLEAN")"
+
+# Both `user.name` and `user.email` left over at the `--local` scope.
+GIT_PROJECT_DIRTY="$WORK_DIR/git-project-dirty"
+mkdir -p "$GIT_PROJECT_DIRTY/.claude"
+cp "$PROJECT_DIR/.claude/project_params.md" "$GIT_PROJECT_DIRTY/.claude/project_params.md"
+git init -q "$GIT_PROJECT_DIRTY"
+git -C "$GIT_PROJECT_DIRTY" config --local user.name "leftover-role"
+git -C "$GIT_PROJECT_DIRTY" config --local user.email "leftover-role@example.invalid"
+GIT_PROJECT_DIRTY_CWD="$(to_native_path "$GIT_PROJECT_DIRTY")"
+
+# Only `user.name` left over — proves each key is reported independently.
+GIT_PROJECT_DIRTY_NAME_ONLY="$WORK_DIR/git-project-dirty-name-only"
+mkdir -p "$GIT_PROJECT_DIRTY_NAME_ONLY/.claude"
+cp "$PROJECT_DIR/.claude/project_params.md" "$GIT_PROJECT_DIRTY_NAME_ONLY/.claude/project_params.md"
+git init -q "$GIT_PROJECT_DIRTY_NAME_ONLY"
+git -C "$GIT_PROJECT_DIRTY_NAME_ONLY" config --local user.name "leftover-role"
+GIT_PROJECT_DIRTY_NAME_ONLY_CWD="$(to_native_path "$GIT_PROJECT_DIRTY_NAME_ONLY")"
+
+# A leftover local identity with NO .claude/project_params.md at all — proves
+# the WIDENED leg fires independently of the existing leg's own data-source
+# fail-open (see the hook's own header comment, "WIDENING" / FAIL-OPEN
+# POSTURE).
+GIT_PROJECT_DIRTY_NO_PARAMS="$WORK_DIR/git-project-dirty-no-params"
+mkdir -p "$GIT_PROJECT_DIRTY_NO_PARAMS/.claude"
+git init -q "$GIT_PROJECT_DIRTY_NO_PARAMS"
+git -C "$GIT_PROJECT_DIRTY_NO_PARAMS" config --local user.name "leftover-role"
+git -C "$GIT_PROJECT_DIRTY_NO_PARAMS" config --local user.email "leftover-role@example.invalid"
+GIT_PROJECT_DIRTY_NO_PARAMS_CWD="$(to_native_path "$GIT_PROJECT_DIRTY_NO_PARAMS")"
 
 # ---------------------------------------------------------------------------
 # Case runner
@@ -216,8 +265,119 @@ run_case "decoy-section-identity-not-honored" \
   'GIT_AUTHOR_NAME="decoy-user" GIT_AUTHOR_EMAIL="decoy-user@example.invalid" GIT_COMMITTER_NAME="decoy-user" GIT_COMMITTER_EMAIL="decoy-user@example.invalid" git commit -F msg.txt' \
   "$PROJECT_DIR_CWD" deny
 
+# ---------------------------------------------------------------------------
+# #397 — here-doc BODY recursion, closing this hook's own former "known,
+# accepted gap": `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF` feeds its script
+# from stdin, never via `-c`, so the `-c`/`eval` recursion this hook already
+# has (modeled on commit-message-guard.cjs's own) never reached it — a git
+# commit with no verifiable identity, hidden inside such a body, reached a
+# real commit unimpeded before this Task. Same class #388 closed in
+# gitlab-fence.cjs and #381 closed in git-bans-guard.cjs first, applied here
+# via the SAME shared collectHeredocs() accessor. Every DENY case below was
+# checked LIVE against this Task's own branch base (this branch's git
+# merge-base with master) and confirmed `allow` there, the same
+# mutation-proof convention this file's own recursion-bound block below
+# already establishes for the substitution shape.
+# ---------------------------------------------------------------------------
+run_case "heredoc-unquoted-delim-body-no-identity-denied" \
+  "$(printf 'sh <<EOF\ngit commit -m "chore"\nEOF')" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-quoted-delim-body-no-identity-denied" \
+  "$(printf "sh <<'EOF'\ngit commit -m \"chore\"\nEOF")" "$PROJECT_DIR_CWD" deny
+
+# --- still allowed: a fix that only adds denials is half-tested ------------
+run_case "heredoc-unquoted-delim-body-valid-identity-allowed" \
+  "$(printf 'sh <<EOF\nGIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@example.local" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@example.local" git commit -F msg.txt\nEOF')" \
+  "$PROJECT_DIR_CWD" allow
+
+# ---------------------------------------------------------------------------
+# Cases — the WIDENED leg (checkout-local git config user.name/user.email).
+# Every command below carries a fully valid GIT_AUTHOR_*/GIT_COMMITTER_* pair
+# — proving this leg denies on the checkout's OWN local config regardless of
+# an otherwise-correct inline identity, exactly as recorded in the hook's own
+# header comment ("WIDENING" / BEHAVIOUR: refuse, never auto-clear).
+# ---------------------------------------------------------------------------
+VALID_CODER_INLINE='GIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@example.local" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@example.local"'
+
+run_case "local-config/clean-repo-no-leftover/allow" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$GIT_PROJECT_CLEAN_CWD" allow
+
+run_case "local-config/name-and-email-set/deny" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$GIT_PROJECT_DIRTY_CWD" deny
+
+run_case "local-config/name-only-set/deny" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$GIT_PROJECT_DIRTY_NAME_ONLY_CWD" deny
+
+# Independence from the OTHER leg's own data-source fail-open (header
+# comment, FAIL-OPEN POSTURE): no .claude/project_params.md at all, yet this
+# leg still denies on the leftover local identity alone.
+run_case "local-config/deny-even-without-project-params" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$GIT_PROJECT_DIRTY_NO_PARAMS_CWD" deny
+
+# A non-repository checkout is a data-source failure for THIS leg too — the
+# hook's own `getLocalConfigValue()` treats a `--local` error as "no
+# violation" and stays consistent with the rest of this file's already-
+# established fail-open cases (regression-locks that a repo-less cwd never
+# spuriously denies because of the new leg).
+run_case "local-config/non-repo-cwd-still-fails-open" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$PROJECT_DIR_CWD" allow
+
+# The refusal message itself: names the offending key(s), the value(s)
+# found, and the exact remedy (`git config --unset <key>`) — never performs
+# it (BEHAVIOUR: refuse, never auto-clear).
+local_config_deny_output="$(payload_for "$VALID_CODER_INLINE git commit -F msg.txt" "$GIT_PROJECT_DIRTY_CWD" | node "$HOOK" 2>&1)"
+case "$local_config_deny_output" in
+  *"checkout-local git config carries user.name=leftover-role"*) : ;;
+  *) fail "local-config/message-names-key-and-value(user.name): got: [$local_config_deny_output]" ;;
+esac
+case "$local_config_deny_output" in
+  *"checkout-local git config carries user.email=leftover-role@example.invalid"*) : ;;
+  *) fail "local-config/message-names-key-and-value(user.email): got: [$local_config_deny_output]" ;;
+esac
+case "$local_config_deny_output" in
+  *"git config --unset user.name"*"git config --unset user.email"*) : ;;
+  *) fail "local-config/message-names-remedy: got: [$local_config_deny_output]" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# #386 — recursion-bound fail-CLOSED posture, shared via command-resolve.cjs's
+# own MAX_RECURSION_DEPTH (now 12, raised from 6 — see that module's own
+# header). Before #386, hitting the bound with content still left
+# uninspected silently answered ALLOW — an unverifiable `git commit`
+# identity wrapped one `$(...)` layer deeper than the bound reached this
+# guard unimpeded. These cases prove the fix: below the bound (unchanged),
+# exactly AT the new bound (still found by ordinary detection — including a
+# genuinely VALID identity, which must still allow), and one past it
+# (denied by the recursion-bound leg instead, regardless of whether the
+# uninspected content was actually a problem).
+#
+# nest_subst <n> <inner-command> — wraps <inner-command> in <n> nested
+# `echo "$(...)"` command-substitution layers.
+nest_subst() {
+  n_levels="$1"
+  result="$2"
+  i=0
+  while [ "$i" -lt "$n_levels" ]; do
+    result="echo \"\$($result)\""
+    i=$((i + 1))
+  done
+  printf '%s' "$result"
+}
+
+run_case "recursion-bound/n=2-below-bound-missing-identity-still-denied" \
+  "$(nest_subst 2 'git commit -F msg.txt')" "$PROJECT_DIR_CWD" deny
+run_case "recursion-bound/n=2-below-bound-valid-identity-still-allowed" \
+  "$(nest_subst 2 "$VALID_CODER_INLINE git commit -F msg.txt")" "$PROJECT_DIR_CWD" allow
+run_case "recursion-bound/n=12-at-bound-missing-identity-denied-by-detection" \
+  "$(nest_subst 12 'git commit -F msg.txt')" "$PROJECT_DIR_CWD" deny
+run_case "recursion-bound/n=12-at-bound-valid-identity-allowed-nothing-uninspected" \
+  "$(nest_subst 12 "$VALID_CODER_INLINE git commit -F msg.txt")" "$PROJECT_DIR_CWD" allow
+run_case "recursion-bound/n=13-one-past-bound-missing-identity-denied-by-bound-leg" \
+  "$(nest_subst 13 'git commit -F msg.txt')" "$PROJECT_DIR_CWD" deny
+run_case "recursion-bound/n=13-one-past-bound-valid-identity-denied-by-bound-leg" \
+  "$(nest_subst 13 "$VALID_CODER_INLINE git commit -F msg.txt")" "$PROJECT_DIR_CWD" deny
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row), fails open when project_params.md/§7 is absent, and denies a missing, wrong-domain, cross-role-mismatched, partially-set, or decoy-section identity"
+echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"

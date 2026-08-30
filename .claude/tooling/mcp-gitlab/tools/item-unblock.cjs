@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.6 — do not edit here; open a task in agent-core
 /*
  * tools/item-unblock.cjs — `item_unblock` (#253). The other half of "the
  * only way `blocked` moves" — and the one this Task's dispatch explicitly
@@ -8,7 +8,7 @@
  * authoritative source for the bare-iid half — workflow.md §3), checks
  * every INTERNAL (task/issue) entry's real GitLab state, and hands the
  * result to `policy.cjs`'s `deriveBlocked` — the SAME pure function
- * work_item_create/work_item_update's own machinery is built on, never a
+ * `work_item_create` and (since #369) `work_item_update` also call, never a
  * second, hand-rolled copy of "what counts as open".
  *
  * THREE OUTCOMES, exactly the ones workflow.md §3/§11 name:

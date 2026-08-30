@@ -56,7 +56,17 @@
 #      layer set. `#`-prefixed lines are ignored by sha256sum -c, so the same
 #      file both documents the pin AND is the machine-checkable manifest.
 #   4. Idempotently wires the `tooling` layer (always vendored, see step 1)
-#      into the consumer: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
+#      into the consumer. Also seeds a SECOND agent-core MANAGED BLOCK, of the
+#      same kind but in a different file — <target>/.gitattributes, carrying
+#      the consumer's line-ending declaration (Task #398: nothing declares
+#      line endings by default, so a single committed CRLF blob breaks a
+#      Linux-image CI job outright rather than merely looking odd in a diff).
+#      Same discipline as the .gitlab-ci.yml block below: insert when absent,
+#      update in place when present, a consumer's own rules above and/or below
+#      the block survive byte-for-byte, never renormalized (see
+#      wire_gitattributes() for the exact content and the *.bat-line
+#      per-target measurement).
+#      The main managed block: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
 #      that clone's tooling/apply.sh, then pushes the result and opens a
@@ -566,23 +576,60 @@ LAYERS="$LAYERS_EFFECTIVE"
 CI_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
 CI_END="# <<< agent-core managed block (bootstrap.sh) <<<"
 
-# The consumer's .gitlab-ci.yml minus the agent-core managed block, written to
-# $2. Marker matching strips a trailing CR on both sides: a consumer whose file
-# is stored with CRLF is entirely normal, and on a Linux runner an exact-string
-# comparison would miss the script's OWN markers — leaving the old block in
-# place and appending a second one on every sync.
-ci_strip_managed_block() {
-  local ci_abs="$1" out="$2"
-  if [ -f "$ci_abs" ]; then
-    awk -v b="$CI_BEGIN" -v e="$CI_END" '
+# The same convention, a second file (Task #398): the markers delimiting the
+# agent-core managed block in the consumer's .gitattributes. Nothing declares
+# line endings by default, so a single committed CRLF blob breaks a
+# Linux-image CI job outright rather than merely looking odd in a diff. This
+# reuses the exact marker text AND the exact insert-or-update-in-place
+# discipline CI_BEGIN/CI_END already established for .gitlab-ci.yml — a
+# second file, deliberately never a second mechanism (see
+# strip_managed_block()/wire_gitattributes() below).
+GITATTR_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
+GITATTR_END="# <<< agent-core managed block (bootstrap.sh) <<<"
+
+# Strips the marker-delimited managed block — delimited by $2 (begin marker) /
+# $3 (end marker) — out of $1 (a file that may not exist yet), writing what
+# remains to $4. Shared by every marker-delimited block this script manages
+# (.gitlab-ci.yml via CI_BEGIN/CI_END, .gitattributes via
+# GITATTR_BEGIN/GITATTR_END, Task #398) — one stripping mechanism, not one per
+# file. Marker matching strips a trailing CR on both sides: a consumer whose
+# file is stored with CRLF is entirely normal, and on a Linux runner an
+# exact-string comparison would miss the script's OWN markers — leaving the
+# old block in place and appending a second one on every sync.
+#
+# -v BINMODE=3 below (rework, Task #398): on Windows Git-Bash gawk (the
+# MSYS2 build shipped with Git for Windows), the PC port opens files in
+# text-translation mode by default, so $0 for a foreign CRLF-terminated
+# line has ALREADY had its trailing CR stripped before this script's own
+# sub(/\r$/, "", line) ever runs — printing that $0 for a preserved
+# (non-managed) line then silently rewrites it from CRLF to LF, corrupting
+# exactly the byte-for-byte guarantee this function exists to uphold.
+# BINMODE=3 forces gawk to open both stdin and stdout in binary mode on
+# that port, so $0 carries the CR through untouched and the explicit
+# sub() below is the only place it is ever stripped (for the script's OWN
+# markers, matched CR-insensitively either way). Confirmed a no-op
+# elsewhere: real gawk's BINMODE only affects the DOS/Windows port, and
+# busybox awk (the alpine:3.20 CI image) silently ignores an unrecognized
+# -v variable.
+strip_managed_block() {
+  local src="$1" begin="$2" end="$3" out="$4"
+  if [ -f "$src" ]; then
+    awk -v BINMODE=3 -v b="$begin" -v e="$end" '
       { line = $0; sub(/\r$/, "", line) }
       line == b { skip = 1; next }
       line == e { skip = 0; next }
       !skip     { print }
-    ' "$ci_abs" > "$out"
+    ' "$src" > "$out"
   else
     : > "$out"
   fi
+}
+
+# The consumer's .gitlab-ci.yml minus the agent-core managed block, written to
+# $2. A thin CI_BEGIN/CI_END-bound wrapper over strip_managed_block() above,
+# kept so every existing call site below stays unchanged.
+ci_strip_managed_block() {
+  strip_managed_block "$1" "$CI_BEGIN" "$CI_END" "$2"
 }
 
 # Preflight, part 2 — what the `tooling` layer needs from the TARGET's own
@@ -639,6 +686,27 @@ preflight_tooling() {
 
 preflight_tooling
 
+# Same "refuse to guess" half-deleted-block check as preflight_tooling()
+# above, mirrored for .gitattributes' own managed block (Task #398): a begin
+# marker with no matching end marker means the block was hand-edited into a
+# broken state, and stripping "the block" would silently eat the rest of the
+# file. No job-name-collision leg here — .gitattributes has no equivalent
+# "same top-level key wins silently" hazard the CI file has.
+preflight_gitattributes() {
+  local gitattr_abs="$TARGET/.gitattributes"
+
+  if [ -f "$gitattr_abs" ]; then
+    if tr -d '\r' < "$gitattr_abs" | grep -Fxq "$GITATTR_BEGIN" \
+       && ! tr -d '\r' < "$gitattr_abs" | grep -Fxq "$GITATTR_END"; then
+      echo "ERROR: $gitattr_abs has the agent-core begin marker but no end marker;" >&2
+      echo "       restore or remove the block by hand, then re-run." >&2
+      exit 1
+    fi
+  fi
+}
+
+preflight_gitattributes
+
 git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
   || { echo "ERROR: tag '$TAG' not found in $SOURCE_REPO" >&2; exit 1; }
 
@@ -649,10 +717,32 @@ git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
 # layer had already been rewritten at the (possibly mistyped) tag, leaving the
 # consumer with mixed-tag content and a manifest that no longer matches
 # anything.
+#
+# CAPTURE INTO A VARIABLE FIRST — never `git ... | grep -q .` directly (#392).
+# Measured empirically, on the real revendor-rehearsal CI job the first time
+# this script's own `--tag HEAD` path ever ran inside a Linux CI container
+# against a layer with real content (35 files for `core`): with `set -o
+# pipefail` active (this script's own top-of-file setting) and GNU grep's own
+# `-q` flag, grep closes its stdin and exits the INSTANT it sees the first
+# matching byte — before `git ls-tree` has finished writing the rest of its
+# (here, 35-line) output — and git's own write then fails with SIGPIPE
+# (exit 141, "broken pipe"). `pipefail` reports the pipeline's exit status as
+# the WORST of every stage, so that 141 wins even though grep itself found a
+# match and would have said "yes, non-empty" — the layer reads as empty when
+# it is not. This is a genuine, pre-existing bootstrap.sh defect, invisible
+# until a real multi-file `--tag HEAD` run against a real layer actually hit
+# the timing window (a local, non-piped diagnostic of the identical `git
+# ls-tree` call in the same session — output redirected to a file, never
+# piped to `grep -q` — returned exit 0 with all 35 lines intact, isolating
+# the pipe interaction, not the git command itself, as the cause). Capturing
+# into a shell variable first and testing that string removes the pipe (and
+# therefore the SIGPIPE race) entirely — the fix, not a workaround for one
+# git behaves differently.
 IFS=',' read -r -a LAYER_ARR <<< "$LAYERS"
 for LAYER in "${LAYER_ARR[@]}"; do
   [ -n "$LAYER" ] || continue
-  if ! git -C "$SOURCE_REPO" ls-tree -r --name-only "$TAG" -- "$LAYER" | grep -q .; then
+  LAYER_FILES="$(git -C "$SOURCE_REPO" ls-tree -r --name-only "$TAG" -- "$LAYER")"
+  if [ -z "$LAYER_FILES" ]; then
     # The message names the source too: `rev-parse --git-dir` walks UP from
     # --source, so a --source pointing INSIDE a work tree (e.g. <repo>/core)
     # passes both checks above and fails here instead — with the tag resolved
@@ -1027,6 +1117,14 @@ header_for() {
     *.sh|*.bash) printf '# %s' "$HEADER_TEXT" ;;
     *.yml|*.yaml) printf '# %s' "$HEADER_TEXT" ;;
     *.conf) printf '# %s' "$HEADER_TEXT" ;;
+    # .worktreeinclude (core/templates/.worktreeinclude, seeded to a
+    # consumer's own root <target>/.worktreeinclude by seed_project_file()
+    # below, Task #400) has no `<!-- -->` comment syntax either — a
+    # worktree-copy reader that only skips `#`-prefixed/blank lines would
+    # treat an HTML-comment header line as a literal path entry to copy,
+    # not as a comment. `# ` matches this file's own convention (see its own
+    # body).
+    *.worktreeinclude) printf '# %s' "$HEADER_TEXT" ;;
     *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
     *) printf '<!-- %s -->' "$HEADER_TEXT" ;;
@@ -1133,7 +1231,13 @@ for LAYER in "${LAYER_ARR[@]}"; do
     # survive tooling/apply.sh's later `git add -A` commit step), but real:
     # see that script's drift-self-check-failure recovery hint for what it
     # means for a target left with only a partial sync.
-    if git -C "$SOURCE_REPO" ls-tree "$TAG" -- "$SRC_PATH" | grep -q '^100755'; then
+    # Captured into a variable first, never piped straight to `grep -q` — the
+    # same SIGPIPE-under-pipefail race documented at the layer-emptiness
+    # check above (#392): a single ls-tree line makes the race far less
+    # likely to fire in practice, but it is the identical defect shape, and
+    # closing it here costs nothing.
+    SRC_PATH_MODE_LINE="$(git -C "$SOURCE_REPO" ls-tree "$TAG" -- "$SRC_PATH")"
+    if [[ "$SRC_PATH_MODE_LINE" == 100755* ]]; then
       chmod +x "$DEST_ABS"
       [ "$TARGET_IS_GIT" -eq 1 ] && git -C "$TARGET" add --chmod=+x -- "$DEST_REL"
     fi
@@ -1388,7 +1492,20 @@ wire_gitlab_ci() {
     if [ "$has_content" -eq 1 ]; then
       # Consumer content first, with trailing blank lines collapsed away so the
       # spacing before the block is identical on every run.
-      awk '
+      #
+      # -v BINMODE=3 (Task #399, same fix as wire_gitattributes()'s identical
+      # awk pass, Task #398): this is a THIRD, independent awk invocation
+      # reading foreign content on the Windows gawk PC port — the same
+      # text-mode CR-stripping hazard strip_managed_block() (via
+      # ci_strip_managed_block()) already carries the fix for, not something
+      # that fix covers here, since this awk never calls strip_managed_block()
+      # itself. Without this, a CRLF foreign job in the consumer's own
+      # .gitlab-ci.yml survives strip_managed_block()'s own fix intact into
+      # $remainder, but is silently rewritten to LF right here when
+      # re-printed — verified end-to-end through the real wire_gitlab_ci():
+      # the strip_managed_block() fix alone is NOT sufficient, the identical
+      # lesson #398 already drew for wire_gitattributes().
+      awk -v BINMODE=3 '
         /^[[:space:]]*$/ { pending++; next }
         { while (pending > 0) { print ""; pending-- } print }
       ' "$remainder"
@@ -1460,14 +1577,22 @@ wire_gitlab_ci() {
     # bought nothing and is dropped. Busybox's `sha256sum` applet, by
     # contrast, genuinely lacks `-c --strict` (confirmed: it fails
     # immediately with "unrecognized option: strict"), so `coreutils` —
-    # which provides GNU `sha256sum` — is the one dependency this job
-    # actually needs.
+    # which provides GNU `sha256sum` — was, at the time, the one dependency
+    # this job actually needed.
+    #
+    # `git` was added to the list afterward: instructions-drift.sh's own
+    # check 2 now enumerates the vendored set via `git ls-files` instead of
+    # walking the filesystem (agent-core Task #378), a hard dependency with
+    # no fallback. A bare `alpine:3.20` image ships no `git` binary, and with
+    # a docker executor the checkout itself is done by the runner's own
+    # helper image, not inside this job's container — so nothing else on the
+    # image puts `git` on PATH either. Installing it here is the only fix.
     echo "instructions-drift:"
     echo "  stage: $stage"
     echo "  interruptible: true"
     echo "  image: alpine:3.20"
     echo "  script:"
-    echo "    - apk add --no-cache coreutils >/dev/null"
+    echo "    - apk add --no-cache coreutils git >/dev/null"
     echo "    - sh .claude/tooling/instructions-drift.sh"
     echo ""
     echo "sync-instructions:"
@@ -1512,6 +1637,96 @@ wire_gitlab_ci() {
     else
       echo "CI wiring: instructions-drift + sync-instructions jobs written to .gitlab-ci.yml (stage: $stage)"
     fi
+  fi
+  rm -f "$remainder" "$new_file"
+}
+
+# Whether the TARGET tree contains any *.bat file (case-insensitive, .git
+# excluded) — decides whether the managed .gitattributes block below adds a
+# `*.bat text eol=crlf` line. Measured per target rather than assumed (Task
+# #398): agent-core's own tree carries zero .bat files at the time this was
+# written, and a rule for a pattern that matches nothing is dead weight in
+# every consumer's own .gitattributes. `.git` is pruned so an unrelated .bat
+# blob sitting only in history (not checked out) never counts.
+target_has_bat_files() {
+  find "$TARGET" -path "$TARGET/.git" -prune -o -type f -iname '*.bat' -print 2>/dev/null | grep -q .
+}
+
+# Consumer wiring for .gitattributes (Task #398) — the same marker-delimited,
+# insert-or-update-in-place discipline wire_gitlab_ci() above already
+# established, reused via strip_managed_block() rather than reinvented.
+#
+# The one property that matters more than the block's own content: a
+# consumer's own .gitattributes rules, above and/or below the managed block,
+# survive byte-for-byte. This function never reads, interprets or reorders
+# consumer content — it only strips ITS OWN previously-written block out (by
+# marker, not by guessing at content) and re-appends a freshly generated one,
+# exactly like wire_gitlab_ci() does for .gitlab-ci.yml.
+#
+# Block content: `* text=auto eol=lf` normalizes text files to LF in the
+# repository regardless of what platform checks them in; `*.sh text eol=lf`
+# additionally forces LF on checkout too, so a shell script never comes back
+# CRLF on a Windows checkout even with core.autocrlf=true (the exact gap
+# #398 measured: no repository under this ecosystem declared this, so the
+# checkout-time behaviour depended entirely on whichever git config happened
+# to be set on whoever's machine last committed). `*.bat text eol=crlf` is
+# added only when target_has_bat_files() finds one — a rule for a pattern
+# that never matches anything in a given consumer is not seeded there.
+wire_gitattributes() {
+  local gitattr_abs="$TARGET/.gitattributes"
+  local remainder new_file has_bat
+
+  remainder="$(mktemp)"
+  new_file="$(mktemp)"
+
+  strip_managed_block "$gitattr_abs" "$GITATTR_BEGIN" "$GITATTR_END" "$remainder"
+
+  if target_has_bat_files; then has_bat=1; else has_bat=0; fi
+
+  {
+    if [ -s "$remainder" ]; then
+      # Consumer content first, with trailing blank lines collapsed away so
+      # the spacing before the block is identical on every run — the same
+      # normalization wire_gitlab_ci() applies to its own remainder.
+      #
+      # -v BINMODE=3 (rework, Task #398): this is a SECOND, independent awk
+      # invocation reading foreign content on the Windows gawk PC port — the
+      # identical text-mode CR-stripping hazard strip_managed_block() has,
+      # not something that fix already covers, since this awk never calls
+      # strip_managed_block() itself. Without this, a CRLF foreign line
+      # survives strip_managed_block()'s own fix intact into $remainder, but
+      # is silently rewritten to LF right here when re-printed — verified
+      # end-to-end through the real wire_gitattributes(): the
+      # strip_managed_block() fix alone was NOT sufficient.
+      awk -v BINMODE=3 '
+        /^[[:space:]]*$/ { pending++; next }
+        { while (pending > 0) { print ""; pending-- } print }
+      ' "$remainder"
+      echo ""
+    fi
+    echo "$GITATTR_BEGIN"
+    echo "# Regenerated by agent-core's bootstrap.sh on every sync of the \`tooling\`"
+    echo "# layer (currently agent-core@$TAG). Anything written INSIDE this block is"
+    echo "# lost on the next sync — keep your own rules outside it."
+    echo "#"
+    echo "# Nothing declares this repository's own line endings by default"
+    echo "# (agent-core Task #398): behaviour then depends entirely on whichever"
+    echo "# git configuration happens to be set on whoever's machine commits, and a"
+    echo "# single committed CRLF blob breaks a Linux-image CI job outright rather"
+    echo "# than merely looking odd in a diff."
+    echo "* text=auto eol=lf"
+    echo "*.sh text eol=lf"
+    if [ "$has_bat" -eq 1 ]; then
+      echo "*.bat text eol=crlf"
+    fi
+    echo "$GITATTR_END"
+  } > "$new_file"
+
+  if [ -f "$gitattr_abs" ] && cmp -s "$new_file" "$gitattr_abs"; then
+    echo "gitattributes wiring: .gitattributes already up to date (unchanged)"
+  else
+    cp "$new_file" "$gitattr_abs"
+    echo "gitattributes wiring: managed line-ending block written to .gitattributes"
   fi
   rm -f "$remainder" "$new_file"
 }
@@ -1610,6 +1825,37 @@ const WORKTREE_ISOLATION_GUARD = {
   shell: 'bash',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs"',
   statusMessage: 'worktree-isolation-guard (deny a dispatched role\'s checkout/switch/stash/reset/branch -f on the shared checkout)',
+};
+// git-bans-guard.cjs (#381) — wired UNCONDITIONALLY, same reasoning as
+// WORKTREE_ISOLATION_GUARD/COMMIT_MESSAGE_GUARD/COMMIT_IDENTITY_GUARD above:
+// it has nothing to do with MCP adoption either way (it protects the
+// network + this project's own gates via plain `git`, gitlab-fence.cjs's own
+// one carve-out), so there is no "adopted the replacement" condition to gate
+// on. Fires for EVERY session, not only a dispatched execution role — see
+// that hook's own header comment ("NOT worktree-isolation-guard.cjs") for
+// why its own role-scoping does not apply here.
+const GIT_BANS_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/git-bans-guard.cjs"',
+  statusMessage: 'git-bans-guard (deny git remote set-url, a credential-shaped git argument, a force-push, or --no-verify)',
+};
+// vendored-file-write-fence.cjs (#382) — wired UNCONDITIONALLY, same
+// reasoning as WORKTREE_ISOLATION_GUARD/COMMIT_MESSAGE_GUARD/
+// COMMIT_IDENTITY_GUARD above: it has nothing to do with MCP adoption
+// either way (it protects .claude/instructions.yml's own listed paths via
+// the harness's own Write/Edit tools, never a glab/curl/secrets-path
+// concern), so there is no "adopted the replacement" condition to gate on.
+// A SEPARATE matcher group from GITLAB_SECRETS_FILE_FENCE below (`Write|Edit`
+// vs. `Read|Write|Edit|Glob|Grep`) — that hook denies a secrets-path READ
+// too, this one denies only a hand EDIT of a vendored file, and each has its
+// own marker/canonical object per the same upsert() collision reasoning
+// GITLAB_SECRETS_FILE_FENCE's own comment already states.
+const VENDORED_FILE_WRITE_FENCE = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/vendored-file-write-fence.cjs"',
+  statusMessage: 'vendored-file-write-fence (deny a hand Write/Edit of a .claude/instructions.yml-listed file; fix lands in core/ or stack/<name>/)',
 };
 const GITLAB_FENCE = {
   type: 'command',
@@ -1859,7 +2105,7 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
-// Snapshot the hooks section before the six upserts below, so the final log
+// Snapshot the hooks section before the eight upserts below, so the final log
 // line can say the truth: whether any hook entry actually changed, as
 // opposed to only the notification keys further down (see the hooksChanged
 // comparison at the bottom of this script).
@@ -1871,6 +2117,8 @@ upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 
 upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDENTITY_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE_ISOLATION_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized
@@ -2260,6 +2508,7 @@ NODE_EOF
 }
 
 wire_gitlab_ci
+wire_gitattributes
 wire_settings_json
 
 # ---------------------------------------------------------------------------
@@ -2296,8 +2545,8 @@ wire_settings_json
 # ---------------------------------------------------------------------------
 #
 # The third argument is the tail of the "seeded" message for THIS function's
-# three seam files. They carry genuinely different obligations — one ships as
-# a blank to answer, the other two ship already answered — and a single
+# destinations. They carry genuinely different obligations — one ships as a
+# blank to answer, the others ship already answered — and a single
 # "fill it in" for all of them would demand work on files that need none,
 # while blurring which one a role actually HALTs on. Three other project-owned
 # surfaces below have their own, purpose-built functions instead of reusing
@@ -2318,8 +2567,15 @@ seed_project_file() {
     return 0
   fi
 
-  # Drop the VENDORED header line the copy step stamped onto the template.
-  awk 'NR == 1 && /^<!-- VENDORED from agent-core@/ { next } { print }' \
+  # Drop the VENDORED header line the copy step stamped onto the template —
+  # either comment form header_for() can have stamped it with: the
+  # `<!-- ... -->` HTML-comment form every *.md seam file gets, or the
+  # `# ...` form a file with its own `#`-comment convention (currently only
+  # `.worktreeinclude`, Task #400) gets instead. A file with genuinely no
+  # comment syntax of its own never reaches this function unstamped in the
+  # first place — header_for() would need a case for it too, the same
+  # discipline that added the `.worktreeinclude` case.
+  awk 'NR == 1 && ($0 ~ /^<!-- VENDORED from agent-core@/ || $0 ~ /^# VENDORED from agent-core@/) { next } { print }' \
     "$template_abs" > "$dest_abs"
   echo "project file: $dest_rel seeded from $template_rel — $advice"
 }
@@ -2330,6 +2586,16 @@ seed_project_file ".claude/templates/project_params.md" ".claude/project_params.
   'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
 seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
   'ships filled for a project WITH modules — if this one has none, say so in its one-line §0 override'
+# .worktreeinclude (root, not under .claude/ — Task #400): a worktree gets no
+# git-ignored files from `git worktree add` (tracked content only), so a role
+# dispatched into one silently loses .claude/agent_config.md and falls back to
+# English (workflow.md §11) unless this file tells the harness to copy it in.
+# Seeded once, never a managed block: which git-ignored files a project keeps
+# is project-owned data it edits over time, not vendored-tree metadata this
+# script needs to keep resynced — unlike wire_gitattributes()'s continuously
+# regenerated block, which this is deliberately NOT.
+seed_project_file ".claude/templates/.worktreeinclude" ".worktreeinclude" \
+  'ships listing .claude/agent_config.md -- add any other git-ignored project file this consumer keeps; never .claude/secrets/ -- see the seeded file own header comment for why'
 
 # <target>/.claude/AGENTS.md is seeded from its own template, same
 # never-overwrite contract as seed_project_file() above, but it needs its own
