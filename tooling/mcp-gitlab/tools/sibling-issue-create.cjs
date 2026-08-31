@@ -2,9 +2,26 @@
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW
  * Issue in a DIFFERENT project's tracker, with labels set only at creation
- * and limited to `kind::` and `repo::*` — status, parent, milestone and any
- * `module::*` there stay that project's own Architect's call, never this
- * tool's.
+ * and limited to `kind::`, `repo::*` and the target graph's own entry
+ * state — parent, milestone and any `module::*` there, plus every
+ * transition OUT of that entry state, stay that project's own Architect's
+ * call, never this tool's.
+ *
+ * ENTRY STATE (#419, parent Issue #408): this tool creates only Issues (see
+ * "ISSUE ONLY" below), so exactly one entry-state value is ever involved —
+ * but it is read LIVE from `policy.ISSUE_GRAPH.entryStates[0]`, never
+ * hardcoded as the literal string `"issue::backlog"`, so the two stay in
+ * step if that graph ever changes. Setting it here is not this project
+ * usurping the receiving Architect's own call: `core/workflow.md` §2 names
+ * `issue::backlog` the sole entry state for ANY Issue on ANY project running
+ * this same methodology — a constant, not a judgment call — and it is the
+ * only value that keeps §2's own "exactly one `issue::*` label, never zero"
+ * invariant true the instant the item lands. Before this, an item created by
+ * this tool carried NO `issue::*` label at all, a state §2 declares
+ * impossible, with nothing to notice or sweep it. Everything that remains a
+ * genuine judgment call — parent, milestone, `module::*`, and every
+ * transition OUT of `issue::backlog` — is still made by the receiving
+ * project's own Architect, at intake, exactly as before.
  *
  * ROLE ENFORCEMENT — WHAT ACTUALLY RUNS, CORRECTED AGAIN (#334, the systemic
  * fix landing): `server.cjs`'s `handleToolsCall` now calls `policy.cjs`'s
@@ -144,6 +161,14 @@ const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const labelsLib = require('../labels.cjs');
 const { GitlabRequestError } = require('../gitlab.cjs');
+
+// The one entry-state label this tool ever sets, read LIVE from
+// `policy.ISSUE_GRAPH` rather than hardcoded — see file header, "ENTRY
+// STATE" (#419). This tool creates only Issues, so exactly one entry-state
+// value is ever involved, but taking it from index 0 of the graph's own
+// `entryStates` (never a literal `'issue::backlog'` string) is what keeps
+// this in step should that graph ever change.
+const ENTRY_STATE_LABEL = policy.ISSUE_GRAPH.entryStates[0];
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -384,7 +409,9 @@ module.exports = {
     'argument from the portable set; repo::* is read from the target project\'s own committed ".mcp.json" ' +
     'declaration (MCP_GITLAB_REPO_LABEL), never inferred from its label listing and never supplied as an ' +
     'argument (refused on no declaration, disagreeing declarations, or a value absent from the target\'s own ' +
-    'labels); the body is always English with no language block. Returns the new Issue\'s iid and web URL.',
+    'labels); the created Issue also carries its type\'s own entry state (read live from the target graph, ' +
+    'never a literal), the one label this tool sets that is NOT one of kind::/repo::; the body is always ' +
+    'English with no language block. Returns the new Issue\'s iid and web URL.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -493,7 +520,7 @@ module.exports = {
       const kindLabel = `kind::${a.kind}`;
       await wi.patchIssue(client, projectId, createResult.iid, {
         description: renderCheck.text,
-        addLabels: [kindLabel, repoLabel],
+        addLabels: [kindLabel, repoLabel, ENTRY_STATE_LABEL],
       });
 
       const issueRes = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues/${createResult.iid}` });
@@ -505,6 +532,7 @@ module.exports = {
         targetPath: fullPath,
         kind: kindLabel,
         repoLabel,
+        status: ENTRY_STATE_LABEL,
       });
     });
   },

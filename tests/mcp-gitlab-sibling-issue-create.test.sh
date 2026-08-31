@@ -22,6 +22,14 @@
 # defect as intended behaviour; a target now legitimately reports many
 # repo::* labels and that alone is no longer refused.
 #
+# UPDATED FOR #419: the created Issue now also carries its type's own entry
+# state (`issue::backlog`, read live from `policy.ISSUE_GRAPH.entryStates[0]`
+# rather than hardcoded), alongside `kind::` and `repo::` — case 13's happy
+# path below asserts THREE labels now, not two, and the tool's own result
+# object carries a "status" field naming it. This is the receiving side's
+# arriving-state fact, not a judgment call (workflow.md §2's "exactly one
+# issue::* label, never zero" invariant) — see the tool's own file header.
+#
 # Self-contained: NO real network call and NO real GitLab token. The whole
 # test drives a stub HTTP server this file starts itself, on loopback
 # (127.0.0.1, ephemeral port), modelling several "sibling" projects by full
@@ -105,11 +113,12 @@
 #      from its own ".mcp.json" declaration (multiple agreeing
 #      "mcpServers.*.env" entries), validated present in its own label
 #      listing (which also carries a SECOND, unrelated repo::* label — case
-#      11 above); the created Issue carries EXACTLY the "kind::" and
-#      "repo::" labels (no issue::backlog, no status of any kind —
-#      workflow.md §7's own "status ... is the receiving project's own
-#      Architect's call", never this tool's), its description round-trips
-#      through policy.renderDescription with NO language header
+#      11 above); the created Issue carries EXACTLY the "kind::" label, the
+#      "repo::" label AND the entry-state label "issue::backlog" (#419 — read
+#      live from ISSUE_GRAPH, never hardcoded; parent, milestone, module::
+#      and every transition OUT of that entry state stay the receiving
+#      project's own Architect's call, never this tool's), its description
+#      round-trips through policy.renderDescription with NO language header
 #      (english-only) and an explicit empty depends-on block, and the
 #      tool's own result carries the created iid and the stub's own web_url
 #      verbatim.
@@ -654,6 +663,11 @@ async function main() {
     assertTrue('happy-target-path', body.targetPath === GOOD_PATH, JSON.stringify(body));
     assertTrue('happy-kind-label', body.kind === 'kind::feature', JSON.stringify(body));
     assertTrue('happy-repo-label', body.repoLabel === 'repo::dashboard', JSON.stringify(body));
+    // #419: the entry-state label the tool now also sets — read live from
+    // ISSUE_GRAPH here too (never a literal), so this assertion tracks the
+    // graph rather than encoding "issue::backlog" a second time by hand.
+    const expectedEntryLabel = policy.ISSUE_GRAPH.entryStates[0];
+    assertTrue('happy-status-label', body.status === expectedEntryLabel, JSON.stringify(body));
 
     const proj = PROJECT_BY_ID[PROJECTS[GOOD_PATH].id];
     const stored = proj.items.get(body.iid);
@@ -661,9 +675,12 @@ async function main() {
     if (stored) {
       const labelSet = Array.from(stored.labels).sort();
       assertTrue(
-        'happy-labels-exactly-kind-and-repo',
-        labelSet.length === 2 && labelSet.includes('kind::feature') && labelSet.includes('repo::dashboard'),
-        JSON.stringify(labelSet) + ' — no issue::backlog/status label may be set (workflow.md §7)',
+        'happy-labels-exactly-kind-repo-and-entry-state',
+        labelSet.length === 3 &&
+          labelSet.includes('kind::feature') &&
+          labelSet.includes('repo::dashboard') &&
+          labelSet.includes(expectedEntryLabel),
+        JSON.stringify(labelSet) + ' — must be exactly kind::/repo::/the entry state, nothing else (workflow.md §7)',
       );
       const rendered = policy.renderDescription({
         summary: 'The dashboard could not file this Issue itself; see the originating discussion.',
@@ -700,8 +717,8 @@ async function main() {
       'refused, missing-kind::-vocabulary refused before any .mcp.json read, .mcp.json missing/malformed ' +
       'refused, MCP_GITLAB_REPO_LABEL undeclared/mismatched/invalid-value/stale-label all refused, ' +
       'readable-but-not-writable refused with no PUT sent, happy path resolving repo::* from .mcp.json against ' +
-      'a target carrying TWO repo::* labels: kind::/repo::-only labels, english-only depends-on:[] description ' +
-      'round trip, iid + web_url returned)\n',
+      'a target carrying TWO repo::* labels: kind::/repo::/entry-state-only labels (#419, entry state read live ' +
+      'from ISSUE_GRAPH), english-only depends-on:[] description round trip, iid + web_url + status returned)\n',
   );
 }
 

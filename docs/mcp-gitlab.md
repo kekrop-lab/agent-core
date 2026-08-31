@@ -452,7 +452,9 @@ REMOVE side (`status_transition`'s resume-from-park, above) is a genuine single-
 `park_answer`'s ADD side is two sequential calls, honestly weaker, see below.
 
 **Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`;
-`mr_label_verify` (ensure MR's label set matches its Task); `mr_discussions` (counts only), `mr_thread_list`
+`mr_close` (closes an MR that must never be merged — superseded, abandoned, opened by mistake — in one
+request; refuses naming whether the MR is already merged or already closed; never reopens); `mr_label_verify`
+(ensure MR's label set matches its Task); `mr_discussions` (counts only), `mr_thread_list`
 (every thread's own id, notes — author/createdAt/body/resolvable/resolved — and diff position, paginated;
 the read half `mr_thread_reply`/`mr_thread_resolve` need for their `discussionId`), `mr_thread_create`,
 `mr_thread_reply`, `mr_thread_resolve`.
@@ -497,8 +499,9 @@ that a missing operation is a missing TOOL, never grounds to open a general chan
 
 **Cross-project operations (Architect-only):** `sibling_issue_create` — the one cross-project WRITE
 `core/workflow.md` §7 grants: files a NEW Issue in a DIFFERENT project's tracker, named by full path
-(`targetPath`), with labels set only at creation and limited to `kind::` and `repo::*`. Its `repo::*`
-value is **read from the target's own declaration, never inferred from its label listing** (#360,
+(`targetPath`), with labels set only at creation and limited to `kind::`, `repo::*` and the target
+graph's own entry state. Its `repo::*` value is **read from the target's own declaration, never
+inferred from its label listing** (#360,
 replacing #322's original design, which never worked — not one successful call since it landed): a
 `repo::*` label is group-level by construction (`core/workflow.md` §2), so `GET /projects/:id/labels`
 (whose `include_ancestor_groups` defaults to true) returns every `repo::*` in the group on every project

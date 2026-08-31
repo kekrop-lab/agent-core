@@ -1,9 +1,8 @@
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
-at `.claude/workflow.md` with a `VENDORED` header, never by hand-copying. Local edits are prohibited
-(CI-blocked by `instructions-drift` where `tooling` is vendored); a fix lands in `core/workflow.md` and
-reaches a consumer through the next re-vendor.
+at `.claude/workflow.md` with a `VENDORED` header, never by hand-copying. A fix lands in
+`core/workflow.md` and reaches a consumer through the next re-vendor.
 
 This file is the **methodology** — how work is sliced, tracked, branched, committed, reviewed, merged,
 released. Project-specific facts live in the two files below.
@@ -62,8 +61,8 @@ rule-naming override (`manifesto.md` §9). A bare "do it" is not one.
   * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`. A consumer MAY add its
     own, with the user's approval and a record in its own `project_params.md` — never silently (§3, §7).
   * `issue::<...>` — Issue-level classifiers (e.g. `backlog`, `planned`, `resolved`).
-  * `module::<...>` — one per module, created organically. An agent MUST NOT invent one — the Architect
-    creates it, after asking the user. `module-lifecycle.md` §1-§2 defines what a module is and its
+  * `module::<...>` — one per module, created organically. The Architect creates it, after asking the
+    user (`label_create` is Architect-only). `module-lifecycle.md` §1-§2 defines what a module is and its
     Active/Frozen meaning; a project with no modules disables that model and carries no `module::*`.
   * `repo::<...>` — group-level, shared across the group's projects; deliberately not provisioned per
     project (would shadow the shared label), and never discoverable by counting a project's own label
@@ -80,9 +79,9 @@ rule-naming override (`manifesto.md` §9). A bare "do it" is not one.
   `project_params.md` ("Label vocabulary"). Renaming any label means auditing every reference to it in
   `.claude/`.
 
-**Issue status lifecycle.** An Issue carries exactly one `issue::<...>` label at a time — never zero,
-never two. `issue::backlog` is the sole entry state. Only the **Architect** advances it (§3's Task
-ownership, restated for Issue).
+**Issue status lifecycle.** `issue::backlog` is the sole entry state. Only the **Architect** advances it
+(§3's Task ownership, restated for Issue), via the `status_transition` tool's coupled remove-old/add-new
+request.
 
 **Allowed transitions:**
 
@@ -117,8 +116,7 @@ Task with no parent does not trigger the sweep.
 
 **Ownership.** The **Architect** is the ONLY role that creates/deletes/re-parents/re-prioritizes
 Issues and Tasks, creates labels, creates branches from Tasks, creates/renames/closes/assigns
-milestones (§12), and changes any `status::*`. Every execution role is read-only on the tracker except
-for adding `handoff::done` to its own Task. This is scoped to the project you are working in — outside
+milestones (§12), and changes any `status::*`. This is scoped to the project you are working in — outside
 it, the rule narrows further and binds the Architect too (§7's cross-project boundary).
 
 **Status lifecycle** — the default stages, in order (`provision-tracker.sh` creates these; a project
@@ -142,20 +140,22 @@ using a different set or route records it in `project_params.md`/`workflow_overr
 * `status::awaiting-answer` and `status::ready` are **load-bearing** — the former is where §11 parks a
   Task on escalation or a rework-cap breach; the latter is what §11's readiness pre-pass checks before
   admitting a Task to a run. Neither may be dropped from a project's lifecycle.
-* **`blocked` is a rule, not a description.** The Architect adds it at creation/planning time whenever
-  `depends-on` (§2, §7) names at least one bare-iid dependency still open, or at least one opaque
-  reference (always counts as open). For the **bare-iid half** it is removed only in two places: the
-  Blocked-Label Sweep on Task close (`task-close.md`), and the §11 round loop's frontier recompute
-  (stated on closure alone, never on "admissible"). `depends-on` stays the authoritative source; `blocked`
-  is always derived from it. **For the opaque half**, the Architect removes it by hand once the upstream
-  has shipped, recording what resolved it beneath the field (the reference itself is never edited out) —
-  the one place discretion legitimately touches `blocked`.
+* **`blocked` is a rule, not a description.** The Architect adds it, via `item_block`, at creation/planning
+  time whenever `depends-on` (§2, §7) names at least one bare-iid dependency still open, or at least one
+  opaque reference (always counts as open). For the **bare-iid half** it is removed, via `item_unblock`,
+  only in two places: the Blocked-Label Sweep on Task close (`task-close.md`), and the §11 round loop's
+  frontier recompute (stated on closure alone, never on "admissible"). `depends-on` stays the authoritative
+  source; `blocked` is always derived from it. **For the opaque half**, the Architect removes it by hand
+  (`label_remove` — `item_unblock` itself refuses to clear an opaque-reference block, reporting "ready,
+  needs an explicit call" instead) once the upstream has shipped, recording what resolved it beneath the
+  field (the reference itself is never edited out) — the one place discretion legitimately touches
+  `blocked`.
 * A stage the project never routes through stays *available*, not *used* — don't send a Task through it
   without an explicit Architect decision.
 
-**Allowed transitions** — a transition not listed is not admissible; a listed back-edge is exactly as
-legal as a listed forward edge. A project uses only the subset its own route needs (`workflow_overrides.md`
-§3); a stage it skips stays available without being used.
+**Allowed transitions** — a listed back-edge is exactly as legal as a listed forward edge. A project uses
+only the subset its own route needs (`workflow_overrides.md` §3); a stage it skips stays available
+without being used.
 
 | From | Legal to |
 |---|---|
@@ -187,13 +187,10 @@ for the park state** — set on an answer, read against `status::awaiting-answer
 with the resume (§11's comment-channel section has the full mechanic).
 
 **Label mutation mechanic (CRITICAL — additive/subtractive only).** Labels are mutated via the MCP
-tools named below, never `glab` flag syntax (which bypasses each tool's own byte-safety and
-additive-only enforcement): **`handoff_signal`** (execution role, add); **`status_transition`**
+tools named below: **`handoff_signal`** (execution role, add); **`status_transition`**
 (Architect, remove+add coupled); **`label_add`**/**`label_remove`** (Architect only, selective).
 **`labels_ensure`** takes no arguments and only creates missing label *definitions* from a fixed
-vocabulary — never a substitute for mutating an item's own labels. Agents dispatched into a session
-MUST use these tools; a `glab` invocation is a deliberate bypass, denied outright where
-`gitlab-fence.cjs` is adopted (`project_params.md` §8). A human at a bare terminal, or an agent outside
+vocabulary. A human at a bare terminal, or an agent outside
 Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented escape hatch
 (`docs/gitlab-field-lessons.md`) only because the MCP path is unreachable there.
 
@@ -307,18 +304,12 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   the measured evidence behind this rule is `docs/decisions/workflow.md` §6. This saving materializes
   only where the project's own CI rules do not themselves spawn a duplicate branch pipeline — a consumer
   obligation, not enforced here. **The implementing role's duty at
-  handoff is to verify the Draft MR still exists, never open a second one, never mark it ready.**
+  handoff is to verify the Draft MR still exists, never open a second one.**
   Fallback: only when the MR is genuinely absent (an interrupted/malformed dispatch) does the
   implementing role create it itself (`mr_create`, `draft: true`). The MR is where the Reviewer and QA
   work. **Exception:** a `kind::bug` Task filed against a red release-checkpoint run (§12) targets the
   **release branch** instead (`chore/release-v<X.Y.Z>`, §4), to turn that branch's own pipeline green;
   every other rule below applies to it unchanged.
-* **Reference every tracker item as plain `#<iid>`** — in the MR description AND every commit message
-  on the branch — never `Closes`/`Fixes`/`Resolves`/`Implements`, whether the item is the Task itself
-  or any other. GitLab scans the MR's title/description and each merged commit's message independently,
-  so a closing keyword in either channel auto-closes whatever it names the instant that text lands on
-  the default branch, ahead of the orderly close procedure — the merge commit's own `%{issues}`
-  placeholder only displays references already found this way, it is not the closing channel.
 * **Mechanical pre-merge scan for closing keywords, not a habit** — a description-only check has
   already missed one hidden in a commit message. Before marking an MR ready, run
   `tooling/closing-keyword-guard.sh` against the branch's own commits (every commit reachable from the
@@ -336,10 +327,8 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   comment out an assertion, remove a script check) a red test QA committed. The only legitimate routes
   to green: fix the production code it indicts, or reply in the thread with an objection for QA to
   answer.
-* **Resolution authority.** Only a thread's own author resolves it, and only after verifying the fix.
-  The implementing role replies, never resolves. An unresolved thread is an open finding.
-* **Sign-off labels live on the MR, not the Task:** the Reviewer adds `review::approved`; QA adds
-  `qa::passed`.
+* **Resolution authority.** A thread is resolved only after verifying the fix. An unresolved thread is
+  an open finding.
 * **The branch must still carry the default branch's current tip at merge time** — a green pipeline
   attests to the tree it ran on, not to the tree that results once the target has moved past it; two
   branches can each merge cleanly and stay individually green while the *combination* never built, with
@@ -354,8 +343,7 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   `review::approved` (where the route includes review) **+** `qa::passed` (where it includes QA) **+**
   zero unresolved threads **+** the branch still carrying the default branch's current tip (above). The
   expensive tier (§5) is deliberately absent from a task-branch pipeline and its absence never weakens
-  this leg — it belongs at the release checkpoint (§12) instead. The MR is marked **ready** only at
-  merge time; marking ready and merging are the **Architect's** actions alone.
+  this leg — it belongs at the release checkpoint (§12) instead.
 * **Red MR pipeline — the fix loop, bounded.** The Architect does not stop to ask: it diagnoses (job
   log, inline Code Quality findings, the project's per-pipeline report archive where one is named),
   fixes, reruns, repeats to green, then proceeds to the merge gate — the same autonomy the notification
@@ -391,11 +379,15 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   project fact (`project_params.md`, "Merge strategy"). The **`mr_merge`** MCP tool reads the merge sha
   and reports whether the source branch was removed — the Architect never composes the merge call by
   hand or guesses at cleanup.
+* **An MR that must never be merged — superseded, abandoned, opened by mistake — is closed with the
+  `mr_close`** MCP tool, never left open for a human to click Close in the web UI: it refuses on an
+  MR that is not currently open (naming whether it is already merged or already closed) and otherwise
+  closes it in one request; reopening a closed MR is out of scope for this tool.
 
 ## 7. Creating Work Items **(referenced by number — keep)**
 
-* Creation authority is unchanged from §3: the Architect is the **only** role that creates Issues, Tasks
-  and labels. No mandatory staged draft, no separate bypass command — the Architect names what it is
+* Creation authority is unchanged from §3. No mandatory staged draft, no separate bypass command — the
+  Architect names what it is
   about to create (titles, parent if applicable, `depends-on`, intended status, milestone) and creates it
   once the user agrees, in the same exchange (`manifesto.md` §1's default analysis-and-plan mode governs
   that moment). A project wanting the old staged-draft ceremony back records that in `workflow_overrides.md`
@@ -403,23 +395,25 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
 * **Cross-project tracker boundary.** Outside the project you are working in, creation authority narrows
   to the Architect alone, and even the Architect is read-only there with **exactly one exception**:
   creating a **new** work item in the sibling tracker, labels set only at creation and limited to
-  `kind::` and `repo::` (§2) — the `repo::` value resolved from the **target's own** `.mcp.json`
+  `kind::`, `repo::` and the target type's own entry state (§2's sole entry state for an Issue,
+  `issue::backlog`) — the `repo::` value resolved from the **target's own** `.mcp.json`
   declaration, never inferred from its label listing (group-level, so it lists every `repo::` in the
   group). Every other role stays read-only outside its own project, full stop: it reports a finding in
-  its final message instead of creating anything. Status, parent (if applicable), milestone and any
-  `module::` label on the new item are the receiving project's own Architect's call, never set from
-  outside. **Receiving-side intake:** such an item arrives with a plain English body, no summary block
-  (§2's exception, since the filing project cannot know the receiving `communication_language`) — the
-  receiving Architect adds the block, in that language, in the SAME act that sets status/parent/milestone/
-  `module::`, never a later pass; the English body itself is never rewritten or translated. This is the tracker-side twin of the
+  its final message instead of creating anything. Parent (if applicable), milestone and any `module::`
+  label on the new item, plus every transition **out of** the entry state it already arrives in, are the
+  receiving project's own Architect's call, never set from outside. **Receiving-side intake:** such an
+  item arrives already carrying that entry state — set at creation, alongside `kind::`/`repo::`, never a
+  later pass — and a plain English body, no summary block (§2's exception, since the filing project
+  cannot know the receiving `communication_language`). Intake is the receiving Architect adding the
+  language block, in that language, together with parent/milestone/`module::` and the first transition
+  out of the entry state; the English body itself is never rewritten or translated. This is the tracker-side twin of the
   filesystem write-boundary every `agents/*.md` loader already states. Concretely, and binding the
   Architect exactly as hard as any execution role, even for a one-line obviously-correct fix (it still
   lands as a Task filed and planned in the other project's own session):
   * no file edit, commit, branch, push or MR in another project's repository;
-  * no other tracker mutation there — no `status::*` change, close, re-parent (or parent setting),
-    milestone assignment, label change on an existing item, comment or discussion reply;
-  * no label creation there — the new item carries only labels that already exist on the receiving
-    project.
+  * every other cross-project tracker mutation is mechanically impossible: `sibling_issue_create` is
+    the only tool reaching another project's tracker — the server is pinned to one
+    `MCP_GITLAB_PROJECT_ID` and `gitlab-fence.cjs` denies the CLI escape route.
 
   This does not narrow the sibling-bug channel below: a bug reported from a sibling project but found
   outside an active Task run is still filed **here**, in this project's own tracker, under the ordinary
@@ -427,9 +421,11 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   where the Task is filed. Nor does it narrow the `depends-on` opaque-reference form (below, §11):
   recording an opaque cross-project token is a permanent note kept in this project's own tracker, never
   a mutation against the other one.
-* **`depends-on` is recorded in the same machine-readable form it is read in (§11), never free prose.**
+* **`depends-on` is recorded in the same machine-readable form it is read in (§11).**
   Its first line is a comma-separated list of tokens, or `depends-on: none`; free prose is allowed only
-  on the lines that follow it. Applies to every work item, an Issue exactly like a Task (§2). A token is:
+  on the lines that follow it (`work_item_create`/`work_item_update`'s `dependsOn` argument is
+  schema-typed, so a free-text sentence cannot land in that slot). Applies to every work item, an Issue
+  exactly like a Task (§2). A token is:
   * **Bare iid** (`#<n>`) — an item in this project's own tracker, resolved mechanically when closed.
   * **Opaque reference** — any token not matching `#<n>` (recommended shape for a sibling project:
     `<group>/<project>#<iid>`; a non-tracker upstream is free text). No comma inside a token. **Never
@@ -500,9 +496,10 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
     instead.
 
   Its origin is named in its description as a plain `#N` reference, never a closing keyword (§6).
-* **Who creates one.** The Architect, never the execution role that found the loose end — it returns the
-  finding in its final message, exactly as it returns a question (§11); its own tracker carve-out is
-  `handoff::done` and nothing else (§3). "Created immediately" describes *when*, never *by whom*.
+* **Who creates one.** The execution role that found the loose end returns the finding in its final
+  message, exactly as it returns a question (§11), rather than creating the item itself; its own tracker
+  carve-out is `handoff::done` and nothing else (§3). "Created immediately" describes *when*, never *by
+  whom*.
 * **Recorded at the source, collected later.** The originating Task's closing report (`task-close.md`)
   records the follow-ups it produced — iids, or an explicit "none" — the same mechanic used for the
   adoption-entry answer, so the knowledge is never re-derived afterward.
@@ -535,11 +532,12 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   and history and rationale belong in `docs/` instead, mirroring the instruction files' own structure
   and names so where to look is obvious (e.g. `docs/decisions/<same name>.md`), kept apart from any
   topical documents `docs/` already holds so the two do not collide.
-* **A vendored instruction file carries no task-number references.** No `#<number>` naming a
-  tracker item — this project's own or any other's — appears in it: a vendored file ships into a
-  consumer with its own tracker and its own numbering, where such a reference resolves to nothing.
-  Provenance, history and the reasoning behind a decision belong in `docs/` instead (see the
-  bullet above), where a tracker number is appropriate and allowed. **This rule is about
+* **Provenance, history and the reasoning behind a decision belong in `docs/` instead** (see the
+  bullet above), where a tracker number is appropriate and allowed — never inside a vendored
+  instruction file itself (the `check-task-numbers` CI job enforces this for a vendored file: no
+  `#<number>` naming a tracker item, this project's own or any other's, may appear in one, since a
+  vendored file ships into a consumer with its own tracker and its own numbering, where such a
+  reference resolves to nothing). **This rule is about
   instruction prose, not code:** a comment inside a vendored *script* is not an instruction file
   and is not covered — nobody reads a shipped script as a contract, the consumer just runs it, so a
   tracker number in its comments costs the consumer nothing and gives the maintainer real defect
@@ -715,6 +713,18 @@ the manual `/clear`-per-role flow stays valid.
   user, dispatching only per their answer, or per a concrete criterion the user has already recorded in
   `workflow_overrides.md` §11. **Blocking by default:** spawn, wait for the final message, then drive the
   next `status::*` transition.
+* **Pre-dispatch availability check.** Before dispatching to a role, call `health` on that role's own
+  MCP server. A failed probe means: do not dispatch — report it instead. Partial availability is real,
+  not hypothetical — a run has been measured with `architect` up and every one of the six execution-role
+  servers down. Dispatching an execution role into that state spawns a sub-session that can do the work
+  and then has no way to signal it back — no `handoff::done`, no MR thread, no escalation — leaving the
+  tracker silently un-advanced once the sub-session's final message comes back: the worst of the
+  available failure modes, because nothing looks wrong.
+* **Round-boundary pulse.** At the boundary of every round of a multi-item or orchestrated run
+  (`/turnkey`, `/release-turnkey`, a dispatch batch), call `health` again before the next round
+  dispatches. No run shape is exempted — the probe is cheap, and carving out an exception by run size is
+  deliberately not done. This catches a channel that died mid-run at the next round boundary rather than
+  at whatever arbitrary call happens next.
 * **Invariants.** The Architect stays the sole status authority and never writes production code
   itself. Re-read the Task on every transition — a long orchestration turn may be compacted.
 * **Notification duty.** A push notification fires at exactly **two** moments — **park** and
@@ -724,8 +734,8 @@ the manual `/clear`-per-role flow stays valid.
   attempt counts as one round). Beyond that: park and escalate. A different cap is recorded in
   `workflow_overrides.md` §11.
 * **Escalation.** A sub-session hitting ambiguity STOPS, mutates nothing, and returns its question. The
-  Architect parks the Task and records the question as a comment (below) — writing it is the
-  Architect's act; the execution role's own carve-out stays `handoff::done` and nothing else (§3).
+  Architect parks the Task and records the question via `park_ask` as a comment (below) — writing it is
+  the Architect's act; the execution role's own carve-out stays `handoff::done` and nothing else (§3).
 * **The comment channel.** A parked Task's question and its answer are both durable comments on the
   Task — written by every park this section names (a sub-session escalation, a rework-cap breach, the
   readiness pre-pass's "not ready" case). One shape covers both directions, modelled on
@@ -962,6 +972,18 @@ the manual `/clear`-per-role flow stays valid.
   *not run*, by iid, with the dependency that held it.
 * **Follow-ups are reported once, at run end** — by iid and one-line subject, in the run's closing
   report.
+* **Channel loss is a defined stop, not an error to route around.** When a pre-dispatch or
+  round-boundary `health` call (above) fails, or a live MCP call itself errors and does not recover on
+  retry, the run halts (`field-notes.md` §6, §11). **Parking itself needs the very channel
+  that just died** — the prescribed halt is `status_transition` to `status::awaiting-answer` plus a
+  question comment, and both are tracker mutations; a dead channel takes away the escalation path at the
+  same moment it would be needed. The one writable surface left is local: record what happened in the
+  run's own durable state under `temp_md/` (below) instead. The final message names, by iid, exactly
+  which items were advanced and which were not before the stop. Before resuming, re-read every item this
+  run touched from the tracker rather than trusting the state file's own memory of it — the same "never
+  trust accumulated memory" discipline already applies to compaction elsewhere in this section; a
+  resumed run after a channel loss is exactly the case it protects against. Reconnecting the channel
+  itself is out of scope — the handshake belongs to the Claude Code client, not to a rule in this file.
 * **Durable run state** — the graph, current round, each Task's stage — is written to a git-ignored
   scratch file under `temp_md/`, re-read after any compaction; this reinforces "re-read on every
   transition" above, it does not replace it.
@@ -989,8 +1011,7 @@ the manual `/clear`-per-role flow stays valid.
   **Mid-cycle assignment is a plan hypothesis, never a shipped fact:** §7 makes the field mandatory at
   creation (the upcoming milestone MAY be pre-created, best-guess, renamed at the cut without disturbing
   assignments if the bump differs), and an already-open item MAY be assigned it at any moment — reconciled
-  at the cut by step 8, which corrects the hypothesis in both directions. Milestone
-  create/rename/close/assign is Architect-only.
+  at the cut by step 8, which corrects the hypothesis in both directions.
 * **Release-branch hardening.** Once cut, the release branch stays open (not same-day, §4), receiving
   `kind::bug` fix branches (§6's exception), its own pipeline re-running the expensive tier (§5) on
   every such merge until green. Two platform-enforced rubrics, recorded in `project_params.md` the same
@@ -1117,9 +1138,7 @@ the manual `/clear`-per-role flow stays valid.
      bump and its rationale lead the text. The **Architect** reviews the draft and records it as the
      platform's Release object on the tag, once step 7's tag exists. **Where the host has no Release
      object**, the annotated tag message is the only channel: assembly and review happen **before** step
-     7 instead, so the reviewed text is what `git tag -a` is created with — never appended afterward,
-     since correcting a pushed tag needs a force-push this checklist does not authorize on its own
-     (`AGENTS.md` §7). **A project publishing to more than one host orders the whole release by its
+     7 instead, so the reviewed text is what `git tag -a` is created with. **A project publishing to more than one host orders the whole release by its
      strictest channel** — where any channel mints its Release from the tag message, assembly and review
      happen before step 7 for every channel alike, never done twice.
 

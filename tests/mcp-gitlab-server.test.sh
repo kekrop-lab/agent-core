@@ -208,6 +208,19 @@ check(
   'initialize-server-name',
   Boolean(initFrame && initFrame.result && initFrame.result.serverInfo && initFrame.result.serverInfo.name === 'mcp-gitlab'),
 );
+// #414 (the code half of #407): the MCP protocol's own "instructions" slot
+// must be a non-empty string — this catches both shapes of the defect it
+// fixes, the key absent (typeof !== 'string') and the key present but
+// empty (length === 0). Also asserts the vendored-portability rule: no
+// host, project id, project/repo name or tracker URL literal in the text.
+const instructions = initFrame && initFrame.result && initFrame.result.instructions;
+check('initialize-instructions-is-non-empty-string', typeof instructions === 'string' && instructions.length > 0);
+const forbiddenInstructionsSubstrings = ['localhost', '8929', 'kekrop-lab', 'gitlab.com', 'agent-core', '.local'];
+check(
+  'initialize-instructions-carries-no-project-facts',
+  typeof instructions === 'string' &&
+    forbiddenInstructionsSubstrings.every((needle) => !instructions.toLowerCase().includes(needle.toLowerCase())),
+);
 
 const listFrame = byId.get(2);
 const toolNames =

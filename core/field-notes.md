@@ -4,9 +4,11 @@ Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain �
 Every GitLab operation an agent performs goes through the MCP server (`tooling/mcp-gitlab/`,
 `docs/mcp-gitlab.md`): a role never assembles a `glab`/`curl`/GraphQL call by hand, and an operation
 with no matching tool is an escalation (each role's own identity fail-stop step), never grounds to
-assemble one anyway. It is a mandatory read before any tracker mutation, any git operation, or the
-first potentially long-running or filesystem-wide shell command of a session (manifesto.md §9, the
-field-notes read gate) — read it once per session, not once per call.
+assemble one anyway. **Before treating a tool's absence from the prompt as that escalation, measure the
+channel first — a name simply not yet in the prompt is not the same fact as a dead server process; see
+§11's `ToolSearch`-then-`health` rule.** It is a mandatory read before any tracker mutation, any git
+operation, or the first potentially long-running or filesystem-wide shell command of a session
+(manifesto.md §9, the field-notes read gate) — read it once per session, not once per call.
 
 Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
 consumer's own docs.
@@ -87,6 +89,9 @@ orchestrating session's own occasional `glab` use alike:
   platform-level wall an execution identity's project role does not clear (CI/CD variables is the
   measured case) means the role escalates exactly as it would for any other ambiguity — it never reaches
   for another role's token or a shared/ambient credential instead.
+* **A confirmed-dead server has no shell fallback either.** A tool genuinely absent right now (§11)
+  is the one case where reaching for the shell instead looks most justified — escalate (§11's
+  measure-first rule, then the ordinary escalation path) instead.
 
 ## 7. Git identity & workdir isolation across parallel/dispatched sessions
 
@@ -363,8 +368,7 @@ orchestrating session's own occasional `glab` use alike:
   If neither points at the change, say plainly that it is infrastructure — don't retry the job in a
   loop hoping the resource frees up, and cancel any superseded pipelines on older commits that may
   still be holding slots, via the MCP `pipeline_cancel`/`job_cancel` tools (Architect-only, same
-  authority as `pipeline_retry`/`job_retry`) — never a hand-assembled `glab`/`curl` call, per this
-  file's own header.
+  authority as `pipeline_retry`/`job_retry`).
 
 ## 10. Git-Bash `find /` on a Windows host — unbounded registry walk, orphaned handles
 
@@ -391,7 +395,7 @@ orchestrating session's own occasional `glab` use alike:
   episode:** later the same day, around 19:00, while this entry was being planned, four further
   orphaned `find.exe` were found and killed on the same machine — 2.85 million handles between them;
   paged pool went from 1.82 GB to 1.25 GB and free physical memory returned to 7.2 GB.
-* **Replacement:** scope the path explicitly (`/c/dev/...`, never a bare `/`); prefer `rg --files` or
+* **Replacement:** scope the path explicitly (`/c/dev/...`); prefer `rg --files` or
   the harness's own Glob/Grep tools over `find` for file lookup; bound anything that can still run
   long with `timeout`.
 * **Diagnostic (after the fact):** `Get-CimInstance Win32_Process -Filter "Name='find.exe'"`, compare
@@ -400,6 +404,15 @@ orchestrating session's own occasional `glab` use alike:
 
 ## 11. MCP server approval for a dispatched sub-session
 
+* **Never assert the MCP channel is down without having measured it.** A `mcp__mcp-gitlab-<role>__*`
+  tool missing from the current prompt is not by itself evidence of an outage: the identical absence
+  shows up when Claude Code has simply deferred the tool (handed the session its name without loading
+  its schema yet, one `ToolSearch` away from being callable, server perfectly healthy) and when the
+  stdio server process is genuinely gone. The two states are indistinguishable from the prompt alone.
+  Before reporting the channel down: `ToolSearch` for the tool you actually need, then call `health`
+  (`ok: true`) for a direct, current answer instead of inferring one from what happens to be listed.
+  Only a failed `health` call, or a call attempt that itself errors, is evidence of an outage — a name
+  not (yet) in the prompt is not.
 * **The symptom reads as "broken tokens", not as "server not approved".** A dispatched sub-session
   whose ONLY channel to GitLab is a project-scoped MCP server (`tooling/mcp-gitlab/`) can find every
   `mcp__mcp-gitlab-<role>__*` tool simply absent — not erroring, not listed at all — because Claude Code

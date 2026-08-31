@@ -1747,6 +1747,17 @@ function violationsForRestIssue(obj) {
  * schema is out of scope here the same way it is for every other contract
  * point in this file (none asserts every field its own evidence object
  * carries, only the ones production code is proven to read).
+ *
+ * TASK #415 — also stands for `mr-close.cjs`'s own `mr_close` tool, which
+ * calls this IDENTICAL `GET /projects/:id/merge_requests/:iid` endpoint
+ * (its own read comment: "the SAME GET .../merge_requests/:iid endpoint
+ * violationsForRestMergeRequest already checks (state, source_branch), no
+ * new field") before deciding which of its two distinct refusals applies
+ * (already merged / already closed) or proceeding to the close PUT. Its
+ * own read is a SUBSET of the fields checked below — `state` alone — so no
+ * new assertion function is needed, the same reasoning as the `mr-get.cjs`
+ * entry directly above, just on the subset side of it rather than the
+ * superset side.
  */
 function violationsForRestMergeRequest(obj) {
   const out = [];
@@ -3853,6 +3864,14 @@ const NOT_COVERED = [
       'GET .../issues/:iid/resource_label_events; GET /projects/1 — a DISTINCT, narrower shape than rest-project ' +
       'checks live: {id, default_branch} only, no path_with_namespace (this stub exists solely for ' +
       "branch_create's own default-branch lookup — rework #289 r1)",
+  },
+  {
+    file: 'tests/mcp-gitlab-mr-close.test.sh',
+    endpoints:
+      'PUT .../merge_requests/:iid (mr_close\'s state_event:"close" path) — a mutation, squarely inside this ' +
+      'file\'s own "no mutation, ever" boundary (file header, "Scope discipline"). The GET .../merge_requests/:iid ' +
+      'this stub also serves needs no separate mention here — it is the SAME endpoint/shape the live ' +
+      'rest-merge-request CONTRACT_POINTS entry already checks (mr-merge.cjs/mr-update.cjs read it too).',
   },
   { file: 'tests/mcp-gitlab-mr.test.sh', endpoints: 'POST .../merge_requests (create); GET/PUT/POST .../discussions and .../discussions/:id/notes' },
   {

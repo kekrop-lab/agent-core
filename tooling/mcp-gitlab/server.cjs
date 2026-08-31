@@ -24,7 +24,8 @@
  * SDK dependency. Three methods, per this Task's own Scope (anything
  * GitLab-specific is a later Task's tool module, not this file's concern):
  *
- *   - "initialize": returns this server's protocol/version/capabilities.
+ *   - "initialize": returns this server's protocol/version/capabilities,
+ *     plus the standard "instructions" slot (#414).
  *   - "tools/list": returns every tool currently registered.
  *   - "tools/call": invokes one registered tool by name with its arguments.
  *
@@ -202,6 +203,22 @@ const SERVER_VERSION = '0.1.0';
 // implementation detail of this server, not a claim of conformance to any
 // particular external SDK release.
 const PROTOCOL_VERSION = '2024-11-05';
+
+// The MCP protocol's own standard "instructions" slot (#414, the code half
+// of #407): a real client loads this into the session automatically, so it
+// is the load-bearing place to say what this server is and when to use it
+// — never a second copy of the methodology (that would recreate #407's own
+// two-sources-of-truth defect), just a pointer to the tools' own
+// descriptions. Vendored identically into every consumer's own project —
+// see coder/project_patterns.md's portability rule — so this string names
+// no host, no numeric project id, no project/repo name and no tracker URL.
+const SERVER_INSTRUCTIONS =
+  'This server is pinned to exactly one GitLab project for its whole lifetime ' +
+  '(MCP_GITLAB_PROJECT_ID): every tool acts on that project and no other. The ' +
+  'one exception is sibling_issue_create, the sole cross-project write — it ' +
+  "files a new Issue into a DIFFERENT project's tracker, named explicitly by " +
+  'the caller. Perform every tracker and merge-request mutation through these ' +
+  'tools, never through a hand-assembled glab/curl/GraphQL call.';
 
 /**
  * Writes one JSON-RPC frame to stdout, newline-terminated, and nothing
@@ -566,6 +583,7 @@ function handleInitialize(id) {
       protocolVersion: PROTOCOL_VERSION,
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       capabilities: { tools: {} },
+      instructions: SERVER_INSTRUCTIONS,
     }),
   );
 }
