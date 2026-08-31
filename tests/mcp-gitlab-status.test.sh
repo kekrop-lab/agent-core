@@ -43,8 +43,27 @@
 #      all in the SAME request.
 #   4. item_unblock refused with an open internal dependency — nothing
 #      mutated (no PUT sent at all).
+#  4a. #423: the same open-internal refusal is NEVER bypassed by the
+#      opaque-half explicit-intent arguments — `externalResolved: true` +
+#      `resolvedBy` supplied alongside an open internal dependency still
+#      refuses on the internal check, ignoring the flag entirely (no PUT, no
+#      note POST sent).
 #   5. item_unblock deferred (not performed) with an external reference,
-#      even once every internal dependency has closed — nothing mutated.
+#      even once every internal dependency has closed — nothing mutated,
+#      neither explicit-intent argument supplied.
+#  5a. #423: `externalResolved` without `resolvedBy` (and vice versa) is
+#      rejected outright — neither argument alone does anything.
+#  5b. #423: the opaque-half explicit-intent path itself — both
+#      `externalResolved: true` and a non-empty `resolvedBy` supplied, every
+#      internal dependency already closed: `blocked` is removed AND a
+#      durable note carrying `resolvedBy` is posted to the item, `depends-on`
+#      itself never touched.
+#  5c. #423 rework r1: the explicit-intent path's own documented FAILURE
+#      WINDOW (item-unblock.cjs's own header) — the resolvedBy note posts,
+#      the following blocked-label PUT is then forced to fail: the note
+#      still lands, `blocked` stays present, and the call surfaces
+#      isError:true naming the note that already posted (mirrors
+#      tests/mcp-gitlab-report.test.sh's own Case 18 for park_answer).
 #   6. FINAL, #335 (see policy.cjs's own comment where narrowHandoffOwnTaskOnly
 #      used to live): handoff_signal on someone else's Task is ALLOWED by the
 #      PERMISSION layer, not refused — that narrowing function is deleted
@@ -252,6 +271,32 @@ seed(
   dependsOnDescription([{ link: 39, kind: 'task' }]),
 );
 seed(40, 'Task', 'item_block happy path', ['kind::chore', 'status::backlog', 'repo::agent-core'], dependsOnDescription([]));
+// #423: opaque-half explicit-intent path — every internal dependency
+// (#39) already closed, one external/opaque reference present, and the
+// caller supplies BOTH externalResolved:true and a non-empty resolvedBy.
+seed(
+  42,
+  'Task',
+  'item_unblock: explicit-intent path (#423)',
+  ['kind::chore', 'status::impl', 'repo::agent-core', 'blocked'],
+  dependsOnDescription([
+    { link: 39, kind: 'task' },
+    { link: 'https://example.com/upstream', kind: 'external' },
+  ]),
+);
+// #423 rework r1: same shape as #42, dedicated to the explicit-intent
+// path's own FAILURE WINDOW — the resolvedBy note lands, the following
+// blocked-label PUT is then forced to fail (failNextIssuePatch above).
+seed(
+  43,
+  'Task',
+  'item_unblock: opaque-half explicit-intent failure window (#423 rework r1)',
+  ['kind::chore', 'status::impl', 'repo::agent-core', 'blocked'],
+  dependsOnDescription([
+    { link: 39, kind: 'task' },
+    { link: 'https://example.com/upstream', kind: 'external' },
+  ]),
+);
 // status_transition resume-from-park coupling fixtures (#341, workflow.md
 // §11's scope item 3): resuming out of status::awaiting-answer must clear
 // handoff::answered in the SAME PUT, whether or not the Task actually
@@ -365,6 +410,23 @@ function handleGraphQL(body) {
   return { errors: [{ message: 'stub: unrecognized GraphQL query' }] };
 }
 
+// ---- Notes store (#423): item_unblock's opaque-half explicit-intent path
+// records `resolvedBy` as a durable note via tools/lib/notes.cjs's
+// createNote, which POSTs then re-fetches (GET) to verify byte-safety
+// (gitlab.cjs's own performVerification) — both endpoints are stubbed here,
+// keyed by issue iid, same shape as tests/mcp-gitlab-client.test.sh's own
+// notes stub.
+const notesByIssue = new Map();
+let nextNoteId = 1;
+
+// #423 rework r1: a one-shot switch letting the item_unblock FAILURE WINDOW
+// case (below) force the blocked-label PUT to fail AFTER the resolvedBy
+// note has already posted — the identical pattern
+// tests/mcp-gitlab-report.test.sh's own `failNextLabelPatch` uses for
+// park_answer's Case 18. Reset to false the moment it fires, so it never
+// leaks into a later case.
+let failNextIssuePatch = false;
+
 // ---- Request log: every request the stub receives, in order ------------
 const requestLog = [];
 function requestsMatching(method, pathnameSuffixRe) {
@@ -424,6 +486,11 @@ const server = http.createServer((req, res) => {
           send(404, { message: '404 Issue Not Found' });
           return;
         }
+        if (failNextIssuePatch) {
+          failNextIssuePatch = false;
+          send(500, { message: 'stub-simulated transient failure (#423 rework r1, item_unblock failure window)' });
+          return;
+        }
         if (typeof parsedBody.add_labels === 'string' && parsedBody.add_labels.trim() !== '') {
           parsedBody.add_labels.split(',').forEach((l) => item.labels.add(l));
         }
@@ -435,6 +502,34 @@ const server = http.createServer((req, res) => {
         send(200, { iid: item.iid, title: item.title, state: item.state, labels: Array.from(item.labels) });
         return;
       }
+    }
+
+    const notesCollectionMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/notes$'),
+    );
+    if (notesCollectionMatch && req.method === 'POST') {
+      const iid = Number(notesCollectionMatch[1]);
+      const note = { id: nextNoteId, body: parsedBody.body };
+      nextNoteId += 1;
+      if (!notesByIssue.has(iid)) notesByIssue.set(iid, []);
+      notesByIssue.get(iid).push(note);
+      send(201, note);
+      return;
+    }
+
+    const noteItemMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/notes\\/(\\d+)$'),
+    );
+    if (noteItemMatch && req.method === 'GET') {
+      const iid = Number(noteItemMatch[1]);
+      const noteId = Number(noteItemMatch[2]);
+      const note = (notesByIssue.get(iid) || []).find((n) => n.id === noteId);
+      if (!note) {
+        send(404, { message: '404 Note Not Found' });
+        return;
+      }
+      send(200, note);
+      return;
     }
 
     const mrMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/merge_requests\\/(\\d+)$'));
@@ -599,7 +694,23 @@ async function main() {
   assertTrue('unblock-open-internal-still-blocked', items.get(35).labels.has('blocked'), 'blocked must stay untouched on refusal');
 
   // =====================================================================
-  // 5. item_unblock deferred (not performed) with an external reference.
+  // 4a. #423: the open-internal refusal is NEVER bypassed by the
+  //     opaque-half explicit-intent arguments.
+  // =====================================================================
+  requestLog.length = 0;
+  const unblockOpenInternalFlagged = await itemUnblock.handler({
+    iid: 35,
+    externalResolved: true,
+    resolvedBy: 'should not matter — internal dependency still open',
+  });
+  assertTrue('unblock-open-internal-flagged-refused', unblockOpenInternalFlagged.isError === true, JSON.stringify(unblockOpenInternalFlagged));
+  assertEq('unblock-open-internal-flagged-no-put-sent', requestsMatching('PUT', /\/issues\/35$/).length, 0);
+  assertEq('unblock-open-internal-flagged-no-note-sent', requestsMatching('POST', /\/issues\/35\/notes$/).length, 0);
+  assertTrue('unblock-open-internal-flagged-still-blocked', items.get(35).labels.has('blocked'), 'blocked must stay untouched on refusal');
+
+  // =====================================================================
+  // 5. item_unblock deferred (not performed) with an external reference,
+  //    neither explicit-intent argument supplied.
   // =====================================================================
   requestLog.length = 0;
   const unblockExternal = await itemUnblock.handler({ iid: 37 });
@@ -607,7 +718,94 @@ async function main() {
   assertTrue('unblock-external-mentions-ready', /ready/i.test(textOf(unblockExternal)), textOf(unblockExternal));
   assertTrue('unblock-external-mentions-explicit-call', /explicit call/i.test(textOf(unblockExternal)), textOf(unblockExternal));
   assertEq('unblock-external-no-put-sent', requestsMatching('PUT', /\/issues\/37$/).length, 0);
+  assertEq('unblock-external-no-note-sent', requestsMatching('POST', /\/issues\/37\/notes$/).length, 0);
   assertTrue('unblock-external-still-blocked', items.get(37).labels.has('blocked'), 'blocked must stay untouched — never resolved on the server\'s own behalf');
+
+  // =====================================================================
+  // 5a. #423: externalResolved without resolvedBy (and vice versa) is
+  //     rejected outright — neither one alone does anything.
+  // =====================================================================
+  requestLog.length = 0;
+  const unblockOnlyFlag = await itemUnblock.handler({ iid: 37, externalResolved: true });
+  assertTrue('unblock-only-flag-rejected', unblockOnlyFlag.isError === true, JSON.stringify(unblockOnlyFlag));
+  assertTrue('unblock-only-flag-mentions-together', /together/i.test(textOf(unblockOnlyFlag)), textOf(unblockOnlyFlag));
+  assertEq('unblock-only-flag-no-put-sent', requestsMatching('PUT', /\/issues\/37$/).length, 0);
+
+  requestLog.length = 0;
+  const unblockOnlyResolvedBy = await itemUnblock.handler({ iid: 37, resolvedBy: 'dashboard!12 merged' });
+  assertTrue('unblock-only-resolvedby-rejected', unblockOnlyResolvedBy.isError === true, JSON.stringify(unblockOnlyResolvedBy));
+  assertTrue('unblock-only-resolvedby-mentions-together', /together/i.test(textOf(unblockOnlyResolvedBy)), textOf(unblockOnlyResolvedBy));
+  assertEq('unblock-only-resolvedby-no-put-sent', requestsMatching('PUT', /\/issues\/37$/).length, 0);
+
+  // =====================================================================
+  // 5b. #423: the opaque-half explicit-intent path itself — both arguments
+  //     present, every internal dependency already closed: blocked removed
+  //     AND a durable note carrying resolvedBy posted, depends-on untouched.
+  // =====================================================================
+  requestLog.length = 0;
+  const RESOLVED_BY_TEXT = 'dashboard!12 merged, v0.4.0 tagged';
+  const unblockExplicitIntent = await itemUnblock.handler({
+    iid: 42,
+    externalResolved: true,
+    resolvedBy: RESOLVED_BY_TEXT,
+  });
+  assertTrue('unblock-explicit-intent-ok', unblockExplicitIntent.isError === false, JSON.stringify(unblockExplicitIntent));
+  const explicitIntentNotePosts = requestsMatching('POST', /\/issues\/42\/notes$/);
+  assertEq('unblock-explicit-intent-exactly-one-note', explicitIntentNotePosts.length, 1);
+  if (explicitIntentNotePosts.length === 1) {
+    assertTrue(
+      'unblock-explicit-intent-note-carries-resolvedby',
+      typeof explicitIntentNotePosts[0].body.body === 'string' && explicitIntentNotePosts[0].body.body.includes(RESOLVED_BY_TEXT),
+      JSON.stringify(explicitIntentNotePosts[0].body),
+    );
+  }
+  const explicitIntentPuts = requestsMatching('PUT', /\/issues\/42$/);
+  assertEq('unblock-explicit-intent-exactly-one-put', explicitIntentPuts.length, 1);
+  if (explicitIntentPuts.length === 1) {
+    assertEq('unblock-explicit-intent-remove-labels-only', explicitIntentPuts[0].body.remove_labels, 'blocked');
+    assertTrue('unblock-explicit-intent-no-description-touched', explicitIntentPuts[0].body.description === undefined, JSON.stringify(explicitIntentPuts[0].body));
+  }
+  assertTrue('unblock-explicit-intent-no-longer-blocked', !items.get(42).labels.has('blocked'), Array.from(items.get(42).labels).join(','));
+  assertTrue(
+    'unblock-explicit-intent-depends-on-untouched',
+    items.get(42).description.includes('https://example.com/upstream'),
+    items.get(42).description,
+  );
+
+  // =====================================================================
+  // 5c. #423 rework r1: the opaque-half explicit-intent path's own FAILURE
+  //     WINDOW — createNote succeeds, the following blocked-label PUT then
+  //     fails. Mirrors tests/mcp-gitlab-report.test.sh's own Case 18 for
+  //     park_answer's identical shape: proves against real handler
+  //     behavior (not just the header comment's own prose) that (a) the
+  //     resolvedBy note still lands, (b) `blocked` is NOT removed, (c) the
+  //     call surfaces isError:true naming the note that already posted.
+  // =====================================================================
+  requestLog.length = 0;
+  failNextIssuePatch = true;
+  const unblockFailureWindow = await itemUnblock.handler({
+    iid: 43,
+    externalResolved: true,
+    resolvedBy: 'dashboard!13 merged (forced-failure fixture)',
+  });
+  assertTrue(
+    'unblock-failure-window-surfaces-put-failure',
+    unblockFailureWindow.isError === true,
+    'expected item_unblock to refuse once the blocked-label PUT fails, got: ' + JSON.stringify(unblockFailureWindow),
+  );
+  const failureWindowNotePosts = requestsMatching('POST', /\/issues\/43\/notes$/);
+  assertEq('unblock-failure-window-note-still-posted', failureWindowNotePosts.length, 1);
+  assertTrue(
+    'unblock-failure-window-still-blocked',
+    items.get(43).labels.has('blocked'),
+    'expected "blocked" to remain present after the simulated PUT failure, got: ' + Array.from(items.get(43).labels).join(','),
+  );
+  assertTrue('unblock-failure-window-flag-consumed', failNextIssuePatch === false, 'the one-shot failure switch should self-reset');
+  assertTrue(
+    'unblock-failure-window-message-names-note',
+    /note #\d+/.test(textOf(unblockFailureWindow)) && /STILL PRESENT/.test(textOf(unblockFailureWindow)),
+    textOf(unblockFailureWindow),
+  );
 
   // item_unblock happy path: no open internal, no external -> removes blocked, one PUT.
   requestLog.length = 0;
@@ -1135,7 +1333,13 @@ async function main() {
       '(zz) is refused, pinning language-config.cjs\'s documented departure from manifesto.md §0; rework r2 ' +
       '(#323): ru_RU (POSIX underscore locale notation) and zh-Hans-CN (three-part BCP-47 language+script+' +
       'region) are both recognized non-English and refused, pinning the widened LANGUAGE_TOKEN_RE against the ' +
-      'silent-skip gap the reviewer proved against the pre-widening regex)\n',
+      'silent-skip gap the reviewer proved against the pre-widening regex); item_unblock\'s opaque-half ' +
+      'explicit-intent path (#423): the open-internal refusal is never bypassed by externalResolved/resolvedBy, ' +
+      'neither argument alone does anything (rejected outright), and both together on an item with every ' +
+      'internal dependency closed removes blocked AND posts a durable resolvedBy note, depends-on left untouched; ' +
+      'rework r1 (#423): the explicit-intent path\'s own documented FAILURE WINDOW — the resolvedBy note posts, ' +
+      'the following blocked-label PUT is then forced to fail, and the refusal names the note that already ' +
+      'landed while blocked stays present)\n',
   );
 }
 

@@ -4,7 +4,7 @@ description: Use this skill for writing automated tests (Unit, Integration, E2E)
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-qa
 ---
-<!-- VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core -->
 
 You are the **QA** execution role, dispatched into a fresh sub-session.
 

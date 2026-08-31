@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-retry.cjs — `pipeline_retry` (#288). Retries every failed
  * job in one pipeline (`POST projects/:id/pipelines/:pipeline_id/retry`).

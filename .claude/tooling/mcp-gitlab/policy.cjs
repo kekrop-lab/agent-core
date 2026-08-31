@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1260,6 +1260,11 @@ const ARCHITECT_ONLY_TOOLS = [
   // mr_create/mr_update are draft-narrowed for those roles instead of
   // absent outright.
   'mr_merge',
+  // #415's mr_close (the single Task of #406): closing an MR that must
+  // never be merged is the same Architect-exclusive authority over the
+  // same object as mr_merge immediately above (workflow.md §6) — no
+  // non-Architect role's ROLE_TOOL_MATRIX entry names it either.
+  'mr_close',
   // #263's work_item_migrate_legacy: the one-off migration of currently-open
   // legacy items mutates tracker items exactly like work_item_create/
   // work_item_update above — the Architect's exclusive authority

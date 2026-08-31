@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -27,19 +27,28 @@ Issue identifier (or `null` if the Task is standalone) so per-Issue roll-ups nee
 schema reserves `"backfill": true` for a possible later change of mind, but the standing stance is
 **NO backfill** — telemetry starts from adoption, older closed Tasks get no retroactive report.
 
-**The report carries machine data and nothing else — stated here outright, not only enforced at the
-gate.** Every field the schema defines, mined or live-recorded, is a number, a string drawn from a
-closed shape (a stage name, a status, a model id), or a nested record built from those — never a prose
-sentence standing in for one. This is not merely the summary table's own convention: `report_finalize`
+**The report carries machine data and nothing else.** Every field the schema defines, mined or
+live-recorded, is a number, a string drawn from a closed shape (a stage name, a status, a model id), or
+a nested record built from those. `report_finalize`
 validates the mined fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`) against the JSON Schema
 above field by field and **refuses** a call where one of them is prose instead of the structured shape
 the schema declares — naming the offending field path, what was found, and what was expected. It does
 not repair or coerce what it is given. **Where the knowledge exists but has no structured field to hold
 it — a narrative worth keeping about how a Task actually ran — it is written as an ordinary comment
-posted next to the report, on the same Task** (`comment_post`), never crammed into a mined field as
-prose to make the gate pass. That channel already exists, costs nothing, and carries no length limit;
+posted next to the report, on the same Task** (`comment_post`). That channel already exists, costs
+nothing, and carries no length limit;
 the report itself is not the place for it, and no free-text field is ever added to the schema to hold
 it either.
+
+**Two maintenance tools operate on already-stored reports, outside this procedure — neither is wired
+into any role's routine duties, any release-checklist step, or any slash command; both are
+human-invoked, occasional, decision-gated.** Nothing above catches a report that drifted from this
+schema AFTER being written: `report_finalize`/`report_correct_mined_fields` validate only on write, and
+`schema-validate.cjs` validates tool *arguments*, never a stored note. A drifted, already-finalized
+report is detected with `tooling/report-schema-normalize.cjs --check` (read-only; a consumer that has
+vendored the `tooling` layer gets it at `.claude/tooling/report-schema-normalize.cjs`). Backfilling a
+report's `dispatches[]` token split from a whole local transcript set, across every session it took to
+produce them, is `tooling/backfill-dispatch-tokens.cjs`.
 
 ## Schema Core (Illustrative)
 
@@ -199,11 +208,12 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   are captured **as they happen**: at the Task's **first dispatch** the Architect creates a draft comment
   on the Task carrying the schema with `"draft": true`; **every subsequent dispatch appends a new entry to
   `dispatches`** (edit-in-place via the GitLab notes API). **The dispatch window itself —
-  `started`/`ended` — is never composed by the Architect and never accepted as input at all** (see
+  `started`/`ended` — is stamped by the tool, never composed by hand** (see
   `docs/decisions/task-close.md`'s "Data Principles" section for why an earlier, weaker design was
-  replaced): the tool that appends the entry stamps `started`
-  from its own clock, at the instant the call is handled; a caller-supplied `started` or `ended` is
-  refused outright, the same way any other stray key on the entry is. `role`/`kind`/`model` are known the
+  replaced): `report_append_dispatch` stamps `started` from its own clock, at the instant the call is
+  handled, and `report_patch_dispatch` later stamps `ended` the same way; a caller-supplied `started` or
+  `ended` is refused outright, the same way any other stray key on the entry is. `role`/`kind`/`model`
+  are known the
   moment a dispatch actually fires — before it returns — and are appended right then, with the window left
   open (`ended` always `null` at append time) rather than forcing the append to wait until the dispatch
   returns: waiting for `ended` before ever
@@ -289,7 +299,7 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   is never erased — and, per the round-bucketing bullet above, an `autoClosed` entry mines no
   `review.rounds` / `qa.rounds` element of its own.
 
-* **Finalizing REQUIRES an explicit mined-fields answer — never an omitted one** (see
+* **Finalizing requires an explicit mined-fields answer** (see
   `docs/decisions/task-close.md`'s "Data Principles" section for the incident this closes: a malformed
   tool call once dropped the mined-fields argument entirely, and `report_finalize` accepted the call
   anyway, flipping `draft: false` with every mined field left `null` — a record indistinguishable
@@ -502,8 +512,7 @@ call**, closes the Issue too, and **names that closure explicitly in the close r
   forbid an explicit `remove_labels` naming exactly the classifier being superseded, which is exactly
   what a status-family transition needs. Adding `issue::resolved` without removing the Issue's prior
   `issue::backlog` / `issue::planned` leaves the Issue carrying two `issue::*` labels at once — the
-  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time. Never a full-set
-  label replacement either way.
+  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time.
 
 This sweep runs on **every** Task close, regardless of which gate closed it (`/close` or `/turnkey`) or
 which argument shape that gate was given — it is a step of the close procedure itself, not a behaviour

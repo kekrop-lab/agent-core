@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
 /*
  * tools/mr-update.cjs — the "mr_update" tool (#255, child of the mcp-gitlab
  * server Issue #248). Updates an existing merge request's CONTENT only.

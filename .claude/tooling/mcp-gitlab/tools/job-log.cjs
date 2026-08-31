@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
 /*
  * tools/job-log.cjs — the failing job's log, for the Architect's red-pipeline
  * fix loop (#257's own Scope line: "job_log — the failing job's log").

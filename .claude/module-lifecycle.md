@@ -1,10 +1,9 @@
-<!-- VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core -->
 # Module Lifecycle & Review Closure (portable)
 
 **Portable across projects; it carries no project facts.** It reaches every consumer only via the
 vendoring mechanism — `bootstrap.sh` at a pinned tag, landing at `.claude/module-lifecycle.md` with a
-`VENDORED` header — never by hand-copying. Local edits in a consumer are prohibited (and CI-blocked by
-`instructions-drift` where the `tooling` layer is vendored); a fix lands in agent-core's
+`VENDORED` header — never by hand-copying. A fix lands in agent-core's
 `core/module-lifecycle.md` and reaches a consumer through the next deliberate re-vendor.
 
 This file and its project-owned counterpart are imported into `AGENTS.md` as **Part 3** and loaded
@@ -56,8 +55,7 @@ reviewed and declared done *as a whole*, and that other parts consume through a 
   names which one, and in practice it is the Architect's `project_patterns.md` module map or
   `AGENTS.md` Part 2. It is never restated here, and never guessed by an agent.
 * Each module has exactly one **`module::<name>`** tracker label (`workflow.md` §2). Only the Architect
-  creates one, after asking the user; **an agent MUST NOT invent a `module::*` label** to make a Task
-  fit.
+  creates one, after asking the user (`label_create` is Architect-only).
 * **One change = one module** (`manifesto.md` §6). A Task that turns out to require a second module
   STOPS and asks — the freeze state of the second module is exactly the kind of thing that makes that
   question expensive to answer after the fact.

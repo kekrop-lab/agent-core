@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.8 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-jobs.cjs — lists one pipeline's own jobs (#326: `job_log`
  * and `job_retry` both require a numeric `jobId`, and nothing in this

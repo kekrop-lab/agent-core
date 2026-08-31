@@ -145,11 +145,18 @@ using a different set or route records it in `project_params.md`/`workflow_overr
   opaque reference (always counts as open). For the **bare-iid half** it is removed, via `item_unblock`,
   only in two places: the Blocked-Label Sweep on Task close (`task-close.md`), and the §11 round loop's
   frontier recompute (stated on closure alone, never on "admissible"). `depends-on` stays the authoritative
-  source; `blocked` is always derived from it. **For the opaque half**, the Architect removes it by hand
-  (`label_remove` — `item_unblock` itself refuses to clear an opaque-reference block, reporting "ready,
-  needs an explicit call" instead) once the upstream has shipped, recording what resolved it beneath the
-  field (the reference itself is never edited out) — the one place discretion legitimately touches
-  `blocked`.
+  source; `blocked` is always derived from it. **For the opaque half**, the Architect clears it through
+  `item_unblock`'s own explicit-intent arguments — `externalResolved: true` together with a non-empty
+  `resolvedBy` prose string, required TOGETHER; either alone does nothing, and with neither the tool's
+  ordinary refusal ("ready, needs an explicit call") is unchanged — once the upstream has shipped. The
+  internal-dependency check always runs first and is never bypassed by the flag: any bare-iid dependency
+  still open is refused by name regardless of `externalResolved`. On a successful explicit clear the tool
+  itself records `resolvedBy` on the item as a durable note (the reference itself is never edited out) —
+  the one place discretion legitimately touches `blocked`. **The Architect MUST NOT set `externalResolved`
+  on its own inference** — this server is pinned to one project and cannot read the referenced item, so the
+  assertion may only rest on an explicit statement from the user, quoted verbatim in `resolvedBy`. Absent
+  that statement, the Architect parks at `status::awaiting-answer` and escalates, exactly as any other
+  ambiguity.
 * A stage the project never routes through stays *available*, not *used* — don't send a Task through it
   without an explicit Architect decision.
 
