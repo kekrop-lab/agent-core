@@ -52,6 +52,10 @@ every read/compute-only job at all.
   bash shebang, needs `git`.
 * `shipped-commands-vs-hooks-test` (#315) — oracle checking every fenced bash block in shipped command
   files against every wired PreToolUse hook; had no §4 entry until #331 found the gap.
+* `shipped-commands-preprocessor-test` (#425, defect #424) — oracle checking the raw markdown text of
+  every shipped command file for a `!` immediately followed by a backtick, the sequence Claude Code's
+  slash-command preprocessor expands as a bash-execution directive while loading the file, before its
+  body is ever read as instructions.
 * `mine-severity-test` (#220, matcher #219) — oracle for `tooling/mine-severity.cjs`.
 * `milestone-reconcile-outcome-test` (#347) — oracle for `tooling/milestone-reconcile-outcome.cjs` (the
   "milestoned but not merged" decision rules `workflow.md` §12 step 8 applies, concrete case #339).

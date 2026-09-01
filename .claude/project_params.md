@@ -401,6 +401,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: every shipped bash block in core/commands/*.md and tooling/commands/*.md passes every Bash-matcher PreToolUse hook ($TESTED_FILES command file(s), $TOTAL_BLOCKS bash block(s) checked)"
   },
   {
+    "job": "shipped-commands-preprocessor-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/shipped-commands-preprocessor.test.sh"
+    ],
+    "successSignature": "OK: no shipped command file in core/commands/*.md or tooling/commands/*.md contains a preprocessor-triggering bang-backtick sequence ($TESTED_FILES command file(s) checked)"
+  },
+  {
     "job": "mcp-gitlab-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -728,7 +739,7 @@ Task numbers and the one-line why behind each job — history, not read by any c
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`

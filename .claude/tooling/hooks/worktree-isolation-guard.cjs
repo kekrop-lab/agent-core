@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.9 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.10 — do not edit here; open a task in agent-core
 /*
  * worktree-isolation-guard — a PreToolUse hook on the Bash tool (Task #356).
  * `.claude/field-notes.md` §7 already states the rule in prose: more than

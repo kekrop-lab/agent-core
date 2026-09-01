@@ -114,7 +114,7 @@ step calls MCP tools directly — no `glab`/`curl`, no Bash tool:
    zero unresolved threads, no closing keyword, the explicit full sha) still applies unchanged, and
    `mr_merge` reads that sha and un-drafts the MR itself inside the same call — nothing to compose by
    hand.
-4. **`mr_merge` succeeds:** report "Merged MR !`<iid>` (chore/agent-core-`<TAG>` -> default branch)."
+4. **`mr_merge` succeeds:** report "Merged MR `!<iid>` (chore/agent-core-`<TAG>` -> default branch)."
 5. **`mr_merge` refuses:** report its refusal verbatim, naming the failing leg. The common case is the
    `pipeline` leg — GitLab creates a fresh MR's pipeline asynchronously, and this sync's own pipeline
    may still be running when this step runs. Unlike the old hand-rolled recipe, this step never polls
