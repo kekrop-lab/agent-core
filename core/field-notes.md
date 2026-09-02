@@ -1,10 +1,14 @@
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
-Every GitLab operation an agent performs goes through the MCP server (`tooling/mcp-gitlab/`,
-`docs/mcp-gitlab.md`): a role never assembles a `glab`/`curl`/GraphQL call by hand, and an operation
-with no matching tool is an escalation (each role's own identity fail-stop step), never grounds to
-assemble one anyway. **Before treating a tool's absence from the prompt as that escalation, measure the
+A role reaches GitLab one of two ways, never a third improvised one: through the MCP server
+(`tooling/mcp-gitlab/`, `docs/mcp-gitlab.md`) for anything it composes itself, or by running one of a
+project's own small, explicitly declared set of scripts that reach GitLab on their own account
+(`docs/mcp-gitlab.md`'s threat-model paragraph; which scripts, and their credential boundary, a
+project's own `project_params.md`, "Release & versioning"). A role never hand-assembles a
+`glab`/`curl`/GraphQL call itself, and an operation neither the MCP nor a declared script covers is an
+escalation (each role's own identity fail-stop step), never grounds to assemble one anyway. **Before
+treating a tool's absence from the prompt as that escalation, measure the
 channel first — a name simply not yet in the prompt is not the same fact as a dead server process; see
 §11's `ToolSearch`-then-`health` rule.** It is a mandatory read before any tracker mutation, any git
 operation, or the first potentially long-running or filesystem-wide shell command of a session
@@ -72,12 +76,15 @@ shell mechanics that applies to any tool-call argument or file an agent writes, 
 
 ## 6. `glab`/token/identity discipline
 
-The MCP server resolves its own host and holds its own credential for its process lifetime — a role
-never assembles a `GITLAB_TOKEN` export or a `glab` invocation, and the shell-level traps this section
-used to document (host resolution from cwd, the token not persisting between shell calls) do not exist
-in that path (the retired mechanics are in `docs/gitlab-field-lessons.md`). What remains here is
-behavioural, not a CLI mechanic — it binds a human at a terminal, an escape-hatch shell script, and the
-orchestrating session's own occasional `glab` use alike:
+The MCP server resolves its own host and holds its own credential for its process lifetime; a project's
+own small, explicitly declared script channel resolves its own credential the same way, independently,
+when a role runs one of those scripts (a project's own `project_params.md`, "Release & versioning",
+records which scripts and under what boundary). Neither path has a role itself typing a `GITLAB_TOKEN`
+export or a `glab` invocation, and the shell-level traps this section used to document (host resolution
+from cwd, the token not persisting between shell calls) do not exist in either path (the retired
+mechanics are in `docs/gitlab-field-lessons.md`). What remains here is behavioural, not a CLI mechanic —
+it binds a human at a terminal, an escape-hatch shell script, and the orchestrating session's own
+occasional `glab` use alike:
 
 * **`glab auth login` / `glab config set token` are destructive to every other concurrent session.**
   The glab config file is user-global, shared machine state — it is NOT scoped to a repo checkout or a
@@ -470,3 +477,12 @@ loaded-at-startup registry; there is no hot-reload or file watch mechanism.
   `.claude/`, reasonably expects new behaviour, and gets the old one with no signal explaining why. It
   affects every tool in the family, not only the one that prompted this — a policy change, a new
   refusal, a fixed bug, all of it stays inert until restart.
+* **The identical session-start caveat applies to a `PreToolUse`/`PostToolUse` hook and to
+  `.claude/settings.json` itself, not only to the MCP server above.** A session's own Bash tool calls run
+  through whichever hooks `.claude/settings.json` wired in AT THAT SESSION'S OWN START; a hook file
+  edited, or `.claude/settings.json` re-pointed, mid-session takes effect only for a session that starts
+  AFTER the change lands, never for the one that made it. Proving a just-edited hook's own verdict
+  therefore means invoking the hook script directly as a subprocess, feeding it the same stdin JSON shape
+  a real `PreToolUse` call would — never editing the hook/`settings.json` and re-testing through the live
+  Bash tool in the same session, which would still be running the pre-edit hook (or none at all, if the
+  hook was newly wired) and would silently pass a change that has not actually taken effect yet.

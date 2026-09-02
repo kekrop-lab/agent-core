@@ -160,7 +160,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.0.11    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.0.12    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -324,7 +324,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — six hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — thirteen hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
@@ -755,9 +755,12 @@ server), and a command that reads a PAT file under the secrets directory. Each r
 cover a real working tree, and the credential half of that is `tooling/git-credential-agent.sh`'s job, not
 this hook's. There is no session-type exemption, on purpose: a `PreToolUse` hook's payload carries no
 field identifying a sub-session in the first place, so there was nothing to carve an interactive session
-out with even if that were wanted. The only bypass is a human running the command by hand, in a genuinely
-external terminal — pasting it back into the session with `!` still goes through the Bash tool and is
-still denied.
+out with even if that were wanted. This hook, and its sibling script-execution guard, catch confusion and
+drift — not a session that deliberately works around them, which no heuristic over shell text can catch;
+the boundary that actually holds is the credential a script authenticates with (see
+[`docs/mcp-gitlab.md`](docs/mcp-gitlab.md)'s "The fence" section for the full threat model). The only
+AGENT-COMPOSED bypass is a human running the command by hand, in a genuinely external terminal — pasting
+it back into the session with `!` still goes through the Bash tool and is still denied.
 
 ### The human gates are already there
 

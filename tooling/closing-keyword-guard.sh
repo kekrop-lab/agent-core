@@ -228,6 +228,14 @@
 # found. Prints a single OK line and exits 0 on a clean scan, including the
 # degenerate case of zero commits in range — but that OK line always names
 # which channel(s) were actually scanned, never an unqualified "OK".
+#
+# Classified hybrid (ci + agent), Task #445 — CI runs the commit-channel
+# scan unconditionally on every consumer's MR pipeline (CI-dominant), but
+# the MR title/description channel is ALSO the Architect's own local
+# slash-command / manual pre-merge check (the architect.pat/agent.pat
+# fallback above), for the description channel this project's CI job
+# cannot cover. Neither path alone is the whole story; do not flatten this
+# to ci-only. See docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

@@ -18,8 +18,7 @@
 # The end-to-end cases below use a plain http.createServer() fixture
 # standing in for the GitLab REST surface the tool actually calls (the
 # Tasks list, a Task's notes list, and a single note GET/PUT) — the same
-# idiom tests/mcp-gitlab-*.test.sh and
-# tests/backfill-dispatch-windows-transport.test.sh already use for a
+# idiom tests/mcp-gitlab-*.test.sh already use for a
 # script with no real GitLab to talk to. The fake server and the tool
 # under test run in TWO SEPARATE processes (the fixture inside this file's
 # own Node runner, the tool spawned as a child) — no
@@ -59,10 +58,8 @@ RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
 # all on the Node source below (field-notes.md §3's "a python -c inside
-# double quotes lets the shell eat backtick syntax" trap, sidestepped the
-# same way tests/backfill-dispatch-windows-transport.test.sh's own runner
-# is). TARGET_PATH/SCHEMA_PATH are handed in via environment variables
-# instead.
+# double quotes lets the shell eat backtick syntax" trap). TARGET_PATH/
+# SCHEMA_PATH are handed in via environment variables instead.
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 

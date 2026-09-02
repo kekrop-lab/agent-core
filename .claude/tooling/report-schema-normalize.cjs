@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.10 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
 // report-schema-normalize.cjs — detects, reports, and (on request) removes
 // keys a finalized kekrop-task-report/1 execution-report note carries that
 // its own schema level does not define.

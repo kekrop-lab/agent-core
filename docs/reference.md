@@ -437,7 +437,7 @@ the layer to the consumer, idempotently:
     the unrecognized `-v` variable; real gawk's `BINMODE` only affects the DOS/Windows port). Marker
     matching itself tolerates a CRLF-stored file the same way the `.gitlab-ci.yml` block's matching
     does, so a Windows-edited consumer does not accumulate a second block per sync.
-* `.claude/settings.json` — ten hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — thirteen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
   whose message carries a closing keyword; PreToolUse `commit-identity-guard.cjs` (#376) on the `Bash`
@@ -446,13 +446,17 @@ the layer to the consumer, idempotently:
   `Bash` matcher — denies a dispatched role's checkout/switch/stash/reset/branch -f on the shared
   checkout; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
   (#273) on the `Read|Write|Edit|Glob|Grep` matcher — the file-tool sibling of `gitlab-fence.cjs`'s own
-  secrets-path leg, wired on the identical condition; SessionStart `architect-default.txt` with
-  no matcher; SessionStart `version-check.cjs` on the
-  `startup` matcher) pointing at the vendored `.claude/tooling/hooks/` paths, PLUS the top-level
-  `subagentStatusLine`
+  secrets-path leg, wired on the identical condition; PreToolUse `git-bans-guard.cjs` on the `Bash`
+  matcher — denies repointing the push remote, credential-shaped arguments, force-push, and `--no-verify`;
+  PreToolUse `vendored-file-write-fence.cjs` on the `Write|Edit` matcher — denies hand edits to
+  vendored files; PreToolUse `script-allowlist-guard.cjs` on the `Bash` matcher — denies running a
+  `tooling/`/`.claude/tooling/` script whose header lacks a `Classified agent-facing`/`Classified
+  hybrid` marker; SessionStart `architect-default.txt` with no matcher; SessionStart
+  `version-check.cjs` on the `startup` matcher) pointing at the vendored `.claude/tooling/hooks/`
+  paths, PLUS the top-level `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the ten hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the thirteen hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and

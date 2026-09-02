@@ -115,6 +115,11 @@
 #      `fetchWindow()` reintroduced), and that it resolves with a genuinely
 #      partial accumulation — never throws — when its own maxPages bound is
 #      exhausted before the true end.
+#  15. release_list (#429)     — 150 Releases across two pages, the newest
+#      list-shaped reader added to this server: proves it follows the SAME
+#      convention every other reader above does (full pagination by
+#      default, via restPaginated), rather than the single-unpaginated-page
+#      shape #330 exists to catch.
 #
 # Usage: sh tests/mcp-gitlab-pagination.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -133,7 +138,7 @@ MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab"
 TOOLS_DIR="$MCP_DIR/tools"
 
 for f in milestone-list.cjs milestone-items.cjs pipeline-jobs.cjs pipeline-list.cjs \
-  variable-list.cjs work-item-list.cjs comments-list.cjs mr-list.cjs labels-ensure.cjs; do
+  variable-list.cjs work-item-list.cjs comments-list.cjs mr-list.cjs labels-ensure.cjs release-list.cjs; do
   [ -f "$TOOLS_DIR/$f" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/$f" >&2; exit 1; }
 done
 [ -f "$MCP_DIR/gitlab.cjs" ] || { echo "ERROR: gitlab.cjs not found at $MCP_DIR/gitlab.cjs" >&2; exit 1; }
@@ -167,6 +172,7 @@ const workItemList = require(path.join(toolsDir, 'work-item-list.cjs'));
 const commentsList = require(path.join(toolsDir, 'comments-list.cjs'));
 const mrList = require(path.join(toolsDir, 'mr-list.cjs'));
 const labelsEnsure = require(path.join(toolsDir, 'labels-ensure.cjs'));
+const releaseList = require(path.join(toolsDir, 'release-list.cjs'));
 const { MANDATORY_LABEL_NAMES } = require(path.join(mcpDir, 'labels.cjs'));
 const { restPaginated, GitlabRequestError } = require(path.join(mcpDir, 'gitlab.cjs'));
 
@@ -306,6 +312,15 @@ const fillerLabels = range(100, (i) => ({ name: 'filler-label-' + i, color: '#00
 const mandatoryLabelObjs = MANDATORY_LABEL_NAMES.map((name) => ({ name, color: '#000000', description: '' }));
 const labelsFixture = fillerLabels.concat(mandatoryLabelObjs);
 
+// #429 — release_list, the newest list-shaped reader (GET .../releases).
+const releasesFixture = range(150, (i) => ({
+  tag_name: 'v0.0.' + (i + 1),
+  name: 'v0.0.' + (i + 1),
+  description: 'release notes ' + i,
+  released_at: '2026-08-01T00:00:00.000Z',
+  created_at: '2026-08-01T00:00:00.000Z',
+}));
+
 const requestedPages = {
   milestoneList: [],
   milestoneItems: [],
@@ -316,6 +331,7 @@ const requestedPages = {
   comments: [],
   mrList: [],
   labels: [],
+  releaseList: [],
 };
 
 const server = http.createServer((req, res) => {
@@ -375,6 +391,7 @@ const server = http.createServer((req, res) => {
   if (pathname === prefix + '/issues') return servePaginated(workItemsFixture, 'workItemList');
   if (pathname === prefix + '/merge_requests') return servePaginated(mergeRequestsFixture, 'mrList');
   if (pathname === prefix + '/labels') return servePaginated(labelsFixture, 'labels');
+  if (pathname === prefix + '/releases') return servePaginated(releasesFixture, 'releaseList');
 
   return json(404, { message: 'not found in stub: ' + method + ' ' + pathname });
 });
@@ -857,6 +874,26 @@ async function main() {
     );
   }
 
+  // =====================================================================
+  // Case 15 (#429): release_list
+  // =====================================================================
+  {
+    const res = await releaseList.handler({});
+    assertTrue('release-list-ok', res.isError === false, JSON.stringify(res));
+    const payload = payloadOf(res);
+    assertTrue('release-list-count', payload.releases.length === 150, 'got ' + payload.releases.length);
+    assertTrue(
+      'release-list-has-last',
+      payload.releases.some((r) => r.tagName === 'v0.0.150'),
+      'v0.0.150 (only reachable via page 2) is missing',
+    );
+    assertTrue(
+      'release-list-page2-requested',
+      requestedPages.releaseList.includes(2),
+      'stub never received page=2 (' + JSON.stringify(requestedPages.releaseList) + ')',
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -866,10 +903,10 @@ async function main() {
   }
   console.log(
     'OK: all mcp-gitlab-pagination.test.sh cases passed (milestone_list/milestone_items/pipeline_jobs/' +
-      'pipeline_list/variable_list/work_item_list/comments_list/mr_list/labels_ensure each proven to walk to a ' +
-      'real second page, a guard-exhaustion refusal for pipeline_jobs, pipeline_list\'s bounded-by-default ' +
-      'window (#355/#368) returning rows instead of throwing while an explicit maxPages still reaches the true ' +
-      'end, restPaginated\'s own guard-exhaustion contract pinned directly, ' +
+      'pipeline_list/variable_list/work_item_list/comments_list/mr_list/labels_ensure/release_list each proven ' +
+      'to walk to a real second page, a guard-exhaustion refusal for pipeline_jobs, pipeline_list\'s ' +
+      'bounded-by-default window (#355/#368) returning rows instead of throwing while an explicit maxPages ' +
+      'still reaches the true end, restPaginated\'s own guard-exhaustion contract pinned directly, ' +
       'restPaginated (#343) proven to walk to the real end of a list even when the server caps each page ' +
       'below the requested per_page, via GitLab\'s own X-Next-Page header rather than a page-length inference, ' +
       'and restPaginated\'s own opts.onExhaustion:\'return\' mode (#368) proven to share that identical ' +

@@ -195,6 +195,11 @@
 // not define) -- except a write-verify mismatch is itself a hard stop, see
 // above; 2 usage error (bad/missing flags, --check combined with --write,
 // --help).
+//
+// Classified agent-facing, Task #445 -- the Architect's own report-
+// maintenance tool (task-close.md); carries the same architect.pat/
+// agent.pat resolution as the release-checklist scripts; not wired into
+// any CI job. See docs/decisions/tooling-execution-contexts.md.
 
 'use strict';
 

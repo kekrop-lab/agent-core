@@ -110,6 +110,20 @@
 # actually reads (a discussion object's "notes" array, a single note object)
 # — not a substitute for a real parser on arbitrary JSON.
 #
+# Re-confirmed capability-by-capability, Task #435 (not by name, by what each
+# side can actually express): `mr_thread_create` covers plain and
+# inline-anchored (DiffNote) creation, sourcing `position` from the MR's own
+# `diff_refs` exactly as this script's --new-path/--new-line mode does, and
+# asserts the same `type: "DiffNote"` invariant 5 checks; `mr_thread_reply`
+# covers this script's --discussion-id reply mode; both run gitlab.cjs's own
+# mandatory post-write `verify` on every call, so invariants 1-4 apply
+# unconditionally rather than only when a caller remembers to ask. The only
+# mode with no MCP counterpart is --verify-existing, which is not itself an
+# operation a role ever needs — it exists to demonstrate that the mandatory
+# verify above is not vacuous, and the MCP tools do not need a demonstration
+# mode for a check they already always run. Outcome: keep, unchanged from the
+# human-only classification below.
+#
 # Dependencies: sh, curl, coreutils (mktemp, dd, od, cmp, tr), grep -E, sed,
 # awk. No jq/python/yq.
 #

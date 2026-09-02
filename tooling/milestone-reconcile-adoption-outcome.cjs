@@ -70,6 +70,11 @@
  * `MISSING: <reason>`, `NO-ENTRY-NEEDED: <reason>` or
  * `REQUIRES-ENTRY: <reason>`. The caller has already fetched the notes;
  * this module never talks to GitLab directly.
+ *
+ * Classified agent-facing, Task #445 — pure logic sibling of
+ * tooling/milestone-reconcile-adoption.sh, invoked only from it; never run
+ * standalone with GitLab access. See
+ * docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

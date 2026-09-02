@@ -8,7 +8,10 @@
 # adds, withPermissionFloorHint. #361 extends this same file with the two
 # tools closing the one remaining no-tool-at-all gap: pipeline_cancel/
 # job_cancel (field-notes.md §9's "cancel any superseded pipelines" line had
-# no tool to perform it with). Same shape and spirit as
+# no tool to perform it with). #427 extends this same file with job_play
+# (child of the #426 audit) — the confirmed gap that actually blocked the
+# v2.0.11 release cut: playing a manual job (`when: manual`, e.g.
+# `sync-instructions`) had no tool at all. Same shape and spirit as
 # tests/mcp-gitlab-misc.test.sh: deliberately at the repository ROOT,
 # outside every vendored layer (core/, tooling/, stack/*) — nothing here is
 # added to .claude/instructions.yml and the drift manifest does not grow.
@@ -80,6 +83,18 @@
 #       GitLab instance, not invented — see pipeline-cancel.cjs's/
 #       job-cancel.cjs's own headers. Refused, naming the status found,
 #       never forwarded as success.
+#   #427's job_play:
+#     - happy path: a "manual" job is played (the precheck GET reports
+#       "manual", the play POST is reached and its "pending" response is
+#       returned).
+#     - an ALREADY-terminal job (precheck GET reports "success") is refused,
+#       naming that exact state, and the play POST is never even reached
+#       (checked against requestLog) — proving this is a real precondition
+#       check, not a silent success.
+#     - a nonexistent id (precheck GET 404s) is refused, GitLab's own
+#       not-found message reported verbatim.
+#     - a non-integer id is refused before any network call at all, same
+#       shape as job_cancel's own precondition refusal above.
 #
 # Usage: sh tests/mcp-gitlab-missing-ops.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -143,6 +158,7 @@ let pipelineRetryReceived = false;
 let jobRetryReceived = false;
 let pipelineCancelReceived = false;
 let jobCancelReceived = false;
+let jobPlayReceived = false;
 
 // The variable created via variable_set's own CREATE branch is stored here
 // so its post-write verify re-fetch (performVerification's own automatic
@@ -395,6 +411,27 @@ const server = http.createServer((req, res) => {
       return send(201, { id: 803, name: 'build', status: 'success', web_url: 'w-job-803' });
     }
 
+    // ---- #427: job_play -------------------------------------------------------
+
+    // Happy path — the precheck GET reports "manual" (playable).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/900') {
+      return send(200, { id: 900, name: 'sync-instructions', status: 'manual', web_url: 'w-job-900' });
+    }
+    if (req.method === 'POST' && p === '/api/v4/projects/1/jobs/900/play') {
+      jobPlayReceived = true;
+      return send(200, { id: 900, name: 'sync-instructions', status: 'pending', web_url: 'w-job-900' });
+    }
+    // Already-terminal — the precheck GET reports "success"; the handler
+    // must refuse WITHOUT ever reaching the play POST below (there is no
+    // route registered for it, and requestLog is checked directly).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/901') {
+      return send(200, { id: 901, name: 'build', status: 'success', web_url: 'w-job-901' });
+    }
+    // Nonexistent id — the precheck GET itself 404s.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/902') {
+      return send(404, { message: '404 Job Not Found' });
+    }
+
     return send(404, { message: 'not found in stub: ' + req.method + ' ' + p });
   });
 });
@@ -534,6 +571,15 @@ async function main() {
     assertTrue('job_cancel-shape', parsed.id === 800 && parsed.status === 'canceled', 'job_cancel did not report the cancelled job: ' + jobCancelRes.content[0].text);
   }
 
+  // #427: job_play happy path — precheck GET reports "manual" (playable),
+  // the play POST is reached and its "pending" response is returned.
+  const jobPlayRes = await callOk('job_play', 'job-play.cjs', { jobId: 900 });
+  assertTrue('job_play-received', jobPlayReceived, 'job_play success case never reached the stub POST play');
+  if (jobPlayRes) {
+    const parsed = JSON.parse(jobPlayRes.content[0].text);
+    assertTrue('job_play-shape', parsed.id === 900 && parsed.status === 'pending', 'job_play did not report the played job: ' + jobPlayRes.content[0].text);
+  }
+
   // ---- Precondition refusals — no network call at all ----------------------
 
   const beforeBadKeyGet = requestLog.length;
@@ -569,6 +615,10 @@ async function main() {
   const beforeJobCancelBadId = requestLog.length;
   await callRefused('job_cancel-bad-id', 'job-cancel.cjs', { jobId: 0 });
   assertTrue('job_cancel-bad-id-no-network', requestLog.length === beforeJobCancelBadId, 'a bad jobId should refuse before any network call, but a request was made');
+
+  const beforeJobPlayBadId = requestLog.length;
+  await callRefused('job_play-bad-id', 'job-play.cjs', { jobId: 0 });
+  assertTrue('job_play-bad-id-no-network', requestLog.length === beforeJobPlayBadId, 'a bad jobId should refuse before any network call, but a request was made');
 
   const beforeTagDeleteEmpty = requestLog.length;
   await callRefused('tag_delete-empty-name', 'tag-delete.cjs', { name: '' });
@@ -705,6 +755,28 @@ async function main() {
     );
   }
 
+  // #427: job_play — an already-terminal job (precheck GET reports
+  // "success") is refused, naming that exact status, and the play POST is
+  // NEVER reached — there is no stub route for it, so requestLog itself
+  // proves the precondition check ran instead of a silent success.
+  const beforeJobPlayTerminal = requestLog.length;
+  const jobPlayTerminalRes = await callRefused('job_play-terminal', 'job-play.cjs', { jobId: 901 });
+  if (jobPlayTerminalRes) {
+    assertTrue('job_play-terminal-names-status', jobPlayTerminalRes.content[0].text.indexOf('success') !== -1, 'job_play refusal did not name the actual status found: ' + jobPlayTerminalRes.content[0].text);
+  }
+  assertTrue(
+    'job_play-terminal-no-play-post',
+    requestLog.slice(beforeJobPlayTerminal).every((r) => !(r.method === 'POST' && r.path === '/api/v4/projects/1/jobs/901/play')),
+    'job_play must never POST play against an already-terminal job — not a silent success',
+  );
+
+  // A nonexistent id — the precheck GET itself 404s, same asToolResult ->
+  // refused-tool-result path every other tool in this family already uses.
+  const jobPlayMissingRes = await callRefused('job_play-nonexistent', 'job-play.cjs', { jobId: 902 });
+  if (jobPlayMissingRes) {
+    assertTrue('job_play-nonexistent-verbatim', jobPlayMissingRes.content[0].text.indexOf('404 Job Not Found') !== -1, 'job_play did not report GitLab\'s own not-found message verbatim: ' + jobPlayMissingRes.content[0].text);
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -721,7 +793,8 @@ async function main() {
       'reported verbatim, variable_set never echoing its own secret value (success path + write-error ' +
       'raw-body-withheld path + verification-mismatch path), job_retry\'s new-id-vs-old-id contract, and ' +
       'pipeline_cancel/job_cancel\'s precheck-then-act contract — an already-terminal pipeline/job is ' +
-      'refused, naming the actual status, with the cancel POST never reached)\n',
+      'refused, naming the actual status, with the cancel POST never reached; job_play\'s identical ' +
+      'precheck-then-act contract for a manual job)\n',
   );
 }
 

@@ -54,6 +54,10 @@
 # NEVER LOGS, NEVER WRITES. No diagnostic below ever prints the token value
 # itself, not even on the refusal paths — only the file path and the host
 # that were rejected.
+#
+# Classified agent-facing, Task #445 — every role's own documented push
+# recipe (field-notes.md §7, identical for every role); never run by CI,
+# never a human-only step. See docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

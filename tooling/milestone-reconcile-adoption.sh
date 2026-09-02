@@ -217,6 +217,11 @@
 # either fails, or on any precondition/request/parse failure. A stale "EXTRA"
 # anchor (present in the file, not recorded "requires-entry") is reported but
 # never affects the exit status — see "Which direction(s) block" above.
+#
+# Classified agent-facing, Task #445 — the Architect's own release-checklist
+# step 8 (workflow.md §12, task-close.md); architect.pat/agent.pat local
+# slash-command resolution above; not wired into any CI job. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

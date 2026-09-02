@@ -323,6 +323,11 @@
 # and the non-blocking "no-diff decisions" list never affect this); 1 when
 # any blocking list is non-empty, or on any precondition/request/parse
 # failure.
+#
+# Classified agent-facing, Task #445 — the Architect's own release-checklist
+# step 7 (workflow.md §12, task-close.md); architect.pat/agent.pat local
+# slash-command resolution above; not wired into any CI job. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

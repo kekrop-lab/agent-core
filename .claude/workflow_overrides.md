@@ -159,10 +159,12 @@ Two deltas to the vendored checklist:
   milestone-sourced notes. In practice (as done at the `v1.11.0` cut): assemble and review the release
   notes first (the substance of step 9), then create the tag and this project's own Release **together**,
   in one call to the Releases API (`POST projects/:id/releases`, which creates the annotated tag object and
-  the Release atomically) rather than a separate `git tag -a` followed by a later Release creation. This is
-  the same reordering the vendored text already applies to the no-Release-host case, recorded here because
-  the mechanism forcing it on THIS project (the CI job reading its own private Release synchronously with
-  the tag pipeline) is newer than the checklist and not implied by anything else in it.
+  the Release atomically) rather than a separate `git tag -a` followed by a later Release creation. The
+  vendored checklist's own step 7/9 text now states this exact ordering directly, for the Release-host case
+  as well as the no-Release-host one — recorded here not because it is unimplied by the checklist any more,
+  but because this project's release route always goes through a Release-host (this branch of the checklist
+  is never skipped) and `scripts/publish-release.sh` is the concrete mechanism that depends on the private
+  Release existing by tag-pipeline time.
 
 * **A green `revendor-rehearsal` CI job is a precondition for cutting the tag (#392).** That job (`.gitlab-ci.yml`,
   `verify` stage, every MR pipeline) runs the real `bootstrap.sh` against a scratch target seeded from local

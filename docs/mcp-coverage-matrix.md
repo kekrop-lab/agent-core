@@ -235,7 +235,7 @@ real, and it is most of the job. What still has no MCP path:
 | **Closing a Task or an Issue** | `item_close` is broken (§6.2). #276 was closed through `glab` for exactly this reason | `not-closed` — see #286 |
 | Deleting a tag or a Release | the v2.0.0 withdrawal needed it; only `tag_create` / `release_create` existed | `closed` (#288) — `tag_delete`/`release_delete`, Architect-only, report GitLab's own refusal (e.g. a protected-tag rule) verbatim rather than translating it. Test: `tests/mcp-gitlab-missing-ops.test.sh` |
 | Project CI/CD variables | §6.4; release-path operation | `closed` (#288) — see §6.4 |
-| Protected branches / tags configuration | one-off provisioning | `out-of-scope` unless #282 rules otherwise |
+| Protected branches / tags configuration | one-off provisioning | `closed` (#430) — `protected_branches_list`/`protected_tags_list`, READ, every role's reach (not Architect-only); no create/update/delete for protected refs, a deliberate scope boundary, not a gap |
 | Pipeline / job retry | `pipeline_get`, `job_log` read; nothing retried | `closed` (#288) — `pipeline_retry`/`job_retry`, Architect-only; `job_retry`'s own header documents that GitLab returns a NEW job id, unlike `pipeline_retry`'s unchanged pipeline id. Test: `tests/mcp-gitlab-missing-ops.test.sh` |
 
 **Therefore the standing "do not pull `master` into the orchestrating session's own checkout" constraint

@@ -175,7 +175,7 @@
     },
     "legacyAnswersUnrecoverable": {
       "type": "boolean",
-      "description": "Additive, optional (#350 rework r1) — present and true ONLY on a report migrated from the OLD pre-#350 prose format whose adoptionEntryText/followUpsText could not be recovered (the note carried literally one of the two paragraph markers, never both — a shape report_finalize's own required-both write path can never produce). Set exactly once, by scripts/migrate-report-adoption-followups.cjs, for exactly the notes it refuses to convert; report_get surfaces it explicitly so a null adoptionEntryText/followUpsText here reads as \"answers unrecoverable, legacy shape\" rather than being indistinguishable from \"no answer was ever recorded\". Absent (never false) on every other report."
+      "description": "Additive, optional (#350 rework r1) — present and true ONLY on a report migrated from the OLD pre-#350 prose format whose adoptionEntryText/followUpsText could not be recovered (the note carried literally one of the two paragraph markers, never both — a shape report_finalize's own required-both write path can never produce). Set exactly once, by a one-off migration run directly against this project's own already-existing reports (never vendored to any consumer, and retired once it had run), for exactly the notes it refused to convert; report_get surfaces it explicitly so a null adoptionEntryText/followUpsText here reads as \"answers unrecoverable, legacy shape\" rather than being indistinguishable from \"no answer was ever recorded\". Absent (never false) on every other report."
     },
     "outcome": {
       "type": ["object", "null"],
@@ -189,7 +189,7 @@
     },
     "corrections": {
       "type": "array",
-      "description": "Additive, optional (#344) — absent entirely on a report predating report_correct_mined_fields, no schema version bump. One entry per report_correct_mined_fields call, appended, never rewritten or removed.",
+      "description": "Additive, optional (#344) — absent entirely on a report predating report_correct_mined_fields, no schema version bump. One entry per report_correct_mined_fields OR report_correct_authored_text call (#447 — a distinct tool sharing this same array for adoptionEntryText/followUpsText corrections), appended, never rewritten or removed.",
       "items": {
         "type": "object",
         "required": ["at", "reason", "fields"],

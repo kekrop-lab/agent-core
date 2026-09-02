@@ -108,6 +108,11 @@
 #
 # Requires: bash, git, sha256sum, awk, sort, mktemp (same as bootstrap.sh),
 # plus node when the `tooling` layer is selected (settings.json merge).
+#
+# Classified vendoring-engine, Task #445 — the single vendoring entry point
+# every trampoline (CI button or `/sync-instructions`) calls; never named as
+# something a role invokes directly on its own. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 

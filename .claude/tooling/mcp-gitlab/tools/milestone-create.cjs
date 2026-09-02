@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.10 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-create.cjs — creates a project milestone (#257's own
  * Scope line).

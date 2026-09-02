@@ -343,7 +343,7 @@ function parseIdentityTable(text) {
   const addPair = (username, email) => {
     if (!username || !email) return;
     if (/[<>]/.test(username) || /[<>]/.test(email)) return; // unfilled `<...>` placeholder
-    const key = username + ' ' + email;
+    const key = username + '\0' + email;
     if (seen.has(key)) return;
     seen.add(key);
     pairs.push({ username, email });

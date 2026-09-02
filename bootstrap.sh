@@ -1194,19 +1194,106 @@ for LAYER in "${LAYER_ARR[@]}"; do
          esac; then
       # Frontmatter file (SKILL.md / agents/<role>.md): the header goes
       # immediately AFTER the closing '---' — frontmatter must stay first or
-      # the skill/agent loaders break.
-      awk -v header="$HEADER" '
-        NR == 1 { print; in_fm = 1; next }
-        in_fm && /^---$/ { print; print header; in_fm = 0; next }
-        { print }
-      ' "$RAW_TMP" > "$DEST_ABS"
+      # the skill/agent loaders break. Locate the closing '---' with a plain
+      # bash read loop, then split with head/tail, rather than awk (#446):
+      # `awk` is not guaranteed 8-bit clean — on busybox/mawk (the alpine:3.20
+      # image every consumer's own `sync-instructions` CI job runs on) a NUL
+      # byte inside a record terminates it early, so a NUL anywhere in the
+      # file's body is delivered as a stray line feed instead of being copied
+      # byte-for-byte. `grep -n` was tried here first and rejected: GNU grep
+      # buffers a read-ahead chunk and, whenever that chunk contains a NUL
+      # anywhere in it (not merely on the matched line), silently switches to
+      # "Binary file ... matches" instead of printing the line number — even
+      # with `-m2` — so it cannot be trusted to find the closing delimiter on
+      # a file whose BODY (past the delimiter) later carries a NUL. The read
+      # loop below only ever consumes lines up to and including the closing
+      # delimiter (it `break`s the instant it finds it), so it never reaches
+      # any NUL the body might carry — the loop's plain `$LINE = "---"`
+      # string comparison never depends on 8-bit-clean handling either.
+      # `head`/`tail` are plain byte-counted copies (they split on '\n' the
+      # same way regardless of any NUL elsewhere in the stream) and stay
+      # byte-transparent for the actual content copy.
+      CLOSE_LINE=0
+      FM_MARKER_COUNT=0
+      while IFS= read -r FM_LINE || [ -n "$FM_LINE" ]; do
+        CLOSE_LINE=$((CLOSE_LINE + 1))
+        if [ "$FM_LINE" = "---" ]; then
+          FM_MARKER_COUNT=$((FM_MARKER_COUNT + 1))
+          [ "$FM_MARKER_COUNT" -eq 2 ] && break
+        fi
+      done < "$RAW_TMP"
+      if [ "$FM_MARKER_COUNT" -lt 2 ]; then
+        # No closing '---' found by EOF — matches the old awk's own fallback
+        # (`in_fm` stays 1 through EOF, the header line is never printed):
+        # deliver the file unstamped rather than appending the header at EOF.
+        # Not expected to fire for the files that actually reach this branch
+        # (SKILL.md / agents/<role>.md always close their frontmatter) — the
+        # one known never-closes case, a `.yml`/`.yaml` CI job fragment, is
+        # excluded from this branch entirely by the case check above.
+        cat "$RAW_TMP" > "$DEST_ABS"
+      else
+        # `head -n "$CLOSE_LINE"` is a byte-counted copy — it never ADDS a
+        # newline the source didn't have. When the closing '---' is also the
+        # file's own LAST byte with no trailing '\n', that copy ends
+        # mid-line and the header lands concatenated onto it
+        # (`---HEADERLINE`) instead of starting on its own line — a genuine
+        # regression against the replaced `awk` construct, whose `print`
+        # always terminates every record it emits regardless of the
+        # source's own trailing-newline state (#446 review round 1).
+        # Materialize the head copy first so its own last byte can be
+        # inspected, then newline-terminate it explicitly whenever it does
+        # not already end in one. Deliberately does NOT check via a raw
+        # `$(tail -c1 "$HEAD_TMP")` capture: bash command substitution
+        # silently DROPS embedded/trailing NUL bytes (confirmed empirically
+        # — `bash: warning: command substitution: ignored null byte in
+        # input`), so a NUL last byte would read back as an EMPTY capture —
+        # indistinguishable from the case where the last byte genuinely IS a
+        # newline and `$(...)` stripped it — and get silently (and wrongly)
+        # treated as already newline-terminated (#446 review round 2). `od`
+        # instead renders the byte as plain ASCII hex TEXT, never the raw
+        # byte itself, so the value captured into a shell variable here is
+        # always an ordinary printable string regardless of which byte tail
+        # read; this comparison is sound for every byte value, including
+        # 0x00 and 0x0a.
+        HEAD_TMP="$(mktemp)"
+        head -n "$CLOSE_LINE" "$RAW_TMP" > "$HEAD_TMP"
+        {
+          cat "$HEAD_TMP"
+          [ "$(tail -c1 "$HEAD_TMP" | od -An -tx1 | tr -d ' \n')" = "0a" ] || printf '\n'
+          printf '%s\n' "$HEADER"
+          tail -n "+$((CLOSE_LINE + 1))" "$RAW_TMP"
+        } > "$DEST_ABS"
+        rm -f "$HEAD_TMP"
+      fi
     elif head -n1 "$RAW_TMP" | grep -q '^#!'; then
       # Executable (tooling/*.sh, tooling/hooks/*.cjs): the shebang MUST stay
-      # on line 1, so the header goes on line 2.
-      awk -v header="$HEADER" '
-        NR == 1 { print; print header; next }
-        { print }
-      ' "$RAW_TMP" > "$DEST_ABS"
+      # on line 1, so the header goes on line 2. Byte-transparent split (#446,
+      # same `awk`-is-not-8-bit-clean reasoning as the frontmatter branch
+      # above): `head -n1` and `tail -n +2` are plain byte-counted copies —
+      # they split on '\n' regardless of any NUL elsewhere in the file — so a
+      # source file's NUL byte (the actual case: `commit-identity-guard.cjs`,
+      # one NUL in a string literal) survives the stamping intact instead of
+      # being delivered as a line feed.
+      # Same no-trailing-newline gap as the frontmatter branch above (#446
+      # review round 1): if the WHOLE FILE is exactly one line (the shebang,
+      # nothing else) with no trailing '\n', `head -n1` does not add one
+      # either, and the header would land glued directly onto the shebang
+      # (`#!/bin/shHEADERLINE`) instead of starting on line 2.
+      # Same last-byte check (and the same NUL-safety reasoning) as the
+      # frontmatter branch above — a raw `$(tail -c1 "$HEAD_TMP")` capture
+      # would silently drop a NUL last byte and misread it as already
+      # newline-terminated (#446 review round 2); `od` renders the byte as
+      # ASCII hex text instead, so the capture is sound for 0x00 and 0x0a
+      # alike.
+      HEAD_TMP="$(mktemp)"
+      head -n1 "$RAW_TMP" > "$HEAD_TMP"
+      {
+        cat "$HEAD_TMP"
+        [ "$(tail -c1 "$HEAD_TMP" | od -An -tx1 | tr -d ' \n')" = "0a" ] || printf '\n'
+        printf '%s\n' "$HEADER"
+        tail -n +2 "$RAW_TMP"
+      } > "$DEST_ABS"
+      rm -f "$HEAD_TMP"
     else
       { printf '%s\n' "$HEADER"; cat "$RAW_TMP"; } > "$DEST_ABS"
     fi
@@ -1857,6 +1944,20 @@ const VENDORED_FILE_WRITE_FENCE = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/vendored-file-write-fence.cjs"',
   statusMessage: 'vendored-file-write-fence (deny a hand Write/Edit of a .claude/instructions.yml-listed file; fix lands in core/ or stack/<name>/)',
 };
+// script-allowlist-guard.cjs (#438) — wired UNCONDITIONALLY, same reasoning
+// as WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE
+// above: it has nothing to do with MCP adoption either way (it reads a
+// target script's own Classified header marker directly off disk, never a
+// glab/curl/secrets-path concern), so there is no "adopted the replacement"
+// condition to gate on. Fires for EVERY session — see that hook's own
+// header comment for the full allowlist rationale and its own stated,
+// unclosed hole (a deliberate wrapper script or a hand-piped shell).
+const SCRIPT_ALLOWLIST_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/script-allowlist-guard.cjs"',
+  statusMessage: 'script-allowlist-guard (deny running a tooling/ script not Classified agent-facing/hybrid)',
+};
 const GITLAB_FENCE = {
   type: 'command',
   shell: 'bash',
@@ -2148,7 +2249,7 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
-// Snapshot the hooks section before the eight upserts below, so the final log
+// Snapshot the hooks section before the nine upserts below, so the final log
 // line can say the truth: whether any hook entry actually changed, as
 // opposed to only the notification keys further down (see the hooksChanged
 // comparison at the bottom of this script).
@@ -2162,6 +2263,7 @@ upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDEN
 upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE_ISOLATION_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
+upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized

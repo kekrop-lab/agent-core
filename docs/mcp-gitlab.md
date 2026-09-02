@@ -293,6 +293,17 @@ the `Bash` tool (`.claude/settings.json`, wired by `bootstrap.sh` the same way a
 `bash-host-guard.cjs`), closes that gap — in **every** session, the interactive Architect session
 included, not only a dispatched one:
 
+**The threat model, stated plainly, before the mechanics below:** this fence — and the sibling
+script-execution guard, `tooling/hooks/script-allowlist-guard.cjs`, whose own header carries the
+identical statement in full — catches confusion and drift: a role that misread an instruction, a
+script run out of its intended context, a new script nobody has declared yet. Neither catches a
+session that deliberately works around it, and neither can: a wrapper script that runs a fenced
+command in turn is not detectable by heuristics over shell text. The boundary that actually holds is
+the credential — a script classified for CI or for a human at a terminal fails when run from a session
+because it has no token, not because a hook refused it (`project_params.md` §9's per-script credential
+mapping records exactly which scripts that boundary covers, and which are deliberately
+session-reachable by design).
+
 * **Any `glab` invocation is denied outright**, regardless of arguments or wrapping — every operation
   this project needs already has an `mcp__mcp-gitlab-<role>__*` counterpart (see "Tool allowlisting per
   role" above for the naming scheme; the refusal message itself names the specific tool families to use).
@@ -401,21 +412,39 @@ That reveals only the file's existence and location — already documented in pl
 `project_params.md` §7 — never its content; the two tools that CAN return content, `Read` and `Grep`,
 are the ones this hook closes.
 
-**Escape hatch — one, and it is manual.** The only INTENDED bypass is a human running the command by hand,
-in a genuinely EXTERNAL terminal — outside Claude Code entirely. The agent may compose the command as text
-and hand it over; the human pastes it into their own shell and reads whatever the command needs
-themselves. Two things follow directly from that, each one a way to get this wrong:
+**Escape hatch for a one-off operation neither the MCP nor a declared script covers — manual, and the
+only AGENT-COMPOSED one.** The route is a human running the command by hand, in a genuinely EXTERNAL
+terminal — outside Claude Code entirely. The agent may compose the command as text and hand it over; the
+human pastes it into their own shell and reads whatever the command needs themselves. Two things follow
+directly from that, each one a way to get this wrong:
 
 * Pasting the same command back into the session with the `!` prefix still goes through the Bash tool and
   is still denied — correctly, that is not the escape hatch.
-* The agent never observes an escape-hatch call's raw output; it learns the outcome from the human, or by
-  re-reading state through the MCP afterward.
+* The agent never observes this path's raw output; it learns the outcome from the human, or by re-reading
+  state through the MCP afterward.
 
 A server-side `gitlab_raw` passthrough (an arbitrary API call, Architect-only, logged) was considered and
 **rejected**: an escape hatch reachable *by an agent* is a hole in the exact door this Issue builds, and
 restricting it to one role would itself be enforced by the very policy layer it exists to route around.
-The manual path costs a human's attention per use, which is the correct price for an operation the MCP
-does not yet cover — and the pressure that gets the missing tool added, rather than routed around.
+The manual path costs a human's attention per use, which is the correct price for a one-off operation
+neither the MCP nor a declared script covers — and the pressure that gets the missing tool added, rather
+than routed around. **This is not the only route past the fence, only the only agent-composed one** — the
+declared script channel is routine, not a last resort: two of this project's own release-checklist steps
+(`workflow.md` §12, steps 2 and 8, via `tooling/merge-gate-legs.sh` and `tooling/milestone-reconcile.sh`)
+go through it as a matter of course. See the next paragraph for the boundary that actually governs it.
+
+**The hooks above are a helpful early error message, not the real boundary, for the CI-only/hybrid
+scripts under `tooling/` and `scripts/` that reach GitLab outside this MCP server entirely (Task #436).**
+`gitlab-fence.cjs`/`gitlab-secrets-file-fence.cjs` deny a command *shape*, which a rule can always be
+worked around; a script that authenticates with a masked+protected CI/CD variable and carries no
+PAT-file fallback (`scripts/publish-release.sh`'s `PUBLIC_PUBLISH_TOKEN`, `scripts/contract-check.cjs`'s
+`CONTRACT_CHECK_TOKEN`) cannot run from any session regardless of what any hook allows or denies — the
+missing credential is a property of the system, not a rule a hook enforces. Where a script's CI
+credential is instead deliberately session-reachable (`tooling/sync-instructions.sh`,
+`tooling/closing-keyword-guard.sh`'s MR title/description channel — both fall back to
+`.claude/secrets/gitlab/architect.pat`/`agent.pat`), that is the documented local/Architect-manual
+counterpart to the CI path, not a gap; see `project_params.md` §9's per-script credential mapping and
+`docs/decisions/tooling-execution-contexts.md` for the full accounting.
 
 See `tests/hook-tokenizers.test.sh` for the table-driven oracle (extended by #259, and again by the
 #259 rework r1 cases documented above, alongside its two siblings) and `.claude/project_params.md` §4
@@ -463,8 +492,31 @@ the read half `mr_thread_reply`/`mr_thread_resolve` need for their `discussionId
 
 **Branch operations:** `branch_create`, `branch_get`, `branch_delete`; `branch_compare`.
 
+**Protected-ref operations (#430, READ — not Architect-only):** `protected_branches_list` (`GET
+.../protected_branches`: pattern/name, push/merge access levels, `allow_force_push`), `protected_tags_list`
+(`GET .../protected_tags`: pattern/name, `create_access_levels`). Both paginate to the end
+(`restPaginated`, same `maxPages` escape hatch as `milestone_list`); a project with no protected refs
+configured returns an empty list from either, never an error. Reading who may push to a protected
+branch/tag exposes no credential, unlike a CI/CD-variable read, so both names sit in `READ_TOOLS`, every
+role's own reach, not `ARCHITECT_ONLY_TOOLS` — and strictly read-only: no create/update/delete for
+protected refs exists anywhere in this family; changing who may push to a protected branch is its own,
+separate, security-boundary Task if it is ever wanted.
+
 **Tag and release operations:** `tag_create`, `tag_delete`; `release_create`, `release_delete` (deletes
-only the Release object, never the underlying tag — call `tag_delete` separately for that).
+only the Release object, never the underlying tag — call `tag_delete` separately for that); `release_update`
+(#428, Architect-only, same authority as the two above — edits an ALREADY-published Release's `description`
+and/or `name` only, `PUT .../releases/:tag_name`, never `released_at`/`milestones`/asset links and never
+the underlying tag. Precheck-then-act, same shape as `job_play`/`job_cancel`: a GET against the same
+endpoint first, refusing NAMING THE TAG when no Release exists for it — this tool never creates one as a
+side effect, the deliberate mirror of `release_create`'s own refuse-on-existing-tag rule); `release_get`/
+`release_list` (#429, READ — unlike every other tool in this family, reachable by every role, not
+Architect-only: reading a published Release exposes nothing an execution role could not already read
+from the Releases page. `release_get` reads one Release by tag name, refusing NAMING THE TAG when none
+exists for it — the same precheck shape as `release_update`, but the module's own read, not a mutation
+precondition — and keeps an ABSENT Release distinct from a Release whose `description` happens to be the
+empty string: the latter returns normally, `description: ""` included. `release_list` lists every
+Release this project holds, paginating to the complete set by default like every other list-shaped
+reader in this server).
 
 **Milestone operations:** `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`,
 `milestone_rename`, `milestone_close`.
@@ -479,7 +531,13 @@ pipeline/job, only act on already-finished work. Each reads the target's CURRENT
 refuses, naming the actual status found, when it is already terminal — never a silent success — before
 ever issuing the cancel `POST`; a nonexistent id 404s at that same precheck. One pipeline or one job per
 call, by explicit id — no "cancel every pipeline on the branch", no cascade, no automation; the decision
-to cancel stays the human's/Architect's).
+to cancel stays the human's/Architect's); `job_play` (#427, Architect-only, same authority as the tools
+immediately above — plays one manual/scheduled job, `POST .../jobs/:job_id/play`, the confirmed gap that
+blocked the v2.0.11 release cut: `job_retry` is not a substitute, it 403s "Job is not retryable" against
+a job that never ran. Same precheck-then-act shape as `job_cancel`: refuses, naming the actual status
+found, when the job is not currently `manual`/`scheduled`, before ever issuing the `POST`. Does NOT
+expose GitLab's own `job_variables_attributes` input — a deliberate decision recorded in the tool
+module's own header, not a default; add it only once a real caller in this repository names the need).
 
 **Project CI/CD variable operations (#288, Architect-only):** `variable_list` (values omitted — see its
 own header), `variable_get` (one named key, including its value), `variable_set` (create-or-update; the
@@ -552,7 +610,14 @@ genuinely has nothing to mine; an omitted argument or an empty object are both r
 accepted as "nothing to mine"); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
 ALREADY-finalized report: appends one entry to the report's own `corrections` array recording `at`
 (server-stamped), the caller's `reason`, and both the superseded `from` and new `to` value for every
-field touched — never a silent overwrite; refuses against a report still in draft).
+field touched — never a silent overwrite; refuses against a report still in draft); `report_correct_authored_text`
+(#447 — a DISTINCT tool from `report_correct_mined_fields` immediately above, for `adoptionEntryText`/
+`followUpsText` specifically: those two are authored prose, not a mined computation over tracker history,
+so they get their own tool rather than stretching the "mined fields" one to cover them — see
+`core/task-close.md`'s Data Principles for the reasoning. Appends to the SAME `corrections` array, the
+same `{at, reason, fields: {from, to}}` shape, via the same shared write mechanism; refuses against a
+report still in draft, a missing/empty `reason`, or a `fields` object that is missing, empty, or names a
+key other than `adoptionEntryText`/`followUpsText`).
 
 Validation rules and the access-control matrix (which roles may call which tools, boundary checks on
 label names, legal status transitions) are DATA defined in `tooling/mcp-gitlab/policy.cjs` — the single
@@ -561,6 +626,15 @@ source for the business rules that gate them. The matrix is actually ENFORCED by
 target tool's handler ever runs (#334) — before that, this data existed but nothing on the live call
 path consulted it, so this section previously overstated the point by conflating "the rules are defined
 here" with "the rules are enforced here".
+
+**What is NOT covered by a tool (#439).** The families above are the covered surface; the answer to "what
+still is not" lives in `.claude/project_params.md`'s own `script-api-facts` fenced block, not here — a
+declared, mechanically-checked row per script under `tooling/`/`scripts/` that reaches this project's own
+GitLab API directly, naming the endpoints, the credential, and WHY no tool covers it (a structural reason
+that will never change, or a genuine gap another Task is tracking). `scripts/check-script-api-facts-drift.cjs`
+fails the pipeline the moment a script starts reaching the API without a matching entry, or an existing
+entry's declared execution context drifts from that script's own `Classified` header marker (#445) — see
+that checker's own header for the full model, never restated here (`core/workflow.md` §8).
 
 ## Lifetime and recovery
 

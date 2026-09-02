@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.10 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.

@@ -50,7 +50,12 @@
 #      refused for a non-Architect role by the default-deny posture. #361
 #      extends this same section with pipeline_cancel/job_cancel, the same
 #      shape as pipeline_retry/job_retry already carry via
-#      ARCHITECT_ONLY_TOOLS — refused for coder, allowed for architect.
+#      ARCHITECT_ONLY_TOOLS — refused for coder, allowed for architect. #427
+#      extends it again with job_play, the identical shape; #428 extends it
+#      once more with release_update, the identical shape beside
+#      release_create/release_delete. #429 extends it with release_get/
+#      release_list — the OPPOSITE shape: READ, not Architect-only, so both
+#      are proven reachable via READ_TOOLS instead.
 #   8. ARCHITECT_ONLY_TOOLS consistency (#257 review, MR !282, Major
 #      finding): checkArchitectOnlyToolsConsistency fails in BOTH
 #      directions -- a listed name reachable by a non-Architect role, and a
@@ -327,6 +332,15 @@ assert_contains "routing: runner allowed branch_get (reads)" '"ok":true' "$CLI_O
 run_cli coder pipeline_list
 assert_contains "routing: coder allowed pipeline_list (reads)" '"ok":true' "$CLI_OUT"
 
+# #429's release_get/release_list -- READ, not Architect-only (deliberately
+# diverging from release_create/release_update/release_delete right beside
+# them): reachable by every role via READ_TOOLS, proven here with Runner,
+# the most restricted role, the same way branch_get is proven just above.
+run_cli runner release_get '{"tagName":"v1.0.0"}'
+assert_contains "routing: runner allowed release_get (reads)" '"ok":true' "$CLI_OUT"
+run_cli runner release_list
+assert_contains "routing: runner allowed release_list (reads)" '"ok":true' "$CLI_OUT"
+
 run_cli coder branch_create '{"name":"x"}'
 assert_contains "routing: coder refused branch_create (Architect-only)" '"ok":false' "$CLI_OUT"
 assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
@@ -346,6 +360,26 @@ run_cli architect pipeline_cancel '{"pipelineId":1}'
 assert_contains "routing: architect allowed pipeline_cancel" '"ok":true' "$CLI_OUT"
 run_cli architect job_cancel '{"jobId":1}'
 assert_contains "routing: architect allowed job_cancel" '"ok":true' "$CLI_OUT"
+
+# #427's job_play — Architect-only, same authority as job_retry/job_cancel/
+# pipeline_retry/pipeline_cancel right beside it: a non-Architect role is
+# refused by the same default-deny posture, the Architect is allowed.
+run_cli coder job_play '{"jobId":1}'
+assert_contains "routing: coder refused job_play (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect job_play '{"jobId":1}'
+assert_contains "routing: architect allowed job_play" '"ok":true' "$CLI_OUT"
+
+# #428's release_update — Architect-only, same authority as
+# release_create/release_delete/tag_create: a non-Architect role is refused
+# by the same default-deny posture, the Architect is allowed.
+run_cli coder release_update '{"tagName":"v1.0.0","description":"x"}'
+assert_contains "routing: coder refused release_update (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect release_update '{"tagName":"v1.0.0","description":"x"}'
+assert_contains "routing: architect allowed release_update" '"ok":true' "$CLI_OUT"
 
 # =====================================================================
 # 10. Routing for #254's execution-report/park/comment tools: report_get

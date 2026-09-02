@@ -36,6 +36,10 @@
  * defect (a broken vendor, a target left mid-migration), not an ordinary
  * negative result — it is left to fail loud with Node's own exception
  * rather than caught and downgraded to a soft skip.
+ *
+ * Classified vendoring-engine, Task #445 — a library required only by
+ * apply.sh's own embedded node scripts; travels with apply.sh, never
+ * invoked standalone. See docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

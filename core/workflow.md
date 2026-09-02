@@ -114,10 +114,13 @@ Task with no parent does not trigger the sweep.
 
 ## 3. Status Lifecycle, Ownership & Handoff **(referenced by number — keep)**
 
-**Ownership.** The **Architect** is the ONLY role that creates/deletes/re-parents/re-prioritizes
-Issues and Tasks, creates labels, creates branches from Tasks, creates/renames/closes/assigns
-milestones (§12), and changes any `status::*`. This is scoped to the project you are working in — outside
-it, the rule narrows further and binds the Architect too (§7's cross-project boundary).
+**Ownership.** The **Architect** is the ONLY role that creates/re-parents/re-prioritizes Issues and
+Tasks, creates labels, creates branches from Tasks, creates/renames/closes/assigns milestones (§12), and
+changes any `status::*`. This is scoped to the project you are working in — outside it, the rule
+narrows further and binds the Architect too (§7's cross-project boundary). **There is deliberately no
+deletion authority for an Issue or a Task, for anyone, ever** — closing (with its status-label sweep),
+re-parenting, and the `blocked` family already cover every legitimate reason to retire one
+(`docs/decisions/workflow.md` §3 records the argument).
 
 **Status lifecycle** — the default stages, in order (`provision-tracker.sh` creates these; a project
 using a different set or route records it in `project_params.md`/`workflow_overrides.md` §3):
@@ -180,11 +183,10 @@ Closing is not a row: it is the terminal step above, and stays legal from whiche
 route treats as its last one before close — this table only bounds movement between stages while a Task
 stays open.
 
-**Mechanical check.** `tooling/check-status-transitions.cjs` reads a Task's `resource_label_events` and
-reports, without mutating: any `status::*` transition outside the table; a Task carrying two `status::*`
-at once; and a `handoff::done`/`handoff::answered` removed with no accompanying `status::*` label event
-(the coupled mechanic below, broken). A `null`-label event (an anonymized deleted/renamed label,
-`field-notes.md` §1) is reported as unclassifiable, never silently skipped. Exits non-zero on any finding.
+**Mechanical check.** `tooling/check-status-transitions.cjs` audits a Task's status-label history
+against the table above and the handoff coupling below, without mutating anything — see its own header
+comment for exactly what it flags, including its treatment of an anonymized label event
+(`field-notes.md` §1).
 
 **Handoff (`handoff::done`).** An execution role signals a finished step by **ADDING** `handoff::done` to
 its own Task — never removing it, never touching any other label. The set of Tasks carrying it is the
@@ -193,13 +195,12 @@ Architect's inbox. Acting on a handoff is a **single coupled action**: verify th
 for the park state** — set on an answer, read against `status::awaiting-answer`, removed only coupled
 with the resume (§11's comment-channel section has the full mechanic).
 
-**Label mutation mechanic (CRITICAL — additive/subtractive only).** Labels are mutated via the MCP
-tools named below: **`handoff_signal`** (execution role, add); **`status_transition`**
-(Architect, remove+add coupled); **`label_add`**/**`label_remove`** (Architect only, selective).
-**`labels_ensure`** takes no arguments and only creates missing label *definitions* from a fixed
-vocabulary. A human at a bare terminal, or an agent outside
-Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented escape hatch
-(`docs/gitlab-field-lessons.md`) only because the MCP path is unreachable there.
+**Label mutation mechanic (CRITICAL — additive/subtractive only, never a full-set replacement).**
+Labels move only through `handoff_signal`, `status_transition`, `label_add`/`label_remove`, and
+`labels_ensure` — see each tool's own description for who may call it and exactly what it does. A human
+at a bare terminal, or an agent outside Claude Code's session, has no MCP tool and keeps `glab`/REST as
+a documented escape hatch (`docs/gitlab-field-lessons.md`) only because the MCP path is unreachable
+there.
 
 ## 4. Branch per Task
 
@@ -345,12 +346,12 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   stale the instant a later merge lands; the check has meaning only run at merge time, by the merging
   role. A host offering merged-results pipelines or merge trains can enforce this leg instead; plain
   GitLab CE cannot, so it falls to the three-state recording below like any other leg.
-* **Merge gate — ALL of:** green MR pipeline (counting only when that pipeline actually runs the cheap
-  leg, §5 — a pipeline that never compiles or tests is not a green leg whatever colour it shows) **+**
-  `review::approved` (where the route includes review) **+** `qa::passed` (where it includes QA) **+**
-  zero unresolved threads **+** the branch still carrying the default branch's current tip (above). The
-  expensive tier (§5) is deliberately absent from a task-branch pipeline and its absence never weakens
-  this leg — it belongs at the release checkpoint (§12) instead.
+* **Merge gate.** `mr_merge` (Architect-only) is the gate — see its own description for the exact legs
+  it enforces, its refusal-on-first-failing-leg behavior, and its un-draft-then-merge act; it does not
+  cover the branch-currency leg above, checked separately. A green pipeline counts only when it actually
+  ran the cheap leg (§5) — a pipeline that never compiles or tests is not green whatever colour it shows.
+  The expensive tier (§5) is deliberately absent from a task-branch pipeline and never weakens this gate
+  — it belongs at the release checkpoint (§12) instead.
 * **Red MR pipeline — the fix loop, bounded.** The Architect does not stop to ask: it diagnoses (job
   log, inline Code Quality findings, the project's per-pipeline report archive where one is named),
   fixes, reruns, repeats to green, then proceeds to the merge gate — the same autonomy the notification
@@ -378,10 +379,21 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   **Recommended default: both ON** — the accepted cost is that a single unresolved thread blocks the
   merge outright, and a sub-session that ends its turn without resolving its own thread leaves a merge
   the Architect must clear deliberately. A project leaving either OFF records that deviation and its
-  reason in `project_params.md` ("Merge strategy"). `tooling/merge-gate-legs.sh` reads a project's live
-  settings (these two, plus default-branch protection and whether the host deletes a merged source
-  branch) and reports, leg by leg, which are platform-enforced vs. resting on discipline, with the
-  compensating manual step for each one that is off — run it whenever this posture needs re-checking.
+  reason in `project_params.md` ("Merge strategy").
+* **Re-checking this posture against the live host draws on two MCP reads plus one script — the raw
+  data and the interpretation are two different jobs, not one tool duplicating another.**
+  `project_settings_get` (Architect-only) returns the six raw `GET /projects/:id` fields behind the two
+  settings above plus whether the host deletes a merged source branch: raw values, no interpretation.
+  `protected_branches_list` (READ — not Architect-only) returns the same push/merge access-level arrays
+  the single-branch `GET .../protected_branches/<branch>` endpoint would, for every protected-branch
+  rule on the project in one call — filter its result by name for the branch actually in question;
+  `branch_get` still answers neither leg, reading a different endpoint that returns only a bare
+  `protected` boolean. Between the two, the raw data behind all four legs is now reachable without
+  `glab`. What neither one performs — and what `tooling/merge-gate-legs.sh` still exists for — is the
+  leg-by-leg ENFORCED/DISCIPLINE-ONLY interpretation, `--accept-discipline` reconciliation against this
+  project's own recorded deviations, and a CI-wireable exit code. Run `project_settings_get` and/or
+  `protected_branches_list` for a fast raw-value check; run the script for the interpreted report,
+  whenever this posture needs re-checking, including at §12's own release-checkpoint re-check.
 * **Merge strategy** (merge commit vs. squash, and whether the source branch is deleted on merge) is a
   project fact (`project_params.md`, "Merge strategy"). The **`mr_merge`** MCP tool reads the merge sha
   and reports whether the source branch was removed — the Architect never composes the merge call by
@@ -549,6 +561,15 @@ Claude Code's session, has no MCP tool and keeps `glab`/REST as a documented esc
   and is not covered — nobody reads a shipped script as a contract, the consumer just runs it, so a
   tracker number in its comments costs the consumer nothing and gives the maintainer real defect
   provenance instead.
+* **Mechanics belong to whatever implements them** — an MCP tool, a `PreToolUse` hook, a CI job, a
+  script. **Instructions own intent**: why a step exists, when it applies, who performs it. An
+  instruction points at the implementation; it does not restate how the implementation works. Where a
+  rule is mechanically enforced, the enforcement is the source of truth and the instruction says what
+  the enforcement is *for* — never the reverse: a rule an instruction itself defines (a status graph, a
+  label vocabulary) stays written out in full even where a tool also happens to enforce it, since the
+  tool is downstream of the instruction there, not the other way around. The scope is deliberately wider
+  than any one implementation kind — a false claim about what a *hook* covers is exactly as much a
+  violation as one about a tool.
 
 ## 9. Agent Identities **(referenced by number — keep; read by every `agents/<role>.md` loader)**
 
@@ -593,70 +614,68 @@ session.
 ## 10. Claude Code Hooks & Session Hygiene **(referenced by number — keep)**
 
 * **One session = one role** (`manifesto.md` §8) — handoff only through Tasks.
-* **`session-hygiene.cjs`** (PreToolUse, `Skill`) **denies** a `Skill` call when the transcript already
-  carries a different role's `[Claude Log | <Role>]` banner. A dispatched sub-session loads its role by
-  **reading** `SKILL.md` instead of invoking `Skill` for this reason — it shares the dispatching
-  session's transcript lineage.
+* **`session-hygiene.cjs`** (PreToolUse, `Skill`) enforces "one session = one role" (above) on the
+  interactive `Skill`-invocation path. A dispatched sub-session never calls `Skill` at all — it loads its
+  role by **reading** `SKILL.md` instead — so this hook never fires for it (see "Boundary vs. detector"
+  below for what covers that path instead). Mechanics: the hook's own header comment.
 * **`architect-default.txt`** (SessionStart) prints the default-interactive-role banner.
 * **`version-check.cjs`** (SessionStart, `startup`) warns — never blocks — when the vendored pin is
   behind agent-core's latest tag.
-* **`glab-identity.cjs`** (PreToolUse, `Bash`) **denies** a `glab` invocation with no inline
-  `GITLAB_TOKEN` in the same command string, so a forgotten inline export is stopped before it runs
-  under the ambient shared identity. Allows the token-free local-inspection forms (`--version`,
-  `--help`, `config get`). Fails open on any unexpected payload.
-* **`bash-host-guard.cjs`** (PreToolUse, `Bash`) **denies** an unscoped MSYS-root walk (`find /`,
-  `find /proc`, `cd / && find .`) — Git-for-Windows maps `/proc/registry*` onto the live Windows
-  registry, so an unscoped walk can run near-indefinitely. Fires only on `win32`; fails open otherwise
-  and on any unexpected payload.
-* **`gitlab-fence.cjs`** (PreToolUse, `Bash`) **denies**, in every session, a `glab` invocation, a
-  `curl`/`wget` call reaching the project's GitLab host, and any command referencing a path under the
-  secrets directory — every such operation has an `mcp__mcp-gitlab-<role>__*` counterpart instead.
-  Wired only when the target has a committed `.mcp.json` naming a determinable GitLab host; otherwise a
-  previously-wired entry is actively removed (`project_params.md` §8 records the armed state).
+* **`glab-identity.cjs`** (PreToolUse, `Bash`) denies a `glab` invocation carrying no inline credential
+  of its own, so a forgotten export never silently runs under the ambient shared identity
+  (`field-notes.md` §6). Fails open on any unexpected payload. Mechanics: the hook's own header comment.
+* **`bash-host-guard.cjs`** (PreToolUse, `Bash`, Windows only) denies the unscoped filesystem walk that
+  Git-for-Windows' MSYS layer maps onto the live Windows registry (`field-notes.md` §10). Fails open off
+  Windows and on any unexpected payload. Mechanics: the hook's own header comment.
+* **`gitlab-fence.cjs`** (PreToolUse, `Bash`) denies, in every session, every raw route to GitLab this
+  project's MCP tools already cover instead — `glab`, a `curl`/`wget` reaching the project's host, and
+  any reference to a path under the secrets directory. Wired only when the target has a committed
+  `.mcp.json` naming a determinable GitLab host; otherwise a previously-wired entry is actively removed
+  (`project_params.md` §8 records the armed state). Mechanics: the hook's own header comment and
+  `docs/mcp-gitlab.md`.
 * **`gitlab-secrets-file-fence.cjs`** (PreToolUse, `Read|Write|Edit|Glob|Grep`) closes the same
-  secrets-path property on the harness's own file tools, following the real filesystem (relative paths,
-  `..`, symlinks) rather than a literal-string match. Wired on the same condition as `gitlab-fence.cjs`.
-  A bare `Glob` with no path override enumerating a PAT file's *path* (never its content) is a known,
-  accepted gap.
-* **`commit-message-guard.cjs`** (PreToolUse, `Bash`) **denies** a `git commit` whose statically-known
-  new message (`-m`/`-F`/bundled `-am`) carries a closing-keyword reference next to an item reference —
-  the commit-time counterpart of §6/§7's merge-time checks. Does not resolve
-  `-C`/`-c`/`--reuse-message`/`--reedit-message`/`--fixup` or an editor-based commit to text. Wired
-  unconditionally.
-* **`commit-identity-guard.cjs`** (PreToolUse, `Bash`) **denies** a `git commit` whose statically-known
-  `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` are missing, or set to
-  a username/email pair not actually recorded together in `project_params.md` §7's own agent-identity
-  table — read from that file live, at check time, never a second hand-copied list. The commit-time
-  mechanical counterpart of the prose-only "export these before every commit" instruction every
-  execution role's own agent-def already carries. Wired unconditionally.
-* **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) **denies** a dispatched execution role's own
-  `git checkout`/`switch`/`stash`/`reset`, or a force-moving `branch -f`/`--force`, run against the
-  shared main checkout rather than a worktree of its own. Never fires for the Architect's own
-  interactive session (reuses the same banner scan as `session-hygiene.cjs` to identify the active
-  role). Wired unconditionally.
-* **`git-bans-guard.cjs`** (PreToolUse, `Bash`) **denies**, unconditionally: `git remote set-url` (a
-  shared `.git/config` mis-pointing every worktree's push credential), and the same `git config
-  [--replace-all] remote.<name>.url`/`pushurl` SET, which reaches that same shared state through a
-  different subcommand spelling (a plain read, e.g. `git config --get remote.<name>.url`, stays
-  allowed); a credential-shaped argument
-  (`://<user>:<secret>@`) anywhere on a `git` command line, including a `-c remote.<name>.url=`/
-  `-c remote.<name>.pushurl=` value — detected by SHAPE alone, never by reading a real secret; `git push
-  --force`/`-f`/`--force-with-lease`/a force-moving `+<refspec>`; and `--no-verify` (`git commit`'s own
-  `-n` alias included, `git push` excluded since its own `-n` means `--dry-run`) on `git commit`/
-  `git push`. The force-push and `--no-verify` legs are legitimate only with the user's explicit
-  permission, which this hook cannot see — it refuses unconditionally and states that the permission is
-  exercised as a separate action in the user's own terminal, never inferred from surrounding text. A
-  sibling of `worktree-isolation-guard.cjs` (branch state) and `commit-identity-guard.cjs` (commit
-  attribution), not a merge into either — its own subject (the network and bypassing this project's own
-  gates) is disjoint from both, and unlike `worktree-isolation-guard.cjs` it fires for every session, not
-  only a dispatched execution role. Wired unconditionally.
-* **`vendored-file-write-fence.cjs`** (PreToolUse, `Write|Edit`) **denies** a `Write` or `Edit` call
-  whose `file_path` names a path `.claude/instructions.yml` lists — the harness's own file-tool
-  counterpart to the drift guard, stopping a hand edit to a vendored file before it ever lands rather
-  than only reporting the resulting drift after the fact. `.claude/instructions.yml` itself, and every
-  project-owned neighbour under `.claude/` it does not list, stay freely editable. Fails open on an
-  absent, unreadable or unparsable manifest, and on any unexpected payload. Wired unconditionally.
-* These twelve are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+  secrets-path property on the harness's own file tools. Wired on the same condition as
+  `gitlab-fence.cjs`. A bare, path-less `Glob` still enumerating a PAT file's own *path* (never its
+  content) is a known, accepted gap (see "Classification" below). Mechanics: the hook's own header
+  comment.
+* **`commit-message-guard.cjs`** (PreToolUse, `Bash`) denies a `git commit` whose statically-known new
+  message carries a closing-keyword reference next to an item reference — the commit-time counterpart of
+  §6/§7's merge-time checks. Known gap: a message composed indirectly (reused, re-edited, or typed into
+  an external editor) is not resolved to text. Wired unconditionally. Mechanics: the hook's own header
+  comment.
+* **`commit-identity-guard.cjs`** (PreToolUse, `Bash`) denies a `git commit` whose author/committer
+  identity is missing, or not a pair actually recorded together in `project_params.md` §7's own
+  agent-identity table (read live, at check time) — the mechanical counterpart of the prose-only "export
+  identity before every commit" instruction every execution role's own agent-def already carries. Wired
+  unconditionally. Mechanics: the hook's own header comment.
+* **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) denies a dispatched execution role's own
+  branch-mutating git commands run against the shared main checkout rather than a worktree of its own.
+  Never fires for the Architect's own interactive session (identifies the active role the same way
+  `session-hygiene.cjs` does). Wired unconditionally. Mechanics: the hook's own header comment.
+* **`git-bans-guard.cjs`** (PreToolUse, `Bash`) denies, unconditionally, in every session: repointing the
+  shared push remote, a credential-shaped argument anywhere on a `git` command line (detected by shape
+  alone, never by reading a real secret), a force-push, and `--no-verify`. The force-push and
+  `--no-verify` legs are legitimate only with the user's own explicit, separately-exercised permission,
+  which this hook cannot see, so it refuses unconditionally regardless. A sibling of
+  `worktree-isolation-guard.cjs` (branch state) and `commit-identity-guard.cjs` (commit attribution), not
+  a merge into either — its own subject (the network, and bypassing this project's own gates) is disjoint
+  from both, and unlike `worktree-isolation-guard.cjs` it fires for every session. Mechanics: the hook's
+  own header comment.
+* **`vendored-file-write-fence.cjs`** (PreToolUse, `Write|Edit`) denies a `Write`/`Edit` whose target path
+  is one `.claude/instructions.yml` lists — the file-tool counterpart to the drift guard, stopping a hand
+  edit before it lands rather than only reporting the resulting drift afterward. Fails open on an absent
+  or unparsable manifest. Wired unconditionally. Mechanics: the hook's own header comment.
+* **`script-allowlist-guard.cjs`** (PreToolUse, `Bash`) turns the script channel into an ALLOWLIST rather
+  than a denylist: a script invocation resolving directly under a `tooling`/`.claude/tooling` directory is
+  denied unless that script's own header carries a `Classified agent-facing`/`Classified hybrid` marker —
+  a script with no marker at all, or one classified `human-only`/`ci-only`/`vendoring-engine`, is denied,
+  including a script this hook has simply never heard of. Catches confusion and drift (a role that misread
+  an instruction, a script run out of its own context, a new undeclared script); does NOT catch a session
+  that deliberately writes a wrapper around a fenced script or pipes one into a shell by hand — that hole
+  cannot be closed by heuristics over shell text, the same concession `gitlab-fence.cjs`'s own header
+  already makes for shell-variable expansion. Fails open on a missing/throwing shared module. Wired
+  unconditionally. Mechanics: the hook's own header comment.
+* These thirteen are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any project-specific hook beyond them is recorded in `project_params.md` ("Project-specific
   hooks"), including what it blocks.
 
@@ -1077,8 +1096,8 @@ the manual `/clear`-per-role flow stays valid.
 * **Checklist, in order:**
   1. cut branch `chore/release-v<X.Y.Z>` from the default branch — **Architect**
   2. actualize the README and every version-referencing document, and re-check the merge-gate
-     enforcement states (`project_params.md`) against what the host actually answers (§6), via
-     `project_settings_get` where available (Architect-only)
+     enforcement states (`project_params.md`) against what the host actually answers, via the tools §6
+     names for that re-check
   3. set the single-source version to `X.Y.Z` — **DevOps** (skip where there is no version file)
   4. run the release-verification recipe at the target version — **DevOps** reports the proof (§5)
   5. the release branch's own pipeline runs the expensive tier (§5) — a **discovery, not a
@@ -1102,7 +1121,9 @@ the manual `/clear`-per-role flow stays valid.
      documented explicit-justification override — never performed as a side-effect of this step, and
      never skipped as mere descriptive context above it. A project keeping no adoption-notes channel
      skips this gate the same way it skips the bullet itself (`workflow_overrides.md` §12).
-  7. tag `v<X.Y.Z>` — **Architect**
+  7. tag `v<X.Y.Z>` — **Architect**, together with step 9's Release object where the host offers one, via
+     `release_create` (atomic by construction — see its own description); this step does not actually
+     run until step 9's text is reviewed.
   8. create the milestone `v<X.Y.Z>` (or rename the pre-created best-guess one, preserving its
      assignments), then **reconcile** it against git truth, both directions: sweep-assign it to every
      Task whose MR merged since the previous tag and every Issue whose last Task shipped this release,
@@ -1142,12 +1163,11 @@ the manual `/clear`-per-role flow stays valid.
      other reconciled item, read from step 8's own list (never re-derived here). Assembled by
      **Tech-Writer**: one line per shipped item rewritten for the reader, grouped by the project's
      layer/module structure, internal housekeeping collapsed or omitted, no tracker iid links; the SemVer
-     bump and its rationale lead the text. The **Architect** reviews the draft and records it as the
-     platform's Release object on the tag, once step 7's tag exists. **Where the host has no Release
-     object**, the annotated tag message is the only channel: assembly and review happen **before** step
-     7 instead, so the reviewed text is what `git tag -a` is created with. **A project publishing to more than one host orders the whole release by its
-     strictest channel** — where any channel mints its Release from the tag message, assembly and review
-     happen before step 7 for every channel alike, never done twice.
+     bump and its rationale lead the text. The **Architect** reviews the draft, then runs step 7 with it —
+     one call minting the tag and its Release together where the host offers one, or the reviewed text
+     becoming `git tag -a`'s own message where it does not; either way, review finishes before the tag
+     exists. **A project publishing to more than one host** orders by its strictest channel: every
+     channel's own review finishes before step 7 runs, never done twice.
 
      **Keep this distinguishable from the project's adoption-notes channel, where it keeps one** — a
      second, narrower artifact, never a rename of this one: release notes are prose about what changed,

@@ -110,6 +110,17 @@
             "statusMessage": "git-bans-guard (deny git remote set-url, a credential-shaped git argument, a force-push, or --no-verify)"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/script-allowlist-guard.cjs\"",
+            "statusMessage": "script-allowlist-guard (deny running a tooling/ script not Classified agent-facing/hybrid)"
+          }
+        ]
       }
     ],
     "SessionStart": [

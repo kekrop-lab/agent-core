@@ -101,6 +101,24 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   job runs the vendored copy on every MR pipeline (see the `ci-job-facts` block for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
   (`workflow.md` §6).
+* **Known interim breakage: `/sync-instructions` is genuinely blocked in THIS repository right now, by
+  this repository's own `script-allowlist-guard.cjs` hook (Task #438), until the next re-vendor.** That
+  hook denies any agent-session invocation of a `tooling/`/`.claude/tooling/` script carrying no
+  `Classified` marker (Task #445's format) — `.claude/tooling/sync-instructions.sh`,
+  `.claude/tooling/instructions-drift.sh` and `.claude/tooling/closing-keyword-guard.sh` all currently
+  carry none, because agent-core's own vendored `.claude/tooling/` copy is still pinned to v2.0.11,
+  which predates #445's marker rollout — even though the SOURCE copies under `tooling/` already carry
+  theirs (dogfooded via `AGENTS.md` Part 2 §1's "hooks run from source" rule). The guard's own deny
+  message is deliberately honest about this rather than suggesting a hand-edit of the vendored file
+  (which `vendored-file-write-fence.cjs`/the drift guard above would themselves refuse): it names the
+  file as a vendored copy and points at the next deliberate re-vendor. **Workaround in THIS repository
+  specifically** (not available to an ordinary consumer, which has no root-level `tooling/` of its own):
+  run the SOURCE copy directly, e.g. `bash tooling/sync-instructions.sh` instead of
+  `bash .claude/tooling/sync-instructions.sh` — or perform the re-vendor itself
+  (`bash bootstrap.sh --target . --layers core,tooling --tag vX.Y.Z --source-url
+  https://gitlab.com/kekrop-lab/agent-core/instructions.git`, `AGENTS.md` Part 2 §1), which brings the
+  marker into `.claude/tooling/` along with everything else the tag ships and clears this interim state
+  for good.
 * **Expensive leg — the contract check (Task #289).** Not a static-analysis pass (there still is none) —
   the same cadence: slow, needs live state, not run per-MR. `scripts/contract-check.cjs`
   (project-specific, never vendored) asserts that the hand-written GitLab fakes under
@@ -289,6 +307,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/vendored-file-write-fence.test.sh"
     ],
     "successSignature": "OK: vendored-file-write-fence.cjs denies a Write or Edit whose file_path names a .claude/instructions.yml-listed path, allows the identical call for a project-owned neighbour, .claude/instructions.yml itself, and a path outside .claude/, and fails open when the manifest is absent or malformed"
+  },
+  {
+    "job": "script-allowlist-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/script-allowlist-guard.test.sh"
+    ],
+    "successSignature": "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, and is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes"
   },
   {
     "job": "mine-severity-test",
@@ -500,6 +529,22 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all bootstrap-worktreeinclude-seed.test.sh table-driven cases passed (core/templates/.worktreeinclude carries the .claude/secrets/ warning and the .claude/agent_config.md default entry, never a VENDORED header at the source + header_for() stamps a '#'-comment header for .worktreeinclude, never HTML-comment, while an unrelated extension is unaffected + seed_project_file()'s header-strip recognizes the '#'-comment form + the REAL .worktreeinclude call: no file present -> seeded byte-for-byte / file present with unrelated content -> left untouched / consumer deliberately emptied the file -> left untouched, never re-seeded / no template vendored -> silent no-op)"
   },
   {
+    "job": "bootstrap-header-stamp-nul-safe-test",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "bash",
+      "coreutils",
+      "nodejs"
+    ],
+    "rules": "mr",
+    "command": [
+      "apk add --no-cache bash coreutils nodejs >/dev/null",
+      "bash tests/bootstrap-header-stamp-nul-safe.test.sh"
+    ],
+    "successSignature": "OK: bootstrap.sh's header-stamping delivers a NUL-carrying source file byte-for-byte (shebang branch + frontmatter branch, both proven against an independently-computed expectation via byte comparison AND sha256, never by re-deriving the implementation's own logic), the frontmatter branch's no-closing-marker fallback still ships unstamped, and commit-identity-guard.cjs itself carries no raw NUL byte"
+  },
+  {
     "job": "generated-ci-job-deps-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -509,28 +554,6 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/generated-ci-job-deps.test.sh"
     ],
     "successSignature": "OK: bootstrap.sh's generated instructions-drift/sync-instructions apk add lines match tooling/instructions-drift.sh's and tooling/sync-instructions.sh's own declared apk-deps, and the oracle itself catches the #378 historical defect shape (a script declaring git while its job installs only coreutils)"
-  },
-  {
-    "job": "backfill-report-mined-fields-transport-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/backfill-report-mined-fields-transport.test.sh"
-    ],
-    "successSignature": null
-  },
-  {
-    "job": "backfill-dispatch-windows-transport-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/backfill-dispatch-windows-transport.test.sh"
-    ],
-    "successSignature": null
   },
   {
     "job": "check-tests-wired",
@@ -632,6 +655,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + fatal block-missing/block-duplicated/invalid-json + four historical bypass classes structurally immune both directions)"
   },
   {
+    "job": "check-script-api-facts-drift",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-script-api-facts-drift.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-script-api-facts-drift-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-script-api-facts-drift.test.sh"
+    ],
+    "successSignature": "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing)"
+  },
+  {
     "job": "check-hooks-wired",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -731,6 +776,172 @@ successSignature where declared) and its own explicit "what remains trusted" lis
 
 Task numbers and the one-line why behind each job — history, not read by any checker — moved to
 `docs/decisions/project_params.md` §4 (`core/workflow.md` §8's rules-not-rationale split).
+
+### Script → GitLab-API declaration (mechanically checked — declared fields only, Task #439)
+
+Every script under `tooling/` or `scripts/` that reaches this project's own GitLab API directly (never
+through the MCP server, `docs/mcp-gitlab.md`) has exactly one entry below. `scripts/check-script-api-facts-drift.cjs`
+reads this fenced block and nothing else in this document — see that script's own header for the full
+sweep/comparison model, its documented detection limits, and its own explicit "what this does not
+verify" list. Same shape as `ci-job-facts` above: DECLARED FIELDS ONLY, no prose fallback.
+
+**`executionContext` is read from the script's own header, never re-derived or hand-transcribed.** For a
+`tooling/*.sh`/`tooling/*.cjs` entry it is one of the five bucket words `Classified <bucket>, Task
+#<iid> — <reason>.` (#445) uses, and the checker re-greps that exact marker on every run — the header is
+authoritative, this table is its derivative, exactly the posture `docs/decisions/tooling-execution-contexts.md`
+already states for #445's own table. `scripts/` was deliberately never marked by #445 (it is this
+repository's own never-vendored release/CI-publish tier — path alone already declares who runs it, see
+that decision record's "Already correctly separated"); a `scripts/*` entry below therefore carries the
+fixed sentinel `"ci-only-by-directory"` instead, with nothing to cross-check a marker against.
+
+`reasonKind` is the Task's own two-word vocabulary: `"no-tool-possible"` ("no tool CAN exist here" — CI
+with no MCP server reachable, a different GitLab project than this server is pinned to, a standalone CLI
+script invoked outside any agent session, or a script whose whole point is to independently verify what
+an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable operation with no tool for it
+— debt, `trackedBy` names the Task).
+
+```script-api-facts
+[
+  {
+    "script": "tooling/backfill-dispatch-tokens.cjs",
+    "executionContext": "human-only",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "GITLAB_TOKEN, read from the environment ONLY — no architect.pat/agent.pat fallback on purpose (its own Classified human-only marker, Task #318): a maintenance backfill tool, never invoked from a role's routine session.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Human-invoked maintenance tool, run outside any agent/MCP session (its own Classified human-only marker) — no role's SKILL.md or agent-def ever names it. report_patch_dispatch refuses outright on an already-finalized report and report_correct_mined_fields only round-trips unknown keys verbatim; neither reaches the one-shot dispatches[]-token backfill this script performs (its own header, PROBLEM).",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/closing-keyword-guard.sh",
+    "executionContext": "hybrid",
+    "endpoints": [
+      "GET /projects/:id/merge_requests/:iid"
+    ],
+    "credential": "GITLAB_TOKEN env var (the CI leg never sets it — the MR channel is never opened in CI, §4 above); when unset on the manual leg, a same-host architect.pat/agent.pat file read (git rev-parse --git-common-dir, field-notes.md §7).",
+    "reasonKind": "no-tool-possible",
+    "reason": "The CI-run commit-channel scan is pure `git log`, no API call at all. The MR title/description channel is opened only by the Architect's own manual pre-merge check, sharing ONE code path with the (currently unwired) CI leg on purpose — branching in an MCP-tool call for just the manual half would fork that single script the opposite way #437 found necessary. For an in-session caller only, the identical read is already covered by mr_get.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/merge-gate-legs.sh",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id",
+      "GET /projects/:id/protected_branches/:branch"
+    ],
+    "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — the local slash-command path; never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "A standalone shell script the Architect runs directly (release-checklist step 2), not an MCP tool call — and its real value is the ENFORCED/DISCIPLINE-ONLY classification against --role-level plus the --accept-discipline / CI-wireable exit-code reconciliation, which no single tool call reproduces. FINDING (not fixed by this Task): the script's own header still claims 'no MCP tool exposes' the protected_branches read, citing #282 closed-without-adding — that is now stale, since protected_branches_list/protected_tags_list (#430, child of #426) landed on master since. The raw leg-3 read is therefore reachable via protected_branches_list for an in-session caller now; this script still runs its own curl because it is a non-session CLI tool and the classification/exit-code logic still has no tool-level equivalent — see this Task's own Follow-up.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/milestone-reconcile.sh",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id (default_branch only, skipped when --target-branch is given)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "GET /projects/:id/merge_requests (paginated, per target branch)"
+    ],
+    "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — the local slash-command path (core/workflow.md §12 step 8); never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "A standalone shell script the Architect runs directly for the release-checklist's milestone-wide sweep — comments_list/report_get cover a SINGLE Task's notes/report for an in-session caller, but this script needs every 'milestoned but not merged' item across a whole milestone plus its own four-rule outcome decision (milestone-reconcile-outcome.cjs) in one pass, which no tool batches. FINDING (not fixed here): the plain GET /projects/:id read (default_branch only) is otherwise already covered, for an in-session caller, by project_settings_get — this script keeps its own call because it is a non-session CLI tool, not because no tool exists for that one field.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/milestone-reconcile-adoption.sh",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues/:iid/notes (paginated)"
+    ],
+    "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — the local slash-command path (core/task-close.md); never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Same reasoning as milestone-reconcile.sh: a standalone shell script performing a milestone-wide adoption-notes reconciliation sweep (core/task-close.md) no single tool call batches; report_get covers one Task's report at a time for an in-session caller, not the whole-milestone cross-check this script performs.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/post-mr-note.sh",
+    "executionContext": "human-only",
+    "endpoints": [
+      "GET /projects/:id/merge_requests/:iid",
+      "POST /projects/:id/merge_requests/:iid/discussions",
+      "POST /projects/:id/merge_requests/:iid/discussions/:id/notes",
+      "GET /projects/:id/merge_requests/:iid/notes/:id"
+    ],
+    "credential": "GITLAB_TOKEN, required, read from the environment only — its own header states no PAT-file fallback (Classified human-only marker, Task #318).",
+    "reasonKind": "no-tool-possible",
+    "reason": "Human escape hatch for when the MCP channel itself is unreachable (field-notes.md §11's health-check protocol) — a human at a bare terminal has no agent session to call mr_thread_create/mr_thread_reply from at all. For an in-session caller, the identical reads/writes are already covered by mr_thread_create, mr_thread_reply and mr_thread_list.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/provision-tracker.sh",
+    "executionContext": "human-only",
+    "endpoints": [
+      "GET /projects/:id/labels (paginated)",
+      "POST /projects/:id/labels"
+    ],
+    "credential": "GITLAB_TOKEN, required for a real run — read from the environment only; --dry-run works without a token.",
+    "reasonKind": "no-tool-possible",
+    "reason": "One-shot, per-consumer onboarding, run BEFORE any project MCP server or secrets exist for that consumer at all — there is no session, and so no MCP tool, to call yet. Its own header already names labels_ensure as the in-session equivalent once a project IS established; this script exists specifically for the moment before that is true.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/report-schema-normalize.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "--host/--project required flags; GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — same resolution as the release-checklist scripts; never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Its own header states the point directly: none of report_correct_mined_fields (round-trips unknown keys verbatim), report_patch_dispatch (refuses outright on an already-finalized report) or comment_update (refuses a report note outright) can reach the defect class this script exists for — a stray non-schema key surviving on an already-finalized report. Occasional maintainer tool, not wired into any role's routine duties.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/sync-instructions.sh",
+    "executionContext": "hybrid",
+    "endpoints": [
+      "GET /projects/:id/merge_requests (search for an existing sync MR)",
+      "POST /projects/:id/merge_requests (create)"
+    ],
+    "credential": "AGENT_CORE_SYNC_TOKEN (masked, group-level CI/CD variable in CI); falling back, when unset, to a same-host architect.pat/agent.pat file read — the local slash-command path (its own header, Credentials).",
+    "reasonKind": "no-tool-possible",
+    "reason": "The CI leg has no MCP server reachable at all. The local leg is deliberately the SAME script as the CI button, zero logic fork (its own header, and #437's own finding) — mr_create/mr_update already cover the identical MR search/create/update for an in-session caller, but branching this script to use them only on the local leg would break the single-code-path guarantee that makes /sync-instructions trustworthy as the CI button's documented local counterpart.",
+    "trackedBy": null
+  },
+  {
+    "script": "scripts/contract-check.cjs",
+    "executionContext": "ci-only-by-directory",
+    "endpoints": [
+      "SEE_OWN_HEADER: CONTRACT_POINTS"
+    ],
+    "credential": "GITLAB_TOKEN env var, required for a live run (CI: CONTRACT_CHECK_TOKEN, a masked+protected read_api project access token, exported into GITLAB_TOKEN by the contract-check job); --self-test-only needs neither.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Its entire purpose is to independently verify the SHAPE and VALUE VOCABULARY the live GitLab instance actually returns, against which every tests/mcp-gitlab-*.test.sh fake is checked (#289's own #286 defect class) — routing that verification THROUGH the MCP tool under test would be circular and prove nothing. Also CI-only in practice (the contract-check job, tag/release-branch pipelines only) — no MCP server is reachable there either.",
+    "trackedBy": null
+  },
+  {
+    "script": "scripts/publish-release.sh",
+    "executionContext": "ci-only-by-directory",
+    "endpoints": [
+      "GET /projects/:id/releases/:tag (this project, private — Release existence/description precondition)",
+      "GET /projects/:id/releases/:tag (public mirror project)",
+      "POST /projects/:id/releases (public mirror project)",
+      "POST /projects/:id/releases/:tag/assets/links (public mirror project)"
+    ],
+    "credential": "PUBLIC_PUBLISH_TOKEN (masked+protected CI/CD variable, api + write_repository on the public mirror project) for every public-mirror call; CI_JOB_TOKEN or PRIVATE_API_TOKEN for the private-project release read.",
+    "reasonKind": "no-tool-yet",
+    "reason": "Runs only in the publish-release CI job (no MCP server reachable there either way). Three of the four endpoints target the PUBLIC MIRROR project on gitlab.com — a DIFFERENT project than this server is pinned to (project 3) — permanently no-tool-possible. The fourth, THIS project's own private releases/:tag read, is the one #429 (release_get/release_list) exists to close: workflow_overrides.md §12 needs to verify 'does the private Release exist before the tag pipeline fires' as an Architect-driven precondition check, and currently has no MCP tool for it at all (#429's own description). #429 is not yet merged to master as of this Task — carried here as the one genuine no-tool-yet row this declaration found.",
+    "trackedBy": 429
+  }
+]
+```
 
 ## 5. Merge strategy (`workflow.md` §6)
 
@@ -869,6 +1080,57 @@ rules-not-rationale split).
     cost:** protecting `chore/release-v*` exposes every job on that pipeline to EVERY protected CI/CD
     variable, `PUBLIC_PUBLISH_TOKEN` included (previously reached only `master` and `v*` tags) —
     alternative weighed: `docs/decisions/project_params.md` §9.
+* **Per-script credential mapping (Task #436, closing out Issue #433's own audit) — the credential a
+  script authenticates with, not a hook reading its command line, is what actually stops a session from
+  running a CI-only script.** For every script `.gitlab-ci.yml` (via `project_params.md` §4's
+  `ci-job-facts` block) actually invokes and that touches GitLab or a remote registry, in order of the
+  `docs/decisions/tooling-execution-contexts.md` `Classified` bucket each carries:
+  * `scripts/publish-release.sh` (no `Classified` marker — outside `tooling/`, this project's own
+    release-publish tier) — `PUBLIC_PUBLISH_TOKEN` (above) plus `CI_JOB_TOKEN`/`PRIVATE_API_TOKEN` for
+    the private-project read. **Not session-reachable — no PAT-file fallback exists in the script at
+    all.** Confirmed by running it from a Coder session with every one of those three unset (`TAG`/
+    `COMMIT_SHA` supplied so the failure isolates the credential, not the earlier `TAG` precondition):
+    `PUBLIC_PUBLISH_TOKEN: PUBLIC_PUBLISH_TOKEN is not set (CI/CD variable in CI; export it yourself for
+    a manual run)`, exit 1.
+  * `scripts/contract-check.cjs` — `CONTRACT_CHECK_TOKEN` (above). **Not session-reachable — no
+    PAT-file fallback.** Confirmed by running it live (`--host`/`--project`, `GITLAB_TOKEN` unset): the
+    offline self-test still runs (86 cases, no network), then `ERROR: GITLAB_TOKEN is not set (required
+    for a live run; pass --self-test-only to skip live checks).`, exit 1.
+  * `tooling/closing-keyword-guard.sh` (`hybrid`) — the CI job (`closing-keyword-guard`, §4) passes
+    `--commit-channel-only` and reaches no credential at all; the MR title/description channel it
+    deliberately does NOT scan in CI (§4's own "not wired" note) is a separate invocation shape, the
+    Architect's own manual pre-merge check, resolving `GITLAB_TOKEN` from
+    `.claude/secrets/gitlab/architect.pat` (falling back to `agent.pat`) when unset — **session-reachable
+    by design**, the documented local counterpart to the channel CI's `CI_JOB_TOKEN` cannot cover.
+    Deliberate; not run destructively from this session (it would need a live `--host`/`--project`/
+    `--mr-iid` and touch this project's own tracker as a side effect-free read, but the script itself
+    warns the fallback fires against `origin`'s own host, i.e. would exercise the real credential).
+  * `tooling/sync-instructions.sh` (`hybrid`) — `AGENT_CORE_SYNC_TOKEN`, masked group-level CI/CD
+    variable in CI; falls back to the identical `architect.pat`/`agent.pat` resolution when unset (own
+    header, "Credentials"). **Session-reachable by design** — this fallback IS what makes
+    `/sync-instructions` work as the shipped local counterpart of the CI "sync-instructions" button (the
+    Task's own text). Deliberate, not accidental; not exercised destructively here (a real, non-dry-run
+    invocation clones agent-core, pushes a branch and opens an MR against this project's own tracker).
+  * `tooling/instructions-drift.sh` (`hybrid`) and `tooling/check-hooks-wired.cjs` (`ci-only`) —
+    **neither authenticates with anything at all**: both are pure local file/hash/JSON checks with no
+    network call, so there is no credential boundary to close for either. Confirmed for the latter by
+    running it from this session with no token of any kind present: it completed normally (`OK: 13 hook
+    path(s) referenced in .claude/settings.json ...`, exit 0) — proof that its `ci-only` marker records
+    "no role is instructed to run it" (its own bucket criterion, `docs/decisions/tooling-execution-contexts.md`),
+    never "a session cannot run it": for a script that touches no secret, running successfully from a
+    session is not itself a boundary violation.
+  * `scripts/check-ci-params-drift.cjs`, `scripts/check-tests-wired.cjs`,
+    `scripts/check-contract-coverage.cjs`, `scripts/check-task-numbers.sh` — same as the previous
+    bullet: pure local checks (`grep`/JSON diff over this checkout), no `GITLAB_TOKEN`/`PRIVATE-TOKEN`
+    reference anywhere in any of the four, nothing to close.
+  * `publish-maven-parent`'s own inline `mvn deploy` step (`.gitlab-ci.yml`, no standalone script file)
+    — `CI_JOB_TOKEN` only, sent as `Job-Token`; `CI_JOB_TOKEN` cannot exist outside a running CI job and
+    this step has no PAT-file fallback of its own. Not session-reachable.
+  * **Net result: no accidental overlap was found to close.** The two already-closed scripts named at
+    the top of this Task's own description turned out to be the whole "closable" set; every other
+    CI-run script either uses no credential at all (nothing to close) or deliberately shares the
+    `architect.pat`/`agent.pat` fallback as a documented local/manual counterpart to its CI path (kept,
+    with the reason recorded here and in `docs/decisions/tooling-execution-contexts.md`, not removed).
 * **Release-branch push authority** (`workflow.md` §12 steps 2/9, dispatched to Tech-Writer): the
   `chore/release-v*` protected-branch rule above sits above every execution identity (all Developer).
   **The Architect performs the push; a dispatched role commits its work and returns** (Task #320) — the

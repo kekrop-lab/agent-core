@@ -1128,8 +1128,10 @@ function loadProjectConfig(filePath) {
 const ROLES = ['architect', 'coder', 'devops', 'tech-writer', 'reviewer', 'qa', 'runner'];
 
 // Roles with blanket access to every tool, present or future — the
-// Architect only (workflow.md §3: "the ONLY role that creates / deletes /
-// re-parents / re-prioritizes ... / re-statuses / merges").
+// Architect only (workflow.md §3: the sole role that creates, re-parents,
+// re-prioritizes and re-statuses Issues/Tasks, and the sole role that
+// merges one per workflow.md §6; deletion authority was deliberately
+// withdrawn, never implemented — see workflow.md §3).
 const FULL_ACCESS_ROLES = ['architect'];
 
 // Tool names classified as read-only, callable by every role including
@@ -1175,6 +1177,19 @@ const FULL_ACCESS_ROLES = ['architect'];
 // it exists to make job_log/job_retry's own jobId reachable at all, so it
 // gets the identical every-role-including-Runner read access those two
 // pipeline-level reads already have, not a narrower one.
+// #429 adds release_get/release_list: reading a published Release exposes
+// nothing an execution role could not already read from the Releases page —
+// unlike release_create/release_update/release_delete (ARCHITECT_ONLY_TOOLS
+// below, "the Architect owns releases"), a plain read is not a release act.
+// #430 adds protected_branches_list/protected_tags_list (child of the #426
+// audit): reading a project's protected-ref rules (push/merge/create access
+// levels, allow_force_push) mutates nothing and exposes no credential — the
+// same reasoning as every other name in this list, unlike the genuinely
+// Architect-only variable_list/variable_get in ARCHITECT_ONLY_TOOLS below,
+// which read actual secrets. Deliberately NOT create/update/delete for
+// protected refs — that stays out of scope entirely (Task #430's own Scope
+// line): changing who may push to a protected branch is a security-boundary
+// act, its own Task with its own argument if it is ever wanted.
 const READ_TOOLS = [
   'health',
   'branch_get',
@@ -1196,6 +1211,10 @@ const READ_TOOLS = [
   'mr_list',
   'mr_discussions',
   'mr_thread_list',
+  'release_get',
+  'release_list',
+  'protected_branches_list',
+  'protected_tags_list',
 ];
 
 // Tool names deliberately absent from BOTH READ_TOOLS and every
@@ -1242,6 +1261,12 @@ const ARCHITECT_ONLY_TOOLS = [
   // that tool's own header) — the same Architect-exclusive authority as
   // report_finalize immediately above, over the same record.
   'report_correct_mined_fields',
+  // #447's report_correct_authored_text: a DISTINCT tool from
+  // report_correct_mined_fields immediately above, for adoptionEntryText/
+  // followUpsText specifically (authored prose, not a mined computation —
+  // see that tool's own header) — the same Architect-exclusive authority,
+  // over the same corrections[] record.
+  'report_correct_authored_text',
   'park_ask',
   'park_answer',
   'comment_post',
@@ -1302,6 +1327,17 @@ const ARCHITECT_ONLY_TOOLS = [
   'item_close',
   'item_reopen',
   'release_create',
+  // #428's release_update (child of the #426 audit): editing the
+  // description/name of an ALREADY-PUBLISHED Release — the repair path that
+  // was missing when the v2.0.11 release notes shipped carrying tracker
+  // iids in violation of adoption/README.md's "No tracker references" rule,
+  // with no way to fix the text afterward (release_create refuses on an
+  // existing tag; release_delete + re-create destroys the artifact the
+  // public mirror was seeded from). Same Architect-exclusive authority as
+  // release_create/release_delete/tag_create — no non-Architect role's own
+  // ROLE_TOOL_MATRIX entry names it, and it is absent from READ_TOOLS (it
+  // is a write).
+  'release_update',
   // #288's seven tools close the three operations Matrix #280 §5.2 found
   // with NO tool at all — project CI/CD variables, tag/Release deletion,
   // pipeline/job retry. All three are Architect-only by the Task's own
@@ -1333,6 +1369,17 @@ const ARCHITECT_ONLY_TOOLS = [
   // either, and both are absent from READ_TOOLS — these are writes.
   'pipeline_cancel',
   'job_cancel',
+  // #427's job_play (child of the #426 audit): the confirmed gap that
+  // actually blocked the v2.0.11 release cut — playing a manual job
+  // (`when: manual`, e.g. `sync-instructions`) had no tool at all, and
+  // job_retry is not a substitute (403 "Job is not retryable" on a job that
+  // never ran — GitLab behaving correctly, retry only applies to
+  // already-finished work). Same authority as job_retry/job_cancel/
+  // pipeline_retry/pipeline_cancel immediately above: a release/pipeline
+  // act, never a step any execution role's own work requires — no
+  // non-Architect role's ROLE_TOOL_MATRIX entry names it, and it is absent
+  // from READ_TOOLS (it is a write).
+  'job_play',
   // #322's sibling_issue_create: the one cross-project WRITE workflow.md §7
   // grants at all is the Architect's own — filing a NEW Issue into a
   // DIFFERENT project's tracker. No non-Architect role's ROLE_TOOL_MATRIX

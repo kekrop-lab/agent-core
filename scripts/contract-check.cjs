@@ -1988,13 +1988,21 @@ function violationsForRestPipelineJob(obj) {
  * jobs`, what `violationsForRestPipelineJob` checks): `job_cancel`'s own
  * precheck read (`tools/job-cancel.cjs`) calls this single-job endpoint, not
  * the list one, and no live contract point covered it before this Task.
+ * TASK #427 adds a SECOND consumer of this identical endpoint and field:
+ * `job_play`'s own precheck read (`tools/job-play.cjs`) calls the SAME `GET
+ * .../jobs/:job_id`, destructures the SAME `current.json.status` (nothing
+ * else), and reuses the SAME `PLAYABLE_JOB_STATUSES` decision the way
+ * `job_cancel` reuses `CANCELABLE_JOB_STATUSES` — this one assertion
+ * function and its live CONTRACT_POINTS entry (below) already exercise the
+ * exact shape both tools read, so #427 adds no new contract point of its
+ * own.
  *
- * Checks EXACTLY the field job-cancel.cjs's own precheck reads off this
- * response — `current.json.status`, nothing else (see this Task's own
- * scope: "checking exactly the fields job-cancel.cjs reads"). `job_log.cjs`
- * reads a DIFFERENT endpoint (`.../jobs/:job_id/trace`, a plain-text
- * response, `res.text` not `res.json`) and destructures nothing off THIS
- * shape at all, so it adds no field to check here.
+ * Checks EXACTLY the field job-cancel.cjs's/job-play.cjs's own precheck
+ * reads off this response — `current.json.status`, nothing else (see this
+ * Task's own scope: "checking exactly the fields job-cancel.cjs reads").
+ * `job_log.cjs` reads a DIFFERENT endpoint (`.../jobs/:job_id/trace`, a
+ * plain-text response, `res.text` not `res.json`) and destructures nothing
+ * off THIS shape at all, so it adds no field to check here.
  *
  * `status` reuses the identical vocabulary `violationsForRestPipeline`/
  * `violationsForRestPipelineJob` already check above — this file's own
@@ -2081,6 +2089,43 @@ function violationsForRestBranch(obj) {
   if (!obj || typeof obj.protected !== 'boolean') out.push('branch: missing/invalid "protected" (boolean) — branch-get.cjs reads it directly');
   if (!obj || typeof obj.default !== 'boolean') out.push('branch: missing/invalid "default" (boolean) — branch-get.cjs reads it directly');
   if (!obj || typeof obj.merged !== 'boolean') out.push('branch: missing/invalid "merged" (boolean) — branch-get.cjs reads it directly');
+  return out;
+}
+
+/**
+ * REST GET /projects/:id/releases (list) and GET /projects/:id/releases/
+ * :tag_name (single) — TASK #429, the first live contract point for the
+ * Releases surface (release-create.cjs/release-update.cjs/release-delete.cjs
+ * are all mutations and stay in NOT_COVERED below; release-get.cjs and
+ * release-list.cjs are #429's own new READ tools, this contract point's own
+ * reason to exist). Checks exactly the fields both tools' own `shapeRelease`
+ * reshapes: tag_name, name, description, released_at, created_at.
+ *
+ * ONE assertion function for BOTH the list entry and the single-GET object,
+ * unlike rest-merge-request/rest-pipeline's own list-vs-single split above —
+ * GitLab's own Release resource is NOT known (as of this Task) to diverge
+ * between its list and single-GET shape the way those two do; both
+ * release-get.cjs and release-list.cjs read the identical field set off
+ * whichever shape they call, so one check standing for both is not a
+ * shortcut, it is the accurate shape.
+ *
+ * `description` is checked for TYPE only (string or null), never
+ * non-emptiness — release-get.cjs's own header states explicitly that a
+ * Release with `description: ""` is a real, meaningful case (distinct from
+ * no Release existing at all, its own refusal path) that this check must
+ * never reject.
+ */
+function violationsForRestRelease(obj) {
+  const out = [];
+  if (!obj || !isNonEmptyString(obj.tag_name)) out.push('release: missing/invalid tag_name');
+  if (!obj || !isNonEmptyString(obj.name)) out.push('release: missing/invalid name');
+  if (obj && obj.description !== null && typeof obj.description !== 'string') {
+    out.push(`release: description present but neither a string nor null: ${JSON.stringify(obj.description)}`);
+  }
+  if (obj && obj.released_at !== null && typeof obj.released_at !== 'string') {
+    out.push(`release: released_at present but neither a string nor null: ${JSON.stringify(obj.released_at)}`);
+  }
+  if (!obj || !isNonEmptyString(obj.created_at)) out.push('release: missing/invalid created_at');
   return out;
 }
 
@@ -3071,6 +3116,48 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    // TASK #429 — release-get.cjs/release-list.cjs's own new reader.
+    name: 'restRelease-good',
+    fn: violationsForRestRelease,
+    input: {
+      tag_name: 'v2.0.11', name: 'v2.0.11', description: 'Release notes body.',
+      released_at: '2026-08-30T00:00:00.000Z', created_at: '2026-08-30T00:00:00.000Z',
+    },
+    expectClean: true,
+  },
+  {
+    // release-get.cjs's own load-bearing case: an EMPTY description is a
+    // real, meaningful value, never a violation on its own.
+    name: 'restRelease-good-empty-description',
+    fn: violationsForRestRelease,
+    input: {
+      tag_name: 'v9.9.9-empty-notes', name: 'v9.9.9-empty-notes', description: '',
+      released_at: '2026-08-30T00:00:00.000Z', created_at: '2026-08-30T00:00:00.000Z',
+    },
+    expectClean: true,
+  },
+  {
+    name: 'restRelease-bad-missing-tag-name',
+    fn: violationsForRestRelease,
+    input: { name: 'v2.0.11', description: 'x', released_at: null, created_at: '2026-08-30T00:00:00.000Z' },
+    mustMention: 'missing/invalid tag_name',
+    expectClean: false,
+  },
+  {
+    name: 'restRelease-bad-description-wrong-type',
+    fn: violationsForRestRelease,
+    input: { tag_name: 'v2.0.11', name: 'v2.0.11', description: 42, released_at: null, created_at: '2026-08-30T00:00:00.000Z' },
+    mustMention: 'description present but neither a string nor null',
+    expectClean: false,
+  },
+  {
+    name: 'restRelease-bad-missing-created-at',
+    fn: violationsForRestRelease,
+    input: { tag_name: 'v2.0.11', name: 'v2.0.11', description: null, released_at: null },
+    mustMention: 'missing/invalid created_at',
+    expectClean: false,
+  },
+  {
     // Task #292 — one discussion of each live-verified notes[].type
     // vocabulary member: a DiffNote (resolvable, resolved, WITH position), a
     // DiscussionNote (resolvable, resolved, NO position), and a plain/system
@@ -3628,6 +3715,27 @@ function buildContractPoints(workItemsSource) {
       },
     },
     {
+      // TASK #429 — the first live contract point for the Releases surface:
+      // release-get.cjs/release-list.cjs are #429's own new READ tools;
+      // release-create.cjs/release-update.cjs/release-delete.cjs stay
+      // mutations, named in NOT_COVERED below, never checked live (this
+      // file's own "no mutation, ever" scope boundary).
+      name: 'rest-release',
+      standsFor: 'tests/mcp-gitlab-release-get.test.sh\'s own stub server (release-get.cjs, release-list.cjs, #429).',
+      run: async (host, token, project) => {
+        const releases = await restGet(host, token, `/projects/${encodeURIComponent(project)}/releases?per_page=1`);
+        if (!Array.isArray(releases) || releases.length === 0) {
+          return { evidence: null, violations: ['rest-release: SKIPPED — project has no Releases to discover a tag from'] };
+        }
+        const listViolations = violationsForRestRelease(releases[0]);
+        const single = await restGet(
+          host, token, `/projects/${encodeURIComponent(project)}/releases/${encodeURIComponent(releases[0].tag_name)}`,
+        );
+        const singleViolations = violationsForRestRelease(single);
+        return { evidence: { list: releases[0], single }, violations: [...listViolations, ...singleViolations] };
+      },
+    },
+    {
       name: 'rest-mr-discussions',
       standsFor:
         'tests/mcp-gitlab-mr-thread-list.test.sh\'s own stub server (Task #292 — see this file\'s own header, ' +
@@ -3859,11 +3967,23 @@ const NOT_COVERED = [
       'TASK #338); GET/POST .../repository/tags (its own reader: tag-create.cjs\'s existence-probe GET, ' +
       'TASK #338); POST .../releases (its own reader: release-create.cjs\'s existence-probe GET against ' +
       '.../repository/tags and its own post-write verify refetch against .../releases/:tag_name, TASK #338); ' +
+      'GET/PUT .../releases/:tag_name (its own reader: release-update.cjs\'s existence-precheck GET and its ' +
+      'own PUT + post-write verify refetch against the SAME endpoint release-create.cjs\'s post-write refetch ' +
+      'already uses, TASK #428); ' +
       'GET .../jobs/:id/trace (its own reader: job-log.cjs, which destructures nothing off the response at all ' +
       '— TASK #338); GET/PUT/POST .../milestones (mutations + list-by-milestone); ' +
       'GET .../issues/:iid/resource_label_events; GET /projects/1 — a DISTINCT, narrower shape than rest-project ' +
       'checks live: {id, default_branch} only, no path_with_namespace (this stub exists solely for ' +
-      "branch_create's own default-branch lookup — rework #289 r1)",
+      "branch_create's own default-branch lookup — rework #289 r1); " +
+      'GET .../protected_branches (its own reader: protected-branches-list.cjs, TASK #430) and ' +
+      'GET .../protected_tags (its own reader: protected-tags-list.cjs, TASK #430) — same reasoning as ' +
+      'label-events.cjs\'s own NOT_COVERED entry above: a genuine read, no CONTRACT_POINTS live check added ' +
+      'yet. Task #430\'s own report records why: the tool modules land here but cannot be exercised through ' +
+      'this repository\'s own MCP server in the SAME session that wrote them (field-notes.md §12\'s ' +
+      'require()-cache/restart requirement) — a live comparison against project_params.md §9\'s hand-carried ' +
+      'push_access_levels/merge_access_levels/allow_force_push and create_access_levels facts is therefore ' +
+      "left PENDING for whoever next runs contract-check.cjs live against this project, not performed here " +
+      'on an unverified reading.',
   },
   {
     file: 'tests/mcp-gitlab-mr-close.test.sh',
@@ -3904,7 +4024,8 @@ const NOT_COVERED = [
       'POST .../variables (variable_set create branch), PUT .../variables/:key (variable_set update branch), ' +
       'DELETE .../repository/tags/:name (tag_delete), DELETE .../releases/:tag_name (release_delete), ' +
       'POST .../pipelines/:id/retry (pipeline_retry), POST .../jobs/:id/retry (job_retry), ' +
-      'POST .../pipelines/:id/cancel (pipeline_cancel), POST .../jobs/:id/cancel (job_cancel, #361) — seven ' +
+      'POST .../pipelines/:id/cancel (pipeline_cancel), POST .../jobs/:id/cancel (job_cancel, #361), ' +
+      'POST .../jobs/:id/play (job_play, #427) — eight ' +
       'mutations, squarely inside this file\'s own "no mutation, ever" boundary (file header, "Scope ' +
       'discipline"). pipeline-cancel.cjs\'s own precheck read (its own tool file — pipeline_cancel is the ' +
       'tool name), GET .../pipelines/:id, needs no separate mention here — it is the SAME endpoint/shape ' +
@@ -3913,7 +4034,10 @@ const NOT_COVERED = [
       'SINGLE job by id), likewise needs no separate mention here any more (TASK #367, closing the gap this ' +
       'entry used to name honestly) — it is now the rest-job CONTRACT_POINTS entry below, a real live check ' +
       'of the one field (`status`) job-cancel.cjs actually reads off it; rest-pipeline-jobs still checks a ' +
-      'genuinely distinct endpoint, the LIST shape (.../pipelines/:id/jobs). ' +
+      'genuinely distinct endpoint, the LIST shape (.../pipelines/:id/jobs). job_play.cjs\'s own precheck ' +
+      'read is the identical GET .../jobs/:job_id endpoint and the identical `status` field — the SAME ' +
+      'rest-job CONTRACT_POINTS entry, no new entry needed for it either (see violationsForRestJob\'s own ' +
+      'doc comment). ' +
       'GET .../variables (variable_list) and GET .../variables/:key (variable_get) are read-only but gated ' +
       'behind a Maintainer+ project-role floor this script\'s own token is not guaranteed to hold ' +
       '(field-notes.md §6\'s documented bare-403-on-Developer trap) — probing a live CI/CD-variable endpoint ' +
@@ -4071,6 +4195,7 @@ module.exports = {
   violationsForRestPipelineJob,
   violationsForRestMilestone,
   violationsForRestBranch,
+  violationsForRestRelease,
   violationsForRestMrDiscussions,
   violationsForRestWhoami,
   violationsForRestNote,

@@ -51,6 +51,10 @@
 # it names did not exist). pipeline_jobs is the seventh row, also fixed by
 # this same rework.
 #
+# #429 adds an eighth row, release_list — the newest restPaginated-built
+# reader, following the same maxPages convention from the start (never
+# reproducing the dead end this file exists to catch).
+#
 # Usage: sh tests/mcp-gitlab-maxpages-schema.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -68,7 +72,7 @@ MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab"
 TOOLS_DIR="$MCP_DIR/tools"
 
 for f in milestone-list.cjs milestone-items.cjs pipeline-jobs.cjs variable-list.cjs \
-  label-events.cjs comments-list.cjs mr-list.cjs; do
+  label-events.cjs comments-list.cjs mr-list.cjs release-list.cjs; do
   [ -f "$TOOLS_DIR/$f" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/$f" >&2; exit 1; }
 done
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
@@ -96,6 +100,7 @@ const variableList = require(path.join(toolsDir, 'variable-list.cjs'));
 const labelEvents = require(path.join(toolsDir, 'label-events.cjs'));
 const commentsList = require(path.join(toolsDir, 'comments-list.cjs'));
 const mrList = require(path.join(toolsDir, 'mr-list.cjs'));
+const releaseList = require(path.join(toolsDir, 'release-list.cjs'));
 
 const secretsDir = path.join(workDir, 'secrets');
 fs.mkdirSync(secretsDir, { recursive: true });
@@ -224,6 +229,15 @@ const server = http.createServer((req, res) => {
       'mrList',
     );
   }
+  if (pathname === prefix + '/releases') {
+    return servePaginated(
+      range(ROW_COUNT, (i) => ({
+        tag_name: 'v0.0.' + (i + 1), name: 'v0.0.' + (i + 1), description: 'notes ' + i,
+        released_at: '2026-08-01T00:00:00.000Z', created_at: '2026-08-01T00:00:00.000Z',
+      })),
+      'releaseList',
+    );
+  }
 
   return json(404, { message: 'not found in stub: ' + pathname });
 });
@@ -294,6 +308,13 @@ function rows() {
         const m = res.content[0].text.match(/found (\d+) merge request/);
         return m ? Number(m[1]) : -1;
       },
+    },
+    {
+      label: 'release-list',
+      tool: releaseList,
+      baseArgs: {},
+      logKey: 'releaseList',
+      countOf: (res) => JSON.parse(res.content[0].text).releases.length,
     },
   ];
 }
@@ -371,9 +392,9 @@ async function main() {
   }
   console.log(
     'OK: all mcp-gitlab-maxpages-schema.test.sh cases passed (milestone_list/milestone_items/pipeline_jobs/' +
-      'variable_list/label_events/comments_list/mr_list each proven to expose a genuine maxPages ' +
-      'inputSchema lever, refuse naming it against a 2500-row fixture that exhausts restPaginated\'s own ' +
-      'default safety bound, and reach the true end of the list once that lever is raised explicitly)',
+      'variable_list/label_events/comments_list/mr_list/release_list each proven to expose a genuine ' +
+      'maxPages inputSchema lever, refuse naming it against a 2500-row fixture that exhausts restPaginated\'s ' +
+      'own default safety bound, and reach the true end of the list once that lever is raised explicitly)',
   );
 }
 

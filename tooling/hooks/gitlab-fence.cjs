@@ -9,6 +9,18 @@
  * through the MCP" from a convention into a property (#248's own "Why";
  * this hook is #259).
  *
+ * THE THREAT MODEL, STATED PLAINLY (echoed from `docs/mcp-gitlab.md`'s "The
+ * fence" section, and from `script-allowlist-guard.cjs`'s own header, which
+ * carries the identical statement in full for its own, sibling guard — read
+ * either before assuming more coverage than exists): this hook catches
+ * confusion and drift, never a session that deliberately works around it,
+ * and it cannot — a wrapper script that runs a fenced command in turn is not
+ * detectable by heuristics over shell text. The boundary that actually
+ * holds is the credential: a script classified for CI or for a human at a
+ * terminal fails when run from a session because it has no token, not
+ * because this hook refused it (`project_params.md` §9's per-script
+ * credential mapping records which).
+ *
  * **Deliberately session-type-blind — a decided design point, not an
  * oversight (user decision, 2026-08-23, Task #259).** A `PreToolUse` hook's
  * payload carries no field identifying a sub-session in the first place
@@ -39,12 +51,16 @@
  * (see `docs/mcp-gitlab.md` for the full inventory), rather than silently
  * widening this hook's own exception list.
  *
- * **The only bypass is a human running the command by hand, in a genuinely
- * external terminal** — never pasted back into this session with the `!`
- * prefix, which goes through the Bash tool and is denied by this very hook,
- * correctly. See `docs/mcp-gitlab.md`'s "Escape hatch" section for the full
- * account, including why a server-side `gitlab_raw` passthrough was
- * considered and REJECTED rather than built.
+ * **This hook's own bypass — the only AGENT-COMPOSED one — is a human
+ * running the command by hand, in a genuinely external terminal** — never
+ * pasted back into this session with the `!` prefix, which goes through the
+ * Bash tool and is denied by this very hook, correctly. It is not the only
+ * route past an MCP gap any more: a small, explicitly declared set of
+ * `tooling/*.sh`/`tooling/*.cjs` scripts also reaches GitLab directly,
+ * gated by `script-allowlist-guard.cjs`'s allowlist and by its own
+ * credential boundary, never by this fence. See `docs/mcp-gitlab.md`'s
+ * "Escape hatch" section for the full account, including why a server-side
+ * `gitlab_raw` passthrough was considered and REJECTED rather than built.
  *
  * This is a Node .cjs script, not a bash hook, for the same reason
  * session-hygiene.cjs / glab-identity.cjs / bash-host-guard.cjs /

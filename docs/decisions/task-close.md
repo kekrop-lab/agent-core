@@ -67,6 +67,38 @@ itself states the reasoning for the asymmetry (a mined field is a recomputable C
 history; `started`/`ended` are eyewitness facts about an instant that can never be remeasured), which is
 why that reasoning stays in the instruction file rather than here.
 
+**`adoptionEntryText`/`followUpsText` gain their own correction path, as a DISTINCT tool — Task #447,
+caught on this project's own close of Task #427.** The first `report_finalize` call for #427 carried
+the real adoption-entry and follow-ups answers and failed with `HTTP 400` (a raw NUL byte, copied
+verbatim from a source file while quoting it, in the follow-ups text — GitLab rejects a note body
+containing one). The call was retried with the placeholder text `"test"` to isolate the failing input,
+succeeded, and the report finalized carrying `"test"` in both fields, with no tool able to fix it
+afterwards: Task #344's own `report_correct_mined_fields` deliberately never touches either field (its
+own header states so explicitly), a second `report_finalize` call is refused outright once `draft` is
+already `false`, and `comment_update` refuses to edit the report comment's own note. The real answers
+had to be posted as an ordinary durable comment next to the report — a workaround, not a repair, since
+the release checklist's adoption-notes assembly reads `report_get`'s own `adoptionEntryText` field, not
+an adjacent comment.
+
+Three shapes were on the table: extend `report_correct_mined_fields` to also accept these two keys
+(the audit mechanism is already built and would need no new module); a distinct tool, on the grounds
+that "mined fields" is a coherent category and stretching it to cover authored prose muddies the name;
+or arguing the gap is acceptable and recording why, closing the Task with `outcome: no-change`. The
+Architect settled on the distinct tool: Task #344's own correction path is justified in
+`core/task-close.md` on the ground that a mined field is a recomputable COMPUTATION over already-
+immutable tracker history, and that ground does not reach `adoptionEntryText`/`followUpsText` at all —
+both are AUTHORED PROSE, correctable because a sentence can be rewritten, not because a computation can
+be re-run. A single tool whose name says "mined fields" while also accepting authored prose would blur
+exactly the mined/authored/eyewitness distinction `core/task-close.md`'s Data Principles section spends
+its own text establishing. `report_correct_authored_text` is the result: it appends to the SAME
+`corrections[]` array, via a shared `appendCorrectionEntry` helper (`tooling/mcp-gitlab/tools/lib/
+report-schema.cjs`) neither tool duplicates — the append-only mechanism is one thing, the tool that
+decides WHETHER a given kind of correction is safe is another, and this Task keeps that second decision
+correctly separated per field kind rather than folding it into one. Live repair of Task #427's own
+report is the Architect's own follow-up step, once a session restart makes the new tool callable
+(`tooling/mcp-gitlab/server.cjs` loads every tool module once at process startup, per
+`.claude/field-notes.md`) — not part of this Task's own implementation.
+
 ## Adoption-Entry Recording — decision record
 
 **`report_get`'s own `adoptionEntryText` field became genuinely readable back in two steps.** Task #346

@@ -64,6 +64,11 @@
  * line to stdout: `BLOCK: <reason>` or `NO-DIFF: <reason>`. The caller has
  * already fetched everything this module reads; this module never talks to
  * GitLab directly.
+ *
+ * Classified agent-facing, Task #445 — pure logic sibling of
+ * tooling/milestone-reconcile.sh, invoked only from it; never run
+ * standalone with GitLab access. See
+ * docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

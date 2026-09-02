@@ -458,6 +458,40 @@ vendored-file-write-fence-test:
   script:
     - sh tests/vendored-file-write-fence.test.sh
 
+# script-allowlist-guard-test (#438) — runs the table-driven oracle for
+# tooling/hooks/script-allowlist-guard.cjs (tests/script-allowlist-guard.test.sh,
+# added by #438 — the PreToolUse Bash hook that turns the script fence into
+# an ALLOWLIST: a script directly under a `tooling`/`.claude/tooling`
+# directory is denied unless its own header carries a `Classified
+# agent-facing`/`Classified hybrid` marker, Task #445's format; anything
+# outside that governed path, or a nested `tooling/hooks/` script, passes
+# through untouched) on every merge-request pipeline, so the oracle
+# actually burns rather than sitting unexecuted — same rationale as its
+# sibling vendored-file-write-fence-test above, modeled on it directly:
+# this hook's own fixture (a throwaway tooling/.claude/tooling scratch
+# tree, one script per bucket) is shaped differently enough from that
+# file's own instructions.yml fixture to earn a dedicated file rather than
+# a stretched shared one. This is the repository's OWN test file, at the
+# repository root, not a vendored artifact — same as its siblings, there is
+# no `.claude/` counterpart to prefer, so this job runs the working-tree
+# copy directly. Its own last two cases also read this repository's real,
+# live tooling/ tree (mirroring hook-tokenizers-test's own gitlab-fence.cjs
+# cases against this repository's committed .mcp.json) as a regression
+# lock, never as its only proof. Needs only Node (the hook under test is a
+# `.cjs` file), already present on `agent-core-ci:1`.
+script-allowlist-guard-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/script-allowlist-guard.test.sh
+
 # mine-severity-test (#220) — runs the table-driven oracle for
 # tooling/mine-severity.cjs (tests/mine-severity.test.sh, added by #219,
 # the canonical four-level severity scale matcher — see #218) on every
@@ -1074,6 +1108,40 @@ bootstrap-worktreeinclude-seed-test:
   script:
     - bash tests/bootstrap-worktreeinclude-seed.test.sh
 
+# bootstrap-header-stamp-nul-safe-test (#446) — runs the table-driven oracle
+# (tests/bootstrap-header-stamp-nul-safe.test.sh) proving bootstrap.sh's own
+# VENDORED-header-stamping construct (the frontmatter branch and the shebang
+# branch of the sync loop's `if`/`elif`) delivers a source file carrying a
+# raw NUL byte (0x00) byte-for-byte. Deliberately runs on `image: alpine:3.20`
+# with its OWN `apk add`, never on the shared `agent-core-ci:1` image: the
+# defect this Task fixed (a NUL byte silently becoming a line feed) was
+# specific to busybox/mawk-class `awk` — the alpine:3.20 image every
+# consumer's own `sync-instructions` job actually runs the vendoring loop
+# on — and a gawk/GNU-coreutils host (agent-core-ci:1's own likely
+# toolchain, and this repository's own dev machines) passes even the
+# PRE-FIX broken construct, proving nothing (verified directly while
+# writing this job: the same oracle run against the pre-#446 bootstrap.sh
+# text passes silently under gawk and fails loudly, exactly reproducing the
+# #427/#446 defect, under this image's own busybox awk). Needs `bash`
+# (the extracted stamping snippet's own shebang requirement, and this
+# file's own `local`/read-loop usage), `coreutils` (byte-transparent
+# head/tail/cat/sha256sum — the fix's own replacement for `awk`) and
+# `nodejs` (the oracle's own byte-level Buffer comparison); no `git`, no
+# network, no secret.
+bootstrap-header-stamp-nul-safe-test:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - apk add --no-cache bash coreutils nodejs >/dev/null
+    - bash tests/bootstrap-header-stamp-nul-safe.test.sh
+
 # generated-ci-job-deps-test (#384) — runs the table-driven oracle
 # (tests/generated-ci-job-deps.test.sh) proving that bootstrap.sh's own
 # generated `instructions-drift`/`sync-instructions` CI jobs install exactly
@@ -1101,75 +1169,6 @@ generated-ci-job-deps-test:
       - tests/.markers/
   script:
     - sh tests/generated-ci-job-deps.test.sh
-
-# backfill-report-mined-fields-transport-test (#321 rework round 3) — runs the
-# table-driven oracle for the transport-selection path of
-# scripts/backfill-report-mined-fields.cjs (tests/backfill-report-mined-fields-transport.test.sh,
-# added by #321 rework round 2) on every merge-request pipeline, so the
-# oracle actually burns rather than sitting unexecuted — same rationale as
-# hook-tokenizers-test/git-credential-agent-test above, modeled on them
-# directly. This is the repository's OWN test file, at the repository root,
-# not a vendored artifact — same as its siblings, there is no `.claude/`
-# counterpart to prefer, so this job runs the working-tree copy directly. It
-# extracts `transportFor()`/`apiRequest()` out of the REAL
-# scripts/backfill-report-mined-fields.cjs by anchor-line range (never a
-# hand-copied lookalike), then exercises them: `transportFor()` picking the
-# right module by reference identity for an `https://`/`http://` host and
-# refusing an unsupported or missing scheme by name, and `apiRequest()`
-# making a REAL GET and PUT against a throwaway `http.createServer()`
-# listener on `127.0.0.1` — the exact live-call path a twelve-case
-# `--self-test-only` offline suite had never once exercised (this Task's own
-# root cause). Needs Node (the script under test and its extracted snippet
-# are both `.cjs`) — already present on `agent-core-ci:1`, the same image
-# `mine-severity-test` also runs on, no per-job `apk add` needed (corrected
-# per #328: this comment and the matching project_params.md §4 entry
-# previously and incorrectly claimed `apk add --no-cache nodejs` on a bare
-# `alpine:3.20` base for both jobs — neither job's own body ever did that).
-# `git` is NOT installed: unlike hook-tokenizers-test/git-credential-agent-test,
-# this oracle builds no scratch git repository of its own — its one real
-# network listener is the throwaway in-process `http.createServer()` above,
-# not `git`'s own smart-HTTP protocol; no token, no external network beyond
-# 127.0.0.1, no secret.
-backfill-report-mined-fields-transport-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/backfill-report-mined-fields-transport.test.sh
-
-# backfill-dispatch-windows-transport-test (#349 rework, MR !386 review
-# thread 2) — the identical job shape as backfill-report-mined-fields-
-# transport-test just above, for scripts/backfill-dispatch-windows.cjs
-# (tests/backfill-dispatch-windows-transport.test.sh): that script's own
-# header says its transportFor()/apiRequest() (plus credential resolution
-# and pagination) are "deliberately copied from
-# [scripts/backfill-report-mined-fields.cjs] rather than reinvented ... the
-# shared helpers below are therefore duplicated, not imported" — this job
-# closes the exact gap the Reviewer found: the duplicated code shipped with
-# no test and no CI wiring of its own, reproducing the defect class
-# backfill-report-mined-fields-transport-test (#321 rework round 3) already
-# exists to close. Same rationale, same technique (byte-for-byte anchor-line
-# extraction out of the REAL script, never a hand-copied lookalike), same
-# image, no `apk add`, no `git`, no token, no external network beyond
-# 127.0.0.1 — see this test file's own header for the case list.
-backfill-dispatch-windows-transport-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/backfill-dispatch-windows-transport.test.sh
 
 # check-tests-wired (#328's own origin; #333 replaced its model entirely —
 # see scripts/check-tests-wired.cjs's own header for the full history and
@@ -1327,6 +1326,49 @@ check-ci-params-drift-test:
       - tests/.markers/
   script:
     - sh tests/check-ci-params-drift.test.sh
+
+# check-script-api-facts-drift (#439) — the mechanical check, over the REAL working tree, that every
+# script under tooling/ or scripts/ reaching this project's own GitLab API on its own (never through the
+# MCP server) has a matching .claude/project_params.md "script-api-facts" entry: execution context
+# (cross-checked against the file's own #445 Classified marker for a tooling/ entry), endpoints, credential,
+# and why no MCP tool covers it — read as DECLARED FIELDS from one fenced JSON block, never inferred from
+# surrounding prose, same model as check-ci-params-drift just above. Runs node
+# scripts/check-script-api-facts-drift.cjs with no flags, which reads .claude/project_params.md from the
+# cwd and sweeps tooling/*.sh|*.cjs + scripts/*.sh|*.cjs (root level only) itself. Needs Node — already
+# present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only
+# files already in the working tree.
+check-script-api-facts-drift:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node scripts/check-script-api-facts-drift.cjs
+
+# check-script-api-facts-drift-test (#439) — runs the table-driven oracle for
+# scripts/check-script-api-facts-drift.cjs (tests/check-script-api-facts-drift.test.sh) on every
+# merge-request pipeline, so the oracle actually burns rather than sitting unexecuted — same rationale as
+# every sibling -test job in this file, modeled directly on check-ci-params-drift-test just above. This is
+# the repository's OWN test file, at the repository root, not a vendored artifact — same as its siblings,
+# there is no .claude/ counterpart to prefer, so this job runs the working-tree copy directly, against
+# SYNTHETIC project_params.md/tooling//scripts/ fixtures the oracle builds itself under a scratch mktemp -d
+# directory (via --project-params/--repo-root) — never this repository's own real files (the
+# check-script-api-facts-drift job just above is the one that runs the real script against the real tree).
+# Needs Node — already present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no
+# secret.
+check-script-api-facts-drift-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/check-script-api-facts-drift.test.sh
 
 # check-hooks-wired — proves that every hook path .claude/settings.json's own
 # "command" strings name actually exists under its OWN anchor's real hooks
@@ -1616,7 +1658,7 @@ instructions-drift-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.0.10). Anything written INSIDE this block is
+# layer (currently agent-core@v2.0.11). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

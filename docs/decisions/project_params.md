@@ -73,10 +73,6 @@ every read/compute-only job at all.
   value-level comparison; extracts real snippets by anchor-line range.
 * `bootstrap-mcp-json-test` (#290) — oracle for `bootstrap.sh`'s `.mcp.json` generation/merge; locks a
   `deepEqual()`-vs-`JSON.stringify()` fix (hand-formatted file must survive a no-op re-run byte-identical).
-* `backfill-report-mined-fields-transport-test` (#321 rework r3; the oracle itself is rework r2) — oracle
-  for `transportFor()`/`apiRequest()` in `backfill-report-mined-fields.cjs`, against a real
-  `http.createServer()`. Its own Task round exists because r2 landed the file wired into no job at all
-  (pipeline 3062 went green without it running) — `check-tests-wired` now catches exactly that gap.
 * `check-tests-wired` (#328, replaced #333) — the execution-evidence collector: every `tests/*.test.sh`
   sources `tests/lib/mark-ran.sh`; every job that runs one publishes `tests/.markers/` as a
   `when: always` artifact; this job (its own `wire-check` stage, after `verify`) does a plain set
@@ -92,12 +88,68 @@ every read/compute-only job at all.
   `check-ci-params-drift.cjs`'s header for the model and its predecessor's history (#331, MR !372).
 * `check-ci-params-drift-test` (#340) — oracle for `check-ci-params-drift.cjs`, including the four
   historical bypass-class immunity cases the intro above refers to.
+* `check-script-api-facts-drift` (#439) — the mechanical check behind the `script-api-facts` block; see
+  `check-script-api-facts-drift.cjs`'s own header for the sweep/comparison model and its documented
+  detection limits, and "Script → GitLab-API declaration (Task #439)" below for the per-entry history.
+* `check-script-api-facts-drift-test` (#439) — oracle for `check-script-api-facts-drift.cjs`.
 * `instructions-drift` (`bootstrap.sh`-managed) — runs the vendored drift guard; see
   `project_params.md` §4's "Known noise" bullet.
 * `sync-instructions` (`bootstrap.sh`-managed, `when: manual`) — the sync button: clones agent-core at a
   resolved tag, runs `tooling/apply.sh`, pushes a result branch and opens a bump-MR; needs the masked
   group-level `AGENT_CORE_SYNC_TOKEN` variable (`api` + `write_repository`) — full contract:
   `.claude/tooling/sync-instructions.sh`.
+
+### Script → GitLab-API declaration (Task #439)
+
+**Why this exists.** #433 named the problem: a direct API call from a `tooling/`/`scripts/` file is an
+invisible bypass of the MCP-only channel every role is otherwise fenced into. `job_play`,
+`protected_branches_list`/`protected_tags_list` and `release_update` (#426's own audit) all surfaced only
+at a release cut, months after the underlying script started relying on them being absent. #445 gave every
+root-level `tooling/*.sh`/`tooling/*.cjs` file a machine-matchable `Classified <bucket>` marker answering
+WHO may run it; this Task adds a second, narrower declaration — WHERE an API-reaching script reaches,
+WITH WHAT CREDENTIAL, and WHY NO MCP TOOL COVERS IT — for exactly the subset that calls the API at all,
+derived from those same headers rather than a second hand-maintained fact.
+
+**How the 11-script set was found — not hand-picked from prose.** A first pass, following #437/#445's own
+prose narrowly, would have listed the eight `tooling/` scripts the Architect/CI actually invoke plus the
+two `scripts/` scripts #437's own text names (`publish-release.sh`, `contract-check.cjs`). Running the
+checker's own sweep signal (`api/v4` / `PRIVATE-TOKEN` / `https?.request(` / `fetch(`, deliberately
+narrower than a bare `curl` grep — see the script's own header) against the real tree instead found an
+ELEVENTH: `tooling/report-schema-normalize.cjs`, which #437's own decision record had summarized as a
+"pure local JSON processor" alongside `mine-severity.cjs`/`mine-dispatch-tokens.cjs` — true for those two,
+but incomplete for this one, which carries the identical `architect.pat`/`agent.pat`-resolving LIVE mode
+(`apiCall()`, `https.request(`) the release-checklist scripts use. This is exactly the Task's own point:
+a mechanical sweep over the real tree finds what a prose summary quietly rounded off.
+
+**The one genuine "no-tool-yet" row, cross-checked against #426.** Of the 11 declared scripts, 10 are
+`"no-tool-possible"` for a structural reason (CI-only with no MCP server reachable, a different GitLab
+project than this server is pinned to — `scripts/publish-release.sh`'s public-mirror calls — or a
+standalone CLI script sharing one code path between its CI and manual legs on purpose). Exactly one
+endpoint is genuinely `"no-tool-yet"`: `scripts/publish-release.sh`'s read of THIS project's own private
+`releases/:tag` — the precondition `workflow_overrides.md` §12 needs an Architect-driven check for
+("does the private Release exist before the tag pipeline fires") and currently cannot get from any MCP
+tool. #429 (`release_get`/`release_list`, a child of #426) exists to close exactly this gap and was
+confirmed, at this Task's own time of writing, NOT YET merged to `master` (a `local-429-work` branch
+carries the commit, status still `status::awaiting-answer` with `handoff::done` — parked, not landed) —
+so this is a real, currently-open debt row, not a formality.
+
+**Two rows flagged stale, not fixed here (Follow-ups, not this Task's own scope).**
+`tooling/merge-gate-legs.sh`'s own header still claims "no MCP tool exposes" the `protected_branches`
+read, citing #282 closed-without-adding — `protected_branches_list`/`protected_tags_list` (#430, also a
+child of #426) landed on `master` since, during this same run, making that specific header sentence
+stale (the script's OWN reason for still running its own `curl` — the ENFORCED/DISCIPLINE-ONLY
+classification and the `--accept-discipline`/CI-wireable exit code no tool call reproduces — still
+holds regardless). `tooling/milestone-reconcile.sh`'s plain `GET /projects/:id` read (default_branch
+only) is likewise now redundant, for an in-session caller, with `project_settings_get` — again not a
+reason this standalone script is wrong to keep its own call, but worth a maintainer's eye.
+
+**Every other row of #426's own six children, checked against this declaration's 11 scripts:** `job_play`
+(#427) and `work_item_delete` (#431) name no read/write this declaration's scripts perform at all — out
+of scope here. `pipeline_create` (#432, "decide and, if warranted") is likewise untouched by anything in
+this tree. Confirmed landed on `master` as of this Task (verified by file presence under
+`tooling/mcp-gitlab/tools/`, not merely by tracker label): `job-play.cjs`, `release-update.cjs`,
+`protected-branches-list.cjs`, `protected-tags-list.cjs`. Confirmed NOT landed: `release-get.cjs`/
+`release-list.cjs` (#429, the one no-tool-yet row above).
 
 ## §8 — Project-specific hooks (decision record)
 

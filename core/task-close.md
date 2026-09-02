@@ -93,8 +93,9 @@ literally only ONE of `adoptionEntryText`/`followUpsText`'s two paragraph marker
 which answer, if either, the surviving marker belongs to. Left unmigrated, such a report would read back
 `adoptionEntryText: null, followUpsText: null` through `report_get` — silently indistinguishable from a
 Task that simply never recorded an answer, the exact defect class this Task exists to remove, reproduced
-one layer down. `scripts/migrate-report-adoption-followups.cjs` instead writes both fields `null` PLUS
-this explicit `true` marker for exactly the notes it cannot recover, and `report_get` surfaces it
+one layer down. This project's own one-off migration — run once, directly against its own
+already-existing reports, and never vendored to any consumer — instead wrote both fields `null` PLUS
+this explicit `true` marker for exactly the notes it could not recover, and `report_get` surfaces it
 unconditionally — a caller reads `legacyAnswersUnrecoverable` rather than having to re-derive the
 distinction from the raw note body.
 
@@ -223,10 +224,14 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   the same tool operation that later merges in the measured token split (next bullet); a consumer that
   vendors the `tooling` layer requests both corrections with `report_patch_dispatch` (`docs/mcp-gitlab.md`,
   a boolean `close: true` to close the window), identified by the entry's own `seq`. A window already
-  written wrongly, on a report already finalized, is repaired only by a one-off backfill script deriving
-  the true window from the tracker's own history (`resource_label_events`, `handoff::done`) — never a
-  standing tool capability; a consumer that vendors the `tooling` layer gets the same script
-  (`scripts/backfill-dispatch-windows.cjs`) to run over its own already-damaged reports.
+  written wrongly, on a report already finalized, has no repair path at all: `started`/`ended` are
+  stamped once, by the tool itself, and are never caller input and never correctable afterward (see
+  above) — deliberately, not merely unimplemented, since a dispatch window is an eyewitness fact about
+  an instant that can never be genuinely remeasured. This project's own pre-existing damage (found
+  before that guarantee existed) was fixed once by a one-off backfill script, run directly against its
+  own already-existing reports, deriving the true window from the tracker's own history
+  (`resource_label_events`, `handoff::done`); that script was never vendored to any consumer and no
+  longer exists — there is no equivalent capability for a consumer to reach for.
 
 * **The token fields are not part of that live capture — they are measured after the fact, from the
   dispatched session's own local transcript.** The orchestrating Architect never observes the split at
@@ -340,6 +345,27 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   applies only to an already-finalized report (`draft: false`) — a report still open uses
   `report_finalize`/`report_append_dispatch` as before.
 
+* **`adoptionEntryText`/`followUpsText` are correctable too, once finalized — through a SEPARATE tool
+  from the mined-fields one above, never folded into it.** The mined-fields correction path exists
+  because a mined value is a recomputable COMPUTATION over tracker history — the reasoning laid out in
+  the bullet above. That reasoning does not carry over to these two fields at all: neither is computed
+  from tracker history, both are AUTHORED PROSE the Architect writes at close time (see the
+  Adoption-Entry Recording and Follow-Ups Recording sections below), from knowledge — the Coder's
+  summary, the MR description, the Reviewer's own threads — that still exists after the fact.
+  Correcting one is not re-running a computation, it is rewriting a sentence: a different kind of fact,
+  correctable for a different reason. The permanence argument that keeps `dispatches[]`'s
+  `started`/`ended` uncorrectable does not reach these fields either — an authored sentence is not an
+  eyewitness fact about an instant that can never be remeasured, so nothing in that argument forbids
+  fixing one. A single tool whose name names "mined fields" while also silently accepting authored
+  prose would blur exactly the mined/authored/eyewitness distinction this section exists to draw, so
+  the correction target for these two fields is its own, separate tool with its own name — never an
+  added case inside the mined-fields one. The append-only MECHANISM is not duplicated for it: the
+  correction is recorded into the SAME `corrections` array, in the identical `{at, reason, fields:
+  {from, to}}` shape, appended the same way and never rewritten in place — only the reasoning for WHY a
+  correction is safe here, and the tool a consumer calls to make one, differ from the mined-fields case.
+  This tool, too, applies only to an already-finalized report — a report still open has both answers
+  supplied fresh by `report_finalize` itself.
+
 * **The close does NOT trigger any dashboard rebuild.** Posting the finalized report is the last step
   of the close. Dashboard and reporting tooling mine the reports on their own schedule/trigger,
   independently of this procedure.
@@ -366,11 +392,12 @@ this became genuinely readable back at all). `report_get`
 returns the answer unconditionally, `null` before the report is finalized. A consumer that closes Tasks
 by some other means keeps the same guarantee by whatever mechanism records and re-reads that same
 comment — the requirement is that a recorded answer be genuinely readable back, not merely written once.
-A report already written the old way (the answer as a prose paragraph, absent from the fence) needs a
-one-off migration before `report_get` can see it again — a consumer that vendors the `tooling` layer runs
-`scripts/migrate-report-adoption-followups.cjs` once, over its own existing reports, at the release that
-picks up this change (see that script's own header). A small legacy shape the migration genuinely cannot
-recover is marked `legacyAnswersUnrecoverable: true` instead of being left unmigrated — see this
+A report already written the old way (the answer as a prose paragraph, absent from the fence) predates
+this field's own move inside the JSON fence and belongs to this project's own report history from
+before that change — `scripts/` has never been vendored to any consumer, so migrating such a report
+was always a one-off procedure run once, directly against this project's own already-existing reports,
+never a capability a consumer had or needs. The small legacy shape that migration genuinely could not
+recover is marked `legacyAnswersUnrecoverable: true` rather than left silently unmigrated — see this
 section's own `legacyAnswersUnrecoverable` entry above.
 
 * **If yes,** the closing comment carries the entry text itself, already in the project's own fixed shape

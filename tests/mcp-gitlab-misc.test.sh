@@ -46,6 +46,30 @@
 # own existing-tag case already establishes — never attaches a Release to a
 # pre-existing tag).
 #
+# Plus release_update (#428, tools/release-update.cjs — editing an ALREADY-
+# published Release's description/name, PUT projects/:id/releases/:tag_name):
+# one ALLOWED case (PUTs the fixture Release release_create's own happy-path
+# case above just created, both description and name changed, verified off
+# the ONE re-fetch), a no-Release-for-this-tag refusal naming the tag with no
+# PUT ever sent (the deliberate mirror of release_create's own existing-tag
+# refusal), and a #282 post-write-verify-catches-mismatch proof reusing the
+# same one-shot mangle toggle release_create's own mismatch case already
+# established.
+#
+# Plus protected_branches_list/protected_tags_list (#430, child of the #426
+# audit, tools/protected-branches-list.cjs and tools/protected-tags-list.cjs
+# — read-only GET projects/:id/protected_branches and .../protected_tags):
+# per tool, the EMPTY-SET case first — a project with no protected refs
+# configured must come back as an empty list, never an error, Task #430's
+# own "Done when" line asks for this as its own oracle case, not merely an
+# edge note — then a populated case reshaping a realistic fixture
+# (push/merge access levels + allow_force_push for branches,
+# create_access_levels for tags), toggling the same stub state between the
+# two calls (the identical one-shot-toggle idiom the #282 mangle cases below
+# already use, on a different axis). Both tools are READ_TOOLS, not
+# Architect-only (Task #430's own Scope line) — no create/update/delete for
+# protected refs exists anywhere in this tool family.
+#
 # Usage: sh tests/mcp-gitlab-misc.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -105,6 +129,7 @@ const requestLog = []; // { method, url }
 let tagCreatePosted = false;
 let milestone20ClosePut = false;
 let releaseCreatePosted = false;
+let releaseUpdatePut = false;
 
 // ---- #282: post-write verify state --------------------------------------
 // milestone_create/milestone_rename now verify the title (gitlab.cjs's
@@ -124,7 +149,25 @@ let mangleNextMilestoneTitleRefetch = false;
 // idiom, keyed by tag name instead of id since a Release has no numeric id
 // of its own in this API.
 const releases = new Map();
-let mangleNextReleaseDescriptionRefetch = false;
+// A countdown, not a plain one-shot boolean: release_update (#428) issues a
+// PRECHECK GET against this same /releases/:tag_name path before its own
+// write, so a simple "mangle the very next GET" toggle would corrupt the
+// precheck instead of the post-write verify refetch it is meant to catch.
+// -1 = disabled; 0 = mangle the very next GET (release_create's own case —
+// its precheck hits the /repository/tags endpoint, never this one, so its
+// very next GET here IS the verify refetch); N > 0 = let N GETs through
+// unmangled first (release_update's own precheck), then mangle the one
+// right after.
+let releaseDescriptionMangleCountdown = -1;
+
+// #430's protected_branches_list/protected_tags_list — a one-shot-per-call
+// toggle (not a countdown, unlike releaseDescriptionMangleCountdown above:
+// there is no precheck GET to let through first, each tool makes exactly
+// one GET) so the SAME stub route serves the empty-set case first, then the
+// populated case, proving both shapes off one fixture rather than inventing
+// a second project id.
+let protectedBranchesEmpty = true;
+let protectedTagsEmpty = true;
 
 const server = http.createServer((req, res) => {
   const chunks = [];
@@ -182,6 +225,30 @@ const server = http.createServer((req, res) => {
       });
     }
 
+    // ---- protected refs (#430, child of the #426 audit) --------------------
+    if (req.method === 'GET' && p === '/api/v4/projects/1/protected_branches') {
+      if (protectedBranchesEmpty) return sendLastPage([]);
+      return sendLastPage([
+        {
+          id: 1,
+          name: 'chore/release-v*',
+          push_access_levels: [{ id: 1, access_level: 40, access_level_description: 'Maintainers', user_id: null, group_id: null }],
+          merge_access_levels: [{ id: 2, access_level: 40, access_level_description: 'Maintainers', user_id: null, group_id: null }],
+          unprotect_access_levels: [],
+          allow_force_push: false,
+        },
+      ]);
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/protected_tags') {
+      if (protectedTagsEmpty) return sendLastPage([]);
+      return sendLastPage([
+        {
+          name: 'v*',
+          create_access_levels: [{ id: 3, access_level: 30, access_level_description: 'Developers + Maintainers', user_id: null, group_id: null }],
+        },
+      ]);
+    }
+
     // ---- tags ----------------------------------------------------------------
     if (req.method === 'GET' && p === '/api/v4/projects/1/repository/tags/v1.2.3') {
       return send(404, { message: '404 Tag Not Found' });
@@ -208,9 +275,27 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET' && releaseGetMatch) {
       const rec = releases.get(decodeURIComponent(releaseGetMatch[1]));
       if (!rec) return send(404, { message: '404 Release Not Found' });
-      const description = mangleNextReleaseDescriptionRefetch ? rec.description + ' MANGLED-ON-ECHO' : rec.description;
-      mangleNextReleaseDescriptionRefetch = false;
+      let description = rec.description;
+      if (releaseDescriptionMangleCountdown === 0) {
+        description = rec.description + ' MANGLED-ON-ECHO';
+        releaseDescriptionMangleCountdown = -1;
+      } else if (releaseDescriptionMangleCountdown > 0) {
+        releaseDescriptionMangleCountdown -= 1;
+      }
       return send(200, { tag_name: rec.tag_name, name: rec.name, description });
+    }
+    // release_update (#428) — edits description/name of an ALREADY-existing
+    // Release in place; GitLab's own 404 for a tag with no Release attached
+    // is what backs the "no Release for this tag" refusal case below.
+    if (req.method === 'PUT' && releaseGetMatch) {
+      const tagName = decodeURIComponent(releaseGetMatch[1]);
+      const rec = releases.get(tagName);
+      if (!rec) return send(404, { message: '404 Release Not Found' });
+      releaseUpdatePut = true;
+      if (typeof body.description === 'string') rec.description = body.description;
+      if (typeof body.name === 'string') rec.name = body.name;
+      releases.set(tagName, rec);
+      return send(200, { tag_name: rec.tag_name, name: rec.name, description: rec.description });
     }
 
     // ---- pipelines -------------------------------------------------------
@@ -374,6 +459,30 @@ async function main() {
     'expected exactly one POST to /releases, saw ' + (afterReleasePosts - beforeReleasePosts),
   );
 
+  // #428's release_update — edits the v1.2.3 Release the release_create case
+  // just published, both description and name in the same call, verified
+  // off the one PUT re-fetch (#282).
+  const releaseUpdateRes = await callOk('release_update', 'release-update.cjs', {
+    tagName: 'v1.2.3',
+    description: 'Updated release notes body.',
+    name: 'v1.2.3 (updated title)',
+  });
+  assertTrue('release_update-put', releaseUpdatePut, 'release_update success case never reached the stub PUT /releases/:tag_name');
+  if (releaseUpdateRes) {
+    const parsedUpdate = JSON.parse(releaseUpdateRes.content[0].text);
+    assertTrue(
+      'release_update-shape',
+      parsedUpdate.tagName === 'v1.2.3' && parsedUpdate.name === 'v1.2.3 (updated title)',
+      'release_update did not report the updated Release: ' + releaseUpdateRes.content[0].text,
+    );
+  }
+  const releaseAfterUpdate = releases.get('v1.2.3');
+  assertTrue(
+    'release_update-stored-description',
+    releaseAfterUpdate && releaseAfterUpdate.description === 'Updated release notes body.',
+    'release_update did not actually change the stored description',
+  );
+
   await callOk('pipeline_list', 'pipeline-list.cjs', {});
   await callOk('pipeline_get', 'pipeline-get.cjs', { pipelineId: 100 });
   const jobLogRes = await callOk('job_log', 'job-log.cjs', { jobId: 5 });
@@ -393,6 +502,61 @@ async function main() {
   await callOk('milestone_rename', 'milestone-rename.cjs', { milestoneId: 30, newTitle: 'v2.1.0-renamed' });
 
   await callOk('label_events', 'label-events.cjs', { iid: 7 });
+
+  // ---- #430's protected_branches_list/protected_tags_list ----------------
+  // Empty-set case FIRST — Task #430's own "Done when" line asks for this
+  // as its own oracle case, never merely an edge note: a project with no
+  // protected refs configured must come back as an empty list, isError:
+  // false, not a refusal.
+  const pbEmptyRes = await callOk('protected_branches_list-empty', 'protected-branches-list.cjs', {});
+  if (pbEmptyRes) {
+    const parsed = JSON.parse(pbEmptyRes.content[0].text);
+    assertTrue(
+      'protected_branches_list-empty-shape',
+      Array.isArray(parsed.protectedBranches) && parsed.protectedBranches.length === 0,
+      'expected an empty protectedBranches array for a project with none configured: ' + pbEmptyRes.content[0].text,
+    );
+  }
+  // Now the populated case — same endpoint, toggled fixture, proving the
+  // reshape (push/merge access levels, allow_force_push) is correct too.
+  protectedBranchesEmpty = false;
+  const pbRes = await callOk('protected_branches_list', 'protected-branches-list.cjs', {});
+  if (pbRes) {
+    const parsed = JSON.parse(pbRes.content[0].text);
+    const entry = parsed.protectedBranches[0];
+    assertTrue(
+      'protected_branches_list-shape',
+      !!entry &&
+        entry.name === 'chore/release-v*' &&
+        entry.allowForcePush === false &&
+        Array.isArray(entry.pushAccessLevels) &&
+        entry.pushAccessLevels[0].accessLevel === 40 &&
+        Array.isArray(entry.mergeAccessLevels) &&
+        entry.mergeAccessLevels[0].accessLevel === 40,
+      'protected_branches_list did not reshape the fixture correctly: ' + pbRes.content[0].text,
+    );
+  }
+
+  const ptEmptyRes = await callOk('protected_tags_list-empty', 'protected-tags-list.cjs', {});
+  if (ptEmptyRes) {
+    const parsed = JSON.parse(ptEmptyRes.content[0].text);
+    assertTrue(
+      'protected_tags_list-empty-shape',
+      Array.isArray(parsed.protectedTags) && parsed.protectedTags.length === 0,
+      'expected an empty protectedTags array for a project with none configured: ' + ptEmptyRes.content[0].text,
+    );
+  }
+  protectedTagsEmpty = false;
+  const ptRes = await callOk('protected_tags_list', 'protected-tags-list.cjs', {});
+  if (ptRes) {
+    const parsed = JSON.parse(ptRes.content[0].text);
+    const entry = parsed.protectedTags[0];
+    assertTrue(
+      'protected_tags_list-shape',
+      !!entry && entry.name === 'v*' && Array.isArray(entry.createAccessLevels) && entry.createAccessLevels[0].accessLevel === 30,
+      'protected_tags_list did not reshape the fixture correctly: ' + ptRes.content[0].text,
+    );
+  }
 
   // ---- Extra required cases (#257's own Oracle line) ----------------------
 
@@ -454,6 +618,46 @@ async function main() {
     );
   }
 
+  // release_update: no Release exists for this tag — refused, naming the
+  // tag, and it must never create one as a side effect (no PUT reaches the
+  // stub for this case) — the deliberate mirror of release_create's own
+  // refuse-on-existing-tag rule just above.
+  const beforeReleaseUpdatePuts = requestLog.filter((r) => r.method === 'PUT' && r.path.indexOf('/releases/') !== -1).length;
+  const releaseUpdateMissingRes = await callRefused('release_update-no-release-for-tag', 'release-update.cjs', {
+    tagName: 'v0.0.1-never-released',
+    description: 'notes',
+  });
+  const afterReleaseUpdatePuts = requestLog.filter((r) => r.method === 'PUT' && r.path.indexOf('/releases/') !== -1).length;
+  assertTrue(
+    'release_update-no-release-for-tag-no-put',
+    afterReleaseUpdatePuts === beforeReleaseUpdatePuts,
+    'release_update must never create a Release as a side effect of a missing-Release refusal, but a PUT was made anyway',
+  );
+  if (releaseUpdateMissingRes) {
+    assertTrue(
+      'release_update-no-release-for-tag-names-tag',
+      releaseUpdateMissingRes.content[0].text.indexOf('v0.0.1-never-released') !== -1,
+      'refusal did not name the tag: ' + releaseUpdateMissingRes.content[0].text,
+    );
+  }
+
+  // release_update: nothing to update (neither description nor name given)
+  // — refused before any network call.
+  const beforeReleaseUpdateNothing = requestLog.length;
+  const releaseUpdateNothingRes = await callRefused('release_update-nothing-to-update', 'release-update.cjs', { tagName: 'v1.2.3' });
+  assertTrue(
+    'release_update-nothing-to-update-no-network',
+    requestLog.length === beforeReleaseUpdateNothing,
+    'release_update with neither description nor name should refuse before any network call, but a request was made',
+  );
+  if (releaseUpdateNothingRes) {
+    assertTrue(
+      'release_update-nothing-to-update-message',
+      releaseUpdateNothingRes.content[0].text.indexOf('nothing to update') !== -1,
+      'refusal did not say there was nothing to update: ' + releaseUpdateNothingRes.content[0].text,
+    );
+  }
+
   // milestone_close refused while an assigned item (milestone 10) is open;
   // asserts the close PUT for milestone 10 is never sent.
   const closeRes = await callRefused('milestone_close-open-item', 'milestone-close.cjs', { milestoneId: 10 });
@@ -476,8 +680,11 @@ async function main() {
   // what was sent.
 
   // release_create: the description gets corrupted on the automatic
-  // re-fetch verify makes right after the POST.
-  mangleNextReleaseDescriptionRefetch = true;
+  // re-fetch verify makes right after the POST. release_create's own
+  // precheck (does the TAG already exist) hits the /repository/tags
+  // endpoint, never /releases — so the very next GET to /releases/:tag
+  // here IS the verify refetch: countdown 0, mangle immediately.
+  releaseDescriptionMangleCountdown = 0;
   const releaseMismatchRes = await callRefused('release_create-verify-catches-mismatch', 'release-create.cjs', {
     tagName: 'v1.2.5',
     ref: 'master',
@@ -492,8 +699,34 @@ async function main() {
   }
   assertTrue(
     'release_create-verify-mangle-toggle-consumed',
-    mangleNextReleaseDescriptionRefetch === false,
-    'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
+    releaseDescriptionMangleCountdown === -1,
+    'the mangle countdown was armed but the stub never received the expected re-fetch GET',
+  );
+
+  // release_update: the description gets corrupted on the automatic
+  // re-fetch verify makes right after the PUT — reuses the same fixture
+  // (v1.2.3) release_update's own allowed case above already established.
+  // UNLIKE release_create above, release_update's own precheck (does a
+  // Release already exist for this tag) GETs this SAME /releases/:tag
+  // endpoint before its write — so countdown 1 lets that one precheck GET
+  // through unmangled and mangles the very next one, the actual post-write
+  // verify refetch.
+  releaseDescriptionMangleCountdown = 1;
+  const releaseUpdateMismatchRes = await callRefused('release_update-verify-catches-mismatch', 'release-update.cjs', {
+    tagName: 'v1.2.3',
+    description: 'Release notes body that the stub will mangle on re-fetch.',
+  });
+  if (releaseUpdateMismatchRes) {
+    assertTrue(
+      'release_update-verify-catches-mismatch-message',
+      releaseUpdateMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
+      'release_update did not report a post-write verification failure: ' + releaseUpdateMismatchRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'release_update-verify-mangle-toggle-consumed',
+    releaseDescriptionMangleCountdown === -1,
+    'the mangle countdown was armed but the stub never received the expected precheck+verify GET pair',
   );
 
   // milestone_create: the title gets corrupted on the automatic re-fetch.
@@ -551,9 +784,12 @@ async function main() {
   process.stdout.write(
     'OK: all mcp-gitlab-misc.test.sh cases passed (one case per tool: branch_create/delete/get/compare, ' +
       'tag_create, pipeline_list/get, job_log, milestone_list/get/items/create/rename/close, label_events, ' +
-      'release_create, plus bad-tag-name refusal, existing-tag refusal, milestone_close refused-while-open, ' +
-      'release_create bad-tag-name/existing-tag refusals, and #282 post-write verify catching a mangled ' +
-      're-fetch for release_create/milestone_create/milestone_rename)\n',
+      'release_create, release_update, protected_branches_list, protected_tags_list, plus bad-tag-name ' +
+      'refusal, existing-tag refusal, milestone_close refused-while-open, release_create ' +
+      'bad-tag-name/existing-tag refusals, release_update no-Release-for-tag/nothing-to-update refusals, ' +
+      'protected_branches_list/protected_tags_list empty-set-then-populated cases (#430), and #282 ' +
+      'post-write verify catching a mangled re-fetch for release_create/release_update/milestone_create/' +
+      'milestone_rename)\n',
   );
 }
 
