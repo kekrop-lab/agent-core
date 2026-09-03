@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -212,10 +212,14 @@ const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model'].concat(TOKEN_FIELD
  * caller supplying `started` and `ended` together at append time, because
  * it already knew the full window) — there is no longer a way to supply
  * either, so that case cannot arise. Repairing a window already written
- * wrongly, for a report already finalized, is `scripts/backfill-dispatch-
- * windows.cjs`'s job (#349 item 3): a one-off script that writes the
- * report note directly, the same way `scripts/backfill-report-mined-
- * fields.cjs` does, never a standing MCP tool capability.
+ * wrongly, for a report already finalized, was a one-off `scripts/` job
+ * (#349 item 3) run once, directly against this project's own
+ * already-existing reports, the same way this project's own mined-field
+ * backfill was — never vendored to any consumer and never a standing MCP
+ * tool capability. Both scripts were deleted by #434 once their one-off
+ * run was done; there is no equivalent capability, here or for a
+ * consumer, to reach for now — a window already written wrongly stays
+ * wrong.
  */
 function nowIso() {
   return new Date().toISOString();
@@ -983,28 +987,130 @@ function validateMinedFieldsCorrection(fields) {
  * identical either way; `outcome` is just one more name in that map, not a
  * structurally different kind of entry.
  */
-function applyMinedFieldsCorrection(report, fields, reason, outcomeCorrection) {
+/**
+ * The one place a `corrections[]` entry is actually built and appended —
+ * shared by `applyMinedFieldsCorrection` (route/timing/review/qa/pipelines/
+ * code, plus `outcome`) and `applyAuthoredTextCorrection`
+ * (`adoptionEntryText`/`followUpsText`, agent-core Task #447) below. Both
+ * callers reach the same record: `report.corrections[]` grows by one entry
+ * carrying `at` (server-stamped), the caller's `reason`, and — for every
+ * `changes` key — the superseded `from` alongside the new `to`, never a
+ * silent overwrite. `changes` is a flat `{key: newValue}` map; a caller
+ * that means "no change" for a key simply omits it, exactly as before this
+ * helper existed.
+ *
+ * Factoring this out rather than duplicating it is deliberate, not
+ * incidental: `report_correct_mined_fields` and the authored-text tool
+ * built alongside it are a DIFFERENT tool for a DIFFERENT reason (see
+ * `applyAuthoredTextCorrection`'s own header — a mined value is a
+ * recomputable fact, authored prose is a rewritable sentence, and the two
+ * should never share one name), but the append-only MECHANISM — the
+ * `{at, reason, fields: {from, to}}` shape and the "corrections[] only ever
+ * grows" discipline — is the same audit machinery either way. Two tools,
+ * one mechanism.
+ */
+function appendCorrectionEntry(report, changes, reason) {
   const changed = {};
   const out = Object.assign({}, report);
-  if (fields) {
-    for (const key of Object.keys(fields)) {
-      changed[key] = {
-        from: Object.prototype.hasOwnProperty.call(report, key) ? report[key] : null,
-        to: fields[key],
-      };
-      out[key] = fields[key];
-    }
-  }
-  if (outcomeCorrection) {
-    changed.outcome = {
-      from: Object.prototype.hasOwnProperty.call(report, 'outcome') ? report.outcome : null,
-      to: outcomeCorrection.value,
+  for (const key of Object.keys(changes)) {
+    changed[key] = {
+      from: Object.prototype.hasOwnProperty.call(report, key) ? report[key] : null,
+      to: changes[key],
     };
-    out.outcome = outcomeCorrection.value;
+    out[key] = changes[key];
   }
   const entry = { at: new Date().toISOString(), reason, fields: changed };
   out.corrections = (Array.isArray(report.corrections) ? report.corrections : []).concat([entry]);
   return { report: out, entry };
+}
+
+function applyMinedFieldsCorrection(report, fields, reason, outcomeCorrection) {
+  const changes = {};
+  if (fields) {
+    for (const key of Object.keys(fields)) changes[key] = fields[key];
+  }
+  if (outcomeCorrection) changes.outcome = outcomeCorrection.value;
+  return appendCorrectionEntry(report, changes, reason);
+}
+
+/**
+ * `adoptionEntryText`/`followUpsText` correction target — agent-core Task
+ * #447, decision record in `docs/decisions/task-close.md`.
+ * `report_correct_mined_fields` deliberately never touches either field
+ * (see that tool's own header) — this is a DISTINCT tool built for a
+ * DIFFERENT reason than the mined-fields correction path above, not an
+ * extension of it.
+ *
+ * `core/task-close.md`'s Data Principles justify a mined field's
+ * correction path on one specific ground: a mined value is a COMPUTATION
+ * over already-immutable tracker history, so re-running the same
+ * computation later yields the same answer — correcting one is not a
+ * second guess, it is re-applying a deterministic procedure. That ground
+ * does not reach `adoptionEntryText`/`followUpsText` at all: neither is
+ * computed from tracker history, both are AUTHORED PROSE the Architect
+ * writes at close time from knowledge that still exists afterwards (the
+ * Coder's summary, the MR description, the Reviewer's threads). Correcting
+ * one is not re-running a computation, it is rewriting a sentence — a
+ * different act, resting on a different justification. The reasoning
+ * behind keeping `dispatches[]`'s `started`/`ended` permanently
+ * uncorrectable (an eyewitness fact about an instant that can never be
+ * remeasured) does not reach these two fields either: an authored sentence
+ * is not an eyewitness fact about an instant, so nothing in that argument
+ * forbids fixing it.
+ *
+ * A single tool named after "mined fields" that also silently accepted
+ * authored prose would blur exactly the mined/authored/eyewitness
+ * distinction `core/task-close.md`'s Data Principles section spends its
+ * own text establishing — the tool's own name would become false the
+ * moment it did. Keeping the two apart costs nothing beyond one more small
+ * module: the append-only MECHANISM itself — the
+ * `{at, reason, fields: {from, to}}` shape, `corrections[]` only ever
+ * growing — is shared via `appendCorrectionEntry` above, never duplicated.
+ *
+ * `fields` here is validated by `validateAuthoredTextCorrection` — an
+ * object naming at least one of `adoptionEntryText`/`followUpsText`, each
+ * present value a non-empty string (the identical shape `report_finalize`
+ * already requires of both at close time). There is no `outcome`-shaped
+ * second argument here: `outcome` is a mined-adjacent decision field
+ * (`validateOutcome`'s own header), not authored prose, and stays exactly
+ * where it already lives, in `applyMinedFieldsCorrection`.
+ */
+const AUTHORED_TEXT_FIELDS = ['adoptionEntryText', 'followUpsText'];
+
+function validateAuthoredTextCorrection(fields) {
+  if (fields === undefined || fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    return refuse(
+      'authored-text-fields',
+      `fields is required and must be an object naming at least one of ${JSON.stringify(AUTHORED_TEXT_FIELDS)}, got ${JSON.stringify(fields)}`,
+      { fields },
+    );
+  }
+  const keys = Object.keys(fields);
+  if (keys.length === 0) {
+    return refuse(
+      'authored-text-fields-empty',
+      `fields is an empty object — name at least one of ${JSON.stringify(AUTHORED_TEXT_FIELDS)} actually being corrected`,
+      { fields },
+    );
+  }
+  const unknown = keys.filter((k) => !AUTHORED_TEXT_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return refuse(
+      'authored-text-fields-unknown-key',
+      `fields carries unrecognized key(s) ${JSON.stringify(unknown)} — allowed: ${JSON.stringify(AUTHORED_TEXT_FIELDS)}`,
+      { unknown, allowed: AUTHORED_TEXT_FIELDS },
+    );
+  }
+  for (const key of AUTHORED_TEXT_FIELDS) {
+    if (fields[key] === undefined) continue;
+    const r = validateNonEmptyString('authored-text-value', fields[key], key);
+    if (!r.ok) return r;
+  }
+  return ok('authored-text-fields', {});
+}
+
+function applyAuthoredTextCorrection(report, fields, reason) {
+  return appendCorrectionEntry(report, fields, reason);
 }
 
 function validateNonEmptyString(rule, value, label) {
@@ -1143,9 +1249,12 @@ function renderReportComment(report) {
  * to it directly since #346; `report_correct_mined_fields`, wired to it
  * since #347) are updated the same way — see those two files for what
  * replaced each one; a report already written the old way (both answers as
- * prose paragraphs, absent from the fence) is migrated once by
- * `scripts/migrate-report-adoption-followups.cjs`, never read by a
- * standing compatibility path here.
+ * prose paragraphs, absent from the fence) was migrated once, by a one-off
+ * script run directly against this project's own already-existing
+ * reports, never read by a standing compatibility path here — that script
+ * was deleted by #434 once its one-off run was done and is not a
+ * capability a consumer ever had or needs (`core/task-close.md`'s own
+ * `legacyAnswersUnrecoverable` section).
  *
  * #350 rework r1 — one more residual, closed the same day: the migration
  * script's own single-marker refusal above (a legacy note this module can
@@ -1155,11 +1264,13 @@ function renderReportComment(report) {
  * answer", permanently, on exactly the 25 reports this project's own first
  * live migration run found in that shape. A quieter version of the same
  * defect class this whole Task exists to remove is not a fix. The migration
- * script now writes those notes back explicitly instead of skipping them —
- * both fields `null` (there is genuinely nothing safe to recover) plus a
- * new marker field, `legacyAnswersUnrecoverable: true`, set by that script
- * alone, for exactly the notes it refuses to convert (see its own
- * `buildUnrecoverableMarkerReport`). `report_get` surfaces the marker
+ * script wrote those notes back explicitly instead of skipping them — both
+ * fields `null` (there was genuinely nothing safe to recover) plus a new
+ * marker field, `legacyAnswersUnrecoverable: true`, set by that script
+ * alone, for exactly the notes it could not convert (that script's own
+ * `buildUnrecoverableMarkerReport` logic — the script itself was deleted by
+ * #434 once its one-off run was done; there is no equivalent capability to
+ * reach for now). `report_get` surfaces the marker
  * unconditionally (`false` on every other report, including one that
  * predates `adoptionEntryText`/`followUpsText` entirely), and
  * `renderReportComment` above renders a matching human-readable note beside
@@ -1268,6 +1379,9 @@ module.exports = {
   validateMinedFields,
   validateMinedFieldsCorrection,
   applyMinedFieldsCorrection,
+  AUTHORED_TEXT_FIELDS,
+  validateAuthoredTextCorrection,
+  applyAuthoredTextCorrection,
   validateOutcome,
   validateNonEmptyString,
   renderSummaryTable,

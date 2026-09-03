@@ -1,54 +1,32 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for tooling/hooks/worktree-isolation-guard.cjs (Task #356) — the
-# PreToolUse Bash hook that denies a dispatched EXECUTION role's own
-# `git checkout`/`switch`/`stash`/`reset`, or a force-moving
-# `branch -f`/`--force`, when the call's own working directory is the shared
-# MAIN checkout rather than a worktree of its own. Never fires for the
-# Architect's own interactive session, and never fires inside a genuine
-# linked worktree, whatever role issued the command.
+# Oracle for tooling/hooks/worktree-isolation-guard.cjs — WITHDRAWN at Task
+# #465 (see the hook's own header for the full account). The hook used to
+# deny a dispatched sub-session's own `git checkout`/`switch`/`stash`/`reset`,
+# or a force-moving `branch -f`/`--force`, against the shared MAIN checkout —
+# gated on `CLAUDE_CODE_CHILD_SESSION` since #456. That gate was measured at
+# #465 to also fire for the Architect's own TOP-LEVEL interactive session (the
+# variable identifies "launched by Claude Code", never "dispatched"), and no
+# replacement signal was found anywhere this hook can read (environment or
+# its own `PreToolUse` payload) that tells the two apart. The hook now
+# UNCONDITIONALLY allows, permanently — this oracle exists to prove exactly
+# that: every input this hook USED to deny now allows, most importantly the
+# shape that used to regress the Architect's own main-checkout work
+# (`CLAUDE_CODE_CHILD_SESSION=1`, cwd = the shared main checkout).
 #
 # Every case runs the REAL hook script under Node, feeding it a
-# `{"tool_name":"Bash","tool_input":{"command":"..."},"cwd":"...",
-# "transcript_path":"..."}` payload on stdin — built with `JSON.stringify()`
-# itself (never hand-rolled escaping), same convention
-# `tests/hook-tokenizers.test.sh` already established for this hook family
-# — and asserts the verdict by inspecting stdout: `allow()` writes nothing
-# and exits 0; `deny()` writes a JSON body (with `"permissionDecision":
-# "deny"`) and ALSO exits 0 — the exit code is never the signal here.
+# `{"tool_name":"Bash","tool_input":{"command":"..."},"cwd":"..."}` payload on
+# stdin — built with `JSON.stringify()` itself (never hand-rolled escaping),
+# same convention `tests/hook-tokenizers.test.sh` already established for
+# this hook family. A withdrawn hook has exactly one correct verdict for
+# every input: `allow()` writes nothing to stdout and exits 0 — there is no
+# `deny` case left to assert.
 #
-# Fixtures built fresh under a throwaway `mktemp -d` WORK_DIR, never this
-# repository's own working tree:
-#   - a scratch git repository (MAIN_REPO) standing in for "the shared main
-#     checkout", with one extra branch (`other-branch`) to move onto/away
-#     from, plus a genuine LINKED worktree of it (WORKTREE_DIR, via
-#     `git worktree add`) standing in for "a role's own worktree" — same
-#     recipe `tests/mcp-gitlab-client.test.sh`'s own #272 main-worktree-
-#     fallback cases already established for the identical
-#     `--git-common-dir` resolution this hook's `isMainCheckout()` reuses;
-#   - throwaway single-line JSONL transcripts, each carrying one assistant
-#     text entry with a `[Claude Log | <Role>]` banner (or none at all),
-#     standing in for the shared transcript this hook scans for "whichever
-#     role is currently active" — see that hook's own header for why the
-#     LAST banner in the file is read as the answer, and its own documented
-#     best-effort limit: THIS oracle asserts that reading directly (an
-#     interleaved-transcript case below), it does not attempt to reproduce
-#     genuinely concurrent sub-session interleaving, which is a property of
-#     the harness, not of this hook or this test.
-#
-# Windows note: the `cwd` field this hook actually reads (`commit-message-
-# guard.cjs`'s own header calls this "the Bash tool's own working
-# directory") arrives in NATIVE form on a Windows host, never MSYS
-# (`/c/dev/...`) — the hook hands it straight to `execFileSync('git', ...,
-# {cwd})`, a plain OS process outside MSYS, which does not understand MSYS
-# notation. `mktemp -d` under Git Bash returns an MSYS-style path, so every
-# path embedded in a JSON payload's `cwd` field below goes through
-# `to_native_path()` (a `cygpath -w`-based translation, falling back to the
-# path unchanged when `cygpath` is absent — true on this project's own
-# POSIX/Alpine CI, where the raw path is already correct) before it is
-# embedded; every path used directly by a shell-invoked `git`/`mkdir`
-# command stays in its original MSYS/POSIX form, since those run through the
-# POSIX shell, not through Node's own `child_process`.
+# Windows note: `cwd` is still passed through `to_native_path()` below purely
+# so a fixture path built by `mktemp -d` under Git Bash (MSYS-style) is valid
+# JSON payload content on a Windows host, matching every sibling oracle in
+# this family — the hook itself no longer reads `cwd` for any decision, but
+# the payload shape it is fed should stay realistic regardless.
 #
 # Usage: sh tests/worktree-isolation-guard.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -107,194 +85,80 @@ WORKTREE_DIR_CWD="$(to_native_path "$WORKTREE_DIR")"
 NOT_A_REPO_CWD="$(to_native_path "$NOT_A_REPO")"
 
 # ---------------------------------------------------------------------------
-# Fixtures: throwaway single-entry JSONL transcripts.
-# ---------------------------------------------------------------------------
-banner_transcript() {
-  # $1 = role token, $2 = output file
-  node -e '
-    const fs = require("fs");
-    const role = process.argv[1];
-    const out = process.argv[2];
-    const entry = {
-      type: "assistant",
-      message: { content: [{ type: "text", text: "[Claude Log | " + role + "] Starting work..." }] },
-    };
-    fs.writeFileSync(out, JSON.stringify(entry) + "\n");
-  ' "$1" "$2"
-}
-
-CODER_TRANSCRIPT="$WORK_DIR/coder-transcript.jsonl"
-banner_transcript Coder "$CODER_TRANSCRIPT"
-
-ARCHITECT_TRANSCRIPT="$WORK_DIR/architect-transcript.jsonl"
-banner_transcript Architect "$ARCHITECT_TRANSCRIPT"
-
-EMPTY_TRANSCRIPT="$WORK_DIR/empty-transcript.jsonl"
-: > "$EMPTY_TRANSCRIPT"
-
-# Architect's own banner earlier, a Coder banner later — the LAST banner in
-# the file is what this hook reads as "currently active", so this must
-# behave exactly like CODER_TRANSCRIPT above, not like ARCHITECT_TRANSCRIPT.
-INTERLEAVED_TRANSCRIPT="$WORK_DIR/interleaved-transcript.jsonl"
-node -e '
-  const fs = require("fs");
-  const out = process.argv[1];
-  const line = (role) =>
-    JSON.stringify({
-      type: "assistant",
-      message: { content: [{ type: "text", text: "[Claude Log | " + role + "] Starting work..." }] },
-    });
-  fs.writeFileSync(out, line("Architect") + "\n" + line("Coder") + "\n");
-' "$INTERLEAVED_TRANSCRIPT"
-
-# ---------------------------------------------------------------------------
-# Case runner
+# Case runner — every case must allow; a withdrawn hook has no deny case.
 # ---------------------------------------------------------------------------
 payload_for() {
-  # $1 = command, $2 = cwd, $3 = transcript_path
+  # $1 = command, $2 = cwd
   node -e '
     process.stdout.write(JSON.stringify({
       tool_name: "Bash",
       tool_input: { command: process.argv[1] },
       cwd: process.argv[2],
-      transcript_path: process.argv[3],
     }));
-  ' "$1" "$2" "$3"
+  ' "$1" "$2"
 }
 
-run_case() {
-  # $1 = label, $2 = command, $3 = cwd, $4 = transcript, $5 = expected (allow|deny)
-  label="$1"; cmd="$2"; cwd="$3"; transcript="$4"; expected="$5"
-  output="$(payload_for "$cmd" "$cwd" "$transcript" | node "$HOOK" 2>&1)"
-  case "$expected" in
-    deny)
-      case "$output" in
-        *'"permissionDecision":"deny"'*) : ;;
-        *) fail "$label: expected deny, got: [$output]" ;;
-      esac
-      ;;
-    allow)
-      [ -z "$output" ] || fail "$label: expected allow (empty output), got: [$output]"
-      ;;
-    *)
-      fail "$label: bad expected value '$expected' in test itself" ;;
-  esac
+run_allow_case() {
+  # $1 = label, $2 = command, $3 = cwd, $4 = CLAUDE_CODE_CHILD_SESSION value
+  #      (set EXPLICITLY on the node invocation, never inherited ambient
+  #      state, since the harness running THIS test file may itself already
+  #      be a dispatched sub-session with that variable set to `1`)
+  label="$1"; cmd="$2"; cwd="$3"; child_session="$4"
+  output="$(payload_for "$cmd" "$cwd" | CLAUDE_CODE_CHILD_SESSION="$child_session" node "$HOOK" 2>&1)"
+  [ -z "$output" ] || fail "$label: expected allow (empty output) now that the hook is withdrawn, got: [$output]"
 }
 
 # ---------------------------------------------------------------------------
-# Cases — denied: a dispatched execution role's own branch-mutating git
-# command against the shared MAIN checkout.
+# The regression case (Task #465): the exact shape that used to wrongly deny
+# the Architect's own interactive session in the main checkout.
 # ---------------------------------------------------------------------------
-run_case "checkout/main-checkout/coder" \
-  "git checkout other-branch" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "switch/main-checkout/coder" \
-  "git switch other-branch" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "stash/main-checkout/coder" \
-  "git stash" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "reset/main-checkout/coder" \
-  "git reset --hard HEAD~1" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "branch-force-short/main-checkout/coder" \
-  "git branch -f other-branch HEAD" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "branch-force-long/main-checkout/coder" \
-  "git branch --force other-branch HEAD" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "sh-c-wrapped-checkout/main-checkout/coder" \
-  'sh -c "git checkout other-branch"' "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "env-wrapped-checkout/main-checkout/coder" \
-  "env git checkout other-branch" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "last-banner-wins/interleaved-transcript" \
-  "git checkout other-branch" "$MAIN_REPO_CWD" "$INTERLEAVED_TRANSCRIPT" deny
-QA_TRANSCRIPT="$WORK_DIR/qa-transcript.jsonl"
-banner_transcript QA "$QA_TRANSCRIPT"
-run_case "qa-role/main-checkout" \
-  "git reset --hard origin/main" "$MAIN_REPO_CWD" "$QA_TRANSCRIPT" deny
+run_allow_case "regression/checkout/main-checkout/child-session-set-like-architect" \
+  "git checkout other-branch" "$MAIN_REPO_CWD" 1
 
 # ---------------------------------------------------------------------------
-# Cases — allowed: everything this hook must NOT stand in the way of.
+# Every shape the hook used to deny before withdrawal — all now allow.
 # ---------------------------------------------------------------------------
-run_case "branch-plain/main-checkout/coder" \
-  "git branch other-branch2" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
-run_case "status/main-checkout/coder" \
-  "git status" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
-run_case "checkout/main-checkout/architect" \
-  "git checkout other-branch" "$MAIN_REPO_CWD" "$ARCHITECT_TRANSCRIPT" allow
-run_case "checkout/main-checkout/no-banner" \
-  "git checkout other-branch" "$MAIN_REPO_CWD" "$EMPTY_TRANSCRIPT" allow
-run_case "checkout/own-worktree/coder" \
-  "git checkout other-branch" "$WORKTREE_DIR_CWD" "$CODER_TRANSCRIPT" allow
-run_case "reset/own-worktree/coder" \
-  "git reset --hard HEAD" "$WORKTREE_DIR_CWD" "$CODER_TRANSCRIPT" allow
-run_case "checkout/not-a-repo/coder" \
-  "git checkout other-branch" "$NOT_A_REPO_CWD" "$CODER_TRANSCRIPT" allow
-run_case "non-git-command/main-checkout/coder" \
-  "npm install" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
+run_allow_case "switch/main-checkout/child-session-set" \
+  "git switch other-branch" "$MAIN_REPO_CWD" 1
+run_allow_case "stash/main-checkout/child-session-set" \
+  "git stash" "$MAIN_REPO_CWD" 1
+run_allow_case "reset/main-checkout/child-session-set" \
+  "git reset --hard HEAD~1" "$MAIN_REPO_CWD" 1
+run_allow_case "branch-force-short/main-checkout/child-session-set" \
+  "git branch -f other-branch HEAD" "$MAIN_REPO_CWD" 1
+run_allow_case "branch-force-long/main-checkout/child-session-set" \
+  "git branch --force other-branch HEAD" "$MAIN_REPO_CWD" 1
+run_allow_case "sh-c-wrapped-checkout/main-checkout/child-session-set" \
+  'sh -c "git checkout other-branch"' "$MAIN_REPO_CWD" 1
+run_allow_case "env-wrapped-checkout/main-checkout/child-session-set" \
+  "env git checkout other-branch" "$MAIN_REPO_CWD" 1
+run_allow_case "heredoc-unquoted-delim-body-checkout/main-checkout/child-session-set" \
+  "$(printf 'sh <<EOF\ngit checkout other-branch\nEOF')" "$MAIN_REPO_CWD" 1
+run_allow_case "heredoc-quoted-delim-body-checkout/main-checkout/child-session-set" \
+  "$(printf "sh <<'EOF'\ngit checkout other-branch\nEOF")" "$MAIN_REPO_CWD" 1
 
 # ---------------------------------------------------------------------------
-# #397 — here-doc BODY recursion, closing this hook's own former "known,
-# accepted gap": `sh <<EOF ... EOF`/`bash <<'EOF' ... EOF` feeds its script
-# from stdin, never via `-c`, so the `-c`/`eval` recursion this hook already
-# has never reached it — a FULL, untested bypass of the mutating-git-verb
-# check. Same class #388 closed in gitlab-fence.cjs and #381 closed in
-# git-bans-guard.cjs first, applied here via the SAME shared
-# collectHeredocs() accessor. Every DENY case below was checked LIVE against
-# this Task's own branch base (this branch's git merge-base with master)
-# and confirmed `allow` there, the same mutation-proof convention this
-# file's own recursion-bound block below already establishes for the
-# substitution shape.
+# Everything already allowed before withdrawal — still allowed.
 # ---------------------------------------------------------------------------
-run_case "heredoc-unquoted-delim-body-checkout/main-checkout/coder" \
-  "$(printf 'sh <<EOF\ngit checkout other-branch\nEOF')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "heredoc-quoted-delim-body-checkout/main-checkout/coder" \
-  "$(printf "sh <<'EOF'\ngit checkout other-branch\nEOF")" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-
-# --- still allowed: a fix that only adds denials is half-tested ------------
-run_case "heredoc-unquoted-delim-body-checkout/own-worktree/coder" \
-  "$(printf 'sh <<EOF\ngit checkout other-branch\nEOF')" "$WORKTREE_DIR_CWD" "$CODER_TRANSCRIPT" allow
-run_case "heredoc-quoted-delim-body-prose/main-checkout/coder" \
-  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
-
-# ---------------------------------------------------------------------------
-# #386 — recursion-bound fail-CLOSED posture, shared via command-resolve.cjs's
-# own MAX_RECURSION_DEPTH (now 12, raised from 6 — see that module's own
-# header). Before #386, hitting the bound with content still left
-# uninspected silently answered ALLOW; a mutating `git checkout` wrapped one
-# `$(...)` layer deeper than the bound reached this guard unimpeded, against
-# the shared main checkout, a dispatched execution role's own session. These
-# cases prove the fix: below the bound (unchanged), exactly AT the new bound
-# (still found by ordinary detection), and one past it (denied by the
-# recursion-bound leg instead) — for both a denial-worthy command and a
-# harmless one, since the bound denial does not depend on whether the
-# uninspected content was actually dangerous. Run only against the shared
-# main checkout, with a Coder banner active — the exact combination this
-# hook's own detection fires for.
-#
-# nest_subst <n> <inner-command> — wraps <inner-command> in <n> nested
-# `echo "$(...)"` command-substitution layers.
-nest_subst() {
-  n_levels="$1"
-  result="$2"
-  i=0
-  while [ "$i" -lt "$n_levels" ]; do
-    result="echo \"\$($result)\""
-    i=$((i + 1))
-  done
-  printf '%s' "$result"
-}
-
-run_case "recursion-bound/n=2-below-bound-checkout-still-denied" \
-  "$(nest_subst 2 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "recursion-bound/n=2-below-bound-harmless-still-allowed" \
-  "$(nest_subst 2 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
-run_case "recursion-bound/n=12-at-bound-checkout-denied-by-detection" \
-  "$(nest_subst 12 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "recursion-bound/n=12-at-bound-harmless-allowed-nothing-uninspected" \
-  "$(nest_subst 12 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" allow
-run_case "recursion-bound/n=13-one-past-bound-checkout-denied-by-bound-leg" \
-  "$(nest_subst 13 'git checkout other-branch')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
-run_case "recursion-bound/n=13-one-past-bound-harmless-denied-by-bound-leg" \
-  "$(nest_subst 13 'echo hi')" "$MAIN_REPO_CWD" "$CODER_TRANSCRIPT" deny
+run_allow_case "branch-plain/main-checkout/child-session-set" \
+  "git branch other-branch2" "$MAIN_REPO_CWD" 1
+run_allow_case "status/main-checkout/child-session-set" \
+  "git status" "$MAIN_REPO_CWD" 1
+run_allow_case "checkout/main-checkout/child-session-unset" \
+  "git checkout other-branch" "$MAIN_REPO_CWD" ""
+run_allow_case "checkout/main-checkout/child-session-zero" \
+  "git checkout other-branch" "$MAIN_REPO_CWD" 0
+run_allow_case "checkout/own-worktree/child-session-set" \
+  "git checkout other-branch" "$WORKTREE_DIR_CWD" 1
+run_allow_case "checkout/not-a-repo/child-session-set" \
+  "git checkout other-branch" "$NOT_A_REPO_CWD" 1
+run_allow_case "non-git-command/main-checkout/child-session-set" \
+  "npm install" "$MAIN_REPO_CWD" 1
+run_allow_case "malformed-stdin/no-command-field" \
+  "" "$MAIN_REPO_CWD" 1
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike, as of #397), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, never fires for the Architect's own session or an unrecognized cwd, and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
+echo "OK: worktree-isolation-guard.cjs is withdrawn as of #465 and unconditionally allows every case it used to deny (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike), including the exact shape that used to regress the Architect's own interactive session in the main checkout"

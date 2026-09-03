@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
 # release checklist's step 7 (core/workflow.md §12): the version milestone's
@@ -324,6 +324,11 @@
 # and the non-blocking "no-diff decisions" list never affect this); 1 when
 # any blocking list is non-empty, or on any precondition/request/parse
 # failure.
+#
+# Classified agent-facing, Task #445 — the Architect's own release-checklist
+# step 7 (workflow.md §12, task-close.md); architect.pat/agent.pat local
+# slash-command resolution above; not wired into any CI job. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

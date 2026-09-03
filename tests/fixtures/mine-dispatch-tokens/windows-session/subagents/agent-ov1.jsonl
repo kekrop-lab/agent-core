@@ -1,0 +1,1 @@
+{"parentUuid":"x","isSidechain":true,"agentId":"ov1","message":{"model":"claude-sonnet-5","id":"m-o1","type":"message","role":"assistant","content":[],"usage":{"input_tokens":5,"cache_creation_input_tokens":5,"cache_read_input_tokens":5,"output_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":5,"ephemeral_1h_input_tokens":0}}},"timestamp":"2026-02-01T00:07:00.000Z"}

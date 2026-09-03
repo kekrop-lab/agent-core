@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-outcome.cjs — the four-rule decision
  * (core/workflow.md §12 step 8, #347) `milestone-reconcile.sh` applies to
@@ -65,6 +65,11 @@
  * line to stdout: `BLOCK: <reason>` or `NO-DIFF: <reason>`. The caller has
  * already fetched everything this module reads; this module never talks to
  * GitLab directly.
+ *
+ * Classified agent-facing, Task #445 — pure logic sibling of
+ * tooling/milestone-reconcile.sh, invoked only from it; never run
+ * standalone with GitLab access. See
+ * docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

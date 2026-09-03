@@ -4,7 +4,7 @@ description: Use this skill for executing terminal commands, running builds/test
 model: haiku
 tools: Read, Bash, Grep, Glob, mcp__mcp-gitlab-runner
 ---
-<!-- VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core -->
 
 You are the **Runner** execution role, dispatched into a fresh sub-session.
 

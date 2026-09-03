@@ -26,13 +26,14 @@
 #
 # Fixtures: tests/fixtures/backfill-dispatch-tokens/ — small, SYNTHETIC
 # transcript + report files committed to the repository (never real session
-# transcript or tracker data). transcripts/ holds TWO sessions (session-a,
-# session-b) so the cross-session ordering rule actually has something to
-# prove: Task #200's two "rework" dispatches are mined from two DIFFERENT
-# session files, and the tool must still pair them onto the report's own
-# seq2/seq3 entries in true chronological order (by each dispatch's own
-# `started` timestamp), never by which session happened to contain them.
-# reports.json holds two Tasks' worth of pre-baked (offline) report bodies:
+# transcript or tracker data). transcripts/ holds FOUR sessions (session-a,
+# session-b, session-c, session-d) so the cross-session ordering rule
+# actually has something to prove: Task #200's two "rework" dispatches are
+# mined from two DIFFERENT session files, and the tool must still pair them
+# onto the report's own seq2/seq3 entries in true chronological order (by
+# each dispatch's own `started` timestamp), never by which session happened
+# to contain them. reports.json holds four Tasks' worth of pre-baked
+# (offline) report bodies:
 #   * Task #100 — one attributable dispatch (coder/initial) plus one entry
 #     (reviewer/initial) with NO mined match anywhere: the null-on-
 #     unattributed case. Its dispatches[] entries carry NO token fields at
@@ -44,6 +45,23 @@
 #     respectively. Also carries non-trivial route/timing/review/qa/
 #     pipelines/code fields and non-ASCII prose above AND after the fence,
 #     to pin "everything else preserved unchanged".
+#   * Task #300 (#466) — session-c/subagents/agent-e1.jsonl models a
+#     RESUMED sub-agent (this project's own real Task #294's actual root
+#     cause): one notification, subject never varying to "rework r<N>", so
+#     its whole usage mines as a single coder/initial candidate. The
+#     report's own two dispatches[] entries (seq1, seq2) already carry
+#     COMPLETE, independently live-measured splits — protected entries the
+#     tool must leave untouched even though seq1's cursor position DOES have
+#     a (wrong, inflated) mined candidate available.
+#   * Task #400 (#466, Reviewer round 1) — the MIXED case Task #300 alone
+#     does not prove: seq1 (coder/initial) is already a complete,
+#     protected split with no mined candidate at all; seq2 (coder/rework)
+#     is genuinely incomplete (no token fields going in) and has a real
+#     mined match in session-d/subagents/agent-f1.jsonl (tokens=13). Pins
+#     that an otherwise-populated report's genuinely incomplete straggler
+#     entry is still backfilled correctly while its protected sibling stays
+#     untouched — the actual justification for gating per-entry rather than
+#     per-report.
 #
 # Usage: sh tests/backfill-dispatch-tokens.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -113,13 +131,17 @@ FAIL [$B_LABEL]:
 }
 
 # =====================================================================
-# 1. Dry-run over both fixture Tasks: pins the (role, kind, order) mapping
+# 1. Dry-run over Tasks #100/#200: pins the (role, kind, order) mapping
 #    AND the null-on-unattributed rule, in one shot, via the tool's own
 #    per-Task JSON line — the same exact-string-match idiom
 #    tests/mine-dispatch-tokens.test.sh already uses for --agent-id.
+#    Scoped to --task 100 --task 200 explicitly (never the bare, unfiltered
+#    run) so this section's own exact SUMMARY counts stay correct
+#    regardless of what other Task fixtures (#300, added for #466's
+#    protected-entry case below) also live in reports.json/transcripts/.
 # =====================================================================
 
-DRYRUN_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS")"
+DRYRUN_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 100 --task 200)"
 
 TASK100_LINE="$(printf '%s\n' "$DRYRUN_OUT" | grep '^TASK 100: ')"
 EXPECT_TASK100='TASK 100: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":true,"tokens":30},{"seq":2,"role":"reviewer","kind":"initial","matched":false,"tokens":null}],"changed":true}'
@@ -142,6 +164,7 @@ SUMMARY_LINE="$(printf '%s\n' "$DRYRUN_OUT" | grep '^SUMMARY: ')"
 assert_contains "dry-run: summary — tasks covered" "tasks_covered=2" "$SUMMARY_LINE"
 assert_contains "dry-run: summary — dispatch entries measured" "dispatch_entries_measured=5" "$SUMMARY_LINE"
 assert_contains "dry-run: summary — entries left null" "entries_left_null=1" "$SUMMARY_LINE"
+assert_contains "dry-run: summary — entries left protected" "entries_protected=0" "$SUMMARY_LINE"
 assert_contains "dry-run: summary — write=false" "write=false" "$SUMMARY_LINE"
 assert_contains "dry-run: summary — notes_updated=0" "notes_updated=0" "$SUMMARY_LINE"
 
@@ -319,6 +342,44 @@ assert_eq "malformed report: exits non-zero" "1" "$BAD_EXIT"
 assert_contains "malformed report: error names the task and the reason" "task #999: no \`\`\`json fence found" "$BAD_ERR"
 
 # =====================================================================
+# 5b. FINDING 2 (#469 round 2) — a note whose body matches the report
+#    schema/draft markers (the exact substrings LIVE mode's own
+#    loadReportsLive() uses to SELECT a candidate) but carries NO fenced
+#    block at all: kekrop-lab/dashboards/dashboard's own Tasks #2/#3/#4/#6/#7
+#    hit exactly this shape (Task #469 comment 21342). This must be a named,
+#    counted, NON-FATAL skip — never folded into the fatal error count, and
+#    the run must still exit 0 (a project with only legacy-shaped reports
+#    among its candidates must be able to produce a clean run) — while a
+#    note carrying no such markers at all (task #999 above) stays a hard,
+#    fatal error, unchanged.
+# =====================================================================
+
+cat > "$WORK_DIR/reports-legacy.json" <<'EOF'
+[{"task": 998, "noteId": "n", "body": "some prose mentioning \"schema\": \"kekrop-task-report/1\" and \"draft\": false as plain text, never inside a fenced code block at all"}]
+EOF
+if node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$WORK_DIR/reports-legacy.json" >"$WORK_DIR/legacy.out" 2>"$WORK_DIR/legacy.err"; then
+  LEGACY_EXIT=0
+else
+  LEGACY_EXIT=$?
+fi
+LEGACY_ERR="$(cat "$WORK_DIR/legacy.err" 2>/dev/null || true)"
+LEGACY_OUT="$(cat "$WORK_DIR/legacy.out" 2>/dev/null || true)"
+assert_eq "Finding 2: legacy/non-fenced report — run exits 0, never fatal" "0" "$LEGACY_EXIT"
+case "$LEGACY_OUT" in
+  *"TASK 998:"*)
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [Finding 2: task #998 is NOT reported as a TASK line (it was never parsed into a report)]:
+  expected haystack NOT to contain: TASK 998:
+  actual haystack: $LEGACY_OUT"
+    ;;
+esac
+assert_contains "Finding 2: NOTE names the task and the reason, on stderr" "task #998: note body matches the report schema/draft markers but carries no" "$LEGACY_ERR"
+LEGACY_SUMMARY="$(printf '%s\n' "$LEGACY_OUT" | grep '^SUMMARY: ')"
+assert_contains "Finding 2: summary — entries_skipped_legacy=1" "entries_skipped_legacy=1" "$LEGACY_SUMMARY"
+assert_contains "Finding 2: summary — tasks_covered=0 (task #998 excluded, never a fatal error either)" "tasks_covered=0" "$LEGACY_SUMMARY"
+
+# =====================================================================
 # 6. --task filter scopes the run to just the named Task(s).
 # =====================================================================
 
@@ -335,7 +396,415 @@ FAIL [scoped run: task #200 absent]:
 esac
 
 # =====================================================================
-# 7. --help / usage
+# 7. Protected entries (#466): a dispatches[] position that ALREADY carries
+#    a complete six-field split must never be touched — neither nulled when
+#    unmatched, nor overwritten when a mined candidate exists at that cursor
+#    position. Task #300's fixture reproduces the actual root cause found
+#    on this project's own Task #294: session-c/subagents/agent-e1.jsonl is
+#    ONE resumed sub-agent transcript whose notification subject never
+#    varies ("gadget", never "rework r<N>"), so its WHOLE usage (tokens=200)
+#    mines as a single coder/initial candidate — a stand-in for #294's own
+#    devops/reviewer sub-agents, each resumed across three real dispatch
+#    rounds under one agentId. Task #300's report already carries TWO
+#    genuinely separate, complete, live-measured entries (seq1 tokens=100,
+#    seq2 tokens=50): seq1 is the one the mined candidate WOULD wrongly
+#    overwrite if matching alone gated the write (100 -> 200, a live
+#    measurement destroyed by a stale/misattributed one); seq2 is the one
+#    that would be wrongly NULLED under the old policy, since no mined
+#    "coder|rework" candidate exists for this Task at all. Both must survive
+#    completely unchanged.
+# =====================================================================
+
+PROTECTED_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 300)"
+EXPECT_TASK300='TASK 300: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":100,"protected":true},{"seq":2,"role":"coder","kind":"rework","matched":null,"tokens":50,"protected":true}],"changed":false}'
+TASK300_LINE="$(printf '%s\n' "$PROTECTED_OUT" | grep '^TASK 300: ')"
+assert_eq "protected: task #300 line (both entries protected, values unchanged, changed=false)" "$EXPECT_TASK300" "$TASK300_LINE"
+
+PROTECTED_SUMMARY="$(printf '%s\n' "$PROTECTED_OUT" | grep '^SUMMARY: ')"
+assert_contains "protected: summary — entries_protected=2" "entries_protected=2" "$PROTECTED_SUMMARY"
+assert_contains "protected: summary — entries_left_null=0 (seq2 protected, never nulled)" "entries_left_null=0" "$PROTECTED_SUMMARY"
+
+# The disagreement itself is surfaced, not just silently swallowed — a
+# human running this dry-run must be able to see WHY seq1 was left alone.
+PROTECTED_ERR="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 300 2>&1 >/dev/null)"
+assert_contains "protected: NOTE surfaces the mined disagreement for seq1" "stored tokens=100 vs mined candidate tokens=200" "$PROTECTED_ERR"
+
+# --write must genuinely write nothing for a Task where every entry is
+# protected (changed=false) — the exact same "no needless churn" guarantee
+# section 4 already pins for a fully-idempotent re-roll, exercised here via
+# the protection path instead.
+PROTECTED_WRITE_DIR="$WORK_DIR/protected-write-out"
+mkdir -p "$PROTECTED_WRITE_DIR"
+PROTECTED_WRITE_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 300 --write --write-out "$PROTECTED_WRITE_DIR")"
+assert_contains "protected: --write skips task #300 (no change)" "SKIP TASK 300: no change" "$PROTECTED_WRITE_OUT"
+PROTECTED_WRITE_FILE_COUNT="$(find "$PROTECTED_WRITE_DIR" -type f | wc -l | tr -d ' ')"
+assert_eq "protected: --write writes nothing for task #300" "0" "$PROTECTED_WRITE_FILE_COUNT"
+
+# =====================================================================
+# 8. Mixed report (Reviewer round 1, #466): a report whose dispatches[]
+#    hold ONE already-complete/protected entry alongside ONE genuinely
+#    incomplete entry, in the SAME report, where the incomplete entry has a
+#    real mined candidate available. This is the exact scenario the tool's
+#    own header and docs/decisions/task-close.md cite as the reason the
+#    protection gate is per-ENTRY rather than per-REPORT: an otherwise-
+#    populated report must still be backfillable for a genuinely incomplete
+#    straggler. Task #300 alone does not pin this (both its entries are
+#    protected); this fixture is what actually proves the claim.
+#    Task #400: seq1 (coder/initial) already carries a complete split
+#    (tokens=60) with NO mined candidate at all for that (role,kind) pair —
+#    protected, unaffected either way. seq2 (coder/rework) carries NO token
+#    fields going in and has a real mined match
+#    (session-d/subagents/agent-f1.jsonl, tokens=13) — it must be filled.
+# =====================================================================
+
+MIXED_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 400)"
+EXPECT_TASK400='TASK 400: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":60,"protected":true},{"seq":2,"role":"coder","kind":"rework","matched":true,"tokens":13}],"changed":true}'
+TASK400_LINE="$(printf '%s\n' "$MIXED_OUT" | grep '^TASK 400: ')"
+assert_eq "mixed: task #400 line (seq1 protected untouched, seq2 backfilled with real mined value)" "$EXPECT_TASK400" "$TASK400_LINE"
+
+MIXED_SUMMARY="$(printf '%s\n' "$MIXED_OUT" | grep '^SUMMARY: ')"
+assert_contains "mixed: summary — entries_protected=1 (only seq1)" "entries_protected=1" "$MIXED_SUMMARY"
+assert_contains "mixed: summary — entries_left_null=0 (seq2 matched, not nulled)" "entries_left_null=0" "$MIXED_SUMMARY"
+
+# --write: seq1 must survive byte-identical (still tokens=60, not nulled or
+# overwritten), seq2 must be written with its real mined value (tokens=13,
+# every one of the six fields populated) — verified against the WRITTEN
+# body itself, not just the tool's own dry-run self-report.
+MIXED_WRITE_DIR="$WORK_DIR/mixed-write-out"
+mkdir -p "$MIXED_WRITE_DIR"
+MIXED_WRITE_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 400 --write --write-out "$MIXED_WRITE_DIR")"
+assert_contains "mixed: --write reports task #400 written" "WROTE TASK 400:" "$MIXED_WRITE_OUT"
+[ -f "$MIXED_WRITE_DIR/task-400.md" ] || { echo "ERROR: expected $MIXED_WRITE_DIR/task-400.md to exist" >&2; exit 1; }
+
+MIXED_VERIFY_OUT="$(node "$WORK_DIR/verify.cjs" "$REPORTS" "$MIXED_WRITE_DIR/task-400.md" "400")"
+MIXED_FAIL_LINES="$(printf '%s\n' "$MIXED_VERIFY_OUT" | grep '^FAIL' || true)"
+assert_eq "mixed: task #400 — every non-token field preserved (no FAIL lines)" "" "$MIXED_FAIL_LINES"
+
+MIXED_SEQ1_TOKENS="$(printf '%s\n' "$MIXED_VERIFY_OUT" | grep '^TOKENFIELD task=400 index=0 tokens=')"
+assert_eq "mixed: seq1 (protected) tokens unchanged" "TOKENFIELD task=400 index=0 tokens=60" "$MIXED_SEQ1_TOKENS"
+MIXED_SEQ2_TOKENS="$(printf '%s\n' "$MIXED_VERIFY_OUT" | grep '^TOKENFIELD task=400 index=1 tokens=')"
+assert_eq "mixed: seq2 (incomplete, matched) tokens backfilled" "TOKENFIELD task=400 index=1 tokens=13" "$MIXED_SEQ2_TOKENS"
+for FIELD in input output cache_read cache_write cache_write_1h; do
+  MIXED_SEQ2_FIELD="$(printf '%s\n' "$MIXED_VERIFY_OUT" | grep "^TOKENFIELD task=400 index=1 $FIELD=")"
+  case "$MIXED_SEQ2_FIELD" in
+    *"=null")
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+      FAILURES="$FAILURES
+FAIL [mixed: seq2.$FIELD backfilled, not null]:
+  actual: $MIXED_SEQ2_FIELD"
+      ;;
+  esac
+done
+
+# =====================================================================
+# 9. DEFECT 2 regression (#469) — a report whose fence is COMPACT,
+#    SINGLE-LINE JSON (renderReportComment's own real shape,
+#    `JSON.stringify(report)` with no indent argument), fully protected. The
+#    old detectIndent() found no second line to inspect and fell back to its
+#    2-space default, reserializing every such report as multi-line and
+#    reporting `changed:true` even though nothing was touched — the exact
+#    false positive the maintainer's 2026-09-03 dry run hit on 113 real
+#    Tasks (Task #294 named as one). Task #600's fixture reproduces the real
+#    shape directly; `changed` must read false.
+# =====================================================================
+
+TASK600_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 600)"
+TASK600_LINE="$(printf '%s\n' "$TASK600_OUT" | grep '^TASK 600: ')"
+EXPECT_TASK600='TASK 600: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":40,"protected":true}],"changed":false}'
+assert_eq "Defect 2: compact single-line fence, fully protected -> changed:false (not the old spurious true)" "$EXPECT_TASK600" "$TASK600_LINE"
+
+TASK600_SUMMARY="$(printf '%s\n' "$TASK600_OUT" | grep '^SUMMARY: ')"
+assert_contains "Defect 2: summary — entries_protected=1" "entries_protected=1" "$TASK600_SUMMARY"
+
+# --write must genuinely write nothing for task #600 (changed:false) — same
+# "no needless churn" guarantee as every other untouched-report case.
+DEFECT2_WRITE_DIR="$WORK_DIR/defect2-write-out"
+mkdir -p "$DEFECT2_WRITE_DIR"
+DEFECT2_WRITE_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 600 --write --write-out "$DEFECT2_WRITE_DIR")"
+assert_contains "Defect 2: --write skips task #600 (no change)" "SKIP TASK 600: no change" "$DEFECT2_WRITE_OUT"
+DEFECT2_WRITE_FILE_COUNT="$(find "$DEFECT2_WRITE_DIR" -type f | wc -l | tr -d ' ')"
+assert_eq "Defect 2: --write writes nothing for task #600" "0" "$DEFECT2_WRITE_FILE_COUNT"
+
+# =====================================================================
+# 10. Unusable window (#469) — Task #700's seq1 is missing `ended` entirely,
+#    seq2 is a zero-length `autoClosed` window. Neither entry is a complete
+#    six-field split (nothing PROTECTED here), so under the old rule both
+#    would simply have fallen into the same null-on-unattributed bucket as a
+#    genuinely-searched-but-unmatched entry, with no way to tell the two
+#    apart from this tool's own output. #469 requires both counted
+#    separately (`entries_unusable_window`) and marked in the per-entry line
+#    (`window: "unusable"`), never silently handled by the old cursor/
+#    summing rule.
+# =====================================================================
+
+TASK700_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 700)"
+TASK700_LINE="$(printf '%s\n' "$TASK700_OUT" | grep '^TASK 700: ')"
+EXPECT_TASK700='TASK 700: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":false,"tokens":null,"window":"unusable"},{"seq":2,"role":"coder","kind":"rework","matched":false,"tokens":null,"window":"unusable"}],"changed":true}'
+assert_eq "unusable window: task #700 (missing ended + zero-length autoClosed), both marked window:unusable" "$EXPECT_TASK700" "$TASK700_LINE"
+
+TASK700_SUMMARY="$(printf '%s\n' "$TASK700_OUT" | grep '^SUMMARY: ')"
+assert_contains "unusable window: summary — entries_unusable_window=2" "entries_unusable_window=2" "$TASK700_SUMMARY"
+assert_contains "unusable window: summary — entries_left_null=2 (both null too, just also separately counted)" "entries_left_null=2" "$TASK700_SUMMARY"
+
+# =====================================================================
+# 10b. Mix of USABLE and UNUSABLE windows on the SAME (Task, role), under
+#    the round-3 partition rule (#469 round 3, replacing round 2's own
+#    SILENT-ABSORPTION defect — reviewer-reproduced on !510) — session-e/
+#    subagents/agent-g1.jsonl. Task #900's seq2 (coder/rework) has no
+#    `ended` at all (unusable). Under round 3, seq2 is no longer OMITTED
+#    from the windows-file — it is INCLUDED, marked `excluded: true`, so it
+#    still cuts its NEIGHBOURS at its own `started` (00:10) but is never
+#    itself a bucketing target. seq1 and seq3 (both usable) are the only
+#    windows a message can actually land IN; seq2 is a boundary only.
+#    agentId g1's three messages:
+#      - m-g1 at 00:00:00 (tokens=10): inside seq1's own original span.
+#      - m-g2 at 00:12:00 (tokens=5): its own applicable window (the LAST
+#        one whose `started` is `<= 00:12:00`) is seq2 (00:10) — excluded —
+#        never seq1 (00:00, superseded by seq2's own later `started`) and
+#        never seq3 (00:20, still in the future). Under round 3 this lands
+#        in `unbucketed`, never absorbed into seq1 the way round 2's own
+#        defect let it (round 2's own wrong expectation was seq1=15,
+#        m-g1+m-g2 blended together — exactly the plausible-but-wrong
+#        number #469 exists to remove).
+#      - m-g3 at 00:22:00 (tokens=8): past seq3's own `started` (00:20).
+#    Expected: seq1 = 10 (m-g1 alone), seq2 stays null/unusable (never a
+#    bucketing target either way), seq3 = 8 (m-g3 alone), m-g2 (5 tokens)
+#    lands in `unbucketed`.
+# =====================================================================
+
+TASK900_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 900)"
+TASK900_LINE="$(printf '%s\n' "$TASK900_OUT" | grep '^TASK 900: ')"
+EXPECT_TASK900='TASK 900: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":true,"tokens":10},{"seq":2,"role":"coder","kind":"rework","matched":false,"tokens":null,"window":"unusable"},{"seq":3,"role":"coder","kind":"rework","matched":true,"tokens":8}],"changed":true}'
+assert_eq "mixed usable/unusable windows: task #900 (seq2 unusable+excluded-but-a-boundary, m-g2 goes unbucketed, never absorbed into seq1)" "$EXPECT_TASK900" "$TASK900_LINE"
+
+TASK900_SUMMARY="$(printf '%s\n' "$TASK900_OUT" | grep '^SUMMARY: ')"
+assert_contains "mixed usable/unusable: summary — entries_unusable_window=1 (only seq2)" "entries_unusable_window=1" "$TASK900_SUMMARY"
+# NOTE: not asserting an exact unbucketed_messages= count here — a
+# --task-scoped run's windows-file only covers task 900, so every OTHER
+# agent in the shared transcripts fixture (unrelated to this case) also
+# falls into "no usable window for this Task" and inflates the same
+# summary total; the per-entry TASK900 assertion above is the precise,
+# task-scoped proof that m-g2 landed in unbucketed rather than seq1.
+
+# =====================================================================
+# 11. Repeatable --transcripts-dir (#469 part E) — Task #800's seq1 is only
+#    minable from transcripts-dir-a, seq2 only from transcripts-dir-b (a
+#    stand-in for one GitLab project whose local transcripts are split
+#    across two Claude Code project-transcript directories, e.g. a checkout
+#    path change). Passing BOTH directories in one run must merge them into
+#    ONE attribution set: neither entry is left null. Passing only ONE
+#    directory demonstrates the hazard `--transcripts-dir` being
+#    single-valued used to create: the OTHER entry comes back null — proof
+#    that running this tool once per directory (instead of once with both)
+#    would have each run null out what the other had just found.
+# =====================================================================
+
+TRANSCRIPTS_A="$FIXTURES/transcripts-dir-a"
+TRANSCRIPTS_B="$FIXTURES/transcripts-dir-b"
+[ -d "$TRANSCRIPTS_A" ] || { echo "ERROR: fixture transcripts-dir-a not found at $TRANSCRIPTS_A" >&2; exit 1; }
+[ -d "$TRANSCRIPTS_B" ] || { echo "ERROR: fixture transcripts-dir-b not found at $TRANSCRIPTS_B" >&2; exit 1; }
+
+TASK800_BOTH_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS_A" --transcripts-dir "$TRANSCRIPTS_B" --reports-file "$REPORTS" --task 800)"
+TASK800_BOTH_LINE="$(printf '%s\n' "$TASK800_BOTH_OUT" | grep '^TASK 800: ')"
+EXPECT_TASK800_BOTH='TASK 800: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":true,"tokens":40},{"seq":2,"role":"coder","kind":"rework","matched":true,"tokens":28}],"changed":true}'
+assert_eq "repeatable --transcripts-dir: BOTH dirs together -> neither entry null (seq1 from dir A, seq2 from dir B)" "$EXPECT_TASK800_BOTH" "$TASK800_BOTH_LINE"
+
+TASK800_A_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS_A" --reports-file "$REPORTS" --task 800)"
+TASK800_A_LINE="$(printf '%s\n' "$TASK800_A_OUT" | grep '^TASK 800: ')"
+EXPECT_TASK800_A='TASK 800: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":true,"tokens":40},{"seq":2,"role":"coder","kind":"rework","matched":false,"tokens":null}],"changed":true}'
+assert_eq "repeatable --transcripts-dir: dir A ALONE -> seq2 (dir B's own) comes back null (the hazard)" "$EXPECT_TASK800_A" "$TASK800_A_LINE"
+
+TASK800_B_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS_B" --reports-file "$REPORTS" --task 800)"
+TASK800_B_LINE="$(printf '%s\n' "$TASK800_B_OUT" | grep '^TASK 800: ')"
+EXPECT_TASK800_B='TASK 800: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":false,"tokens":null},{"seq":2,"role":"coder","kind":"rework","matched":true,"tokens":28}],"changed":true}'
+assert_eq "repeatable --transcripts-dir: dir B ALONE -> seq1 (dir A's own) comes back null (the hazard, mirrored)" "$EXPECT_TASK800_B" "$TASK800_B_LINE"
+
+# =====================================================================
+# 12b. FENCE SELECTION (#469 round 3) — reviewer's own reproduction on !510:
+#    a note whose free-prose "Follow-ups" text carries its OWN fenced
+#    ```bash block BEFORE the real JSON fence. renderReportComment always
+#    renders the JSON fence LAST; the old non-global FENCE_RE.exec() took
+#    the LEFTMOST fence in the whole body instead (the bash block),
+#    JSON.parse'd "echo hi", threw, and hard-errored the ENTIRE run even
+#    though this report is perfectly valid and finalized. Task #950's
+#    dispatches[1] is a fully PROTECTED six-field split (no mining needed,
+#    isolating this case to fence selection alone) — the real report must
+#    still be found and parsed, `changed` must read false (nothing to
+#    rewrite, same "no needless churn" guarantee DEFECT 2's own task #600
+#    case established).
+# =====================================================================
+
+cat > "$WORK_DIR/build-fence-fixture.cjs" <<'BUILDEOF'
+'use strict';
+const fs = require('fs');
+const reportObj = {
+  schema: 'kekrop-task-report/1',
+  draft: false,
+  task: 950,
+  issue: null,
+  branch: 'task/950-slug',
+  mr: 95,
+  route: ['impl'],
+  dispatches: [
+    {
+      seq: 1,
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'claude-sonnet-5' },
+      started: '2026-07-01T00:00:00.000Z',
+      ended: '2026-07-01T00:05:00.000Z',
+      input: 10,
+      output: 5,
+      cache_read: 0,
+      cache_write: 0,
+      cache_write_1h: 0,
+      tokens: 15,
+    },
+  ],
+  timing: { created: '2026-07-01T00:00:00.000Z', closed: '2026-07-01T00:10:00.000Z' },
+  review: { cap: 3, rounds: [] },
+  qa: null,
+  pipelines: [],
+  code: { commits: 1, files_changed: 1, loc_added: 3, loc_removed: 0, modules: [], tests_added: 0 },
+};
+const body = [
+  'Execution report for Task #950 closed (fence-selection regression fixture, #469 round 3).',
+  '',
+  '**Adoption entry:** no adoption entry: internal tooling change.',
+  '',
+  '**Follow-ups:** run this locally to verify:',
+  '```bash',
+  'echo hi',
+  '```',
+  'then check the output.',
+  '',
+  '```json',
+  JSON.stringify(reportObj),
+  '```',
+  '',
+].join('\n');
+fs.writeFileSync(process.argv[2], JSON.stringify([{ task: 950, noteId: 'note-950', body }]));
+BUILDEOF
+
+node "$WORK_DIR/build-fence-fixture.cjs" "$WORK_DIR/reports-fence950.json"
+
+# A single call, stderr captured to a file — reaching the assert_eq below at
+# all is itself proof the run exited 0 (this whole test file runs under
+# `set -eu`; a non-zero exit here would abort the script before that line).
+FENCE950_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$WORK_DIR/reports-fence950.json" --task 950 2>"$WORK_DIR/fence950.err")"
+FENCE950_LINE="$(printf '%s\n' "$FENCE950_OUT" | grep '^TASK 950: ')"
+FENCE950_ERR="$(cat "$WORK_DIR/fence950.err" 2>/dev/null || true)"
+rm -f "$WORK_DIR/fence950.err"
+EXPECT_FENCE950='TASK 950: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":15,"protected":true}],"changed":false}'
+assert_eq "fence selection: real JSON report parsed even though Follow-ups carries its own \`\`\`bash block before it (never the leftmost fence)" "$EXPECT_FENCE950" "$FENCE950_LINE"
+case "$FENCE950_ERR" in
+  *"does not parse"*)
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [fence selection: no \"does not parse\" error printed for task #950]:
+  actual stderr: $FENCE950_ERR"
+    ;;
+esac
+
+# =====================================================================
+# 12c. FENCE SELECTION — JSON-TAGGED FENCE AS PRIMARY (#469 round 4).
+#    Reproduces the real note shape measured on this project's own live
+#    Tasks #278/#187/#154/#152/#145 (Task #469 comment 21381): a
+#    pre-#350 report whose "Follow-ups" prose sits OUTSIDE the JSON fence
+#    (report-schema.cjs's own #350 decision record) and quotes an example
+#    command transcript inside a BARE ``` block that is never explicitly
+#    re-closed with its own matching ``` before the real ```json fence
+#    begins further down. Round 3's any-tag-only `g` regex treats that bare
+#    opener as a fence candidate (the tag class accepts an EMPTY tag) and,
+#    finding no nearby closer, its non-greedy capture keeps scanning until
+#    it reaches the real fence's OWN closing marker — one bogus match,
+#    content starting with the quoted prose, "fence 1/1", "does not parse".
+#    Verified this exact fixture reproduces that byte-for-byte against the
+#    merged round-3 code (master @ 1afb2ee) before this fix: "fences
+#    found: 1", content "> git clon...", "Unexpected token '>'" — the
+#    identical signature comment 21381 reports from the live sweep. The
+#    json-TAGGED pattern never treats the bare opener as a candidate at
+#    all (no "json" text follows those three backticks), so it correctly
+#    finds and closes only the real fence — this is what this round
+#    restores as the PRIMARY selector. Task #951's own dispatches[1] is a
+#    fully PROTECTED six-field split, same isolation discipline as #950.
+# =====================================================================
+
+cat > "$WORK_DIR/build-fence951-fixture.cjs" <<'BUILDEOF'
+'use strict';
+const fs = require('fs');
+const reportObj = {
+  schema: 'kekrop-task-report/1',
+  draft: false,
+  task: 951,
+  issue: null,
+  branch: 'task/951-slug',
+  mr: 96,
+  route: ['impl'],
+  dispatches: [
+    {
+      seq: 1,
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'claude-sonnet-5' },
+      started: '2026-07-01T00:00:00.000Z',
+      ended: '2026-07-01T00:05:00.000Z',
+      input: 10,
+      output: 5,
+      cache_read: 0,
+      cache_write: 0,
+      cache_write_1h: 0,
+      tokens: 15,
+    },
+  ],
+  timing: { created: '2026-07-01T00:00:00.000Z', closed: '2026-07-01T00:10:00.000Z' },
+  review: { cap: 3, rounds: [] },
+  qa: null,
+  pipelines: [],
+  code: { commits: 1, files_changed: 1, loc_added: 3, loc_removed: 0, modules: [], tests_added: 0 },
+};
+// Pre-#350 shape: "Follow-ups" prose OUTSIDE the fence, quoting a command
+// transcript in a BARE ``` block that never gets its own closing ``` before
+// the real ```json fence begins — see this test's own header for why that
+// (not merely "prose carries a fence at all", which #950 already covers)
+// is the shape round 3's any-tag regex mis-recognizes.
+const body = [
+  'Execution report for Task #951 closed (fence-selection regression fixture, #469 round 4).',
+  '',
+  '**Follow-ups:** proof of the fix, session transcript:',
+  '```',
+  '> git clone https://gitlab.example/kekrop-lab/agent-core/instructions.git',
+  '> cd instructions',
+  '',
+  'the block above never closes with its own ``` marker before the real fence below',
+  '',
+  '```json',
+  JSON.stringify(reportObj),
+  '```',
+  '',
+].join('\n');
+fs.writeFileSync(process.argv[2], JSON.stringify([{ task: 951, noteId: 'note-951', body }]));
+BUILDEOF
+
+node "$WORK_DIR/build-fence951-fixture.cjs" "$WORK_DIR/reports-fence951.json"
+
+FENCE951_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$WORK_DIR/reports-fence951.json" --task 951 2>"$WORK_DIR/fence951.err")"
+FENCE951_LINE="$(printf '%s\n' "$FENCE951_OUT" | grep '^TASK 951: ')"
+FENCE951_ERR="$(cat "$WORK_DIR/fence951.err" 2>/dev/null || true)"
+rm -f "$WORK_DIR/fence951.err"
+EXPECT_FENCE951='TASK 951: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":15,"protected":true}],"changed":false}'
+assert_eq "fence selection (round 4): real JSON report parsed even though Follow-ups carries its OWN never-reclosed bare \`\`\` block before it" "$EXPECT_FENCE951" "$FENCE951_LINE"
+case "$FENCE951_ERR" in
+  *"does not parse"*)
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [fence selection (round 4): no \"does not parse\" error printed for task #951]:
+  actual stderr: $FENCE951_ERR"
+    ;;
+esac
+
+# =====================================================================
+# 12. --help / usage
 # =====================================================================
 
 if node "$SCRIPT" --help >"$WORK_DIR/out" 2>"$WORK_DIR/err"; then

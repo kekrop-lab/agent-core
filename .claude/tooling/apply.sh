@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.
@@ -109,6 +109,11 @@
 #
 # Requires: bash, git, sha256sum, awk, sort, mktemp (same as bootstrap.sh),
 # plus node when the `tooling` layer is selected (settings.json merge).
+#
+# Classified vendoring-engine, Task #445 — the single vendoring entry point
+# every trampoline (CI button or `/sync-instructions`) calls; never named as
+# something a role invokes directly on its own. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 

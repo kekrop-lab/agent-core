@@ -617,7 +617,18 @@ so they get their own tool rather than stretching the "mined fields" one to cove
 `core/task-close.md`'s Data Principles for the reasoning. Appends to the SAME `corrections` array, the
 same `{at, reason, fields: {from, to}}` shape, via the same shared write mechanism; refuses against a
 report still in draft, a missing/empty `reason`, or a `fields` object that is missing, empty, or names a
-key other than `adoptionEntryText`/`followUpsText`).
+key other than `adoptionEntryText`/`followUpsText`); `report_correct_dispatch_entry` (#470 — a THIRD tool
+sharing the same `corrections` array, for a `dispatches[]` entry's `role`/`kind`/`model`, identified by
+its own `seq`: the only three fields a human types by hand at every dispatch, and the only ones with no
+correction path before this tool — `started`/`ended` stay permanently uncorrectable eyewitness facts,
+`seq` stays immutable, and the six token-split fields still move only through `report_patch_dispatch`;
+this tool refuses all of those outright by name. Unlike its two siblings above, it applies to a **draft**
+report too, not only an already-finalized one — a deliberate deviation, not an oversight: `role`/`kind`/
+`model` are written live, long before finalize, and the motivating case was a typo caught a minute after
+the entry was appended, on a report still open — requiring finalization first would be the wrong shape.
+Refuses an unknown `seq`, a missing/empty `reason`, a missing/empty/unrecognized-key `fields` object, an
+unrecognized `role`/`kind`/`model` (the same checks `report_append_dispatch` applies), and a no-op call
+where every supplied value already equals what is stored).
 
 Validation rules and the access-control matrix (which roles may call which tools, boundary checks on
 label names, legal status transitions) are DATA defined in `tooling/mcp-gitlab/policy.cjs` — the single

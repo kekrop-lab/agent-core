@@ -1,0 +1,649 @@
+#!/usr/bin/env node
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+/*
+ * script-allowlist-guard — a PreToolUse hook on the Bash tool (Task #438,
+ * Issue #433's "allowlist, not denylist" move). Denies an attempt to run a
+ * script this project has classified as never-run-by-an-agent, and permits
+ * the declared session-run set — the reverse of every prior guard in this
+ * family, which denies a NAMED shape and allows everything else by default.
+ * This one allows a NAMED shape (a script whose own header marks it
+ * `agent-facing`/`hybrid`) and denies everything else, INCLUDING a script
+ * this guard has simply never heard of. A script added later is denied
+ * until someone writes it into its own header — an addition that is a diff
+ * a reviewer sees. Getting around a denylist leaves no trace; getting
+ * around an allowlist requires writing down that you did.
+ *
+ * THE THREAT MODEL, STATED HONESTLY (Task #438's own deliverable, not
+ * commentary — read this before assuming more coverage than exists):
+ *
+ *   - This guard catches CONFUSION AND DRIFT: a role that misread an
+ *     instruction and ran a script meant only for CI or only for a human at
+ *     a terminal; a script invoked out of its intended context; a NEW
+ *     script nobody has classified yet, run by mistake before anyone wrote
+ *     its header marker.
+ *   - This guard does NOT catch a session that DELIBERATELY works around
+ *     it — writes a wrapper script that in turn runs a fenced one, pipes a
+ *     fenced script's contents into a shell's stdin from a file this guard
+ *     never resolves as a script invocation, copies a fenced script's body
+ *     into an inline `-c`/`eval` string edited just enough to read
+ *     differently, or renames/relocates a copy of a denied script outside
+ *     the one directory shape this guard recognizes. **That hole cannot be
+ *     closed by heuristics over shell text** — this is the exact same
+ *     concession `gitlab-fence.cjs`'s own header already makes for shell
+ *     variable expansion (its `SECRETS_PATH_RE` note): a `PreToolUse` hook
+ *     reads a command LINE, never the intent behind it, and no amount of
+ *     pattern-matching turns a text scanner into a judge of intent. This
+ *     header does not offer a partial mitigation for that hole and does not
+ *     pretend one exists — doing so would make a reader trust coverage this
+ *     guard does not have, which is worse than admitting the gap plainly.
+ *
+ * WHAT THIS GUARD GOVERNS — narrowly, on purpose. Only an invocation that
+ * resolves to a script sitting DIRECTLY inside a directory literally named
+ * `tooling` at the project root, OR directly inside `.claude/tooling` (the
+ * vendored mirror every consumer actually has), with a `.sh` or `.cjs`
+ * extension — exactly the file set Task #445 put a `Classified` marker
+ * into, and exactly the set `docs/decisions/tooling-execution-contexts.md`
+ * ("Already correctly separated") already excludes everything else from:
+ * `tooling/hooks/**` (wired by explicit name in `settings.json`, never
+ * invoked ad hoc), `tooling/mcp-gitlab/**` (launched by the MCP config, not
+ * a script an agent runs), `tooling/commands/**` (markdown, never
+ * executed), and `scripts/**` at the repository root (this project's own
+ * CI-publish tier, a separate surface with its own credential-boundary
+ * story — Task #436 — not this Task's scope). A script anywhere else —
+ * `tests/*.test.sh`, a role's own scratch script, anything under
+ * `scripts/` — is simply not this guard's concern and passes through
+ * unexamined, exactly as it did before this Task.
+ *
+ * THE MARKER THIS GUARD KEYS ON — read directly off the target script's own
+ * header, at check time, never a separate hand-maintained list (the same
+ * "no second copy of a fact that already belongs to the file" decision
+ * Task #445 recorded, and the same "read the source, don't cache a claim
+ * about it" discipline `vendored-file-write-fence.cjs` already applies to
+ * `.claude/instructions.yml`): `Classified <bucket>[ (<detail>)], Task
+ * #<iid> — <reason>.` `<bucket>` is one of five closed-vocabulary words —
+ * `human-only`, `agent-facing`, `ci-only`, `hybrid`, `vendoring-engine` —
+ * matched by the SAME anchored pattern
+ * `docs/decisions/tooling-execution-contexts.md` already verified catches
+ * every real marker and excludes `merge-gate-legs.sh`'s unrelated
+ * `Classified ENFORCED` line. **Permitted buckets: `agent-facing` and
+ * `hybrid`** (a hybrid script genuinely has an agent-session path, whether
+ * or not it ALSO has a CI path — see that decision document's own
+ * `closing-keyword-guard.sh`/`instructions-drift.sh`/`sync-instructions.sh`
+ * entries). **Denied buckets: `human-only`, `ci-only`, `vendoring-engine`.**
+ * `vendoring-engine` (`apply.sh`, `deep-equal.cjs`) is denied here
+ * deliberately even though it is legitimate machinery: it runs only as a
+ * SUBPROCESS of an already-permitted script (`sync-instructions.sh` calls
+ * `apply.sh` internally) — that inner call is never a separate Bash-tool
+ * invocation this hook ever sees, so this guard has no reason to permit it
+ * directly, and Task #437's own record already states it is "never named
+ * as something a role invokes directly on its own".
+ *
+ * **A script with NO `Classified` marker at all is DENIED, not allowed** —
+ * this is the allowlist's own logical consequence, not a separate rule: an
+ * undeclared script is exactly the "nobody has written themselves in yet"
+ * case this whole guard exists to make visible rather than silent. Likewise
+ * a governed path this guard cannot actually READ (missing, a directory,
+ * a permission error) is treated as undeclared and denied — the safe
+ * direction for an allowlist is always "cannot verify -> deny", never
+ * "cannot verify -> allow".
+ *
+ * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
+ * substitution bodies, here-doc bodies), `./command-resolve.cjs`
+ * (env/wrapper/`sh -c`/`eval`/subshell resolution) — the SAME shared parse
+ * every sibling in this family already consumes — and, since MR !482 rework
+ * round 2, `./native-path.cjs` (`toNativePath()`, the MSYS/win32 path-form
+ * translation extracted out of `commit-message-guard.cjs`'s own
+ * already-reviewed copy so this hook does not re-derive a second one). All
+ * three are `require()`d the same defensive way as every sibling: inside a
+ * try/catch that fails OPEN if the module is missing or throws at load
+ * time — a guard that dies at load breaks every Bash call in a consumer's
+ * session, which is strictly worse than what it prevents (Task #438's own
+ * dispatch instruction, matching the posture `git-bans-guard.cjs`'s own
+ * header already documents
+ * for the identical reason).
+ *
+ * Segment/recursion shape — modeled on `git-bans-guard.cjs`'s own
+ * `checkSegment()`/`evaluateCommandString()` pair: resolve each segment's
+ * effective command via `command-resolve.cjs`, decide whether it names a
+ * governed script, recurse into a `sh -c`/`bash -c`/`eval` wrapper's own
+ * operand string and into every `$(...)`/backtick substitution and here-doc
+ * body the same way every sibling in this family already does, bounded by
+ * the shared `MAX_RECURSION_DEPTH` with the same fail-CLOSED-at-the-bound
+ * posture (`command-resolve.cjs`'s own header, "Recursion bound").
+ *
+ * SCRIPT-PATH DETECTION — a stated, bounded heuristic, not a shell parser
+ * (same posture every function in this hook family already keeps):
+ *   - Direct execution: the resolved command word itself ends in `.sh` or
+ *     `.cjs` (`tooling/foo.sh`, `./tooling/foo.sh`, `.claude/tooling/foo.cjs`).
+ *   - Via a shell interpreter (`sh`/`bash`/`zsh`/`ksh`/`dash`, the same
+ *     `command-resolve.cjs` `SHELL_WRAPPERS` set): when no `-c`-shaped flag
+ *     is present (a `-c` string is a wrapped COMMAND, not a script FILE
+ *     argument — that shape is handled by the existing `-c` recursion
+ *     instead, which independently re-evaluates its own content), the
+ *     first non-flag argument is taken as the candidate script path.
+ *   - Via `node`/`nodejs`: same first-non-flag-argument rule, EXCEPT when a
+ *     leading `-e`/`--eval`/`-p`/`--print` flag is present — that shape runs
+ *     inline text, not a file, and is skipped for candidate-path detection
+ *     the same way `-c` is skipped for a shell interpreter.
+ *   - Flag-skipping is best-effort, one token at a time, the SAME documented
+ *     gap `git-bans-guard.cjs`'s own `skipGlobalOptions()` already accepts
+ *     for a value-taking flag this guard does not specifically recognize.
+ *   - A RELATIVE candidate path is resolved against the Bash call's own
+ *     EFFECTIVE working directory — `tool_input`'s sibling `cwd` field when
+ *     present, tracked forward across a `cd <dir>`/`pushd <dir>` segment the
+ *     SAME `&&`/`;`-joined command line takes (mirroring the segment loop
+ *     `evaluateCommandString()` already walks) — never unconditionally
+ *     against the project root. A prior version of this guard resolved every
+ *     relative path against the project root regardless of the call's actual
+ *     cwd, which let `cd tooling && node check-hooks-wired.cjs` (a `cd` then
+ *     a bare relative name) and a plain `node check-hooks-wired.cjs` whose
+ *     `cwd` already sat inside `tooling/` both bypass a `ci-only` script's
+ *     denial outright — an undisclosed hole distinct from the wrapper hole
+ *     this header discloses above, closed rather than merely documented.
+ *     This cwd tracking is itself bounded, the same "stated heuristic, not a
+ *     shell parser" posture as everything else in this section: it follows
+ *     `cd`'s/`pushd`'s own first non-flag operand one segment at a time
+ *     within ONE command string (top level, and the starting point of a
+ *     `-c`/`eval` recursion) — it does not model a subshell's own cwd scope
+ *     reverting on close, and a `cd`/`pushd` whose target it cannot resolve
+ *     (no operand, `cd -`, `cd ~...`) simply leaves the tracked cwd unchanged
+ *     rather than guess. `popd` and the directory-STACK semantics `pushd`
+ *     genuinely carries are out of scope — `pushd` is tracked only as "this
+ *     segment may change the cwd to its operand", the same as `cd`.
+ *   - `||`-AWARE (MR !482 rework round 2, closing an undisclosed bypass in
+ *     round 1's own new cwd-tracking code): the segment immediately after an
+ *     `||` runs only when the segment before it FAILED, and a failed
+ *     `cd`/`pushd` never actually changes the shell's cwd — so this tracker
+ *     does NOT carry a `||`-guarded segment's own cwd mutation forward to
+ *     the segment after it; that next segment starts from whatever cwd was
+ *     effective BEFORE the guarded segment ran, exactly as a real shell
+ *     would if the guarded `cd`/`pushd` had failed (the safe assumption:
+ *     assuming success is the direction that lets a governed script escape
+ *     ungoverned via `cd /nonexistent || cd tooling && <script>`). Every
+ *     other operator (`&&`, `;`, `|`, `&`, or none) keeps the unconditional
+ *     carry-forward described above.
+ *   - MSYS/POSIX-FORM PATHS ON WIN32 (MR !482 rework round 2, closing the
+ *     round-1 fix's own live bypass): both the effective `cwd` and a
+ *     relative candidate's resolution base are routed through
+ *     `native-path.cjs`'s `toNativePath()` — reused, not re-derived, from
+ *     `commit-message-guard.cjs`'s own already-verified translation — before
+ *     `path.resolve()` ever sees them. An un-translated MSYS-form `cwd`
+ *     (`/c/dev/...`, what a real Bash-tool hook payload on this project's
+ *     own win32 environment actually delivers) makes `path.resolve()`
+ *     produce a path that never matches `projectDir`'s own native form,
+ *     silently falling through to "not governed" — the exact live
+ *     reproduction the Reviewer found against round 1's fix. See
+ *     `native-path.cjs`'s own header for the full account and its bounds.
+ *   - Once resolved to an absolute path, a candidate is checked to sit
+ *     DIRECTLY inside a `tooling` or `.claude/tooling` directory (relative to
+ *     the PROJECT root, never the effective cwd — the two are resolved from
+ *     independently) with a `.sh`/`.cjs` extension — anything else (a
+ *     candidate that is not a path at all, an argument, a value that happens
+ *     to end in `.sh` for an unrelated reason) is simply not a governed
+ *     script and this guard has nothing to say about it.
+ *
+ * Fails OPEN on: unparsable stdin JSON, a missing/absent
+ * `tool_input.command`, a missing/throwing `shell-tokenize.cjs`/
+ * `command-resolve.cjs`/`native-path.cjs` require(), and any exception
+ * anywhere in this guard's own matching logic — the same discipline every
+ * sibling in this hook family already applies.
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+let shellTokenize;
+try {
+  shellTokenize = require('./shell-tokenize.cjs');
+} catch {
+  shellTokenize = null;
+}
+
+let commandResolve;
+try {
+  commandResolve = require('./command-resolve.cjs');
+} catch {
+  commandResolve = null;
+}
+
+// Reused, never re-derived (MR !482 rework round 2, see the module's own
+// header) — the same MSYS/win32 path-form translation
+// `commit-message-guard.cjs` already carries, factored out to
+// `native-path.cjs` so both hooks consume the identical, already-verified
+// logic instead of two independently drifting copies.
+let nativePath;
+try {
+  nativePath = require('./native-path.cjs');
+} catch {
+  nativePath = null;
+}
+
+/**
+ * Translates an MSYS-style POSIX path (`/c/dev/...`, `/tmp/...`) to native
+ * win32 form; a no-op everywhere else. See `native-path.cjs`'s own header
+ * for the full account of why this exists and its bounds. Only called after
+ * `main()` has already verified `nativePath` loaded (see the module-load
+ * fail-open check below) — every call site here is reached exclusively
+ * through that guarded path.
+ */
+function toNativePath(p) {
+  return nativePath.toNativePath(p);
+}
+
+function allow() {
+  process.exit(0);
+}
+
+function deny(reason) {
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    }),
+  );
+  process.exit(0);
+}
+
+function readStdin() {
+  try {
+    return fs.readFileSync(0, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+// The five-word closed vocabulary Task #445's format decided, matched the
+// SAME anchored way `docs/decisions/tooling-execution-contexts.md`'s own
+// verification grep does — never a bare "Classified" match, which would
+// also hit `merge-gate-legs.sh`'s unrelated `Classified ENFORCED` line.
+const CLASSIFIED_MARKER_RE = /Classified\s+(human-only|agent-facing|ci-only|hybrid|vendoring-engine)\b/;
+
+// Buckets an agent session may run directly. Everything else — including a
+// governed script with no marker at all — is denied (see header, "A script
+// with NO Classified marker").
+const PERMITTED_BUCKETS = new Set(['agent-facing', 'hybrid']);
+
+const NODE_INTERPRETERS = new Set(['node', 'nodejs']);
+const NODE_INLINE_FLAGS = new Set(['-e', '--eval', '-p', '--print']);
+
+/**
+ * True when `token` (a resolved command word or a candidate argument) ends
+ * in `.sh` or `.cjs` — the two extensions Task #445's own marker scan
+ * covers (`tooling/*.sh tooling/*.cjs`).
+ */
+function looksLikeGovernedExtension(token) {
+  return typeof token === 'string' && (token.endsWith('.sh') || token.endsWith('.cjs'));
+}
+
+/**
+ * Best-effort first-non-flag-argument finder — every `-`-prefixed leading
+ * token is skipped one at a time (see header, "Flag-skipping is
+ * best-effort"), stopping at the first token that does not start with `-`.
+ * Returns `null` when no such token exists.
+ */
+function firstNonFlagArg(args) {
+  for (const t of args) {
+    if (typeof t !== 'string') continue;
+    if (t === '--') continue;
+    if (t.startsWith('-')) continue;
+    return t;
+  }
+  return null;
+}
+
+/**
+ * Best-effort `cd`/`pushd` target extractor — reuses `firstNonFlagArg()`'s
+ * own one-token-at-a-time flag skipping. Returns `null` when the operand
+ * names no resolvable target (no operand at all — a bare `pushd` swaps the
+ * top two directory-stack entries rather than naming a new directory, the
+ * same "cannot resolve -> don't guess" bound `cd` with no operand already
+ * gets — `cd -`, a bare `~`/`~user` form) — the caller then leaves the
+ * tracked effective cwd unchanged rather than guess (see header,
+ * "SCRIPT-PATH DETECTION" cwd-tracking note). `pushd` is tracked identically
+ * to `cd` (MR !482 rework round 2, closing the Reviewer's second undisclosed
+ * bypass) — both name a "change the shell's cwd to this operand" verb for
+ * this heuristic's own purposes; `popd` and the directory-stack semantics
+ * either verb actually carries are out of scope, same as before.
+ */
+function resolveCdTarget(args) {
+  const target = firstNonFlagArg(args);
+  if (target === null || target === '-' || target.startsWith('~')) return null;
+  return target;
+}
+
+/**
+ * Extracts the candidate script path this segment's resolved command
+ * actually invokes, or `null` when this segment is not shaped like a script
+ * invocation at all (see header, "SCRIPT-PATH DETECTION").
+ */
+function candidateScriptPath(command, args) {
+  if (looksLikeGovernedExtension(command)) return command;
+
+  const base = shellTokenize.commandBasename(command);
+
+  if (commandResolve.SHELL_WRAPPERS.has(base)) {
+    // A `-c` string is a wrapped COMMAND, not a script file — handled by
+    // this hook's own `-c` recursion instead (see checkSegment()).
+    if (commandResolve.findShellDashC(args) !== -1) return null;
+    return firstNonFlagArg(args);
+  }
+
+  if (NODE_INTERPRETERS.has(base)) {
+    // `-e`/`--eval`/`-p`/`--print` run inline text, not a file — skip
+    // candidate-path detection the same way `-c` is skipped above.
+    for (const t of args) {
+      if (typeof t !== 'string') continue;
+      if (!t.startsWith('-')) break; // first positional reached, no inline flag seen before it
+      if (NODE_INLINE_FLAGS.has(t)) return null;
+    }
+    return firstNonFlagArg(args);
+  }
+
+  return null;
+}
+
+/**
+ * True when `absPath` sits DIRECTLY inside a `tooling` or `.claude/tooling`
+ * directory (relative to `projectDir`) with a `.sh`/`.cjs` extension — the
+ * exact set Task #445 put `Classified` markers into (see header, "WHAT THIS
+ * GUARD GOVERNS"). Case-insensitive and separator-normalized, the same
+ * "cheap insurance against a case-insensitive filesystem" posture
+ * `vendored-file-write-fence.cjs`'s own header already documents.
+ */
+function governedRelativePath(absPath, projectDir) {
+  const rel = path.relative(projectDir, absPath).split(path.sep).join('/').toLowerCase();
+  if (!/\.(sh|cjs)$/.test(rel)) return null;
+  if (/^tooling\/[^/]+$/.test(rel)) return rel;
+  if (/^\.claude\/tooling\/[^/]+$/.test(rel)) return rel;
+  return null;
+}
+
+/**
+ * Reads `absPath` and returns its `Classified` bucket word, or `null` when
+ * the file is unreadable OR carries no recognizable marker — the caller
+ * treats both the same way (see header, "A script with NO Classified
+ * marker" / "a governed path this guard cannot actually READ").
+ */
+function readClassifiedBucket(absPath) {
+  let text;
+  try {
+    text = fs.readFileSync(absPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const m = CLASSIFIED_MARKER_RE.exec(text);
+  return m ? m[1] : null;
+}
+
+// The vendored-mirror path prefix `governedRelativePath()` already
+// recognizes (see header, "WHAT THIS GUARD GOVERNS") — reused here so the
+// "no marker" deny message can tell a vendored copy from a source one and
+// stop recommending an edit `vendored-file-write-fence.cjs` would itself
+// deny (Task #438 rework, MR !482).
+const VENDORED_TOOLING_PREFIX = '.claude/tooling/';
+
+function denyMessageFor(displayPath, bucket) {
+  if (bucket === null) {
+    if (displayPath.startsWith(VENDORED_TOOLING_PREFIX)) {
+      return (
+        '**Blocked: `' + displayPath + '` carries no `Classified` execution-context marker this guard ' +
+        'can find (or the file could not be read).** This project runs an ALLOWLIST, not a denylist ' +
+        '(Task #438): a script under `tooling/`/`.claude/tooling/` may be run from an agent session only ' +
+        'once its own header states `Classified agent-facing` or `Classified hybrid`. `' + displayPath +
+        '` is a VENDORED copy, pinned to whatever tag this project last synced — do NOT hand-edit it to ' +
+        'add the marker yourself: that is exactly what `vendored-file-write-fence.cjs` and the drift ' +
+        'guard exist to stop. The marker arrives, like every other vendored fact, only through the next ' +
+        'deliberate re-vendor (`bootstrap.sh --target . --layers core,tooling --tag vX.Y.Z ...`) — until ' +
+        'then this script is genuinely not session-runnable here; check this project\'s own docs for ' +
+        'whether an un-vendored source copy exists to invoke meanwhile.'
+      );
+    }
+    return (
+      '**Blocked: `' + displayPath + '` carries no `Classified` execution-context marker this guard ' +
+      'can find (or the file could not be read).** This project runs an ALLOWLIST, not a denylist ' +
+      '(Task #438): a script under `tooling/`/`.claude/tooling/` may be run from an agent session only ' +
+      'once its own header states `Classified agent-facing` or `Classified hybrid` — an undeclared ' +
+      'script is denied by default, exactly like a script nobody has written into the allowlist yet. ' +
+      'If this script is genuinely meant to be run from a session, add the marker to its own header ' +
+      'first (Task #445\'s format) — that addition is a diff a reviewer sees, which is the whole point.'
+    );
+  }
+  return (
+    '**Blocked: `' + displayPath + '` is classified `' + bucket + '`, not `agent-facing`/`hybrid`.** ' +
+    'This project runs an ALLOWLIST (Task #438): only a script whose own header states ' +
+    '`Classified agent-facing` or `Classified hybrid` may be run from an agent session. `' + bucket +
+    '` means this script is meant to run elsewhere — a CI job, a human at a terminal, or only as an ' +
+    'internal subprocess of another script — never invoked directly from here. This guard catches ' +
+    'confusion and drift, never a deliberate workaround: it cannot stop a session that writes a wrapper ' +
+    'around this script or pipes its contents into a shell by hand, and does not claim to.'
+  );
+}
+
+/**
+ * Checks one resolved `{command, args}` invocation. Returns a deny message
+ * when it names a governed, non-permitted script; `null` otherwise.
+ * `cwd` is the Bash call's own EFFECTIVE working directory at this point in
+ * the command line (see header, "SCRIPT-PATH DETECTION" cwd note) — a
+ * RELATIVE candidate resolves against it, never unconditionally against
+ * `projectDir`; `projectDir` still anchors `governedRelativePath()`'s own
+ * "does this sit directly inside tooling/.claude/tooling" check, since that
+ * question is about the repository's own layout, not the caller's cwd. Both
+ * `cwd` and `candidate` are routed through `toNativePath()` before
+ * `path.resolve()` (MR !482 rework round 2) — on win32, an un-translated
+ * MSYS-form `cwd` (`/c/dev/...`, the form a real Bash-tool hook payload
+ * actually delivers) makes `path.resolve()` produce garbage that never
+ * matches `projectDir`'s own native form, silently falling through to
+ * "not governed" — see `native-path.cjs`'s own header for the full account.
+ */
+function checkGovernedInvocation(command, args, projectDir, cwd) {
+  const candidate = candidateScriptPath(command, args);
+  if (candidate === null) return null;
+
+  let absPath;
+  try {
+    absPath = path.resolve(toNativePath(cwd), toNativePath(candidate));
+  } catch {
+    return null;
+  }
+
+  const relPath = governedRelativePath(absPath, projectDir);
+  if (relPath === null) return null; // not a governed tooling-root script — not this guard's concern
+
+  const bucket = readClassifiedBucket(absPath);
+  if (bucket !== null && PERMITTED_BUCKETS.has(bucket)) return null; // agent-facing / hybrid — permitted
+
+  return denyMessageFor(relPath, bucket);
+}
+
+/**
+ * Evaluates one already-tokenized segment. Returns `{verdict, cwd}` —
+ * `verdict` is a deny message or `null`; `cwd` is the effective working
+ * directory this segment leaves behind for whatever runs next (see header,
+ * "SCRIPT-PATH DETECTION" cwd note), updated when this segment is itself a
+ * resolvable `cd`/`pushd`. The CALLER (`evaluateCommandString()`) decides
+ * whether the NEXT segment actually inherits this returned `cwd` or reverts
+ * to the cwd effective before this segment ran — that decision depends on
+ * which operator joins them (`||` vs. everything else), which this function
+ * has no visibility into and does not need.
+ */
+function checkSegment(segment, depth, projectDir, cwd) {
+  const { command, args } = commandResolve.resolveCommand(segment);
+  if (command === null) return { verdict: null, cwd };
+
+  const verdict = checkGovernedInvocation(command, args, projectDir, cwd);
+  if (verdict !== null) return { verdict, cwd };
+
+  const base = shellTokenize.commandBasename(command);
+
+  if (base === 'cd' || base === 'pushd') {
+    const target = resolveCdTarget(args);
+    if (target !== null) {
+      try {
+        cwd = path.resolve(toNativePath(cwd), toNativePath(target));
+      } catch {
+        // leave cwd unchanged — same "cannot resolve -> don't guess" posture
+      }
+    }
+  }
+
+  if (commandResolve.SHELL_WRAPPERS.has(base)) {
+    const cIdx = commandResolve.findShellDashC(args);
+    if (cIdx !== -1 && cIdx + 1 < args.length) {
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) return { verdict: commandResolve.RECURSION_BOUND_DENY_MESSAGE, cwd };
+      const nested = evaluateCommandString(args[cIdx + 1], depth + 1, projectDir, cwd);
+      if (nested !== null) return { verdict: nested, cwd };
+    }
+  }
+
+  if (commandResolve.EVAL_WRAPPERS.has(base)) {
+    const evalString = commandResolve.evalOperandString(args);
+    if (evalString !== null) {
+      if (depth >= commandResolve.MAX_RECURSION_DEPTH) return { verdict: commandResolve.RECURSION_BOUND_DENY_MESSAGE, cwd };
+      const nested = evaluateCommandString(evalString, depth + 1, projectDir, cwd);
+      if (nested !== null) return { verdict: nested, cwd };
+    }
+  }
+
+  return { verdict: null, cwd };
+}
+
+/**
+ * Like `shell-tokenize.cjs`'s own `groupSegments()`, but additionally pairs
+ * each cut segment with the operator that joins it to the NEXT segment
+ * (`null` for the last one) — needed only by this hook's own `||`-aware cwd
+ * tracking below (MR !482 rework round 2). `shell-tokenize.cjs`'s
+ * `groupSegments()` discards the operator entirely, by design (every other
+ * caller in this hook family only ever needed the segment cut, never which
+ * operator produced it) — reproducing the identical cutting rule locally,
+ * rather than changing a module four other hooks share, keeps every other
+ * caller's behaviour byte-for-byte unaffected. Segment boundaries are
+ * identical to `groupSegments(tokens)` — this is purely additive
+ * bookkeeping on top of the same loop.
+ */
+function groupSegmentsWithFollowingOps(tokens) {
+  const segments = [];
+  let current = [];
+  for (const t of tokens) {
+    if (t.type === 'op') {
+      if (current.length) {
+        segments.push({ words: current, followingOp: t.value });
+        current = [];
+      }
+    } else {
+      current.push(t.value);
+    }
+  }
+  if (current.length) segments.push({ words: current, followingOp: null });
+  return segments;
+}
+
+/**
+ * Evaluates one command-line string, top-level or a `-c`/`eval` recursion.
+ * `cwd` seeds the effective working directory `checkSegment()` tracks
+ * forward across this string's own `&&`/`;`-joined segments (see header,
+ * "SCRIPT-PATH DETECTION" cwd note); a recursion into a substitution/
+ * here-doc body or a `-c`/`eval` operand starts from whatever cwd was
+ * effective at that point in the OUTER string.
+ *
+ * `||`-aware (MR !482 rework round 2, closing the Reviewer's first
+ * undisclosed bypass): the segment immediately AFTER an `||` runs only when
+ * the segment BEFORE it FAILED — and a failed `cd`/`pushd` never changes the
+ * shell's cwd. So when a segment is followed by `||`, this loop does NOT
+ * carry that segment's own `cwd` mutation forward; the next segment starts
+ * from the cwd in effect BEFORE the `||`-guarded segment ran, exactly as a
+ * real shell would if that segment's `cd`/`pushd` had failed (which is
+ * always the safe assumption here — this heuristic cannot know whether it
+ * actually failed, and assuming it succeeded is the direction that lets a
+ * governed script escape ungoverned, e.g. `cd /nonexistent || cd tooling &&
+ * <script>` chaining onto a bogus cwd derived from the never-actually-taken
+ * left branch). Every other operator (`&&`, `;`, `|`, `&`, or no operator at
+ * all) keeps the prior, unconditional carry-forward.
+ */
+function evaluateCommandString(commandText, depth, projectDir, cwd) {
+  const tokens = shellTokenize.tokenize(commandText);
+  const segments = groupSegmentsWithFollowingOps(tokens);
+  let effectiveCwd = cwd;
+  for (const seg of segments) {
+    const cwdBeforeSegment = effectiveCwd;
+    const result = checkSegment(seg.words, depth, projectDir, effectiveCwd);
+    if (result.verdict !== null) return result.verdict;
+    effectiveCwd = seg.followingOp === '||' ? cwdBeforeSegment : result.cwd;
+  }
+
+  const substitutions = shellTokenize.collectSubstitutions(tokens);
+  const heredocs = shellTokenize.collectHeredocs(tokens);
+  if (substitutions.length > 0 || heredocs.length > 0) {
+    if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
+    for (const body of substitutions) {
+      const verdict = evaluateCommandString(body, depth + 1, projectDir, effectiveCwd);
+      if (verdict !== null) return verdict;
+    }
+    for (const heredoc of heredocs) {
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, projectDir, effectiveCwd);
+      if (verdict !== null) return verdict;
+    }
+  }
+  return null;
+}
+
+function main() {
+  let input;
+  try {
+    input = JSON.parse(readStdin());
+  } catch {
+    return allow();
+  }
+
+  const toolName = input && input.tool_name;
+  if (toolName !== 'Bash') return allow();
+
+  const command = input && input.tool_input && input.tool_input.command;
+  if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  // Module load failure — fails OPEN (Task #438's own dispatch instruction;
+  // see header, "Reused, never restated").
+  if (!shellTokenize || !commandResolve || !nativePath) return allow();
+
+  const projectDir = toNativePath(
+    process.env.CLAUDE_PROJECT_DIR ||
+      (typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : null) ||
+      process.cwd(),
+  );
+
+  // The Bash call's OWN effective cwd — distinct from `projectDir` above,
+  // which anchors "is this path inside tooling/.claude/tooling" and falls
+  // back to `input.cwd` only when `CLAUDE_PROJECT_DIR` is unset. This is
+  // what a RELATIVE candidate script path actually resolves against (see
+  // header, "SCRIPT-PATH DETECTION" cwd note) — falls back to `projectDir`
+  // itself only when the hook payload carries no `cwd` at all. Both this and
+  // `projectDir` above are routed through `toNativePath()` (MR !482 rework
+  // round 2) — a raw `input.cwd`/`CLAUDE_PROJECT_DIR` on this project's own
+  // win32 environment arrives in MSYS POSIX form, which `path.resolve()`
+  // cannot correctly join against a relative candidate; see
+  // `native-path.cjs`'s own header for the full account. `toNativePath()` is
+  // a no-op for an already-native value, so this is safe to apply
+  // unconditionally.
+  const initialCwd = toNativePath(typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : projectDir);
+
+  let verdict;
+  try {
+    verdict = evaluateCommandString(command, 0, projectDir, initialCwd);
+  } catch {
+    return allow();
+  }
+  if (verdict !== null) return deny(verdict);
+  return allow();
+}
+
+try {
+  main();
+} catch {
+  // Fail-open on any unexpected error — same discipline as the rest of this
+  // hook family: a broken guard must never block every Bash call.
+  allow();
+}

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * tools/report-get.cjs — `report_get`: returns a Task's parsed
  * kekrop-task-report/1 report object, including its `adoptionEntryText`/
@@ -30,14 +30,17 @@
  * `legacyAnswersUnrecoverable` (#350 rework r1): a report migrated from the
  * OLD pre-#350 prose format can carry a body with literally only ONE of the
  * two paragraph markers — a shape `report_finalize`'s own required-both
- * write path can never produce, so `scripts/migrate-report-adoption-followups.cjs`
- * refuses to guess which answer, if either, the surviving marker belongs
+ * write path can never produce, so the one-off migration script (run once,
+ * directly against this project's own already-existing reports, never
+ * vendored to any consumer, and deleted by #434 once that run was done —
+ * `core/task-close.md`'s own `legacyAnswersUnrecoverable` section) refused
+ * to guess which answer, if either, the surviving marker belonged
  * to. Left unmigrated, such a report would read back `adoptionEntryText:
  * null, followUpsText: null` here — silently indistinguishable from a Task
  * that simply never recorded an answer, the exact defect class this Task
  * exists to remove, now reproduced one layer down. The migration script
- * instead writes both fields `null` PLUS this explicit boolean marker for
- * exactly the notes it cannot recover; `report_get` surfaces it here,
+ * instead wrote both fields `null` PLUS this explicit boolean marker for
+ * exactly the notes it could not recover; `report_get` surfaces it here,
  * unconditionally, `false` on every other report (including one that
  * predates report_finalize ever writing these fields at all) so a caller
  * never has to re-derive the distinction from the raw note body.

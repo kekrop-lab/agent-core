@@ -64,16 +64,24 @@ Tasks through it: `<not used>`.
 
 * Task branch pattern: `task/<iid>-<slug>`
 * Release branch pattern: `chore/release-v<X.Y.Z>`
-* Concurrency model: **serialized dispatches, one shared working copy** (the default). If you run
-  dispatches in parallel, say so here and record that each gets its own git worktree.
+* Concurrency model: whether this project runs dispatches in parallel at all — **serialized, one
+  dispatch at a time** or **parallel, up to the cap below**. This is independent of the isolation mode
+  right below it: even a serialized project isolates each solo dispatch in its own worktree under that
+  mode's default.
+* Isolation mode (`workflow.md` §11): **always — every dispatch, solo or concurrent, gets its own git
+  worktree** (the default) — or **concurrent-only — a worktree only for a dispatch that will actually
+  run alongside another already in flight; a genuinely solo dispatch works directly in the shared
+  checkout** (the opt-out; record it here if chosen). One-line cost of the default: a fresh worktree has
+  no build output, so a project with a heavy build pays a full build per dispatch instead of an
+  incremental one — a project opts out to save that build time, never for protection (the
+  push-credential guard covers the shared checkout unconditionally, in either mode).
 * Parallel dispatch cap (`workflow.md` §11): the maximum number of sub-sessions in flight at once —
   default **3** (one CI runner and the orchestrating session's own context each bind before the machine
   does). Record your project's value here if it differs from the default.
 * Worktree preparation (`workflow.md` §11, `field-notes.md` §7): a worktree is a fresh checkout — it
-  carries none of this repository's git-ignored files. Whoever prepares a worktree for a parallel
-  dispatch copies in the files the dispatched role reads (its PAT, the local agent config) **before**
-  dispatching into it; name which files those are for your project: `<e.g. .claude/secrets/ and
-  .claude/agent_config.md>`.
+  carries none of this repository's git-ignored files. Whoever prepares a worktree for a dispatch copies
+  in the files the dispatched role reads (its PAT, the local agent config) **before** dispatching into
+  it; name which files those are for your project: `<e.g. .claude/secrets/ and .claude/agent_config.md>`.
 * Shared state outside the worktree (`workflow.md` §4, §11): the worktree only isolates the filesystem —
   name every other resource a concurrent run touches, so parallel dispatch is not authorized on a
   precondition that covers just one of the resources it actually shares (e.g. a database or other rig

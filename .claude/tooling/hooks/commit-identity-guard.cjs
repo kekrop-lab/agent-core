@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash tool (#376). It
  * denies a `git commit` invocation whose statically-known
@@ -344,7 +344,7 @@ function parseIdentityTable(text) {
   const addPair = (username, email) => {
     if (!username || !email) return;
     if (/[<>]/.test(username) || /[<>]/.test(email)) return; // unfilled `<...>` placeholder
-    const key = username + ' ' + email;
+    const key = username + '\0' + email;
     if (seen.has(key)) return;
     seen.add(key);
     pairs.push({ username, email });

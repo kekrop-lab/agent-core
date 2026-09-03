@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * check-status-transitions — the mechanical answer to core/workflow.md §3's
  * "Allowed transitions" table: reads one Task's `resource_label_events` and
@@ -94,6 +94,11 @@
  * This is a heuristic, stated as one rather than asserted as certain — the
  * same discipline tooling/closing-keyword-guard.sh's own header applies to
  * its regex heuristic.
+ *
+ * Classified agent-facing, Task #445 — the Architect's own mechanical check
+ * for workflow.md §3's status-transition table; pure local JSON tool
+ * (caller fetches resource_label_events, this script reports); not wired
+ * into any CI job. See docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

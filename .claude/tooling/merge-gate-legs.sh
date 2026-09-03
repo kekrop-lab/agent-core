@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # merge-gate legs — reads a project's LIVE GitLab settings and reports, leg
 # by leg, which parts of core/workflow.md §6's merge gate this project has
@@ -61,6 +61,34 @@
 # A leg found OFF/insufficient always prints the compensating manual step
 # the acting role must take in its place — the output is a checklist for
 # whoever merges next, not a scolding.
+#
+# Compared capability-by-capability against `project_settings_get` (#353),
+# Task #435 — not by name, by what each side can actually express. Outcome:
+# keep, not a duplicate. `project_settings_get` is deliberately NARROW BY
+# DESIGN (its own header: "never a generic pass-through") and returns exactly
+# six raw fields off `GET /projects/:id` — no interpretation, no branch-
+# protection detail. This script differs on both axes it would need to match
+# to be a duplicate:
+#   * leg 3 reads `GET .../protected_branches/<branch>` for the per-role
+#     push/merge access-level breakdown. `protected_branches_list` (#430)
+#     now exposes that same underlying read — paginated, every protected
+#     branch on the project, never one filtered by name the way this leg's
+#     own single-branch GET is. `branch_get`
+#     (`GET .../repository/branches/<name>`) remains a DIFFERENT endpoint
+#     either way, returning only a bare `protected: true|false`, never the
+#     access-level arrays. What still has no MCP counterpart is the
+#     INTERPRETATION this leg performs on top of that raw read.
+#   * this script performs the leg-by-leg ENFORCED/DISCIPLINE-ONLY
+#     classification itself, plus `--accept-discipline` reconciliation
+#     against a project's own recorded `project_params.md` deviations and a
+#     CI-wireable exit-code contract (see "Exit code" below) — none of which
+#     a `project_settings_get`/`protected_branches_list` caller gets for free
+#     from the raw fields/rows alone; the comment at `project_settings_get`'s
+#     own definition documents the same "core/workflow.md §12 step 2" caller
+#     this script serves, for the three legs it CAN answer (1, 2, 4) — this
+#     script remains the only source for the leg-3 classification and
+#     `--accept-discipline` reconciliation, and for the interpreted,
+#     CI-wireable report as a whole.
 #
 # Usage:
 #   sh tooling/merge-gate-legs.sh --host <base-url> --project <full-path>
@@ -141,6 +169,11 @@
 # passing --accept-discipline for each of them will see a permanently red
 # job that reflects a considered decision, not a defect — indistinguishable,
 # from the exit code alone, from an actual regression.
+#
+# Classified agent-facing, Task #445 — the Architect's own release-checklist
+# step 2 mechanical re-check (workflow.md §12); architect.pat/agent.pat
+# local slash-command resolution above; not wired into any CI job. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

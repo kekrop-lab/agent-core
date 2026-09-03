@@ -437,26 +437,43 @@ the layer to the consumer, idempotently:
     the unrecognized `-v` variable; real gawk's `BINMODE` only affects the DOS/Windows port). Marker
     matching itself tolerates a CRLF-stored file the same way the `.gitlab-ci.yml` block's matching
     does, so a Windows-edited consumer does not accumulate a second block per sync.
-* `.claude/settings.json` — thirteen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — fourteen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
   whose message carries a closing keyword; PreToolUse `commit-identity-guard.cjs` (#376) on the `Bash`
   matcher — denies a `git commit` whose author/committer identity does not match `project_params.md`
   §7's own table; PreToolUse `worktree-isolation-guard.cjs` (Task #356) on the
-  `Bash` matcher — denies a dispatched role's checkout/switch/stash/reset/branch -f on the shared
-  checkout; PreToolUse `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
+  `Bash` matcher — **withdrawn, unconditionally allows.** It originally identified the acting role via
+  the last `[Claude Log | <Role>]` transcript banner (`active-role.cjs`'s resolver); that resolution was
+  removed at Task #456 once it was measured to resolve to the orchestrating Architect from inside every
+  dispatched sub-session, never the dispatched role's own identity — the same defect class
+  `push-credential-guard.cjs`'s own PAT-ownership leg was removed for at #455 (below). It then gated on
+  `CLAUDE_CODE_CHILD_SESSION` in the process environment instead, on the belief that the variable at least
+  told a dispatched sub-session apart from the Architect's own interactive one; Task #465 measured that
+  belief false too (the variable is set in the top-level interactive session's own environment as well),
+  found no replacement signal anywhere a `PreToolUse` hook can read (environment or payload), and withdrew
+  the check entirely rather than leave a guard that denies the one caller it was built to exempt; PreToolUse
+  `gitlab-fence.cjs` on the `Bash` matcher; PreToolUse `gitlab-secrets-file-fence.cjs`
   (#273) on the `Read|Write|Edit|Glob|Grep` matcher — the file-tool sibling of `gitlab-fence.cjs`'s own
   secrets-path leg, wired on the identical condition; PreToolUse `git-bans-guard.cjs` on the `Bash`
   matcher — denies repointing the push remote, credential-shaped arguments, force-push, and `--no-verify`;
   PreToolUse `vendored-file-write-fence.cjs` on the `Write|Edit` matcher — denies hand edits to
   vendored files; PreToolUse `script-allowlist-guard.cjs` on the `Bash` matcher — denies running a
   `tooling/`/`.claude/tooling/` script whose header lacks a `Classified agent-facing`/`Classified
-  hybrid` marker; SessionStart `architect-default.txt` with no matcher; SessionStart
+  hybrid` marker; PreToolUse `push-credential-guard.cjs` (#449) on the `Bash` matcher — denies a `git
+  push` whose command line does not carry both halves of the read-only credential-helper recipe (a
+  leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry). It originally
+  also denied a recipe naming a PAT file other than the resolved acting role's own; that second leg
+  was removed at Task #455 — a dispatched sub-session's own banner never lands in the transcript as
+  an `assistant` entry while that sub-session is itself running (it only appears afterward, quoted
+  inside the orchestrating Architect's own completion-summary entry), so role resolution inside a
+  dispatched sub-session always resolved to the Architect and denied every correctly-configured push
+  a dispatched role made; SessionStart `architect-default.txt` with no matcher; SessionStart
   `version-check.cjs` on the `startup` matcher) pointing at the vendored `.claude/tooling/hooks/`
   paths, PLUS the top-level `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the thirteen hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the fourteen hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and

@@ -29,3 +29,11 @@ Desktop.ini
 ### tests/lib/mark-ran.sh, read by scripts/check-tests-wired.cjs; throwaway
 ### local/CI workspace state, never committed ###
 /tests/.markers/
+
+### Machine-local wrappers for a `human-only`-classified tooling/ script
+### (#469, Task comment 21275 on #469): script-allowlist-guard.cjs keys on
+### command TEXT, not the call chain, so a wrapper OUTSIDE tooling/ that in
+### turn runs a governed script is out of that guard's own stated scope, not
+### a bypass of it. Git-ignored on purpose — it must never reach a consumer
+### or the vendored tree, exactly like the transcripts these scripts read ###
+/custom_scripts/

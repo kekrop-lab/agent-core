@@ -89,6 +89,31 @@
 #      operation as the Task arm. Also: refused on an already-closed Task
 #      and on an Issue already carrying issue::resolved (nothing mutated
 #      either way).
+#  8a. item_close (#468): the Parent-Issue Closure Sweep's own DETECTION
+#      half, moved from Architect memory into the tool itself — closing a
+#      Task now reads its parent's remaining children off the hierarchy
+#      widget and acts on three outcomes: no parent (fixture #60 above,
+#      result carries no "parent" key at all — no noise on the ordinary
+#      case); the parent still has another open child (left untouched,
+#      reported explicitly, naming the still-open sibling); the Task was
+#      the last open child (the parent is closed through the SAME coupled
+#      transition the Issue arm above performs, reused rather than
+#      reimplemented). Every outcome once a parent exists is reported
+#      explicitly in the result — the decision this Task named as its own
+#      to make, taken on the argument that closing an Issue is an event,
+#      never a silent side effect of closing one of its Tasks.
+#  8b. item_close (#468 rework r1, Reviewer-caught regression): a genuine
+#      GitLab-side failure on EITHER half of the parent sweep — the
+#      GraphQL read or the close PUT — must never propagate into
+#      isError:true for the whole call, since the Task's own close has
+#      already succeeded by the time either can fail. Pinned distinctly:
+#      the parent's own GraphQL read failing (reason worded "could not be
+#      read: ..."), and the parent's own close PUT failing AFTER the
+#      child's own close PUT already succeeded (reason worded "close
+#      failed: ...") — both leave the Task's own result reporting
+#      itemType/closed:true untouched, with the parent outcome reported
+#      honestly as attempted-and-failed rather than folded into a blanket
+#      refusal.
 #   9. item_reopen (#270, extended to Issue at rework r1): single-request
 #      coupling — exactly ONE PUT. Task arm: reopening (state_event: reopen)
 #      AND adding the entry-state status:: label together. Issue arm: the
@@ -209,6 +234,19 @@ function gidWI(iid) {
 }
 
 const items = new Map();
+
+// item_close parent-sweep failure fixtures (#468 rework r1): a set of
+// parent iids whose OWN workItems(iids:...) GraphQL read is poisoned to
+// come back as a GraphQL-level error (real GitLab shape: HTTP 200 body
+// carrying a non-empty top-level "errors" array, per gitlab.cjs's own
+// graphqlRequest — NOT an HTTP-level failure), so `closeParentIfLastOpenChild`'s
+// own read-side try/catch has a real GitlabRequestError to catch rather
+// than a fixture that could never actually happen against a live GitLab.
+// Declared here (ahead of the fixtures below that populate it) rather than
+// beside handleGraphQL() further down, since fixture seeding runs at
+// module-load time, top to bottom.
+const POISON_GRAPHQL_READ_IIDS = new Set();
+
 function seed(iid, type, title, labels, description) {
   items.set(iid, {
     iid,
@@ -218,6 +256,12 @@ function seed(iid, type, title, labels, description) {
     state: 'opened',
     description: description || '',
     labels: new Set(labels),
+    // Hierarchy widget fixture (#468's own item_close Parent-Issue Closure
+    // Sweep detection): null unless a case below sets it explicitly via
+    // `items.get(<child>).parentIid = <parent>`, mirroring how every other
+    // per-item override in this file (e.g. `.state = 'closed'`) is applied
+    // after `seed()` rather than threaded through its own parameter list.
+    parentIid: null,
   });
 }
 
@@ -361,6 +405,39 @@ seed(65, 'Issue', 'item_close: Issue already resolved (terminal, no legal edge)'
 // closed item no longer offers).
 seed(68, 'Task', 'item_close: handoff::done sweep (#302 gap 2)', ['kind::chore', 'status::review', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
 
+// item_close Parent-Issue Closure Sweep fixtures (#468): the DETECTION half
+// task-close.md's own procedure used to leave to the Architect's memory,
+// now performed by item_close itself when the closed item is a Task. Three
+// cases, matching task-close.md's own three outcomes exactly:
+//   - no parent — covered by reusing fixture #60 above (its own assertion
+//     below checks the result carries no "parent" key at all).
+//   - parent still has another open child — fixtures 110-112.
+//   - the Task was the parent's last open child — fixtures 113-114.
+seed(110, 'Issue', 'item_close parent-sweep: parent, still has an open child (#468)', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(111, 'Task', 'item_close parent-sweep: subject, closed, sibling stays open (#468)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+items.get(111).parentIid = 110;
+seed(112, 'Task', 'item_close parent-sweep: sibling, stays open (#468)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+items.get(112).parentIid = 110;
+
+seed(113, 'Issue', 'item_close parent-sweep: parent, closed as the last open child closes (#468)', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(114, 'Task', 'item_close parent-sweep: subject, sole open child (#468)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+items.get(114).parentIid = 113;
+
+// item_close parent-sweep FAILURE fixtures (#468 rework r1): a genuine
+// GitLab-side failure reading or closing the parent must never propagate
+// into isError:true for the whole call — the Task's own close has already
+// succeeded by the time either failure can occur. Two distinct failure
+// points, matching the two try/catch blocks `closeParentIfLastOpenChild`
+// now has: the parent's own GraphQL read, and the parent's own close PUT.
+seed(115, 'Issue', 'item_close parent-sweep: parent, GraphQL read fails (#468 rework r1)', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(116, 'Task', 'item_close parent-sweep: subject, sole open child, parent read fails (#468 rework r1)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+items.get(116).parentIid = 115;
+POISON_GRAPHQL_READ_IIDS.add(115);
+
+seed(117, 'Issue', 'item_close parent-sweep: parent, close PUT fails after child close already succeeded (#468 rework r1)', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(118, 'Task', 'item_close parent-sweep: subject, sole open child, parent PUT fails (#468 rework r1)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+items.get(118).parentIid = 117;
+
 seed(66, 'Issue', 'item_reopen: Issue happy path', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
 items.get(66).state = 'closed';
 seed(67, 'Issue', 'item_reopen: Issue still open', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
@@ -380,14 +457,52 @@ function graphqlStateOf(item) {
   return item.state === 'closed' ? 'CLOSED' : 'OPEN';
 }
 
+// Real GitLab's hierarchy widget: `parent` is the item's own parent node (or
+// null), `children.nodes` are every item CURRENTLY naming this one as its
+// own `parentIid` — computed fresh per call rather than kept as a separate
+// index, since the fixture set is small and this stub's whole point is to
+// mirror what a live workItems(iids:...) query returns, not to optimize a
+// lookup no real code path here is performance-sensitive about.
+function childrenOf(iid) {
+  const kids = [];
+  for (const it of items.values()) {
+    if (it.parentIid === iid) kids.push(it);
+  }
+  return kids;
+}
+
 function shapeNode(item) {
+  const parentItem = item.parentIid ? items.get(item.parentIid) : null;
+  const kids = childrenOf(item.iid);
   return {
     id: item.gid,
     iid: String(item.iid),
     title: item.title,
     state: graphqlStateOf(item),
     workItemType: { name: item.type },
-    widgets: [{ description: item.description }, { labels: { nodes: Array.from(item.labels).map((t) => ({ title: t })) } }],
+    widgets: [
+      { description: item.description },
+      { labels: { nodes: Array.from(item.labels).map((t) => ({ title: t })) } },
+      {
+        // parent/children keys are ALWAYS both present (even when null/[])
+        // so work-items.cjs's own `parseWidgets` — which detects this
+        // widget by `hasOwnProperty('parent') || hasOwnProperty('children')`
+        // — finds it on every node, exactly like a real hierarchy widget
+        // does whether or not the item actually has a parent or children.
+        parent: parentItem
+          ? { id: parentItem.gid, iid: String(parentItem.iid), title: parentItem.title, workItemType: { name: parentItem.type } }
+          : null,
+        children: {
+          nodes: kids.map((k) => ({
+            id: k.gid,
+            iid: String(k.iid),
+            title: k.title,
+            state: graphqlStateOf(k),
+            workItemType: { name: k.type },
+          })),
+        },
+      },
+    ],
   };
 }
 
@@ -403,6 +518,9 @@ function handleGraphQL(body) {
 
   if (q.indexOf('workItems(iids') !== -1) {
     const iids = (variables.iids || []).map(Number);
+    if (iids.some((iid) => POISON_GRAPHQL_READ_IIDS.has(iid))) {
+      return { errors: [{ message: 'stub-simulated GraphQL failure (#468 rework r1, item_close parent-sweep read failure)' }] };
+    }
     const nodes = iids.map((iid) => items.get(iid)).filter(Boolean).map(shapeNode);
     return { data: { project: { workItems: { nodes } } } };
   }
@@ -426,6 +544,16 @@ let nextNoteId = 1;
 // park_answer's Case 18. Reset to false the moment it fires, so it never
 // leaks into a later case.
 let failNextIssuePatch = false;
+
+// #468 rework r1: a one-shot switch, scoped to ONE specific iid (unlike
+// failNextIssuePatch above, which fails whichever PUT happens to come
+// next regardless of target) — item_close's own Parent-Issue Closure
+// Sweep sends TWO sequential PUTs on one call (the child Task's own close,
+// then the parent Issue's), and the regression this pins needs the CHILD's
+// PUT to succeed while only the PARENT's own close PUT fails, to prove the
+// Task's own successful close is still reported once the parent-side write
+// fails afterward. Reset to null the moment it fires.
+let poisonNextPutForIid = null;
 
 // ---- Request log: every request the stub receives, in order ------------
 const requestLog = [];
@@ -489,6 +617,11 @@ const server = http.createServer((req, res) => {
         if (failNextIssuePatch) {
           failNextIssuePatch = false;
           send(500, { message: 'stub-simulated transient failure (#423 rework r1, item_unblock failure window)' });
+          return;
+        }
+        if (poisonNextPutForIid !== null && iid === poisonNextPutForIid) {
+          poisonNextPutForIid = null;
+          send(500, { message: 'stub-simulated transient failure (#468 rework r1, item_close parent-sweep PUT failure after child close succeeded)' });
           return;
         }
         if (typeof parsedBody.add_labels === 'string' && parsedBody.add_labels.trim() !== '') {
@@ -974,6 +1107,15 @@ async function main() {
   }
   assertTrue('item-close-now-closed', items.get(60).state === 'closed', items.get(60).state);
   assertTrue('item-close-status-label-gone', !items.get(60).labels.has('status::impl'), Array.from(items.get(60).labels).join(','));
+  // Parent-Issue Closure Sweep, no-parent case (#468): fixture #60 has no
+  // parent at all — the result must carry NO "parent" key, not a "parent:
+  // null" that a caller would have to learn to ignore (task-close.md's own
+  // words: "means this step does nothing — silently").
+  assertTrue(
+    'item-close-no-parent-no-noise',
+    !Object.prototype.hasOwnProperty.call(jsonOf(closeHappy), 'parent'),
+    JSON.stringify(jsonOf(closeHappy)),
+  );
 
   // item_close: refused on an already-closed Task — nothing mutated.
   requestLog.length = 0;
@@ -1028,6 +1170,138 @@ async function main() {
   const closeIssueTerminal = await itemClose.handler({ iid: 65 });
   assertTrue('item-close-issue-terminal-refused', closeIssueTerminal.isError === true, JSON.stringify(closeIssueTerminal));
   assertEq('item-close-issue-terminal-no-put-sent', requestsMatching('PUT', /\/issues\/65$/).length, 0);
+
+  // =====================================================================
+  // 8a. item_close (#468): Parent-Issue Closure Sweep — the DETECTION half
+  // (was it the parent's last open child?), now performed by the tool
+  // itself instead of the Architect's own memory. The no-parent case is
+  // pinned above, alongside fixture #60's own happy-path assertions.
+  // =====================================================================
+
+  // Parent still has another open child (#111/#112 both parented to #110):
+  // closing #111 must NOT touch the parent — left open, and the result
+  // names what is still open (#112) rather than reporting nothing at all.
+  requestLog.length = 0;
+  const closeParentStillOpen = await itemClose.handler({ iid: 111 });
+  assertTrue('item-close-parent-sweep-open-child-ok', closeParentStillOpen.isError === false, JSON.stringify(closeParentStillOpen));
+  assertEq('item-close-parent-sweep-open-child-no-parent-put', requestsMatching('PUT', /\/issues\/110$/).length, 0);
+  const closeParentStillOpenJson = jsonOf(closeParentStillOpen);
+  assertTrue(
+    'item-close-parent-sweep-open-child-reported',
+    !!closeParentStillOpenJson.parent && closeParentStillOpenJson.parent.closed === false,
+    JSON.stringify(closeParentStillOpenJson),
+  );
+  if (closeParentStillOpenJson.parent) {
+    assertEq('item-close-parent-sweep-open-child-parent-iid', closeParentStillOpenJson.parent.iid, 110);
+    const stillOpenIids = (closeParentStillOpenJson.parent.openChildren || []).map((c) => c.iid);
+    assertEq('item-close-parent-sweep-open-child-names-112', stillOpenIids.join(','), '112');
+  }
+  assertTrue('item-close-parent-sweep-open-child-parent-untouched', items.get(110).state === 'opened', items.get(110).state);
+
+  // The Task closed above was the parent's LAST open child (#114, sole
+  // child of #113): closing it must close the parent too, through the
+  // EXACT SAME coupled add-issue::resolved/remove-prior-classifier/close
+  // PUT the direct Issue arm above already performs — asserted the same
+  // way (one PUT, all three fields together).
+  requestLog.length = 0;
+  const closeParentLastChild = await itemClose.handler({ iid: 114 });
+  assertTrue('item-close-parent-sweep-last-child-ok', closeParentLastChild.isError === false, JSON.stringify(closeParentLastChild));
+  const parentClosePuts = requestsMatching('PUT', /\/issues\/113$/);
+  assertEq('item-close-parent-sweep-last-child-exactly-one-parent-put', parentClosePuts.length, 1);
+  if (parentClosePuts.length === 1) {
+    assertEq('item-close-parent-sweep-last-child-parent-add-labels', parentClosePuts[0].body.add_labels, 'issue::resolved');
+    assertEq('item-close-parent-sweep-last-child-parent-remove-labels', parentClosePuts[0].body.remove_labels, 'issue::backlog');
+    assertEq('item-close-parent-sweep-last-child-parent-state-event', parentClosePuts[0].body.state_event, 'close');
+  }
+  assertTrue('item-close-parent-sweep-last-child-parent-now-closed', items.get(113).state === 'closed', items.get(113).state);
+  assertTrue(
+    'item-close-parent-sweep-last-child-parent-resolved-added',
+    items.get(113).labels.has('issue::resolved'),
+    Array.from(items.get(113).labels).join(','),
+  );
+  const closeParentLastChildJson = jsonOf(closeParentLastChild);
+  assertTrue(
+    'item-close-parent-sweep-last-child-reported-explicitly',
+    !!closeParentLastChildJson.parent
+      && closeParentLastChildJson.parent.closed === true
+      && closeParentLastChildJson.parent.iid === 113
+      && closeParentLastChildJson.parent.to === 'issue::resolved',
+    JSON.stringify(closeParentLastChildJson),
+  );
+
+  // =====================================================================
+  // 8b. item_close (#468 rework r1): a genuine GitLab-side failure on
+  // EITHER half of the parent sweep — the read or the write — must never
+  // propagate into isError:true for the whole call, since the Task's own
+  // close has already succeeded by the time either can fail. Reviewer-
+  // caught regression: before this fix, both cases below turned the ENTIRE
+  // result into isError:true with no trace that the Task itself had
+  // actually closed.
+  // =====================================================================
+
+  // Parent's own GraphQL read fails (#115/#116): the Task (#116) still
+  // closes and is reported as closed; the parent outcome is reported as a
+  // read failure, distinctly worded from the write-failure case below.
+  requestLog.length = 0;
+  const closeParentReadFails = await itemClose.handler({ iid: 116 });
+  assertTrue('item-close-parent-sweep-read-fails-overall-ok', closeParentReadFails.isError === false, JSON.stringify(closeParentReadFails));
+  assertTrue('item-close-parent-sweep-read-fails-child-closed-state', items.get(116).state === 'closed', items.get(116).state);
+  const closeParentReadFailsJson = jsonOf(closeParentReadFails);
+  assertTrue(
+    'item-close-parent-sweep-read-fails-task-itself-reported-closed',
+    closeParentReadFailsJson.itemType === 'Task' && closeParentReadFailsJson.closed === true,
+    JSON.stringify(closeParentReadFailsJson),
+  );
+  assertTrue(
+    'item-close-parent-sweep-read-fails-parent-reported-not-closed',
+    !!closeParentReadFailsJson.parent && closeParentReadFailsJson.parent.closed === false && closeParentReadFailsJson.parent.iid === 115,
+    JSON.stringify(closeParentReadFailsJson),
+  );
+  assertTrue(
+    'item-close-parent-sweep-read-fails-reason-names-read',
+    typeof closeParentReadFailsJson.parent.reason === 'string' && closeParentReadFailsJson.parent.reason.indexOf('could not be read:') !== -1,
+    JSON.stringify(closeParentReadFailsJson.parent),
+  );
+  assertTrue('item-close-parent-sweep-read-fails-parent-untouched', items.get(115).state === 'opened', items.get(115).state);
+
+  // Parent's own close PUT fails AFTER the child's close PUT already
+  // succeeded (#117/#118, poisonNextPutForIid targets #117 specifically so
+  // the child's own PUT to #118 is unaffected): the Task still closes and
+  // is reported as closed; the parent outcome is reported as a close
+  // (write) failure, distinctly worded from the read-failure case above.
+  requestLog.length = 0;
+  poisonNextPutForIid = 117;
+  const closeParentWriteFails = await itemClose.handler({ iid: 118 });
+  assertTrue('item-close-parent-sweep-write-fails-overall-ok', closeParentWriteFails.isError === false, JSON.stringify(closeParentWriteFails));
+  assertTrue('item-close-parent-sweep-write-fails-poison-consumed', poisonNextPutForIid === null, 'the one-shot poison switch should self-reset');
+  const childClosePuts = requestsMatching('PUT', /\/issues\/118$/);
+  assertEq('item-close-parent-sweep-write-fails-child-put-still-sent', childClosePuts.length, 1);
+  assertTrue('item-close-parent-sweep-write-fails-child-closed-state', items.get(118).state === 'closed', items.get(118).state);
+  const closeParentWriteFailsJson = jsonOf(closeParentWriteFails);
+  assertTrue(
+    'item-close-parent-sweep-write-fails-task-itself-reported-closed',
+    closeParentWriteFailsJson.itemType === 'Task' && closeParentWriteFailsJson.closed === true,
+    JSON.stringify(closeParentWriteFailsJson),
+  );
+  assertTrue(
+    'item-close-parent-sweep-write-fails-parent-reported-not-closed',
+    !!closeParentWriteFailsJson.parent && closeParentWriteFailsJson.parent.closed === false && closeParentWriteFailsJson.parent.iid === 117,
+    JSON.stringify(closeParentWriteFailsJson),
+  );
+  assertTrue(
+    'item-close-parent-sweep-write-fails-reason-names-close-failed',
+    typeof closeParentWriteFailsJson.parent.reason === 'string' && closeParentWriteFailsJson.parent.reason.indexOf('close failed:') !== -1,
+    JSON.stringify(closeParentWriteFailsJson.parent),
+  );
+  // Mutation-proof: the parent must remain UNCLOSED and UNRELABELED since
+  // its own PUT never actually succeeded — this assertion goes RED if the
+  // fix silently reported success despite the failed write.
+  assertTrue('item-close-parent-sweep-write-fails-parent-untouched-state', items.get(117).state === 'opened', items.get(117).state);
+  assertTrue(
+    'item-close-parent-sweep-write-fails-parent-untouched-labels',
+    !items.get(117).labels.has('issue::resolved'),
+    Array.from(items.get(117).labels).join(','),
+  );
 
   // =====================================================================
   // 9. item_reopen (#270): single-request coupling.
@@ -1326,7 +1600,14 @@ async function main() {
       'review::/qa::) refused through both label_add and label_remove via the one canonical source (#345), ' +
       'follow-up refused through label_add/label_remove as a provenance marker (#269), ' +
       'label_add/label_remove user-label happy paths, item_close/item_reopen single-request coupling and their ' +
-      'own refusals, mr_label_verify happy path and add-only refusal, status_transition\'s Issue-intake ' +
+      'own refusals, item_close\'s Parent-Issue Closure Sweep detection (#468): no parent produces no noise, ' +
+      'a parent with another open child is left untouched and reported by name, and the last open child ' +
+      'closes the parent through the same coupled transition, reused rather than reimplemented; rework r1 ' +
+      '(#468): a genuine GitLab-side failure reading or closing the parent never turns the whole call into ' +
+      'isError:true once the Task itself has already closed — the read failure and the close-PUT failure ' +
+      '(the latter forced AFTER the child\'s own close PUT already succeeded) are reported distinctly, ' +
+      'each leaving the Task\'s own closed:true intact, ' +
+      'mr_label_verify happy path and add-only refusal, status_transition\'s Issue-intake ' +
       'language-block gate (#323) on both edges out of issue::backlog, allowed with a block or in an English ' +
       'project (all three fallback paths), scoped to the entry state only, and never gating a Task; rework r1 ' +
       '(#323): an en-US regional English subtag is allowed and a plausible-but-non-existent language token ' +

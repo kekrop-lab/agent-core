@@ -45,7 +45,13 @@ human-invoked, occasional, decision-gated.** Nothing above catches a report that
 schema AFTER being written: `report_finalize`/`report_correct_mined_fields` validate only on write, and
 `schema-validate.cjs` validates tool *arguments*, never a stored note. A drifted, already-finalized
 report is detected with `tooling/report-schema-normalize.cjs --check` (read-only; a consumer that has
-vendored the `tooling` layer gets it at `.claude/tooling/report-schema-normalize.cjs`). Backfilling a
+vendored the `tooling` layer gets it at `.claude/tooling/report-schema-normalize.cjs`). Once a project
+has deliberately decided to leave some already-drifted reports as accepted historical fact rather than
+repair them, `--check` reads a checked-in baseline file by default and reports only drift SINCE that
+accepted state — never the same unchanging headline forever, which trains readers to stop reading it.
+The full, unfiltered picture stays one flag away (`--full`), and a baseline entry is only ever added by
+a separate, explicit command (`--dump-baseline`) whose output is an ordinary file a maintainer reviews
+and commits like any other change — see that script's own header for the full mechanism. Backfilling a
 report's `dispatches[]` token split from a whole local transcript set, across every session it took to
 produce them, is `tooling/backfill-dispatch-tokens.cjs`.
 
@@ -233,6 +239,25 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   (`resource_label_events`, `handoff::done`); that script was never vendored to any consumer and no
   longer exists — there is no equivalent capability for a consumer to reach for.
 
+* **`role`/`kind`/`model` are correctable, unlike `started`/`ended` on the same entry — deliberately,
+  and for the opposite reason.** They are the only three fields of a `dispatches[]` entry a human types
+  by hand, at every single dispatch, so a typo is possible in a way it never is for a server-stamped
+  timestamp; a correction tool reuses the same `corrections` array the mined-field and authored-text
+  corrections already append to (see below), keyed under `dispatches[<seq>].<field>`, recording `at`
+  (server-stamped), the caller's own `reason`, and both the superseded `from` value and the new `to`
+  value for every field touched — the superseded value is retained, never dropped, the identical
+  discipline the array already keeps for its other two kinds of entry. **This correction path applies to
+  a draft report too, not only an already-finalized one — decided explicitly, not left implicit.** The
+  reasoning that confines the mined-field and authored-text correction paths to an already-finalized
+  report (below) does not carry over here: `role`/`kind`/`model` are written live, long before finalize,
+  and the typo this path exists to fix is typically caught within minutes of the entry being appended,
+  while the report is still open — requiring finalization first, before it could be corrected, would be
+  the wrong shape for a mistake found that early. `started`/`ended` stay exactly as described above:
+  permanently uncorrectable, for the opposite reason — an eyewitness fact about an instant, never a
+  value a human typed. `seq` stays immutable and identifies the entry rather than describing it, and the
+  six token-split fields keep their own separate path through `report_patch_dispatch`, with all of its
+  own cross-field validation, rather than gaining a second, weaker way to reach the same fields.
+
 * **The token fields are not part of that live capture — they are measured after the fact, from the
   dispatched session's own local transcript.** The orchestrating Architect never observes the split at
   dispatch time: the Agent tool result it receives carries no token accounting at all, only the
@@ -250,14 +275,33 @@ is either **mined at close** or **recorded live**, never both, and never guessed
 * **The measuring procedure — `tooling/mine-dispatch-tokens.cjs`.** This portable model defines only which
   fields `dispatches[]` carries and where the values come from; a consumer that vendors the `tooling`
   layer gets the miner itself, not a re-derivation of this procedure per project.
-  * **Attribution is EXACT, never time-window based.** The split lives in two LOCAL transcripts: the
-    orchestrating session's own **parent** transcript, which ties a dispatched agent's `agentId` to the
-    dispatch label the Architect actually used at dispatch time (`<role> · #<iid> · <subject>`,
-    including a `rework r<N>` subject for rework) via a `<task-notification>` block; and that agent's
-    own **sub-agent** transcript, keyed by the SAME `agentId`, which carries the token usage. A
-    time-window match (bucketing by wall-clock overlap instead of the exact `agentId` join) is
-    deliberately never used: a parallel dispatch round lands several different dispatches inside the
-    same window, which a window match cannot tell apart.
+  * **Attribution to an AGENT is EXACT, never a wall-clock guess.** The split lives in two LOCAL
+    transcripts: the orchestrating session's own **parent** transcript, which ties a dispatched agent's
+    `agentId` to the dispatch label the Architect actually used at dispatch time
+    (`<role> · #<iid> · <subject>`, including a `rework r<N>` subject for rework) via a
+    `<task-notification>` block; and that agent's own **sub-agent** transcript, keyed by the SAME
+    `agentId`, which carries the token usage. This exact join — never bucketing by wall-clock overlap —
+    is what decides WHICH agent a message belongs to: a parallel dispatch round lands several different
+    dispatches inside the same window, which overlap alone can never tell apart.
+  * **Attribution WITHIN one resumed agent's own timeline can be time-window based — a second, narrower
+    question the join above does not answer.** Resuming an already-dispatched role across a Task's later
+    rounds (`workflow.md`'s own dispatch section states this is the norm, not a deviation) means the
+    SAME `agentId` can cover more than one round inside ONE continuous sub-agent
+    transcript, with no round-boundary marker in the file at all — the exact join above still resolves
+    the transcript to the right Task and role, but not to a SPECIFIC round within it.
+    `tooling/backfill-dispatch-tokens.cjs` (introduced above) closes this gap by driving the miner with a
+    "windows" file it builds itself from each report's own `dispatches[]` entries — each entry's own
+    recorded `started` (and, where present, `ended`): the miner then PARTITIONS a resumed agent's own
+    message timeline across those rounds, ordered by `started`, rather than re-implementing this logic a
+    second time. A message belongs to the round whose own `started` was the last one at or before that
+    message's own timestamp, never to an interval bounded above by `ended`, so a message produced between
+    one round's own recorded close and the next round's own recorded start is still attributed to
+    whichever round was actually live at that instant, rather than dropped. A round
+    whose own recorded timing is unusable (missing, or a zero-length auto-closed window) still cuts its
+    NEIGHBOURING rounds at its own boundary but is never itself a destination — a message that would have
+    landed there is counted explicitly as unattributable for that stretch of the timeline, never folded
+    into a neighbouring round's own number. This is still never a substitute for the exact join above: it
+    only decides which of a SINGLE already-identified agent's own rounds a message belongs to.
   * **Dedup by `message.id`.** The same message can appear on more than one line of a sub-agent
     transcript — a partial/streaming checkpoint, then the final line carrying the completed usage — and
     summing every line inflates the totals. The miner keeps only the last usage record seen for a given
@@ -283,6 +327,20 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     dispatch (`~/.claude/projects/...` locally) and are never present in a CI job's own filesystem — the
     miner is a local, read-only, on-demand tool, run by the Architect on that machine at close time
     (or, for a backfill, over many sessions on that machine at once), never wired into a pipeline.
+  * **Known limitation, marked rather than silently wrong: one agentId is assumed to be one dispatch.**
+    Resuming a role's own already-dispatched sub-session across a Task's later rounds (`workflow.md`
+    §11's Mechanic, point 2 — the norm) breaks that assumption on purpose: the SAME `agentId` then spans
+    every round it was resumed for, inside one continuous sub-agent transcript the miner cannot see a
+    round boundary within. The single mined record it produces for that `agentId` carries the SUMMED
+    usage of every resumed round, tagged with whichever round's label the agent's last notification
+    happened to use — mapped onto the Ordering rule above, this fills the first same-`(role, kind)`
+    report position with that inflated sum and correctly leaves the later position(s) `null`, never a
+    guessed or spread value. A caller reading a report cannot tell the inflated case apart from a
+    genuinely single-round one by the report alone; recovering the true per-round split, when it is
+    worth the manual work, means re-slicing that `agentId`'s own raw per-message timestamps against each
+    `dispatches[].started`/`ended` window by hand — time-window attribution would resolve this
+    structurally (it needs no notion of "resumption" at all), and is deliberately not built into the
+    miner itself: see `mine-dispatch-tokens.cjs`'s own header for the trade recorded there.
 
 * **At close, the Architect finalizes** the draft into the closing report: fills in every mined field,
   sets `mr`, and flips `"draft": false`. **Finalizing SWEEPS every `dispatches[]` entry whose window is
@@ -520,15 +578,29 @@ distinguishes, not something this closing sentence re-derives.
 
 ## Parent-Issue Closure Sweep (Part of Every Task Close)
 
-After the Task is closed, the Architect checks whether it was its parent Issue's **last open child**.
-If so, the Architect **removes the parent's current `issue::*` classifier and adds `issue::resolved`** —
-the classifier the project's `issue::*` vocabulary provides for a resolved Issue — **in the same coupled
-call**, closes the Issue too, and **names that closure explicitly in the close report**.
+Closing a Task means checking whether it was its parent Issue's **last open child** and, if so, closing
+that Issue too — through the same coupled classifier transition described below.
+
+**This DETECTION is mechanized, not a step performed from memory.** A consumer that vendors the
+`tooling` layer gets it built into `item_close` itself: closing a Task through that tool reads the
+parent's remaining children and acts on the three outcomes below in the same request, with no separate
+step for the Architect to remember to run afterward. A consumer that closes Tasks by some other means
+performs the same check by hand, at the same point in the procedure, following the same three rules.
 
 * **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`** — the REST
   link endpoint returns only `RELATED` links, never hierarchy children.
-* **A Task with no parent, or a parent that still has open children left, means this step does nothing
-  — silently.** That is the ordinary outcome for most Task closes, not a warning to raise.
+* **A Task with no parent means this step does nothing — silently.** That is the ordinary outcome for
+  most Task closes, and it must stay silent: a line stating "checked, no parent" on every single close
+  would be exactly the kind of noise nobody reads, trained to be ignored the same way any other
+  always-fires notice is.
+* **A parent that still has open children left is checked and reported, not passed over in total
+  silence.** Nothing is done to the parent, but the close report (or the tool's own result, where the
+  detection is mechanized) names what is still open — a checked-and-clean fact is worth stating exactly
+  because the alternative, a step that silently does nothing whether it ran or not, is what let this
+  sweep go missing unnoticed in the first place.
+* **Where the parent DOES close, that closure is reported explicitly, never folded silently into the
+  Task's own closure.** Closing an Issue is an event, not a side effect of closing one of its Tasks —
+  and the closing report (or the tool's own result) states it as its own fact.
 * **The label mutation is the same coupled remove+advance `.claude/workflow.md` §3's Task handoff
   mechanic already prescribes for a status-family transition**, applied to the Issue's `issue::*`
   family instead of a Task's `status::*` family: one call naming both a `remove_labels` value that is
@@ -538,7 +610,9 @@ call**, closes the Issue too, and **names that closure explicitly in the close r
   forbid an explicit `remove_labels` naming exactly the classifier being superseded, which is exactly
   what a status-family transition needs. Adding `issue::resolved` without removing the Issue's prior
   `issue::backlog` / `issue::planned` leaves the Issue carrying two `issue::*` labels at once — the
-  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time.
+  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time. A consumer whose
+  `item_close` performs the detection reuses the SAME coupled transition its own direct Issue-close arm
+  already implements, rather than a second implementation of the same call.
 
 This sweep runs on **every** Task close, regardless of which gate closed it (`/close` or `/turnkey`) or
 which argument shape that gate was given — it is a step of the close procedure itself, not a behaviour

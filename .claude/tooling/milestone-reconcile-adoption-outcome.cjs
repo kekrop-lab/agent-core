@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-adoption-outcome.cjs — the per-Task adoption-
  * entry classification `milestone-reconcile-adoption.sh` applies to every
@@ -71,6 +71,11 @@
  * `MISSING: <reason>`, `NO-ENTRY-NEEDED: <reason>` or
  * `REQUIRES-ENTRY: <reason>`. The caller has already fetched the notes;
  * this module never talks to GitLab directly.
+ *
+ * Classified agent-facing, Task #445 — pure logic sibling of
+ * tooling/milestone-reconcile-adoption.sh, invoked only from it; never run
+ * standalone with GitLab access. See
+ * docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

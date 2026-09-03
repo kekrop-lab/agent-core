@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * mine-dispatch-tokens — measures the per-dispatch token split (input,
  * output, cache_read, cache_write, cache_write_1h) from LOCAL Claude Code
@@ -85,6 +85,11 @@
  * `tokens` redefinition), `started`, `ended` (the agent's own first/last
  * transcript-line timestamp, ISO 8601, so a caller can order entries and
  * match them onto an existing `dispatches[]` list).
+ *
+ * Classified agent-facing, Task #445 — the Architect's own per-Task
+ * token-measuring tool (task-close.md); pure local JSON processor, no
+ * GitLab call and no token at all; not wired into any CI job. See
+ * docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

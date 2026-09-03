@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * mine-severity — the mechanical severity thread-tag matcher and summarizer
  * behind core/task-close.md's mining step: MR discussions → per-round
@@ -82,6 +82,10 @@
  * accepts every shape the portable model defines, regardless of which one a
  * given project's roles are pinned to: the binding narrows what is
  * written, it does not narrow what is accepted here.
+ *
+ * Classified agent-facing, Task #445 — the Architect's own report-mining
+ * tool (task-close.md); pure local JSON processor; not wired into any CI
+ * job. See docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

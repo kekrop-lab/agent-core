@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 /*
  * tooling/check-hooks-wired.cjs — proves, from the two real artifacts a
  * live Claude Code session actually reads, that every hook path
@@ -191,6 +191,11 @@
  * file AND every real file under the active anchor's own directory resolves
  * back to a reference (directly or transitively); one FOUND: line per
  * finding (`missing_on_disk` / `orphan_on_disk`) and exit 1 otherwise.
+ *
+ * Classified ci-only, Task #445 — wired only in CI (the `wire-check` stage
+ * job, and `revendor-rehearsal`); needs no GitLab token at all (pure local
+ * filesystem/JSON diff); no role's SKILL.md or agent-def names it as
+ * something to run directly. See docs/decisions/tooling-execution-contexts.md.
  */
 
 'use strict';

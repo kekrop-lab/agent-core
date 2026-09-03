@@ -67,9 +67,13 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
   project has two non-task branch patterns, not the vendored default's one:
   `--exclude-branch-regex '^chore/(release|agent-core)-v[0-9]+\.[0-9]+\.[0-9]+$'`. `--release-branch`
   (Task #225) needs no override (its default, `chore/release-<milestone>`, already matches).
-* Concurrency model: **parallel dispatches, each isolated in its own git worktree**; a non-isolated role
-  is serialized instead. Every worktree shares this repository's single `.git/config`, so
-  `field-notes.md` §7's identity/credential rules apply under either mode.
+* Isolation mode (`workflow.md` §11): **always** — every dispatch, solo or concurrent, gets its own git
+  worktree; the concurrent-only opt-out is not taken. Cost is zero here: no build, markdown and shell
+  only, so a fresh worktree per dispatch loses nothing.
+* Concurrency model: dispatches may also run in parallel, up to the cap below — every dispatch, parallel
+  or solo, is isolated in its own worktree per the isolation mode above, so no dispatch is ever
+  serialized purely for lack of isolation. Every worktree shares this repository's single
+  `.git/config`, so `field-notes.md` §7's identity/credential rules apply regardless.
 * Parallelism cap (`workflow.md` §11): **3**.
 * This repository ships its own root `.worktreeinclude` (verified empirically, `field-notes.md` §7),
   listing `.claude/agent_config.md`: the harness copies it into every worktree it creates
@@ -273,7 +277,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/worktree-isolation-guard.test.sh"
     ],
-    "successSignature": "OK: worktree-isolation-guard.cjs denies a dispatched execution role's own checkout/switch/stash/reset/branch-force against the shared main checkout (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike, as of #397), reads the LAST transcript banner as the active role, allows the identical commands inside a role's own worktree, never fires for the Architect's own session or an unrecognized cwd, and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
+    "successSignature": "OK: worktree-isolation-guard.cjs is withdrawn as of #465 and unconditionally allows every case it used to deny (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike), including the exact shape that used to regress the Architect's own interactive session in the main checkout"
   },
   {
     "job": "git-bans-guard-test",
@@ -318,6 +322,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/script-allowlist-guard.test.sh"
     ],
     "successSignature": "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, and is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes"
+  },
+  {
+    "job": "push-credential-guard-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/push-credential-guard.test.sh"
+    ],
+    "successSignature": "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy naming the resolved role's own PAT file (or a generic placeholder when unresolvable) and never the worktree-absent literal .claude/secrets/gitlab/ path; and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command"
   },
   {
     "job": "mine-severity-test",

@@ -86,8 +86,9 @@ Issue itself; only `/close` (via the coupled `/turnkey`) does, per `.claude/comm
 
 Follow `architect/SKILL.md` §6 and `.claude/workflow.md` §11 — this file adds no mechanics of its own:
 
-* one role per **fresh, non-inheriting** sub-session via the `Agent` tool, `subagent_type` set to the
-  role; the agent-def pins model, tools and the auth boilerplate;
+* one role per sub-session via the `Agent` tool, `subagent_type` set to the role — fresh at first
+  dispatch, resumed across that Task's own later rounds where possible, per `.claude/workflow.md` §11's
+  Mechanic (never restated here); the agent-def pins model, tools and the auth boilerplate;
 * blocking by default: spawn, wait for the final message, then drive the next `status::*` transition
   (remove `handoff::done` and advance the status as one coupled action);
 * for several Tasks or an Issue's open children, follow the round loop of `.claude/workflow.md` §11 in

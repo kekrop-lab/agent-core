@@ -79,6 +79,47 @@
  *     defense-in-depth over a state the rest of this tool family already
  *     makes unreachable — exactly the "do not widen the tool family beyond
  *     these two gaps" instruction #302 gives.
+ *
+ * PARENT-ISSUE CLOSURE SWEEP, TASK ARM ONLY (#468). Before this fix,
+ * closing a Task never checked whether it was its parent Issue's last open
+ * child — task-close.md's own "Parent-Issue Closure Sweep" was procedure
+ * text the Architect had to remember to run BY HAND after every Task
+ * close, and it was missed (twice, in the same run) before this fix
+ * existed. The DETECTION this tool now performs mechanically:
+ *   - no parent: nothing to check, and the result carries no `parent` key
+ *     at all — task-close.md's own words, "means this step does nothing —
+ *     silently", the ordinary outcome for most Task closes.
+ *   - parent still has other open children: left untouched, `parent.closed:
+ *     false`, naming what is still open (so the caller never has to guess
+ *     why nothing happened).
+ *   - the Task was the last open child: the parent is closed through
+ *     `closeIssueCoupled` below — the EXACT SAME coupled classifier
+ *     transition the Issue arm already implements, reused rather than
+ *     reimplemented, per #468's own instruction.
+ *   - a genuine GitLab-side failure reading or closing the parent (rework
+ *     r1): reported the same way, `parent.closed: false` with a `reason`
+ *     naming which half failed — never propagated into `isError:true` for
+ *     the whole call, since the Task's own close has already succeeded by
+ *     the time this sweep runs. See `closeParentIfLastOpenChild`'s own
+ *     header for why this is now genuinely true rather than aspirational.
+ * Children are read via `parseWidgets`' hierarchy widget (the same one
+ * `work_item_children` already uses), NEVER REST `issues/<iid>/links` —
+ * that REST endpoint returns only RELATED links, never hierarchy children
+ * (docs/gitlab-field-lessons.md).
+ *
+ * DECISION — silent vs. explicit parent closure (#468's own "decide, don't
+ * default" line): EXPLICIT. `parent` is reported in the Task's own
+ * `item_close` result whenever a parent exists and was checked (both the
+ * "left open" and the "closed" outcomes), never folded silently into the
+ * Task's own `closed: true`. Closing an Issue is an event, not a side
+ * effect of closing one of its Tasks, and this Task exists precisely
+ * because an ABSENT parent closure went unnoticed for an hour — a run
+ * report must be able to state a closure that DID happen at least as
+ * plainly as it would have flagged one that did not. The absent-parent
+ * case above stays silent for the opposite reason: it is the ordinary
+ * outcome for most Task closes, and reporting "checked, no parent" on
+ * every single one would be exactly the noise nobody reads, the same trap
+ * `task-close.md` already names for that case specifically.
  */
 
 'use strict';
@@ -89,6 +130,83 @@ const wi = require('../work-items.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
+/**
+ * The Issue arm's own coupled classifier transition (task-close.md's
+ * Parent-Issue Closure Sweep): ONE PUT, add issue::resolved, remove the
+ * prior issue::* classifier (if it is not issue::resolved itself already),
+ * and close — in a single request. Defined exactly once and shared by the
+ * direct Issue arm below and the Task arm's own Parent-Issue Closure Sweep
+ * (#468), rather than reimplemented for the sweep.
+ */
+async function closeIssueCoupled(client, projectId, iid, currentStatus) {
+  const check = policy.validateStatusTransition('issue', { from: currentStatus, to: 'issue::resolved' });
+  if (!check.ok) return { ok: false, check };
+
+  await wi.patchIssue(client, projectId, iid, {
+    addLabels: ['issue::resolved'],
+    removeLabels: currentStatus && currentStatus !== 'issue::resolved' ? [currentStatus] : [],
+    stateEvent: 'close',
+  });
+  return { ok: true };
+}
+
+/**
+ * Task arm helper (#468, rework r1 — a genuine GitLab-side failure here
+ * used to propagate uncaught and turn the WHOLE item_close result into
+ * isError:true, even though the Task's own close PUT had already
+ * succeeded by the time this runs; a Reviewer-caught regression, not a
+ * theoretical one). Checks whether the just-closed Task's parent Issue has
+ * any open children left and, if not, closes it via `closeIssueCoupled`
+ * above. GENUINELY never throws now: EVERY step that can reach GitLab —
+ * the read (`fetchWorkItemNodeByIid`) and the write (`closeIssueCoupled`,
+ * which itself calls `wi.patchIssue`) — is its own try/catch, each
+ * reporting failure in the same `{closed:false, reason}` shape the
+ * already-handled "not found" / "illegal transition" cases use, rather
+ * than letting a `GitlabRequestError`/`GitlabVerificationError` (or
+ * anything else) escape this function. The read and write failures are
+ * reported with DISTINCTLY WORDED reasons ("could not be read: ..." vs.
+ * "close failed: ...") — a caller may want to tell "the parent could not
+ * even be checked" apart from "the parent was checked, needed closing, and
+ * that close attempt itself failed". A Task's own close must never be
+ * reported as failed because its parent turned out to be unreachable or in
+ * a state this sweep cannot act on; that fact is reported back in the
+ * returned shape instead, always alongside the Task's own `closed: true`.
+ */
+async function closeParentIfLastOpenChild(client, projectId, fullPath, parentIid) {
+  let parentNode;
+  try {
+    parentNode = await wi.fetchWorkItemNodeByIid(client, fullPath, parentIid);
+  } catch (e) {
+    return { iid: parentIid, closed: false, reason: `parent #${parentIid} could not be read: ${e.message}` };
+  }
+  if (!parentNode) {
+    return { iid: parentIid, closed: false, reason: `parent #${parentIid} could not be read` };
+  }
+
+  const { labelTitles: parentLabelTitles, children } = wi.parseWidgets(parentNode);
+  const openChildren = (children || []).filter((c) => c.state === wi.GRAPHQL_STATE_OPEN);
+
+  if (openChildren.length > 0) {
+    return {
+      iid: parentIid,
+      closed: false,
+      openChildren: openChildren.map((c) => ({ iid: Number(c.iid), title: c.title })),
+    };
+  }
+
+  const parentCurrentStatus = parentLabelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
+  let closeRes;
+  try {
+    closeRes = await closeIssueCoupled(client, projectId, parentIid, parentCurrentStatus);
+  } catch (e) {
+    return { iid: parentIid, closed: false, reason: `parent #${parentIid} close failed: ${e.message}` };
+  }
+  if (!closeRes.ok) {
+    return { iid: parentIid, closed: false, reason: closeRes.check.reason };
+  }
+  return { iid: parentIid, closed: true, from: parentCurrentStatus, to: 'issue::resolved' };
+}
+
 module.exports = {
   name: 'item_close',
   description:
@@ -98,9 +216,15 @@ module.exports = {
     "none is added (workflow.md §3's removal-based terminal step); an Issue's current issue::* classifier " +
     'is removed and issue::resolved is added and kept (task-close.md\'s Parent-Issue Closure Sweep — an ' +
     'addition-based terminal step, never removed again; an Issue never carries handoff::done, so this arm ' +
-    'has nothing of that kind to sweep). Refuses if the item is not currently open, or if closing is ' +
-    'illegal from its current status (e.g. from the park state, or an Issue with no legal edge to ' +
-    'issue::resolved).',
+    'has nothing of that kind to sweep). Closing a TASK also performs that same Sweep\'s DETECTION half ' +
+    "(#468): when the Task has a parent, its remaining children are read from the hierarchy widget (never " +
+    'REST issues/<iid>/links, which returns only RELATED links, never hierarchy children) and the result ' +
+    "names exactly one of three outcomes — no parent (the result carries no \"parent\" key at all, the " +
+    'ordinary case, produced with no noise); the parent still has other open children (left untouched, ' +
+    'named); or the Task was the last open child (the parent is closed through the SAME coupled transition ' +
+    'this Issue arm implements, reused rather than reimplemented). Refuses if the item is not currently ' +
+    'open, or if closing is illegal from its current status (e.g. from the park state, or an Issue with no ' +
+    'legal edge to issue::resolved).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -133,7 +257,7 @@ module.exports = {
         return ctxLib.refusedResult(`#${a.iid} is already "${node.state}", not opened — nothing to close`);
       }
 
-      const { labelTitles } = wi.parseWidgets(node);
+      const { labelTitles, parent } = wi.parseWidgets(node);
 
       if (typeName === 'Task') {
         // ---- Task arm: removal-based terminal step (workflow.md §3).
@@ -156,7 +280,23 @@ module.exports = {
           stateEvent: 'close',
         });
 
-        return ctxLib.textResult({ iid: a.iid, itemType: 'Task', from: currentStatus, closed: true });
+        const result = { iid: a.iid, itemType: 'Task', from: currentStatus, closed: true };
+
+        // #468: Parent-Issue Closure Sweep, detection half — see this
+        // module's own header for the three outcomes and why the parent
+        // closure is reported explicitly rather than silently. `parent`
+        // was already read off the node fetched above, before this close —
+        // a Task's parent does not change as a side effect of closing it.
+        if (parent) {
+          // parent.iid comes straight off the raw GraphQL node (a string,
+          // like every other iid `parseWidgets` leaves untouched) — cast
+          // once here, the same way `shapeWorkItem` does for every other
+          // read tool, so every iid in the returned `parent` shape below is
+          // a number, not a string a caller would have to coerce itself.
+          result.parent = await closeParentIfLastOpenChild(client, projectId, fullPath, Number(parent.iid));
+        }
+
+        return ctxLib.textResult(result);
       }
 
       // ---- Issue arm: addition-based terminal step (task-close.md's
@@ -164,17 +304,8 @@ module.exports = {
       // never removed, unlike Task's removal-only close above.
       const currentStatus = labelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
 
-      const check = policy.validateStatusTransition('issue', { from: currentStatus, to: 'issue::resolved' });
-      if (!check.ok) return ctxLib.refusedResult(check.reason, check);
-
-      // ---- the coupled action: ONE PUT, swap the issue::* classifier for
-      // issue::resolved AND close. Additive/subtractive only (workflow.md
-      // §3) — never a full-set label replacement.
-      await wi.patchIssue(client, projectId, a.iid, {
-        addLabels: ['issue::resolved'],
-        removeLabels: currentStatus && currentStatus !== 'issue::resolved' ? [currentStatus] : [],
-        stateEvent: 'close',
-      });
+      const closeRes = await closeIssueCoupled(client, projectId, a.iid, currentStatus);
+      if (!closeRes.ok) return ctxLib.refusedResult(closeRes.check.reason, closeRes.check);
 
       return ctxLib.textResult({ iid: a.iid, itemType: 'Issue', from: currentStatus, to: 'issue::resolved', closed: true });
     });

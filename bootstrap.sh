@@ -1958,6 +1958,21 @@ const SCRIPT_ALLOWLIST_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/script-allowlist-guard.cjs"',
   statusMessage: 'script-allowlist-guard (deny running a tooling/ script not Classified agent-facing/hybrid)',
 };
+// push-credential-guard.cjs (#449) — wired UNCONDITIONALLY, same reasoning
+// as WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/SCRIPT_ALLOWLIST_GUARD above:
+// it has nothing to do with MCP adoption either way (it protects the push
+// credential configuration on a plain `git push`, gitlab-fence.cjs's own
+// one carve-out), so there is no "adopted the replacement" condition to
+// gate on. Fires for EVERY session, the Architect's own included — see
+// that hook's own header comment ("THE ARCHITECT IS NOT CARVED OUT") for
+// why its sibling worktree-isolation-guard.cjs's own role-scoping does not
+// apply here.
+const PUSH_CREDENTIAL_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/push-credential-guard.cjs"',
+  statusMessage: 'push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)',
+};
 const GITLAB_FENCE = {
   type: 'command',
   shell: 'bash',
@@ -2264,6 +2279,7 @@ upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE
 upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
 upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'push-credential-guard.cjs', PUSH_CREDENTIAL_GUARD, 'Bash');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized

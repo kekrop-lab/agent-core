@@ -74,7 +74,7 @@
             "type": "command",
             "shell": "bash",
             "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/worktree-isolation-guard.cjs\"",
-            "statusMessage": "worktree-isolation-guard (deny a dispatched role's checkout/switch/stash/reset/branch -f on the shared checkout)"
+            "statusMessage": "worktree-isolation-guard (withdrawn — unconditionally allows; see tooling/hooks/worktree-isolation-guard.cjs)"
           }
         ]
       },
@@ -119,6 +119,17 @@
             "shell": "bash",
             "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/script-allowlist-guard.cjs\"",
             "statusMessage": "script-allowlist-guard (deny running a tooling/ script not Classified agent-facing/hybrid)"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/push-credential-guard.cjs\"",
+            "statusMessage": "push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)"
           }
         ]
       }

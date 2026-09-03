@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -166,6 +166,13 @@
 # rescued on the second because every failure was line-endings-only), exactly
 # as before; a real-drift failure on check 1 still short-circuits before
 # check 2 runs, same as it always has.
+#
+# Classified hybrid (ci + agent), Task #445 — agent-run per
+# coder/project_patterns.md's own quality-gate instruction (`sh
+# tooling/instructions-drift.sh`, from source) AND CI-run (the
+# `instructions-drift` job); also one of the two scripts bootstrap.sh's
+# managed-block generator hardcodes by literal path. See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu
 

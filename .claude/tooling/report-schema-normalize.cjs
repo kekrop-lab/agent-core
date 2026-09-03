@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 // report-schema-normalize.cjs — detects, reports, and (on request) removes
 // keys a finalized kekrop-task-report/1 execution-report note carries that
 // its own schema level does not define.
@@ -196,6 +196,11 @@
 // not define) -- except a write-verify mismatch is itself a hard stop, see
 // above; 2 usage error (bad/missing flags, --check combined with --write,
 // --help).
+//
+// Classified agent-facing, Task #445 -- the Architect's own report-
+// maintenance tool (task-close.md); carries the same architect.pat/
+// agent.pat resolution as the release-checklist scripts; not wired into
+// any CI job. See docs/decisions/tooling-execution-contexts.md.
 
 'use strict';
 

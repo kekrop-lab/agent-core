@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.11 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -245,6 +245,12 @@
 # left checked out by the prior run) — it must never `git fetch` into the
 # currently checked-out branch of this working copy (git refuses that fetch
 # outright), see the branch-continuation step below.
+#
+# Classified hybrid (ci + agent), Task #445 — the CI `sync-instructions`
+# button and the documented `/sync-instructions` local command are the SAME
+# script, zero logic fork; the other of the two bootstrap.sh-hardcoded
+# scripts (see instructions-drift.sh). See
+# docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 main() {
 set -euo pipefail

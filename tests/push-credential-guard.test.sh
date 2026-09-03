@@ -1,0 +1,279 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# Oracle for tooling/hooks/push-credential-guard.cjs (Task #449, its
+# PAT-ownership leg removed at Task #455 — see that hook's own header,
+# "REMOVED, DELIBERATELY") — the PreToolUse Bash hook that denies a
+# resolved `git push` invocation unless its own command line carries BOTH
+# halves of the read-only credential-helper recipe (`core/field-notes.md`
+# §7): a leading `-c credential.helper=` reset (empty value), THEN a `-c
+# credential.helper='!...'` entry naming a PAT file. Fires for EVERY
+# session, the Architect's own included — see that hook's own header,
+# "THE ARCHITECT IS NOT CARVED OUT".
+#
+# Every case runs the REAL hook script under Node, feeding it a
+# `{"tool_name":"Bash","tool_input":{"command":"..."},"cwd":"...",
+# "transcript_path":"..."}` payload on stdin — built with `JSON.stringify()`
+# itself (never hand-rolled escaping), the same convention
+# `tests/git-bans-guard.test.sh` already establishes for this hook family —
+# and asserts the verdict by inspecting stdout: `allow()` writes nothing and
+# exits 0; `deny()` writes a JSON body (with `"permissionDecision":"deny"`)
+# and ALSO exits 0 — the exit code is never the signal here.
+#
+# No scratch git repository is needed — unlike worktree-isolation-guard.cjs
+# (needs a real checkout to resolve main-vs-worktree), this hook never
+# touches the filesystem or spawns `git` itself and does not care which
+# checkout `cwd` names; `cwd` is still included in every payload for shape
+# parity with the sibling oracles, but this hook never reads it. A
+# throwaway transcript file (`banner_transcript()` below — the fixture
+# recipe `tests/worktree-isolation-guard.test.sh` originated at Task #356,
+# retired from THAT file at #456 once its own hook stopped reading a
+# transcript at all, but still needed HERE) stands in for the shared
+# transcript this hook's own `./active-role.cjs` scans for "whichever role
+# is currently active" — used ONLY to make this hook's remedy text name a
+# PAT file, never to gate anything (`active-role.cjs`'s own header, "NOW A
+# COSMETIC-ONLY RESOLVER").
+#
+# Usage: sh tests/push-credential-guard.test.sh
+# Exit: 0 and a single OK line on a clean run; a failure lists every failed
+# case and exits non-zero.
+# ---------------------------------------------------------------------------
+# Execution-evidence marker (Task #333): records that this file
+# started running, before anything else — see tests/lib/mark-ran.sh
+# for what this writes and why.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$SCRIPT_DIR/.."
+HOOK="$REPO_ROOT/tooling/hooks/push-credential-guard.cjs"
+
+[ -f "$HOOK" ] || { echo "ERROR: hook not found at $HOOK" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: node is required" >&2; exit 1; }
+
+WORK_DIR=$(mktemp -d)
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+FAILED=0
+fail() {
+  echo "FAIL: $1" >&2
+  FAILED=1
+}
+
+# ---------------------------------------------------------------------------
+# Fixtures: throwaway single-entry JSONL transcripts (the recipe
+# tests/worktree-isolation-guard.test.sh originated at Task #356 and no
+# longer needs itself as of #456 — see this file's own header comment).
+# ---------------------------------------------------------------------------
+banner_transcript() {
+  # $1 = role token, $2 = output file
+  node -e '
+    const fs = require("fs");
+    const role = process.argv[1];
+    const out = process.argv[2];
+    const entry = {
+      type: "assistant",
+      message: { content: [{ type: "text", text: "[Claude Log | " + role + "] Starting work..." }] },
+    };
+    fs.writeFileSync(out, JSON.stringify(entry) + "\n");
+  ' "$1" "$2"
+}
+
+CODER_TRANSCRIPT="$WORK_DIR/coder-transcript.jsonl"
+banner_transcript Coder "$CODER_TRANSCRIPT"
+
+ARCHITECT_TRANSCRIPT="$WORK_DIR/architect-transcript.jsonl"
+banner_transcript Architect "$ARCHITECT_TRANSCRIPT"
+
+EMPTY_TRANSCRIPT="$WORK_DIR/empty-transcript.jsonl"
+: > "$EMPTY_TRANSCRIPT"
+
+# ---------------------------------------------------------------------------
+# Case runner
+# ---------------------------------------------------------------------------
+payload_for() {
+  # $1 = command, $2 = transcript_path
+  node -e '
+    process.stdout.write(JSON.stringify({
+      tool_name: "Bash",
+      tool_input: { command: process.argv[1] },
+      cwd: process.argv[2],
+      transcript_path: process.argv[3],
+    }));
+  ' "$1" "$WORK_DIR" "$2"
+}
+
+run_case() {
+  # $1 = label, $2 = command, $3 = transcript, $4 = expected (allow|deny)
+  label="$1"; cmd="$2"; transcript="$3"; expected="$4"
+  output="$(payload_for "$cmd" "$transcript" | node "$HOOK" 2>&1)"
+  case "$expected" in
+    deny)
+      case "$output" in
+        *'"permissionDecision":"deny"'*) : ;;
+        *) fail "$label: expected deny, got: [$output]" ;;
+      esac
+      ;;
+    allow)
+      [ -z "$output" ] || fail "$label: expected allow (empty output), got: [$output]"
+      ;;
+    *)
+      fail "$label: bad expected value '$expected' in test itself" ;;
+  esac
+}
+
+# `run_case`, but additionally asserts the deny message contains a given
+# substring — used to pin the recipe-missing message's own wording and its
+# ready-to-paste remedy shape.
+run_case_deny_contains() {
+  # $1 = label, $2 = command, $3 = transcript, $4 = substring expected in the deny message
+  label="$1"; cmd="$2"; transcript="$3"; needle="$4"
+  output="$(payload_for "$cmd" "$transcript" | node "$HOOK" 2>&1)"
+  case "$output" in
+    *'"permissionDecision":"deny"'*) : ;;
+    *) fail "$label: expected deny, got: [$output]" ;;
+  esac
+  case "$output" in
+    *"$needle"*) : ;;
+    *) fail "$label: expected deny message to contain [$needle], got: [$output]" ;;
+  esac
+}
+
+# `run_case`, but additionally asserts the deny message does NOT contain a
+# given substring — the negative counterpart to run_case_deny_contains,
+# needed to pin an ABSENCE (Task #449 rework round 2: the worktree-absent
+# literal PAT path form must never resurface in ANY deny message text, not
+# only be missing from the remedy command specifically).
+run_case_deny_not_contains() {
+  # $1 = label, $2 = command, $3 = transcript, $4 = substring that must NOT appear
+  label="$1"; cmd="$2"; transcript="$3"; needle="$4"
+  output="$(payload_for "$cmd" "$transcript" | node "$HOOK" 2>&1)"
+  case "$output" in
+    *'"permissionDecision":"deny"'*) : ;;
+    *) fail "$label: expected deny, got: [$output]" ;;
+  esac
+  case "$output" in
+    *"$needle"*) fail "$label: expected deny message to NOT contain [$needle], got: [$output]" ;;
+    *) : ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Cases — the recipe-completeness leg (role-independent: fires identically
+# whether or not the acting role can be resolved).
+# ---------------------------------------------------------------------------
+run_case "bare-push/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" deny
+run_case "bare-push/no-banner" \
+  "git push origin HEAD:task/1-x" "$EMPTY_TRANSCRIPT" deny
+run_case "reset-only-no-helper/coder" \
+  "git -c credential.helper= push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" deny
+run_case "helper-only-no-reset/coder" \
+  'git -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/coder.pat"'"'"' push origin HEAD:task/1-x' \
+  "$CODER_TRANSCRIPT" deny
+run_case "helper-before-reset-wrong-order/coder" \
+  'git -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/coder.pat"'"'"' -c credential.helper= push origin HEAD:task/1-x' \
+  "$CODER_TRANSCRIPT" deny
+run_case "chain/&&-joined-bare-push/coder" \
+  'echo hi && git push origin HEAD:task/1-x' "$CODER_TRANSCRIPT" deny
+run_case "chain/;-joined-bare-push/coder" \
+  'echo hi ; git push origin HEAD:task/1-x' "$CODER_TRANSCRIPT" deny
+run_case "sh-c-wrapped-bare-push/coder" \
+  'sh -c "git push origin HEAD:task/1-x"' "$CODER_TRANSCRIPT" deny
+run_case "env-wrapped-bare-push/coder" \
+  "env git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" deny
+run_case "bare-push/architect-not-carved-out" \
+  "git push origin HEAD:task/1-x" "$ARCHITECT_TRANSCRIPT" deny
+run_case "dry-run-still-a-push-attempt/coder" \
+  "git push --dry-run origin HEAD:task/1-x" "$CODER_TRANSCRIPT" deny
+run_case_deny_contains "distinct-message/recipe-missing/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  "no explicit credential configuration"
+
+# ---------------------------------------------------------------------------
+# Ready-to-paste remedy's own shape (Task #449 rework round 1; REWORKED at
+# Task #458 into a TWO-STEP remedy — see push-credential-guard.cjs's own
+# header, "READY-TO-PASTE REMEDY"). The single-command `$SECRETS_DIR/<role>.pat`
+# form this remedy used to print does not run from inside a dispatched
+# worktree either — a DIFFERENT layer, the harness's own worktree-isolation
+# sandbox, refuses ANY command that captures a `git` invocation via `$(...)`
+# substitution, even a bare assignment with no push attached
+# (`docs/decisions/worktree-push-recipe.md` records the measurement). So the
+# remedy must never emit a `$SECRETS_DIR` reference or a `$(` substitution at
+# all, and must instead print TWO SEPARATE commands: a standalone
+# `git rev-parse` step to resolve the checkout root, then a push command with
+# the PAT-file argument spelled out as a `<checkout-root>/...` template for
+# the caller to fill in. missingRecipeMessage() is the only call site left
+# after Task #455 removed the PAT-ownership leg (and its own
+# wrongPatMessage()), so both a resolvable and an unresolvable role are
+# pinned here against that one message.
+# ---------------------------------------------------------------------------
+run_case_deny_contains "remedy-shape/recipe-missing/resolve-step-present/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  'run `git rev-parse --path-format=absolute --git-common-dir` and take its PARENT directory as `<checkout-root>`'
+run_case_deny_contains "remedy-shape/recipe-missing/coder-known-role" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  '<checkout-root>/.claude/secrets/gitlab/coder.pat'
+run_case_deny_contains "remedy-shape/recipe-missing/unresolvable-role" \
+  "git push origin HEAD:task/1-x" "$EMPTY_TRANSCRIPT" \
+  '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)'
+run_case_deny_contains "remedy-shape/recipe-missing/push-step-shape/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  'then run `git -c credential.helper= -c credential.helper='"'"'!\".claude/tooling/git-credential-agent.sh\" \"<host>[:<port>]\" \"<checkout-root>/.claude/secrets/gitlab/coder.pat\"'"'"' push origin HEAD:task/1-x` with `<checkout-root>` replaced by that literal path.'
+
+# Whole-message negative pins (Task #449 rework round 2's own discipline,
+# extended at Task #458): the recipe-missing message may never print a
+# `$SECRETS_DIR` reference, or a `$(` command substitution, anywhere in its
+# own output text — either shape is refused by the worktree-isolation
+# sandbox from inside a dispatched worktree (this hook's own header), so
+# printing either one here would hand a denied role a remedy that fails
+# again, by a different layer.
+run_case_deny_not_contains "no-dollar-secrets-dir-anywhere/recipe-missing/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  '$SECRETS_DIR'
+run_case_deny_not_contains "no-command-substitution-anywhere/recipe-missing/coder" \
+  "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
+  '$('
+
+# ---------------------------------------------------------------------------
+# Cases — allowed: the full, correctly-ordered recipe, own-role PAT or the
+# shared agent.pat fallback, and everything this hook must NOT stand in the
+# way of.
+# ---------------------------------------------------------------------------
+run_case "full-recipe/coder-own-pat" \
+  'git -c credential.helper= -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/coder.pat"'"'"' push origin HEAD:task/1-x' \
+  "$CODER_TRANSCRIPT" allow
+run_case "full-recipe/agent-pat-fallback" \
+  'git -c credential.helper= -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/agent.pat"'"'"' push origin HEAD:task/1-x' \
+  "$CODER_TRANSCRIPT" allow
+run_case "full-recipe/architect-own-pat" \
+  'git -c credential.helper= -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/architect.pat"'"'"' push origin HEAD:task/1-x' \
+  "$ARCHITECT_TRANSCRIPT" allow
+run_case "full-recipe/role-unresolvable-still-allowed" \
+  'git -c credential.helper= -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" ".claude/secrets/gitlab/reviewer.pat"'"'"' push origin HEAD:task/1-x' \
+  "$EMPTY_TRANSCRIPT" allow
+run_case "non-push-git-command/coder" \
+  "git status" "$CODER_TRANSCRIPT" allow
+run_case "non-git-command/coder" \
+  "npm install" "$CODER_TRANSCRIPT" allow
+run_case "non-git-command-with-push-word/coder" \
+  "echo git push origin" "$CODER_TRANSCRIPT" allow
+
+# ---------------------------------------------------------------------------
+# Here-doc BODY recursion — the same class git-bans-guard.cjs and
+# worktree-isolation-guard.cjs already close for their own subjects: a
+# `sh <<EOF ... EOF` invocation feeds its script from stdin, never via `-c`,
+# so a bare `git push` hidden inside such a body must still be caught.
+# ---------------------------------------------------------------------------
+run_case "heredoc/unquoted-delim-bare-push/coder" \
+  "$(printf 'sh <<EOF\ngit push origin HEAD:task/1-x\nEOF')" "$CODER_TRANSCRIPT" deny
+run_case "heredoc/quoted-delim-bare-push/coder" \
+  "$(printf "sh <<'EOF'\ngit push origin HEAD:task/1-x\nEOF")" "$CODER_TRANSCRIPT" deny
+run_case "heredoc/quoted-delim-prose-body-allowed/coder" \
+  "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" "$CODER_TRANSCRIPT" allow
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "FAILED: see above" >&2
+  exit 1
+fi
+echo "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy naming the resolved role's own PAT file (or a generic placeholder when unresolvable) and never the worktree-absent literal .claude/secrets/gitlab/ path; and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command"
