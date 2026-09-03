@@ -272,8 +272,27 @@ run_case "heredoc/quoted-delim-bare-push/coder" \
 run_case "heredoc/quoted-delim-prose-body-allowed/coder" \
   "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")" "$CODER_TRANSCRIPT" allow
 
+# ---------------------------------------------------------------------------
+# Documentation-authoring false positive (Task #471) — a Bash heredoc used to
+# WRITE a document (never to run one, unlike the `sh <<EOF` cases above) is
+# denied all the same when its own body quotes a `git push` recipe, because
+# the guard recurses into every heredoc BODY regardless of what the outer
+# command is (`cat >`, not only `sh`/`bash`). This is the exact shape that
+# blocked the v2.0.13 adoption-notes file (`core/field-notes.md` §7's own
+# "document that merely quotes this recipe" bullet) and is pinned here so a
+# future change never silently makes that documented behaviour untrue.
+# ---------------------------------------------------------------------------
+run_case "heredoc/doc-authoring-quotes-bare-push/coder" \
+  "$(printf "cat > /tmp/adoption-notes.md <<'EOF'\nNever run a bare push like \`git push origin HEAD:task/1-x\` — use the credential helper recipe instead.\nEOF")" \
+  "$CODER_TRANSCRIPT" deny
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy naming the resolved role's own PAT file (or a generic placeholder when unresolvable) and never the worktree-absent literal .claude/secrets/gitlab/ path; and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command"
+# This exact line is a DECLARED FACT, not free text: .claude/project_params.md's
+# ci-job-facts block declares it verbatim as this job's own successSignature.
+# Reword it here and forget to update that declaration and
+# scripts/check-ci-params-drift.cjs goes red on the next run (#471 rework r1's
+# own defect) — run that checker locally after touching this line.
+echo "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy naming the resolved role's own PAT file (or a generic placeholder when unresolvable) and never the worktree-absent literal .claude/secrets/gitlab/ path; denies a heredoc used to AUTHOR a document whose own body merely quotes a bare push (the documented Task #471 false positive, never a bug to route around); and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command"

@@ -62,6 +62,26 @@
 #     entry is still backfilled correctly while its protected sibling stays
 #     untouched — the actual justification for gating per-entry rather than
 #     per-report.
+#   * Task #1000 (#473) — seq1 (coder/initial) protected (tokens=100),
+#     seq2 (coder/rework) adjacent and genuinely incomplete. session-f/
+#     subagents/agent-h1.jsonl carries one coder-role agentId with a message
+#     inside EACH entry's own timeframe (m-h1=7 inside seq1's, m-h2=9 inside
+#     seq2's). Before #473, buildWindowsFile() omitted the protected seq1
+#     entirely, so seq2 — the file's only window — wrongly absorbed BOTH
+#     messages (16). After #473, seq1 is included as an `excluded: true`
+#     boundary, so seq2 gets ONLY its own m-h2 (9). Also the double-write
+#     idempotency proof (#473's sharper half): a second --write pass over
+#     the just-written, now fully-protected Task #1000 must propose nothing.
+#   * Task #1100 (#475) — seq1 (devops/initial) is a LEGACY protected entry:
+#     a complete six-field split, but `started`/`ended` are BOTH null
+#     (pre-#349 report, before dispatches[] timestamps were server-stamped).
+#     No transcript fixture needed — the entry is protected and has no
+#     boundary either way, so nothing mines against it. Pins that this
+#     shape never aborts the run (reproduced for real on
+#     kekrop-lab/dnd-helper/back/core), stays untouched, and is reported
+#     both in the per-entry line (`window: "unusable"` alongside
+#     `protected: true`) and via its own SUMMARY count
+#     (`entries_protected_unusable_window`) and address (`NOTE:` line).
 #
 # Usage: sh tests/backfill-dispatch-tokens.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -620,6 +640,81 @@ EXPECT_TASK800_B='TASK 800: {"entries":[{"seq":1,"role":"coder","kind":"initial"
 assert_eq "repeatable --transcripts-dir: dir B ALONE -> seq1 (dir A's own) comes back null (the hazard, mirrored)" "$EXPECT_TASK800_B" "$TASK800_B_LINE"
 
 # =====================================================================
+# 11c. PROTECTED ENTRY IS A BOUNDARY, NEVER OMITTED (#473) — Task #1000's
+#    seq1 (coder/initial) is a complete, protected six-field split
+#    (tokens=100); seq2 (coder/rework), adjacent and genuinely incomplete
+#    (no token fields going in), starts 10 minutes later. session-f/
+#    subagents/agent-h1.jsonl models a single coder-role agentId with two
+#    messages: m-h1 (tokens=7) at 00:02, inside seq1's OWN timeframe
+#    (00:00-00:05); m-h2 (tokens=9) at 00:12, inside seq2's own timeframe
+#    (00:10-00:15).
+#
+#    Before #473, buildWindowsFile() OMITTED the protected seq1 entirely, so
+#    the windows-file for this Task held only seq2 — the SOLE window. Under
+#    the partition's own "a message earlier than every window's own
+#    `started` falls back to the FIRST window" rule, m-h1 (00:02, before
+#    seq2's own 00:10) fell back to that lone window too, so seq2 wrongly
+#    absorbed BOTH messages: 7+9=16. Verified directly against the pre-#473
+#    code (this project's own HEAD~ before this fix, run standalone
+#    alongside the unmodified mine-dispatch-tokens.cjs so `require`-relative
+#    paths still resolved): `TASK 1000: ...,"seq":2,...,"tokens":16...` —
+#    the exact absorbed total, byte-for-byte.
+#
+#    After #473, seq1 is included in the windows-file marked `excluded:
+#    true`, exactly like an unusable-window entry already was — it still
+#    cuts the partition boundary at its own `started` (00:00), so m-h1's
+#    applicable window is now seq1 itself (excluded -> unbucketed), never
+#    seq2. seq2 must come back with ONLY m-h2's own total: tokens=9.
+# =====================================================================
+
+TASK1000_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 1000)"
+TASK1000_LINE="$(printf '%s\n' "$TASK1000_OUT" | grep '^TASK 1000: ')"
+EXPECT_TASK1000='TASK 1000: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":100,"protected":true},{"seq":2,"role":"coder","kind":"rework","matched":true,"tokens":9}],"changed":true}'
+assert_eq "protected-entry-excluded (#473): task #1000 seq2 gets ONLY its own message (tokens=9), never seq1's absorbed 16" "$EXPECT_TASK1000" "$TASK1000_LINE"
+
+TASK1000_SUMMARY="$(printf '%s\n' "$TASK1000_OUT" | grep '^SUMMARY: ')"
+assert_contains "protected-entry-excluded: summary — entries_protected=1 (seq1 only, seq2 genuinely filled)" "entries_protected=1" "$TASK1000_SUMMARY"
+
+# =====================================================================
+# 11d. IDEMPOTENCY (#473, the sharper half) — running the SAME compute path
+#    a SECOND time over the just-written, now-correct Task #1000 body must
+#    propose NOTHING: seq2 (tokens=9, written by the first --write pass
+#    below) becomes a COMPLETE six-field split and is therefore PROTECTED on
+#    this second run, exactly like seq1 already was — so the second run's
+#    windows-file marks BOTH entries `excluded: true`, m-h1 and m-h2 both
+#    land in `unbucketed`, and neither entry is touched. Before #473 this
+#    diverged instead: a correct first run made every filled entry
+#    protected, and a second `--write` pass re-proposed the SAME absorbed
+#    values for whatever was still null, corrupting what the first run got
+#    right (see #472's own account of hitting this on a real Task).
+# =====================================================================
+
+IDEMPOTENT_WRITE_DIR="$WORK_DIR/idempotent-write-out"
+mkdir -p "$IDEMPOTENT_WRITE_DIR"
+node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 1000 --write --write-out "$IDEMPOTENT_WRITE_DIR" >/dev/null
+[ -f "$IDEMPOTENT_WRITE_DIR/task-1000.md" ] || { echo "ERROR: expected $IDEMPOTENT_WRITE_DIR/task-1000.md to exist" >&2; exit 1; }
+
+cat > "$WORK_DIR/reroll-1000.cjs" <<'REROLL1000EOF'
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const [, , writeDir, out] = process.argv;
+const b1000 = fs.readFileSync(path.join(writeDir, 'task-1000.md'), 'utf8');
+fs.writeFileSync(out, JSON.stringify([{ task: 1000, noteId: 'note-1000', body: b1000 }]), 'utf8');
+REROLL1000EOF
+node "$WORK_DIR/reroll-1000.cjs" "$IDEMPOTENT_WRITE_DIR" "$WORK_DIR/reports-reroll-1000.json"
+
+SECOND_WRITE_DIR="$WORK_DIR/idempotent-write-out-2"
+mkdir -p "$SECOND_WRITE_DIR"
+SECOND_RUN_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$WORK_DIR/reports-reroll-1000.json" --write --write-out "$SECOND_WRITE_DIR")"
+SECOND_RUN_LINE="$(printf '%s\n' "$SECOND_RUN_OUT" | grep '^TASK 1000: ')"
+EXPECT_SECOND_RUN='TASK 1000: {"entries":[{"seq":1,"role":"coder","kind":"initial","matched":null,"tokens":100,"protected":true},{"seq":2,"role":"coder","kind":"rework","matched":null,"tokens":9,"protected":true}],"changed":false}'
+assert_eq "idempotency (#473): second pass over the already-correct Task #1000 proposes nothing (both entries now protected, changed=false)" "$EXPECT_SECOND_RUN" "$SECOND_RUN_LINE"
+assert_contains "idempotency (#473): second pass skips the write" "SKIP TASK 1000: no change" "$SECOND_RUN_OUT"
+SECOND_WRITE_FILE_COUNT="$(find "$SECOND_WRITE_DIR" -type f | wc -l | tr -d ' ')"
+assert_eq "idempotency (#473): second --write writes nothing for task #1000" "0" "$SECOND_WRITE_FILE_COUNT"
+
+# =====================================================================
 # 12b. FENCE SELECTION (#469 round 3) — reviewer's own reproduction on !510:
 #    a note whose free-prose "Follow-ups" text carries its OWN fenced
 #    ```bash block BEFORE the real JSON fence. renderReportComment always
@@ -802,6 +897,61 @@ FAIL [fence selection (round 4): no \"does not parse\" error printed for task #9
   actual stderr: $FENCE951_ERR"
     ;;
 esac
+
+# =====================================================================
+# 13. LEGACY PROTECTED ENTRY WITH NO TIMESTAMPS (#475) — Task #1100's seq1
+#    is a pre-#349 report shape: a COMPLETE six-field split (protected,
+#    #466) whose `started`/`ended` are BOTH null, because it predates
+#    server-stamped dispatches[] timestamps entirely. #473 sent this shape
+#    straight into the windows-file as `{"excluded":true,"started":null,...}`
+#    — the exact malformed-window shape mine-dispatch-tokens.cjs's own
+#    loadWindows() refuses outright, aborting the WHOLE run (reproduced
+#    for real on kekrop-lab/dnd-helper/back/core, a devops|initial entry).
+#    This case must: (a) never abort the run; (b) leave seq1's own stored
+#    value completely untouched (still protected); (c) mark it
+#    `window: "unusable"` in the per-entry output, same word an ordinary
+#    unusable-window entry uses, but distinguishable by `protected: true`
+#    sitting alongside it; (d) count it separately, in its own SUMMARY
+#    field `entries_protected_unusable_window`, never folded into the
+#    ordinary `entries_unusable_window` (that one nulls the value, this one
+#    never does — different facts); (e) name the affected address (Task
+#    iid, seq) in a `NOTE:` line, since a neighbouring window may have
+#    absorbed messages that genuinely belonged to it and that risk must be
+#    surfaced, not swallowed.
+# =====================================================================
+
+if LEGACY1100_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 1100 2>"$WORK_DIR/legacy1100.err")"; then
+  LEGACY1100_EXIT=0
+else
+  LEGACY1100_EXIT=$?
+fi
+LEGACY1100_ERR="$(cat "$WORK_DIR/legacy1100.err" 2>/dev/null || true)"
+rm -f "$WORK_DIR/legacy1100.err"
+
+assert_eq "legacy protected, no timestamps (#475): run does NOT abort" "0" "$LEGACY1100_EXIT"
+
+LEGACY1100_LINE="$(printf '%s\n' "$LEGACY1100_OUT" | grep '^TASK 1100: ')"
+EXPECT_LEGACY1100='TASK 1100: {"entries":[{"seq":1,"role":"devops","kind":"initial","matched":null,"tokens":50,"protected":true,"window":"unusable"}],"changed":false}'
+assert_eq "legacy protected, no timestamps (#475): seq1 stays protected+untouched (tokens=50), marked window:unusable" "$EXPECT_LEGACY1100" "$LEGACY1100_LINE"
+
+assert_contains "legacy protected, no timestamps (#475): address reported by NOTE" "task #1100: devops|initial seq 1" "$LEGACY1100_ERR"
+assert_contains "legacy protected, no timestamps (#475): NOTE names the reason" "no started timestamp" "$LEGACY1100_ERR"
+
+LEGACY1100_SUMMARY="$(printf '%s\n' "$LEGACY1100_OUT" | grep '^SUMMARY: ')"
+assert_contains "legacy protected, no timestamps (#475): summary — entries_protected=1" "entries_protected=1" "$LEGACY1100_SUMMARY"
+assert_contains "legacy protected, no timestamps (#475): summary — entries_protected_unusable_window=1" "entries_protected_unusable_window=1" "$LEGACY1100_SUMMARY"
+assert_contains "legacy protected, no timestamps (#475): summary — entries_unusable_window=0 (not the ordinary nulled case)" "entries_unusable_window=0" "$LEGACY1100_SUMMARY"
+assert_contains "legacy protected, no timestamps (#475): summary — entries_left_null=0 (never nulled, still protected)" "entries_left_null=0" "$LEGACY1100_SUMMARY"
+
+# --write must genuinely write nothing for task #1100 (changed:false, value
+# untouched) — same "no needless churn" guarantee as every other
+# fully-protected/untouched-report case.
+LEGACY1100_WRITE_DIR="$WORK_DIR/legacy1100-write-out"
+mkdir -p "$LEGACY1100_WRITE_DIR"
+LEGACY1100_WRITE_OUT="$(node "$SCRIPT" --transcripts-dir "$TRANSCRIPTS" --reports-file "$REPORTS" --task 1100 --write --write-out "$LEGACY1100_WRITE_DIR")"
+assert_contains "legacy protected, no timestamps (#475): --write skips task #1100 (no change)" "SKIP TASK 1100: no change" "$LEGACY1100_WRITE_OUT"
+LEGACY1100_WRITE_FILE_COUNT="$(find "$LEGACY1100_WRITE_DIR" -type f | wc -l | tr -d ' ')"
+assert_eq "legacy protected, no timestamps (#475): --write writes nothing for task #1100" "0" "$LEGACY1100_WRITE_FILE_COUNT"
 
 # =====================================================================
 # 12. --help / usage

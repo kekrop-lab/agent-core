@@ -45,7 +45,11 @@
  * many entries were skipped for this reason, as its own
  * `entries_unusable_window` count, never folded into `entries_left_null`
  * silently (AGENTS.md Part 1 §3 — an honest gap, with its own cause named,
- * over a plausible-looking number).
+ * over a plausible-looking number). This count is for NON-protected entries
+ * only — a PROTECTED entry with no usable boundary is a different fact
+ * (its value is never nulled) and has its own, separate
+ * `entries_protected_unusable_window` count — see "PROTECTED BUT NO
+ * BOUNDARY" (#475) below.
  *
  * UNUSABLE STAYS A BOUNDARY, NEVER ABSORBED (#469 round 3, replacing round
  * 2's own SILENT-ABSORPTION defect — reviewer-reproduced on !510 against
@@ -72,11 +76,72 @@
  * instead of swallowing it.
  *
  * A COMPLETE six-field split is PROTECTED, never touched — matched or not
- * (#466), and NEVER given a window at all: a protected entry is excluded
- * from the windows-file this tool builds, so it is never even a candidate
- * for the seq/window mapping above. "Complete" is mechanically decidable
- * per entry: all six fields (`input`, `output`, `cache_read`, `cache_write`,
- * `cache_write_1h`, `tokens`) are present and non-null.
+ * (#466). A protected entry NEVER becomes a mapping candidate for the
+ * seq/window mapping above — it is never a target, never overwritten,
+ * whether or not something would have matched it — but since #473 it is no
+ * longer OMITTED from the windows-file either: it participates exactly the
+ * way an unusable-window entry does (see "UNUSABLE STAYS A BOUNDARY" just
+ * above), included and marked `excluded: true`, PROVIDED it carries a
+ * `started` timestamp at all (see "PROTECTED BUT NO BOUNDARY" immediately
+ * below for the one case it does not). Before #473 this entry was invisible
+ * to mine-dispatch-tokens.cjs's partition walk entirely, and every message
+ * genuinely belonging to it got silently reassigned to whichever
+ * non-excluded neighbour happened to be nearest — a WRONG number in a
+ * different entry, the identical silent-absorption shape #469 round 3 had
+ * already fixed for the unusable-window case, just not yet applied here.
+ * "Complete" is mechanically decidable per entry: all six fields (`input`,
+ * `output`, `cache_read`, `cache_write`, `cache_write_1h`, `tokens`) are
+ * present and non-null.
+ *
+ * PROTECTED BUT NO BOUNDARY (#475 — corrects a false premise #473 itself
+ * introduced). #473's own text claimed a protected entry "always carries a
+ * `started`, being a real finalized entry" — false, and the claim was the
+ * Architect's own, stated in #473's Task description and implemented in
+ * good faith; this is a specification defect, not an implementation one. A
+ * report finalized before #349 (when `started`/`ended` began to be
+ * server-stamped on `dispatches[]`) can carry a COMPLETE six-field split
+ * with NO timestamps whatsoever — `started: null`, `ended: null` — and
+ * #473's unconditional `excluded: true` push sent that shape straight into
+ * the windows-file, which is exactly the malformed-window shape
+ * mine-dispatch-tokens.cjs's own `loadWindows()` refuses outright (it
+ * requires `started` to be a STRING, never `null` — see its own header,
+ * "a window with no timestamp at all cannot act as a boundary and the
+ * caller must omit it entirely rather than send one"), aborting the WHOLE
+ * run on the first such entry found, anywhere in the batch. There is no
+ * available fix that keeps the entry as a boundary: with no `started` there
+ * is no edge to cut a partition at. So this entry is routed to the SAME
+ * place an ordinary unusable-window entry is (see "UNUSABLE STAYS A
+ * BOUNDARY" above) — OMITTED from the windows-file entirely, never sent
+ * with a null `started` — but it is NOT the same case: an ordinary
+ * unusable-window entry gets NULLED (no value was ever written, so nothing
+ * is lost); this one is PROTECTED, so its own stored value is left
+ * completely untouched, exactly as #466 already requires. What IS lost is
+ * the boundary itself — a neighbouring window can now absorb messages that
+ * genuinely belonged to this entry's own (unknown) timeframe, precisely the
+ * risk #473 closed for every entry that DOES carry a `started`. That risk
+ * cannot be eliminated (the data to place those messages does not exist),
+ * so it is surfaced rather than swallowed: counted separately from ordinary
+ * unusable-window entries, as its own `entries_protected_unusable_window`
+ * SUMMARY count (kept apart from `entries_unusable_window` on purpose —
+ * see that field's own header paragraph above for why "unusable" alone is
+ * not the same fact once a nulled entry and an untouched-but-boundary-less
+ * one are both called "unusable"), and named individually by Task/seq
+ * address via a `NOTE:` line (computeForReport() below), so a reader can
+ * tell exactly which neighbouring values in that same Task are not
+ * trustworthy, rather than merely absent from the log. See
+ * lacksBoundary() for the single predicate both buildWindowsFile() (decides
+ * push-vs-omit) and computeForReport() (counts and reports the address)
+ * share, so the two can never drift on what counts as "no boundary".
+ *
+ * IDEMPOTENCY (#473). Because a correctly-written entry becomes PROTECTED on
+ * the very next run, omitting a protected entry from the windows-file made
+ * `--write` non-convergent: a correct first run's own output turned every
+ * filled entry protected, and a second `--write` pass then re-proposed the
+ * SAME absorbed values for whichever neighbours had been left null, undoing
+ * what the first run got right. Once a protected entry is a boundary rather
+ * than a gap, a second run over an already-correct Task partitions
+ * identically to the first and proposes nothing new — see
+ * tests/backfill-dispatch-tokens.test.sh's own double-run fixture.
  *
  * (role, kind, order) is now DIAGNOSTIC-ONLY, kept for exactly one purpose:
  * surfacing a disagreement against an already-PROTECTED entry, unchanged
@@ -200,13 +265,18 @@
  * seq/role/kind/matched/tokens, plus `protected: true` on an entry
  * isCompleteSplit() left untouched — see this file's own "PROTECTED"
  * section above, and `window: "unusable"` on an entry skipped for that
- * reason — see "Usable window" above) and a final `SUMMARY: ...` line
+ * reason, whether or not it is also `protected` — see "Usable window" and
+ * "PROTECTED BUT NO BOUNDARY" (#475) above) and a final `SUMMARY: ...` line
  * carrying the headline counts this tool exists to report: Tasks covered,
  * dispatch entries measured, entries left null, entries left protected
  * (already a complete split, never touched regardless of match), entries
- * skipped for an unusable window, and Tasks skipped for a legacy/non-fenced
- * report shape (`entries_skipped_legacy`, #469 round 2 — see parseReport()'s
- * own "FINDING 2" header section: named via a `NOTE:` line each, never
+ * skipped for an unusable window (never protected — their value IS nulled),
+ * entries left protected but with no usable boundary either (#475 — legacy,
+ * never nulled, but its own address is named via a `NOTE:` line since a
+ * neighbouring value may be untrustworthy), and Tasks skipped for a
+ * legacy/non-fenced report shape (`entries_skipped_legacy`, #469 round 2 —
+ * see parseReport()'s own "FINDING 2" header section: named via a `NOTE:`
+ * line each, never
  * fatal, never folded into the `errors`/exit-1 count).
  *
  * Usage:
@@ -358,6 +428,22 @@ const ALL_SIX_FIELDS = TOKEN_FIELDS.concat(['tokens']);
  */
 function isCompleteSplit(d) {
   return ALL_SIX_FIELDS.every((f) => d[f] !== null && d[f] !== undefined);
+}
+
+/**
+ * True when a `dispatches[]` entry carries NO `started` timestamp at all —
+ * legacy, pre-#349 shape, before `started`/`ended` were server-stamped
+ * (see this file's own header, "PROTECTED BUT NO BOUNDARY", #475). Such an
+ * entry cannot act as a partition boundary regardless of whether it is
+ * PROTECTED or merely unusable — there is no edge to cut at — and must
+ * never be sent into the windows-file at all (mine-dispatch-tokens.cjs's
+ * own `loadWindows()` requires `started` to be a string, never `null`, and
+ * refuses the whole run otherwise). Shared by buildWindowsFile() (decides
+ * push-vs-omit) and computeForReport() (counts/reports the address) so the
+ * two can never drift on what counts as "no boundary".
+ */
+function lacksBoundary(d) {
+  return d.started == null;
 }
 
 /**
@@ -550,29 +636,58 @@ function isUsableWindow(d) {
  * Builds the windows-file CONTENT (an in-memory object, written to a real
  * temp file by main() before mining, since mine-dispatch-tokens.cjs's own
  * `--windows-file` flag takes a path) from every eligible report's OWN
- * `dispatches[]`: a PROTECTED entry (isCompleteSplit) never gets a window
- * at all (never a mapping candidate — see this file's own header); an entry
- * with an UNUSABLE window is now INCLUDED, marked `excluded: true`, rather
- * than omitted — see this file's own header, "UNUSABLE STAYS A BOUNDARY,
- * NEVER ABSORBED" (#469 round 3) — as long as it carries a `started`
- * timestamp at all, since a window with none cannot act as a boundary
- * either (should not occur for a genuinely finalized report — see that same
- * section). computeForReport() below re-checks the identical
- * `isUsableWindow()` predicate per entry and is the SINGLE source of the
- * `entries_unusable_window` count this run reports, so that count is never
- * computed twice, in two places, at risk of drifting apart; every entry
- * that reaches the windows-file (usable or excluded) contributes `{seq,
- * role, kind, started, ended, excluded}`. Returns `windowsFile` — `{}`
- * (valid, empty) when no report has any entry that needs a window at all.
+ * `dispatches[]`. A PROTECTED entry (isCompleteSplit) is still NEVER a
+ * mapping candidate — its own value is never a target and is never
+ * overwritten — but it is now INCLUDED, marked `excluded: true`, rather than
+ * omitted (#473; see this file's own header, "A COMPLETE six-field split is
+ * PROTECTED") PROVIDED it carries a `started` at all — see "PROTECTED BUT NO
+ * BOUNDARY" (#475) for the legacy shape that does not and is OMITTED here
+ * instead, same as any other boundary-less entry. An entry with an UNUSABLE
+ * window is likewise INCLUDED, marked `excluded: true`, rather than omitted
+ * — see this file's own header, "UNUSABLE STAYS A BOUNDARY, NEVER ABSORBED"
+ * (#469 round 3) — as long as it carries a `started` timestamp at all, since
+ * a window with none cannot act as a boundary either. Both included cases
+ * share the identical `excluded: true` shape and the identical downstream
+ * handling in mine-dispatch-tokens.cjs's bucketAgentMessages() — one code
+ * path for one idea, never two. computeForReport() below re-checks the
+ * identical `isUsableWindow()`/`lacksBoundary()` predicates per entry and is
+ * the SINGLE source of the `entries_unusable_window` and
+ * `entries_protected_unusable_window` counts this run reports, so neither
+ * count is ever computed twice, in two places, at risk of drifting apart;
+ * every entry that reaches the windows-file (usable, unusable-excluded, or
+ * protected-excluded) contributes `{seq, role, kind, started, ended,
+ * excluded}`. Returns `windowsFile` — `{}` (valid, empty) when no report has
+ * any entry that needs a window at all.
  */
 function buildWindowsFile(parsedReports) {
   const windowsFile = {};
   for (const [task, pr] of parsedReports) {
     const windows = [];
     for (const d of pr.dispatches) {
-      if (isCompleteSplit(d)) continue;
+      if (isCompleteSplit(d)) {
+        // PROTECTED (#466, #473) — the split itself is still never touched
+        // or written (computeForReport()'s own isCompleteSplit branch below
+        // returns before ever assigning to `d`'s six fields). Since #473 it
+        // must no longer be INVISIBLE to the partition walk — reuse the
+        // identical `excluded: true` path an unusable-window entry already
+        // uses (see "UNUSABLE STAYS A BOUNDARY" above): mine-dispatch-
+        // tokens.cjs's bucketAgentMessages() already routes any message
+        // whose chosen window is `excluded` to `unbucketed`, never to a
+        // neighbour, so a protected entry's own timeframe can no longer be
+        // absorbed by whichever non-excluded window happens to be nearest.
+        // BUT ONLY when it actually carries a `started` (#475) — a legacy
+        // pre-#349 entry with none genuinely cannot act as a boundary, and
+        // sending `started: null` here is exactly the malformed shape
+        // mine-dispatch-tokens.cjs's own loadWindows() refuses outright,
+        // aborting the whole run. Omit it instead — computeForReport()
+        // below is the single source of the entries_protected_unusable_
+        // window count and the per-address NOTE this produces.
+        if (lacksBoundary(d)) continue;
+        windows.push({ seq: d.seq, role: d.role, kind: d.kind, started: d.started, ended: d.ended, excluded: true });
+        continue;
+      }
       const usable = isUsableWindow(d);
-      if (!usable && d.started == null) continue; // no timestamp at all — nothing to draw a boundary from
+      if (lacksBoundary(d)) continue; // no timestamp at all — nothing to draw a boundary from
       windows.push({ seq: d.seq, role: d.role, kind: d.kind, started: d.started, ended: d.ended, excluded: !usable });
     }
     if (windows.length > 0) windowsFile[String(task)] = windows;
@@ -795,10 +910,17 @@ function parseReport(report, errors, legacySkips) {
  * disagreement note below, never to decide a write).
  *
  * Per-entry rule (this file's own header, "SEQ/WINDOW MAPPING" /
- * "Usable window" / "Null-on-unattributed"):
+ * "Usable window" / "PROTECTED BUT NO BOUNDARY" / "Null-on-unattributed"):
  *   1. isCompleteSplit(d): PROTECTED — never touched; the (role,kind,order)
  *      cursor's own candidate (if any) is consulted read-only, purely to
- *      surface a disagreement.
+ *      surface a disagreement. If it ALSO lacksBoundary(d) (#475 — a legacy
+ *      pre-#349 entry with no `started` at all), it is additionally counted
+ *      in `entries_protected_unusable_window` (never folded into
+ *      `entries_unusable_window` — a nulled entry and an untouched-but-
+ *      boundary-less one are different facts, see this file's own header)
+ *      and named by address in its own `NOTE:` line, distinct from the
+ *      disagreement note above — its own stored value is still never
+ *      touched either way.
  *   2. !isUsableWindow(d): entry's own window is unusable — nulled, counted
  *      separately (never folded into "null-on-unattributed"), and marked
  *      `window: "unusable"` in this Task's own per-entry output line.
@@ -812,6 +934,7 @@ function computeForReport(pr, windowedMerged, taskGroups) {
   const entries = [];
   let protectedNotes = null;
   let unusableWindowCount = 0;
+  let protectedUnusableWindowCount = 0;
 
   for (const d of pr.dispatches) {
     const key = `${d.role}|${d.kind}`;
@@ -825,11 +948,29 @@ function computeForReport(pr, windowedMerged, taskGroups) {
       // disagreement to a human — never to decide whether to write.
       const minedGroup = groupsForTask.get(key) || [];
       const mined = minedGroup[idx];
-      entries.push({ seq: d.seq, role: d.role, kind: d.kind, matched: null, tokens: d.tokens, protected: true });
+      const noBoundary = lacksBoundary(d); // #475 — legacy pre-#349 entry, no `started` at all
+      entries.push({
+        seq: d.seq,
+        role: d.role,
+        kind: d.kind,
+        matched: null,
+        tokens: d.tokens,
+        protected: true,
+        ...(noBoundary ? { window: 'unusable' } : {}),
+      });
       if (mined && mined.tokens !== d.tokens) {
         protectedNotes = protectedNotes || [];
         protectedNotes.push(
           `${key} seq ${d.seq}: protected, not written — stored tokens=${d.tokens} vs mined candidate tokens=${mined.tokens}`,
+        );
+      }
+      if (noBoundary) {
+        protectedUnusableWindowCount++;
+        protectedNotes = protectedNotes || [];
+        protectedNotes.push(
+          `${key} seq ${d.seq}: protected entry has no started timestamp (legacy, pre-#349) — excluded from the ` +
+            `partition entirely, never sent as a boundary; neighbouring windows in this Task may have absorbed ` +
+            `messages that genuinely belonged to it`,
         );
       }
       continue;
@@ -869,6 +1010,7 @@ function computeForReport(pr, windowedMerged, taskGroups) {
     newBody,
     changed: stripTrailingNewlines(newBody) !== stripTrailingNewlines(pr.body),
     unusableWindowCount,
+    protectedUnusableWindowCount,
     protectedNotes,
   };
 }
@@ -1176,6 +1318,7 @@ async function main() {
     let entriesNull = 0;
     let entriesProtected = 0;
     let entriesUnusableWindow = 0;
+    let entriesProtectedUnusableWindow = 0;
     for (const r of results) {
       entriesMeasured += r.entries.length;
       // A protected entry (matched === null, see isCompleteSplit) is neither
@@ -1185,6 +1328,7 @@ async function main() {
       entriesNull += r.entries.filter((e) => e.matched === false).length;
       entriesProtected += r.entries.filter((e) => e.protected).length;
       entriesUnusableWindow += r.unusableWindowCount;
+      entriesProtectedUnusableWindow += r.protectedUnusableWindowCount;
       process.stdout.write(`TASK ${r.task}: ${JSON.stringify({ entries: r.entries, changed: r.changed })}\n`);
       if (r.protectedNotes) {
         for (const n of r.protectedNotes) process.stderr.write(`NOTE: task #${r.task}: ${n}\n`);
@@ -1220,7 +1364,9 @@ async function main() {
     process.stdout.write(
       `SUMMARY: tasks_covered=${results.length} dispatch_entries_measured=${entriesMeasured} ` +
         `entries_left_null=${entriesNull} entries_protected=${entriesProtected} ` +
-        `entries_unusable_window=${entriesUnusableWindow} entries_skipped_legacy=${legacySkips.length} ` +
+        `entries_unusable_window=${entriesUnusableWindow} ` +
+        `entries_protected_unusable_window=${entriesProtectedUnusableWindow} ` +
+        `entries_skipped_legacy=${legacySkips.length} ` +
         `write=${Boolean(args.write)} ` +
         `notes_updated=${notesUpdated} sessions_scanned=${sessionCount} unattributed_agents=${unattributedTotal} ` +
         `unbucketed_messages=${unbucketedTotal}\n`,

@@ -89,10 +89,19 @@
  * to the one case that can still occur.
  *
  * EXCLUDED WINDOWS (#469 round 3, replacing round 2's own SILENT-ABSORPTION
- * defect — reviewer-reproduced on !510, task#900's own fixture). A window
- * whose windows-file entry carries `excluded: true` (backfill-dispatch-
- * tokens.cjs's own UNUSABLE `dispatches[]` entries — see its "Usable
- * window" section) still PARTICIPATES in the partition walk above as a
+ * defect — reviewer-reproduced on !510, task#900's own fixture; widened by
+ * #473 to a second caller-side source of the same marker — see below). A
+ * window whose windows-file entry carries `excluded: true` — backfill-
+ * dispatch-tokens.cjs's own UNUSABLE `dispatches[]` entries (see its "Usable
+ * window" section) AND, since #473, its own PROTECTED `dispatches[]`
+ * entries too (a complete six-field split, #466 — see its "A COMPLETE
+ * six-field split is PROTECTED" section) THAT ALSO CARRY A `started` — a
+ * legacy, pre-#349 protected entry with none is never sent here at all
+ * (backfill-dispatch-tokens.cjs's own "PROTECTED BUT NO BOUNDARY", #475 —
+ * this tool's own loadWindows() below refuses a window whose `started` is
+ * not a string outright, so the caller omits that shape rather than send
+ * it) — both are handed to THIS identical mechanism rather than two
+ * separate ones — still PARTICIPATES in the partition walk above as a
  * genuine boundary: it needs `started`, it sorts by it, it can be the
  * chosen candidate for a message, it can still trigger an `overlaps`
  * collision — it is never invisible to this tool the way an omitted window
@@ -812,10 +821,14 @@ function main() {
 
     // Windowed bucketing (#469) — computed ADDITIONALLY, never instead of
     // the whole-agentId aggregate above: a protected/complete report entry
-    // never gets a window at all (its caller excludes it from the
-    // windows-file), so the aggregate above is still what a caller like
+    // does get a window since #473, PROVIDED it carries a `started` at all
+    // (marked `excluded: true`, so it still never becomes a bucketing
+    // target — see EXCLUDED WINDOWS above; a legacy pre-#349 protected
+    // entry with no `started` gets no window at all, #475), but the
+    // aggregate above is still what a caller like
     // backfill-dispatch-tokens.cjs needs to surface a disagreement against
-    // it (#466).
+    // it (#466) — that diagnostic reads the whole-agentId total, not
+    // anything windowed bucketing produces.
     if (windowsMap) {
       const taskWindows = windowsMap.get(notif.task) || [];
       const roleWindows = taskWindows.filter((w) => w.role === notif.role);

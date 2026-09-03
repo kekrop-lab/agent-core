@@ -294,6 +294,20 @@ occasional `glab` use alike:
   unrecoverable ("matching variable expansion in a heuristic guard is undecidable in general, not merely
   unimplemented here"). The recipe printed in every `agents/<role>.md`'s "Push credential" step follows
   exactly this shape.
+* **A document that merely QUOTES this same recipe trips `push-credential-guard.cjs` too — a known,
+  accepted false positive, not a bug to route around.** The hook collects every heredoc in a Bash
+  command and recursively evaluates the heredoc BODY as a command string; a document authored through a
+  Bash heredoc whose text quotes a `git push` recipe (this repo's own release notes, built around the
+  recipe two bullets up, are the recurring example) is read as a real push and denied the same way a
+  smuggled one would be. The recursion is the point of the check, not a defect: without it a genuine
+  push could be hidden inside a heredoc and never inspected, and telling document text that quotes a
+  command apart from a command about to run is not decidable in general — the identical class of limit
+  already named above for `gitlab-fence.cjs`'s inability to see through shell-variable expansion. **The
+  rule is therefore about how a document gets authored, not about the hook: a document is written with
+  the `Edit`/`Write` tool, never through a Bash heredoc**, which the hook never inspects at all (it only
+  ever looks at a Bash command's own text). A role whose tool allowlist has no `Write` still has a
+  route: create the file empty with a Bash command that carries no push text (`: > path/to/file.md`),
+  then fill it with `Edit`.
 * **Under `isolation: "worktree"`, a dispatched role's worktree may be checked out on a placeholder
   branch of the harness's own naming (e.g. `worktree-agent-<id>`), never on the Task branch itself.**
   This is not a defect of the dispatch mechanism — it is the only outcome available to it against a

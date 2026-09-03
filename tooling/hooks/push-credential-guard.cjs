@@ -176,6 +176,19 @@
  * "Recursion bound — fail CLOSED, not open"), the same posture every
  * sibling in this family already applies.
  *
+ * A DOCUMENT THAT MERELY QUOTES A `git push` RECIPE TRIPS THIS SAME
+ * RECURSION (Task #471) — a known, accepted false positive, not a bug to
+ * route around. The heredoc-body recursion above cannot tell document text
+ * that QUOTES a push command apart from a real one about to run — the same
+ * class of limit already accepted for `gitlab-fence.cjs`'s inability to see
+ * through shell-variable expansion (this repo's `core/field-notes.md` §7).
+ * Removing the recursion would close the false positive by reopening the
+ * real hole it exists to close (a genuine push smuggled inside a heredoc,
+ * never inspected), so the fix lives in HOW a document gets authored, not
+ * in this hook: `core/field-notes.md` §7 records the rule (a document is
+ * written with the `Edit`/`Write` tool, never through a Bash heredoc) and
+ * the two-step route for a role whose tool allowlist has no `Write`.
+ *
  * Known, accepted gaps (documented, not silently uncovered) — the same
  * bounded, best-effort direction every sibling in this hook family already
  * accepts for the identical shapes:
