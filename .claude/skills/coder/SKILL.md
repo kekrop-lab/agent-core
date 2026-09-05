@@ -2,7 +2,7 @@
 name: coder
 description: Use this skill ONLY when explicitly asked to write, modify, or refactor code, implement features, or fix bugs according to a plan or checklist. Do not use for general architectural discussions.
 ---
-<!-- VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
 
 # Role: Coder (Implementer)
 

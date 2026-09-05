@@ -2,7 +2,7 @@
   "mcpServers": {
     "mcp-gitlab-architect": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -12,7 +12,7 @@
     },
     "mcp-gitlab-coder": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -22,7 +22,7 @@
     },
     "mcp-gitlab-devops": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -32,7 +32,7 @@
     },
     "mcp-gitlab-reviewer": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -42,7 +42,7 @@
     },
     "mcp-gitlab-qa": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -52,7 +52,7 @@
     },
     "mcp-gitlab-runner": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -62,7 +62,7 @@
     },
     "mcp-gitlab-tech-writer": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",

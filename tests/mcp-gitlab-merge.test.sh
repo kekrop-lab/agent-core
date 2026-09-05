@@ -16,18 +16,28 @@
 # ephemeral port) and a throwaway PAT file is written into a scratch
 # directory, exactly like tests/mcp-gitlab-mr.test.sh's own stub.
 #
-# Also covers #313's re-vendor exemption: the approval leg (review::approved,
-# and qa::passed when requireQaPassed is true) is skipped ONLY when the MR's
-# source_branch matches policy.cjs's DEFAULT_REVENDOR_BRANCH_PATTERN — every
-# other leg, including pipeline and unresolved-threads, still applies to a
-# re-vendor MR, and a non-re-vendor branch (task/* or chore/release-v*) is
-# NOT exempt and still refuses on the approval leg with the unchanged
-# message. Rework r1 (review finding on !347) added the anchoring
-# regression guard, cases 21-23: a branch name that merely embeds the
-# pattern as a SUBSTRING — never anchored at both ends — must still refuse.
-# Verified the hard way: temporarily un-anchoring the pattern inside
-# mr-merge.cjs (dropping ^ and $, exactly the Reviewer's own mutation) turns
-# cases 21-23 red; restoring the anchors turns the whole table green again.
+# Also covers #313's re-vendor exemption: the approval leg (review::approved
+# or review::not-applicable, and qa::passed when requireQaPassed is true) is
+# skipped ONLY when the MR's source_branch matches policy.cjs's
+# DEFAULT_REVENDOR_BRANCH_PATTERN — every other leg, including pipeline and
+# unresolved-threads, still applies to a re-vendor MR, and a non-re-vendor
+# branch (task/* or chore/release-v*) is NOT exempt and still refuses on the
+# approval leg (#516 changed this leg's own refusal message to name BOTH
+# labels it accepts; cases 18/19 assert the CURRENT text, not "unchanged").
+# Rework r1 (review finding on
+# !347) added the anchoring regression guard, cases 21-23: a branch name
+# that merely embeds the pattern as a SUBSTRING — never anchored at both
+# ends — must still refuse. Verified the hard way: temporarily un-anchoring
+# the pattern inside mr-merge.cjs (dropping ^ and $, exactly the Reviewer's
+# own mutation) turns cases 21-23 red; restoring the anchors turns the whole
+# table green again.
+#
+# #516 adds review::not-applicable, the Architect-only carve-out
+# mr_merge accepts in place of review::approved ONLY after checking the MR's
+# own changed paths touch no executable logic (tooling/, core/, stack/,
+# bootstrap.sh) — cases 24-26 below. The stub's GET .../repository/compare
+# endpoint (added for this) mirrors the shape branch_compare's own tests
+# already exercise: {commits: [...], diffs: [{old_path, new_path, ...}]}.
 #
 # Cases, per #256's own Oracle line ("one case per leg failing in isolation
 # with the right leg named, the all-green case, and specifically a stub
@@ -91,6 +101,35 @@
 #      verified directly against Node — see the case's own comment), so the
 #      correctly-anchored pattern does not match this string at all; an
 #      unanchored (substring) version would wrongly match and exempt it.
+#
+# #516 — review::not-applicable, CHECKED against the diff, never trusted:
+#  24. approval leg: review::not-applicable present (review::approved
+#      absent), diff touches only a docs/ path -> succeeds, merges (proves
+#      the label alone satisfies the approval leg once the diff checks out).
+#  25. not-applicable-diff leg: review::not-applicable present, diff touches
+#      a tooling/ path -> refused, rule "not-applicable-diff", naming the
+#      offending path — proves the label is CHECKED, not taken on trust.
+#  26. not-applicable-diff leg: same shape, a core/ path -> also refused,
+#      rule "not-applicable-diff" (a second forbidden prefix, not just the
+#      one case 25 already covers).
+#  27. Every refusal in 25-26 is proven non-mutating, the same way case 12
+#      proves it for cases 2-11.
+#
+# #516 rework r1 — the truncation defense: repository/compare's own diffs
+# array is never trusted as exhaustive without cross-checking it against
+# the MR's own changes_count first:
+#  28. not-applicable-diff leg: diff genuinely clean (a single docs/ path)
+#      but changes_count disagrees with the compare response's own
+#      diffs.length -> refused, rule "not-applicable-diff" — a mismatch
+#      refuses even when every actually-returned path would otherwise pass.
+#  29. not-applicable-diff leg: changes_count missing entirely -> refused,
+#      rule "not-applicable-diff" — cannot confirm the compare response is
+#      not truncated, so it is never trusted regardless of its contents.
+#  30. not-applicable-diff leg: changes_count reports GitLab's own overflow
+#      shape ("1000+") -> refused, rule "not-applicable-diff" — the one
+#      case where GitLab itself admits it stopped counting.
+#  31. Every refusal in 28-30 is proven non-mutating, the same way case 12
+#      proves it for cases 2-11.
 #
 # Usage: sh tests/mcp-gitlab-merge.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -165,6 +204,11 @@ const discussionsByMr = new Map(); // iid -> array of discussion objects
 const commitsByMr = new Map(); // iid -> array of commit objects
 const mergeCalledByMr = new Map(); // iid -> count of PUT .../merge calls
 const putCalledByMr = new Map(); // iid -> count of PUT (content-update) calls
+// #516: iid -> diffs array served by GET .../repository/compare for that
+// MR's own diff_refs.base_sha/head_sha pair — only cases 24-26 and 28-30
+// (the review::not-applicable leg) ever populate this with anything but
+// the clean, empty default baseMr() sets below.
+const compareDiffsByMr = new Map();
 
 function draftFromTitle(title) {
   return /^draft:|^wip:/i.test(String(title || '').trim());
@@ -206,6 +250,10 @@ function baseMr(iid, overrides) {
       // being read (never — mr_merge must not read this field at all).
       blocking_discussions_resolved: true,
       web_url: 'http://127.0.0.1/mr/' + iid,
+      // #516: needed only by the review::not-applicable leg (cases 24-26),
+      // present on every MR here for uniformity — mr_merge reads it only
+      // when that leg is actually exercised.
+      diff_refs: { base_sha: 'base-sha-' + iid, head_sha: 'head-sha-' + iid, start_sha: 'start-sha-' + iid },
     },
     overrides || {},
   );
@@ -214,6 +262,7 @@ function baseMr(iid, overrides) {
   commitsByMr.set(iid, [{ id: 'commit-' + iid, short_id: 'c' + iid, title: 'A clean commit', message: 'A clean commit\n\nNo keyword here.' }]);
   mergeCalledByMr.set(iid, 0);
   putCalledByMr.set(iid, 0);
+  compareDiffsByMr.set(iid, []); // clean diff by default — only cases 24-26/28-30 override this
   return mr;
 }
 
@@ -267,6 +316,27 @@ const server = http.createServer((req, res) => {
       // through fetchAllPages/restPaginated, which now reads X-Next-Page
       // rather than the response's own length to decide "last page".
       return json(200, commitsByMr.get(iid) || [], { 'X-Next-Page': '' });
+    }
+
+    // #516: GET .../repository/compare?from=<base_sha>&to=<head_sha> — the
+    // review::not-applicable leg's own diff read. Looked up by matching the
+    // from/to query pair against each stub MR's own diff_refs, the same way
+    // the real mr-merge.cjs finds its own MR's base/head shas before making
+    // this call — never by iid, since this endpoint is project-scoped, not
+    // MR-scoped, on the real GitLab API either.
+    if (pathname === `/api/v4/projects/${PROJECT_ID}/repository/compare` && method === 'GET') {
+      const from = urlObj.searchParams.get('from');
+      const to = urlObj.searchParams.get('to');
+      let matchedIid = null;
+      for (const [iid, mr] of mrs.entries()) {
+        const refs = mr.diff_refs || {};
+        if (refs.base_sha === from && refs.head_sha === to) {
+          matchedIid = iid;
+          break;
+        }
+      }
+      const diffs = matchedIid !== null ? compareDiffsByMr.get(matchedIid) || [] : [];
+      return json(200, { commits: [], diffs });
     }
 
     const mrMatch = pathname.match(new RegExp('^' + base + '/(\\d+)$'));
@@ -488,9 +558,11 @@ async function main() {
   );
 
   // =====================================================================
-  // Case 18: NOT exempt — source_branch "task/999-whatever", no
-  // review::approved — still refused, rule "approval", with the UNCHANGED
-  // message.
+  // Case 18: NOT exempt — source_branch "task/999-whatever", neither
+  // review::approved nor review::not-applicable — still refused, rule
+  // "approval". #516 changed this message to name BOTH labels the leg would
+  // accept (it used to name only review::approved) — asserted here as the
+  // CURRENT message, not "unchanged" any more.
   // =====================================================================
   baseMr(18, { source_branch: 'task/999-whatever', labels: [] });
   const taskBranchNoApprovalRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 18, requireQaPassed: false }));
@@ -501,8 +573,8 @@ async function main() {
     taskBranchNoApprovalRes.content[0].text,
   );
   assertTrue(
-    'task-branch-approval-unchanged-message',
-    /is missing the "review::approved" label\./.test(taskBranchNoApprovalRes.content[0].text),
+    'task-branch-approval-names-both-labels',
+    /carries neither "review::approved" nor "review::not-applicable"/.test(taskBranchNoApprovalRes.content[0].text),
     taskBranchNoApprovalRes.content[0].text,
   );
 
@@ -595,6 +667,132 @@ async function main() {
     assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
   }
 
+  // =====================================================================
+  // #516: review::not-applicable — CHECKED against the diff, never trusted.
+  // =====================================================================
+
+  // Case 24: review::not-applicable present (review::approved absent), diff
+  // touches only a docs/ path -> succeeds, merges. Proves the label alone
+  // satisfies the approval leg once the diff genuinely checks out.
+  baseMr(24, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(24, [{ old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' }]);
+  const notApplicableCleanRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 24, requireQaPassed: false }));
+  assertTrue('not-applicable-clean-ok', notApplicableCleanRes.isError === false, JSON.stringify(notApplicableCleanRes));
+  assertTrue('not-applicable-clean-merge-called-once', mergeCalledByMr.get(24) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(24));
+
+  // Case 25: review::not-applicable present, diff touches a tooling/ path ->
+  // refused, rule "not-applicable-diff", naming the offending path — proves
+  // the label is CHECKED, not taken on trust.
+  baseMr(25, { labels: ['review::not-applicable'], changes_count: '2' });
+  compareDiffsByMr.set(25, [
+    { old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' },
+    { old_path: 'tooling/mcp-gitlab/policy.cjs', new_path: 'tooling/mcp-gitlab/policy.cjs' },
+  ]);
+  const notApplicableToolingRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 25, requireQaPassed: false }));
+  assertTrue('not-applicable-tooling-refused', notApplicableToolingRes.isError === true, JSON.stringify(notApplicableToolingRes));
+  assertTrue(
+    'not-applicable-tooling-names-rule',
+    /\(not-applicable-diff\)/.test(notApplicableToolingRes.content[0].text),
+    notApplicableToolingRes.content[0].text,
+  );
+  assertTrue(
+    'not-applicable-tooling-names-path',
+    /tooling\/mcp-gitlab\/policy\.cjs/.test(notApplicableToolingRes.content[0].text),
+    notApplicableToolingRes.content[0].text,
+  );
+
+  // Case 26: same shape, a core/ path -> also refused, rule
+  // "not-applicable-diff" (a second forbidden prefix, not just the one case
+  // 25 already covers).
+  baseMr(26, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(26, [{ old_path: 'core/workflow.md', new_path: 'core/workflow.md' }]);
+  const notApplicableCoreRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 26, requireQaPassed: false }));
+  assertTrue('not-applicable-core-refused', notApplicableCoreRes.isError === true, JSON.stringify(notApplicableCoreRes));
+  assertTrue(
+    'not-applicable-core-names-rule',
+    /\(not-applicable-diff\)/.test(notApplicableCoreRes.content[0].text),
+    notApplicableCoreRes.content[0].text,
+  );
+  assertTrue(
+    'not-applicable-core-names-path',
+    /core\/workflow\.md/.test(notApplicableCoreRes.content[0].text),
+    notApplicableCoreRes.content[0].text,
+  );
+
+  // Case 27: cases 25-26 above are refusals -- proven non-mutating the same
+  // way case 12 proves it for cases 2-11.
+  for (const iid of [25, 26]) {
+    assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
+    assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
+  }
+
+  // =====================================================================
+  // #516 rework r1 — the truncation defense: repository/compare's own
+  // diffs array is never trusted as exhaustive on its own, cross-checked
+  // against the MR's own changes_count BEFORE any path is scanned.
+  // =====================================================================
+
+  // Case 28: review::not-applicable present, diff genuinely clean (a single
+  // docs/ path, same shape as case 24), but changes_count disagrees with
+  // the compare response's own diffs.length (reports "2" while the stub
+  // serves only 1 diff) -> refused, rule "not-applicable-diff" — proves
+  // the leg refuses on a mismatch even when every actually-returned path
+  // would otherwise pass.
+  baseMr(28, { labels: ['review::not-applicable'], changes_count: '2' });
+  compareDiffsByMr.set(28, [{ old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' }]);
+  const truncatedMismatchRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 28, requireQaPassed: false }));
+  assertTrue('truncated-mismatch-refused', truncatedMismatchRes.isError === true, JSON.stringify(truncatedMismatchRes));
+  assertTrue(
+    'truncated-mismatch-names-rule',
+    /\(not-applicable-diff\)/.test(truncatedMismatchRes.content[0].text),
+    truncatedMismatchRes.content[0].text,
+  );
+  assertTrue(
+    'truncated-mismatch-names-changes-count',
+    /changes_count/.test(truncatedMismatchRes.content[0].text),
+    truncatedMismatchRes.content[0].text,
+  );
+
+  // Case 29: review::not-applicable present, changes_count missing entirely
+  // -> refused, rule "not-applicable-diff" — cannot confirm the compare
+  // response is not truncated at all, so it never gets to trust it.
+  baseMr(29, { labels: ['review::not-applicable'], changes_count: undefined });
+  compareDiffsByMr.set(29, [{ old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' }]);
+  const truncatedMissingRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 29, requireQaPassed: false }));
+  assertTrue('truncated-missing-refused', truncatedMissingRes.isError === true, JSON.stringify(truncatedMissingRes));
+  assertTrue(
+    'truncated-missing-names-rule',
+    /\(not-applicable-diff\)/.test(truncatedMissingRes.content[0].text),
+    truncatedMissingRes.content[0].text,
+  );
+
+  // Case 30: review::not-applicable present, changes_count reports GitLab's
+  // own overflow shape ("1000+") -> refused, rule "not-applicable-diff" —
+  // the one case where GitLab itself admits it stopped counting, so the
+  // compare response can never be trusted as exhaustive regardless of what
+  // it actually returned.
+  baseMr(30, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(30, [{ old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' }]);
+  const truncatedOverflowRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 30, requireQaPassed: false }));
+  assertTrue('truncated-overflow-refused', truncatedOverflowRes.isError === true, JSON.stringify(truncatedOverflowRes));
+  assertTrue(
+    'truncated-overflow-names-rule',
+    /\(not-applicable-diff\)/.test(truncatedOverflowRes.content[0].text),
+    truncatedOverflowRes.content[0].text,
+  );
+  assertTrue(
+    'truncated-overflow-names-value',
+    /1000\+/.test(truncatedOverflowRes.content[0].text),
+    truncatedOverflowRes.content[0].text,
+  );
+
+  // Case 31: cases 28-30 above are refusals -- proven non-mutating the same
+  // way case 12 proves it for cases 2-11.
+  for (const iid of [28, 29, 30]) {
+    assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
+    assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -609,8 +807,10 @@ async function main() {
       'legs each refuse in isolation and are non-mutating, all-green draft-then-merge with un-drafting inside the ' +
       'call, all-green already-non-draft with qa::passed required, re-vendor-branch exemption merges without ' +
       'review::approved/qa::passed while pipeline+unresolved-threads legs still apply, task/*+chore/release-v* ' +
-      'branches remain non-exempt with the unchanged approval message, and the anchoring regression guard rejects ' +
-      'branch names that merely embed the re-vendor pattern as a substring — suffix, prefix, and trailing-newline)\n',
+      'branches remain non-exempt naming both accepted approval labels, the anchoring regression guard rejects ' +
+      'branch names that merely embed the re-vendor pattern as a substring — suffix, prefix, and trailing-newline, ' +
+      'and review::not-applicable (#516) merges a logic-free diff while refusing the identical label on a diff ' +
+      'touching tooling/ or core/, naming the offending path, non-mutating either way)\n',
   );
 }
 

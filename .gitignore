@@ -21,6 +21,10 @@ Desktop.ini
 ### Per-agent GitLab role tokens (PATs) — NEVER commit ###
 /.claude/secrets/
 
+### mcp-gitlab supervisor/call-journal logs (Task #498) — bounded, rotated
+### diagnostic files, per-role; never committed, see docs/mcp-gitlab.md ###
+/.claude/logs/
+
 ### Maven build output (pom.xml, Task #107 — a build now genuinely exists here) ###
 /target/
 /.flattened-pom.xml
@@ -29,6 +33,21 @@ Desktop.ini
 ### tests/lib/mark-ran.sh, read by scripts/check-tests-wired.cjs; throwaway
 ### local/CI workspace state, never committed ###
 /tests/.markers/
+
+### Node.js diagnostic reports (Task #530) — Node's own default filename,
+### verified empirically against a real `node --report-*` run (also the
+### shape used by --report-on-fatalerror/--report-on-signal/an uncaught
+### exception, and unaffected by --report-compact), is
+### report.<yyyymmdd>.<hhmmss>.<pid>.<tid>.<seq>.json; an ad-hoc
+### --report-directory writes one wherever cwd happens to be, and without
+### this entry a routine `git add -A` sweeps it in verbatim, plaintext
+### environmentVariables block included. Ignored at any depth (no leading
+### slash). Deliberately NOT a full stop: --report-filename accepts ANY
+### name/extension, which this pattern cannot anticipate, and .gitignore
+### never stops `git add -f` or an already-staged file either — see Task
+### #530's own record for why a stronger, content-based check was
+### considered and not built here ###
+report.*.json
 
 ### Machine-local wrappers for a `human-only`-classified tooling/ script
 ### (#469, Task comment 21275 on #469): script-allowlist-guard.cjs keys on

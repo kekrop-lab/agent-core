@@ -460,8 +460,124 @@ assert_eq "fatal_block_missing: exit code" "2" "$RUN_RC"
 assert_contains "fatal_block_missing: ERROR line" "$RUN_OUT" "no \`\`\`script-api-facts block found"
 
 # ---------------------------------------------------------------------------
+# Case 13: indirect_undeclared_transitive (Task #506) — a root-level
+# tooling/*.cjs script carries NONE of the four literal signals in its own
+# text; it reaches the API only by requiring a same-directory helper TWO
+# hops away (mirroring both measured real scripts, tooling/repair-502-
+# token-splits.cjs and tooling/repair-505-started.cjs, and the Task's own
+# "a future helper that wraps gitlab.cjs" future-proofing requirement — the
+# wrapping helper module itself carries no literal signal either, only the
+# file it in turn requires does). The ORACLE THIS TASK REQUIRES: this exact
+# fixture is what the pre-#506 checker (`detectApiReaching` scanning only
+# each candidate's own text) reported CLEAN on — verified by hand against
+# the pre-#506 revision of scripts/check-script-api-facts-drift.cjs before
+# this Task's fix landed (readable via `git log` on this file for the
+# commit immediately preceding this Task's own). The new checker must catch
+# it; the old one provably did not.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/indirect_undeclared_transitive"
+mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
+{
+  echo '#!/usr/bin/env node'
+  marker_line "agent-facing"
+  echo "const path = require('path');"
+  echo "const { doThing } = require(path.join(__dirname, 'mcp-gitlab', 'helper.cjs'));"
+  echo 'doThing();'
+} > "$CASE_DIR/tooling/caller.cjs"
+{
+  echo "// no literal API signal here either -- only gitlab.cjs, one more hop away, carries it"
+  echo "const path = require('path');"
+  echo "const { createClient } = require(path.join(__dirname, 'gitlab.cjs'));"
+  echo 'module.exports = { doThing: () => createClient() };'
+} > "$CASE_DIR/tooling/mcp-gitlab/helper.cjs"
+{
+  echo "function createClient() {"
+  echo "  return { headers: { 'PRIVATE-TOKEN': 'x' } };"
+  echo "}"
+  echo 'module.exports = { createClient };'
+} > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
+cat > "$CASE_DIR/project_params.md" <<'EOF'
+```script-api-facts
+[]
+```
+EOF
+run_checker "$CASE_DIR"
+assert_eq "indirect_undeclared_transitive: exit code" "1" "$RUN_RC"
+assert_contains "indirect_undeclared_transitive: FOUND line" "$RUN_OUT" "undeclared_candidate	tooling/caller.cjs"
+
+# ---------------------------------------------------------------------------
+# Case 14: indirect_declared_pass (Task #506) — the SAME two-hop shape as
+# Case 13, this time correctly declared, proving the walk's positive path
+# (not just its detection of an omission) reaches a clean OK.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/indirect_declared_pass"
+mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
+{
+  echo '#!/usr/bin/env node'
+  marker_line "agent-facing"
+  echo "// reaches GET /projects/:id indirectly, via mcp-gitlab/helper.cjs -> mcp-gitlab/gitlab.cjs"
+  echo "const path = require('path');"
+  echo "const { doThing } = require(path.join(__dirname, 'mcp-gitlab', 'helper.cjs'));"
+  echo 'doThing();'
+} > "$CASE_DIR/tooling/caller.cjs"
+{
+  echo "const path = require('path');"
+  echo "const { createClient } = require(path.join(__dirname, 'gitlab.cjs'));"
+  echo 'module.exports = { doThing: () => createClient() };'
+} > "$CASE_DIR/tooling/mcp-gitlab/helper.cjs"
+{
+  echo "function createClient() {"
+  echo "  return { headers: { 'PRIVATE-TOKEN': 'x' } };"
+  echo "}"
+  echo 'module.exports = { createClient };'
+} > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
+cat > "$CASE_DIR/project_params.md" <<'EOF'
+```script-api-facts
+[
+  {
+    "script": "tooling/caller.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": ["GET /projects/:id"],
+    "credential": "fixture.",
+    "reasonKind": "no-tool-possible",
+    "reason": "fixture: reaches the API only via a two-hop require() chain into mcp-gitlab/helper.cjs -> mcp-gitlab/gitlab.cjs.",
+    "trackedBy": null
+  }
+]
+```
+EOF
+run_checker "$CASE_DIR"
+assert_eq "indirect_declared_pass: exit code" "0" "$RUN_RC"
+assert_contains "indirect_declared_pass: OK line" "$RUN_OUT" "OK: 1 script-api-facts entries match"
+
+# ---------------------------------------------------------------------------
+# Case 15: unresolvable_require_target (Task #506) — the "say so, not report
+# clean" requirement. A require() argument this walk cannot statically
+# resolve (here: path.join(__dirname, <a variable>)) must never be silently
+# treated as "not reaching" — it is its own loud finding, exit 1.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/unresolvable_require_target"
+mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
+{
+  echo '#!/usr/bin/env node'
+  marker_line "agent-facing"
+  echo "const path = require('path');"
+  echo "const helperName = process.env.HELPER_NAME || 'helper.cjs';"
+  echo "const { doThing } = require(path.join(__dirname, helperName));"
+  echo 'doThing();'
+} > "$CASE_DIR/tooling/dynamic.cjs"
+cat > "$CASE_DIR/project_params.md" <<'EOF'
+```script-api-facts
+[]
+```
+EOF
+run_checker "$CASE_DIR"
+assert_eq "unresolvable_require_target: exit code" "1" "$RUN_RC"
+assert_contains "unresolvable_require_target: FOUND line" "$RUN_OUT" "unresolvable_require_target	tooling/dynamic.cjs"
+
+# ---------------------------------------------------------------------------
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing)"
+  echo "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing + indirect_undeclared_transitive + indirect_declared_pass + unresolvable_require_target)"
   exit 0
 fi
 

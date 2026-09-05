@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
 /*
  * check-status-transitions — the mechanical answer to core/workflow.md §3's
  * "Allowed transitions" table: reads one Task's `resource_label_events` and

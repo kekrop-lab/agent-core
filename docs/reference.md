@@ -258,8 +258,10 @@ consumer's re-vendor fail — is a **major** version bump, never a quiet one.
   root — see `docs/mcp-gitlab.md`). Omitted: key is never set or touched; the default resolves correctly for
   the ordinary layout in the main checkout and worktrees alike.
 * `--mcp-server-path` (optional) — the `args[0]` path baked into a **newly created** `.mcp.json` entry only —
-  never rewritten on an entry that already exists. Defaults to `.claude/tooling/mcp-gitlab/server.cjs`, the
-  path every ordinary consumer's vendored copy lives at.
+  never rewritten on an entry that already exists. Defaults to `.claude/tooling/mcp-gitlab/supervisor.cjs`,
+  the supervising wrapper every ordinary consumer's vendored copy lives at (Task #498) — it launches the
+  real `server.cjs` sitting next to it, capturing its stderr and exit code/signal; see `docs/mcp-gitlab.md`'s
+  "Diagnostics" section.
 * `-h` / `--help` — print the usage block and exit.
 
 **Preflight, before the first byte is written.** The external toolchain comes first, checked in **one

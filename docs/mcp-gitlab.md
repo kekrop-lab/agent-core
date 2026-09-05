@@ -25,8 +25,10 @@ all already-public project facts, the same ones `project_params.md` §1/§2/§7 
 hand-writes this file.** `bootstrap.sh` itself generates or merges it — one `mcp-gitlab-<role>` server
 entry per role, read from the target's own just-vendored `.claude/tooling/mcp-gitlab/policy.cjs`'s
 `ROLES` export (never a second, hand-typed role list that could drift from it), each entry launching the
-CONSUMER's own vendored `server.cjs` (`.claude/tooling/mcp-gitlab/server.cjs` by default —
-`--mcp-server-path` overrides this for a newly created entry only). This is what closes the exact class
+CONSUMER's own vendored supervising wrapper (`.claude/tooling/mcp-gitlab/supervisor.cjs` by default —
+`--mcp-server-path` overrides this for a newly created entry only), which in turn launches the real
+`server.cjs` sitting next to it — see "Diagnostics" below for why a wrapper sits in front of it as of
+Task #498. This is what closes the exact class
 of manual-transcription defect #274 found: a hand-copied entry pointed at agent-core's OWN source-tree
 path (`tooling/mcp-gitlab/server.cjs`, no `.claude/` prefix) instead of the consumer's vendored one.
 
@@ -262,27 +264,40 @@ reachable only by code that calls that validator
 directly and bypasses this server entirely (e.g. this repository's own unit tests) — never reachable
 through a real `tools/call`, since the central check now refuses the same violation first.
 
-**The dialect is deliberately narrow — not a general JSON-Schema engine.** It covers exactly the
-keyword/type vocabulary this server's own `tools/*.cjs` schemas use: `type` (`object`/`array`/`string`/
-`integer`/`number`/`boolean`/`null`, singly or as a union array such as `['number', 'null']`),
-`properties`, `required`, `additionalProperties` (boolean only), `items` (a single nested schema, never
-a tuple form), and `enum`. `description` is always allowed and never inspected as a validation keyword.
+**The dialect is deliberately narrow — not a general JSON-Schema engine, but exactly the keyword/type
+vocabulary this repository's own schemas actually use — both this server's `tools/*.cjs` inputSchemas
+AND, since agent-core Task #486, the shipped report schemas
+(`tooling/mcp-gitlab/schemas/kekrop-task-report-1*.schema.json`), extended together for that Task.**
+`type` (`object`/`array`/`string`/`integer`/`number`/`boolean`/`null`, singly or as a union array such as
+`['number', 'null']`), `properties`, `required`, `additionalProperties` (boolean, OR a nested schema
+constraining the type of every key not named in `properties` — #486, used by the report schema's own
+`timing.stage_seconds`/`corrections[].fields`, neither of which has a fixed key list), `items` (a single
+nested schema, never a tuple form), `enum`, `const` (#486, an exact single allowed value), `minimum`
+(#486, checked only against a value that is actually a number), `minLength` (#486, checked only against
+a value that is actually a string), `allOf` (#486, every value must satisfy every listed sub-schema —
+used to compose the finalized-completeness profile onto the base report schema without a second copy of
+the shape), and a local-file `$ref` (#486 — a bare schema filename resolved through a caller-supplied
+`refResolver` function; `schema-validate.cjs` resolves nothing on its own, and every `tools/*.cjs`
+inputSchema is validated with no resolver at all, since none of them use `$ref`).
+`description`/`$schema`/`$id`/`title` are always allowed and never inspected as validation keywords.
 
-**What adding a new tool means for its schema.** `schema-validate.cjs` also runs a **startup self-check**
-(`assertSchemaSupported`, called once per registered tool by `server.cjs`'s own `loadTools`) that walks
-every tool's `inputSchema` and refuses to let the server start at all if any registered tool declares a
-construct this dialect does not cover — an unsupported keyword (`pattern`, `minimum`, `oneOf`/`anyOf`,
-a schema-shaped `additionalProperties`, a tuple-form `items`, ...) or an unknown `type` name. The
-failure is loud and specific: one stderr line naming the offending **tool** and the exact **construct**,
-never a stack trace, never a silent partial registry — the same "missing or invalid configuration"
-contract this server already applies to a malformed tool module. This is deliberate: a validator that
-silently *passed* a construct it does not understand would reproduce the exact defect #304 exists to
-fix — a promise of checking, without checking. In practice this means: if a new tool's schema needs a
+**What adding a new tool (or a new report-schema keyword) means.** `schema-validate.cjs` also runs a
+**startup self-check** (`assertSchemaSupported`, called once per registered tool by `server.cjs`'s own
+`loadTools`, and once per shipped report schema file by `tools/lib/report-schema-store.cjs`'s own module
+load) that walks the schema and refuses to let it load at all if it declares a construct this dialect
+does not cover — an unsupported keyword (`pattern`, `maximum`, `oneOf`/`anyOf`, a tuple-form `items`,
+`if`/`then`/`else`, ...) or an unknown `type` name. The failure is loud and specific: one stderr line (or
+a `require()`-time throw, for a report schema) naming the offending **schema** and the exact
+**construct**, never a stack trace, never a silent partial registry — the same "missing or invalid
+configuration" contract this server already applies to a malformed tool module. This is deliberate: a
+validator that silently *passed* a construct it does not understand would reproduce the exact defect
+#304 exists to fix — a promise of checking, without checking. In practice this means: if a schema needs a
 keyword the dialect does not yet cover, either restate the constraint in terms the dialect already
 supports, or extend `schema-validate.cjs` itself (both `assertSchemaSupported` and the runtime
 `validateValue` together, in the same change — teaching only one half either reintroduces the silent
-skip or makes every schema using the new keyword permanently unloadable) before that tool can ship at
-all. There is no way to register a tool whose schema this validator cannot actually enforce.
+skip or makes every schema using the new keyword permanently unloadable) before that schema can ship at
+all. There is no way to register a tool, or ship a report schema, this validator cannot actually
+enforce.
 
 ## The fence — denying direct GitLab access (#259)
 
@@ -462,7 +477,10 @@ contract.
 `work_item_get`, `work_item_list`, `work_item_children`; `item_block`/`item_unblock`; `item_close`/`item_reopen`
 (`item_close`'s Task arm also sweeps `handoff::done` off the item in the SAME request, if it still carries
 one — #302 — since nothing else can remove it once the item is closed; the Issue arm never carries that
-label, so it has nothing to sweep);
+label, so it has nothing to sweep. The Task arm ALSO refuses to close (#486) when the Task carries no
+`kekrop-task-report/1` report at all, when that report is still a draft, when it fails the shipped
+schema, or when it fails the finalized completeness profile — naming the missing step or field path;
+the Issue arm is untouched by this gate);
 `work_item_migrate_legacy` (one-off dry-run/real-run migration of the legacy `depends-on` prose format to
 `kekrop-depends-on/1` on currently-open items only).
 
@@ -597,17 +615,26 @@ rather than silently drop a stray key" rule its sibling below already enforces o
 `report_patch_dispatch` (#302 — the two-beat scheme's second beat: `patch.close: true` closes an
 already-appended entry's window, `ended` stamped the same way `started` was — this server's own clock,
 never caller input (#349) — and/or merges its measured token split, identified by `seq`, never appending a
-new entry — refuses a patch carrying any key other than `close`/the six token fields, in particular a
-caller-supplied `ended`); `report_finalize` (close and format — any `dispatches[]` entry still open at
-finalize time is SWEPT rather than blocking the call: `ended` is set equal to that entry's own `started`
-(an honest zero-length window, never a guessed positive duration) and the entry is marked
-`autoClosed: true`, then finalization proceeds; the zeroed `seq`(s), if any, come back in the tool's own
-result — #352, superseding #302's MR !331 review round 1 original refusal, whose underlying reason (once
-`draft` flips to `false`, `report_patch_dispatch` refuses forever on that entry) still holds and is
-recorded in `core/task-close.md`, only the response changed from a refusal to an automatic, visibly-marked
-close; #344: `fields` is REQUIRED — the mined-field object, or the literal string `"none"` when this Task
-genuinely has nothing to mine; an omitted argument or an empty object are both refused, never silently
-accepted as "nothing to mine"); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
+new entry; a `close: true` call may also carry `closeDelayed`, an object naming the CAUSE
+(`channel-outage`/`orchestrator-delay`/`other`) plus a mandatory non-empty `reason`, recording that THIS
+close was delayed rather than genuine dispatch duration (#485, superseding #484's narrower
+`outageDelayed` plain-string spelling), accepted only together with `close: true` in the same call — never
+a substitute for the server-stamped `ended` itself, which stays exactly as stamped either way — refuses a
+patch carrying any key other than `close`/`closeDelayed`/the six token fields, in particular a
+caller-supplied `ended`, still refused as input regardless of whatever else the patch carries); `report_finalize` (mines route/timing/review/qa/pipelines/code from GitLab itself, unconditionally, on
+every call, including `timing.closed` and the Task's own currently-active status segment — #477/#478: the
+item's own `closed_at` when already closed at that moment, otherwise the call's own clock, off by no more
+than the few seconds between finalizing the report and closing the Task; close and format — any
+`dispatches[]` entry still open at finalize time is SWEPT rather than blocking the call: `ended` is set
+equal to that entry's own `started` (an honest zero-length window, never a guessed positive duration) and
+the entry is marked `autoClosed: true`, then finalization proceeds; the zeroed `seq`(s), if any, come back
+in the tool's own result — #352, superseding #302's MR !331 review round 1 original refusal, whose
+underlying reason (once `draft` flips to `false`, `report_patch_dispatch` refuses forever on that entry)
+still holds and is recorded in `core/task-close.md`, only the response changed from a refusal to an
+automatic, visibly-marked close; #344: `fields` is REQUIRED — the mined-field object; an omitted
+argument or an empty object are both refused, never silently accepted as "nothing to mine" — and so,
+since #478, is the literal string `"none"` that #344 used to accept as that escape: mining is
+unconditional now, so there is no longer a Task that argument can honestly declare has nothing to mine); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
 ALREADY-finalized report: appends one entry to the report's own `corrections` array recording `at`
 (server-stamped), the caller's `reason`, and both the superseded `from` and new `to` value for every
 field touched — never a silent overwrite; refuses against a report still in draft); `report_correct_authored_text`
@@ -628,7 +655,40 @@ report too, not only an already-finalized one — a deliberate deviation, not an
 the entry was appended, on a report still open — requiring finalization first would be the wrong shape.
 Refuses an unknown `seq`, a missing/empty `reason`, a missing/empty/unrecognized-key `fields` object, an
 unrecognized `role`/`kind`/`model` (the same checks `report_append_dispatch` applies), and a no-op call
-where every supplied value already equals what is stored).
+where every supplied value already equals what is stored); `report_correct_branch` (#517 — repairs an
+already-stored `branch` value, the field `report_open` writes at open time: shares the SAME `corrections`
+array and `{at, reason, fields: {from, to}}` shape as its three siblings above. Like
+`report_correct_dispatch_entry`, and unlike `report_correct_mined_fields`/`report_correct_authored_text`,
+it applies to a **draft** report too — the motivating case is a report that never successfully finalized
+at all, since `report_finalize` mines the diff BEFORE it ever persists, so a bogus stored `branch` (the
+literal string `"null"`/`"none"`, silently accepted before this Task) leaves the report stuck exactly as
+`report_open` left it, with no other path to a "finalized" gate. `branch` accepts explicit `null` (this
+Task never had one) or a real non-empty branch name, validated by the SAME `validateBranchArgument`
+`report_open` itself now uses — refuses an empty/whitespace string and a case/whitespace-insensitive
+`"null"`/`"none"` placeholder, so a correction can never land back in one of the same bogus shapes).
+
+**The report schema is the runtime authority for report shape, not merely documentation (#486).** Every
+report write path above goes through ONE chokepoint, `tools/lib/report-persist.cjs`'s `persistReport`:
+it validates the assembled document against the shipped base schema
+(`tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`) always, and — once `draft` is `false` —
+against a second shipped schema, `kekrop-task-report-1-finalized.schema.json` (composed onto the base
+file via `allOf` + a local `$ref`, adding only a stricter `required` list), before ever rendering or
+writing the note; a non-conforming document is refused, never persisted. Both schemas are validated
+through `schema-validate.cjs`'s own dialect, extended for this Task to cover `const`/`minimum`/
+`minLength`/a schema-shaped `additionalProperties`/`allOf`/a local `$ref` — see that section's own
+"Argument validation" text below for the full dialect. `report_finalize` additionally REFUSES (naming
+the field) when mining leaves ANY of `route`/`timing`/`pipelines`/`code` null with no matching
+`assertedFields` entry — the one escape when mining itself genuinely could not compute a value;
+`assertedFields` maps a field name to `{value, reason}`, is refused outright when mining already
+produced a real value, and persists only the reason (never the value a second time) as an additive
+`report.assertedFields` record. This SAME non-null check for those four fields is also re-run
+independently at `item_close` time, so `report_correct_mined_fields` cannot silently reopen the gap for
+one of them after finalize. A stricter completeness bar on top of that — `review`/`qa` null only when
+undispatched, `mr` null only when `outcome` is present, the token-split presence rule — is deliberately a
+CLOSE-time gate ONLY, not a write-time one (so `report_correct_mined_fields`'s own interim-then-fix
+workflow keeps working): `item_close`'s own Task arm is the one place it runs, refusing to close a Task
+whose report is missing, still a draft, shape-invalid, or incomplete — see `core/task-close.md`'s
+"Completeness at close" for the full decision record.
 
 Validation rules and the access-control matrix (which roles may call which tools, boundary checks on
 label names, legal status transitions) are DATA defined in `tooling/mcp-gitlab/policy.cjs` — the single
@@ -654,3 +714,200 @@ preserving between calls (`server.cjs`'s own header: "STATELESS BY DESIGN"). A r
 session, or simply losing the process to any other cause — is therefore always a valid recovery: there
 is nothing to migrate, nothing to replay, and nothing a fresh process needs told that its own
 environment (the `.mcp.json` entry) does not already carry.
+
+## Diagnostics: the supervising wrapper and the call journal (Task #498)
+
+**The problem this closes.** Before Task #498, `.mcp.json` launched `node server.cjs` directly: its
+stderr went nowhere, its exit code was never observed by anything, and no tool call left any record at
+all. On 2026-09-04 all seven role-scoped servers dropped in the same session and left zero evidence —
+nothing distinguishing "the node process died" from "the process is alive and the client lost the pipe",
+two different defects needing two different fixes. This Task does not fix that outage (deliberately —
+its own origin Task names the eventual remedy, a supervising proxy or a different transport, as a
+separate decision); it makes the next one diagnosable, and it closes a second, permanent gap that exists
+even when nothing crashes: no record of which tool ran, with what outcome, or why a call was refused.
+
+**Two pieces, two files each role's `.claude/logs/mcp-gitlab/` directory carries:**
+
+1. **The supervising wrapper**, `tooling/mcp-gitlab/supervisor.cjs` — the command `.mcp.json` now
+   launches instead of `server.cjs` directly (`command: "node", args: [".../supervisor.cjs"]`, both the
+   consumer-vendored default and this repository's own source-tree entry, since this Task). It spawns
+   the real `server.cjs` sitting next to it with `stdio: ['inherit', 'inherit', 'pipe']` — stdin/stdout
+   are the SAME underlying file descriptor the wrapper's own already are, with no Node stream and no
+   buffering layer in between, so the MCP protocol pipe is untouched and unbuffered, this Task's own hard
+   requirement. Only stderr is captured: every line is redacted (see below), appended to
+   `<role>-supervisor.log`, and mirrored to the wrapper's own stderr. The child's exit code and
+   termination signal are recorded the moment the child actually exits (`[supervisor] child exited
+   code=... signal=...`) — a deliberately killed child now leaves both in the log.
+2. **The server's own call journal**, `tooling/mcp-gitlab/call-journal.cjs` — wired into `server.cjs`'s
+   `handleToolsCall` at every one of its own exit points. One JSON line per `tools/call`, appended to
+   `<role>-journal.log`: `tool`, `server` (`mcp-gitlab-<role>`), `role`, `outcome`, `reason`, `durationMs`,
+   `ts`. `outcome` reuses `server.cjs`'s own already-documented taxonomy verbatim (that file's header,
+   "A REFUSED PRECONDITION IS A TOOL RESULT, NEVER A TRANSPORT ERROR"): `"ok"` (the handler ran, no
+   error), `"refusal"` (the tool result carries `isError: true` — a handler's own business refusal OR the
+   per-role permission gate refusing before the handler ever ran), `"error"` (a transport-level JSON-RPC
+   error: unknown tool name, malformed `tools/call` params, an unrecognized/unset `MCP_GITLAB_ROLE`, a
+   schema-validation failure, or a handler that threw).
+
+**Where the files live (a project coordinate, `project_params.md`).** Default:
+`.claude/logs/mcp-gitlab/`, relative to this process's own `cwd()` — the identical resolution base
+`gitlab.cjs`'s `DEFAULT_SECRETS_DIR` already uses for `.claude/secrets/gitlab`, so it works the same way
+in the main checkout and in a dispatched worktree alike. Override with `MCP_GITLAB_LOG_DIR` (used
+verbatim, no further lookup, the same contract `MCP_GITLAB_SECRETS_DIR` already has). **Git-ignored** —
+see `.gitignore`'s own `/.claude/logs/` entry.
+
+**Bounded on disk, by construction (`tooling/mcp-gitlab/bounded-log.cjs`).** Both files above are
+size-triggered, numerically-rotated log streams (`<file>`, `<file>.1`, ... `<file>.4`) sharing this
+project's one fixed cap: **256 KiB per file, 5 files kept — a 1.25 MiB ceiling per stream.** Two streams
+per role (`supervisor.log` + `journal.log`) means each role's own directory is bounded at **2.5 MiB**;
+across the seven roles this repository provisions, the absolute worst case is a fixed, computable
+**17.5 MiB total** — never an unbounded "write and hope" accumulation. A single line larger than the
+whole per-file cap is truncated (with a `...[truncated]` marker) rather than written whole or dropped.
+Proven, not asserted in prose: `tests/mcp-gitlab-bounded-log.test.sh` writes ~25x the cap's worth of raw
+content through `appendBounded()` and asserts the total on-disk size across every rotated generation
+never exceeds it, and that no generation beyond the kept count survives.
+
+**No secret ever reaches either log — via TWO SEPARATE mechanisms, each covering a different case, never
+one covering both.** This project's own PAT (`.claude/secrets/gitlab/<role>.pat`, read by
+`gitlab.cjs`'s `createClient()`) is never in `process.env` at all — it lives only in a closure
+(`ctx.token`) captured by that module's own `rest`/`graphql` methods (this file's own header, "Token
+custody"). A `log-redact.cjs` scan of `process.env` therefore structurally cannot see it — that gap is
+real, and closing it is NOT this file's job:
+
+* **The PAT is kept out of both logs by `gitlab.cjs`'s own scrubbing, at the point each error is
+  constructed** — `scrubDeep`/`scrubError` redact every literal occurrence of `ctx.token` from a
+  successful result AND from a thrown error alike (including one embedded inside a URL or a reflected
+  error body), before either ever leaves that module. A GitLab-client error therefore already carries no
+  token by the time it reaches `handleToolsCall`'s `err.message` (journaled) or propagates into the
+  supervised process's stderr (captured by the wrapper) — proven by `tests/mcp-gitlab-client.test.sh`.
+* **`tooling/mcp-gitlab/log-redact.cjs` covers the separate, disjoint case: a secret-shaped value that
+  IS present in `process.env`** — the CI/CD-variable-style credentials this project's own scripts export
+  inline per `field-notes.md` §6/§7 (`GITLAB_TOKEN`, `CONTRACT_CHECK_TOKEN`, and siblings), never this
+  server's own PAT. Every line written to either log file — the wrapper's captured child stderr, and the
+  journal's own `reason` field — is passed through `redactSecrets()` first: any `process.env` value
+  whose KEY looks secret-shaped (matching `token|secret|password|credential|private[-_]?key|\bpat\b`,
+  case-insensitive) and is at least 6 characters long is replaced with `[REDACTED]` wherever it appears
+  verbatim in the text, longest value first (so one secret being a substring of another never leaves a
+  readable residue). Proven, not asserted: both `tests/mcp-gitlab-bounded-log.test.sh` (the redaction
+  function directly) and `tests/mcp-gitlab-supervisor.test.sh` (a real subprocess, a secret-shaped env
+  var, a fixture child that echoes its value to stderr, and an assertion the produced log file never
+  carries the raw value) exercise this.
+
+**The boundary, stated plainly, for whoever extends this later:** a token reaches a log line unredacted
+only if it never passes through EITHER path above — never constructed as (or embedded in) a `gitlab.cjs`
+error, AND never sitting in `process.env` under a secret-shaped key. A future credential path that
+formats a token outside `gitlab.cjs` (a new client, a hand-rolled fetch), or that holds a secret in
+`process.env` under a key `SECRET_KEY_PATTERN` does not match, is not covered by either mechanism and
+needs its own scrub — extending `redactSecrets()`'s own env-value scan will not, on its own, close that
+gap for a token that was never in the environment to begin with. This capturing-to-a-file mechanism is
+itself the reason either pass matters now at all: before this Task a crash's stderr went nowhere
+durable, so nothing it ever carried could accumulate on disk — capturing it to a file for the first time
+is precisely why redaction on the way in cannot be optional.
+
+**A logging failure never takes the server down.** `bounded-log.cjs`'s own `appendBounded()` never
+throws — a missing/unwritable directory, a full disk, a rotation error all collapse to `{ok:false}` and
+this one append is silently dropped; every other file on disk is left exactly as it was. Both
+`supervisor.cjs` and `call-journal.cjs` call it from their own defensive wrapper on top, so a bug in
+THEIR OWN logic cannot propagate into a crash either. Proven at both the unit level
+(`tests/mcp-gitlab-bounded-log.test.sh`, `tests/mcp-gitlab-call-journal.test.sh`: an impossible log
+directory — a path component that is itself a plain file — never throws) and the process level
+(`tests/mcp-gitlab-supervisor.test.sh`: the same impossible directory, and the supervised child still
+runs to completion and reports its real exit code, the log directory simply never getting created).
+
+**Test-only override, never used in production:** `MCP_GITLAB_SUPERVISOR_CHILD_PATH` points
+`supervisor.cjs` at a script other than the real `server.cjs` sitting next to it — the same shape
+`server.cjs`'s own `MCP_GITLAB_TOOLS_DIR` override already has — so an oracle can force a deliberate exit
+code, a deliberate self-signal, or a stderr line carrying a synthetic secret, none of which the real
+server can be made to do on demand without a live GitLab call.
+
+What this Task deliberately does NOT do: fix the 2026-09-04 outage itself. These two logs make the NEXT
+one diagnosable — distinguishing a dead process from a lost pipe — the remedy (a supervising proxy, a
+long-lived transport, or a second CLI transport) is a separate decision, made on the evidence this
+Task's own logs will have collected by then.
+
+### A third surface: Node's own crash report (Task #527)
+
+**Why:** the one real crash `supervisor.cjs`'s own log ever recorded (Task #498's mechanism working
+exactly as designed) still could not explain itself — a child dying with `code=3221226505`/`0xC0000409`,
+`signal=none`, and no stderr line at all. `0xC0000409` is Node's own documented Windows exit code for a
+**bare `process.abort()`/CRT fail-fast** — the same code a genuine V8 FatalError leaves too, except a
+genuine V8 FatalError also prints a stderr line first, which this crash did not: the missing stderr line
+is itself evidence this project's own originating incident was most likely the bare-abort shape, not one
+Node's own engine detected. That distinction matters for what follows below, not just as trivia — see
+the "Known limit" callout after point 3. Three gaps closed, all in `tooling/mcp-gitlab/supervisor.cjs`
+and a new sibling module, `tooling/mcp-gitlab/report-guard.cjs`:
+
+1. **Every supervisor-log line is now timestamped** (ISO-8601, prefixed on the way into the log file
+   only — the mirrored live stderr copy stays a faithful, untouched passthrough), so a line can be
+   placed on the same timeline as the journal's own per-call `ts`.
+2. **The "starting" and "child exited" lines now name BOTH pids explicitly** —
+   `supervisor_pid=`/`child_pid=` — and the "starting" line is written AFTER `spawn()` returns (so
+   `child.pid` is already known), making the two lines for one launch, and across launches, unambiguously
+   pairable by `child_pid=`.
+3. **The child now runs with Node's own `--report-on-fatalerror` wired in**, `--report-directory`
+   pointed at this role's own log directory (the same one `<role>-supervisor.log`/`<role>-journal.log`
+   live in — a report's own filename is never role-prefixed, since Node's default naming already embeds
+   a pid and timestamp), so a genuine V8-level fatal error leaves a `report.<timestamp>.<pid>.<seq>.json`
+   file behind. `report-guard.cjs`'s `computeReportExecArgv()` also appends
+   `--report-exclude-env`/`--report-exclude-network` — but only when this process's own Node recognizes
+   them (`process.allowedNodeEnvironmentFlags`, the official detection Node itself exposes, checked
+   rather than assumed by a version guess).
+
+**Known limit, stated plainly rather than left as a test-provenance footnote: this does NOT reliably
+cover the crash that most likely motivated it.** `--report-on-fatalerror` fires reliably for a genuine
+V8-level fatal error — a heap OOM, an engine-detected stack overflow, an internal V8 CHECK — proven, not
+merely asserted: `tests/mcp-gitlab-supervisor.test.sh`'s own scenario 8 forces the real child process into
+a genuine heap OOM (`MCP_GITLAB_SUPERVISOR_CHILD_EXTRA_ARGV=--max-old-space-size=16`, a fixture that just
+grows an array — no explicit throw, no simulated crash, the OOM is real) and asserts a report file
+actually lands on disk; measured on this platform at ~150ms, 3/3 reliable, so the scenario runs
+unconditionally rather than being skipped by default. It does **not** reliably fire for
+a bare-abort-shaped crash, `0xC0000409` with no stderr line — the shape "Why" above identifies as the
+likely shape of this project's own originating incident: `process.abort()`/CRT fail-fast bypasses Node's
+own `OnFatalError` path entirely, verified empirically twice on this platform (both with
+`--report-on-fatalerror` alone and with `--report-on-signal --report-signal=SIGABRT`, neither produces a
+report from a deliberate `process.abort()` call), and a host OOM-kill or a `SIGKILL` on the process group
+never runs any Node handler at all regardless of which report flag is set. **For that likely shape of
+recurrence, the timestamped, pid-paired log lines (points 1-2 above) are the ONLY guaranteed surface —
+the report is a bonus that fires for the subset of fatal errors Node's own engine itself detects, never a
+substitute for the log lines.** An honest partial fix, documented as partial, is the design here; nothing
+below should be read as claiming the report closes this gap completely.
+
+**Redaction, unconditionally, on top of the CLI flags — not only when they are unavailable.**
+`--report-exclude-env` only strips the report's own `environmentVariables` object; it does not touch
+`commandLine` or the native-stack sections. `report-guard.cjs`'s `sweepReportDir()` — called **both at
+supervisor startup (right after the log/report directory is created, before the child is even spawned)
+and once, right after the child exits** — runs every report file it finds through the SAME
+`redactSecrets()` pass `supervisor.cjs`'s captured stderr and `call-journal.cjs`'s `reason` field already
+use, regardless of whether the exclude flags were available. This is deliberately the simpler, strictly
+safer of the two designs: redact once, always, rather than branch on which Node this happens to be
+running under. **The startup sweep exists for exactly the gap the exit-time sweep alone cannot close:**
+if the supervisor itself dies together with (or before) its child — a host OOM-kill, a hard crash, a
+`kill -9` on the process group, i.e. exactly the bare-abort/fail-fast crash class the "Known limit"
+callout above describes — the `child.on('exit', ...)` handler never runs, and any report Node already
+wrote (potentially carrying raw `environmentVariables`, on a runtime without `--report-exclude-env`)
+would otherwise sit unredacted on disk indefinitely, swept only if that same role happened to crash
+again later. The startup sweep instead redacts it the very next time that role's supervisor launches, no
+second crash required — a cheap no-op scan when the directory is empty or already clean.
+
+**Retention: 20 files, 5 MiB combined, whichever cap is hit first — newest-first by mtime.** A report is
+one file per crash, not an append-only stream `bounded-log.cjs`'s byte-rotation model already covers, so
+it needed its own cap: an uncapped "one file per crash" design is exactly what a crash LOOP would use to
+fill the disk. `sweepReportDir()` enforces this the same moment it redacts, at both call sites above.
+
+Proven, not asserted in prose: `tests/mcp-gitlab-report-guard.test.sh` (the module's own logic — exec-argv
+detection, redaction with an injected env, retention by count and by byte budget, never-throws on an
+impossible directory) and `tests/mcp-gitlab-supervisor.test.sh`'s own added scenarios:
+* a real subprocess crash (`process.abort()`) asserting the timestamped, pid-paired log lines AND a
+  redacted report file on disk from that one crash (that scenario's own comments record the
+  empirically-verified fact that `process.abort()` alone does not trigger Node's automatic report on this
+  platform, and why the fixture calls `process.report.writeReport()` explicitly to exercise the
+  flag-wiring this Task actually closes);
+* a crash-free scenario proving a pre-existing, unredacted report file is redacted by the STARTUP sweep
+  specifically — read back while its own long-lived fixture child is still running, strictly before
+  `child.on('exit', ...)` could possibly have fired, so the result is attributable to the startup path and
+  not the exit-time one (a rework-r1 version of this same scenario used an ordinary, fast-exiting child
+  and passed for the wrong reason — the exit-time sweep alone was already enough to redact it, so it
+  stayed green even in a scratch copy with the startup sweep deleted entirely; this version closes that
+  hole); and
+* a genuine heap-OOM scenario (see the "Known limit" callout above) proving the "reliably covers a
+  genuine V8-level fatal error" half of that claim automatically, rather than resting on a one-off manual
+  observation the way it did before this rework round.

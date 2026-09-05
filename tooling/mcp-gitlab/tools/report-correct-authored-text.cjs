@@ -53,14 +53,14 @@
 
 'use strict';
 
-const { listNotes, updateNote } = require('./lib/notes.cjs');
+const { listNotes } = require('./lib/notes.cjs');
 const {
   findReportNote,
   validateNonEmptyString,
   validateAuthoredTextCorrection,
   applyAuthoredTextCorrection,
-  renderReportComment,
 } = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
@@ -128,8 +128,11 @@ module.exports = {
     // discipline report-correct-mined-fields.cjs already follows.
     const { report, entry } = applyAuthoredTextCorrection(found.report, fields, reason);
 
-    const body = renderReportComment(report);
-    await updateNote(client, ctx.projectId, taskIid, found.note.id, body);
+    // #486: the single validate-then-persist chokepoint.
+    const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
+    if (!persisted.ok) {
+      return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
+    }
     return okResult({ noteId: found.note.id, report, correction: entry });
   }),
 };

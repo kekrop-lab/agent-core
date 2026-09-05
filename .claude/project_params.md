@@ -36,10 +36,14 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
 * Signalling — used: `handoff::done`, `review::approved`, `blocked`, `follow-up` (id `109`, colour
   `#F39C12`, description matching `provision-tracker.sh`; marks a work item created mid-run as a loose
   end, `workflow.md` §7). Unused: `qa::passed` (same QA reason). `handoff::answered` (#341) — the
-  direction signal for `status::awaiting-answer`, modelled on `handoff::done` — is defined in
-  `provision-tracker.sh` and `tooling/mcp-gitlab/labels.cjs` but **not yet created on the live
-  tracker**; the Architect creates it (`labels_ensure`, or a `provision-tracker.sh` re-run) and updates
-  this bullet once done.
+  direction signal for `status::awaiting-answer`, modelled on `handoff::done` — **is already created on
+  the live tracker**: `labels_ensure`'s own `alreadyExisted` result (Task #522's run) found it already
+  present, so the earlier "not yet created" wording here was stale, not merely unfinished — no Task
+  actually created it. It stays provisioned-but-so-far-unused, same as `qa::passed`.
+  `review::not-applicable` (#516) — the Architect-only carve-out `mr_merge` accepts in place of
+  `review::approved` for a measurement-only MR — **is now created on the live tracker**: that same
+  #522 `labels_ensure` run's `created` result. It is likewise provisioned-but-so-far-unused on this
+  project (no measurement-only MR has used it yet).
 * `module::` — none, and none may be invented (`workflow_overrides.md` §2).
 * `repo::` — group-level, shared across `kekrop-lab`. This project's marker: `repo::agent-core`.
   **Not** provisioned by `provision-tracker.sh` (a project-level copy would shadow the shared group
@@ -235,6 +239,24 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": null
   },
   {
+    "job": "check-merge-gate-legs",
+    "stage": "publish",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "tag-or-release-branch",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "export CONTRACT_CHECK_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
+      "export CONTRACT_CHECK_HOST=\"${CONTRACT_CHECK_API_V4_URL%/api/v4}\"",
+      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}\"",
+      "echo \"check-merge-gate-legs - live run against ${CONTRACT_CHECK_HOST}\"",
+      "node scripts/check-merge-gate-legs.cjs --host \"${CONTRACT_CHECK_HOST}\" --project \"kekrop-lab/agent-core/instructions\""
+    ],
+    "successSignature": null
+  },
+  {
     "job": "closing-keyword-guard",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -390,6 +412,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-status-transitions.cjs table-driven cases passed"
   },
   {
+    "job": "inventory-report-gaps-classify-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/inventory-report-gaps-classify.test.sh"
+    ],
+    "successSignature": "OK: all inventory-report-gaps.cjs classifier table-driven cases passed (classifyTaskNotes found/none/legacy/ambiguous-error/unparseable-error + normalizeSchemaPath/ruleSummary/schemaGapClassKey + classifyReportAgainstSchema valid/missing-required/nullable-not-a-gap against the real shipped schema files + detectImplausibility hit/no-mr/real-commits/outcome-present-not-flagged + closeGatePathForRule/classifyAgainstCloseGate clean/token-split-unmeasured/mr-null-no-outcome against the real validateFinalizedCompleteness + describeSchemaGapRepairCost/describeCloseGateRepairCost + unionOfClasses/unionOfClassMap/buildClassSample)"
+  },
+  {
+    "job": "measure-shadowed-report-notes-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/measure-shadowed-report-notes.test.sh"
+    ],
+    "successSignature": "OK: all measure-shadowed-report-notes.cjs classifier table-driven cases passed (classifyShadowImpact zero/one/two/many + non-empty detail)"
+  },
+  {
     "job": "mine-dispatch-tokens-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -487,6 +531,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/merge-gate-legs.test.sh"
     ],
     "successSignature": "OK: all merge-gate-legs.sh table-driven cases passed (role_scoped_access_levels() + access_level:0 sentinel + --accept-discipline validation + exit-code contract)"
+  },
+  {
+    "job": "check-shared-checkout-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-shared-checkout.test.sh"
+    ],
+    "successSignature": "OK: all check-shared-checkout.sh cases passed (usage, non-checkout, clean-on-default, clean-on-foreign-branch [the reproduced #489 regression], dirty-on-default, dirty-on-foreign-branch, detached HEAD, custom default-branch argument)"
+  },
+  {
+    "job": "pipeline-wait-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/pipeline-wait.test.sh"
+    ],
+    "successSignature": "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call)"
   },
   {
     "job": "bootstrap-target-resolution-test",
@@ -689,7 +755,29 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/check-script-api-facts-drift.test.sh"
     ],
-    "successSignature": "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing)"
+    "successSignature": "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing + indirect_undeclared_transitive + indirect_declared_pass + unresolvable_require_target)"
+  },
+  {
+    "job": "check-default-output-paths",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-default-output-paths.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-default-output-paths-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-default-output-paths.test.sh"
+    ],
+    "successSignature": "OK: all check-default-output-paths.cjs table-driven cases passed (clean scratchDir-wrapped pass + unsafe bare CLI-flag default + unsafe env-override resolver (log-paths.cjs shape) + read-only file correctly never swept + real KNOWN_EXEMPTIONS entry genuinely applied + unused default flagged + non-path DEFAULT_* constant ignored + multiline helper vs. cross-flag laundering regression + stale-exemption NOTE + rework round 1's ternary/||/?? proximity false-clear regressions + comment/string mentions never mistaken for a real usage + rework round 2's reassignment-branch/helper-return-branch/zero-returns/non-leading-argument/duplicate-helper-name every()-not-some() regressions)"
   },
   {
     "job": "check-hooks-wired",
@@ -767,6 +855,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/check-task-numbers.test.sh"
     ],
     "successSignature": "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + a tooling/ *.md reference caught while a tooling/ *.cjs reference is never scanned + recursive multi-file clean scan spanning core/ and stack/)"
+  },
+  {
+    "job": "gitignore-diagnostic-reports-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/gitignore-diagnostic-reports.test.sh"
+    ],
+    "successSignature": "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth, and leaves neighbouring legitimate .json files (including this repo's own report-gap-inventory*.json) alone"
   },
   {
     "job": "instructions-drift-test",
@@ -852,6 +951,18 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — the local slash-command path; never wired into CI.",
     "reasonKind": "no-tool-possible",
     "reason": "A standalone shell script the Architect runs directly (release-checklist step 2), not an MCP tool call — and its real value is the ENFORCED/DISCIPLINE-ONLY classification against --role-level plus the --accept-discipline / CI-wireable exit-code reconciliation, which no single tool call reproduces. FINDING (not fixed by this Task): the script's own header still claims 'no MCP tool exposes' the protected_branches read, citing #282 closed-without-adding — that is now stale, since protected_branches_list/protected_tags_list (#430, child of #426) landed on master since. The raw leg-3 read is therefore reachable via protected_branches_list for an in-session caller now; this script still runs its own curl because it is a non-session CLI tool and the classification/exit-code logic still has no tool-level equivalent — see this Task's own Follow-up.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/pipeline-wait.sh",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/merge_requests/:iid (only when --mr-iid is given, to resolve its head pipeline)",
+      "GET /projects/:id/pipelines/:pipeline_id (polled repeatedly, once per --poll-interval, until terminal or --timeout)"
+    ],
+    "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host architect.pat/agent.pat file read — the same fallback and the same order as merge-gate-legs.sh/milestone-reconcile.sh, deliberately not widened to try a different role's PAT first (#491's widening was reverted as a defect); never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "pipeline_get (the MCP tool) answers instantly from whatever state the pipeline is in right now — it has no BLOCKING/wait capability at all, and adding one to an MCP tool would hold a call open for minutes, which the transport this project's MCP tools ride is not built for. This script's whole point is exactly that blocking wait, launched as a standalone background process whose own EXIT is the wake-up event, so its two GET endpoints are read the identical way pipeline_get/mr_get already do for a single in-session read, but the repeated-poll-until-terminal loop itself has no tool equivalent and is not something the MCP channel is well suited to (#497's own description).",
     "trackedBy": null
   },
   {
@@ -942,6 +1053,18 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "trackedBy": null
   },
   {
+    "script": "scripts/check-merge-gate-legs.cjs",
+    "executionContext": "ci-only-by-directory",
+    "endpoints": [
+      "GET /projects/:id",
+      "GET /projects/:id/protected_tags"
+    ],
+    "credential": "GITLAB_TOKEN env var, required for a live run (CI: CONTRACT_CHECK_TOKEN, shared with contract-check.cjs — no new variable provisioned); --self-test-only needs neither.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Its whole point is to independently compare project_params.md §5's own declared block against what the LIVE host answers, the same non-circular reasoning contract-check.cjs's own entry above already states for its own live checks — routing this THROUGH project_settings_get/protected_tags_list (the in-session MCP equivalents of these same two reads, already used for this project's own release-checklist re-check, §5) would check the record against a tool result rather than against the platform the record is supposed to describe. Also CI-only in practice (the check-merge-gate-legs job, tag/release-branch pipelines only, §4) — no MCP server is reachable there either.",
+    "trackedBy": null
+  },
+  {
     "script": "scripts/publish-release.sh",
     "executionContext": "ci-only-by-directory",
     "endpoints": [
@@ -954,6 +1077,104 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "reasonKind": "no-tool-yet",
     "reason": "Runs only in the publish-release CI job (no MCP server reachable there either way). Three of the four endpoints target the PUBLIC MIRROR project on gitlab.com — a DIFFERENT project than this server is pinned to (project 3) — permanently no-tool-possible. The fourth, THIS project's own private releases/:tag read, is the one #429 (release_get/release_list) exists to close: workflow_overrides.md §12 needs to verify 'does the private Release exist before the tag pipeline fires' as an Architect-driven precondition check, and currently has no MCP tool for it at all (#429's own description). #429 is not yet merged to master as of this Task — carried here as the one genuine no-tool-yet row this declaration found.",
     "trackedBy": 429
+  },
+  {
+    "script": "tooling/inventory-report-gaps.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "GET /projects/:id (sibling/group-member project access probe)",
+      "GET /projects/:id/issues (sibling/group-member project access probe, per_page=1)",
+      "GET /groups/:id/projects (include_subgroups=true, paginated, group mode project discovery)",
+      "GET /projects/:id/labels (paginated, group mode workflow-adoption status::* check)"
+    ],
+    "credential": "GITLAB_TOKEN env var, falling back (when unset) to a same-host coder.pat/architect.pat/agent.pat file read (this role's own PAT tried first) — never wired into CI.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Same bulk-sweep reasoning as tooling/milestone-reconcile.sh's own declared entry: report_get/work_item_list cover ONE Task at a time for an in-session caller, but this Task's own inventory needs every Task-type work item plus every one of its notes on a whole project (or, in group mode, every project in a whole GitLab group) in one pass, which no MCP tool batches. The sibling/group-member project access is permanently no-tool-possible for a distinct, structural reason: mcp-gitlab-coder is pinned to exactly one MCP_GITLAB_PROJECT_ID and cannot address any other project in the kekrop-lab group at all (docs/mcp-gitlab.md) — establishing what this role's own identity can read there has no tool-backed path by construction, which is exactly the finding Task #481 exists to produce.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/remine-report-fields.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues/:iid/notes (paginated, locates the report note)",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/resource_label_events (paginated, route/timing mining)",
+      "GET /projects/:id/issues/:iid (state/closed_at, timing.closed)",
+      "GET /projects/:id/pipelines (ref filter, paginated, pipelines mining)",
+      "GET /projects/:id/pipelines/:id (per-pipeline duration)",
+      "GET /projects/:id/merge_requests/:iid/diffs (paginated, --remine-code, code mining for an mr-backed report — the REAL, non-collapsing count Task #525's rework switched to)",
+      "GET /projects/:id/merge_requests/:iid/commits (paginated, --remine-code, code mining commit count for an mr-backed report)",
+      "GET /projects/:id/repository/compare (--remine-code, code mining fallback only when the report carries no mr)",
+      "GET /projects/:id (--remine-code, default_branch, code mining fallback only when the report carries no mr)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — Task #491's own reverted coder.pat-first widening is deliberately never repeated here. Built directly on gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses, including its byte-safe post-write verify), never a second hand-rolled HTTP client — the one declared script in this family that reuses gitlab.cjs rather than hand-rolling its own apiCall, precisely so a mined-field correction goes through the identical applyMinedFieldsCorrection + persistReport pair report_correct_mined_fields.cjs's own handler calls.",
+    "reasonKind": "no-tool-possible",
+    "reason": "report_correct_mined_fields (the only tool that can correct a mined field on an already-finalized report) is a PER-REPORT MCP call, reachable only from an interactive Architect session. Task #493's own inventory recorded 28 corrections (route/timing/pipelines across gap classes 5/24/25/26 of Task #481's table) as exactly the 'no batch tool exists yet' repair cost those classes were left with — 28 hand-made MCP calls nobody could reproduce or re-run is the wrong shape, and #491 already set the precedent (a declared script the Architect runs, dry-run/--write split) one Task earlier. The same batching gap applies to the other GitLab-lab projects carrying the identical gap shape (kekrop-framework, dashboard, dnd-helper) — this script takes --host/--project as arguments and an explicit --task iid list rather than sweeping, precisely so it runs against any of them without a project-specific fork.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/apply-token-split-averages.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated, full-project corpus scan)",
+      "GET /projects/:id/issues/:iid/notes (paginated, locates each report note)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution and the same reasoning as remine-report-fields.cjs's own declared entry (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab indirectly, through tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and persists through the identical applyTokenSplitAverageCorrection + persistReport pair, mirroring remine-report-fields.cjs's own applyMinedFieldsCorrection + persistReport shape for the one field class that tool cannot reach (dispatches[]'s flat token-split fields, never a mined top-level field).",
+    "reasonKind": "no-tool-possible",
+    "reason": "No MCP tool can write dispatches[]'s six token-split fields onto an ALREADY-FINALIZED report at all: report_patch_dispatch refuses outright once draft=false (its own declared behaviour), and report_correct_dispatch_entry only ever touches role/kind/model, never the token split (tools/lib/report-schema.cjs's own DISPATCH_ENTRY_CORRECTION_FIELDS). Task #508's own user decision (Issue #480's residual, reversing decision №23 for one named batch) needed exactly this write, across three different GitLab-lab projects (agent-core, dnd-helper, kekrop-framework) — this script takes --host/--project/--target as arguments rather than sweeping, the same shape remine-report-fields.cjs already established for the identical cross-project need.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/fix-pipeline-kind-and-code.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues/:iid/notes (paginated, locates the report note)",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/resource_label_events (paginated, mineReportFields's own route/timing mining)",
+      "GET /projects/:id/issues/:iid (state/closed_at, timing.closed)",
+      "GET /projects/:id/merge_requests/:iid/discussions (paginated, review/qa mining, only when the report carries an mr)",
+      "GET /projects/:id/pipelines (ref filter, paginated, pipelines mining)",
+      "GET /projects/:id/pipelines/:id (per-pipeline duration)",
+      "GET /projects/:id/merge_requests/:iid/diffs (paginated, code mining for an mr-backed report — the REAL, non-collapsing count Task #526 switched mineReportFields itself to)",
+      "GET /projects/:id/merge_requests/:iid/commits (paginated, code mining commit count for an mr-backed report)",
+      "GET /projects/:id/repository/compare (from/to, code mining fallback only when the report carries no mr)",
+      "GET /projects/:id (default_branch, code mining fallback only when the report carries no mr)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution as remine-report-fields.cjs's own declared entry, for the identical reason (Task #491's reverted coder.pat-first widening never repeated). Reaches GitLab indirectly, through tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated PLUS tools/lib/report-mining.cjs's own mineReportFields orchestrator — the SAME function report_finalize.cjs's handler calls, unchanged — never a second mining implementation, and persists through the identical applyMinedFieldsCorrection + persistReport pair report_correct_mined_fields.cjs's own handler calls.",
+    "reasonKind": "no-tool-possible",
+    "reason": "The identical per-report batching gap remine-report-fields.cjs's own declared entry already states, widened to two detection triggers that tool's own narrower pipelinesNeedsRemining() does not cover: an out-of-enum pipelines[].kind (Task #508 Part 2, checked against the live pipelines API rather than assumed) and a null code.files_changed (Task #508 Part 3, kekrop-framework #243 — code was previously never re-mined by any repair script at all, only pipelines[].seconds was). report_correct_mined_fields remains the only tool that can correct a mined field on an already-finalized report, and it is a per-report, interactive-session-only MCP call — this script exists for the same cross-project, no-batch-tool-yet reason, and reuses mineReportFields's own already-fixed MR-backed code path (agent-core Task #487, moved off repository/compare entirely onto the MR's own /diffs+/commits by Task #526) rather than re-deriving it.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/measure-shadowed-report-notes.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "GET /groups/:id/projects (include_subgroups=true, paginated, group mode project discovery)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution as remine-report-fields.cjs's own declared entry, for the identical reason (Task #491's reverted coder.pat-first widening never repeated here). Built directly on tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and locates/reads each note through the identical listNotes (tools/lib/notes.cjs) + extractReport (tools/lib/report-schema.cjs) pair findReportNote itself calls — never a second, hand-rolled schema detector. Read-only, unconditionally: this script makes no POST/PUT/PATCH/DELETE call anywhere in its own source.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Same bulk-sweep reasoning as tooling/inventory-report-gaps.cjs's own declared entry: report_get/comments_list cover ONE Task's notes at a time for an in-session caller, but this Task's own measurement needs EVERY note on EVERY Task-type work item across a whole GitLab group in one pass, checking each one against extractReport() individually (never stopping at the first or newest match the way findReportNote itself deliberately does) — no MCP tool batches that, and none could without abandoning findReportNote's own single-note contract.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/detect-timing-closed-drop.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution as remine-report-fields.cjs's own declared entry, for the identical reason (Task #491's reverted coder.pat-first widening never repeated here). Built directly on tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and locates/reads each note through the identical listNotes (tools/lib/notes.cjs) + findReportNote (tools/lib/report-schema.cjs) pair every sibling script in this family already uses — never a second, hand-rolled note scanner. Read-only, unconditionally: this script makes no POST/PUT/PATCH/DELETE call anywhere in its own source.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Task #531's own sizing pass: is a corrections[] entry's own from.timing.closed ever present while the report's CURRENT timing carries no closed at all (the CARRY_FORWARD_MERGE_KEYS gap the Reviewer asked about for timing, established unreachable through every live mining caller but sized here regardless, per this Task's own instruction)? report_get covers one Task at a time for an in-session caller; this needs every already-finalized report on the whole project swept and diffed against its own correction history in one pass — no MCP tool batches that, the identical cross-Task sweep gap remine-report-fields.cjs/measure-shadowed-report-notes.cjs already declare for their own reasons.",
+    "trackedBy": null
   }
 ]
 ```
@@ -965,8 +1186,16 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
+  **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
+  being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing
+  ran at all: those three release commits (`4c419c5`, `043bd06`, `cf57a51`) touch `README.md` and
+  `adoption/` only (measured by reading each commit's own diff), and this file's own history carries no
+  edit to this list across any of them. "It ran but nobody wrote it down" is unsupported by anything in
+  the repository, so no entry is invented for those three cuts — the honest record is their absence.
+  The `v2.0.15` 09-05 entry above is the Architect's own re-check, via `project_settings_get` +
+  `protected_tags_list`: every value below matched.
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`
     is truthful here rather than unconditionally `true`.
@@ -981,6 +1210,51 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   §12 step 2) — a Maintainer can flip either toggle at any time. The fourth (default-branch-tip) entry
   needs no re-check: it stays "not enforceable, checked by hand" until this project migrates to a host
   offering merged-results pipelines/merge trains.
+
+**Format (since Task #523): the values a human re-check above is expected to find are ALSO a DECLARED
+FIELD block below, never only prose** — the exact trap the paragraph above just documented (a re-check
+that stopped being appended, three cuts running with no record at all) is what a human-only discipline
+always eventually produces. `scripts/check-merge-gate-legs.cjs` parses the fenced block below ONLY,
+never the surrounding prose, and compares it, field by field, to what the live GitLab host actually
+answers — the same FIELDS-NEVER-PROSE discipline §4's own `ci-job-facts` block already established, and
+the same self-test-first discipline `scripts/contract-check.cjs` already established for a check that
+needs a live call. Full model, including the CREDENTIAL COVERAGE measurement below: that script's own
+header.
+
+```merge-gate-legs
+{
+  "merge_method": "merge",
+  "squash_option": "default_off",
+  "remove_source_branch_after_merge": true,
+  "only_allow_merge_if_pipeline_succeeds": false,
+  "only_allow_merge_if_all_discussions_are_resolved": true,
+  "default_branch": "master",
+  "protectedTags": [
+    { "pattern": "v*", "createAccessLevels": [30] }
+  ]
+}
+```
+
+* **CI:** the `check-merge-gate-legs` job (stage `publish`, same `tag`/`chore/release-vX.Y.Z` rules and
+  `$CI_PROJECT_ID == "3"` guard as `contract-check`, §4's `ci-job-facts` block) runs
+  `node scripts/check-merge-gate-legs.cjs --host <host> --project kekrop-lab/agent-core/instructions`
+  against the live host on every `vX.Y.Z` tag / release-branch pipeline, reusing `CONTRACT_CHECK_TOKEN`
+  (§9 below) — no new CI/CD variable was provisioned; the two GET calls this script makes are read-only
+  and `CONTRACT_CHECK_TOKEN` already carries `read_api`.
+* **Credential coverage was MEASURED, not assumed, this Task (#523) — field-notes.md §6.** From a
+  `kekrop-coder` MCP session (Developer/30, strictly ABOVE `CONTRACT_CHECK_TOKEN`'s own Reporter role):
+  `protected_branches_list` (`GET projects/3/protected_branches`) succeeded; `protected_tags_list`
+  (`GET projects/3/protected_tags`) returned a bare `403 Forbidden` at that SAME Developer level. Since
+  Reporter sits below Developer, this project's own `CONTRACT_CHECK_TOKEN` is expected to hit the
+  identical floor on the `protectedTags` leg above — the checker still attempts that call on every run
+  (never a hardcoded skip) and names it `NOT_COVERED:` in its own output when it 403s, rather than
+  silently dropping it or treating it as a divergence; the `merge_method`/`squash_option`/... leg (plain
+  `GET /projects/:id`) carries no such measured floor, but the checker applies the identical
+  measure-don't-assume treatment to it too. This script was not run live from this Coder session (no
+  session-reachable path to `CONTRACT_CHECK_TOKEN` itself — Architect-only, `field-notes.md` §6, the
+  identical "not session-reachable" fact §9 below already records for `contract-check.cjs`'s own
+  credential); its first live proof of work is the `check-merge-gate-legs` job's own first tag/
+  release-branch pipeline run.
 
 ## 6. Document set of record (`workflow.md` §8)
 
@@ -1111,6 +1385,11 @@ rules-not-rationale split).
     PAT-file fallback.** Confirmed by running it live (`--host`/`--project`, `GITLAB_TOKEN` unset): the
     offline self-test still runs (86 cases, no network), then `ERROR: GITLAB_TOKEN is not set (required
     for a live run; pass --self-test-only to skip live checks).`, exit 1.
+  * `scripts/check-merge-gate-legs.cjs` (§5, Task #523) — `CONTRACT_CHECK_TOKEN` (above, shared with
+    `contract-check.cjs`; no new variable provisioned). **Not session-reachable — no PAT-file fallback.**
+    Confirmed the identical way: the offline self-test still runs (13 cases, no network), then
+    `ERROR: GITLAB_TOKEN is not set (required for a live run; pass --self-test-only to skip live
+    checks).`, exit 1, with `--host`/`--project` given and `GITLAB_TOKEN` unset.
   * `tooling/closing-keyword-guard.sh` (`hybrid`) — the CI job (`closing-keyword-guard`, §4) passes
     `--commit-channel-only` and reaches no credential at all; the MR title/description channel it
     deliberately does NOT scan in CI (§4's own "not wired" note) is a separate invocation shape, the
@@ -1126,6 +1405,12 @@ rules-not-rationale split).
     `/sync-instructions` work as the shipped local counterpart of the CI "sync-instructions" button (the
     Task's own text). Deliberate, not accidental; not exercised destructively here (a real, non-dry-run
     invocation clones agent-core, pushes a branch and opens an MR against this project's own tracker).
+  * `tooling/pipeline-wait.sh` (`agent-facing`, #497) — resolves `GITLAB_TOKEN` env var, falling back to
+    the identical `architect.pat`/`agent.pat` resolution (own header, "GITLAB_TOKEN"), the SAME order as
+    `merge-gate-legs.sh`/`milestone-reconcile.sh` above — deliberately NOT widened to try `coder.pat` or
+    any other role's PAT first (a prior attempt to widen this exact resolution order, #491, was tried and
+    reverted as a defect). **Session-reachable by design** — this is the Architect's own tool, launched as
+    a background process between a merge and its pipeline going green; never wired into any CI job.
   * `tooling/instructions-drift.sh` (`hybrid`) and `tooling/check-hooks-wired.cjs` (`ci-only`) —
     **neither authenticates with anything at all**: both are pure local file/hash/JSON checks with no
     network call, so there is no credential boundary to close for either. Confirmed for the latter by
@@ -1172,3 +1457,78 @@ rules-not-rationale split).
     `v1.4.0`, `v1.5.0`, `v1.6.0`).
   * **patch** — wording/comments/doc actualization only, no vendored-file-set or consumer-behavior
     change (`v1.3.1`, `v1.3.2`, `v1.5.1`).
+
+## 10. MCP GitLab server diagnostics — logging (`docs/mcp-gitlab.md`, Task #498)
+
+Not a `workflow.md`-mapped section — a project coordinate for the two diagnostic surfaces
+`tooling/mcp-gitlab/supervisor.cjs` (the wrapper `.mcp.json` now launches, replacing a direct `node
+server.cjs`) and `tooling/mcp-gitlab/call-journal.cjs` (wired into `server.cjs`'s own `handleToolsCall`)
+write. Full mechanism, rationale and proofs: `docs/mcp-gitlab.md`'s "Diagnostics" section — only the
+coordinate values themselves are recorded here, per this file's own "no process prose" rule.
+
+* **Log directory:** `.claude/logs/mcp-gitlab/`, relative to the launching session's own project root
+  (main checkout or a dispatched worktree alike) — override with `MCP_GITLAB_LOG_DIR`. **Git-ignored**
+  (`.gitignore`'s `/.claude/logs/` entry).
+* **Files, per role:** `<role>-supervisor.log` (the wrapper's captured, redacted child stderr plus its
+  exit code/termination signal) and `<role>-journal.log` (one JSON line per `tools/call`: tool, server,
+  role, outcome, reason, durationMs).
+* **Rotation cap (`tooling/mcp-gitlab/bounded-log.cjs`):** 256 KiB per file, 5 files kept — a 1.25 MiB
+  ceiling per stream, 2.5 MiB per role, a fixed **17.5 MiB worst case** across the seven roles this
+  project provisions. Proven by an oracle that writes past it (`tests/mcp-gitlab-bounded-log.test.sh`),
+  not asserted in prose.
+* **No secret reaches either log — two separate mechanisms, each covering a different case (never
+  restated here in full; see `docs/mcp-gitlab.md`'s "Diagnostics" section for the boundary between
+  them).** This project's own PAT is never in `process.env` (`gitlab.cjs`'s "Token custody" — it lives
+  only in a closure) and is kept out of both logs by that module's own `scrubDeep`/`scrubError` at the
+  point an error is constructed, proven by `tests/mcp-gitlab-client.test.sh`. `tooling/mcp-gitlab/log-redact.cjs`
+  covers the disjoint case — a secret-shaped value actually SITTING in `process.env` (this project's
+  own CI/CD-style tokens, §4/§9, never the PAT) — any key matching
+  `token|secret|password|credential|private[-_]?key|\bpat\b` is never written verbatim to either log,
+  proven by `tests/mcp-gitlab-bounded-log.test.sh`, `tests/mcp-gitlab-supervisor.test.sh` and
+  `tests/mcp-gitlab-call-journal.test.sh`.
+* **Launch command:** this project's own `.mcp.json` (source-tree path, no `.claude/` prefix, this
+  project's one deliberate self-re-vendor exception — §1/`docs/mcp-gitlab.md`'s "Registration") now names
+  `tooling/mcp-gitlab/supervisor.cjs`, not `tooling/mcp-gitlab/server.cjs` directly, for all seven role
+  entries — `bootstrap.sh`'s own generated default for an ordinary consumer changed the same way
+  (`.claude/tooling/mcp-gitlab/supervisor.cjs`).
+* **A third diagnostic surface, since Task #527: Node's own fatal-error report — with a real limit,
+  stated here rather than left as a test-provenance footnote.** The ONE non-zero child exit this
+  project ever recorded (`code=3221226505`/`0xC0000409`, `signal=none`, no stderr at all) left nothing
+  beyond that bare exit code behind — `tooling/mcp-gitlab/report-guard.cjs`'s `computeReportExecArgv()`
+  now has `supervisor.cjs` spawn the child with `--report-on-fatalerror` and
+  `--report-directory=<the same log directory above>` on its own argv (plus
+  `--report-exclude-env`/`--report-exclude-network` whenever this process's own Node recognizes them —
+  checked via `process.allowedNodeEnvironmentFlags`, never assumed). **This reliably covers a genuine
+  V8-level fatal error** (a heap OOM, an engine-detected stack overflow, an internal V8 CHECK — proven,
+  not merely asserted: `tests/mcp-gitlab-supervisor.test.sh`'s own scenario 8 forces a real child process
+  into a genuine heap OOM via `MCP_GITLAB_SUPERVISOR_CHILD_EXTRA_ARGV=--max-old-space-size=16` and asserts
+  a `report.<timestamp>.<pid>.<seq>.json` file actually lands in that same directory). **It does NOT
+  reliably cover a bare-abort-shaped crash** — and `0xC0000409` is
+  itself Node's documented Windows exit code for a bare `process.abort()`/CRT fail-fast, the same code a
+  genuine V8 FatalError leaves too except that a V8 FatalError also prints a stderr line first, which
+  this project's own recorded crash did not: the missing stderr line is itself evidence this Task's
+  originating incident was most likely the bare-abort shape, not the V8-detected one.
+  `process.abort()`/CRT fail-fast bypasses Node's own OnFatalError path entirely (verified empirically,
+  twice, on this platform — `docs/mcp-gitlab.md`'s own "A third surface" section has the full detail),
+  and a host OOM-kill/`SIGKILL` never runs any Node handler at all either way. **For that likely shape of
+  recurrence, the timestamped, pid-paired log lines below are the only guaranteed surface — the report
+  is a bonus for the subset of fatal errors Node's own engine detects, not a substitute for the log
+  lines.** **Filename carries no role** — the directory is shared across every role's own supervisor,
+  unlike `<role>-supervisor.log`/`<role>-journal.log`; a report is distinguished by its own embedded pid
+  and timestamp instead.
+* **Report retention (`report-guard.cjs`'s `sweepReportDir()`, run once at supervisor startup AND once
+  per child exit — the startup sweep is what redacts a report a prior, unsupervised-exit session left
+  behind unredacted, since the exit-time sweep never ran for it): 20 files, 5 MiB
+  combined, whichever cap is hit first — newest-first by mtime, oldest deleted beyond either cap.** A
+  fatal report is one file per crash, not an append-only stream `bounded-log.cjs`'s byte-rotation model
+  already covers, so it needed its own cap rather than inheriting that one; this is what stops a crash
+  loop from filling the disk with reports. Proven by an oracle that writes past it
+  (`tests/mcp-gitlab-report-guard.test.sh`), not asserted in prose.
+* **No secret reaches the report either — same `log-redact.cjs` pass, applied unconditionally on top of
+  the CLI flags above, not only when they are unavailable.** `sweepReportDir()` redacts every report
+  file's own content the moment it sweeps it (`--report-exclude-env` only strips the report's
+  `environmentVariables` object, not its `commandLine`/native-stack sections — see `report-guard.cjs`'s
+  own header for why redaction runs regardless of whether the CLI flags were available). Proven at the
+  unit level (`tests/mcp-gitlab-report-guard.test.sh`) and, together with the pid-paired timestamped
+  supervisor-log lines gap 1/2 above prove, at the process level
+  (`tests/mcp-gitlab-supervisor.test.sh`).

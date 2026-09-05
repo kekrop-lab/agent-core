@@ -32,6 +32,12 @@
 #   4. mr_create/mr_update draft-only narrowing: refused without draft:true.
 #   5. mr_label_verify add-only narrowing: refused on action:"remove", even
 #      for the role's own, otherwise-valid approval label.
+#   5b. #516: review::not-applicable (the Architect-only merge-gate carve-out
+#      alongside review::approved) is refused for Reviewer AND QA via the
+#      SAME narrowApprovalLabelOnly function (neither maps to it in
+#      APPROVAL_LABEL_BY_ROLE), refused for Coder via the plain default-deny
+#      path (mr_label_verify is not on its matrix at all), and allowed for
+#      the Architect (FULL_ACCESS_ROLES bypasses narrowing entirely).
 #   6. UPDATED, #335 (replacing #334 rework r1's "deliberately NOT wired"
 #      holding position — reversed for THIS rule specifically):
 #      mr_thread_resolve's own-thread-only narrowing (narrowResolveOwnThreadOnly)
@@ -269,6 +275,34 @@ assert_contains "narrowing: reviewer add-only refusal names the narrowing rule" 
 run_cli qa mr_label_verify '{"action":"remove","label":"qa::passed"}'
 assert_contains "narrowing: qa refused removing its own approval label" '"ok":false' "$CLI_OUT"
 assert_contains "narrowing: qa add-only refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+
+# =====================================================================
+# 5b. #516: review::not-applicable is the Architect-only carve-out
+#    narrowApprovalLabelOnly must keep off Reviewer AND QA — neither maps to
+#    it in APPROVAL_LABEL_BY_ROLE, so it is refused for both exactly like any
+#    other label that is not the calling role's own (this is the SAME
+#    narrowing function as section 1/5 above, exercised against a THIRD
+#    label neither role may ever add). Coder has no mr_label_verify entry on
+#    its matrix at all, so it hits the plain default-deny path, never the
+#    narrowing function — both refusal paths are exercised so a future
+#    change wiring mr_label_verify onto Coder's own matrix (which would
+#    skip this narrowing function) is caught here too. Architect bypasses
+#    ROLE_TOOL_MATRIX/narrowing entirely (FULL_ACCESS_ROLES) and is allowed.
+# =====================================================================
+run_cli reviewer mr_label_verify '{"action":"add","label":"review::not-applicable"}'
+assert_contains "narrowing: reviewer refused adding review::not-applicable" '"ok":false' "$CLI_OUT"
+assert_contains "narrowing: reviewer refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+
+run_cli qa mr_label_verify '{"action":"add","label":"review::not-applicable"}'
+assert_contains "narrowing: qa refused adding review::not-applicable" '"ok":false' "$CLI_OUT"
+assert_contains "narrowing: qa refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+
+run_cli coder mr_label_verify '{"action":"add","label":"review::not-applicable"}'
+assert_contains "coder: refused review::not-applicable (not on this role's matrix at all)" '"ok":false' "$CLI_OUT"
+assert_contains "coder: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect mr_label_verify '{"action":"add","label":"review::not-applicable"}'
+assert_contains "architect: allowed adding review::not-applicable (full access, unnarrowed)" '"ok":true' "$CLI_OUT"
 
 # =====================================================================
 # 6. ENFORCED (#335, replacing #334 rework r1's "not enforced" — see the
@@ -542,4 +576,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-permissions.test.sh cases passed (per-role allow+refuse, deny-by-default, mr-draft-only/mr-label-add-only/thread-resolve-own-thread narrowing enforced, handoff-own-Task permanently NOT enforced per #335, #257 and #254 read-tool/Architect-only-tool routing, ARCHITECT_ONLY_TOOLS consistency both directions, tool-modules-consistency real-inventory sweep)"
+echo "OK: all mcp-gitlab-permissions.test.sh cases passed (per-role allow+refuse, deny-by-default, mr-draft-only/mr-label-add-only/thread-resolve-own-thread narrowing enforced, review::not-applicable refused for reviewer/qa/coder and allowed for architect, handoff-own-Task permanently NOT enforced per #335, #257 and #254 read-tool/Architect-only-tool routing, ARCHITECT_ONLY_TOOLS consistency both directions, tool-modules-consistency real-inventory sweep)"

@@ -1,0 +1,313 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# pipeline-wait — blocks until ONE pipeline reaches a terminal state, then
+# exits. Its EXIT is meant to be the wake-up event an orchestrated run
+# otherwise lacks between "merged the branch" and "the pipeline went green":
+# `pipeline_get` (the MCP tool) answers instantly from whatever state the
+# pipeline is in right now, so polling it inside a turn never actually
+# waits for anything — it only spends round trips. Launching this script as
+# a background process and waiting for ITS exit gives a live agent a real
+# wake-up source instead of handing the turn back to a human to watch a
+# clock (the incident that motivated this script: the Architect reached a
+# CI wait with nothing to wake it, and stalled the run for the pipeline's
+# own duration until a human spoke next).
+#
+# What it does NOT do: it never merges anything, never mutates the
+# tracker, and never retries a pipeline. It waits and reports — those other
+# actions stay MCP-tool calls with their own gates (mr_merge,
+# pipeline_retry, ...).
+#
+# Usage:
+#   sh tooling/pipeline-wait.sh --host <base-url> --project <full-path-or-id> \
+#       (--pipeline-id <id> | --mr-iid <iid>) \
+#       [--timeout <seconds>] [--poll-interval <seconds>]
+#
+# Arguments:
+#   --host          required. Base GitLab URL, no trailing /api (e.g.
+#                   http://localhost:8929).
+#   --project       required. Full path (e.g. group/subgroup/project) or
+#                   numeric id — same convention as this directory's other
+#                   scripts (merge-gate-legs.sh, milestone-reconcile.sh).
+#   --pipeline-id   the pipeline to wait on, by numeric id. Mutually
+#                   exclusive with --mr-iid; exactly one of the two is
+#                   required.
+#   --mr-iid        resolve the pipeline to wait on as that MR's OWN head
+#                   pipeline (GET .../merge_requests/:iid, its
+#                   "head_pipeline" field) — read ONCE, at start, never
+#                   re-resolved mid-wait even if the MR's head pipeline
+#                   later changes out from under it. Refuses if the MR
+#                   carries no head pipeline at all.
+#   --timeout       optional, default 900 (15 minutes). Total seconds this
+#                   script may block before giving up and exiting with the
+#                   timeout code below — a waiter that can hang forever
+#                   replaces one stall with a worse one. Overridable per
+#                   call for a pipeline known to run long.
+#   --poll-interval optional, default 20 (seconds). How often the pipeline
+#                   is re-read while it stays non-terminal — deliberately
+#                   not sub-second: hammering the host gains nothing (a
+#                   pipeline run is measured in tens of seconds to minutes,
+#                   never less), and this value is the one a caller on a
+#                   slower or faster instance should actually tune.
+#
+#   GITLAB_TOKEN — a PAT with at least read/`api` scope on the target
+#   project. Keeps top priority: when a caller already exports it, that
+#   value is always used and the fallback below is never entered. When it
+#   is UNSET — the local slash-command path — this script resolves a PAT
+#   file itself, the SAME fallback tooling/merge-gate-legs.sh and
+#   tooling/milestone-reconcile.sh already use, and in the SAME order —
+#   deliberately NOT widened to try a different role's PAT first (a prior
+#   attempt to widen this exact resolution order was tried and reverted as
+#   a defect; this script is the Architect's own tool, the same as its two
+#   siblings just named, so it resolves architect.pat, never coder.pat):
+#   <main-worktree-root>/.claude/secrets/gitlab/architect.pat, falling back
+#   to agent.pat, with the main-worktree root found via `git rev-parse
+#   --path-format=absolute --git-common-dir` so a role dispatched into a
+#   linked worktree needs no PAT file copied into it either
+#   (field-notes.md §7). The fallback additionally fires ONLY when --host
+#   names the exact same GitLab instance as this checkout's own `origin`
+#   remote (scheme+host[:port]) — a PAT belongs to one instance, and
+#   reading one off disk to send at an arbitrary --host argument would leak
+#   it to a host it was never scoped for. Still fails fast with a clear
+#   message when neither an env var nor a same-host PAT file yields a
+#   token. Never pass it on the command line; export it, or inline it in
+#   front of the call. Sent as an HTTP header via a curl -K config read
+#   from stdin, never as a curl argument — argv is world-readable on the
+#   host (field-notes.md §7 — same mechanic as every other script in this
+#   directory).
+#
+# Read-only. Makes GET requests only.
+#
+# Exit code carries the outcome, and only the outcome — a caller that only
+# sees the exit code must be able to act correctly on it:
+#   0 - the pipeline reached the terminal status "success".
+#   1 - the pipeline reached a terminal status that is NOT "success"
+#       (failed, canceled, or skipped).
+#   2 - --timeout elapsed before the pipeline reached any terminal status
+#       at all (a DISTINCT code from 1: "still not known" is a different
+#       fact than "known and bad").
+#   3 - a usage error (bad or missing arguments) — nothing was ever
+#       queried.
+#   4 - a transport/API error (credential missing, host unreachable, MR
+#       carries no head pipeline, an unexpected HTTP status, ...) — the
+#       outcome itself could not be determined at all.
+# One meaningful line is printed at exit either way, naming the pipeline,
+# its terminal status (or "TIMEOUT"/the error) and the elapsed time — the
+# caller reads a notification, not a log.
+#
+# Classified agent-facing, Task #497 — launched as a background process by
+# the Architect (or a dispatched role acting on its behalf) between a merge
+# and the head pipeline it started; architect.pat/agent.pat local
+# slash-command resolution above; not wired into any CI job. See
+# docs/decisions/tooling-execution-contexts.md.
+# ---------------------------------------------------------------------------
+set -eu
+
+HOST=""
+PROJECT=""
+PIPELINE_ID=""
+MR_IID=""
+TIMEOUT=900
+POLL_INTERVAL=20
+
+usage() {
+  sed -n '/^# Usage:/,/^# Read-only\. Makes GET/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+  exit 3
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host) HOST="$2"; shift 2 ;;
+    --project) PROJECT="$2"; shift 2 ;;
+    --pipeline-id) PIPELINE_ID="$2"; shift 2 ;;
+    --mr-iid) MR_IID="$2"; shift 2 ;;
+    --timeout) TIMEOUT="$2"; shift 2 ;;
+    --poll-interval) POLL_INTERVAL="$2"; shift 2 ;;
+    -h|--help) usage ;;
+    *) echo "ERROR: unrecognized argument '$1'" >&2; usage ;;
+  esac
+done
+
+if [ -z "$HOST" ] || [ -z "$PROJECT" ]; then
+  echo "ERROR: --host and --project are both required" >&2
+  usage
+fi
+
+if [ -n "$PIPELINE_ID" ] && [ -n "$MR_IID" ]; then
+  echo "ERROR: --pipeline-id and --mr-iid are mutually exclusive - pass exactly one" >&2
+  usage
+fi
+if [ -z "$PIPELINE_ID" ] && [ -z "$MR_IID" ]; then
+  echo "ERROR: exactly one of --pipeline-id or --mr-iid is required" >&2
+  usage
+fi
+
+# Each numeric argument is validated as "digits only, then >0" rather than
+# handed straight to a numeric `-gt` test: an unquoted non-numeric value
+# (e.g. a typo) would otherwise fail `[ ... -gt ... ]` with a bare shell
+# syntax error instead of this script's own named ERROR message.
+if [ -n "$PIPELINE_ID" ]; then
+  case "$PIPELINE_ID" in
+    *[!0-9]*) echo "ERROR: --pipeline-id must be a positive integer, got '$PIPELINE_ID'" >&2; usage ;;
+  esac
+  [ "$PIPELINE_ID" -gt 0 ] || { echo "ERROR: --pipeline-id must be a positive integer, got '$PIPELINE_ID'" >&2; usage; }
+fi
+if [ -n "$MR_IID" ]; then
+  case "$MR_IID" in
+    *[!0-9]*) echo "ERROR: --mr-iid must be a positive integer, got '$MR_IID'" >&2; usage ;;
+  esac
+  [ "$MR_IID" -gt 0 ] || { echo "ERROR: --mr-iid must be a positive integer, got '$MR_IID'" >&2; usage; }
+fi
+case "$TIMEOUT" in
+  *[!0-9]*|'') echo "ERROR: --timeout must be a positive integer (seconds), got '$TIMEOUT'" >&2; usage ;;
+esac
+case "$POLL_INTERVAL" in
+  *[!0-9]*|'') echo "ERROR: --poll-interval must be a positive integer (seconds), got '$POLL_INTERVAL'" >&2; usage ;;
+esac
+if [ "$TIMEOUT" -le 0 ] || [ "$POLL_INTERVAL" -le 0 ]; then
+  echo "ERROR: --timeout and --poll-interval must both be greater than zero" >&2
+  usage
+fi
+
+if [ -z "${GITLAB_TOKEN:-}" ]; then
+  # No env var - the local slash-command path. Resolve a PAT file ourselves,
+  # the same fallback and same same-host gate tooling/merge-gate-legs.sh
+  # already uses (see this file's own header, "GITLAB_TOKEN"): a PAT
+  # belongs to exactly one GitLab instance, so reading one off disk and
+  # sending it to an arbitrary --host argument would leak a
+  # this-instance-only credential to a host it was never scoped for.
+  host_of() {
+    case "$1" in
+      http://*|https://*) : ;;
+      *) return 1 ;;
+    esac
+    _ho_scheme="${1%%://*}"
+    _ho_rest="${1#*://}"
+    case "$_ho_rest" in
+      */*) _ho_authority="${_ho_rest%%/*}" ;;
+      *) _ho_authority="$_ho_rest" ;;
+    esac
+    _ho_authority="${_ho_authority#*@}"
+    printf '%s://%s' "$_ho_scheme" "$_ho_authority"
+  }
+
+  GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  if [ -n "$GIT_COMMON_DIR" ]; then
+    ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+    TARGET_HOST_ID="$(host_of "$HOST" 2>/dev/null || true)"
+    ORIGIN_HOST_ID="$(host_of "$ORIGIN_URL" 2>/dev/null || true)"
+    if [ -n "$ORIGIN_HOST_ID" ] && [ -n "$TARGET_HOST_ID" ] && [ "$ORIGIN_HOST_ID" = "$TARGET_HOST_ID" ]; then
+      SECRETS_DIR="$(dirname "$GIT_COMMON_DIR")/.claude/secrets/gitlab"
+      if [ -f "$SECRETS_DIR/architect.pat" ]; then
+        GITLAB_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/architect.pat")"
+      elif [ -f "$SECRETS_DIR/agent.pat" ]; then
+        GITLAB_TOKEN="$(tr -d '\r\n' < "$SECRETS_DIR/agent.pat")"
+      fi
+    fi
+  fi
+fi
+
+TOKEN="${GITLAB_TOKEN:-}"
+[ -n "$TOKEN" ] || {
+  echo "ERROR: GITLAB_TOKEN is not set, and no PAT file was found." >&2
+  echo "       CI: export GITLAB_TOKEN (a PAT with at least read/api scope)." >&2
+  echo "       Local: place a PAT with the same scope at" >&2
+  echo "       <main-worktree-root>/.claude/secrets/gitlab/architect.pat (or agent.pat)," >&2
+  echo "       or export GITLAB_TOKEN yourself before running this script." >&2
+  exit 4
+}
+
+HOST_TRIMMED="${HOST%/}"
+PROJECT_ENC="$(printf '%s' "$PROJECT" | sed 's#/#%2F#g')"
+
+WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/pipeline-wait.$$)"
+[ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
+trap 'rm -rf "$WORK_DIR"' EXIT
+MR_BODY_FILE="$WORK_DIR/mr.json"
+PIPELINE_BODY_FILE="$WORK_DIR/pipeline.json"
+
+# The PAT is handed to curl through a config read from STDIN, never as an
+# argument: argv is world-readable on the host (`ps -ef`,
+# /proc/<pid>/cmdline). Same rule and same mechanic as every other script in
+# this directory (e.g. tooling/milestone-reconcile.sh's curl_auth()).
+curl_auth() {
+  printf 'header = "PRIVATE-TOKEN: %s"\n' "$TOKEN" | curl -K - "$@"
+}
+
+# Extracts a top-level "key":"..." JSON string value, respecting embedded
+# escaped quotes/backslashes. Prints "" when the key is absent or null.
+extract_json_str() {
+  KEY="$2"
+  printf '%s' "$1" | grep -oE "\"${KEY}\":\"(\\\\.|[^\"\\\\])*\"" | head -1 \
+    | sed "s/^\"${KEY}\"://; s/^\"//; s/\"\$//"
+}
+
+# Resolves the head pipeline id off a merge_requests/:iid response body,
+# never re-derived from anything else. GitLab reports "head_pipeline":null
+# (never an absent key) when the MR has no pipeline of its own - that shape
+# is checked for explicitly rather than treated the same as a malformed
+# response.
+resolve_head_pipeline_id() {
+  case "$1" in
+    *'"head_pipeline":null'*) return 1 ;;
+  esac
+  HP_BLOCK="$(printf '%s' "$1" | grep -oE '"head_pipeline":\{[^}]*\}' || true)"
+  [ -n "$HP_BLOCK" ] || return 1
+  printf '%s' "$HP_BLOCK" | grep -oE '"id":[0-9]+' | head -1 | sed 's/^"id"://'
+}
+
+if [ -n "$MR_IID" ]; then
+  HTTP_CODE="$(curl_auth -sS -o "$MR_BODY_FILE" -w '%{http_code}' \
+    "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/merge_requests/$MR_IID")"
+  if [ "$HTTP_CODE" != "200" ]; then
+    echo "ERROR: GET merge_requests/$MR_IID failed with HTTP $HTTP_CODE" >&2
+    cat "$MR_BODY_FILE" >&2
+    exit 4
+  fi
+  MR_JSON="$(cat "$MR_BODY_FILE")"
+  PIPELINE_ID="$(resolve_head_pipeline_id "$MR_JSON" || true)"
+  if [ -z "$PIPELINE_ID" ]; then
+    echo "ERROR: MR !$MR_IID has no head pipeline reported - nothing to wait on." >&2
+    exit 4
+  fi
+fi
+
+START_EPOCH="$(date +%s)"
+POLL_COUNT=0
+
+while :; do
+  POLL_COUNT=$((POLL_COUNT + 1))
+  HTTP_CODE="$(curl_auth -sS -o "$PIPELINE_BODY_FILE" -w '%{http_code}' \
+    "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/pipelines/$PIPELINE_ID")"
+  if [ "$HTTP_CODE" != "200" ]; then
+    echo "ERROR: GET pipelines/$PIPELINE_ID failed with HTTP $HTTP_CODE" >&2
+    cat "$PIPELINE_BODY_FILE" >&2
+    exit 4
+  fi
+  PIPELINE_JSON="$(cat "$PIPELINE_BODY_FILE")"
+  STATUS="$(extract_json_str "$PIPELINE_JSON" status)"
+  if [ -z "$STATUS" ]; then
+    echo "ERROR: pipeline $PIPELINE_ID response carried no status field" >&2
+    exit 4
+  fi
+
+  NOW_EPOCH="$(date +%s)"
+  ELAPSED=$((NOW_EPOCH - START_EPOCH))
+
+  case "$STATUS" in
+    success)
+      echo "OK: pipeline $PIPELINE_ID (project $PROJECT) reached terminal status \"success\" after ${ELAPSED}s ($POLL_COUNT poll(s))."
+      exit 0
+      ;;
+    failed|canceled|skipped)
+      echo "FAILED: pipeline $PIPELINE_ID (project $PROJECT) reached terminal status \"$STATUS\" after ${ELAPSED}s ($POLL_COUNT poll(s))."
+      exit 1
+      ;;
+  esac
+
+  if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
+    echo "TIMEOUT: pipeline $PIPELINE_ID (project $PROJECT) still \"$STATUS\" after ${ELAPSED}s (timeout ${TIMEOUT}s, $POLL_COUNT poll(s))." >&2
+    exit 2
+  fi
+
+  sleep "$POLL_INTERVAL"
+done

@@ -29,9 +29,56 @@
  * whole call, naming exactly that leg (`rule`) and the reason — nothing is
  * un-drafted and nothing is merged unless every applicable leg already
  * passed. Legs are evaluated in a fixed order (state, pipeline, approval,
- * unresolved threads, closing keywords, sha) and the first failure refuses
- * immediately; this is "each leg checked in isolation" from this Task's own
- * Oracle line, not "every leg batch-reported at once".
+ * not-applicable-diff, unresolved threads, closing keywords, sha) and the
+ * first failure refuses immediately; this is "each leg checked in isolation"
+ * from this Task's own Oracle line, not "every leg batch-reported at once".
+ *
+ * REVIEW::NOT-APPLICABLE — CHECKED, NEVER TAKEN ON TRUST (#516). The
+ * approval leg accepts EITHER `policy.APPROVAL_LABEL_BY_ROLE.reviewer`
+ * (review::approved) OR `policy.REVIEW_NOT_APPLICABLE_LABEL`
+ * (review::not-applicable) — the Architect-only carve-out for a
+ * measurement-only MR, where the entire value of the diff is a measurement
+ * no independent re-run could add anything to
+ * (`.claude/workflow_overrides.md` §6/§11). Honouring the second label on
+ * trust would make it a self-signed waiver of the merge gate, so whenever it
+ * is the label actually satisfying this leg (review::approved absent),
+ * mr_merge ADDITIONALLY compares the MR's own changed paths — mined the same
+ * way `report-mining.cjs`'s own `code` field is, from `mr.diff_refs.base_sha`/
+ * `head_sha` via `GET .../repository/compare`, never the branch name (stays
+ * correct after the branch is deleted post-merge) — against
+ * `REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES`/`_EXACT` below, and refuses, naming
+ * the first offending path, the moment one is found under `tooling/`,
+ * `core/`, `stack/`, or is `bootstrap.sh` itself. A measurement MR
+ * legitimately carries only records produced by running existing scripts —
+ * a baseline file, a measured population under `docs/`, the MR's own text —
+ * so this check is what keeps the label from becoming a general escape
+ * hatch. These are THIS repository's own directories (agent-core dogfoods
+ * its own tooling, `AGENTS.md` Part 2 §1) — a shipped default hardcoded the
+ * identical way `DEFAULT_REVENDOR_BRANCH_PATTERN` above already is, not a
+ * per-project config choice.
+ *
+ * TRUNCATION DEFENSE ON `repository/compare` (#516 rework r1). GitLab's own
+ * compare endpoint reports no "overflow"/truncation flag of its own (unlike
+ * `GET /merge_requests/:iid/changes`, which does) — a sufficiently large
+ * diff can be silently cut down to fewer files than were actually changed,
+ * and a path under `tooling/`/`core/`/`stack/` could land past that cut,
+ * making this leg wrongly report "clean". Before trusting `cmp.diffs` as
+ * exhaustive, this leg cross-checks `diffs.length` against the MR's own
+ * `changes_count` (a field already live on the single-GET MR resource this
+ * tool fetches earlier — `contract-check.cjs`'s own `rest-merge-request`
+ * contract point live-verifies it is present there, never guessed) and
+ * refuses the leg outright if the two disagree, if `changes_count` itself
+ * is missing, or if it reports GitLab's own overflow shape (a trailing
+ * "+", e.g. "1000+") — the one case where GitLab admits it stopped
+ * counting. This is the ONLY thing standing between "genuinely
+ * unspoofable" and a silent bypass on a large enough MR, so it refuses
+ * rather than guesses whenever the count cannot be confirmed.
+ *
+ * Footnote (Task #524): `diffs[]` entries also carry their own
+ * `collapsed`/`too_large` flags (Task #524, `report-mining.cjs`'s
+ * `diffBodyOmitted`) — irrelevant to this leg's own file-count check, but
+ * the earlier claim above ("no flag of its own") is incomplete without this
+ * pointer.
  *
  * SOURCE-BRANCH REMOVAL AND LOCAL GIT CLEANUP ARE REPORTED, NEVER PERFORMED
  * (Out of scope: "Anything git-side": the remote branch
@@ -84,6 +131,20 @@ function containsNul(value) {
   return typeof value === 'string' && value.indexOf(NUL) !== -1;
 }
 
+// #516: the "executable logic" surface review::not-applicable's own check
+// refuses a diff touching — see this module's own header. A path prefix
+// check, not a glob library: this project's own path separator is always
+// "/" (GitLab's REST/GraphQL responses, never a local filesystem path).
+const REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES = ['tooling/', 'core/', 'stack/'];
+const REVIEW_NOT_APPLICABLE_LOGIC_EXACT = ['bootstrap.sh'];
+
+/** True when `p` (a diff's own new_path/old_path) is executable logic review::not-applicable may never skip past. */
+function pathTouchesLogic(p) {
+  if (typeof p !== 'string' || p === '') return false;
+  if (REVIEW_NOT_APPLICABLE_LOGIC_EXACT.includes(p)) return true;
+  return REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES.some((prefix) => p.startsWith(prefix));
+}
+
 function refusal(rule, reason, extra) {
   const payload = Object.assign({ rule, reason }, extra || {});
   return { isError: true, content: [{ type: 'text', text: `ERROR: mr_merge refused (${rule}): ${reason}\n${JSON.stringify(payload)}` }] };
@@ -92,15 +153,20 @@ function refusal(rule, reason, extra) {
 module.exports = {
   name: 'mr_merge',
   description:
-    'The merge gate as one refusable call (Architect-only): checks head pipeline green, review::approved (and ' +
-    'qa::passed when requireQaPassed:true), zero unresolved threads COUNTED (never blocking_discussions_resolved), ' +
-    'no closing keyword in the MR title/description or any commit message in the range, and an explicit full ' +
-    'sha read from the MR itself — then un-drafts (if needed) and merges, all inside one call. The review::approved ' +
-    'and qa::passed legs are skipped for a re-vendor MR (source branch matching policy.cjs\'s ' +
-    'DEFAULT_REVENDOR_BRANCH_PATTERN) — a bootstrap.sh/apply.sh vendor diff has no reviewer to earn the label from, ' +
-    'and hand-adding it would sign "reviewed" on a diff nobody reviewed; every other leg still applies to it. ' +
-    'Refuses naming the first failing leg; nothing is mutated unless every applicable leg already passed. ' +
-    'Source-branch removal and local git cleanup are reported, never performed.',
+    'The merge gate as one refusable call (Architect-only): checks head pipeline green, review::approved OR ' +
+    'review::not-applicable (and qa::passed when requireQaPassed:true), zero unresolved threads COUNTED (never ' +
+    'blocking_discussions_resolved), no closing keyword in the MR title/description or any commit message in the ' +
+    'range, and an explicit full sha read from the MR itself — then un-drafts (if needed) and merges, all inside ' +
+    'one call. review::not-applicable is CHECKED, never taken on trust: when it is the label satisfying the leg, ' +
+    'this call additionally refuses if the MR\'s own changed paths touch executable logic (tooling/, core/, ' +
+    'stack/, bootstrap.sh) — a measurement-only MR legitimately carries only records produced by running existing ' +
+    'scripts — and refuses outright if the MR\'s own changes_count disagrees with (or cannot confirm) the ' +
+    'repository/compare diffs array it just trusted, since that endpoint can silently truncate a very large diff. ' +
+    'The review::approved/review::not-applicable and qa::passed legs are skipped for a re-vendor MR ' +
+    '(source branch matching policy.cjs\'s DEFAULT_REVENDOR_BRANCH_PATTERN) — a bootstrap.sh/apply.sh vendor diff ' +
+    'has no reviewer to earn the label from, and hand-adding it would sign "reviewed" on a diff nobody reviewed; ' +
+    'every other leg still applies to it. Refuses naming the first failing leg; nothing is mutated unless every ' +
+    'applicable leg already passed. Source-branch removal and local git cleanup are reported, never performed.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -165,11 +231,24 @@ module.exports = {
       // when requireQaPassed is true.
       const labels = Array.isArray(mr.labels) ? mr.labels : [];
       const isRevendorMr = policy.DEFAULT_REVENDOR_BRANCH_PATTERN.test(String(mr.source_branch || ''));
+      // #516: accepts review::approved OR review::not-applicable — see this
+      // module's own header for why the second one is a CHECKED carve-out,
+      // never taken on trust, and REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES/_EXACT
+      // above for what it is checked against.
+      let usedNotApplicable = false;
       if (!isRevendorMr) {
         const reviewerLabel = policy.APPROVAL_LABEL_BY_ROLE.reviewer;
-        if (!labels.includes(reviewerLabel)) {
-          return refusal('approval', `MR !${a.mrIid} is missing the "${reviewerLabel}" label.`, { labels });
+        const notApplicableLabel = policy.REVIEW_NOT_APPLICABLE_LABEL;
+        const hasApproved = labels.includes(reviewerLabel);
+        const hasNotApplicable = labels.includes(notApplicableLabel);
+        if (!hasApproved && !hasNotApplicable) {
+          return refusal(
+            'approval',
+            `MR !${a.mrIid} carries neither "${reviewerLabel}" nor "${notApplicableLabel}".`,
+            { labels },
+          );
         }
+        usedNotApplicable = !hasApproved && hasNotApplicable;
         if (a.requireQaPassed) {
           const qaLabel = policy.APPROVAL_LABEL_BY_ROLE.qa;
           if (!labels.includes(qaLabel)) {
@@ -177,6 +256,84 @@ module.exports = {
               'approval',
               `MR !${a.mrIid} is missing the "${qaLabel}" label — this project's route requires a QA pass.`,
               { labels },
+            );
+          }
+        }
+      }
+
+      // ---- leg: review::not-applicable is CHECKED against the diff, never
+      // taken on trust (#516) ----------------------------------------------
+      if (usedNotApplicable) {
+        const diffRefs = mr.diff_refs || {};
+        const baseSha = diffRefs.base_sha;
+        const headSha = diffRefs.head_sha;
+        if (!baseSha || !headSha) {
+          return refusal(
+            'not-applicable-diff',
+            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but has no diff_refs.base_sha/head_sha ` +
+              'to check its changed paths against.',
+          );
+        }
+        let cmp;
+        try {
+          const cmpRes = await client.rest({
+            method: 'GET',
+            path: ctxLib.projectPath(projectId, '/repository/compare'),
+            query: { from: baseSha, to: headSha },
+          });
+          cmp = cmpRes.json || {};
+        } catch (err) {
+          return refusal(
+            'not-applicable-diff',
+            `could not compare MR !${a.mrIid}'s own base/head shas to check its changed paths: ${err.message}`,
+          );
+        }
+        const diffs = Array.isArray(cmp.diffs) ? cmp.diffs : [];
+
+        // #516 rework r1: `cmp.diffs` is never trusted as exhaustive on its
+        // own — see this module's own "TRUNCATION DEFENSE" header comment
+        // for why. Cross-check it against the MR's own changes_count
+        // (already fetched above, on the single-GET MR resource) BEFORE
+        // scanning it for an offending path.
+        const changesCountRaw = mr.changes_count;
+        if (typeof changesCountRaw !== 'string' || changesCountRaw === '') {
+          return refusal(
+            'not-applicable-diff',
+            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own "changes_count" is missing ` +
+              "or not a string — cannot confirm repository/compare's diffs array is not silently truncated.",
+            { changesCount: changesCountRaw },
+          );
+        }
+        if (/\+\s*$/.test(changesCountRaw.trim())) {
+          return refusal(
+            'not-applicable-diff',
+            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own changes_count reports ` +
+              `"${changesCountRaw}" — GitLab itself is reporting an overflow this large, so repository/compare's ` +
+              'diffs array cannot be trusted as exhaustive.',
+            { changesCount: changesCountRaw },
+          );
+        }
+        const changesCountNum = Number(changesCountRaw);
+        if (!Number.isFinite(changesCountNum) || changesCountNum !== diffs.length) {
+          return refusal(
+            'not-applicable-diff',
+            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but repository/compare returned ` +
+              `${diffs.length} changed file(s) while the MR's own changes_count reports "${changesCountRaw}" — ` +
+              'refusing rather than trusting a possibly truncated file list.',
+            { diffsLength: diffs.length, changesCount: changesCountRaw },
+          );
+        }
+
+        for (const d of diffs) {
+          const candidatePaths = [d && d.new_path, d && d.old_path].filter((p) => typeof p === 'string' && p !== '');
+          const offending = candidatePaths.find((p) => pathTouchesLogic(p));
+          if (offending) {
+            return refusal(
+              'not-applicable-diff',
+              `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its diff touches "${offending}" — ` +
+                'executable logic (tooling/, core/, stack/, bootstrap.sh) is never exempt from review; the label ' +
+                'is only for a measurement-only diff.',
+              { path: offending },
             );
           }
         }

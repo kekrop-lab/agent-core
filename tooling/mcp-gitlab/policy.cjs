@@ -1274,6 +1274,15 @@ const ARCHITECT_ONLY_TOOLS = [
   // immediately above, it applies to a still-draft report too, not only an
   // already-finalized one — see that tool's own header.
   'report_correct_dispatch_entry',
+  // #517's report_correct_branch: repairs an already-stored "branch" value —
+  // the same Architect-exclusive authority as report_open above, over the
+  // same field. Like report_correct_dispatch_entry immediately above (and
+  // unlike report_correct_mined_fields/report_correct_authored_text), it
+  // applies to a still-draft report too, not only an already-finalized one —
+  // see that tool's own header for why (report_finalize mines the diff
+  // before ever persisting, so a "code-diff-unreadable" refusal leaves the
+  // report permanently draft with no other way to reach it).
+  'report_correct_branch',
   'park_ask',
   'park_answer',
   'comment_post',
@@ -1569,6 +1578,16 @@ function narrowResolveOwnThreadOnly(args, context, role) {
 // labels this repository actually provisions for exactly this purpose,
 // project_params.md §2).
 const APPROVAL_LABEL_BY_ROLE = { reviewer: 'review::approved', qa: 'qa::passed' };
+
+// #516: the Architect-only carve-out mr_merge's own approval leg also
+// accepts, in place of APPROVAL_LABEL_BY_ROLE.reviewer, for a
+// measurement-only MR (workflow_overrides.md §6/§11) — checked, never
+// trusted, by mr-merge.cjs itself before honouring it (see that module's own
+// header). Absent from APPROVAL_LABEL_BY_ROLE on purpose: no role name maps
+// to it there, so narrowApprovalLabelOnly below refuses it from Reviewer/QA
+// exactly like any other label that is not their own — only the Architect
+// (FULL_ACCESS_ROLES, unnarrowed) may ever add it via mr_label_verify.
+const REVIEW_NOT_APPLICABLE_LABEL = 'review::not-applicable';
 
 /**
  * Narrowing rule: Reviewer/QA may only ADD their own role's verify label —
@@ -2143,6 +2162,7 @@ module.exports = {
   ROLE_TOOL_MATRIX,
   TOOL_SUGGESTIONS,
   APPROVAL_LABEL_BY_ROLE,
+  REVIEW_NOT_APPLICABLE_LABEL,
   permittedToolsFor,
   checkToolPermission,
   checkArchitectOnlyToolsConsistency,

@@ -151,7 +151,7 @@ assert_eq "preflight: project id only — rejected" "1" "$(run_preflight "" "1")
 
 # === Part B — coordinate resolution (flags vs. project_params.md §1) =======
 RESOLVE_START='mcp_extract_param_row() {'
-RESOLVE_END='MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/server.cjs}"'
+RESOLVE_END='MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/supervisor.cjs}"'
 RESOLVE_START_LINE="$(grep -n -F -x "$RESOLVE_START" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
 RESOLVE_END_LINE="$(grep -n -F -x "$RESOLVE_END" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
 [ -n "$RESOLVE_START_LINE" ] && [ -n "$RESOLVE_END_LINE" ] || {
@@ -194,19 +194,19 @@ PPM_DIR_MISSING="$WORK_DIR/ppm-missing"
 mkdir -p "$PPM_DIR_MISSING"
 
 assert_eq "resolve: flags win over a filled project_params.md" \
-  "http://flag-host|99|--mcp-host / --mcp-project-id flags|.claude/tooling/mcp-gitlab/server.cjs" \
+  "http://flag-host|99|--mcp-host / --mcp-project-id flags|.claude/tooling/mcp-gitlab/supervisor.cjs" \
   "$(run_resolve "$PPM_DIR_FILLED" "http://flag-host" "99" "")"
 
 assert_eq "resolve: no flags, falls back to a filled project_params.md" \
-  "http://localhost:8929|3|.claude/project_params.md §1|.claude/tooling/mcp-gitlab/server.cjs" \
+  "http://localhost:8929|3|.claude/project_params.md §1|.claude/tooling/mcp-gitlab/supervisor.cjs" \
   "$(run_resolve "$PPM_DIR_FILLED" "" "" "")"
 
 assert_eq "resolve: no flags, placeholder rows count as absent — none" \
-  "||none|.claude/tooling/mcp-gitlab/server.cjs" \
+  "||none|.claude/tooling/mcp-gitlab/supervisor.cjs" \
   "$(run_resolve "$PPM_DIR_PLACEHOLDER" "" "" "")"
 
 assert_eq "resolve: no flags, no project_params.md at all — none" \
-  "||none|.claude/tooling/mcp-gitlab/server.cjs" \
+  "||none|.claude/tooling/mcp-gitlab/supervisor.cjs" \
   "$(run_resolve "$PPM_DIR_MISSING" "" "" "")"
 
 assert_eq "resolve: --mcp-server-path overrides the default" \
@@ -274,7 +274,7 @@ roles_in() {
 
 # --- Case: no determinable host/project id — SKIPPED, no file written -----
 T1="$(make_target no-coords)"
-OUT1="$(run_merge "$T1" "" "" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "none")"
+OUT1="$(run_merge "$T1" "" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "none")"
 assert_contains "no coords: reports SKIPPED" "SKIPPED" "$OUT1"
 assert_eq "no coords: exits 0 (a legitimate non-fatal outcome)" "0" "$(last_merge_exit)"
 if [ -f "$T1/.mcp.json" ]; then
@@ -284,7 +284,7 @@ fi
 # --- Case: policy.cjs missing entirely — SKIPPED, exits 0 ------------------
 T2="$WORK_DIR/target-no-policy"
 mkdir -p "$T2/.claude/tooling/mcp-gitlab"
-OUT2="$(run_merge "$T2" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT2="$(run_merge "$T2" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "policy.cjs missing: reports SKIPPED naming the load failure" "SKIPPED" "$OUT2"
 assert_eq "policy.cjs missing: exits 0 (not adopted yet is not a failure)" "0" "$(last_merge_exit)"
 
@@ -292,13 +292,13 @@ assert_eq "policy.cjs missing: exits 0 (not adopted yet is not a failure)" "0" "
 T3="$WORK_DIR/target-empty-roles"
 mkdir -p "$T3/.claude/tooling/mcp-gitlab"
 echo 'module.exports = { ROLES: [] };' > "$T3/.claude/tooling/mcp-gitlab/policy.cjs"
-OUT3="$(run_merge "$T3" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT3="$(run_merge "$T3" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "empty ROLES: reports SKIPPED" "SKIPPED" "$OUT3"
 assert_eq "empty ROLES: exits 0" "0" "$(last_merge_exit)"
 
 # --- Case: fresh creation — one entry per role, correct env, default path --
 T4="$(make_target fresh)"
-OUT4="$(run_merge "$T4" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT4="$(run_merge "$T4" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "fresh: reports created" "created with 7 role entries" "$OUT4"
 assert_contains "fresh: prints the two-pass NOT-yet-armed reminder" "NOT yet armed" "$OUT4"
 assert_eq "fresh: exits 0" "0" "$(last_merge_exit)"
@@ -306,7 +306,7 @@ assert_eq "fresh: seven mcp-gitlab-<role> entries, alphabetical" \
   "mcp-gitlab-architect,mcp-gitlab-coder,mcp-gitlab-devops,mcp-gitlab-qa,mcp-gitlab-reviewer,mcp-gitlab-runner,mcp-gitlab-tech-writer" \
   "$(roles_in "$T4/.mcp.json")"
 CODER_ENTRY="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T4/.mcp.json")"
-assert_contains "fresh: coder entry uses the default consumer server path" '".claude/tooling/mcp-gitlab/server.cjs"' "$CODER_ENTRY"
+assert_contains "fresh: coder entry uses the default consumer server path" '".claude/tooling/mcp-gitlab/supervisor.cjs"' "$CODER_ENTRY"
 assert_contains "fresh: coder entry carries the resolved host" '"MCP_GITLAB_HOST":"http://localhost:8929"' "$CODER_ENTRY"
 assert_contains "fresh: coder entry carries the resolved project id" '"MCP_GITLAB_PROJECT_ID":"3"' "$CODER_ENTRY"
 assert_contains "fresh: coder entry's role matches its own key" '"MCP_GITLAB_ROLE":"coder"' "$CODER_ENTRY"
@@ -329,7 +329,7 @@ EXISTING_MCP='{
 }'
 T6="$(make_target merge)"
 printf '%s' "$EXISTING_MCP" > "$T6/.mcp.json"
-OUT6="$(run_merge "$T6" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT6="$(run_merge "$T6" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "merge: 6 created (coder already existed), 1 refreshed" "6 entries created, 1 existing entries refreshed" "$OUT6"
 OTHER_ENTRY_6="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["my-other-server"]))' "$T6/.mcp.json")"
 assert_eq "merge: unrelated entry survives byte-for-byte (as parsed values)" \
@@ -343,12 +343,12 @@ assert_contains "merge: existing entry's env IS refreshed to the new project id"
 # --- Case: --mcp-repo-label / --mcp-secrets-dir are set only when given,
 # and an unset override never DELETES a value already sitting there.
 T7="$(make_target repo-label)"
-run_merge "$T7" "http://localhost:8929" "3" "repo::demo" "custom-secrets-dir" ".claude/tooling/mcp-gitlab/server.cjs" "flags" >/dev/null
+run_merge "$T7" "http://localhost:8929" "3" "repo::demo" "custom-secrets-dir" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CODER_ENTRY_7="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7/.mcp.json")"
 assert_contains "repo label: set on a fresh entry when given" '"MCP_GITLAB_REPO_LABEL":"repo::demo"' "$CODER_ENTRY_7"
 assert_contains "secrets dir: set on a fresh entry when given" '"MCP_GITLAB_SECRETS_DIR":"custom-secrets-dir"' "$CODER_ENTRY_7"
 # Re-run with BOTH overrides omitted — must not delete what run 1 just set.
-run_merge "$T7" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags" >/dev/null
+run_merge "$T7" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CODER_ENTRY_7B="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7/.mcp.json")"
 assert_contains "repo label: an omitted override never deletes a value set earlier" '"MCP_GITLAB_REPO_LABEL":"repo::demo"' "$CODER_ENTRY_7B"
 assert_contains "secrets dir: an omitted override never deletes a value set earlier" '"MCP_GITLAB_SECRETS_DIR":"custom-secrets-dir"' "$CODER_ENTRY_7B"
@@ -356,9 +356,9 @@ assert_contains "secrets dir: an omitted override never deletes a value set earl
 # --- Case: idempotent re-run — identical coordinates, second call reports
 # "already up to date (unchanged)" and does not touch the file again.
 T8="$(make_target idempotent)"
-run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags" >/dev/null
+run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CONTENT_AFTER_RUN1="$(cat "$T8/.mcp.json")"
-OUT8="$(run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT8="$(run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "idempotent: second identical run reports unchanged" "already up to date (unchanged)" "$OUT8"
 assert_not_contains "idempotent: second run's report does not repeat the two-pass reminder" "NOT yet armed" "$OUT8"
 if [ "$(cat "$T8/.mcp.json")" != "$CONTENT_AFTER_RUN1" ]; then
@@ -377,7 +377,7 @@ HAND_FORMATTED_MCP='{
   "mcpServers": {
     "mcp-gitlab-coder": {
       "command": "node",
-      "args": ["tooling/mcp-gitlab/server.cjs"],
+      "args": ["tooling/mcp-gitlab/supervisor.cjs"],
       "env": {
         "MCP_GITLAB_HOST": "http://localhost:8929",
         "MCP_GITLAB_PROJECT_ID": "3",
@@ -392,7 +392,7 @@ echo 'module.exports = { ROLES: ["coder"] };' > "$T9/.claude/tooling/mcp-gitlab/
 cp "$DEEP_EQUAL_SRC" "$T9/.claude/tooling/deep-equal.cjs"
 printf '%s' "$HAND_FORMATTED_MCP" > "$T9/.mcp.json"
 ORIGINAL_BYTES_T9="$(cat "$T9/.mcp.json")"
-OUT9="$(run_merge "$T9" "http://localhost:8929" "3" "" "" "tooling/mcp-gitlab/server.cjs" "flags")"
+OUT9="$(run_merge "$T9" "http://localhost:8929" "3" "" "" "tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "self-shaped .mcp.json: reports unchanged, not reformatted-as-updated" "already up to date (unchanged)" "$OUT9"
 assert_not_contains "self-shaped .mcp.json: must not claim entries were created/refreshed" "entries created" "$OUT9"
 if [ "$(cat "$T9/.mcp.json")" != "$ORIGINAL_BYTES_T9" ]; then
@@ -405,7 +405,7 @@ fi
 T10="$(make_target invalid-json)"
 printf '%s' '{not valid json' > "$T10/.mcp.json"
 ORIGINAL_T10="$(cat "$T10/.mcp.json")"
-OUT10="$(run_merge "$T10" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT10="$(run_merge "$T10" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "invalid JSON: refuses rather than overwriting" "refusing to overwrite" "$OUT10"
 assert_eq "invalid JSON: exits non-zero" "1" "$(last_merge_exit)"
 assert_eq "invalid JSON: file on disk is untouched" "$ORIGINAL_T10" "$(cat "$T10/.mcp.json")"
@@ -413,7 +413,7 @@ assert_eq "invalid JSON: file on disk is untouched" "$ORIGINAL_T10" "$(cat "$T10
 # --- Case: an existing .mcp.json that parses but is not a JSON object -------
 T11="$(make_target not-an-object)"
 printf '%s' '[1,2,3]' > "$T11/.mcp.json"
-OUT11="$(run_merge "$T11" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/server.cjs" "flags")"
+OUT11="$(run_merge "$T11" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "not an object: refuses rather than overwriting" "refusing to overwrite" "$OUT11"
 assert_eq "not an object: exits non-zero" "1" "$(last_merge_exit)"
 

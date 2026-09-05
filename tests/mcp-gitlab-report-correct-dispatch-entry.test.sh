@@ -124,6 +124,30 @@ function findNote(id) {
   return undefined;
 }
 
+// Task #477: report_finalize now mines route/timing/review/qa/pipelines/code
+// itself, directly from GitLab -- this stub must therefore also answer
+// resource_label_events, MR discussions, the pipelines list + per-id
+// detail, the MR/project resource (target_branch/default_branch), and
+// repository/compare. Every default below is EMPTY/ZERO -- the mechanically
+// correct mined answer for a synthetic fixture task this stub genuinely
+// never gave any label/discussion/pipeline/commit history, never a
+// silently wrong non-zero guess. A case that needs a real mined value
+// registers an override in one of these maps -- keyed by task iid / mr iid
+// / branch (or a "from|to" compare pair) -- before calling
+// reportFinalize.handler.
+let labelEventsByTask = {};
+let discussionsByMr = {};
+let pipelinesByBranch = {};
+let pipelineDetailById = {};
+let mrResourceByIid = {};
+let compareOverrideByKey = {}; // `${from}|${to}` -> {commits, diffs}
+let issueStateByTask = {}; // Task #478 -- {state, closed_at} override per task iid
+const DEFAULT_BRANCH = 'master';
+// #486 rework r1: route/timing must never mine null on a finalized report
+// any more -- see tests/mcp-gitlab-report.test.sh's identical constant for
+// the full reasoning.
+const DEFAULT_LABEL_EVENTS = [{ action: 'add', label: { name: 'status::backlog' }, created_at: '2026-01-01T00:00:00.000Z' }];
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -145,6 +169,55 @@ const server = http.createServer((req, res) => {
     function send(status, obj, extraHeaders) {
       res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
+    }
+
+    // Task #477 mining endpoints (see STATE_BLOCK comment above for the
+    // empty/zero-default rationale).
+    const labelEventsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)/resource_label_events$'));
+    if (labelEventsMatch && req.method === 'GET') {
+      send(200, labelEventsByTask[labelEventsMatch[1]] || DEFAULT_LABEL_EVENTS, { 'X-Next-Page': '' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/pipelines' && req.method === 'GET') {
+      const ref = url.searchParams.get('ref');
+      send(200, pipelinesByBranch[ref] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    const pipelineDetailMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/pipelines/(\\d+)$'));
+    if (pipelineDetailMatch && req.method === 'GET') {
+      const detail = pipelineDetailById[pipelineDetailMatch[1]] || { status: 'success', duration: 0 };
+      send(200, Object.assign({ id: Number(pipelineDetailMatch[1]) }, detail));
+      return;
+    }
+    const mrDiscussionsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)/discussions$'));
+    if (mrDiscussionsMatch && req.method === 'GET') {
+      send(200, discussionsByMr[mrDiscussionsMatch[1]] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    const mrResourceMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)$'));
+    if (mrResourceMatch && req.method === 'GET') {
+      send(200, mrResourceByIid[mrResourceMatch[1]] || { target_branch: DEFAULT_BRANCH });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID && req.method === 'GET') {
+      send(200, { default_branch: DEFAULT_BRANCH });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
+      const from = url.searchParams.get('from');
+      const to = url.searchParams.get('to');
+      const cmp = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
+      send(200, cmp);
+      return;
+    }
+    // Task #478 mining endpoint: report_finalize now reads the item's own
+    // state/closed_at unconditionally, to resolve timing.closed. Default
+    // open/unclosed -- the mechanically correct answer for a synthetic
+    // fixture task this stub genuinely never closed.
+    const issueStateMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)$'));
+    if (issueStateMatch && req.method === 'GET') {
+      send(200, issueStateByTask[issueStateMatch[1]] || { state: 'opened', closed_at: null });
+      return;
     }
 
     if (!notesBaseMatch) {
@@ -233,6 +306,13 @@ async function main() {
       adoptionEntryText: 'no adoption entry: test',
       followUpsText: 'no follow-ups',
       fields: FIELDS_COMMITS_ZERO,
+      // Every dispatches[] entry this file's own appendDispatch() builds
+      // carries no token split at all (out of scope for this file — it
+      // targets role/kind/model corrections only) — #479's all-null-split
+      // refusal would otherwise fire on every one of these setup calls;
+      // this reason is a fixture fact about THIS FILE's own entries, never
+      // a claim about a real dispatch.
+      tokensUnavailable: 'test fixture: this file never measures a token split',
     });
     assertTrue('setup-report-finalize-' + t, finalizeResult.isError === false, JSON.stringify(finalizeResult));
   }

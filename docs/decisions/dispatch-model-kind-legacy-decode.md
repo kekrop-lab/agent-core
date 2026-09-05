@@ -169,11 +169,58 @@ fix.
 
 Five decodes and three reported is a better answer than six and two, for the same reason seven and one
 was already worse than six and two: a wrong decode rewrites history, a reported value costs nothing but
-a line in the tool's own output. Guessing "initial" or "rework" for resume, fix, or verify would be
-exactly the falsification manifesto.md section 3 rules out, the identical reasoning that keeps
-default/inherit as null rather than a guessed family. The repair mode therefore leaves every resume,
-fix, and verify value completely untouched and reports each under UNREPAIRED, the same as any
-out-of-table model string.
+a line in the tool's own output. Guessing "initial" or "rework" for resume, fix, or verify FROM THE WORD
+ALONE would be exactly the falsification manifesto.md section 3 rules out, the identical reasoning that
+keeps default/inherit as null rather than a guessed family.
+
+**Superseded by the next section.** The sentence that used to close this section here claimed the
+repair mode "leaves every resume, fix, and verify value completely untouched and reports each under
+UNREPAIRED" — true of THE RULE described above (a closed, VALUE-only vocabulary), but no longer true of
+the tool as a whole: none of the three is actually left unrepaired any more. See "dispatches kind —
+resume/verify/fix decoded by position, not value" immediately below.
+
+## dispatches kind — resume/verify/fix decoded by position, not value (Task #500, extended by Task #519)
+
+The word-only rule above is not disputed by what follows — it settles correctly, on its own terms, that
+none of "resume"/"verify"/"fix" can be decoded from the WORD alone. What changed is the evidence
+consulted, not the verdict on the word: agent-core Task #500 (2026-09-04), ruling on decision #16 of
+Task #481's own class table, found that decision #16 never actually asks the word to answer — it asks
+the entry's POSITION in the report's own `dispatches[]` array, evidence the word-only rule above
+structurally never had access to. `tooling/report-schema-normalize.cjs`'s `repairKindFieldPositional`
+(consulted FIRST by `repairDispatches`, before the word-only `repairKindField` ever runs) decodes:
+
+* `"resume"` → always `"rework"`. The two-value enum never records a round NUMBER, only the fact of
+  being a repeat — a resume is, by definition, never a Task's first dispatch, regardless of which round
+  was interrupted.
+* `"verify"` → `"initial"` when it is the FIRST entry for that dispatch's own `role`, anywhere in the
+  report's `dispatches[]` array (in array order); `"rework"` otherwise. Reading "first entry for this
+  role" straight off the report's own recorded array is not a new inference layered on top of the
+  record — it already sits in the record, unlike the word itself.
+
+**Task #519 (2026-09-05) extends the identical positional rule to `"fix"`.** The standing objection to
+decoding "fix" recorded above — the word names an action generic enough to be a `kind::bug` Task's very
+first dispatch, "fix the bug", with no again-or-prior marker of its own — remains correct, and is not
+relitigated here: it is exactly why the word-only rule above still refuses "fix", unchanged. It is also
+exactly why the positional rule applies instead: the positional rule never reads the word at all, so an
+objection about what the word alone can or cannot mean has nothing to bind. `"fix"` now decodes on the
+identical rule as `"verify"` — `"initial"` when it is the first entry for its own `role` in the report's
+`dispatches[]`, `"rework"` otherwise — for the same reason `"verify"` does: the report's own array
+position is real, already-recorded evidence the word was never asked to supply.
+
+No baseline entry is needed for any of the three: each becomes a schema-valid `"initial"`/`"rework"`
+value once repaired, not a tolerated exception recorded alongside the schema.
+
+**Group-wide measurement, before any write (Task #519, 2026-09-05).** `tooling/report-schema-normalize.cjs
+--check --full`, run against every project in the `kekrop-lab` group (`agent-core/instructions`,
+`dashboards/dashboard`, `dnd-helper/back/core`, `kekrop-framework/back/core`, `infra`), found exactly
+ONE `dispatches[].kind` enum-violation group-wide: `kekrop-framework/back/core` Task #165,
+`dispatches[9].kind = "fix"` — the same occurrence #518 had already named and left untouched as outside
+its own scope. `--full` walks every field of every report (never stopping at a report's first schema
+failure the way `inventory-report-gaps.cjs`'s own classification does), so this is an exhaustive count,
+not one merely consistent with no masking having been found. Zero further `"fix"`, `"resume"` or
+`"verify"` occurrences exist anywhere in the group as of this measurement — `"resume"`/`"verify"` in
+`kekrop-framework/back/core` were already repaired by Task #500's own run
+(docs/group-report-form-repair-run.md).
 
 ## The schema change this repair required
 

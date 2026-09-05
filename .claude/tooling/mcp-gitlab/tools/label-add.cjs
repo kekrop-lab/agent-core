@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
 /*
  * tools/label-add.cjs — `label_add` (#253). Adds ONE already-existing
  * label to a Task/Issue — a USER label only (e.g. a future `module::*`

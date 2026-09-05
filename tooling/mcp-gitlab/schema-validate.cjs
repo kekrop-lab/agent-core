@@ -25,7 +25,12 @@
  * THE DIALECT THIS MODULE COVERS IS DELIBERATELY NARROW — not a general
  * JSON-Schema engine, but exactly the keyword set this repository's own
  * `tools/*.cjs` schemas actually use (surveyed mechanically for #304, every
- * `inputSchema` block in `tools/*.cjs` read end to end):
+ * `inputSchema` block in `tools/*.cjs` read end to end), PLUS the further
+ * keyword set the shipped report schemas
+ * (`tooling/mcp-gitlab/schemas/kekrop-task-report-1*.schema.json`) actually
+ * use — extended together, both halves, for agent-core Task #486 (the report
+ * schema becoming the runtime authority for report shape, not merely a
+ * document read by nothing):
  *
  *   - "type"                 — 'object' | 'array' | 'string' | 'integer' |
  *                               'number' | 'boolean' | 'null', OR an array
@@ -38,40 +43,94 @@
  *   - "required"              — an array of property-name strings that MUST
  *                               be present (and not literally `undefined`)
  *                               on an object value.
- *   - "additionalProperties" — boolean ONLY. `false` refuses any object key
- *                               not named in "properties" (this is the
- *                               enforcement half of the fix — every schema
- *                               below is expected to set this explicitly at
- *                               every object level a caller's stray key
- *                               could otherwise slip through, exactly the
- *                               four places #304 names). Omitted (or `true`)
- *                               stays permissive, matching plain JSON
- *                               Schema's own default — used deliberately by
- *                               `report_finalize`'s own `fields` object,
- *                               whose own top-level-key check is that tool's
- *                               domain business rule, not a shape fact this
- *                               validator should also own.
+ *   - "additionalProperties" — boolean, OR a nested schema (#486): `false`
+ *                               refuses any object key not named in
+ *                               "properties" (the enforcement half of #304's
+ *                               fix — every schema is expected to set this
+ *                               explicitly at every object level a caller's
+ *                               stray key could otherwise slip through).
+ *                               Omitted (or `true`) stays permissive,
+ *                               matching plain JSON Schema's own default —
+ *                               used deliberately by `report_finalize`'s own
+ *                               `fields` object, whose own top-level-key
+ *                               check is that tool's domain business rule,
+ *                               not a shape fact this validator should also
+ *                               own. A SCHEMA VALUE (rather than boolean)
+ *                               constrains the TYPE of every key not named
+ *                               in "properties" — the report schema's own
+ *                               `timing.stage_seconds` (every key an
+ *                               unmeasured-stage-name to non-negative-int
+ *                               map) and `corrections[].fields` (every key a
+ *                               `{from, to}` pair) both need this shape,
+ *                               with no fixed key list at all.
  *   - "items"                 — a single nested schema applied to every
  *                               element of an array value (this dialect has
  *                               no tuple-form "items" — no schema currently
  *                               uses one).
  *   - "enum"                  — an array of exact allowed values.
+ *   - "const" (#486)          — exactly one allowed value (the report
+ *                               schema's own `"schema": {"const":
+ *                               "kekrop-task-report/1"}` tag).
+ *   - "minimum" (#486)        — a numeric value must be >= this bound when
+ *                               present (checked only against a value that
+ *                               is actually a number — pairs with "type"
+ *                               declaring 'integer'/'number' in every schema
+ *                               that uses it here).
+ *   - "minLength" (#486)      — a string value's length must be >= this
+ *                               bound when present (checked only against a
+ *                               value that is actually a string).
+ *   - "allOf" (#486)          — an array of nested schemas, EVERY one of
+ *                               which the value must satisfy — used by the
+ *                               finalized-completeness profile
+ *                               (`kekrop-task-report-1-finalized.schema.json`)
+ *                               to compose "everything the base document
+ *                               schema already requires" with its own
+ *                               stricter "required" list, without a second
+ *                               copy of the shape.
+ *   - "$ref" (#486)           — a LOCAL FILE reference (a bare schema
+ *                               filename, e.g.
+ *                               "kekrop-task-report-1.schema.json") resolved
+ *                               through the caller-supplied `refResolver`
+ *                               function — never a JSON Pointer, never a
+ *                               remote URL; this dialect resolves nothing on
+ *                               its own. A schema carrying "$ref" is
+ *                               replaced WHOLESALE by the resolved schema
+ *                               (draft-07 semantics: "$ref" ignores sibling
+ *                               keywords) — every shipped use of it is a
+ *                               bare `{"$ref": "..."}` object with no
+ *                               siblings, so this dialect never has to
+ *                               reconcile the two.
+ *   - "$schema"/"$id"/"title" (#486) — annotation keys, exactly like
+ *                               "description": never validation keywords,
+ *                               always allowed, never inspected here.
  *   - "description"           — never a validation keyword; carried for the
  *                               MCP client to read, always allowed, never
  *                               inspected here.
  *
- * ANY OTHER KEYWORD (oneOf/anyOf/allOf, pattern, minimum/maximum,
- * minLength/maxLength, const, format, minItems/maxItems, uniqueItems, a
- * schema-shaped "additionalProperties", a tuple-array "items", ...) is an
- * UNSUPPORTED CONSTRUCT: `assertSchemaSupported` throws, naming the tool and
- * the exact keyword and path, and `server.cjs` turns that into a startup
- * failure — see this file's own header above and server.cjs's `loadTools`.
- * Extending the dialect (a real future need, not a hypothetical one) means
- * teaching BOTH `assertSchemaSupported` (self-check) and `validateValue`
- * (runtime check) the new keyword together, in the same change — teaching
- * only one half would either reintroduce a silent skip (self-check allows
- * it, runtime never enforces it) or make every schema using it unloadable
- * forever (runtime enforces it, self-check still refuses it).
+ * ANY OTHER KEYWORD (oneOf/anyOf, pattern, maximum, maxLength, format,
+ * minItems/maxItems, uniqueItems, a tuple-array "items", "if"/"then"/"else",
+ * "dependentRequired", ...) is an UNSUPPORTED CONSTRUCT: `assertSchemaSupported`
+ * throws, naming the tool and the exact keyword and path, and `server.cjs`
+ * turns that into a startup failure — see this file's own header above and
+ * server.cjs's `loadTools`. Extending the dialect (a real future need, not a
+ * hypothetical one) means teaching BOTH `assertSchemaSupported` (self-check)
+ * and `validateValue` (runtime check) the new keyword together, in the same
+ * change — teaching only one half would either reintroduce a silent skip
+ * (self-check allows it, runtime never enforces it) or make every schema
+ * using it unloadable forever (runtime enforces it, self-check still
+ * refuses it).
+ *
+ * "$ref"/"allOf" NEED A RESOLVER, WHICH IS NEVER THIS MODULE'S OWN JOB
+ * (#486). Every function below that can encounter "$ref" takes an OPTIONAL
+ * trailing `refResolver` — a plain `(refString) => schemaObject` function.
+ * Every one of this repository's own `tools/*.cjs` inputSchemas is called
+ * with no resolver at all (they never use "$ref"), so passing none stays
+ * the ordinary, unchanged path; it is `tools/lib/report-schema-store.cjs`
+ * that supplies a real resolver, loading the shipped schema FILES from disk
+ * and handing back the requested one by its bare filename — resolving a
+ * bare filename against this repository's own vendored schema directory is
+ * a filesystem concern that module owns, deliberately kept out of this
+ * generic validator.
  */
 
 'use strict';
@@ -83,6 +142,14 @@ const ALLOWED_SCHEMA_KEYS = new Set([
   'additionalProperties',
   'items',
   'enum',
+  'const',
+  'minimum',
+  'minLength',
+  'allOf',
+  '$ref',
+  '$schema',
+  '$id',
+  'title',
   'description',
 ]);
 
@@ -106,14 +173,18 @@ function typeListOf(schema) {
 
 /**
  * Recursively asserts that `schema` (and everything nested under its own
- * "properties"/"items") uses ONLY the keyword/type vocabulary this module
+ * "properties"/"items"/"allOf"/a schema-shaped "additionalProperties"/a
+ * resolved "$ref") uses ONLY the keyword/type vocabulary this module
  * enforces. Throws a plain Error naming the offending TOOL, the exact
  * unsupported keyword or type name, and the schema PATH it was found at —
  * never returns a partial "mostly fine" verdict. This is the fail-loud half
  * of the fix: called once per registered tool at server startup
- * (server.cjs's own `loadTools`), never at call time.
+ * (server.cjs's own `loadTools`) for a `tools/*.cjs` inputSchema (no
+ * `refResolver` — none of them use "$ref"), and once per shipped report
+ * schema file at `report-schema-store.cjs`'s own load time (WITH a
+ * `refResolver`, #486).
  */
-function assertSchemaSupported(schema, toolName, path) {
+function assertSchemaSupported(schema, toolName, path, refResolver) {
   const at = path === undefined ? '' : path;
 
   if (!isPlainObject(schema)) {
@@ -128,6 +199,27 @@ function assertSchemaSupported(schema, toolName, path) {
           'ALLOWED_SCHEMA_KEYS and its runtime check together, or simplify the schema)',
       );
     }
+  }
+
+  // "$ref" (#486): draft-07 semantics — a schema carrying "$ref" is replaced
+  // WHOLESALE by the resolved target; every sibling keyword on THIS object is
+  // ignored (none of our shipped schemas ever puts one there, so there is
+  // nothing to reconcile). Resolved once, recursively checked, then this
+  // function returns — the rest of this function's own checks below never
+  // run for a "$ref" schema.
+  if (Object.prototype.hasOwnProperty.call(schema, '$ref')) {
+    if (typeof schema.$ref !== 'string' || schema.$ref === '') {
+      throw new Error(`tool "${toolName}": inputSchema at "${describePath(at)}"'s "$ref" must be a non-empty string`);
+    }
+    if (typeof refResolver !== 'function') {
+      throw new Error(
+        `tool "${toolName}": inputSchema at "${describePath(at)}" declares "$ref": "${schema.$ref}" but no refResolver was ` +
+          'supplied to resolve it against — this dialect resolves nothing on its own',
+      );
+    }
+    const resolved = refResolver(schema.$ref);
+    assertSchemaSupported(resolved, toolName, `${at}$ref(${schema.$ref})`, refResolver);
+    return;
   }
 
   let typesDeclared = null;
@@ -145,11 +237,24 @@ function assertSchemaSupported(schema, toolName, path) {
     throw new Error(`tool "${toolName}": inputSchema at "${describePath(at)}"'s "enum" must be an array, got ${JSON.stringify(schema.enum)}`);
   }
 
-  if (Object.prototype.hasOwnProperty.call(schema, 'additionalProperties') && typeof schema.additionalProperties !== 'boolean') {
+  if (Object.prototype.hasOwnProperty.call(schema, 'minimum') && typeof schema.minimum !== 'number') {
+    throw new Error(`tool "${toolName}": inputSchema at "${describePath(at)}"'s "minimum" must be a number, got ${JSON.stringify(schema.minimum)}`);
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(schema, 'minLength') &&
+    (typeof schema.minLength !== 'number' || !Number.isInteger(schema.minLength) || schema.minLength < 0)
+  ) {
     throw new Error(
-      `tool "${toolName}": inputSchema at "${describePath(at)}"'s "additionalProperties" must be a boolean — a schema-shaped ` +
-        '"additionalProperties" (constraining the TYPE of extra properties, rather than forbidding them) is not in this dialect',
+      `tool "${toolName}": inputSchema at "${describePath(at)}"'s "minLength" must be a non-negative integer, got ${JSON.stringify(schema.minLength)}`,
     );
+  }
+
+  const hasAdditionalProperties = Object.prototype.hasOwnProperty.call(schema, 'additionalProperties');
+  if (hasAdditionalProperties && typeof schema.additionalProperties !== 'boolean') {
+    // #486: a SCHEMA value is now supported alongside the boolean form —
+    // recurse into it exactly like a nested "properties" schema.
+    assertSchemaSupported(schema.additionalProperties, toolName, `${at}.*`, refResolver);
   }
 
   if (Object.prototype.hasOwnProperty.call(schema, 'required')) {
@@ -160,13 +265,14 @@ function assertSchemaSupported(schema, toolName, path) {
 
   const hasProperties = Object.prototype.hasOwnProperty.call(schema, 'properties');
   const hasItems = Object.prototype.hasOwnProperty.call(schema, 'items');
+  const hasAllOf = Object.prototype.hasOwnProperty.call(schema, 'allOf');
 
   if (hasProperties) {
     if (!isPlainObject(schema.properties)) {
       throw new Error(`tool "${toolName}": inputSchema at "${describePath(at)}"'s "properties" must be a plain object`);
     }
     for (const propName of Object.keys(schema.properties)) {
-      assertSchemaSupported(schema.properties[propName], toolName, childPath(at, propName));
+      assertSchemaSupported(schema.properties[propName], toolName, childPath(at, propName), refResolver);
     }
   }
 
@@ -181,7 +287,14 @@ function assertSchemaSupported(schema, toolName, path) {
           'supports a single nested schema applied to every array element',
       );
     }
-    assertSchemaSupported(schema.items, toolName, `${at}[]`);
+    assertSchemaSupported(schema.items, toolName, `${at}[]`, refResolver);
+  }
+
+  if (hasAllOf) {
+    if (!Array.isArray(schema.allOf) || schema.allOf.length === 0) {
+      throw new Error(`tool "${toolName}": inputSchema at "${describePath(at)}"'s "allOf" must be a non-empty array of schemas`);
+    }
+    schema.allOf.forEach((sub, i) => assertSchemaSupported(sub, toolName, `${at}.allOf[${i}]`, refResolver));
   }
 }
 
@@ -222,11 +335,27 @@ function describeValue(value) {
 /**
  * Validates `value` against `schema` (already known-supported — this is
  * ALWAYS called after `assertSchemaSupported` has accepted the schema at
- * startup). Returns `null` on success, or `{ path, message }` naming the
- * exact field and what was expected — the shape `validateToolArgs` turns
- * into one human-readable line naming the tool too.
+ * startup/load time). Returns `null` on success, or `{ path, message }`
+ * naming the exact field and what was expected — the shape `validateToolArgs`
+ * turns into one human-readable line naming the tool too, and
+ * `report-schema-store.cjs` turns into the same shape for a report document.
+ *
+ * `refResolver` (#486, optional): a `(refString) => schemaObject` function,
+ * required only when `schema` (or something nested under it) actually uses
+ * "$ref" — none of this repository's own `tools/*.cjs` inputSchemas do, so
+ * every existing call site (`validateToolArgs` below) keeps working with no
+ * resolver at all; `report-schema-store.cjs` is the one caller that supplies
+ * a real one.
  */
-function validateValue(value, schema, path) {
+function validateValue(value, schema, path, refResolver) {
+  // "$ref" (#486): draft-07 semantics — replaces the WHOLE schema, sibling
+  // keywords on this object are never present on any shipped use of it (see
+  // assertSchemaSupported's own header), so nothing else on `schema` is read
+  // once this fires.
+  if (Object.prototype.hasOwnProperty.call(schema, '$ref')) {
+    return validateValue(value, refResolver(schema.$ref), path, refResolver);
+  }
+
   if (Object.prototype.hasOwnProperty.call(schema, 'type')) {
     const typeNames = typeListOf(schema);
     if (!typeNames.some((t) => matchesType(value, t))) {
@@ -240,6 +369,18 @@ function validateValue(value, schema, path) {
     if (!found) {
       return { path, message: `must be one of ${JSON.stringify(schema.enum)} — got ${describeValue(value)}` };
     }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(schema, 'const') && value !== schema.const) {
+    return { path, message: `must equal ${JSON.stringify(schema.const)} — got ${describeValue(value)}` };
+  }
+
+  if (Object.prototype.hasOwnProperty.call(schema, 'minimum') && typeof value === 'number' && value < schema.minimum) {
+    return { path, message: `must be >= ${schema.minimum} — got ${describeValue(value)}` };
+  }
+
+  if (Object.prototype.hasOwnProperty.call(schema, 'minLength') && typeof value === 'string' && value.length < schema.minLength) {
+    return { path, message: `must be at least ${schema.minLength} character(s) long — got ${describeValue(value)}` };
   }
 
   if (isPlainObject(value)) {
@@ -257,9 +398,18 @@ function validateValue(value, schema, path) {
           if (schema.additionalProperties === false) {
             return { path: childPath(path, key), message: 'is not a recognized argument — remove it, or check this tool\'s inputSchema' };
           }
+          if (isPlainObject(schema.additionalProperties)) {
+            // #486: a SCHEMA-shaped "additionalProperties" constrains the
+            // TYPE of every key not named in "properties" — e.g. the report
+            // schema's own `timing.stage_seconds` (every key a non-negative
+            // integer) or `corrections[].fields` (every key a {from, to}
+            // pair), neither of which has a fixed key list.
+            const err = validateValue(value[key], schema.additionalProperties, childPath(path, key), refResolver);
+            if (err) return err;
+          }
           continue;
         }
-        const err = validateValue(value[key], childSchema, childPath(path, key));
+        const err = validateValue(value[key], childSchema, childPath(path, key), refResolver);
         if (err) return err;
       }
     } else if (schema.additionalProperties === false) {
@@ -270,12 +420,27 @@ function validateValue(value, schema, path) {
           message: 'is not a recognized argument — this tool declares no properties at all here',
         };
       }
+    } else if (isPlainObject(schema.additionalProperties)) {
+      // Same schema-shaped "additionalProperties" as above, for an object
+      // schema that declares no "properties" at all (a pure `{key: shape}`
+      // map).
+      for (const key of Object.keys(value)) {
+        const err = validateValue(value[key], schema.additionalProperties, childPath(path, key), refResolver);
+        if (err) return err;
+      }
     }
   }
 
   if (Array.isArray(value) && schema.items !== undefined) {
     for (let i = 0; i < value.length; i += 1) {
-      const err = validateValue(value[i], schema.items, `${path}[${i}]`);
+      const err = validateValue(value[i], schema.items, `${path}[${i}]`, refResolver);
+      if (err) return err;
+    }
+  }
+
+  if (Array.isArray(schema.allOf)) {
+    for (const sub of schema.allOf) {
+      const err = validateValue(value, sub, path, refResolver);
       if (err) return err;
     }
   }

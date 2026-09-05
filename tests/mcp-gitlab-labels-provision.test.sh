@@ -287,6 +287,7 @@ async function main() {
     'handoff::answered',
     'qa::passed',
     'review::approved',
+    'review::not-applicable',
     'blocked',
     'follow-up',
   ];

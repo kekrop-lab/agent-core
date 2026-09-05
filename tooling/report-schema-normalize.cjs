@@ -24,11 +24,27 @@
 // already-finalized report, and `comment_update` refuses a report note
 // outright (it is not a free-prose comment). This script exists because no
 // existing tool can reach either defect at all — it is not a substitute for
-// any of them, and nothing else in this stack validates an ALREADY-STORED
-// report against the schema (`schema-validate.cjs` validates tool arguments
-// only, before a handler runs; `tools/lib/report-schema.cjs` hand-mirrors
-// the schema and enforces it on write) — a report that drifted after being
-// written is otherwise undetectable, let alone repairable.
+// any of them, and nothing else in this stack validates or repairs an
+// ALREADY-STORED report against the schema, after the fact. Since agent-core
+// Task #486, `schema-validate.cjs` — through `tools/lib/report-schema-store.cjs`
+// and `tools/lib/report-persist.cjs`'s single `persistReport` chokepoint — IS
+// the runtime authority on every report WRITE, refusing a non-conforming
+// write outright; `tools/lib/report-schema.cjs` hand-mirrors the shape's
+// hand-coded cross-field rules and enforces them the same way, on write. Both
+// have no notion of a report that already drifted before #486 shipped, or
+// one a direct GitLab edit put out of shape outside every MCP tool entirely
+// — a report that drifted after being written is otherwise undetectable, let
+// alone repairable. This script's own schema KNOWLEDGE is no longer a third,
+// private interpretation of the same document: it loads the identical,
+// already-validated schema object `report-schema-store.cjs` vends (see
+// "Schema loading" below), never its own disk read/parse of the shipped
+// schema file. What genuinely stays this script's own is the WALK over that
+// object — `pruneUnknownKeys`, a structural, MUTATING prune-and-anomaly-report
+// pass with no equivalent in `schema-validate.cjs`'s `validateValue`, which
+// only ever accepts or refuses a value wholesale and never deletes a key or
+// collects a list of anomalies to report back; see "Schema loading" below for
+// why that walk is a normalizer-specific need, not a gap to fold into the
+// shared validator.
 //
 // WHAT IT DOES, and does not do — TWO SEPARATE CAPABILITIES, never conflated
 // in one pass or one write. Task #454 built the first (PRUNE); Issue #459 /
@@ -93,10 +109,14 @@
 //                        DRY RUN — nothing is ever sent to GitLab, and the
 //                        run says so plainly in its summary line.
 //   --log <path>         Where the removal log is written (JSON array — see
-//                        "The log is the safety net" below). Default:
-//                        report-schema-normalize.log.json (repo root,
-//                        relative to the current working directory). Written
-//                        in BOTH dry-run and write mode, so a dry run alone
+//                        "The log is the safety net" below). Default (Task
+//                        #533): a FRESH directory OUTSIDE the repository
+//                        working tree (`fs.mkdtempSync(path.join(os.tmpdir(),
+//                        'report-schema-normalize-'))`), holding
+//                        report-schema-normalize.log.json — never a plain
+//                        repo-root-relative filename any more, per
+//                        core/field-notes.md §13 (Task #529). Written in
+//                        BOTH dry-run and write mode, so a dry run alone
 //                        already produces the full audit trail.
 //   --check              READ-ONLY schema-drift detector. Fetches every
 //                        finalized kekrop-task-report/1 report note (same
@@ -177,8 +197,13 @@
 //                        same invocation: when `--audit-crlf` is present the
 //                        script runs ONLY the audit and exits, never the
 //                        prune/write pass below.
-//   --repair             THE REPAIR MODE (Task #461/Issue #459) — see "THE
-//                        REPAIR MODE" below for the full contract. DRY RUN
+//   --repair             THE REPAIR MODE (Task #461/Issue #459, widened by
+//                        agent-core Task #491, further widened by Task
+//                        #500) — see "THE REPAIR MODE" below for the full
+//                        contract: dispatches[].model/kind, qa/review
+//                        presence, pipelines[].kind's closed master->branch
+//                        decode, code's unmeasured-count fields, and
+//                        review.rounds[].by_severity folding. DRY RUN
 //                        by default, exactly like the ordinary sweep: prints
 //                        what it WOULD decode; add `--write` to apply.
 //                        Mutually exclusive with
@@ -189,11 +214,11 @@
 //   --repair-log <path>  Only meaningful with `--repair` (silently ignored
 //                        otherwise). Where the repair log is written (JSON
 //                        array of `{task, noteId, path, from, to}` —
-//                        "THE REPAIR MODE" below). Default:
-//                        report-schema-normalize.repair.log.json (repo root,
-//                        relative to the current working directory — the
-//                        identical convention `--log`/`--baseline` already
-//                        use). Written in BOTH dry-run and write mode.
+//                        "THE REPAIR MODE" below). Default (Task #533): the
+//                        same scratch directory `--log` defaults into (see
+//                        above), holding report-schema-normalize.repair.log.json
+//                        — never a plain repo-root-relative filename any
+//                        more. Written in BOTH dry-run and write mode.
 //   node report-schema-normalize.cjs --host <base-url> --project <path-or-id> \n//       --clear-dispatch-tokens --entries <task>:<seq>[,<task>:<seq>...] [--write] [--clear-log <path>]
 //
 //   --clear-dispatch-tokens  A THIRD, separate mode from --repair (see "THE
@@ -213,10 +238,98 @@
 //   --clear-log <path>   Only meaningful with --clear-dispatch-tokens
 //                        (silently ignored otherwise). Where the clear log
 //                        is written (JSON array of {task, noteId, seq, from,
-//                        to} -- the identical "repo root, relative to cwd"
-//                        convention --log/--repair-log already use).
-//                        Default: report-schema-normalize.clear.log.json.
+//                        to} -- Default (Task #533): the same scratch
+//                        directory --log/--repair-log default into, holding
+//                        report-schema-normalize.clear.log.json -- never a
+//                        plain repo-root-relative filename any more).
 //                        Written in BOTH dry-run and write mode.
+//   node report-schema-normalize.cjs --host <base-url> --project <path-or-id> \
+//       --fix-legacy-fence [--task <iid> ...] [--write] [--fix-legacy-fence-log <path>]
+//
+//   --fix-legacy-fence    A FOURTH, separate mode (agent-core Task #500) --
+//                        see "THE LEGACY-FENCE MODE" above -- never
+//                        combined with --check/--dump-baseline/--audit-crlf/
+//                        --repair/--clear-dispatch-tokens in the same
+//                        invocation, refused outright naming the conflict.
+//                        Rewrites a pre-#350 report note's own fence info
+//                        string (the legacy "```kekrop-task-report/1" tag)
+//                        to "```json" -- the closed vocabulary this mode
+//                        recognizes, and the ONLY change it ever makes; the
+//                        JSON content between the delimiters is never
+//                        touched. DRY RUN by default; add --write to apply.
+//   --fix-legacy-fence-log <path>  Only meaningful with --fix-legacy-fence
+//                        (silently ignored otherwise). Where the fix log is
+//                        written (JSON array of {task, noteId, from_tag,
+//                        to_tag} -- Default (Task #533): the same scratch
+//                        directory every other --*-log flag defaults into,
+//                        holding report-schema-normalize.legacy-fence.log.json
+//                        -- never a plain repo-root-relative filename any
+//                        more). Written in BOTH dry-run and write mode.
+//   node report-schema-normalize.cjs --host <base-url> --project <path-or-id> \
+//       --fill-decided-model --entries <task>:<seq>[,<task>:<seq>...] [--write] [--fill-decided-model-log <path>]
+//
+//   --fill-decided-model  A FIFTH, separate mode (agent-core Task #507) --
+//                        see "THE FILL-DECIDED-MODEL MODE" above -- never
+//                        combined with --check/--dump-baseline/--audit-crlf/
+//                        --repair/--clear-dispatch-tokens/--fix-legacy-fence/
+//                        --remove-decided-key in the same invocation,
+//                        refused outright naming the conflict. Requires
+//                        --entries. Sets exactly the
+//                        named dispatches[].model:null entries to
+//                        {"family":"sonnet","id":null} -- the user's own
+//                        decision on residual item #4, never
+//                        repairModelField's own closed vocabulary -- and
+//                        appends one corrections[] entry per touched report
+//                        recording the fact that the value was SET BY
+//                        DECISION, not measured. Refuses (a caller-visible
+//                        error, never a silent skip) a named seq that does
+//                        not exist, or whose model is anything other than
+//                        the literal null this mode exists to fill. DRY RUN
+//                        by default, exactly like --repair; add --write to
+//                        apply.
+//   --fill-decided-model-log <path>  Only meaningful with
+//                        --fill-decided-model (silently ignored otherwise).
+//                        Where the fill log is written (JSON array of
+//                        {task, noteId, seq, from, to, correctionAt} --
+//                        Default (Task #533): the same scratch directory
+//                        every other --*-log flag defaults into, holding
+//                        report-schema-normalize.fill-decided-model.log.json
+//                        -- never a plain repo-root-relative filename any
+//                        more). Written in BOTH dry-run and write mode.
+//   node report-schema-normalize.cjs --host <base-url> --project <path-or-id> \
+//       --remove-decided-key --key <name> --entries <task>:<seq>[,<task>:<seq>...] [--write] [--remove-decided-key-log <path>]
+//
+//   --remove-decided-key  A SIXTH, separate mode (agent-core Task #507
+//                        rework r1) -- see "THE REMOVE-DECIDED-KEY MODE"
+//                        above -- never combined with --check/--dump-
+//                        baseline/--audit-crlf/--repair/--clear-dispatch-
+//                        tokens/--fix-legacy-fence/--fill-decided-model in
+//                        the same invocation, refused outright naming the
+//                        conflict. Requires --key and --entries. The
+//                        scoped counterpart to DISPATCH_ENTRY_DECIDED_
+//                        REMOVE_KEYS's own blanket-by-name removal, for a
+//                        key whose VALUE can carry meaningful per-instance
+//                        content (SCOPED_DECIDED_REMOVE_KEYS -- currently
+//                        just "aborted"): removes --key from exactly the
+//                        named dispatches[] entries, never inferred from
+//                        every entry that happens to carry the key name
+//                        right now. Refuses (a caller-visible error, never
+//                        a silent skip) a named seq that does not exist, or
+//                        whose entry does not carry --key at all. DRY RUN
+//                        by default, exactly like --repair; add --write to
+//                        apply.
+//   --key <name>         REQUIRED with --remove-decided-key, refused as a
+//                        usage error when absent or not a member of the
+//                        closed SCOPED_DECIDED_REMOVE_KEYS vocabulary.
+//   --remove-decided-key-log <path>  Only meaningful with
+//                        --remove-decided-key (silently ignored
+//                        otherwise). Where the removal log is written
+//                        (JSON array of {task, noteId, seq, path, from} --
+//                        Default (Task #533): the same scratch directory
+//                        every other --*-log flag defaults into, holding
+//                        report-schema-normalize.remove-decided-key.log.json
+//                        -- never a plain repo-root-relative filename any
+//                        more). Written in BOTH dry-run and write mode.
 //   -h, --help           Print this usage block and exit 2.
 //
 // DISCOVERING THE REPORTS. Every project Task is listed over REST
@@ -395,9 +508,20 @@
 //
 // Applying the rule: five values pass — `"recheck"`, `"qa-rework"`,
 // `"followup"`, `"verify-fix"`, `"reverify"` — and decode to `"rework"`.
-// Three fail and are reported under UNREPAIRED: `"resume"`, `"fix"`,
-// `"verify"`. Guessing "initial" or "rework" for any of the three would be
+// Three fail this VALUE-ONLY rule: `"resume"`, `"fix"`, `"verify"`. Guessing
+// "initial" or "rework" for any of the three FROM THE WORD ALONE would be
 // exactly the falsification `manifesto.md` §3 rules out.
+//
+// None of the three is actually left UNREPAIRED, though: the objection
+// above is correct on its own terms (the word alone never says whether an
+// entry is a Task's first dispatch) and is never disputed, but it is not
+// the only evidence available. `repairKindFieldPositional` (below) decodes
+// all three from the report's own `dispatches[]` ARRAY POSITION instead —
+// agent-core Task #500's own follow-up ruling for `"resume"`/`"verify"`,
+// extended to `"fix"` by Task #519 on the identical reasoning. See that
+// function's own header, and
+// docs/decisions/dispatch-model-kind-legacy-decode.md, for the full
+// account of why position succeeds where the word fails.
 //
 // Like PRUNE, REPAIR is DRY-RUN BY DEFAULT: it reports, per Task, exactly
 // what it WOULD change before anything changes, and writing requires the
@@ -411,13 +535,146 @@
 // attempted, via the same `writeLive`/fence-splice machinery the ordinary
 // sweep already uses (see "WRITING BACK" immediately below — it applies to
 // both modes identically). An UNREPAIRED item is reported to stdout only,
-// never logged: nothing was proposed for it, so there is nothing for a log
-// to protect against.
+// never to `--repair-log`: nothing was PROPOSED for it, so there is nothing
+// for that particular safety net (which protects a proposed-but-unwritten
+// or proposed-but-unverified change) to protect against. It IS, however,
+// this mode's own machine-readable record of a deliberate decline: every
+// entry names the report, the field, and (Task #495) WHY it was left alone,
+// via `reason` on the `{path, value, reason}` object -- printed to stdout as
+// `UNREPAIRED task #<n>: <path> = <value> (<reason>)` and folded into the
+// `unrepaired=<n>` count in both the per-Task `TASK ...` line and the final
+// `REPAIR: ...` summary line. Task #495 closed a gap Task #491's own review
+// round found: a value this mode genuinely could not and should not decode
+// (`dispatches[].model === null` is the measured, confirmed case — real iid
+// #14) used to be indistinguishable, in this SAME output, from a value that
+// needed no decoding at all (an already-`{family,id}`-shaped model) —
+// `repairModelField`/`repairKindField` both returned the bare `{changed:
+// false}` for either case, so neither contributed to `unrepaired`, and a
+// `--repair` re-run reported those nine reports as fully clean while they
+// stayed schema-invalid. The fix is not "log the null case" alone: every
+// value a rule genuinely declines to touch now carries `unrecognized: true`
+// plus a `reason`, so a re-run keeps reporting it every time, exactly like
+// any other still-broken report — this output has no persisted "already
+// seen" state to suppress it, by design.
 //
+// The three rules THE REPAIR MODE'S VOCABULARY WIDENED (below) added were
+// each re-examined for this same gap at Task #495 — first by READING them
+// (the audit this paragraph originally stated), which wrongly cleared two of
+// the three, and then, after MR !535's own review round 1 caught it, by
+// checking each against a REAL report that actually exercises its null
+// path, exactly the way `dispatches[].model`'s own fix was proven (real iid
+// #14). "A silent branch that looks principled" is precisely what reading
+// alone cannot catch — only running it against data can:
+//   - `repairMissingQa` only ever inspects `qa` KEY PRESENCE, never `qa`'s
+//     own value, so there is no "genuinely invalid value" this rule could
+//     ever silently wave through — a `qa` key already present, holding any
+//     value including `null`, is correctly and unambiguously nothing for
+//     THIS rule to do. This one genuinely has no gap; re-reading it a second
+//     time changed nothing.
+//   - `repairCodeUnmeasuredFields` treats `code === null` as a legitimately
+//     DIFFERENT, schema-VALID state (the schema's own `code` field is typed
+//     `["object", "null"]` — "no code produced at all" is honest, not a
+//     defect) — that part of the original audit was right. What it MISSED:
+//     the schema's own `code` description names FIVE fields under the
+//     "unmeasured is 0, never null" convention, and the fixed field list
+//     only ever handled three of them (`tests_added`/`loc_added`/
+//     `loc_removed`) — `commits`/`files_changed` were silently left out,
+//     with no `unrecognized`/`reason` path to report either of them even if
+//     they DID turn up `null`. Unobserved in the corpus this capability was
+//     designed against as of this fix (`docs/report-schema-drift-classes.md`
+//     §5.6), which is exactly why reading the code alone did not catch it —
+//     but it is the SAME defect shape regardless of whether a real report
+//     has hit it yet.
+//     Fixed: both fields added to `CODE_UNMEASURED_ZERO_FIELDS`, and a
+//     present-but-non-object, non-null `code` now reports through
+//     `unrepaired` the same way `model`/`kind` do.
+//   - `repairBySeverityFold`/`repairReviewBySeverity`: the original audit
+//     claimed a present-but-malformed `by_severity` (e.g. `null`) "would be
+//     a genuine, different schema anomaly ... PRUNE's own `type-mismatch`
+//     anomaly (not this mode) is where that shape is already surfaced" — as
+//     if `by_severity: null` were a merely hypothetical shape outside this
+//     rule's own remit. It is not hypothetical: real iid #14 — THIS Task's
+//     own flagship `dispatches[].model: null` example — carries `by_severity:
+//     null` on BOTH of its `review.rounds[]` entries, right now, and
+//     `repairReportFields` run against that report's exact shape produced
+//     `unrepaired: []` for either one. `bySeverity === null` was falling into
+//     the SAME silent bucket as `bySeverity === undefined` (the ordinary,
+//     schema-legit "nothing to fold" case) — the identical masked-refusal
+//     pattern `model`/`kind` were fixed for, on the schema's own `by_severity`
+//     type (`"object"` alone, no `"null"` alternative — the same shape as
+//     `model`). Fixed: `repairBySeverityFold` now distinguishes `undefined`
+//     (silent, correct) from `null`/any other non-array-object shape
+//     (`unrecognized: true` plus a `reason`, threaded through
+//     `repairReviewBySeverity` into `unrepaired` exactly like every other
+//     rule). This narrow fold rule still never becomes a second, informal
+//     validator for a `by_severity` shape unrelated to folding (a wrong
+//     TYPE for one of the four numeric counters it does carry, say) — that
+//     stays PRUNE's `type-mismatch` territory, untouched by this change; only
+//     the object-vs-not-object gate this rule already had to pass through
+//     anyway is now reported instead of silently absorbed.
+//
+// MR !535's OWN REVIEW ROUND 2 FOUND A FURTHER PROBLEM IN THE ROUND-1 FIX
+// ITSELF (Architect's decision, stated here so it is never re-litigated by a
+// future reading of the code alone): adding `commits`/`files_changed` to
+// `CODE_UNMEASURED_ZERO_FIELDS` made `--write` silently turn `null` into `0`
+// for exactly the two fields agent-core Task #487 (commit 31db9f5) already
+// fought this identical battle over, at a DIFFERENT layer. #487's own fix was
+// to make `report_finalize`'s code-mining ERROR OUT when a diff genuinely
+// cannot be measured (a 404 after branch deletion), rather than write a
+// plausible-looking `commits: 0` indistinguishable from a real empty diff --
+// "did not measure" silently becoming "measured zero". Extending the
+// auto-zero-fill convention to `commits`/`files_changed` reopens, at the
+// REPAIR layer, exactly the loss of information #487 closed at the MINING
+// layer: a future `null` here (a bug, a manual edit, a new code path --
+// unobserved in the corpus as of this Task, `docs/report-schema-drift-
+// classes.md` §5.6, but not therefore impossible) could mean "measurement
+// genuinely failed", not merely "long-ago, honestly unmeasured", and
+// `--write` would erase that distinction from the report's own text
+// permanently (the `--repair-log` records `from: null, to: 0` at the moment
+// of the write, but that is a separate file, never read back alongside the
+// report itself).
+//
+// DECISION: `tests_added`/`loc_added`/`loc_removed` (secondary counters -- a
+// test count and an LOC delta, not the field #487's whole argument is about)
+// KEEP the auto-zero-fill; every `null` instance of theirs in the corpus
+// this capability was designed against is a known, studied Cohort A
+// artifact (bulk-backfill predating the schema, `docs/report-schema-drift-
+// classes.md` §5.6). `commits`/
+// `files_changed` do NOT get the auto-zero-fill -- they stay in
+// `CODE_UNMEASURED_ZERO_FIELDS`'s sibling vocabulary FOR LOGGING ONLY: a
+// `null` there is reported through `unrepaired`, with a reason, exactly like
+// `dispatches[].model`/`by_severity`, but `--write` never turns it into `0`.
+// Repairing an actual `commits`/`files_changed: null` stays a deliberate,
+// per-case act through `report_correct_mined_fields`, with its own explicit
+// reason -- never a blanket auto-fill this script performs on its own
+// initiative, exactly as `docs/report-schema-drift-classes.md` §6 already
+// recommended for these two fields before this convention existed at all.
+//
+
 // `started`/`ended` are never read, referenced, or touched by this mode,
 // under any flag, at any point — `core/task-close.md`'s own "no repair path
 // at all" argument (an eyewitness timestamp is not recomputable) stays
 // permanently true, unaffected by anything above.
+//
+// THE REPAIR MODE'S VOCABULARY WIDENED (agent-core Task #491, closing
+// Issue #480's part 1). Three further closed-vocabulary rules, added to
+// this SAME mode rather than a second script or a fourth mode, per the
+// decision table on Task #481's comments of 2026-09-04 (parts 1-3): the
+// report's own `qa` key PRESENCE (add `qa: null` when the key itself is
+// absent — decision #7), a present `code` object's unmeasured-count fields
+// held as `null` (`tests_added`/`loc_added`/`loc_removed` → `0`, `modules`
+// → `[]` — decisions #13/#14/#18, the schema's own documented "unmeasured
+// is 0, never null" convention applied to `loc_removed` too, its own
+// undecided-but-identical sibling field, since `code` is corrected as one
+// whole object), and `review.rounds[].by_severity`'s three retired counters
+// (`unspecified`/`untagged`/`observation`, folded into `major`, never
+// dropped or redistributed — decisions #19-21). Full contract, with the
+// EXACT reasoning for each rule, sits right above `repairMissingQa`/
+// `repairBySeverityFold`/`repairReviewBySeverity`/`repairCodeUnmeasuredFields`
+// below — this paragraph is a pointer, not a second copy of it. All five
+// rules (the original two plus these three) now run together in ONE pass
+// per report, via `repairReportFields()`, which `main()`'s `--repair`
+// handler calls instead of `repairDispatches()` alone.
 //
 // THE CLEAR-DISPATCH-TOKENS MODE (--clear-dispatch-tokens, agent-core Task
 // #467). A THIRD, separate mode from PRUNE and REPAIR above, added for a
@@ -543,8 +800,10 @@
 // write-verify mismatch is itself a hard stop, see above; 2 usage error
 // (bad/missing flags, --check combined with --write, --dump-baseline
 // combined with --write/--check/--audit-crlf, --repair combined with
-// --check/--dump-baseline/--audit-crlf, --clear-dispatch-tokens combined
-// with any of the above or given without a non-empty --entries, --help).
+// --check/--dump-baseline/--audit-crlf, --clear-dispatch-tokens/--fill-
+// decided-model/--remove-decided-key combined with any of the above or
+// given without a non-empty --entries, --remove-decided-key given without
+// --key or with a --key outside SCOPED_DECIDED_REMOVE_KEYS, --help).
 //
 // Classified agent-facing, Task #445 -- the Architect's own report-
 // maintenance tool (task-close.md); carries the same architect.pat/
@@ -555,6 +814,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const http = require('http');
 const https = require('https');
 const { execFileSync } = require('child_process');
@@ -562,8 +822,15 @@ const { execFileSync } = require('child_process');
 const REPORT_SCHEMA = 'kekrop-task-report/1';
 // This script ships as a sibling of mcp-gitlab/ both in this repository's
 // own tooling/ and in a consumer's vendored .claude/tooling/ -- the same
-// relative layout either way, so the schema is found the same way in both.
-const SCHEMA_FILE = path.join(__dirname, 'mcp-gitlab', 'schemas', 'kekrop-task-report-1.schema.json');
+// relative layout either way, so this require resolves the same way in
+// both. #488: this replaces a private `fs.readFileSync` + `JSON.parse` of
+// the shipped schema file (this script's own second, independent reader of
+// the same document, alongside the one `schema-validate.cjs` already used on
+// the write path) with the SAME already-loaded, already-`assertSchemaSupported`-
+// checked schema object the MCP server's own `persistReport` chokepoint
+// validates every report write against -- one schema interpretation, not two
+// that could quietly drift apart.
+const { BASE_SCHEMA } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'report-schema-store.cjs'));
 // Unlike the schema file above (this script's own portable companion,
 // shipped inside the SAME vendored `tooling` layer this script itself is
 // part of), the baseline is PROJECT-OWNED DATA -- one project's own record
@@ -579,8 +846,38 @@ const SCHEMA_FILE = path.join(__dirname, 'mcp-gitlab', 'schemas', 'kekrop-task-r
 // next re-vendor. A baseline is project-owned data, not portable tooling,
 // and defaults accordingly. See "THE BASELINE" below.
 const DEFAULT_BASELINE_FILE = 'report-schema-normalize.baseline.json';
+const DEFAULT_LOG_FILE = 'report-schema-normalize.log.json';
 const DEFAULT_REPAIR_LOG_FILE = 'report-schema-normalize.repair.log.json';
 const DEFAULT_CLEAR_LOG_FILE = 'report-schema-normalize.clear.log.json';
+const DEFAULT_LEGACY_FENCE_LOG_FILE = 'report-schema-normalize.legacy-fence.log.json';
+const DEFAULT_FILL_DECIDED_MODEL_LOG_FILE = 'report-schema-normalize.fill-decided-model.log.json';
+const DEFAULT_REMOVE_DECIDED_KEY_LOG_FILE = 'report-schema-normalize.remove-decided-key.log.json';
+
+/**
+ * The shared default location for EVERY `--*-log` flag below that the
+ * caller leaves unset (Task #533, `core/field-notes.md` §13, Task #529) —
+ * a FRESH directory OUTSIDE the repository working tree, never a plain
+ * repo-root-relative filename. Same `os.tmpdir()` + `fs.mkdtempSync` idiom
+ * `tooling/backfill-dispatch-tokens.cjs`, `tooling/detect-timing-closed-
+ * drop.cjs` (#531) and `tooling/apply-token-split-averages.cjs`/
+ * `tooling/measure-shadowed-report-notes.cjs`/`tooling/remine-report-
+ * fields.cjs` (#532) already use. Memoized so every default this ONE run
+ * resolves lands in the SAME scratch directory (mirroring
+ * `apply-token-split-averages.cjs`'s own `scratchDir()`), even though in
+ * practice at most one `--*-log` flag is ever read per invocation (every
+ * mode above is mutually exclusive with every other). Deliberately
+ * DISTINCT from `--baseline`'s own default (`DEFAULT_BASELINE_FILE`,
+ * "repo root, relative to cwd") — that one is genuinely project-owned,
+ * checked-in acceptance data (see its own header above), never a one-off
+ * scratch dump; nothing about that default changes here.
+ */
+let scratchDirCache = null;
+function scratchDir() {
+  if (!scratchDirCache) {
+    scratchDirCache = fs.mkdtempSync(path.join(os.tmpdir(), 'report-schema-normalize-'));
+  }
+  return scratchDirCache;
+}
 const FENCE_RE = /```json\r?\n([\s\S]*?)\r?\n```/;
 const GIT_COMMON_DIR_TIMEOUT_MS = 5000;
 const TIMESTAMP_KEYS = new Set(['started', 'ended', 'created', 'closed']);
@@ -610,24 +907,48 @@ const MODEL_FAMILY_UNKNOWN_VALUES = new Set(['default', 'inherit']);
 
 /**
  * Decodes ONE dispatch entry's `model` field. Returns:
- *   - `{changed: false}` when `model` is anything other than a bare string
- *     (already `{family,id}`-shaped, or already `null` -- a DIFFERENT,
- *     unrelated anomaly this mode never touches, since there is nothing to
- *     decode either way) -- nothing to do, never reported at all.
+ *   - `{changed: false}` when `model` is already `{family,id}`-shaped (or
+ *     any other non-null object/array) -- nothing for this closed-vocabulary
+ *     decode to do, and NOT a defect: an already-migrated model object is
+ *     the ordinary, ever-more-common case -- never reported.
  *   - `{changed: true, value: {family, id: null}}` for a recognized family
  *     name -- the family survives exactly; `id` was never recorded in the
  *     legacy shape and is NEVER invented.
  *   - `{changed: true, value: {family: null, id: null}}` for
  *     `"default"`/`"inherit"` -- honestly unknown on both axes.
- *   - `{changed: false, unrecognized: true}` for any OTHER string -- never
- *     observed in this project's own corpus as of Task #461, left
- *     completely untouched and reported under UNREPAIRED.
+ *   - `{changed: false, unrecognized: true, reason}` for any OTHER string,
+ *     OR for `model === null` -- never observed as a bare-string legacy
+ *     shape in this project's own corpus as of Task #461, or (the `null`
+ *     case, Task #495, real iid #14) genuinely schema-invalid with no
+ *     legacy family name recorded to recover. UNLIKE the already-object
+ *     case above, this IS a deliberate decline this mode's own caller must
+ *     surface, exactly the way an unrecognized string always has -- see
+ *     this file's own header, "THE REPAIR MODE", and Task #495 (closing the
+ *     gap Task #491's own review round found: `model === null` used to fall
+ *     into the SAME silent `{changed: false}` bucket as an already-decoded
+ *     object, so a --repair re-run reported these reports as fully clean
+ *     while they stayed schema-invalid).
  */
 function repairModelField(model) {
-  if (typeof model !== 'string') return { changed: false };
-  if (MODEL_FAMILY_NAMES.has(model)) return { changed: true, value: { family: model, id: null } };
-  if (MODEL_FAMILY_UNKNOWN_VALUES.has(model)) return { changed: true, value: { family: null, id: null } };
-  return { changed: false, unrecognized: true };
+  if (typeof model === 'string') {
+    if (MODEL_FAMILY_NAMES.has(model)) return { changed: true, value: { family: model, id: null } };
+    if (MODEL_FAMILY_UNKNOWN_VALUES.has(model)) return { changed: true, value: { family: null, id: null } };
+    return {
+      changed: false,
+      unrecognized: true,
+      reason: `unrecognized legacy model string "${model}" -- not in the closed decode vocabulary (sonnet/opus/haiku/fable/default/inherit)`,
+    };
+  }
+  if (model === null) {
+    return {
+      changed: false,
+      unrecognized: true,
+      reason: 'model is null -- no legacy family name recorded to recover; inventing one would falsify the record',
+    };
+  }
+  // Already {family,id}-shaped (or any other non-null object/array) --
+  // nothing to decode, and not a defect either.
+  return { changed: false };
 }
 
 // Five now-retired dispatch-kind synonyms that pass THE RULE this file's
@@ -636,50 +957,225 @@ function repairModelField(model) {
 // corpus confirms non-first-dispatch usage) -- decode to "rework" because
 // none of them could name a Task's first dispatch, so mapping every one of
 // them to "rework" loses no information the original word actually
-// carried. THREE further retired values FAIL that rule and are
-// DELIBERATELY EXCLUDED -- see this file's own header, "THE REPAIR MODE",
-// for the full reasoning on each:
-//   - "resume" names a continuation without saying which round was
-//     interrupted, and nothing here can tell the two apart per instance.
-//   - "fix" (MR !499 review round 1) names an action generic enough to be
-//     a kind::bug Task's very first dispatch, routinely, literally "fix
-//     the bug" -- no re-/prior-object marker of its own, and this
-//     project's own corpus has zero "fix" occurrences to corroborate it
-//     either way.
-//   - "verify" (MR !499 review round 2) fails the identical way: it is
-//     this project's own canonical verb for QA's WHOLE job, not merely a
-//     "check it again" word, so a Task whose entire scope is "verify X"
-//     could equally have tagged its first-ever dispatch this way -- no
-//     re-/prior-object marker, and zero corroborating occurrences here.
+// carried. "resume"/"verify"/"fix" are handled separately, by
+// `repairKindFieldPositional` below (agent-core Task #500's own follow-up
+// ruling for "resume"/"verify": the Architect's own ruling was that
+// decision #16 asks for something this value-only function structurally
+// cannot see. Task #519's own follow-up ruling, 2026-09-05, extends the
+// identical positional answer to "fix" -- the morphological objection this
+// file's own header states for "fix" (MR !499 review round 1: a kind::bug
+// Task's very first dispatch is routinely, literally "fix the bug", no
+// re-/prior-object marker of its own) is correct on its own terms and is
+// not disputed; it simply never needed the word to answer either. See that
+// function's own header for the full account of both). No further retired
+// value is excluded here with no decision naming it: every one of the
+// eight out-of-enum values Issue #459 found group-wide is now either a
+// decided value-only synonym above, or decoded positionally below.
 const KIND_REWORK_SYNONYMS = new Set(['recheck', 'qa-rework', 'followup', 'verify-fix', 'reverify']);
 
 /**
- * Decodes ONE dispatch entry's `kind` field. Returns:
- *   - `{changed: false}` when `kind` is already `"initial"`/`"rework"` (or
- *     not a string at all) -- nothing to do.
+ * Decodes ONE dispatch entry's `kind` field, VALUE ONLY -- never consulted
+ * for `"resume"`/`"verify"`/`"fix"` any more (see `repairKindFieldPositional`
+ * below, checked FIRST by `repairDispatches`); this function's own
+ * treatment of those three strings stays exactly as shipped so it remains
+ * correct when called in isolation (e.g. by a test), it simply never gets
+ * the chance to run for them in the ordinary `--repair` pipeline. Returns:
+ *   - `{changed: false}` when `kind` is already `"initial"`/`"rework"` --
+ *     nothing to do, never reported.
  *   - `{changed: true, value: 'rework'}` for one of the five synonyms
  *     above.
- *   - `{changed: false, unrecognized: true}` for `"resume"`, `"fix"`,
- *     `"verify"`, or any other out-of-enum value -- left completely
- *     untouched and reported under UNREPAIRED.
+ *   - `{changed: false, unrecognized: true, reason}` for `"resume"`,
+ *     `"fix"`, `"verify"`, any other out-of-enum STRING, or `kind === null`
+ *     -- left completely untouched and reported under UNREPAIRED. The
+ *     `null` leg mirrors `repairModelField`'s own Task #495 fix: `kind` is a
+ *     required, string-typed, two-value enum in the schema, so `null` is
+ *     genuinely invalid here too -- there is no "already a different,
+ *     legitimate shape" bucket for `kind` the way an already-`{family,id}`
+ *     model object is for `repairModelField`, since the schema never allows
+ *     `kind` to be anything but one of the two enum strings.
+ *   - `{changed: false}` for any OTHER non-string shape (the key missing
+ *     entirely, a number, ...) -- deliberately OUT OF SCOPE for this narrow
+ *     rule and left unreported here: a missing required key is PRUNE's own
+ *     `missing-required` anomaly, never something --repair's closed
+ *     vocabulary decodes or declines on its own account.
  */
 function repairKindField(kind) {
-  if (typeof kind !== 'string') return { changed: false };
   if (kind === 'initial' || kind === 'rework') return { changed: false };
-  if (KIND_REWORK_SYNONYMS.has(kind)) return { changed: true, value: 'rework' };
-  return { changed: false, unrecognized: true };
+  if (typeof kind === 'string') {
+    if (KIND_REWORK_SYNONYMS.has(kind)) return { changed: true, value: 'rework' };
+    return {
+      changed: false,
+      unrecognized: true,
+      reason: `unrecognized legacy kind string "${kind}" -- not in the closed decode vocabulary`,
+    };
+  }
+  if (kind === null) {
+    return { changed: false, unrecognized: true, reason: 'kind is null -- no value to classify as initial or rework' };
+  }
+  return { changed: false };
 }
 
 /**
- * Applies `repairModelField`/`repairKindField` across one report object's
+ * Decodes `"resume"`/`"verify"`/`"fix"` (agent-core Task #500's own
+ * follow-up ruling on decision #16 of Task #481's class table, for
+ * `"resume"`/`"verify"`; Task #519's own follow-up ruling, 2026-09-05,
+ * extends the identical rule to `"fix"`) -- the three dispatch-kind
+ * strings `repairKindField` above deliberately excludes, because its own
+ * value-only signature cannot see what decision #16/#519 actually ask for:
+ * POSITION, not morphology. `repairKindField`'s objection stands on its own
+ * terms for all three (the WORD "resume"/"verify"/"fix" alone never says
+ * whether an entry is a Task's first dispatch) -- neither ruling disputes
+ * that objection, both simply never need the word to answer, because they
+ * ask the report's OWN dispatches[] array instead:
+ *
+ *   - `"resume"` -> always `"rework"`. The schema's own `kind` enum is
+ *     binary (`"initial"`/`"rework"`), and a resume is, by definition,
+ *     never a Task's first dispatch -- "which round was interrupted" is
+ *     unknown, but that is the round NUMBER, a fact this two-value enum
+ *     never records at all, not the fact of being a repeat.
+ *   - `"verify"`/`"fix"` -> `"initial"` when this is the FIRST entry for
+ *     `role` (in array order) anywhere in `dispatches`; `"rework"`
+ *     otherwise. Reading "first entry for this role" straight off the
+ *     report's own `dispatches[]` is exactly the evidence `repairKindField`
+ *     never had access to (a single `kind` string, nothing else) -- it is
+ *     not a new inference on top of the record, it already sits in the
+ *     record. Both strings share the identical rule because neither one's
+ *     own morphological objection ever depended on WHICH of the two words
+ *     was used -- only on the word never encoding a round number.
+ *   - Every OTHER `kind` value (already `"initial"`/`"rework"`, one of the
+ *     five morphological synonyms, any other unrecognized string, `null`,
+ *     or a non-string) is untouched here: `{changed: false}`, leaving
+ *     `repairDispatches` to fall through to `repairKindField`'s own
+ *     value-only rule for it.
+ *
+ * `index`/`dispatches`/`role` are read-only: this function returns a
+ * decision, never mutates the array or any entry in it.
+ */
+function repairKindFieldPositional(kind, index, dispatches, role) {
+  if (kind === 'resume') return { changed: true, value: 'rework' };
+  if (kind === 'verify' || kind === 'fix') {
+    const list = Array.isArray(dispatches) ? dispatches : [];
+    const isFirstForRole = !list
+      .slice(0, index)
+      .some((e) => e && typeof e === 'object' && !Array.isArray(e) && e.role === role);
+    return { changed: true, value: isFirstForRole ? 'initial' : 'rework' };
+  }
+  return { changed: false };
+}
+
+// The decided-BY-NAME unrecognized dispatch-entry key(s) `--repair` removes
+// UNCONDITIONALLY, wherever the key name is found -- agent-core Task #500's
+// own follow-up ruling on decision #9 of Task #481's class table
+// ("dispatches[].note" only) plus agent-core Task #507's own follow-up
+// ruling on decision #3 of the #503 residual table
+// (docs/group-report-final-residual.md §5): `round` (18 occurrences,
+// agent-core) is now ALSO decided -- safe to discard, carrying nothing
+// anyone wants preserved in another form -- scoped to these two key names,
+// never the generic schema-driven prune walk (which would ALSO remove
+// every OTHER still-undecided key on the same entries; see
+// docs/group-report-form-repair-run.md for the full account of why a
+// blanket sweep was deliberately never run here). A CLOSED, named list,
+// exactly like BY_SEVERITY_FOLD_KEYS/PIPELINE_KIND_MAP above -- adding a
+// further decided key name is a decision for a future Task, never an
+// inference this rule makes on its own.
+//
+// `aborted` is DELIBERATELY NOT on this list, even though decision #10 of
+// the same #503 table also named it "safe to discard" -- agent-core Task
+// #507's own rework r1, correcting the FIRST version of this Task, which
+// had put it here. The decision was taken against a count of ONE
+// (`dashboard` #50, value the plain boolean `true`), the only occurrence
+// visible at decision time; a SECOND, unrelated occurrence
+// (`agent-core` #60, `dispatches[3].aborted`, value a human-written prose
+// incident note: "parked by user before any action; re-dispatch reviewer
+// verification on resume") was masked behind that same report's own
+// `dispatches[].model: null` gap and surfaced only once THIS Task's OTHER
+// half (the null-model fill) unmasked it -- after the decision had already
+// been made. Unlike `note`/`round` (structural leftovers of an older form,
+// carrying no content of their own -- there is nothing a decision could
+// possibly leave un-reviewed by naming the key alone), `aborted` can carry
+// meaningful per-instance prose, so "this key name is safe to discard"
+// is not a fact this tool may infer from one counted occurrence: it would
+// silently apply the SAME decision to #60's materially different value the
+// next time anyone runs an unscoped `--repair --write`, the exact
+// substitution-of-one-decided-fact-for-another this whole class of Task
+// exists to prevent (`manifesto.md` §3). `aborted` is removed instead
+// through `--remove-decided-key`, below, which requires the caller to name
+// the EXACT `(task, seq)` pair(s) the decision actually covers -- see "THE
+// REMOVE-DECIDED-KEY MODE" further down.
+const DISPATCH_ENTRY_DECIDED_REMOVE_KEYS = ['note', 'round'];
+
+/**
+ * Removes any of `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS` actually present on
+ * ONE dispatch entry. Returns `{changed: false}` when none of them is an
+ * own key of `entry` (the ordinary case -- nothing to do), or
+ * `{changed: true, value, removed}` — `value` a shallow copy of `entry`
+ * with only the decided key(s) deleted, `removed` the flat list of
+ * `{key, value}` pairs actually removed (the value each key held, for the
+ * change log). Never touches any OTHER key `pruneUnknownKeys`' own generic
+ * walk would also flag — this rule only ever looks at the one name (or
+ * names) a decision actually covers.
+ */
+function repairRemoveDecidedDispatchKeys(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { changed: false };
+  const removed = [];
+  for (const key of DISPATCH_ENTRY_DECIDED_REMOVE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(entry, key)) removed.push({ key, value: entry[key] });
+  }
+  if (removed.length === 0) return { changed: false };
+  const value = Object.assign({}, entry);
+  for (const r of removed) delete value[r.key];
+  return { changed: true, value, removed };
+}
+
+// The decided-BY-NAME unrecognized TOP-LEVEL report key(s) `--repair`
+// removes -- agent-core Task #507's own ruling on decision #11 of the #503
+// residual table (docs/group-report-final-residual.md §5): "verify" (1
+// occurrence, agent-core, iid 6) -- safe to discard, the same "carries
+// nothing anyone wants preserved in another form" judgment already applied
+// to `note`/`round` above, applied one level up -- `verify` is a
+// structural leftover exactly like those two, never observed to carry
+// per-instance content, unlike `aborted` (see the long comment above
+// `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS`). A CLOSED, single-name list,
+// exactly like `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS` -- adding a further
+// decided top-level key name is a decision for a future Task, never an
+// inference this rule makes on its own.
+const TOP_LEVEL_DECIDED_REMOVE_KEYS = ['verify'];
+
+/**
+ * Removes any of `TOP_LEVEL_DECIDED_REMOVE_KEYS` actually present on the
+ * report's OWN top level. Same shape as `repairRemoveDecidedDispatchKeys`
+ * above, applied one level up (a report is a plain object, never an array,
+ * so no per-entry loop is needed here). Returns `{changed: false}` when
+ * none of them is an own key of `report`, or `{changed: true, value,
+ * removed}` -- `value` a shallow copy of `report` with only the decided
+ * key(s) deleted, `removed` the flat list of `{key, value}` pairs actually
+ * removed.
+ */
+function repairRemoveDecidedTopLevelKeys(report) {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) return { changed: false };
+  const removed = [];
+  for (const key of TOP_LEVEL_DECIDED_REMOVE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(report, key)) removed.push({ key, value: report[key] });
+  }
+  if (removed.length === 0) return { changed: false };
+  const value = Object.assign({}, report);
+  for (const r of removed) delete value[r.key];
+  return { changed: true, value, removed };
+}
+
+/**
+ * Applies `repairModelField`/`repairKindFieldPositional`-then-
+ * `repairKindField` across one report object's
  * own `dispatches[]` array, returning a NEW array (entries that changed are
  * shallow copies with only the changed field(s) replaced; untouched entries
  * are the SAME reference, never copied for no reason) plus the flat list of
  * `{path, from, to}` changes actually made (or, in dry-run, that WOULD be
  * made -- this function performs no I/O and does not know about --write)
- * and the flat list of `{path, value}` items left alone because no entry in
- * either closed vocabulary above matched. Never mutates `dispatches` or any
- * of its entries in place.
+ * and the flat list of `{path, value, reason}` items left alone because no
+ * entry in either closed vocabulary above matched, OR the value was
+ * genuinely schema-invalid with nothing recoverable to decode from it (Task
+ * #495) -- `reason` names, in prose, exactly why. Never mutates `dispatches`
+ * or any of its entries in place.
  */
 function repairDispatches(dispatches) {
   const list = Array.isArray(dispatches) ? dispatches : [];
@@ -694,20 +1190,467 @@ function repairDispatches(dispatches) {
       patch.model = modelResult.value;
       changes.push({ path: `dispatches[${i}].model`, from: entry.model, to: modelResult.value });
     } else if (modelResult.unrecognized) {
-      unrepaired.push({ path: `dispatches[${i}].model`, value: entry.model });
+      unrepaired.push({ path: `dispatches[${i}].model`, value: entry.model, reason: modelResult.reason });
     }
 
-    const kindResult = repairKindField(entry.kind);
+    // Position-aware rule FIRST (decision #16's own "resume"/"verify"
+    // cases -- Task #500's follow-up ruling), falling through to the
+    // value-only rule for every other kind value; see
+    // `repairKindFieldPositional`'s own header for why the two are split
+    // this way rather than merged into one function.
+    const positionalResult = repairKindFieldPositional(entry.kind, i, list, entry.role);
+    const kindResult = positionalResult.changed ? positionalResult : repairKindField(entry.kind);
     if (kindResult.changed) {
       patch.kind = kindResult.value;
       changes.push({ path: `dispatches[${i}].kind`, from: entry.kind, to: kindResult.value });
     } else if (kindResult.unrecognized) {
-      unrepaired.push({ path: `dispatches[${i}].kind`, value: entry.kind });
+      unrepaired.push({ path: `dispatches[${i}].kind`, value: entry.kind, reason: kindResult.reason });
     }
 
-    return Object.keys(patch).length > 0 ? Object.assign({}, entry, patch) : entry;
+    // Decided-by-name key removal (decision #9) -- deletes a key, which
+    // `Object.assign({}, entry, patch)` below could never do (assign only
+    // ever ADDS/overwrites a key, never removes one) -- so this becomes
+    // the new BASE the model/kind patch above is applied on top of,
+    // instead of `entry` itself.
+    const removeResult = repairRemoveDecidedDispatchKeys(entry);
+    if (removeResult.changed) {
+      for (const r of removeResult.removed) {
+        changes.push({ path: `dispatches[${i}].${r.key}`, from: r.value, to: undefined });
+      }
+    }
+    const base = removeResult.changed ? removeResult.value : entry;
+
+    return Object.keys(patch).length > 0 ? Object.assign({}, base, patch) : base;
   });
   return { dispatches: repaired, changes, unrepaired };
+}
+
+// ---------------------------------------------------------------------
+// THE REPAIR MODE — TOP-LEVEL/NESTED-FIELD DECODE (agent-core Task #491,
+// closing Task #480's part 1). Three further CLOSED-VOCABULARY decode rules,
+// added to the SAME --repair mode above rather than a second script (Task
+// #491's own instruction) — the decision table from Task #481's comments of
+// 2026-09-04 (parts 1-3) IS the vocabulary, exactly as narrow and
+// exactly as enumerated as `repairModelField`/`repairKindField` already are:
+//
+//   - `qa` key ABSENT from the report (never present-but-something-else):
+//     add `qa: null` — the schema's own completeness profile requires the
+//     key to be PRESENT, and `null` is the honest value for a Task that
+//     never dispatched a `qa` role at all (the schema's own `qa` field
+//     description: an unmeasured entry here is legitimately absent, never a
+//     guessed round). Decision #7.
+//   - `code.tests_added`/`code.loc_added`/`code.loc_removed` held as `null`
+//     on a PRESENT `code` object: replaced with `0` — the schema's own
+//     `code` field description states the identical convention already,
+//     verbatim: "An unmeasured count here (commits, files_changed,
+//     loc_added, loc_removed, tests_added) is 0, never null." Decisions #13
+//     (tests_added) and #14 (loc_added) name two of these three fields
+//     explicitly; `loc_removed` is the SAME already-decided rule applied to
+//     its own sibling field — never a fourth, separately-invented value —
+//     included because `code` is corrected as one whole object and a report
+//     carrying `loc_removed: null` alongside a named field cannot be written
+//     back through this mode as "half-repaired, half-null" without
+//     misrepresenting the very convention the decision cites.
+//     `commits`/`files_changed` are DELIBERATELY EXCLUDED from this
+//     auto-zero-fill, even though the schema names all five fields under the
+//     identical convention and types both `"integer"` alone (no `"null"`
+//     alternative) — see this file's own header, the paragraph starting "MR
+//     !535's OWN REVIEW ROUND 2 FOUND A FURTHER PROBLEM", for the full
+//     reasoning (agent-core Task #495, round 2; agent-core Task #487, commit
+//     31db9f5): unlike the three secondary counters above, these are the
+//     exact fields #487 already fought to keep an honest, unmeasurable `null`
+//     from becoming a plausible-looking `0`. A `null` on either one is still
+//     reported through `unrepaired`, with a reason — it is a defect exactly
+//     as real as `dispatches[].model:null` — but `--write` never silently
+//     fills it in; repairing it is a deliberate, per-case
+//     `report_correct_mined_fields` call instead.
+//   - `code.modules` held as `null` on a PRESENT `code` object: replaced
+//     with `[]` (an empty array) — the schema's own `modules` field is
+//     array-typed, never nullable; "no module touched" is honestly `[]`,
+//     never `null`. Decision #18.
+//   - `review.rounds[].by_severity`: the three retired counters
+//     `unspecified`/`untagged`/`observation`, wherever present, are FOLDED
+//     into `major` (added to whatever `major` already holds, defaulting to
+//     `0` when absent) and then removed — never simply deleted (that would
+//     silently drop a real finding count the report always intended to
+//     carry as a severity-tagged one), and never redistributed to `minor`
+//     or dropped as noise. Decisions #19-21 (`unspecified`/`untagged`/
+//     `observation` respectively) — the SAME fold rule for all three,
+//     stated once here rather than three near-identical functions.
+//
+// `qa`/`code` sit at the report's own top level; `review` is corrected as a
+// whole object the same way `code` is. None of these three rules ever
+// touches `dispatches[]` — that stays `repairModelField`/`repairKindField`'s
+// own, unchanged, closed vocabulary above.
+// ---------------------------------------------------------------------
+
+/**
+ * Decodes the report's own top-level `qa` PRESENCE (never its value once
+ * present — a `qa` key already present, holding ANY value including `null`,
+ * is a different, unrelated state this rule never touches). Returns
+ * `{changed: false}` when `qa` is already an own key of `report` (nothing
+ * to do), or `{changed: true, value: null}` when it is absent — decision
+ * #7's own "add qa: null" rule, never a guessed round/count.
+ */
+function repairMissingQa(report) {
+  if (report && typeof report === 'object' && Object.prototype.hasOwnProperty.call(report, 'qa')) {
+    return { changed: false };
+  }
+  return { changed: true, value: null };
+}
+
+/**
+ * Decodes the report's own top-level `review` PRESENCE — the exact same
+ * shape as `repairMissingQa` above, applied to `review` instead of `qa`
+ * (agent-core Task #500, decision #17 of Task #481's own class table:
+ * "add `review: null`, same reasoning" as #7's `qa: null`). Returns
+ * `{changed: false}` when `review` is already an own key of `report`
+ * (nothing to do, whatever its value), or `{changed: true, value: null}`
+ * when the key itself is absent.
+ */
+function repairMissingReview(report) {
+  if (report && typeof report === 'object' && Object.prototype.hasOwnProperty.call(report, 'review')) {
+    return { changed: false };
+  }
+  return { changed: true, value: null };
+}
+
+// The only bad `pipelines[].kind` value this decode vocabulary recognizes
+// -- agent-core Task #500, decision #10 of Task #481's own class table:
+// "the only bad value observed is `master`, a default-branch pipeline
+// recorded by branch name instead of by kind: `master` -> `branch`". A
+// CLOSED map, exactly like BY_SEVERITY_FOLD_KEYS above -- any OTHER
+// out-of-enum value (the schema's own enum is `["branch","mr"]`) is left
+// untouched and reported through `unrepaired`, never guessed at.
+const PIPELINE_KIND_MAP = { master: 'branch' };
+
+/**
+ * Decodes a report's own `pipelines[]` array: any entry whose `kind` is a
+ * key of `PIPELINE_KIND_MAP` is rewritten to that value; any entry whose
+ * `kind` is present but neither already schema-valid (`branch`/`mr`) nor a
+ * key of that map is reported, per entry, through `unrepaired`. Returns
+ * `{changed: false}` when `pipelines` is not an array (nothing this rule
+ * can safely touch — a `null`/missing `pipelines` is a different,
+ * unrelated gap this rule never invents a fix for) or when no entry needed
+ * decoding. Mirrors `repairDispatches`'s own per-entry shape (never a
+ * whole-array replace when only one entry changed).
+ */
+function repairPipelineKind(pipelines) {
+  if (!Array.isArray(pipelines)) return { changed: false, unrepaired: [] };
+  const changes = [];
+  const unrepaired = [];
+  const repaired = pipelines.map((entry, i) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const kind = entry.kind;
+    if (kind === 'branch' || kind === 'mr' || kind === undefined) return entry;
+    if (Object.prototype.hasOwnProperty.call(PIPELINE_KIND_MAP, kind)) {
+      const to = PIPELINE_KIND_MAP[kind];
+      changes.push({ path: `pipelines[${i}].kind`, from: kind, to });
+      return Object.assign({}, entry, { kind: to });
+    }
+    unrepaired.push({
+      path: `pipelines[${i}].kind`,
+      value: kind,
+      reason: `unrecognized pipelines[].kind "${kind}" -- not in the closed decode vocabulary (master->branch only)`,
+    });
+    return entry;
+  });
+  if (changes.length === 0) return { changed: false, unrepaired };
+  return { changed: true, value: repaired, changes, unrepaired };
+}
+
+// The three retired by_severity counters this rule folds into `major` --
+// decisions #19 (unspecified), #20 (untagged), #21 (observation). A CLOSED
+// list, never "any key `pruneUnknownKeys` would otherwise remove" -- adding
+// a fourth retired counter name here is a decision for a future Task, not
+// an inference this function makes on its own.
+const BY_SEVERITY_FOLD_KEYS = ['unspecified', 'untagged', 'observation'];
+
+/**
+ * Decodes ONE `review.rounds[]` entry's own `by_severity` object: folds
+ * whichever of `BY_SEVERITY_FOLD_KEYS` are present into `major` (added to
+ * `major`'s own current value, defaulting to `0` when `major` itself is
+ * absent -- never invented beyond that arithmetic) and removes them.
+ * Returns:
+ *   - `{changed: false}` when `bySeverity` is `undefined` (the round simply
+ *     carries no `by_severity` at all -- schema-legit, nothing to look at)
+ *     OR is already a well-formed object carrying none of the three retired
+ *     keys (nothing to fold) -- never reported either way.
+ *   - `{changed: true, value, folded}` — `value` the corrected object (a
+ *     shallow copy; `bySeverity` itself is never mutated in place), `folded`
+ *     the flat list of `{key, amount}` actually folded in, for the caller's
+ *     own change log.
+ *   - `{changed: false, unrecognized: true, reason}` when `bySeverity` is
+ *     PRESENT but genuinely schema-invalid -- `null`, or any other non-array
+ *     object shape (Task #495, real iid #14: BOTH of that report's own
+ *     `review.rounds[]` entries carry `by_severity: null`). The schema's own
+ *     `by_severity` type is `"object"` alone, with no `"null"` alternative —
+ *     the identical shape `repairModelField`'s own `null` case fixes, so it
+ *     gets the identical treatment: distinguished from "absent, nothing to
+ *     look at" and surfaced through `unrepaired`, never silently folded into
+ *     the SAME bucket as "already fine".
+ */
+function repairBySeverityFold(bySeverity) {
+  if (bySeverity === undefined) return { changed: false };
+  if (bySeverity === null || typeof bySeverity !== 'object' || Array.isArray(bySeverity)) {
+    return {
+      changed: false,
+      unrecognized: true,
+      reason:
+        bySeverity === null
+          ? 'by_severity is null -- schema requires an object; nothing here can safely reconstruct blocker/critical/major/minor'
+          : `by_severity is neither an object nor null (got ${JSON.stringify(bySeverity)}) -- nothing here can safely reconstruct blocker/critical/major/minor`,
+    };
+  }
+  const present = BY_SEVERITY_FOLD_KEYS.filter((k) => Object.prototype.hasOwnProperty.call(bySeverity, k));
+  if (present.length === 0) return { changed: false };
+
+  const folded = present.map((k) => ({ key: k, amount: bySeverity[k] }));
+  const addend = present.reduce((sum, k) => sum + (typeof bySeverity[k] === 'number' ? bySeverity[k] : 0), 0);
+  const currentMajor = typeof bySeverity.major === 'number' ? bySeverity.major : 0;
+
+  const value = {};
+  for (const key of Object.keys(bySeverity)) {
+    if (present.includes(key)) continue; // deliberately dropped -- folded, not carried across
+    value[key] = key === 'major' ? currentMajor + addend : bySeverity[key];
+  }
+  if (!Object.prototype.hasOwnProperty.call(bySeverity, 'major')) {
+    value.major = currentMajor + addend;
+  }
+  return { changed: true, value, folded };
+}
+
+/**
+ * Applies `repairBySeverityFold` across every `review.rounds[]` entry.
+ * Returns `{changed, value, changes, unrepaired}` always (never a bare
+ * `{changed: false}` any more, Task #495 — the caller needs `unrepaired`
+ * whether or not anything was actually foldable): `changed` is `false` when
+ * `review` is absent/`null`, has no `rounds` array, or no round's
+ * `by_severity` carried anything to fold; `value` (only meaningful when
+ * `changed`) is a corrected copy of the WHOLE `review` object (only the
+ * touched round entries are shallow copies; an untouched round is the SAME
+ * reference); `changes` the flat list of `{path, from, to}` entries for the
+ * caller's own log, one per folded key (e.g.
+ * `review.rounds[0].by_severity.unspecified`); `unrepaired` the flat list of
+ * `{path, value, reason}` entries for a round whose `by_severity` was
+ * PRESENT but genuinely undecodable (Task #495's own `by_severity: null`
+ * case) — always present, possibly empty, exactly like
+ * `repairDispatches`'s own `unrepaired`.
+ */
+function repairReviewBySeverity(review) {
+  if (review === null || typeof review !== 'object' || Array.isArray(review) || !Array.isArray(review.rounds)) {
+    return { changed: false, unrepaired: [] };
+  }
+  const changes = [];
+  const unrepaired = [];
+  let anyChanged = false;
+  const rounds = review.rounds.map((round, i) => {
+    if (round === null || typeof round !== 'object') return round;
+    const result = repairBySeverityFold(round.by_severity);
+    if (result.changed) {
+      anyChanged = true;
+      for (const f of result.folded) {
+        changes.push({
+          path: `review.rounds[${i}].by_severity.${f.key}`,
+          from: f.amount,
+          to: undefined, // removed, folded into major -- never a straight rename
+        });
+      }
+      return Object.assign({}, round, { by_severity: result.value });
+    }
+    if (result.unrecognized) {
+      unrepaired.push({ path: `review.rounds[${i}].by_severity`, value: round.by_severity, reason: result.reason });
+    }
+    return round;
+  });
+  if (!anyChanged) return { changed: false, unrepaired };
+  return { changed: true, value: Object.assign({}, review, { rounds }), changes, unrepaired };
+}
+
+/**
+ * Decodes a PRESENT `code` object's own unmeasured-count fields (see this
+ * section's own header for the schema-canonical "unmeasured is 0, never
+ * null" convention and the `modules: null -> []` array-typing rule). The
+ * schema's own `code` field description names FIVE fields under that
+ * convention -- `commits, files_changed, loc_added, loc_removed,
+ * tests_added` -- every one of them typed `"integer"` alone, no `"null"`
+ * alternative, exactly like `model`'s own type -- but this function
+ * DELIBERATELY does NOT auto-zero-fill all five: see this file's own header,
+ * the "MR !535's OWN REVIEW ROUND 2" paragraph, and
+ * `CODE_UNMEASURED_ZERO_FIELDS`'s own comment just below, for why
+ * `commits`/`files_changed` are excluded (agent-core Task #495 round 2;
+ * agent-core Task #487, commit 31db9f5) while `tests_added`/`loc_added`/
+ * `loc_removed` keep the auto-fill.
+ * Returns:
+ *   - `{changed: false}` when `code` is `null` (a legitimately DIFFERENT,
+ *     schema-VALID state — "no code produced at all", the schema's own
+ *     `code` type is `["object", "null"]` — this rule never touches it) or
+ *     `undefined` (the key entirely absent, the identical "nothing recorded
+ *     here" fact for an older report), or already carries no `null` among
+ *     any field it knows (zero-fillable or log-only alike).
+ *   - `{changed: true, value, changes[, unrepaired]}` when at least one
+ *     zero-fillable field (`tests_added`/`loc_added`/`loc_removed`/
+ *     `modules`) was `null` — `value` a shallow copy of `code` with only
+ *     those `null` fields replaced, `changes` the flat list of `{field,
+ *     from, to}` entries actually applied. `unrepaired` is present (a flat
+ *     list of `{field, reason}`) only when `commits` and/or `files_changed`
+ *     was ALSO `null` on the same object — logged, never auto-filled,
+ *     alongside whatever else on the same `code` object WAS repaired.
+ *   - `{changed: false, unrepaired}` when NO zero-fillable field was `null`
+ *     but `commits`/`files_changed` was — nothing to write, but the decline
+ *     still needs recording, exactly like a `code` that fails the shape
+ *     check below.
+ *   - `{changed: false, unrepaired: [{field: 'code', reason}]}` when `code`
+ *     is PRESENT but is neither `null` nor an object (Task #495: unobserved
+ *     in this project's own corpus as of this Task, per
+ *     `docs/report-schema-drift-classes.md` §5.6, but the same masked-
+ *     refusal shape `model`/`kind`/`by_severity` were all fixed for — a
+ *     value here that is neither the schema-valid `null` nor a decodable
+ *     object must never fall into the SAME silent bucket as "nothing to
+ *     do").
+ */
+// Auto-zero-filled by `--write` -- secondary counters (a test count, an LOC
+// delta), every null instance of which in this project's own corpus is a
+// known, studied Cohort A bulk-backfill artifact (docs/report-schema-drift-
+// classes.md §5.6). `modules` (array-typed, `null -> []`) is handled
+// separately below, alongside these three, since `code` is corrected as one
+// whole object.
+const CODE_UNMEASURED_ZERO_FIELDS = ['tests_added', 'loc_added', 'loc_removed'];
+// LOGGED but NEVER auto-zero-filled -- the schema names these two under the
+// identical "unmeasured is 0, never null" convention above, and types them
+// the same way (`"integer"` alone, no `"null"` alternative), but they are
+// the exact fields agent-core Task #487 (commit 31db9f5) already fought to
+// keep an honest "did not measure" from silently becoming a plausible
+// "measured zero" -- see this file's own header for the full reasoning. A
+// `null` here is reported through `unrepaired`, with a reason, exactly like
+// `dispatches[].model`/`by_severity`; repairing it is a deliberate, per-case
+// `report_correct_mined_fields` call, never this script's own initiative.
+const CODE_UNMEASURED_LOG_ONLY_FIELDS = ['commits', 'files_changed'];
+
+function repairCodeUnmeasuredFields(code) {
+  // `null` is the schema-valid "no code produced at all" state; `undefined`
+  // (the `code` key entirely absent from the report) is the identical
+  // "nothing recorded here" fact for an older report predating this key --
+  // neither is a defect this rule declines to fix, so neither is reported.
+  if (code === null || code === undefined) return { changed: false };
+  if (typeof code !== 'object' || Array.isArray(code)) {
+    return {
+      changed: false,
+      unrepaired: [
+        {
+          field: 'code',
+          reason: `code is neither null nor an object (got ${JSON.stringify(code)}) -- schema requires an object or null; nothing here can safely reconstruct commits/files_changed/loc_added/loc_removed/modules/tests_added`,
+        },
+      ],
+    };
+  }
+  const changes = [];
+  const unrepaired = [];
+  const value = Object.assign({}, code);
+  for (const field of CODE_UNMEASURED_ZERO_FIELDS) {
+    if (value[field] === null) {
+      changes.push({ field, from: null, to: 0 });
+      value[field] = 0;
+    }
+  }
+  if (value.modules === null) {
+    changes.push({ field: 'modules', from: null, to: [] });
+    value.modules = [];
+  }
+  for (const field of CODE_UNMEASURED_LOG_ONLY_FIELDS) {
+    if (value[field] === null) {
+      unrepaired.push({
+        field,
+        reason: `code.${field} is null -- schema types it "integer" alone (no "null" alternative), the same shape as tests_added/loc_added/loc_removed, but agent-core Task #495 (round 2, per Task #487 commit 31db9f5) deliberately excludes it from the auto-zero-fill: a null here can mean "genuinely never measured" or "measurement failed" (e.g. a 404 diff after branch deletion), and writing a plausible-looking 0 would erase that distinction the same way #487 already stopped report_finalize from doing. Reconstruct via report_correct_mined_fields with an explicit per-case reason instead.`,
+      });
+    }
+  }
+  if (changes.length === 0 && unrepaired.length === 0) return { changed: false };
+  if (changes.length === 0) return { changed: false, unrepaired };
+  return unrepaired.length > 0 ? { changed: true, value, changes, unrepaired } : { changed: true, value, changes };
+}
+
+/**
+ * THE COMBINATOR — applies `repairDispatches` (unchanged) plus the three
+ * new rules above across one WHOLE report object, in a single pass, so
+ * `main()`'s `--repair` handler has ONE function to call rather than four.
+ * Returns `{updatedObj, changes, unrepaired}` — `updatedObj` is `obj`
+ * itself (the SAME reference) when nothing changed anywhere, or a shallow
+ * copy with only the touched top-level keys (`dispatches`/`qa`/`code`/
+ * `review`) replaced. Never mutates `obj` or any nested value in place.
+ */
+function repairReportFields(obj) {
+  const changes = [];
+  const unrepaired = [];
+  const patch = {};
+
+  // Top-level decided-key removal (decision #11, "verify") -- deletes a
+  // key, which `Object.assign({}, obj, patch)` below could never do (assign
+  // only ever ADDS/overwrites a key, never removes one) -- so this becomes
+  // the new BASE every other field below is applied on top of, instead of
+  // `obj` itself. Every OTHER read below still reads from `obj` directly
+  // (unaffected: `verify`'s presence/absence never changes `dispatches`/
+  // `qa`/`review`/`pipelines`/`code`), only the final assembly needs it.
+  const topLevelRemoveResult = repairRemoveDecidedTopLevelKeys(obj);
+  if (topLevelRemoveResult.changed) {
+    for (const r of topLevelRemoveResult.removed) {
+      changes.push({ path: r.key, from: r.value, to: undefined });
+    }
+  }
+  const base = topLevelRemoveResult.changed ? topLevelRemoveResult.value : obj;
+
+  const dispatchResult = repairDispatches(obj.dispatches);
+  if (dispatchResult.changes.length > 0) {
+    patch.dispatches = dispatchResult.dispatches;
+    changes.push(...dispatchResult.changes);
+  }
+  unrepaired.push(...dispatchResult.unrepaired);
+
+  const qaResult = repairMissingQa(obj);
+  if (qaResult.changed) {
+    patch.qa = qaResult.value;
+    changes.push({ path: 'qa', from: undefined, to: qaResult.value });
+  }
+
+  const reviewPresenceResult = repairMissingReview(obj);
+  if (reviewPresenceResult.changed) {
+    patch.review = reviewPresenceResult.value;
+    changes.push({ path: 'review', from: undefined, to: reviewPresenceResult.value });
+  }
+
+  const pipelineKindResult = repairPipelineKind(obj.pipelines);
+  if (pipelineKindResult.changed) {
+    patch.pipelines = pipelineKindResult.value;
+    changes.push(...pipelineKindResult.changes);
+  }
+  unrepaired.push(...pipelineKindResult.unrepaired);
+
+  const codeResult = repairCodeUnmeasuredFields(obj.code);
+  if (codeResult.changed) {
+    patch.code = codeResult.value;
+    for (const c of codeResult.changes) changes.push({ path: `code.${c.field}`, from: c.from, to: c.to });
+  }
+  // `codeResult.unrepaired` may be present whether or not anything else on
+  // the same `code` object was actually repaired — a `commits`/
+  // `files_changed:null` decline (or a not-null/not-object `code` shape)
+  // never masks, and is never masked by, a sibling field that DID get
+  // zero-filled (Task #495, round 2).
+  if (codeResult.unrepaired) {
+    for (const u of codeResult.unrepaired) {
+      unrepaired.push({ path: u.field === 'code' ? 'code' : `code.${u.field}`, value: u.field === 'code' ? obj.code : obj.code[u.field], reason: u.reason });
+    }
+  }
+
+  const reviewResult = repairReviewBySeverity(obj.review);
+  if (reviewResult.changed) {
+    patch.review = reviewResult.value;
+    changes.push(...reviewResult.changes);
+  }
+  unrepaired.push(...reviewResult.unrepaired);
+
+  const updatedObj =
+    Object.keys(patch).length > 0 || topLevelRemoveResult.changed ? Object.assign({}, base, patch) : obj;
+  return { updatedObj, changes, unrepaired };
 }
 
 // ---------------------------------------------------------------------
@@ -802,6 +1745,197 @@ function clearDispatchEntries(dispatches, entriesForTask) {
 }
 
 // ---------------------------------------------------------------------
+// THE FILL-DECIDED-MODEL MODE (--fill-decided-model, agent-core Task #507,
+// closing decision #4 of the #503 residual table,
+// docs/group-report-final-residual.md §5). A FIFTH, separate mode from
+// PRUNE/REPAIR/CLEAR-DISPATCH-TOKENS/FIX-LEGACY-FENCE above -- deliberately
+// NOT folded into `repairModelField`'s own closed vocabulary (THE REPAIR
+// MODE, this file's header), because that would silently apply the SAME
+// decode to every future report --repair ever sees, forever, with no
+// per-report record of the fact that this value was DECIDED rather than
+// RECOVERED. `repairModelField`'s null branch stays exactly as agent-core
+// Task #495 left it (a deliberate decline, reported under UNREPAIRED,
+// "inventing one would falsify the record") -- that rule is not weakened or
+// routed around by this mode; it is deliberately overridden, per-entry, by
+// an explicit caller instruction, the exact same shape THE CLEAR-DISPATCH-
+// TOKENS MODE already uses for its own "the caller's intent is the input,
+// never inferred from the report's own shape" discipline.
+//
+// `dispatches[].model === null` (the schema-invalid class `repairModelField`
+// declines to touch) becomes `{"family": "sonnet", "id": null}` -- the
+// user's own decision on residual item #4: the model FAMILY was never
+// recorded at all for these reports (unlike a legacy bare-string model,
+// where the family WAS recorded and only the object shape needed fixing --
+// Task #481 decision #2, Task #491's `repairModelField` decode), so this is
+// a value SET BY DECISION, not one restored from any source. Because
+// inventing it would otherwise be exactly the falsification `manifesto.md`
+// section 3 rules out, this mode ALSO appends one entry to the report's own
+// top-level `corrections[]` array (schema-legit since #447/#470, additive,
+// never rewritten) recording `reason` in those terms -- so the override is
+// visible IN THE DATA, not only in this Task's own description, and a later
+// reader can tell one of these 16 apart from a model that was genuinely
+// measured or decoded from a legacy string.
+//
+// EXPLICIT, NEVER BY OMISSION -- the identical discipline
+// clearDispatchEntries() already applies: `--entries <task>:<seq>[,...]`,
+// a required, non-empty, explicit list of the exact `(task, seq)` pairs to
+// fill, never inferred from "every dispatches[].model that happens to be
+// null right now" (a blanket sweep would apply this decision to a report
+// nobody has actually looked at, and would keep applying it forever to any
+// FUTURE null model too -- exactly the unbounded, undecided-by-name
+// widening this whole class of mode exists to avoid). Naming a `(task,
+// seq)` pair here is the caller's own asserted fact, established elsewhere
+// (a fresh `inventory-report-gaps.cjs --group` run, per this Task's own
+// dispatch) -- this script applies a decision, it does not make one.
+// ---------------------------------------------------------------------
+
+// The one decided replacement value (residual item #4) -- never any other
+// shape, never guessed per-entry.
+const MODEL_NULL_DECIDED_VALUE = Object.freeze({ family: 'sonnet', id: null });
+const MODEL_NULL_DECIDED_REASON =
+  'set by user decision (agent-core Task #507, closing decision #4 of the #503 residual, ' +
+  'docs/group-report-final-residual.md §5): dispatches[].model was null -- the model family was ' +
+  'never recorded at dispatch time for this entry, unlike a legacy bare-string model (Task #481 ' +
+  'decision #2, Task #491) where the family WAS recorded and only the object shape needed fixing -- ' +
+  'so this value is SET BY DECISION, not measured or recovered from any source, and is recorded here ' +
+  'so it stays distinguishable from a genuinely measured model.';
+
+/**
+ * Applies THE FILL-DECIDED-MODEL MODE's decode to ONE report's
+ * `dispatches[]` array, for exactly the `seq`s named for this Task in
+ * `entriesForTask` (a `Set<seq>`, never empty when called -- main() only
+ * calls this for a Task actually present in the parsed --entries map).
+ * Returns `{dispatches, changes, missing, notNull}`:
+ *   - `changes`: one `{seq, path}` entry per NAMED seq whose entry was found
+ *     with `model === null` -- exactly the schema-invalid class this mode
+ *     exists to resolve.
+ *   - `missing`: seqs named for this Task that do not exist on its own
+ *     `dispatches[]` array at all -- always a caller-visible ERROR
+ *     (surfaced by main()), never a silent skip.
+ *   - `notNull`: seqs named for this Task whose entry's `model` is NOT
+ *     `null` (already an object, or an unrecognized legacy string) --
+ *     refused, never silently overwritten: naming a seq whose `model`
+ *     already carries a value would mean asserting this decision over a
+ *     fact that is not this class at all. Also a caller-visible ERROR.
+ * Never mutates the input array or its entries in place.
+ */
+function fillDecidedModelEntries(dispatches, entriesForTask) {
+  const list = Array.isArray(dispatches) ? dispatches : [];
+  const foundSeqs = new Set(list.map((d) => (d && typeof d === 'object' ? d.seq : undefined)));
+  const missing = [...entriesForTask].filter((seq) => !foundSeqs.has(seq)).sort((a, b) => a - b);
+
+  const changes = [];
+  const notNull = [];
+  const filled = list.map((entry, i) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    if (!entriesForTask.has(entry.seq)) return entry;
+    if (entry.model !== null) {
+      notNull.push(entry.seq);
+      return entry;
+    }
+    changes.push({ seq: entry.seq, path: `dispatches[${i}].model` });
+    return Object.assign({}, entry, { model: MODEL_NULL_DECIDED_VALUE });
+  });
+
+  return { dispatches: filled, changes, missing, notNull };
+}
+
+/**
+ * Builds the ONE `corrections[]` entry this mode appends per report --
+ * `{at, reason, fields}`, the exact shape
+ * `kekrop-task-report-1.schema.json`'s own `corrections[]` items require
+ * (`report_correct_mined_fields`/`report_correct_dispatch_entry`'s shared
+ * shape). `at` is stamped from THIS script's own clock at the moment of the
+ * write (this script writes the note body directly, outside every MCP tool,
+ * so there is no server-side stamping to defer to here -- the identical
+ * "this script is the authority for its own writes" posture every other
+ * mode in this file already has). One entry covers every `(task, seq)`
+ * pair actually filled on that SAME report -- never one correction per seq
+ * -- since they share the identical reason.
+ */
+function buildFillDecidedModelCorrection(changes, at) {
+  const fields = {};
+  for (const c of changes) {
+    fields[c.path] = { from: null, to: MODEL_NULL_DECIDED_VALUE };
+  }
+  return { at, reason: MODEL_NULL_DECIDED_REASON, fields };
+}
+
+// ---------------------------------------------------------------------
+// THE REMOVE-DECIDED-KEY MODE (--remove-decided-key, agent-core Task #507
+// rework r1). A SIXTH, separate mode -- the scoped counterpart to
+// `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS` above, for exactly the kind of key
+// that closed list must never hold: one whose VALUE can carry meaningful,
+// per-instance content, so "this key name is safe to discard" is not a
+// fact any single counted occurrence can establish for every future one.
+// `aborted` is the motivating (and, so far, only) case -- see the long
+// comment above `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS` for the full account
+// of why it was pulled OUT of that blanket list after `agent-core` #60
+// turned up carrying a human-written incident note under the identical key
+// name that `dashboard` #50 carried a bare `true` under.
+//
+// Same discipline as THE FILL-DECIDED-MODEL MODE just above, and for the
+// identical reason: `--entries <task>:<seq>[,...]`, a required, non-empty,
+// explicit list of the exact `(task, seq)` pairs to remove the key from --
+// never inferred from "every dispatch entry that happens to carry this key
+// name right now" (that would be exactly the blanket sweep this mode
+// exists to avoid, one call at a time instead of one closed list forever).
+// Naming a `(task, seq)` pair here is the caller's own asserted fact,
+// established elsewhere -- this script applies a decision, it does not
+// make one.
+// ---------------------------------------------------------------------
+
+// The closed set of key names this scoped mode is allowed to remove --
+// deliberately NOT open to an arbitrary `--key` value: the safety of this
+// mode comes from BOTH the explicit per-instance scoping AND a reviewed,
+// named vocabulary, exactly like every other closed list in this file.
+// Adding a further name here is a decision for a future Task, never an
+// inference this rule makes on its own.
+const SCOPED_DECIDED_REMOVE_KEYS = ['aborted'];
+
+/**
+ * Removes ONE named key (a member of `SCOPED_DECIDED_REMOVE_KEYS`) from
+ * exactly the `dispatches[]` entries named in `entriesForTask` (a
+ * `Set<seq>`, never empty when called). Returns `{dispatches, changes,
+ * missing, notPresent}`:
+ *   - `changes`: one `{seq, path, from}` entry per NAMED seq whose entry
+ *     was found actually carrying `key` -- `from` the value removed, for
+ *     the caller's own log.
+ *   - `missing`: seqs named for this Task that do not exist on its own
+ *     `dispatches[]` array at all -- always a caller-visible ERROR
+ *     (surfaced by main()), never a silent skip.
+ *   - `notPresent`: seqs named for this Task whose entry does NOT carry
+ *     `key` at all -- also a caller-visible ERROR: naming a seq that has
+ *     nothing to remove is far more likely a copy-paste/task-mismatch than
+ *     a legitimate no-op, the identical "explicit, never by omission"
+ *     posture `clearDispatchEntries`'s own `missing` already has.
+ * Never mutates the input array or its entries in place.
+ */
+function removeDecidedKeyAtEntries(dispatches, key, entriesForTask) {
+  const list = Array.isArray(dispatches) ? dispatches : [];
+  const foundSeqs = new Set(list.map((d) => (d && typeof d === 'object' ? d.seq : undefined)));
+  const missing = [...entriesForTask].filter((seq) => !foundSeqs.has(seq)).sort((a, b) => a - b);
+
+  const changes = [];
+  const notPresent = [];
+  const filtered = list.map((entry, i) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    if (!entriesForTask.has(entry.seq)) return entry;
+    if (!Object.prototype.hasOwnProperty.call(entry, key)) {
+      notPresent.push(entry.seq);
+      return entry;
+    }
+    const from = entry[key];
+    const value = Object.assign({}, entry);
+    delete value[key];
+    changes.push({ seq: entry.seq, path: `dispatches[${i}].${key}`, from });
+    return value;
+  });
+
+  return { dispatches: filtered, changes, missing, notPresent };
+}
+
+// ---------------------------------------------------------------------
 // usage
 // ---------------------------------------------------------------------
 
@@ -821,29 +1955,39 @@ function usage() {
 
 // ---------------------------------------------------------------------
 // Schema loading — the schema is the authority, never a hardcoded key list.
+// #488: this module no longer reads or parses the shipped schema file
+// itself — `BASE_SCHEMA`, required above from `report-schema-store.cjs`, IS
+// the schema object every call site below walks; that module already ran it
+// through `schema-validate.cjs`'s own `assertSchemaSupported` once, at
+// require time, the identical fail-loud discipline `server.cjs` applies to
+// every MCP tool's own inputSchema. There is no private schema-reading path
+// left in this file.
 // ---------------------------------------------------------------------
-
-/**
- * Loads and parses the vendored report schema. Strips the leading vendored
- * `<!-- ... -->` HTML comment line the file begins with (it is otherwise
- * not parseable JSON) before handing it to JSON.parse.
- */
-function loadSchema(schemaPath) {
-  const raw = fs.readFileSync(schemaPath, 'utf8');
-  const stripped = raw.replace(/^\s*<!--.*-->\s*\r?\n?/, '');
-  return JSON.parse(stripped);
-}
 
 // ---------------------------------------------------------------------
 // The pure key-stripping walk — reachable without any network call for
-// testing (see the bottom of this file, `require.main !== module`).
+// testing (see the bottom of this file, `require.main !== module`). This
+// walk is NOT `schema-validate.cjs`'s `validateValue` wearing a different
+// name, and moving it there would be wrong, not merely redundant:
+// `validateValue` answers one question, pass-or-refuse-the-whole-value, for
+// a caller (`persistReport`) that must reject a bad write outright — it
+// never mutates its input and never returns a partial list of what was
+// wrong with it. This script's whole job is the opposite: given an
+// ALREADY-STORED, already-drifted report nothing can simply refuse any more
+// (it is already sitting in GitLab), report every offending key/anomaly by
+// path AND optionally strip the prunable ones — a normalizer-specific
+// capability `schema-validate.cjs`'s validator deliberately has no reason to
+// grow, since none of its other callers (an MCP tool's own inputSchema, a
+// report at `persistReport` time) ever wants a value mutated out from under
+// them.
 // ---------------------------------------------------------------------
 
 /**
  * Recursively walks `data` against `schema` (a JSON-Schema-shaped plain
- * object, as loaded by loadSchema — walked structurally, never through a
- * real JSON-Schema engine), deleting every object key that level's own
- * `additionalProperties: false` does not admit, and leaving every other
+ * object — `BASE_SCHEMA`, the identical object `report-schema-store.cjs`
+ * vends to the MCP server's own write-path validator — walked structurally,
+ * never through a real JSON-Schema engine), deleting every object key that
+ * level's own `additionalProperties: false` does not admit, and leaving every other
  * value untouched — no addition, no coercion, no reordering beyond a key's
  * own removal. `ctx.removed` collects `{path, value}` for every key
  * actually deleted (or, for `--check`, every key that WOULD be deleted --
@@ -1313,6 +2457,103 @@ async function discoverReports(baseUrl, projectPath, token, onlyTasks) {
   return { reports, errors };
 }
 
+// ---------------------------------------------------------------------
+// THE LEGACY-FENCE MODE (--fix-legacy-fence, agent-core Task #500,
+// decision #11 of Task #481's own class table: "the JSON is fully present;
+// only the rendering changes. No data is lost or reconstructed."). A
+// PRE-#350 render fences its report JSON as ``` + the schema name itself
+// (` ```kekrop-task-report/1 `) instead of ` ```json ` -- invisible to
+// `classifyReportNote`/`discoverReports` above (`FENCE_RE` matches only the
+// ` ```json ` tag), which is exactly why `inventory-report-gaps.cjs` buckets
+// it as a DISCOVERY-level gap (`legacy-no-fence`), never a schema gap on an
+// already-discovered report. THE ONLY REPAIR: rewrite the fence's own info
+// string from the legacy tag to `json` -- the JSON body inside it is never
+// touched, parsed-then-reserialized, or otherwise reconstructed; the exact
+// bytes between the two fence delimiters carry over unchanged, byte for
+// byte, into the new body.
+// ---------------------------------------------------------------------
+
+// The one legacy tag this decode vocabulary recognizes -- CLOSED, exactly
+// like PIPELINE_KIND_MAP above. A note fenced under any OTHER non-`json`
+// tag is a genuinely new shape this mode has never seen and refuses to
+// guess about; it is reported, never silently skipped or force-fit.
+const LEGACY_FENCE_TAG = 'kekrop-task-report/1';
+const LEGACY_FENCE_OPEN_RE = /```([^\n`]*)\r?\n/g;
+
+/**
+ * Scans `body` for every fenced block (any info string, never only
+ * `json`), and returns the ones whose OWN fenced text parses as JSON and
+ * carries `schema === "kekrop-task-report/1"` and `draft === false` --
+ * the identical finalized-report identification `classifyReportNote` uses,
+ * just not restricted to the `json` tag. Never matches a fence already
+ * tagged `json` (that shape is `discoverReports`'s own concern, not this
+ * mode's -- the two are mutually exclusive by construction: a note this
+ * function matches is, by definition, one `discoverReports` could not).
+ */
+function findLegacyFencedReports(body) {
+  const hits = [];
+  LEGACY_FENCE_OPEN_RE.lastIndex = 0;
+  let openMatch;
+  while ((openMatch = LEGACY_FENCE_OPEN_RE.exec(body)) !== null) {
+    const tag = openMatch[1];
+    if (tag === 'json') continue; // discoverReports's own concern
+    const contentStart = openMatch.index + openMatch[0].length;
+    const closeIdx = body.indexOf('\n```', contentStart - 1);
+    if (closeIdx === -1) continue;
+    const jsonText = body.slice(contentStart, closeIdx);
+    let obj;
+    try {
+      obj = JSON.parse(normalizeLF(jsonText));
+    } catch (_ignored) {
+      continue; // not JSON at all -- some other, unrelated fenced block
+    }
+    if (!obj || typeof obj !== 'object' || obj.schema !== REPORT_SCHEMA || obj.draft !== false) continue;
+    hits.push({ tag, openStart: openMatch.index, openEnd: contentStart, jsonText, jsonEnd: closeIdx, obj });
+  }
+  return hits;
+}
+
+/**
+ * Discovery for `--fix-legacy-fence`: lists every Task (or `--task`'s
+ * subset) and finds, per Task, exactly one note whose body carries a
+ * legacy-tagged finalized-report fence (`findLegacyFencedReports` above).
+ * Zero hits is the ordinary, silent case (no legacy-fenced report on this
+ * Task). More than one hit (whether on one note or split across several)
+ * is reported as an error and skipped, mirroring `discoverReports`'s own
+ * ambiguity handling -- never a guess about which one is "the" report.
+ */
+async function discoverLegacyFenceReports(baseUrl, projectPath, token, onlyTasks) {
+  const encodedProject = encodeURIComponent(projectPath);
+  const tasks = await paginate(baseUrl, `/projects/${encodedProject}/issues?issue_type=task&state=all`, token);
+  const filtered = onlyTasks && onlyTasks.length ? tasks.filter((t) => onlyTasks.includes(t.iid)) : tasks;
+
+  const reports = [];
+  const errors = [];
+  for (const t of filtered) {
+    const notes = await paginate(baseUrl, `/projects/${encodedProject}/issues/${t.iid}/notes`, token);
+    const hits = [];
+    for (const n of notes) {
+      const found = findLegacyFencedReports(n.body);
+      for (const f of found) hits.push({ note: n, hit: f });
+    }
+    if (hits.length === 0) continue;
+    if (hits.length > 1) {
+      errors.push(`task #${t.iid}: ${hits.length} legacy-tagged finalized-report fences found -- ambiguous, skipped`);
+      continue;
+    }
+    const { note, hit } = hits[0];
+    if (hit.tag !== LEGACY_FENCE_TAG) {
+      errors.push(
+        `task #${t.iid}: note ${note.id} carries a legacy-tagged report fence under "\`\`\`${hit.tag}" -- not in ` +
+          `the closed decode vocabulary (only "\`\`\`${LEGACY_FENCE_TAG}" is recognized), left untouched`,
+      );
+      continue;
+    }
+    reports.push({ task: t.iid, noteId: note.id, body: note.body, hit });
+  }
+  return { reports, errors };
+}
+
 /**
  * Writes `newBody` live and verifies the result two ways, not one: the
  * re-fetched fence must parse to an object DEEPLY EQUAL to `intendedObj`,
@@ -1359,7 +2600,12 @@ async function writeLive(baseUrl, projectPath, token, taskIid, noteId, newBody, 
 // ---------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const args = { tasks: [], log: 'report-schema-normalize.log.json' };
+  // No `log` default here any more (Task #533) -- an explicit --log stays
+  // exactly what the caller typed; an OMITTED one is resolved to the
+  // shared scratch directory in main(), never eagerly here, so parseArgs
+  // itself never touches the filesystem (mirrors apply-token-split-
+  // averages.cjs's own parseArgs, #532).
+  const args = { tasks: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     switch (a) {
@@ -1412,6 +2658,27 @@ function parseArgs(argv) {
       case '--clear-log':
         args.clearLog = argv[++i];
         break;
+      case '--fix-legacy-fence':
+        args.fixLegacyFence = true;
+        break;
+      case '--fix-legacy-fence-log':
+        args.fixLegacyFenceLog = argv[++i];
+        break;
+      case '--fill-decided-model':
+        args.fillDecidedModel = true;
+        break;
+      case '--fill-decided-model-log':
+        args.fillDecidedModelLog = argv[++i];
+        break;
+      case '--remove-decided-key':
+        args.removeDecidedKey = true;
+        break;
+      case '--key':
+        args.key = argv[++i];
+        break;
+      case '--remove-decided-key-log':
+        args.removeDecidedKeyLog = argv[++i];
+        break;
       default:
         process.stderr.write(`ERROR: unrecognized argument: ${a}\n`);
         usage();
@@ -1447,8 +2714,9 @@ async function main() {
   if (args.repair && (args.check || args.dumpBaseline || args.auditCrlf)) {
     process.stderr.write(
       'ERROR: --repair is mutually exclusive with --check/--dump-baseline/--audit-crlf in the same invocation ' +
-        '-- it is its own mode (a closed-vocabulary decode of dispatches[].model/kind, never the generic ' +
-        'schema-driven prune walk). Drop the other flag(s).\n',
+        '-- it is its own mode (a closed-vocabulary decode of dispatches[].model/kind, qa/review presence, ' +
+        'pipelines[].kind\'s closed master->branch decode, code\'s unmeasured-count fields, and ' +
+        'review.rounds[].by_severity folding -- never the generic schema-driven prune walk). Drop the other flag(s).\n',
     );
     process.exit(2);
   }
@@ -1464,10 +2732,75 @@ async function main() {
     process.exit(2);
   }
 
+  if (
+    args.fixLegacyFence &&
+    (args.check || args.dumpBaseline || args.auditCrlf || args.repair || args.clearDispatchTokens)
+  ) {
+    process.stderr.write(
+      'ERROR: --fix-legacy-fence is mutually exclusive with --check/--dump-baseline/--audit-crlf/--repair/' +
+        '--clear-dispatch-tokens in the same invocation -- it is its own mode (a pre-#350 report fence\'s own ' +
+        'info-string rewrite, never a JSON value change). Drop the other flag(s).\n',
+    );
+    process.exit(2);
+  }
+
+  if (
+    args.fillDecidedModel &&
+    (args.check || args.dumpBaseline || args.auditCrlf || args.repair || args.clearDispatchTokens || args.fixLegacyFence || args.removeDecidedKey)
+  ) {
+    process.stderr.write(
+      'ERROR: --fill-decided-model is mutually exclusive with --check/--dump-baseline/--audit-crlf/--repair/' +
+        '--clear-dispatch-tokens/--fix-legacy-fence/--remove-decided-key in the same invocation -- it is its own ' +
+        'mode (an explicit, caller-named fill of a decided dispatches[].model:null value, never inferred). Drop ' +
+        'the other flag(s).\n',
+    );
+    process.exit(2);
+  }
+
+  if (
+    args.removeDecidedKey &&
+    (args.check || args.dumpBaseline || args.auditCrlf || args.repair || args.clearDispatchTokens || args.fixLegacyFence || args.fillDecidedModel)
+  ) {
+    process.stderr.write(
+      'ERROR: --remove-decided-key is mutually exclusive with --check/--dump-baseline/--audit-crlf/--repair/' +
+        '--clear-dispatch-tokens/--fix-legacy-fence/--fill-decided-model in the same invocation -- it is its own ' +
+        'mode (an explicit, caller-named removal of one decided per-instance key, never inferred, never a ' +
+        'blanket sweep). Drop the other flag(s).\n',
+    );
+    process.exit(2);
+  }
+
   let clearEntries = null;
   if (args.clearDispatchTokens) {
     try {
       clearEntries = parseEntriesArg(args.entries);
+    } catch (e) {
+      process.stderr.write(`ERROR: ${e.message}\n`);
+      process.exit(2);
+    }
+  }
+
+  let fillEntries = null;
+  if (args.fillDecidedModel) {
+    try {
+      fillEntries = parseEntriesArg(args.entries);
+    } catch (e) {
+      process.stderr.write(`ERROR: ${e.message}\n`);
+      process.exit(2);
+    }
+  }
+
+  let removeEntries = null;
+  if (args.removeDecidedKey) {
+    if (!args.key || !SCOPED_DECIDED_REMOVE_KEYS.includes(args.key)) {
+      process.stderr.write(
+        `ERROR: --key is required with --remove-decided-key and must be one of ` +
+          `${JSON.stringify(SCOPED_DECIDED_REMOVE_KEYS)} (got ${JSON.stringify(args.key || null)})\n`,
+      );
+      process.exit(2);
+    }
+    try {
+      removeEntries = parseEntriesArg(args.entries);
     } catch (e) {
       process.stderr.write(`ERROR: ${e.message}\n`);
       process.exit(2);
@@ -1504,11 +2837,16 @@ async function main() {
   }
 
   if (args.repair) {
-    // THE REPAIR MODE (Task #461) -- see this file's own header for the
-    // full contract. Deliberately does NOT load the JSON schema: this is a
-    // fixed, closed-vocabulary decode of exactly two dispatches[] fields,
-    // never the generic schema-driven walk pruneUnknownKeys performs.
-    const repairLogPath = args.repairLog || DEFAULT_REPAIR_LOG_FILE;
+    // THE REPAIR MODE (Task #461, widened by agent-core Task #491, further
+    // widened by Task #500) -- see this file's own header for the full
+    // contract. Deliberately does NOT load the JSON schema: this is a
+    // fixed, closed-vocabulary decode -- now seven rules (dispatches[].
+    // model/kind, qa/review presence, pipelines[].kind's closed
+    // master->branch decode, code's unmeasured-count fields,
+    // review.rounds[].by_severity folding), never
+    // the generic schema-driven walk pruneUnknownKeys performs -- applied
+    // in ONE pass per report via repairReportFields().
+    const repairLogPath = args.repairLog || path.join(scratchDir(), DEFAULT_REPAIR_LOG_FILE);
     const { reports, errors } = await discoverReports(args.host, args.project, token, args.tasks);
     let hadError = errors.length > 0;
     for (const e of errors) process.stderr.write(`ERROR: ${e}\n`);
@@ -1517,6 +2855,12 @@ async function main() {
     let reportsWithRepairs = 0;
     let modelRepaired = 0;
     let kindRepaired = 0;
+    let qaAdded = 0;
+    let reviewAdded = 0;
+    let pipelineKindRepaired = 0;
+    let codeFieldsRepaired = 0;
+    let bySeverityFolded = 0;
+    let decidedKeysRemoved = 0;
     let totalUnrepaired = 0;
     let notesWritten = 0;
 
@@ -1539,12 +2883,19 @@ async function main() {
         continue;
       }
 
-      const { dispatches, changes, unrepaired } = repairDispatches(obj.dispatches);
+      const { updatedObj, changes, unrepaired } = repairReportFields(obj);
 
       for (const c of changes) {
         allChanges.push({ task: report.task, noteId: report.noteId, path: c.path, from: c.from, to: c.to });
         if (c.path.endsWith('.model')) modelRepaired++;
-        else if (c.path.endsWith('.kind')) kindRepaired++;
+        else if (c.path.startsWith('dispatches[') && c.path.endsWith('.kind')) kindRepaired++;
+        else if (c.path.startsWith('pipelines[') && c.path.endsWith('.kind')) pipelineKindRepaired++;
+        else if (c.path === 'qa') qaAdded++;
+        else if (c.path === 'review') reviewAdded++;
+        else if (c.path.startsWith('code.')) codeFieldsRepaired++;
+        else if (c.path.includes('.by_severity.')) bySeverityFolded++;
+        else if (DISPATCH_ENTRY_DECIDED_REMOVE_KEYS.some((k) => c.path.endsWith(`.${k}`))) decidedKeysRemoved++;
+        else if (TOP_LEVEL_DECIDED_REMOVE_KEYS.includes(c.path)) decidedKeysRemoved++;
       }
       totalUnrepaired += unrepaired.length;
 
@@ -1561,7 +2912,12 @@ async function main() {
       );
       if (unrepaired.length > 0) {
         for (const u of unrepaired) {
-          process.stdout.write(`  UNREPAIRED task #${report.task}: ${u.path} = ${JSON.stringify(u.value)}\n`);
+          // Task #495: the reason is part of the machine-readable output
+          // itself, not merely a commit message a later reader will not
+          // have -- "not decoded" and "nothing needed decoding" must never
+          // read the same on a re-run.
+          const reasonSuffix = u.reason ? ` (${u.reason})` : '';
+          process.stdout.write(`  UNREPAIRED task #${report.task}: ${u.path} = ${JSON.stringify(u.value)}${reasonSuffix}\n`);
         }
       }
 
@@ -1570,7 +2926,6 @@ async function main() {
 
       if (!args.write) continue;
 
-      const updatedObj = Object.assign({}, obj, { dispatches });
       const newJsonText = JSON.stringify(updatedObj, null, 2);
       const newBody = rawBody.slice(0, fence.jsonStart) + newJsonText + rawBody.slice(fence.jsonEnd);
       const outsideFenceExpected = rawBody.slice(0, fence.jsonStart) + rawBody.slice(fence.jsonEnd);
@@ -1607,8 +2962,91 @@ async function main() {
 
     process.stdout.write(
       `REPAIR: reports_seen=${reports.length} reports_with_repairs=${reportsWithRepairs} ` +
-        `model_repaired=${modelRepaired} kind_repaired=${kindRepaired} unrepaired=${totalUnrepaired} ` +
-        `notes_written=${notesWritten} write=${Boolean(args.write)} log=${repairLogPath}\n`,
+        `model_repaired=${modelRepaired} kind_repaired=${kindRepaired} ` +
+        `pipeline_kind_repaired=${pipelineKindRepaired} qa_added=${qaAdded} review_added=${reviewAdded} ` +
+        `code_fields_repaired=${codeFieldsRepaired} by_severity_folded=${bySeverityFolded} ` +
+        `decided_keys_removed=${decidedKeysRemoved} ` +
+        `unrepaired=${totalUnrepaired} notes_written=${notesWritten} write=${Boolean(args.write)} log=${repairLogPath}\n`,
+    );
+    if (!args.write) {
+      process.stdout.write('DRY RUN: nothing was written to GitLab. Re-run with --write to apply.\n');
+    }
+    if (hadError) process.exit(1);
+    return;
+  }
+
+  if (args.fixLegacyFence) {
+    // THE LEGACY-FENCE MODE (--fix-legacy-fence, agent-core Task #500) --
+    // see this file's own header, "THE LEGACY-FENCE MODE", for the full
+    // contract. Rewrites ONLY the fence's own info string (the legacy
+    // `kekrop-task-report/1` tag becomes `json`) -- the JSON body between
+    // the delimiters is never touched, never reparsed-and-reserialized.
+    const legacyFenceLogPath = args.fixLegacyFenceLog || path.join(scratchDir(), DEFAULT_LEGACY_FENCE_LOG_FILE);
+    const { reports, errors } = await discoverLegacyFenceReports(args.host, args.project, token, args.tasks);
+    let hadError = errors.length > 0;
+    for (const e of errors) process.stderr.write(`ERROR: ${e}\n`);
+
+    const allFixes = []; // {task, noteId, from_tag, to_tag}
+    let notesWritten = 0;
+
+    for (const report of reports) {
+      const rawBody = report.body;
+      const { hit } = report;
+      // Surgical substitution: only the opening delimiter's own info
+      // string changes (`kekrop-task-report/1` -> `json`); the exact bytes
+      // of the fence's JSON content (`hit.jsonText`) and everything else in
+      // the note carry over byte-for-byte, unparsed, unreserialized.
+      const newBody =
+        rawBody.slice(0, hit.openStart) + '```json\n' + hit.jsonText + rawBody.slice(hit.jsonEnd);
+      // Computed from `newBody`'s OWN (new) ```json fence position, never
+      // from the old legacy-tagged one -- `writeLive`'s own verification
+      // re-derives the re-fetched note's outside-fence bytes the identical
+      // way (`extractJsonFence`'s jsonStart/jsonEnd, which -- unlike
+      // `hit.openStart`/`hit.jsonEnd` above -- sit INSIDE the fence
+      // delimiters, so the opening "```json\n"/closing "\n```" text itself
+      // counts as "outside" on both sides of the comparison).
+      const newFence = extractJsonFence(newBody);
+      const outsideFenceExpected = newBody.slice(0, newFence.jsonStart) + newBody.slice(newFence.jsonEnd);
+
+      allFixes.push({ task: report.task, noteId: report.noteId, from_tag: hit.tag, to_tag: 'json' });
+      // Durable BEFORE any live write is even attempted -- "THE LOG IS THE
+      // SAFETY NET" discipline, same as every other mode above.
+      fs.writeFileSync(legacyFenceLogPath, JSON.stringify(allFixes, null, 2), 'utf8');
+
+      const verb = args.write ? 'rewrote' : 'would rewrite';
+      process.stdout.write(`TASK ${report.task}: ${verb} fence tag "\`\`\`${hit.tag}" -> "\`\`\`json"\n`);
+
+      if (!args.write) continue;
+
+      let outcome;
+      try {
+        outcome = await writeLive(
+          args.host,
+          args.project,
+          token,
+          report.task,
+          report.noteId,
+          newBody,
+          hit.obj,
+          outsideFenceExpected,
+        );
+      } catch (e) {
+        process.stderr.write(`ERROR: task #${report.task}: write attempt raised: ${e && e.stack ? e.stack : e}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after an unexpected error during a live write.\n');
+        process.exit(1);
+      }
+      if (!outcome.ok) {
+        process.stderr.write(`ERROR: task #${report.task}: write-verify failed: ${outcome.reason}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after a write-verify mismatch.\n');
+        process.exit(1);
+      }
+      notesWritten++;
+      process.stdout.write(`WROTE TASK ${report.task}: note ${report.noteId} updated, fence re-parsed and verified\n`);
+    }
+
+    process.stdout.write(
+      `FIX-LEGACY-FENCE: reports_seen=${reports.length} notes_written=${notesWritten} ` +
+        `write=${Boolean(args.write)} log=${legacyFenceLogPath}\n`,
     );
     if (!args.write) {
       process.stdout.write('DRY RUN: nothing was written to GitLab. Re-run with --write to apply.\n');
@@ -1622,7 +3060,7 @@ async function main() {
     // header for the full contract. Deliberately does NOT load the JSON
     // schema, exactly like --repair: this touches only the six token-split
     // fields the caller named, never a schema-driven walk.
-    const clearLogPath = args.clearLog || DEFAULT_CLEAR_LOG_FILE;
+    const clearLogPath = args.clearLog || path.join(scratchDir(), DEFAULT_CLEAR_LOG_FILE);
     const onlyTasks = [...clearEntries.keys()];
     const { reports, errors } = await discoverReports(args.host, args.project, token, onlyTasks);
     let hadError = errors.length > 0;
@@ -1748,7 +3186,285 @@ async function main() {
     return;
   }
 
-  const schema = loadSchema(SCHEMA_FILE);
+  if (args.fillDecidedModel) {
+    // THE FILL-DECIDED-MODEL MODE (agent-core Task #507) -- see this
+    // file's own header, "THE FILL-DECIDED-MODEL MODE", for the full
+    // contract. Deliberately does NOT touch `repairModelField`'s own closed
+    // vocabulary -- this mode only ever acts on the exact (task, seq) pairs
+    // the caller named, and refuses outright rather than overwrite a
+    // dispatches[].model that is not already the literal `null` this
+    // mode's own decision exists to resolve.
+    const fillLogPath = args.fillDecidedModelLog || path.join(scratchDir(), DEFAULT_FILL_DECIDED_MODEL_LOG_FILE);
+    const onlyTasks = [...fillEntries.keys()];
+    const { reports, errors } = await discoverReports(args.host, args.project, token, onlyTasks);
+    let hadError = errors.length > 0;
+    for (const e of errors) process.stderr.write(`ERROR: ${e}\n`);
+
+    // A Task named in --entries with no discovered report at all is its
+    // own loud error -- never silently skipped, same discipline as
+    // --clear-dispatch-tokens above.
+    const discoveredTasks = new Set(reports.map((r) => r.task));
+    for (const t of onlyTasks) {
+      if (!discoveredTasks.has(t)) {
+        process.stderr.write(`ERROR: task #${t}: named in --entries but no finalized kekrop-task-report/1 report was found\n`);
+        hadError = true;
+      }
+    }
+
+    const allLogEntries = []; // {task, noteId, seq, from, to, correctionAt}
+    let entriesFilled = 0;
+    let notesWritten = 0;
+
+    for (const report of reports) {
+      const entriesForTask = fillEntries.get(report.task);
+      if (!entriesForTask) continue; // discovered via a different --task filter path -- not named here
+
+      const rawBody = report.body;
+      const fence = extractJsonFence(rawBody);
+      if (!fence) {
+        process.stderr.write(`ERROR: task #${report.task}: no \`\`\`json fence found in matched note\n`);
+        hadError = true;
+        continue;
+      }
+      let obj;
+      try {
+        obj = JSON.parse(normalizeLF(fence.jsonText));
+      } catch (e) {
+        process.stderr.write(`ERROR: task #${report.task}: fenced JSON does not parse: ${e.message}\n`);
+        hadError = true;
+        continue;
+      }
+
+      const { dispatches, changes, missing, notNull } = fillDecidedModelEntries(obj.dispatches, entriesForTask);
+
+      if (missing.length > 0) {
+        process.stderr.write(
+          `ERROR: task #${report.task}: --entries names seq(s) ${JSON.stringify(missing)} that do not exist ` +
+            `on this report's own dispatches[] array\n`,
+        );
+        hadError = true;
+      }
+      if (notNull.length > 0) {
+        process.stderr.write(
+          `ERROR: task #${report.task}: --entries names seq(s) ${JSON.stringify(notNull)} whose dispatches[].model ` +
+            `is NOT null -- refusing to overwrite an already-recorded value; this mode only fills the decided ` +
+            `null-model class\n`,
+        );
+        hadError = true;
+      }
+
+      const verb = args.write ? 'filled' : 'would fill';
+      process.stdout.write(
+        `TASK ${report.task}: ${verb}=${changes.length} seqs=${JSON.stringify(changes.map((c) => c.seq))} ` +
+          `not_null=${JSON.stringify(notNull)} missing=${JSON.stringify(missing)}\n`,
+      );
+
+      if (changes.length === 0) continue;
+      entriesFilled += changes.length;
+
+      const correctionAt = new Date().toISOString();
+      const correction = buildFillDecidedModelCorrection(changes, correctionAt);
+      const existingCorrections = Array.isArray(obj.corrections) ? obj.corrections : [];
+
+      for (const c of changes) {
+        allLogEntries.push({
+          task: report.task,
+          noteId: report.noteId,
+          seq: c.seq,
+          from: null,
+          to: MODEL_NULL_DECIDED_VALUE,
+          correctionAt,
+        });
+      }
+      // Durable BEFORE any live write is even attempted -- identical
+      // discipline to "THE LOG IS THE SAFETY NET" above.
+      fs.writeFileSync(fillLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+
+      if (!args.write) continue;
+
+      const updatedObj = Object.assign({}, obj, {
+        dispatches,
+        corrections: [...existingCorrections, correction],
+      });
+      const newJsonText = JSON.stringify(updatedObj, null, 2);
+      const newBody = rawBody.slice(0, fence.jsonStart) + newJsonText + rawBody.slice(fence.jsonEnd);
+      const outsideFenceExpected = rawBody.slice(0, fence.jsonStart) + rawBody.slice(fence.jsonEnd);
+
+      let outcome;
+      try {
+        outcome = await writeLive(
+          args.host,
+          args.project,
+          token,
+          report.task,
+          report.noteId,
+          newBody,
+          updatedObj,
+          outsideFenceExpected,
+        );
+      } catch (e) {
+        process.stderr.write(`ERROR: task #${report.task}: write attempt raised: ${e && e.stack ? e.stack : e}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after an unexpected error during a live write.\n');
+        fs.writeFileSync(fillLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+        process.exit(1);
+      }
+      if (!outcome.ok) {
+        process.stderr.write(`ERROR: task #${report.task}: write-verify failed: ${outcome.reason}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after a write-verify mismatch.\n');
+        fs.writeFileSync(fillLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+        process.exit(1);
+      }
+      notesWritten++;
+      process.stdout.write(`WROTE TASK ${report.task}: note ${report.noteId} updated, fence re-parsed and verified\n`);
+    }
+
+    fs.writeFileSync(fillLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+
+    process.stdout.write(
+      `FILL-DECIDED-MODEL: tasks_named=${onlyTasks.length} ` +
+        `entries_named=${[...fillEntries.values()].reduce((n, s) => n + s.size, 0)} ` +
+        `entries_filled=${entriesFilled} notes_written=${notesWritten} write=${Boolean(args.write)} log=${fillLogPath}\n`,
+    );
+    if (!args.write) {
+      process.stdout.write('DRY RUN: nothing was written to GitLab. Re-run with --write to apply.\n');
+    }
+    if (hadError) process.exit(1);
+    return;
+  }
+
+  if (args.removeDecidedKey) {
+    // THE REMOVE-DECIDED-KEY MODE (agent-core Task #507 rework r1) -- see
+    // this file's own header, "THE REMOVE-DECIDED-KEY MODE", for the full
+    // contract. Deliberately does NOT touch `DISPATCH_ENTRY_DECIDED_REMOVE_
+    // KEYS`'s own blanket-by-name removal -- this mode only ever acts on
+    // the exact (task, seq) pairs the caller named, for a key from the
+    // separate, closed `SCOPED_DECIDED_REMOVE_KEYS` vocabulary, and refuses
+    // outright rather than silently no-op when a named entry does not
+    // actually carry that key.
+    const removeLogPath = args.removeDecidedKeyLog || path.join(scratchDir(), DEFAULT_REMOVE_DECIDED_KEY_LOG_FILE);
+    const onlyTasks = [...removeEntries.keys()];
+    const { reports, errors } = await discoverReports(args.host, args.project, token, onlyTasks);
+    let hadError = errors.length > 0;
+    for (const e of errors) process.stderr.write(`ERROR: ${e}\n`);
+
+    // A Task named in --entries with no discovered report at all is its
+    // own loud error -- never silently skipped, same discipline as
+    // --clear-dispatch-tokens/--fill-decided-model above.
+    const discoveredTasks = new Set(reports.map((r) => r.task));
+    for (const t of onlyTasks) {
+      if (!discoveredTasks.has(t)) {
+        process.stderr.write(`ERROR: task #${t}: named in --entries but no finalized kekrop-task-report/1 report was found\n`);
+        hadError = true;
+      }
+    }
+
+    const allLogEntries = []; // {task, noteId, seq, path, from}
+    let entriesRemoved = 0;
+    let notesWritten = 0;
+
+    for (const report of reports) {
+      const entriesForTask = removeEntries.get(report.task);
+      if (!entriesForTask) continue; // discovered via a different --task filter path -- not named here
+
+      const rawBody = report.body;
+      const fence = extractJsonFence(rawBody);
+      if (!fence) {
+        process.stderr.write(`ERROR: task #${report.task}: no \`\`\`json fence found in matched note\n`);
+        hadError = true;
+        continue;
+      }
+      let obj;
+      try {
+        obj = JSON.parse(normalizeLF(fence.jsonText));
+      } catch (e) {
+        process.stderr.write(`ERROR: task #${report.task}: fenced JSON does not parse: ${e.message}\n`);
+        hadError = true;
+        continue;
+      }
+
+      const { dispatches, changes, missing, notPresent } = removeDecidedKeyAtEntries(obj.dispatches, args.key, entriesForTask);
+
+      if (missing.length > 0) {
+        process.stderr.write(
+          `ERROR: task #${report.task}: --entries names seq(s) ${JSON.stringify(missing)} that do not exist ` +
+            `on this report's own dispatches[] array\n`,
+        );
+        hadError = true;
+      }
+      if (notPresent.length > 0) {
+        process.stderr.write(
+          `ERROR: task #${report.task}: --entries names seq(s) ${JSON.stringify(notPresent)} whose entry does ` +
+            `not carry "${args.key}" at all -- refusing to no-op silently\n`,
+        );
+        hadError = true;
+      }
+
+      const verb = args.write ? 'removed' : 'would remove';
+      process.stdout.write(
+        `TASK ${report.task}: ${verb}=${changes.length} seqs=${JSON.stringify(changes.map((c) => c.seq))} ` +
+          `not_present=${JSON.stringify(notPresent)} missing=${JSON.stringify(missing)}\n`,
+      );
+
+      if (changes.length === 0) continue;
+      entriesRemoved += changes.length;
+
+      for (const c of changes) {
+        allLogEntries.push({ task: report.task, noteId: report.noteId, seq: c.seq, path: c.path, from: c.from });
+      }
+      // Durable BEFORE any live write is even attempted -- identical
+      // discipline to "THE LOG IS THE SAFETY NET" above.
+      fs.writeFileSync(removeLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+
+      if (!args.write) continue;
+
+      const updatedObj = Object.assign({}, obj, { dispatches });
+      const newJsonText = JSON.stringify(updatedObj, null, 2);
+      const newBody = rawBody.slice(0, fence.jsonStart) + newJsonText + rawBody.slice(fence.jsonEnd);
+      const outsideFenceExpected = rawBody.slice(0, fence.jsonStart) + rawBody.slice(fence.jsonEnd);
+
+      let outcome;
+      try {
+        outcome = await writeLive(
+          args.host,
+          args.project,
+          token,
+          report.task,
+          report.noteId,
+          newBody,
+          updatedObj,
+          outsideFenceExpected,
+        );
+      } catch (e) {
+        process.stderr.write(`ERROR: task #${report.task}: write attempt raised: ${e && e.stack ? e.stack : e}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after an unexpected error during a live write.\n');
+        fs.writeFileSync(removeLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+        process.exit(1);
+      }
+      if (!outcome.ok) {
+        process.stderr.write(`ERROR: task #${report.task}: write-verify failed: ${outcome.reason}\n`);
+        process.stderr.write('HARD STOP: refusing to touch any further Task after a write-verify mismatch.\n');
+        fs.writeFileSync(removeLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+        process.exit(1);
+      }
+      notesWritten++;
+      process.stdout.write(`WROTE TASK ${report.task}: note ${report.noteId} updated, fence re-parsed and verified\n`);
+    }
+
+    fs.writeFileSync(removeLogPath, JSON.stringify(allLogEntries, null, 2), 'utf8');
+
+    process.stdout.write(
+      `REMOVE-DECIDED-KEY: key=${args.key} tasks_named=${onlyTasks.length} ` +
+        `entries_named=${[...removeEntries.values()].reduce((n, s) => n + s.size, 0)} ` +
+        `entries_removed=${entriesRemoved} notes_written=${notesWritten} write=${Boolean(args.write)} log=${removeLogPath}\n`,
+    );
+    if (!args.write) {
+      process.stdout.write('DRY RUN: nothing was written to GitLab. Re-run with --write to apply.\n');
+    }
+    if (hadError) process.exit(1);
+    return;
+  }
+
+  const schema = BASE_SCHEMA;
 
   if (args.dumpBaseline) {
     // READ-ONLY toward GitLab: generates a fresh baseline file at the given
@@ -1881,6 +3597,11 @@ async function main() {
     return;
   }
 
+  // The ordinary prune sweep's own --log default (Task #533) -- resolved
+  // here, lazily, only when this mode actually runs and only when the
+  // caller did NOT pass --log explicitly. See scratchDir()'s own header.
+  if (!args.log) args.log = path.join(scratchDir(), DEFAULT_LOG_FILE);
+
   const { reports, errors } = await discoverReports(args.host, args.project, token, args.tasks);
   for (const e of errors) process.stderr.write(`ERROR: ${e}\n`);
 
@@ -2010,10 +3731,15 @@ if (require.main === module) {
     process.exit(1);
   });
 } else {
-  // Reachable for testing without any network call.
+  // Reachable for testing without any network call. `BASE_SCHEMA` (#488) is
+  // the same already-loaded schema object every call site above walks — a
+  // test exercising `pruneUnknownKeys` against "the real schema" reads it
+  // from here, never from a private `loadSchema`/`SCHEMA_FILE` pair (retired
+  // in favour of `report-schema-store.cjs`'s own loader — see "Schema
+  // loading" above).
   module.exports = {
     pruneUnknownKeys,
-    loadSchema,
+    BASE_SCHEMA,
     deepEqual,
     hostOf,
     normalizeLF,
@@ -2023,8 +3749,26 @@ if (require.main === module) {
     loadBaseline,
     repairModelField,
     repairKindField,
+    repairKindFieldPositional,
+    repairRemoveDecidedDispatchKeys,
+    repairRemoveDecidedTopLevelKeys,
     repairDispatches,
+    repairMissingQa,
+    repairMissingReview,
+    repairPipelineKind,
+    repairBySeverityFold,
+    repairReviewBySeverity,
+    repairCodeUnmeasuredFields,
+    repairReportFields,
     parseEntriesArg,
     clearDispatchEntries,
+    fillDecidedModelEntries,
+    buildFillDecidedModelCorrection,
+    MODEL_NULL_DECIDED_VALUE,
+    MODEL_NULL_DECIDED_REASON,
+    DISPATCH_ENTRY_DECIDED_REMOVE_KEYS,
+    TOP_LEVEL_DECIDED_REMOVE_KEYS,
+    SCOPED_DECIDED_REMOVE_KEYS,
+    removeDecidedKeyAtEntries,
   };
 }

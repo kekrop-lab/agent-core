@@ -27,7 +27,9 @@
 # Scenarios (per #254's own Oracle section):
 #   1. report_open -> report_append_dispatch -> report_finalize in sequence
 #      produce a valid document, read back whole by report_get.
-#   2. report_open refuses a second time once a report is already open.
+#   2. report_open on a still-OPEN draft REUSES it (#513 rework — same note
+#      id, "reused": true) rather than refusing; report_open still refuses
+#      outright once that same report is genuinely FINALIZED.
 #   3. report_append_dispatch: an unknown model family is refused; an unknown
 #      *exact version* under a KNOWN family passes (the enum protects the
 #      family only, never the free-string id).
@@ -126,11 +128,11 @@
 #      the tool accepted it anyway, flipping draft:false with every mined
 #      field left null) and proving it is now closed; an empty object
 #      "{}" is refused the same way ("mined-fields-empty") since it is
-#      exactly as silent as an omission; the literal string "none" is the
-#      one honest way to say "nothing to mine" and passes the shape gate
-#      cleanly, leaving every mined field null explicitly rather than by
-#      accident (verified round-tripped via report_get after a real
-#      finalize).
+#      exactly as silent as an omission. (#478) The literal string "none"
+#      — #344's own escape for "nothing to mine" — is now refused too
+#      ("mined-fields-none-removed"), naming its own withdrawal: mining
+#      runs unconditionally now (#477), so there is no longer a Task this
+#      argument can honestly declare has nothing to mine.
 #  17. (#344) report_correct_mined_fields: refuses against a report that is
 #      still a draft ("report-not-finalized"), against one with no report
 #      at all ("report-not-open"), when "reason" is missing/empty, and when
@@ -224,6 +226,19 @@
 #      "ended"/"autoClosed", round-tripped via report_get to prove the
 #      persisted note (not merely the tool's own return value) carries the
 #      swept shape.
+#  23. (#513) The exact orphan-creating sequence agent-core Task #510 measured
+#      24 real instances of group-wide, reproduced end-to-end and proven
+#      closed: report_open opens a draft; a dispatch entry is appended and
+#      left open (the owning session "dies" before ever closing or
+#      finalizing it); report_open is called AGAIN for the same Task, on a
+#      fresh branch (the work "redone") — this REUSES the existing draft
+#      (same note id, "reused": true, branch/issue refreshed, the pre-crash
+#      dispatch entry preserved byte-for-byte) rather than minting a second
+#      note, checked against the stub's own note store directly. The redo
+#      then finishes ordinarily (close the pre-crash window, append and close
+#      a second entry, finalize) — the finalized report carries BOTH dispatch
+#      entries — and a THIRD report_open call, now against a genuinely
+#      finalized report, still refuses exactly as before.
 #
 # Usage: sh tests/mcp-gitlab-report.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -303,7 +318,7 @@ const commentUpdate = loadTool('comment-update.cjs');
 const commentsList = loadTool('comments-list.cjs');
 
 const { renderQuestion, renderAnswer } = require(path.join(toolsDir, 'lib', 'park-schema.cjs'));
-const { MINED_FIELDS, renderReportComment, validateEndedNotBeforeStarted } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
+const { MINED_FIELDS, renderReportComment, validateEndedNotBeforeStarted, sweepOpenDispatchWindows } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
 
 // Read the ACTUAL schema file (#321) rather than restating its shape by
 // hand — a schema/validator drift then shows up as a failing assertion
@@ -326,7 +341,13 @@ const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
 // report_finalize/report_correct_mined_fields at all — only
 // scripts/migrate-report-adoption-followups.cjs ever writes it, for exactly
 // the legacy notes it cannot recover — so it can never be a "fields"-argument
-// key either.
+// key either. "tokensUnavailable" (#479) is the same shape once more: it is
+// report_finalize's own named escape argument for the all-null-token-split
+// refusal, never a value the "fields" argument itself may carry.
+// "assertedFields" (#486) is the same shape yet again: report_finalize's own
+// named escalation-record argument (mapping a field name to {reason} —
+// never the value itself, which lives in that field's own top-level slot),
+// never a key the "fields" argument itself may carry.
 const CORE_REPORT_KEYS = [
   'schema',
   'task',
@@ -340,6 +361,8 @@ const CORE_REPORT_KEYS = [
   'adoptionEntryText',
   'followUpsText',
   'legacyAnswersUnrecoverable',
+  'tokensUnavailable',
+  'assertedFields',
 ];
 const schemaMinedFieldNames = Object.keys(schema.properties).filter((k) => !CORE_REPORT_KEYS.includes(k));
 
@@ -389,6 +412,48 @@ function labelsFor(taskIid) {
 // to false the moment it fires, so it never leaks into a later case.
 let failNextLabelPatch = false;
 
+// Task #477: report_finalize now mines route/timing/review/qa/pipelines/code
+// itself, directly from GitLab -- this stub must therefore also answer
+// resource_label_events, MR discussions, the pipelines list + per-id
+// detail, the MR/project resource (target_branch/default_branch), and
+// repository/compare. Every default below is EMPTY/ZERO -- the mechanically
+// correct mined answer for a synthetic fixture task this stub genuinely
+// never gave any label/discussion/pipeline/commit history, never a
+// silently wrong non-zero guess. A case that needs a real mined value
+// registers an override in one of these maps -- keyed by task iid / mr iid
+// / branch (or a "from|to" compare pair) -- before calling
+// reportFinalize.handler. Task #478 adds one more: issueStateByTask, the
+// item's own {state, closed_at} -- defaults to open/unclosed, so
+// timing.closed mines as this call's own clock unless a case overrides it.
+// Task #526 adds two more: mrDiffsByMr/mrCommitsByMr, the MR-backed `code`
+// path's OWN endpoints (GET .../merge_requests/:iid/diffs and .../commits)
+// -- code mining no longer reads `repository/compare` (nor this stub's own
+// `mrResourceByIid`/its `diff_refs`) when an MR exists; `repository/compare`
+// (and `compareOverrideByKey` below) is now reached ONLY by the mr-less
+// fallback path, exactly as `mrResourceByIid`'s own `diff_refs` default
+// stays registered below purely for a case that exercises some OTHER tool
+// reading the plain MR resource, never for code mining any more.
+let labelEventsByTask = {};
+let discussionsByMr = {};
+let pipelinesByBranch = {};
+let pipelineDetailById = {};
+let mrResourceByIid = {};
+let compareOverrideByKey = {}; // `${from}|${to}` -> {commits, diffs} -- mr-less `code` fallback only (Task #526)
+let mrDiffsByMr = {}; // mr iid -> diffs[] entries (GET merge_requests/:iid/diffs -- Task #526)
+let mrCommitsByMr = {}; // mr iid -> commit objects (GET merge_requests/:iid/commits -- Task #526)
+let issueStateByTask = {}; // Task #478 -- {state, closed_at} override per task iid
+const DEFAULT_BRANCH = 'master';
+// #486 rework r1: route/timing must never mine null on a finalized report
+// any more (widened from an earlier "code alone" narrowing an
+// Architect-and-user audit overturned) -- mineRoute/mineTiming return null
+// whenever resource_label_events comes back EMPTY, which every task fixture
+// in this file hit by construction before this default existed. A single
+// synthetic status::backlog "add" event, present for every task iid unless
+// a case registers its own override, keeps every ordinary finalize call in
+// this file passing the new close-time/finalize-time completeness check
+// without changing what any of those cases actually set out to test.
+const DEFAULT_LABEL_EVENTS = [{ action: 'add', label: { name: 'status::backlog' }, created_at: '2026-01-01T00:00:00.000Z' }];
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -412,7 +477,83 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify(obj));
     }
 
+    // Task #477 mining endpoints (see STATE_BLOCK comment above for the
+    // empty/zero-default rationale).
+    const labelEventsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)/resource_label_events$'));
+    if (labelEventsMatch && req.method === 'GET') {
+      send(200, labelEventsByTask[labelEventsMatch[1]] || DEFAULT_LABEL_EVENTS, { 'X-Next-Page': '' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/pipelines' && req.method === 'GET') {
+      const ref = url.searchParams.get('ref');
+      send(200, pipelinesByBranch[ref] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    const pipelineDetailMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/pipelines/(\\d+)$'));
+    if (pipelineDetailMatch && req.method === 'GET') {
+      const detail = pipelineDetailById[pipelineDetailMatch[1]] || { status: 'success', duration: 0 };
+      send(200, Object.assign({ id: Number(pipelineDetailMatch[1]) }, detail));
+      return;
+    }
+    const mrDiscussionsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)/discussions$'));
+    if (mrDiscussionsMatch && req.method === 'GET') {
+      send(200, discussionsByMr[mrDiscussionsMatch[1]] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    // Task #526: the MR-backed `code` path's own two endpoints -- replaces
+    // the diff_refs-based `repository/compare` call #487 introduced.
+    // Default EMPTY (never a silently wrong non-zero guess), same
+    // discipline as every other mining endpoint's own default above.
+    const mrDiffsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)/diffs$'));
+    if (mrDiffsMatch && req.method === 'GET') {
+      send(200, mrDiffsByMr[mrDiffsMatch[1]] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    const mrCommitsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)/commits$'));
+    if (mrCommitsMatch && req.method === 'GET') {
+      send(200, mrCommitsByMr[mrCommitsMatch[1]] || [], { 'X-Next-Page': '' });
+      return;
+    }
+    const mrResourceMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)$'));
+    if (mrResourceMatch && req.method === 'GET') {
+      // Task #487 introduced this route for code mining's own `diff_refs`
+      // read; Task #526 moved the MR-backed `code` path onto
+      // `mrDiffsMatch`/`mrCommitsMatch` above instead, so this resource is
+      // no longer read by mining at all. Left wired (harmless, generic
+      // default below) in case some OTHER tool exercised in this same file
+      // reads the plain MR resource.
+      send(
+        200,
+        mrResourceByIid[mrResourceMatch[1]] || {
+          target_branch: DEFAULT_BRANCH,
+          diff_refs: { base_sha: DEFAULT_BRANCH, head_sha: 'generic-head-sha' },
+        },
+      );
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID && req.method === 'GET') {
+      send(200, { default_branch: DEFAULT_BRANCH });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
+      const from = url.searchParams.get('from');
+      const to = url.searchParams.get('to');
+      const cmp = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
+      send(200, cmp);
+      return;
+    }
+
     const issueMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)$'));
+    // Task #478 mining endpoint: report_finalize now reads the item's own
+    // state/closed_at unconditionally, to resolve timing.closed. Default
+    // open/unclosed -- the mechanically correct answer for a synthetic
+    // fixture task this stub genuinely never closed. A case that needs the
+    // "already closed" branch registers an override in issueStateByTask
+    // before calling reportFinalize.handler.
+    if (issueMatch && req.method === 'GET') {
+      send(200, issueStateByTask[issueMatch[1]] || { state: 'opened', closed_at: null });
+      return;
+    }
     if (issueMatch && req.method === 'PUT') {
       if (failNextLabelPatch) {
         failNextLabelPatch = false;
@@ -532,16 +673,36 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
 
-  // ===== Case 1+2: report_open, then a second report_open is refused =====
+  // ===== Case 1+2 (#513 rework): report_open, then a second report_open on
+  // the SAME still-open draft REUSES it rather than refusing — the
+  // redo-after-a-crashed-dispatch case #510 measured 24 times group-wide.
+  // Both calls must resolve to the identical note id; only "reused"
+  // distinguishes the second call from the first.
   const openRes1 = await reportOpen.handler({ taskIid: TASK_IID, issue: 41, branch: 'task/42-slug' });
   assertTrue('report-open-ok', openRes1.isError === false, 'report_open failed: ' + JSON.stringify(openRes1));
+  const openRes1Parsed = JSON.parse(openRes1.content[0].text);
+  assertTrue('report-open-first-call-reused-false', openRes1Parsed.reused === false, JSON.stringify(openRes1Parsed));
 
   const openRes2 = await reportOpen.handler({ taskIid: TASK_IID, issue: 41, branch: 'task/42-slug' });
   assertTrue(
-    'report-open-twice-refused',
-    openRes2.isError === true && /report-already-open/.test(openRes2.content[0].text),
-    'expected a report-already-open refusal, got: ' + JSON.stringify(openRes2),
+    'report-open-twice-reuses-not-refused',
+    openRes2.isError === false,
+    'expected the second report_open to REUSE the still-open draft rather than refuse, got: ' + JSON.stringify(openRes2),
   );
+  const openRes2Parsed = JSON.parse(openRes2.content[0].text);
+  assertTrue('report-open-twice-reused-true', openRes2Parsed.reused === true, JSON.stringify(openRes2Parsed));
+  assertEq('report-open-twice-same-note-id', openRes2Parsed.noteId, openRes1Parsed.noteId);
+  assertTrue(
+    'report-open-twice-no-branch-issue-change-when-identical',
+    openRes2Parsed.branchChanged === false && openRes2Parsed.issueChanged === false,
+    JSON.stringify(openRes2Parsed),
+  );
+  // The invariant itself, checked against the stub's own note store directly
+  // — never merely against the tool's own claim: exactly one
+  // kekrop-task-report/1-shaped note may exist on TASK_IID after the "redo"
+  // call.
+  const reportShapedNotesAfterReuse = notesFor(TASK_IID).filter((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertEq('report-open-twice-exactly-one-note-in-store', reportShapedNotesAfterReuse.length, 1);
 
   const getAfterOpen = await reportGet.handler({ taskIid: TASK_IID });
   assertTrue('report-get-after-open-ok', getAfterOpen.isError === false, JSON.stringify(getAfterOpen));
@@ -1128,18 +1289,31 @@ async function main() {
   );
 
   // ===== Case 1 (cont'd): a valid finalize closes the report =============
-  // fields: 'none' (#344) — this synthetic report never had a real mining
-  // pass run over it, so "none" is the honest, explicit answer; asserted
-  // below that it truly leaves every mined field null rather than
-  // silently synthesizing zeros or leaving the choice ambiguous.
+  // fields (#477/#478): report_finalize mines route/timing/review/qa/
+  // pipelines/code itself now, unconditionally — the value passed here is
+  // validated then discarded regardless of its content (only review.cap/
+  // qa.cap would ever be honoured), so a trivially valid, meaningless
+  // object is enough; "none" no longer exists as an alternative.
   const finalizeOk = await reportFinalize.handler({
     taskIid: TASK_IID,
     mr: 7,
     adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
     followUpsText: 'no follow-ups',
-    fields: 'none',
+    fields: { route: ['backlog'] },
   });
   assertTrue('finalize-ok', finalizeOk.isError === false, JSON.stringify(finalizeOk));
+
+  // ===== Case 2 (#513 rework, cont'd): once the report is genuinely
+  // FINALIZED, report_open must still refuse outright — the reuse path
+  // above applies only to a still-OPEN draft; calling report_open again
+  // after a real close is a caller mistake, not a resumed dispatch.
+  const openAfterFinalize = await reportOpen.handler({ taskIid: TASK_IID, issue: 41, branch: 'task/42-slug' });
+  assertTrue(
+    'report-open-after-finalize-still-refused',
+    openAfterFinalize.isError === true && /report-already-open/.test(openAfterFinalize.content[0].text),
+    'expected a report-already-open refusal against a FINALIZED report, got: ' + JSON.stringify(openAfterFinalize),
+  );
+
   // ===== Case 22 (#352): "none open" leaves the sweep's own behavior
   // unchanged — every dispatches[] entry on TASK_IID's report was already
   // closed (via report_patch_dispatch, above) before this finalize ran, so
@@ -1171,13 +1345,38 @@ async function main() {
   );
   assertEq('report-get-after-finalize-followups-text', parsedAfterFinalize.followUpsText, 'no follow-ups');
   assertEq('report-get-after-finalize-dispatch-count', parsedAfterFinalize.report.dispatches.length, dispatchCountBeforeFinalize);
-  for (const key of ['route', 'timing', 'review', 'qa', 'pipelines', 'code']) {
-    assertTrue(
-      `report-get-after-finalize-fields-none-${key}-null`,
-      parsedAfterFinalize.report[key] === null,
-      JSON.stringify(parsedAfterFinalize),
-    );
-  }
+  // Task #477/#478: report_finalize mines every field unconditionally now —
+  // qa mines null (no "qa" role ever dispatched on this Task, review/qa's
+  // own null-is-legitimate rule), but route/timing/review/pipelines/code all
+  // mine the stub's own real (non-empty/zero) shapes rather than staying
+  // null, because TASK_IID DOES carry an mr, a branch, AND (#486 rework r1)
+  // a default resource_label_events fixture: never confused with "nothing
+  // to mine" any more, the whole premise the withdrawn fields: "none"
+  // sentinel used to rest on, and never a silent null the finalized
+  // completeness gate would otherwise refuse.
+  assertTrue('report-get-after-finalize-qa-null', parsedAfterFinalize.report.qa === null, JSON.stringify(parsedAfterFinalize));
+  assertEq('report-get-after-finalize-route-mined', JSON.stringify(parsedAfterFinalize.report.route), JSON.stringify(['backlog']));
+  assertTrue(
+    'report-get-after-finalize-timing-mined',
+    parsedAfterFinalize.report.timing !== null && typeof parsedAfterFinalize.report.timing === 'object',
+    JSON.stringify(parsedAfterFinalize.report.timing),
+  );
+  assertEq(
+    'report-get-after-finalize-timing-created',
+    parsedAfterFinalize.report.timing.created,
+    '2026-01-01T00:00:00.000Z',
+  );
+  assertEq(
+    'report-get-after-finalize-review-mined',
+    JSON.stringify(parsedAfterFinalize.report.review),
+    JSON.stringify({ rounds: [{ round: 1, threads: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }] }),
+  );
+  assertEq('report-get-after-finalize-pipelines-mined', JSON.stringify(parsedAfterFinalize.report.pipelines), JSON.stringify([]));
+  assertEq(
+    'report-get-after-finalize-code-mined',
+    JSON.stringify(parsedAfterFinalize.report.code),
+    JSON.stringify({ commits: 0, files_changed: 0, loc_added: 0, loc_removed: 0, modules: [], loc_unmeasured_reason: null }),
+  );
 
   // ===== Case 5: append_dispatch refuses once already finalized ==========
   const appendAfterFinalize = await reportAppendDispatch.handler({
@@ -1378,14 +1577,17 @@ async function main() {
     JSON.stringify(omittedFieldsRes),
   );
 
-  // (#344) fields: 'none' passes the shape gate cleanly (the one honest way
-  // to say "nothing to mine") — it still hits DUMMY_TASK_IID's "no report"
-  // refusal next, proving the sentinel itself never triggers a mined-fields
-  // refusal.
+  // (#478) fields: 'none' — #344's own sentinel, withdrawn once mining
+  // became unconditional (#477) — is now refused OUTRIGHT, naming what
+  // replaced it, and BEFORE ever reaching DUMMY_TASK_IID's "no report"
+  // refusal (proving the check fires on its own, never merely because no
+  // report happens to exist for this task). Mutation-proof: this assertion
+  // goes RED (falling through to report-not-open instead) if the "none"
+  // check is removed from validateMinedFields.
   const noneFieldsRes = await finalizeWithFields('none');
   assertTrue(
-    'fields-none-sentinel-passes-shape-gate',
-    noneFieldsRes.isError === true && /report-not-open/.test(noneFieldsRes.content[0].text),
+    'fields-none-sentinel-now-refused',
+    noneFieldsRes.isError === true && /mined-fields-none-removed/.test(noneFieldsRes.content[0].text),
     JSON.stringify(noneFieldsRes),
   );
 
@@ -1407,7 +1609,7 @@ async function main() {
   await assertFieldsRefused(
     'timing-unknown-key-refused',
     { timing: { created: 'x', bogus_extra_field: 'y' } },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'timing-stage-seconds-wrong-type-refused',
@@ -1417,17 +1619,17 @@ async function main() {
   await assertFieldsRefused(
     'timing-stage-seconds-null-refused',
     { timing: { stage_seconds: { impl: null } } },
-    /mined-field-null/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'timing-awaiting-answer-unknown-key-refused',
     { timing: { awaiting_answer: { parks: 0, bogus: 1 } } },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'timing-awaiting-answer-parks-null-refused',
     { timing: { awaiting_answer: { parks: null } } },
-    /mined-field-null/,
+    /mined-field-type/,
   );
 
   // ---- review: object|null with cap/rounds[].{round,threads,rejected,by_severity}
@@ -1440,43 +1642,43 @@ async function main() {
     },
     /mined-field-type/,
   );
-  await assertFieldsRefused('review-unknown-top-key-refused', { review: { cap: 3, bogus: 1 } }, /mined-field-unknown-key/);
+  await assertFieldsRefused('review-unknown-top-key-refused', { review: { cap: 3, bogus: 1 } }, /mined-field-type/);
   await assertFieldsRefused('review-rounds-wrong-type-refused', { review: { rounds: 'one round, no findings' } }, /mined-field-type/);
   await assertFieldsRefused(
     'review-round-unknown-key-refused',
     { review: { rounds: [{ round: 1, bogus: 1 }] } },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'review-round-threads-null-refused',
     { review: { rounds: [{ round: 1, threads: null }] } },
-    /mined-field-null/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'review-round-by-severity-unknown-key-refused',
     { review: { rounds: [{ round: 1, by_severity: { blocker: 0, bogus: 1 } }] } },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'review-round-by-severity-blocker-null-refused',
     { review: { rounds: [{ round: 1, by_severity: { blocker: null } }] } },
-    /mined-field-null/,
+    /mined-field-type/,
   );
 
   // ---- qa: same shape as review but bugs/red_tests instead of threads ----
   await assertFieldsRefused('qa-wrong-type-refused', { qa: 'not applicable \u2014 QA is not dispatched in this repository' }, /mined-field-type/);
-  await assertFieldsRefused('qa-unknown-top-key-refused', { qa: { cap: 3, bogus: 1 } }, /mined-field-unknown-key/);
-  await assertFieldsRefused('qa-round-unknown-key-refused', { qa: { rounds: [{ round: 1, bogus: 1 }] } }, /mined-field-unknown-key/);
-  await assertFieldsRefused('qa-round-bugs-null-refused', { qa: { rounds: [{ round: 1, bugs: null }] } }, /mined-field-null/);
+  await assertFieldsRefused('qa-unknown-top-key-refused', { qa: { cap: 3, bogus: 1 } }, /mined-field-type/);
+  await assertFieldsRefused('qa-round-unknown-key-refused', { qa: { rounds: [{ round: 1, bogus: 1 }] } }, /mined-field-type/);
+  await assertFieldsRefused('qa-round-bugs-null-refused', { qa: { rounds: [{ round: 1, bugs: null }] } }, /mined-field-type/);
   await assertFieldsRefused(
     'qa-round-by-severity-unknown-key-refused',
     { qa: { rounds: [{ round: 1, by_severity: { major: 0, bogus: 1 } }] } },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'qa-round-by-severity-major-null-refused',
     { qa: { rounds: [{ round: 1, by_severity: { major: null } }] } },
-    /mined-field-null/,
+    /mined-field-type/,
   );
 
   // ---- pipelines: array|null of {id,kind,status,seconds} ------------------
@@ -1488,12 +1690,12 @@ async function main() {
   await assertFieldsRefused(
     'pipelines-item-unknown-key-refused',
     { pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: 5, bogus: 1 }] },
-    /mined-field-unknown-key/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'pipelines-item-seconds-null-refused',
     { pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: null }] },
-    /mined-field-null/,
+    /mined-field-type/,
   );
   await assertFieldsRefused(
     'pipelines-item-kind-invalid-refused',
@@ -1516,8 +1718,8 @@ async function main() {
     },
     /mined-field-type/,
   );
-  await assertFieldsRefused('code-unknown-key-refused', { code: { commits: 1, bogus: 1 } }, /mined-field-unknown-key/);
-  await assertFieldsRefused('code-commits-null-refused', { code: { commits: null } }, /mined-field-null/);
+  await assertFieldsRefused('code-unknown-key-refused', { code: { commits: 1, bogus: 1 } }, /mined-field-type/);
+  await assertFieldsRefused('code-commits-null-refused', { code: { commits: null } }, /mined-field-type/);
   await assertFieldsRefused('code-modules-wrong-type-refused', { code: { modules: 'core, tooling' } }, /mined-field-type/);
   await assertFieldsRefused('code-modules-item-wrong-type-refused', { code: { modules: [1] } }, /mined-field-type/);
 
@@ -1583,31 +1785,159 @@ async function main() {
   await assertFieldsRefused('regression-317-refused', brokenFields317, /mined-field-type/);
   await assertFieldsRefused('regression-320-refused', brokenFields320, /mined-field-type/);
 
-  // ---- Accepted end-to-end: all six mined fields in their correct shape,
-  // including explicit 0s (never null), round-tripped byte-for-byte via
-  // report_get on a dedicated second Task.
+  // ---- Accepted end-to-end: all six fields MINED from GitLab itself
+  // (Task #477 — this used to be a caller-pass-through roundtrip; every
+  // fixture below is registered on the stub server BEFORE calling
+  // report_finalize, and `validFields` states the MINED result THAT
+  // fixture data produces, never a value asserted by pass-through alone).
+  // `rejected`/`bugs`/`red_tests`/`tests_added` are absent throughout — none
+  // of them is mined (see tools/lib/report-mining.cjs's own header for
+  // why), so they are never asserted here either. `timing.closed` IS mined
+  // (Task #478) — this fixture registers an issueStateByTask override below
+  // so its own value is deterministic rather than "whenever this test
+  // happens to run".
   const FIELDS_TASK_IID = 43;
-  const openFieldsTask = await reportOpen.handler({ taskIid: FIELDS_TASK_IID, issue: null, branch: 'task/43-fields-test' });
+  const FIELDS_TASK_BRANCH = 'task/43-fields-test';
+  const openFieldsTask = await reportOpen.handler({ taskIid: FIELDS_TASK_IID, issue: null, branch: FIELDS_TASK_BRANCH });
   assertTrue('fields-task-open-ok', openFieldsTask.isError === false, JSON.stringify(openFieldsTask));
 
+  // route/timing fixture: a realistic status history. The last (review)
+  // segment is left OPEN in the raw feed itself — the currently-active
+  // status at finalize time, exactly like a real Task — so it always
+  // contributes to route; since Task #478 it also contributes to
+  // stage_seconds, closed at this fixture's own deterministic
+  // issueStateByTask override below (never "now", which would make this
+  // fixture's own expected value depend on when the test happens to run).
+  labelEventsByTask[String(FIELDS_TASK_IID)] = [
+    { action: 'add', label: { name: 'status::backlog' }, created_at: '2026-08-27T05:00:00.000Z' },
+    { action: 'add', label: { name: 'status::ready' }, created_at: '2026-08-27T05:05:00.000Z' },
+    { action: 'remove', label: { name: 'status::backlog' }, created_at: '2026-08-27T05:05:00.000Z' },
+    { action: 'add', label: { name: 'status::impl' }, created_at: '2026-08-27T05:10:00.000Z' },
+    { action: 'remove', label: { name: 'status::ready' }, created_at: '2026-08-27T05:10:00.000Z' },
+    { action: 'add', label: { name: 'status::review' }, created_at: '2026-08-27T05:30:00.000Z' },
+    { action: 'remove', label: { name: 'status::impl' }, created_at: '2026-08-27T05:30:00.000Z' },
+  ];
+  // Task #478: a fixed, already-closed item state -- timing.closed and the
+  // still-open review segment both resolve against this SAME instant.
+  issueStateByTask[String(FIELDS_TASK_IID)] = { state: 'closed', closed_at: '2026-08-27T05:40:00.000Z' };
+
+  // review fixture: one closed reviewer dispatch window, real server-stamped
+  // started/ended (never a literal), read back so the discussion fixture
+  // below is derived from the SAME data the tool itself will read — one
+  // thread strictly BEFORE the window (must not be counted), two threads
+  // inside it (Major + Minor).
+  const reviewAppend = await reportAppendDispatch.handler({
+    taskIid: FIELDS_TASK_IID,
+    entry: { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+  });
+  assertTrue('fixture-review-append-ok', reviewAppend.isError === false, JSON.stringify(reviewAppend));
+  const reviewSeq = JSON.parse(reviewAppend.content[0].text).report.dispatches.slice(-1)[0].seq;
+  const reviewClose = await reportPatchDispatch.handler({ taskIid: FIELDS_TASK_IID, seq: reviewSeq, patch: { close: true } });
+  assertTrue('fixture-review-close-ok', reviewClose.isError === false, JSON.stringify(reviewClose));
+  const reviewClosedEntry = JSON.parse(reviewClose.content[0].text).report.dispatches.find((d) => d.seq === reviewSeq);
+  const reviewStartMs = new Date(reviewClosedEntry.started).getTime();
+  const reviewEndMs = new Date(reviewClosedEntry.ended).getTime();
+
+  // qa fixture: one closed qa dispatch window, chronologically AFTER the
+  // review window closes — no thread's timestamp falls inside it, so its
+  // by_severity mines as all zero without needing a dedicated fixture note.
+  const qaAppend = await reportAppendDispatch.handler({
+    taskIid: FIELDS_TASK_IID,
+    entry: { role: 'qa', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+  });
+  assertTrue('fixture-qa-append-ok', qaAppend.isError === false, JSON.stringify(qaAppend));
+  const qaSeq = JSON.parse(qaAppend.content[0].text).report.dispatches.slice(-1)[0].seq;
+  const qaClose = await reportPatchDispatch.handler({ taskIid: FIELDS_TASK_IID, seq: qaSeq, patch: { close: true } });
+  assertTrue('fixture-qa-close-ok', qaClose.isError === false, JSON.stringify(qaClose));
+
+  discussionsByMr[99] = [
+    { id: 'before-window', notes: [{ created_at: new Date(reviewStartMs - 5000).toISOString(), body: '**[Critical]** created before the review window, must not be counted' }] },
+    { id: 'd1', notes: [{ created_at: new Date(reviewStartMs).toISOString(), body: '**[Severity: Major]** needs a fix' }] },
+    { id: 'd2', notes: [{ created_at: new Date(reviewEndMs).toISOString(), body: '**[Minor]** nit' }] },
+  ];
+
+  // pipelines fixture: one branch pipeline (GitLab source "push", never
+  // "merge_request_event" -> mines as kind "branch"), duration read from
+  // the per-id detail endpoint (the list endpoint carries no duration).
+  pipelinesByBranch[FIELDS_TASK_BRANCH] = [{ id: 501, source: 'push' }];
+  pipelineDetailById['501'] = { status: 'success', duration: 45 };
+
+  // code fixture (Task #526, superseding #487): MR 99's own /diffs+/commits
+  // is what mining now reads, never `repository/compare` (against
+  // diff_refs or otherwise) -- register it explicitly here. 3 commits, 2
+  // changed files: +2/-1 lines in one, +1/-1 in the other (loc_added: 3,
+  // loc_removed: 2); "tooling/mcp-gitlab/report-mining.cjs" contributes the
+  // top-level module "tooling", "README.md" (no "/") contributes none.
+  mrCommitsByMr[99] = [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }];
+  mrDiffsByMr[99] = [
+    {
+      old_path: 'tooling/mcp-gitlab/report-mining.cjs',
+      new_path: 'tooling/mcp-gitlab/report-mining.cjs',
+      diff: '--- a/tooling/mcp-gitlab/report-mining.cjs\n+++ b/tooling/mcp-gitlab/report-mining.cjs\n@@ -1,1 +1,2 @@\n-old\n+new one\n+new two\n',
+    },
+    {
+      old_path: 'README.md',
+      new_path: 'README.md',
+      diff: '--- a/README.md\n+++ b/README.md\n@@ -1,1 +1,1 @@\n-old readme\n+new readme\n',
+    },
+  ];
+
+  // `validFields` states the MINED result the fixture data above produces.
+  // `review.cap`/`qa.cap` are the one exception -- never mined (see
+  // tools/lib/report-mining.cjs's own header) -- passed through from the
+  // caller's own `fields.review.cap`/`fields.qa.cap` here, exactly as a real
+  // caller still supplies the project's own rework-cap constant.
+  // "validFields" states the MINED result the fixture data above produces
+  // -- the truth this Task's own case must assert against.
   const validFields = {
-    route: ['backlog', 'ready', 'impl', 'review', 'close'],
+    route: ['backlog', 'ready', 'impl', 'review'],
     timing: {
-      created: '2026-08-27T05:00:00Z',
-      closed: '2026-08-27T06:00:00Z',
-      stage_seconds: { impl: 1200, review: 300 },
+      created: '2026-08-27T05:00:00.000Z',
+      closed: '2026-08-27T05:40:00.000Z',
+      stage_seconds: { backlog: 300, ready: 300, impl: 1200, review: 600 },
       awaiting_answer: { parks: 0, seconds: 0 },
     },
     review: {
       cap: 3,
-      rounds: [{ round: 1, threads: 2, rejected: 0, by_severity: { blocker: 0, critical: 0, major: 1, minor: 1 } }],
+      rounds: [{ round: 1, threads: 2, by_severity: { blocker: 0, critical: 0, major: 1, minor: 1 } }],
     },
     qa: {
       cap: 3,
-      rounds: [{ round: 1, bugs: 0, red_tests: 0, rejected: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }],
+      rounds: [{ round: 1, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }],
     },
-    pipelines: [{ id: 1, kind: 'branch', status: 'success', seconds: 45 }],
-    code: { commits: 3, files_changed: 5, loc_added: 100, loc_removed: 10, modules: ['tooling/mcp-gitlab'], tests_added: 4 },
+    pipelines: [{ id: 501, kind: 'branch', status: 'success', seconds: 45 }],
+    code: { commits: 3, files_changed: 2, loc_added: 3, loc_removed: 2, modules: ['tooling'], loc_unmeasured_reason: null },
+  };
+
+  // WRONG on purpose, in every mined slot (route/timing/review.rounds/
+  // qa.rounds/pipelines/code) -- a caller supplying THIS instead of the
+  // mined truth must never see it reach the stored report. Only
+  // review.cap/qa.cap match "validFields" above, since those two ARE
+  // genuinely caller-supplied (never mined, see tools/lib/report-mining.cjs's
+  // own header) -- matching them here proves the ONE field this tool still
+  // honours from the caller still round-trips, while every other assertion
+  // below only PASSES if the tool discarded this object entirely and mined
+  // its own answer instead. Before this fixture existed, every case in this
+  // section passed a "fields" value that already equalled the fixture's own
+  // mined result, so a naive pass-through implementation would have passed
+  // every one of them too -- this object is what makes that impossible.
+  const wrongCallerFields = {
+    route: ['totally', 'different', 'route', 'the-tool-must-never-store'],
+    timing: {
+      created: '1999-01-01T00:00:00.000Z',
+      stage_seconds: { bogus: 999999 },
+      awaiting_answer: { parks: 999, seconds: 999999 },
+    },
+    review: {
+      cap: 3,
+      rounds: [{ round: 99, threads: 999, by_severity: { blocker: 9, critical: 9, major: 9, minor: 9 } }],
+    },
+    qa: {
+      cap: 3,
+      rounds: [{ round: 99, by_severity: { blocker: 9, critical: 9, major: 9, minor: 9 } }],
+    },
+    pipelines: [{ id: 999999, kind: 'mr', status: 'failed', seconds: 999999 }],
+    code: { commits: 999, files_changed: 999, loc_added: 999, loc_removed: 999, modules: ['bogus-module'], tests_added: 999 },
   };
 
   const finalizeFieldsOk = await reportFinalize.handler({
@@ -1615,7 +1945,22 @@ async function main() {
     mr: 99,
     adoptionEntryText: 'no adoption entry: test payload',
     followUpsText: 'no follow-ups',
-    fields: validFields,
+    // Deliberately WRONG in every mined slot (see wrongCallerFields's own
+    // comment) -- still a well-shaped object, so this call still exercises
+    // fieldsCheck's own validation exactly as before, but every assertion
+    // below now genuinely distinguishes "the tool mined this" from "the
+    // caller's value passed through untouched": if report_finalize ever
+    // regressed to storing this object verbatim, every "*-roundtrip"
+    // assertion below would fail against validFields instead of silently
+    // agreeing with it.
+    fields: wrongCallerFields,
+    // This fixture's own reviewer/qa dispatch entries (appended above, to
+    // build the review/qa mining fixture) never carry a real measured
+    // token split -- they exist only to give mineReviewQaRounds a real
+    // window to bucket threads into, never a real Claude Code session.
+    // "tokensUnavailable" is the ONE escape from #479's own all-null-split
+    // refusal, exactly the way a genuinely unmeasurable split would use it.
+    tokensUnavailable: 'test fixture: synthetic reviewer/qa dispatch entries, no real session token usage to measure',
   });
   assertTrue('fields-valid-finalize-ok', finalizeFieldsOk.isError === false, JSON.stringify(finalizeFieldsOk));
 
@@ -1675,8 +2020,9 @@ async function main() {
     JSON.stringify(correctNoReason),
   );
 
-  // "fields" omitted, empty, or the "none" sentinel (meaningless here,
-  // unlike at report_finalize — a correction must name something).
+  // "fields" omitted, empty, or the "none" sentinel (meaningless here even
+  // before #478 withdrew it from report_finalize too — a correction must
+  // name something).
   const correctFieldsOmitted = await reportCorrectMinedFields.handler({
     taskIid: FIELDS_TASK_IID,
     reason: 'test: should be refused, fields omitted',
@@ -1835,7 +2181,7 @@ async function main() {
     mr: 101,
     adoptionEntryText: proseAdoptionText,
     followUpsText: proseFollowUpsText,
-    fields: 'none',
+    fields: { route: ['backlog'] },
   });
   assertTrue('prose-task-finalize-ok', finalizeProseTask.isError === false, JSON.stringify(finalizeProseTask));
 
@@ -1860,10 +2206,15 @@ async function main() {
     assertTrue(label + '-open-ok', openRes.isError === false, JSON.stringify(openRes));
     const finalizeRes = await reportFinalize.handler({
       taskIid,
-      mr: null,
+      // #486: a finalized report's own completeness profile refuses "mr:
+      // null" without an "outcome" (a decision recorded with no shipped
+      // diff) — this helper exercises adoptionEntryText/followUpsText
+      // round-tripping, not that rule, so it supplies a real (if synthetic)
+      // mr id rather than null.
+      mr: taskIid + 100000,
       adoptionEntryText,
       followUpsText,
-      fields: 'none',
+      fields: { route: ['backlog'] },
     });
     assertTrue(label + '-finalize-ok', finalizeRes.isError === false, JSON.stringify(finalizeRes));
     const getRes = await reportGet.handler({ taskIid });
@@ -2041,10 +2392,18 @@ async function main() {
   ]);
   const sweepOneRes = await reportFinalize.handler({
     taskIid: SWEEP_ONE_TASK_IID,
-    mr: null,
+    // #486: "mr: null" without an "outcome" now refuses at the finalized
+    // completeness gate — a real synthetic mr id keeps this case focused on
+    // the sweep behavior it actually targets.
+    mr: 900070,
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
-    fields: 'none',
+    fields: { route: ['backlog'] },
+    // This synthetic single-entry report is injected with an all-null token
+    // split on purpose (it targets the ended/autoClosed sweep, #479 is out
+    // of scope for this case) — the #479 refusal would otherwise fire here
+    // too, since this is this report's only entry.
+    tokensUnavailable: 'test fixture: this synthetic entry never carries a token split',
   });
   assertTrue('sweep-one-finalize-ok', sweepOneRes.isError === false, JSON.stringify(sweepOneRes));
   const sweepOneParsed = JSON.parse(sweepOneRes.content[0].text);
@@ -2079,10 +2438,14 @@ async function main() {
   ]);
   const sweepManyRes = await reportFinalize.handler({
     taskIid: SWEEP_MANY_TASK_IID,
-    mr: null,
+    // #486: same reason as SWEEP_ONE_TASK_IID above — this report also
+    // carries a live "reviewer" dispatch entry, so a real mr additionally
+    // keeps review mineable (an empty, non-null {rounds: []}) rather than
+    // tripping the separate review-null completeness rule.
+    mr: 900071,
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
-    fields: 'none',
+    fields: { route: ['backlog'] },
   });
   assertTrue('sweep-many-finalize-ok', sweepManyRes.isError === false, JSON.stringify(sweepManyRes));
   const sweepManyParsed = JSON.parse(sweepManyRes.content[0].text);
@@ -2110,24 +2473,28 @@ async function main() {
   // (see report-schema.cjs's own decision record). The sweep must close it
   // without choking on the legacy shape and without "upgrading" any field
   // other than ended/autoClosed.
-  const SWEEP_LEGACY_TASK_IID = 72;
-  injectDraftReport(SWEEP_LEGACY_TASK_IID, [
-    {
-      seq: 8, role: 'reviewer', kind: 'rework', model: 'opus',
-      started: '2026-08-07T11:58:00.000Z', ended: null, tokens: null,
-    },
-  ]);
-  const sweepLegacyRes = await reportFinalize.handler({
-    taskIid: SWEEP_LEGACY_TASK_IID,
-    mr: null,
-    adoptionEntryText: 'no adoption entry: synthetic sweep test',
-    followUpsText: 'no follow-ups',
-    fields: 'none',
-  });
-  assertTrue('sweep-legacy-finalize-ok', sweepLegacyRes.isError === false, JSON.stringify(sweepLegacyRes));
-  const sweepLegacyParsed = JSON.parse(sweepLegacyRes.content[0].text);
-  assertEq('sweep-legacy-zeroed-seqs', JSON.stringify(sweepLegacyParsed.zeroedSeqs), JSON.stringify([8]));
-  const sweepLegacyEntry = sweepLegacyParsed.report.dispatches.find((d) => d.seq === 8);
+  // #486: a genuinely legacy-shaped entry (`model` a bare string) is now a
+  // real SCHEMA violation — `report_finalize` (via `report-persist.cjs`'s
+  // chokepoint) correctly REFUSES to persist a document carrying one, since
+  // this Task's whole point is that the shipped schema is the runtime
+  // authority for report shape. That forecloses the ORIGINAL shape of this
+  // case (drive a legacy entry through the real `report_finalize`/sweep
+  // path end to end) — there is no longer a supported path that reaches it,
+  // the identical situation `validateEndedNotBeforeStarted`'s own "exercised
+  // directly as a unit test... since no supported path can reach it any
+  // more" comment already documents for a DIFFERENT #349 guard. The sweep
+  // function's OWN behavior (never touching any field but ended/autoClosed,
+  // even on a shape it does not recognize) is still real, still worth
+  // proving, and is proven directly below, against the exported pure
+  // function — exactly like that guard's own precedent.
+  const legacySweepInput = {
+    dispatches: [
+      { seq: 8, role: 'reviewer', kind: 'rework', model: 'opus', started: '2026-08-07T11:58:00.000Z', ended: null, tokens: null },
+    ],
+  };
+  const legacySweepResult = sweepOpenDispatchWindows(legacySweepInput);
+  assertEq('sweep-legacy-zeroed-seqs', JSON.stringify(legacySweepResult.zeroedSeqs), JSON.stringify([8]));
+  const sweepLegacyEntry = legacySweepResult.dispatches.find((d) => d.seq === 8);
   assertTrue(
     'sweep-legacy-ended-equals-started',
     sweepLegacyEntry.ended === sweepLegacyEntry.started && sweepLegacyEntry.ended === '2026-08-07T11:58:00.000Z',
@@ -2150,17 +2517,179 @@ async function main() {
       sweepLegacyEntry.cache_write_1h === undefined,
     JSON.stringify(sweepLegacyEntry),
   );
-  // Round-trip via report_get too — proves the PERSISTED note (not merely
-  // the tool's own in-memory return value) carries the swept shape.
+
+  // #486's own positive proof, using this exact legacy shape: a document
+  // carrying it is refused by the real, live `report_finalize` write path
+  // (not merely by the pure `sweepOpenDispatchWindows` function tested
+  // above) — the concrete "would have passed under the old hand-written
+  // mirrors, fails under the schema" case the Task's own Done-when list
+  // names (the OLD `report-schema.cjs` had no whole-document shape check at
+  // all; `validateDispatchEntry` only ever validated a CALLER's live
+  // append-time input, never an already-injected legacy note).
+  const SWEEP_LEGACY_TASK_IID = 72;
+  injectDraftReport(SWEEP_LEGACY_TASK_IID, [
+    {
+      seq: 8, role: 'reviewer', kind: 'rework', model: 'opus',
+      started: '2026-08-07T11:58:00.000Z', ended: null, tokens: null,
+    },
+  ]);
+  const sweepLegacyRefusedRes = await reportFinalize.handler({
+    taskIid: SWEEP_LEGACY_TASK_IID,
+    mr: 900072,
+    adoptionEntryText: 'no adoption entry: synthetic sweep test',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+    tokensUnavailable: 'test fixture: this synthetic legacy entry never carries a token split',
+  });
+  assertTrue(
+    'sweep-legacy-finalize-now-refused-by-schema',
+    sweepLegacyRefusedRes.isError === true && /dispatches\[0\]\.model/.test(sweepLegacyRefusedRes.content[0].text),
+    JSON.stringify(sweepLegacyRefusedRes),
+  );
+  // The refused call must not have mutated the injected report at all.
   const sweepLegacyGetRes = await reportGet.handler({ taskIid: SWEEP_LEGACY_TASK_IID });
   assertTrue('sweep-legacy-get-ok', sweepLegacyGetRes.isError === false, JSON.stringify(sweepLegacyGetRes));
   const sweepLegacyGetParsed = JSON.parse(sweepLegacyGetRes.content[0].text);
-  const sweepLegacyGetEntry = sweepLegacyGetParsed.report.dispatches.find((d) => d.seq === 8);
+  assertTrue('sweep-legacy-refusal-still-draft', sweepLegacyGetParsed.report.draft === true, JSON.stringify(sweepLegacyGetParsed.report));
+  assertEq('sweep-legacy-refusal-model-untouched', sweepLegacyGetParsed.report.dispatches[0].model, 'opus');
+
+  // ===== Case 23 (#513): the exact orphan-creating sequence #510 measured,
+  // reproduced end-to-end, proving it can no longer leave two notes behind.
+  // Shape (per #510's own group-wide measurement, docs/group-shadowed-
+  // report-notes-run.md §2): report_open opens a draft; a dispatch entry is
+  // appended (a real session ran against it) and left OPEN — the owning
+  // session then "dies" (nothing ever closes that window or finalizes); the
+  // work is "redone" on a fresh branch, which re-issues report_open for the
+  // SAME Task. Under the old code this second call refused outright, so an
+  // operator recovering from exactly this situation had no in-tool way to
+  // continue except deleting the draft by hand or minting a genuinely
+  // second note some other way — this reproduces the ambiguity #510 found
+  // 24 real instances of and proves the fix: exactly one note, the
+  // pre-crash dispatch entry preserved, never silently dropped.
+  const ORPHAN_TASK_IID = 513;
+  const orphanOpen1 = await reportOpen.handler({ taskIid: ORPHAN_TASK_IID, issue: null, branch: 'task/513-first-attempt' });
+  assertTrue('orphan-open-1-ok', orphanOpen1.isError === false, JSON.stringify(orphanOpen1));
+  const orphanOpen1Parsed = orphanOpen1.isError === false ? JSON.parse(orphanOpen1.content[0].text) : null;
+
+  // The (about to be abandoned) session records its own dispatch entry, per
+  // core/workflow.md §11's "append the Task's report entry immediately
+  // before the sub-session spawns" — then "dies": nothing ever patches this
+  // entry's window closed.
+  const orphanAppend = await reportAppendDispatch.handler({
+    taskIid: ORPHAN_TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+  });
+  assertTrue('orphan-append-before-crash-ok', orphanAppend.isError === false, JSON.stringify(orphanAppend));
+  const orphanAfterAppend = JSON.parse((await reportGet.handler({ taskIid: ORPHAN_TASK_IID })).content[0].text).report;
+  assertEq('orphan-after-append-dispatch-count', orphanAfterAppend.dispatches.length, 1);
+  assertTrue('orphan-after-append-window-still-open', orphanAfterAppend.dispatches[0].ended === null, JSON.stringify(orphanAfterAppend));
+
+  // The work is redone, on a fresh branch — the "later, genuinely finalized
+  // report" half of #510's own shape. This is the call that used to refuse
+  // with "report-already-open" and, per this Task's own investigation, is
+  // the only call that could ever have produced the SECOND, genuine note
+  // #510 found (report_finalize itself can never create a note — see
+  // report-open.cjs's own header).
+  const orphanOpen2 = await reportOpen.handler({ taskIid: ORPHAN_TASK_IID, issue: null, branch: 'task/513-redo' });
+  assertTrue('orphan-open-2-reused-not-refused', orphanOpen2.isError === false, JSON.stringify(orphanOpen2));
+  const orphanOpen2Parsed = orphanOpen2.isError === false ? JSON.parse(orphanOpen2.content[0].text) : null;
+  if (orphanOpen2Parsed) {
+    assertTrue('orphan-open-2-reused-true', orphanOpen2Parsed.reused === true, JSON.stringify(orphanOpen2Parsed));
+    assertTrue(
+      'orphan-open-2-same-note-id',
+      !!orphanOpen1Parsed && orphanOpen2Parsed.noteId === orphanOpen1Parsed.noteId,
+      JSON.stringify({ orphanOpen1Parsed, orphanOpen2Parsed }),
+    );
+    // branch/issue were refreshed to the redo's own values — observable,
+    // per this Task's own "must be observable" requirement — never
+    // silently kept stale.
+    assertTrue('orphan-open-2-branch-changed-flag', orphanOpen2Parsed.branchChanged === true, JSON.stringify(orphanOpen2Parsed));
+    assertEq('orphan-open-2-branch-refreshed', orphanOpen2Parsed.report.branch, 'task/513-redo');
+    // The hard constraint: the pre-crash dispatch entry must survive,
+    // untouched, never silently dropped.
+    assertEq('orphan-open-2-dispatch-count-preserved', orphanOpen2Parsed.report.dispatches.length, 1);
+    assertTrue(
+      'orphan-open-2-dispatch-entry-preserved',
+      orphanOpen2Parsed.report.dispatches[0].role === 'coder' && orphanOpen2Parsed.report.dispatches[0].ended === null,
+      JSON.stringify(orphanOpen2Parsed.report.dispatches),
+    );
+  } else {
+    const reason = 'orphan-open-2-reused-not-refused already failed above: ' + JSON.stringify(orphanOpen2);
+    fail('orphan-open-2-reused-true', reason);
+    fail('orphan-open-2-same-note-id', reason);
+    fail('orphan-open-2-branch-changed-flag', reason);
+    fail('orphan-open-2-branch-refreshed', reason);
+    fail('orphan-open-2-dispatch-count-preserved', reason);
+    fail('orphan-open-2-dispatch-entry-preserved', reason);
+  }
+
+  // Exactly one kekrop-task-report/1-shaped note exists for this Task —
+  // the invariant itself, checked against the stub's own note store.
+  const orphanNotesAfterRedo = notesFor(ORPHAN_TASK_IID).filter((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertEq('orphan-exactly-one-note-after-redo', orphanNotesAfterRedo.length, 1);
+
+  // The redo actually finishes the work this time: close the pre-crash
+  // window, append and close a second entry, then finalize — proving the
+  // reused draft is a fully ordinary report from here on, carrying BOTH
+  // dispatch entries (pre- and post-crash) into the finalized document.
+  // Guarded (same reasoning as elsewhere in this file): if the reuse call
+  // above already failed, there is no real seq here to close — skip rather
+  // than crash the whole runner on an undefined-property read.
+  if (orphanOpen2Parsed) {
+    const orphanCloseFirst = await reportPatchDispatch.handler({
+      taskIid: ORPHAN_TASK_IID,
+      seq: orphanOpen2Parsed.report.dispatches[0].seq,
+      patch: { close: true },
+    });
+    assertTrue('orphan-close-first-dispatch-ok', orphanCloseFirst.isError === false, JSON.stringify(orphanCloseFirst));
+  } else {
+    fail('orphan-close-first-dispatch-ok', 'no dispatches[0] to close — see orphan-open-2-reused-not-refused above');
+  }
+  const orphanAppend2 = await reportAppendDispatch.handler({
+    taskIid: ORPHAN_TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+  });
+  assertTrue('orphan-append-2-ok', orphanAppend2.isError === false, JSON.stringify(orphanAppend2));
+  const orphanAfterAppend2 = JSON.parse((await reportGet.handler({ taskIid: ORPHAN_TASK_IID })).content[0].text).report;
+  const orphanSecondEntry = orphanAfterAppend2.dispatches[orphanAfterAppend2.dispatches.length - 1];
+  const orphanCloseSecond = await reportPatchDispatch.handler({
+    taskIid: ORPHAN_TASK_IID,
+    seq: orphanSecondEntry.seq,
+    patch: { close: true },
+  });
+  assertTrue('orphan-close-second-dispatch-ok', orphanCloseSecond.isError === false, JSON.stringify(orphanCloseSecond));
+
+  const orphanFinalize = await reportFinalize.handler({
+    taskIid: ORPHAN_TASK_IID,
+    mr: 5130,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+    // Neither dispatch entry above carries a token split — #479 refuses a
+    // non-empty dispatches[] whose every entry is all-null unless this
+    // escape is given; this fixture's own dispatch entries are deliberately
+    // minimal (only role/kind/model), so the escape is the honest answer.
+    tokensUnavailable: 'test fixture: these synthetic dispatch entries never carry a token split',
+  });
+  assertTrue('orphan-finalize-ok', orphanFinalize.isError === false, JSON.stringify(orphanFinalize));
+  if (orphanFinalize.isError === false) {
+    const orphanFinalizeParsed = JSON.parse(orphanFinalize.content[0].text);
+    assertEq('orphan-finalize-dispatch-count', orphanFinalizeParsed.report.dispatches.length, 2);
+  } else {
+    fail('orphan-finalize-dispatch-count', 'orphan-finalize-ok already failed above: ' + JSON.stringify(orphanFinalize));
+  }
+
+  // A third report_open call, now against a genuinely FINALIZED report,
+  // still refuses — the reuse path never applies past a real close.
+  const orphanOpen3 = await reportOpen.handler({ taskIid: ORPHAN_TASK_IID, issue: null, branch: 'task/513-yet-another-redo' });
   assertTrue(
-    'sweep-legacy-get-roundtrip-autoclosed',
-    sweepLegacyGetEntry.autoClosed === true && sweepLegacyGetEntry.ended === '2026-08-07T11:58:00.000Z',
-    JSON.stringify(sweepLegacyGetEntry),
+    'orphan-open-3-after-finalize-refused',
+    orphanOpen3.isError === true && /report-already-open/.test(orphanOpen3.content[0].text),
+    JSON.stringify(orphanOpen3),
   );
+  // The invariant holds at the very end too: still exactly one note.
+  const orphanNotesAtEnd = notesFor(ORPHAN_TASK_IID).filter((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertEq('orphan-exactly-one-note-at-end', orphanNotesAtEnd.length, 1);
 
   server.close();
 
@@ -2180,8 +2709,9 @@ async function main() {
       'forbidden key at each call site, the "ended < started" guard exercised directly as a unit test ' +
       'of the exported pure function since no supported path can reach it any more, a second patch ' +
       'refusing to reopen/move an already-closed window (#337 rework, unchanged in spirit), report_finalize ' +
-      'requiring "fields" (an omitted or empty argument refused, the literal "none" sentinel accepted, ' +
-      'reproducing and closing agent-core Task #333\'s own close defect), report_correct_mined_fields ' +
+      'requiring "fields" (an omitted or empty argument refused, reproducing and closing agent-core Task ' +
+      '#333\'s own close defect, and the former literal "none" sentinel refused too since #478, once ' +
+      'mining became unconditional), report_correct_mined_fields ' +
       'appending (never overwriting) an audit-trailed correction to an already-finalized report (#344), and ' +
       'adoptionEntryText/followUpsText round-tripping byte-for-byte through the JSON fence for every ' +
       'adversarial embedded-marker shape that used to defeat #346\'s own prose-paragraph reader, plus the ' +
@@ -2190,7 +2720,11 @@ async function main() {
       'open window, several in one report (with an already-closed sibling left untouched), none open at ' +
       'all, and a genuinely legacy-shaped entry (agent-core Task #75\'s own draft shape) — each marked ' +
       '"autoClosed": true and reported via the tool\'s own "zeroedSeqs", with report_patch_dispatch still ' +
-      'refusing a caller-supplied "autoClosed" key (#352)\n',
+      'refusing a caller-supplied "autoClosed" key (#352), and report_open (#513) REUSING an existing OPEN ' +
+      'draft rather than refusing — same note id, dispatches[] preserved, branch/issue refreshed to the ' +
+      'redo\'s own values, observably marked "reused": true — while still refusing outright once a report is ' +
+      'genuinely FINALIZED, proven end-to-end against the exact orphan-creating sequence #510 measured 24 ' +
+      'times group-wide (open, dispatch, "crash", redo, finish, finalize — exactly one note throughout)\n',
   );
 }
 

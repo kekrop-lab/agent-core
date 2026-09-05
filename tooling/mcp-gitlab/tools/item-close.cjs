@@ -127,6 +127,9 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
+const { listNotes } = require('./lib/notes.cjs');
+const { findReportNote, validateFinalizedCompleteness } = require('./lib/report-schema.cjs');
+const { validateReportForPersist } = require('./lib/report-persist.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
@@ -207,6 +210,70 @@ async function closeParentIfLastOpenChild(client, projectId, fullPath, parentIid
   return { iid: parentIid, closed: true, from: parentCurrentStatus, to: 'issue::resolved' };
 }
 
+/**
+ * The Task-arm close gate (agent-core Task #486, pinned decision 7):
+ * "Closing a Task refuses when the Task carries no report at all, when its
+ * report is still draft: true, or when that report does not pass the
+ * finalized profile — each refusal naming the field path or the missing
+ * step, and the fix (report_open + report_finalize with an "outcome" is the
+ * documented path for a Task that shipped a decision instead of a diff)."
+ * THIS IS THE ONE PLACE `report-schema.cjs`'s `validateFinalizedCompleteness`
+ * (review/qa-null-only-when-undispatched, mr-null-only-when-outcome-present,
+ * the token-split presence rule) ACTUALLY RUNS — see `report-persist.cjs`'s
+ * own header for why those hand-coded rules are deliberately a CLOSE-time
+ * gate, never a write-time one: `report_correct_mined_fields`'s own
+ * "outcome" correction target exists precisely to fix an interim
+ * "mr: null, no outcome yet" report AFTER it was finalized but BEFORE the
+ * Task is closed, and a write-time refusal would foreclose that workflow
+ * before it could ever begin. Combines `report-persist.cjs`'s own
+ * `validateReportForPersist` (the shape half every write already runs) with
+ * `validateFinalizedCompleteness` (the completeness half) rather than a
+ * second, parallel copy of either. Returns `null` when the gate passes, or a
+ * refusal string naming exactly what is missing.
+ *
+ * NEVER applies to the Issue arm — an Issue carries no
+ * `kekrop-task-report/1` comment at all (this tool family's report_* tools
+ * are all Task-scoped), so there is nothing here for that arm to check.
+ */
+async function checkTaskReportGate(client, projectId, taskIid) {
+  const notes = await listNotes(client, projectId, taskIid);
+  // #514: findReportNote now THROWS when a Task carries more than one
+  // report-shaped note, rather than silently picking one. Every other
+  // caller in this tool family reaches that refusal automatically via
+  // tools/lib/handler-utils.cjs's `withClient`; this module does not use
+  // that wrapper (see this function's own header), so it catches the error
+  // itself and folds it into this function's own "return a refusal string"
+  // contract instead of letting it escape as an uncaught exception.
+  let found;
+  try {
+    found = findReportNote(notes);
+  } catch (e) {
+    return e && typeof e.message === 'string' ? e.message : String(e);
+  }
+  if (!found) {
+    return (
+      `task-has-no-report: Task #${taskIid} carries no kekrop-task-report/1 report — a Task cannot be closed ` +
+      'without one; call report_open then report_finalize first (report_finalize with an "outcome" argument is the ' +
+      'documented path for a Task that shipped a decision instead of a diff)'
+    );
+  }
+  if (found.report.draft !== false) {
+    return (
+      `task-report-still-draft: Task #${taskIid}'s report is still a draft (draft=true) — finalize it first ` +
+      '(report_finalize) before closing the Task'
+    );
+  }
+  const shapeCheck = validateReportForPersist(found.report);
+  if (!shapeCheck.ok) {
+    return `task-report-invalid: Task #${taskIid}'s report does not pass the finalized profile — ${shapeCheck.rule}: ${shapeCheck.reason}`;
+  }
+  const completenessCheck = validateFinalizedCompleteness(found.report);
+  if (!completenessCheck.ok) {
+    return `task-report-incomplete: Task #${taskIid}'s report is not yet complete — ${completenessCheck.rule}: ${completenessCheck.reason}`;
+  }
+  return null;
+}
+
 module.exports = {
   name: 'item_close',
   description:
@@ -224,7 +291,10 @@ module.exports = {
     'named); or the Task was the last open child (the parent is closed through the SAME coupled transition ' +
     'this Issue arm implements, reused rather than reimplemented). Refuses if the item is not currently ' +
     'open, or if closing is illegal from its current status (e.g. from the park state, or an Issue with no ' +
-    'legal edge to issue::resolved).',
+    'legal edge to issue::resolved). TASK ARM ONLY (#486): also refuses, before any mutation, when the ' +
+    'Task carries no kekrop-task-report/1 report at all, when that report is still a draft, or when it ' +
+    'does not pass the finalized completeness profile — naming the missing step or field path either way. ' +
+    'The Issue arm is untouched by this gate; an Issue carries no report to check.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -265,6 +335,13 @@ module.exports = {
 
         const check = policy.validateStatusTransition('task', { from: currentStatus, to: null });
         if (!check.ok) return ctxLib.refusedResult(check.reason, check);
+
+        // #486: the report gate — refuses BEFORE any mutation when the Task
+        // carries no report, a still-draft one, or one that fails the
+        // finalized completeness profile. See checkTaskReportGate's own
+        // header for the full decision record.
+        const reportGateRefusal = await checkTaskReportGate(client, projectId, a.iid);
+        if (reportGateRefusal) return ctxLib.refusedResult(reportGateRefusal);
 
         // #302 gap 2: sweep handoff::done in the SAME coupled PUT, if the
         // Task still carries it — see this module's own header for why the

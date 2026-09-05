@@ -30,10 +30,15 @@
 #          the working proof that this repository's own shipped dialect
 #          stays inside what this module enforces.
 #      1b. one refusal per unsupported construct this dialect deliberately
-#          does NOT cover (oneOf, pattern, minimum, a tuple-form "items", a
-#          schema-shaped "additionalProperties", an unknown "type" name, a
-#          non-array "required") — each names the fake tool AND the exact
-#          construct.
+#          does NOT cover (oneOf, pattern, maximum, a tuple-form "items",
+#          maxLength, an unknown "type" name, a non-array "required") — each
+#          names the fake tool AND the exact construct. Immediately
+#          alongside it (#486): the constructs the dialect WAS extended to
+#          cover for the shipped report schemas — const/minimum/minLength/a
+#          schema-shaped "additionalProperties"/allOf/a local "$ref" — are
+#          proven both loadable (assertSchemaSupported, with a hand-built
+#          refResolver) and actually enforced at runtime (validateValue),
+#          each keyword's own violation caught by field path.
 #      1c. a real `server.cjs` subprocess, pointed (via
 #          MCP_GITLAB_TOOLS_DIR) at a scratch tools/ directory carrying one
 #          otherwise-valid module whose own inputSchema uses "pattern" —
@@ -159,13 +164,17 @@ assertTrue('self-check-shipped-schema-sweep-nonempty', toolFiles.length > 10, 'e
 const badCases = [
   { label: 'oneof', schema: { type: 'object', properties: { x: { oneOf: [{ type: 'string' }] } } }, needle: 'oneOf' },
   { label: 'pattern', schema: { type: 'string', pattern: '^a' }, needle: 'pattern' },
-  { label: 'minimum', schema: { type: 'integer', minimum: 0 }, needle: 'minimum' },
+  // "minimum"/"minLength"/"const"/"allOf"/"$ref"/a schema-shaped
+  // "additionalProperties" moved from badCases to goodCases below (#486 —
+  // report-schema.cjs Task, extending the dialect to cover exactly what the
+  // shipped report schemas need). "maximum"/"maxLength" were never extended
+  // alongside them (no shipped schema needs either) — still genuinely
+  // unsupported, replacing "minimum"/the schema-form-additionalProperties
+  // case as this section's own proof that the dialect boundary is still a
+  // real boundary, not merely "whatever the last change happened to add".
+  { label: 'maximum', schema: { type: 'integer', maximum: 10 }, needle: 'maximum' },
   { label: 'tuple-items', schema: { type: 'array', items: [{ type: 'string' }] }, needle: 'tuple-form' },
-  {
-    label: 'schema-form-additional-properties',
-    schema: { type: 'object', properties: {}, additionalProperties: { type: 'string' } },
-    needle: 'additionalProperties',
-  },
+  { label: 'max-length', schema: { type: 'string', maxLength: 10 }, needle: 'maxLength' },
   { label: 'bad-type-name', schema: { type: 'weird' }, needle: 'type' },
   { label: 'non-array-required', schema: { type: 'object', properties: {}, required: 'x' }, needle: 'required' },
 ];
@@ -179,6 +188,67 @@ for (const c of badCases) {
     assertTrue('self-check-rejects-' + c.label + '-names-construct', err.message.indexOf(c.needle) !== -1, err.message);
   }
 }
+
+// ---- 1b continued (#486): every construct ADDED to the dialect for the
+// report schemas — const/minimum/minLength/a schema-shaped
+// "additionalProperties"/allOf/$ref — is accepted at self-check time AND
+// actually enforced at runtime, proven directly against schema-validate.cjs
+// rather than only indirectly through report-schema.cjs/report-schema-store.cjs.
+// "composed" mirrors the REAL production pattern
+// (kekrop-task-report-1-finalized.schema.json): allOf + a local $ref onto a
+// referenced schema, ADDING ONLY a stricter "required" list — never a new
+// property the referenced schema does not already know about (adding one
+// would collide with the referenced schema's own additionalProperties:
+// false, a genuine JSON-Schema allOf/additionalProperties composition trap
+// that is deliberately NOT exercised here, since production never does it).
+const fakeRefResolver = (ref) => {
+  if (ref === 'other.schema.json') return { type: 'object', additionalProperties: false, properties: { x: { type: 'string' } } };
+  throw new Error('fakeRefResolver: unknown ref ' + ref);
+};
+const extendedSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    tag: { const: 'fixed-value' },
+    count: { type: 'integer', minimum: 0 },
+    name: { type: 'string', minLength: 1 },
+    bag: { type: 'object', additionalProperties: { type: 'integer', minimum: 0 } },
+    composed: { allOf: [{ $ref: 'other.schema.json' }], required: ['x'] },
+  },
+};
+try {
+  assertSchemaSupported(extendedSchema, 'fake_tool_extended_dialect', '', fakeRefResolver);
+} catch (err) {
+  fail('self-check-accepts-extended-dialect', 'unexpectedly refused: ' + err.message);
+}
+
+const extendedGoodCases = [
+  { label: 'const-mismatch', value: { tag: 'wrong', count: 1, name: 'n', bag: {}, composed: { x: 'a' } }, needle: 'tag' },
+  { label: 'minimum-violation', value: { tag: 'fixed-value', count: -1, name: 'n', bag: {}, composed: { x: 'a' } }, needle: 'count' },
+  { label: 'minlength-violation', value: { tag: 'fixed-value', count: 1, name: '', bag: {}, composed: { x: 'a' } }, needle: 'name' },
+  {
+    label: 'schema-additional-properties-violation',
+    value: { tag: 'fixed-value', count: 1, name: 'n', bag: { z: 'not-an-integer' }, composed: { x: 'a' } },
+    needle: 'bag.z',
+  },
+  {
+    label: 'allof-ref-type-violation',
+    value: { tag: 'fixed-value', count: 1, name: 'n', bag: {}, composed: { x: 42 } },
+    needle: 'composed.x',
+  },
+  {
+    label: 'allof-own-required-violation',
+    value: { tag: 'fixed-value', count: 1, name: 'n', bag: {}, composed: {} },
+    needle: 'composed.x',
+  },
+];
+for (const c of extendedGoodCases) {
+  const err = require(path.join(mcpDir, 'schema-validate.cjs')).validateValue(c.value, extendedSchema, '', fakeRefResolver);
+  assertTrue('extended-dialect-catches-' + c.label, err !== null && err.path.indexOf(c.needle) !== -1, JSON.stringify(err));
+}
+const validExtended = { tag: 'fixed-value', count: 0, name: 'n', bag: { z: 3 }, composed: { x: 'a' } };
+const validExtendedErr = require(path.join(mcpDir, 'schema-validate.cjs')).validateValue(validExtended, extendedSchema, '', fakeRefResolver);
+assertTrue('extended-dialect-accepts-valid-document', validExtendedErr === null, JSON.stringify(validExtendedErr));
 
 // ---- 2: runtime validateToolArgs — one mutation-catching case per keyword
 const fakeTool = {

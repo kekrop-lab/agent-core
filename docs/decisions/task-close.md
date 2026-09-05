@@ -33,6 +33,95 @@ defined.
 
 ## Data Principles — decision record
 
+**`report_finalize` mines the six GitLab-side fields itself, withdrawing the earlier
+"validates, never computes" principle — Task #477.** Before this Task, `core/task-close.md` stated
+plainly that `report_finalize` "validates the mined fields ... it does not repair or coerce what it is
+given" — the Architect (or, in practice, the agent orchestrating a Task's close) computed
+`route`/`timing`/`review`/`qa`/`pipelines`/`code` by hand, from its own reading of the tracker, and
+passed the result in as `fields`. That principle held exactly as long as "outside this tool" genuinely
+meant "computed by a separate, verifiable process" — a script, a second tool call, anything a defect
+could be traced through. It did not: in every real close this project ran, "outside" meant an agent's
+own memory of the Task's history, re-derived from context on the spot, with no artifact to check it
+against. The defect that motivated this Task was exactly that gap — a Task's report shipped GitLab-side
+figures the Architect had reconstructed from memory rather than measured, and nothing in the tool chain
+could tell a correctly-measured report from a misremembered one; both validate identically, since
+`report_finalize`'s own schema check only ever asked "is this shaped like a mined field", never "was
+this actually mined". Moving the computation INSIDE `report_finalize` (`tooling/mcp-gitlab/tools/lib/
+report-mining.cjs`) closes that gap the same way Task #349 closed the equivalent one for `dispatches[]`
+`started`/`ended` (see below): by making the tool the sole source of the value, rather than trusting a
+caller — human or agent — to have computed it correctly and just checking its shape.
+
+**What stayed caller-supplied, and why — the same Task.** `review.cap`/`qa.cap` (a project's own
+configured rework-cap policy constant, prose in that project's docs, not a GitLab-side fact) and
+`code.tests_added` (no portable, mechanical "test method" unit exists across every stack this schema
+serves) are not mined by this change — inventing either would replace one guessed fact with another,
+which is not what this Task exists to fix. `timing.closed` and a Task's own currently-active status
+segment (`stage_seconds`/`awaiting_answer.seconds`) are left absent by `report_finalize` itself for a
+related but distinct reason: they are not YET knowable at the moment finalize normally runs (before the
+separate `item_close` step), not facts nobody can compute — filled in later, once genuinely known, via
+`report_correct_mined_fields`. **Superseded by Task #478, immediately below:** both are now mined too,
+by stamping the same closing-instant approximation rather than waiting for a correction call.
+
+**`fields: "none"` withdrawn from `report_finalize`, and `timing.closed`/the still-open status segment
+mined by the tool itself — Task #478, the second of three Tasks under Issue #476.** Once Task #477 made
+mining unconditional, "this Task has nothing to mine" stopped being a claim `fields: "none"` could
+honestly assert on behalf of a caller: `timing` in particular is minable from `resource_label_events`,
+which exist for every Task, including a pure tracker chore that never grew a branch. `"none"` is refused
+outright now (`validateMinedFields`), and `report_finalize` mines every one of its six fields
+unconditionally, on every call — there is no longer a code path in which finalizing without computing
+them is even possible.
+
+`timing.closed` is stamped by `report_finalize` itself: the Task item's own REST `closed_at` when GitLab
+already reports it `state: "closed"` at that moment, otherwise the call's own clock
+(`new Date().toISOString()`). The SAME resolved instant also closes the Task's own currently-active
+status segment (`mineTiming`'s `closedAt` parameter) — the identical "not yet knowable at finalize time"
+gap the paragraph above named for both fields, closed the same way for both rather than leaving one
+still absent beside the other. The two differ from the item's true closing instant by, at most, the gap
+between `commands/close.md` finalizing the report (step 3) and closing the item (step 5) — measured on
+this project's own live pipeline (below) at 4-34 seconds, never minutes.
+
+**What filled `closed` on the ~607 pre-existing reports that already carry it — identified from
+evidence, not inferred.** Before this Task, `report_finalize` never computed `timing.closed` at all
+(Task #477 explicitly left it out of its own scope, and no earlier version of the tool computed
+`timing` in any form); a report carrying it was populated because the closing Architect included it,
+by hand, inside the caller-supplied `fields.timing` object at the ORIGINAL `report_finalize` call —
+`core/task-close.md`'s former "computed elsewhere ... by the Architect's own tracker reads" principle
+this file's own "Data Principles" entry above already describes. Two directly measured examples confirm
+the mechanism, rather than merely being consistent with it:
+* Task #477's own report: `timing.closed: "2026-09-03T17:52:40.000Z"`. That Task's own
+  `resource_label_events` record its actual closing act (the `status::review` label removed, together
+  with `handoff::done`) at `"2026-09-03T17:53:14.723Z"` — 34 seconds AFTER the value the report carries.
+  The recorded report carries no `corrections[]` entry for `timing` at all, ruling out a later
+  `report_correct_mined_fields` repair as the source.
+* Task #479's own report: `timing.closed: "2026-09-03T16:20:40.000Z"`, against an actual closing act
+  (the same `status::review`/`handoff::done` removal) at `"2026-09-03T16:20:44.311Z"` — 4 seconds later.
+  Same absence of any `corrections[]` entry.
+
+Both values are hand-typed, not machine-read, on two further, independent grounds beyond the timing
+gap itself: (1) both carry SECOND precision only (`.000` milliseconds), unlike every genuinely
+API-sourced timestamp in the same reports (`timing.created`, every `dispatches[].started`/`ended`),
+which all carry real sub-second precision down to the millisecond; (2) both values are chronologically
+EARLIER than the tracker's own record of the actual closing event, which a value read back FROM the
+tracker after closing could never be. Both facts are exactly what `report_finalize`'s own new stamp
+(this Task) now automates mechanically: a value taken from "now" at finalize time (`commands/close.md`
+step 3), a few seconds before the Task is actually closed (step 5). This finding closes the "whatever
+fills `closed` on the other 607 reports is doing it some other way" question Issue #476 posed —
+recoverable from the tracker's own evidence, not a guess, and not the SAME mechanism (a
+`resource_label_events`-derived correction) speculated about before this Task's own investigation.
+
+**Why the still-open status segment is mined too, rather than left as a separate, undecided gap.** Issue
+#476 named `timing.closed` and the still-open segment's own `stage_seconds` contribution as two
+instances of the identical "not yet knowable at finalize time" cause, and left the second one an open
+question for this Task to decide rather than a settled scope boundary. Once `report_finalize` computes a
+closing-instant approximation for `timing.closed` anyway, withholding it from the one other field that
+needs the exact same instant would be an inconsistent half-measure — the same reasoning, applied to only
+one of its two instances, for no reason connected to the reasoning itself. `mineTiming`'s own `closedAt`
+parameter therefore closes BOTH: `timing.closed` directly, and any segment still open at mining time
+(ordinarily the Task's own current status, occasionally a still-open `awaiting-answer` park) as ending at
+that same instant. `mineTiming` stays callable with no second argument at all — every existing caller
+keeps working, with both fields left exactly as absent as before this Task, the same backward-compatible
+shape `report_correct_mined_fields`'s own additive fields already establish.
+
 **Dispatch window (`started`/`ended`) never accepted as caller input — Task #349, superseding Task
 #337's weaker "accept a caller value, cross-check it against a server clock" compromise.** The tool that
 appends a `dispatches[]` entry stamps `started` from its own clock, at the instant the call is handled;
@@ -124,6 +213,136 @@ them (permanently uncorrectable), `seq` stays immutable, and the six token-split
 through `report_patch_dispatch`; the new tool refuses all of those outright by name rather than opening
 a second, weaker path to any of them. `core/task-close.md` records the resulting rule directly (its
 "Recorded live" bullet); this entry is only the history behind it, per this file's own routing rule.
+
+**`outageDelayed` — an additive, caller-asserted marker for a dispatch window whose close was
+delayed by an MCP channel outage, never a caller-supplied timestamp — Task #484, caught on this
+project's own `/turnkey 442, 476` run, where the MCP channel dropped mid-run.** `report_patch_dispatch`
+stamps `ended` from its own clock at the instant the call is handled — deliberately, so `started`/`ended`
+can never be caller-fabricated (Task #349, above). But closing a window still requires that same
+channel: when it is down, the window closes not when the dispatched sub-session actually returned, but
+when the channel comes back up. Measured on the run that surfaced this: Task #479 `seq 2` (reviewer)
+recorded `15:49:12Z → 16:14:35Z` (~25 minutes) against an actual sub-session duration of 232884 ms
+(~3m53s); Task #477 `seq 1` (coder) recorded `15:30:12Z → 16:13:27Z` (~43 minutes) against an actual
+1642435 ms (~27m22s). Both figures sat in finalized/draft reports as fact, and the corruption is not
+random — it is correlated with runs that went wrong, since those are exactly the runs with an outage, so
+the data is worst precisely where someone would look to understand what happened.
+
+**Three shapes were weighed; shape 1 was chosen.**
+1. *(chosen)* An `autoClosed`-style additive marker: the entry keeps its honest, server-stamped `ended`;
+   a separate, additive field records that the close was delayed by an outage, so a consumer can exclude
+   that window from duration statistics instead of averaging a lie.
+2. *(rejected)* A server-side close-on-reconnect, stamped from the last observed liveness rather than
+   the reconnect instant. Rejected as not honestly implementable: the server has no independent
+   knowledge of when the sub-session actually returned — it would be inventing a timestamp from a signal
+   it does not have, the same defect Task #349 closed, wearing a server-side badge.
+3. *(rejected)* A caller-supplied `ended` plus a stored reason, the same shape `tokensUnavailable` (Task
+   #479) uses for an unmeasurable *value*. Rejected because it reopens exactly the hole Task #349 closed:
+   a caller-supplied timestamp for a quantity the server is specifically designed to measure itself.
+   `tokensUnavailable` is not a counter-example — a reason string for an *unmeasurable* quantity is a
+   different thing from a caller-supplied *value* for a quantity the server can and does measure on its
+   own. The goal — letting a consumer tell an outage-delayed window from a genuinely long one — is fully
+   achieved by shape 1's marker, without any caller ever supplying a timestamp.
+
+`started`/`ended` stay exactly as Task #349 left them: permanently uncorrectable, never caller input.
+This Task makes the resulting duration figure **readable as unreliable**, never editable —
+`outageDelayed` is accepted by `report_patch_dispatch` only together with `close: true` in the same call
+(the only moment an operator actually learns the channel was down), and is modeled explicitly on two
+existing shapes at once: `autoClosed`'s additive-and-optional-on-the-entry carrying (a fact about HOW the
+window closed), and `tokensUnavailable`'s caller-asserted-reason-string carrying (never inferred, never
+silent). `core/task-close.md` records the resulting rule directly, beside its existing `autoClosed`
+paragraph; this entry is only the history and the rejected alternatives behind it, per this file's own
+routing rule.
+
+The two already-recorded inflated entries above (Task #479 `seq 2`, Task #477 `seq 1`) are left exactly
+as they are — historical fact, not retro-edited by this Task. Whether they are ever repaired is a
+separate, per-class backfill decision (Task #480's own scope), not this Task's.
+
+## `outageDelayed` generalises into `closeDelayed` — Task #485, caught on Task #484's own closing report
+
+**Why the narrower spelling did not survive contact.** Task #484 shipped `outageDelayed` for exactly one
+cause — an MCP channel outage between a dispatch returning and `report_patch_dispatch` next being
+reachable. Hours later, closing #484 itself surfaced a second cause producing the byte-for-byte identical
+symptom, on #484's OWN report: `seq 3` (reviewer) recorded `16:38:50Z → 17:53:39Z`, a 75-minute window,
+against a measured actual sub-session duration of 151814 ms (~2m32s). The MCP channel was healthy
+throughout — there was no outage to assert `outageDelayed` for. The window simply stayed open for ~72
+minutes after the Reviewer returned, because the Architect was mid-run on a sibling Task and closed it
+only when it came back around to finalize this one. A marker spelled for one cause cannot be raised for
+the other, and — worse than merely missing that one entry — a reader who learns "no `outageDelayed`
+present" to mean "the duration is fine" draws exactly the wrong inference the moment a second cause with
+no marker exists at all.
+
+**The correction to this Task's own framing, decided by the Architect before dispatch (recorded in full
+on Task #485 itself, summarised here only for continuity with the entry above): the "write the
+procedure" option was never actually available.** The procedure this Task's own second candidate answer
+proposed — close a dispatch's window the instant the sub-session returns — already exists, verbatim, as
+this project's own `core/workflow.md` §11 round-loop instruction, and had already failed three times in
+the very run that produced #484's own inflated `seq 3`. Restating a rule that already lives in the one
+place the orchestrating role reads, and already failed there, fixes nothing; a second copy of it anywhere
+else is exactly the instruction-drift this repository's CI exists to prevent. The chosen answer is
+therefore schema-side generalisation, not a rewritten procedure.
+
+**The shape: `cause` from a closed set, plus a mandatory `reason` — not a wider free-text string.** Three
+candidate cause values were named directly in Task #485's own text: `channel-outage` (the #484 case),
+`orchestrator-delay` (the case that motivated this Task), and `other` (an escape valve for a cause neither
+of the first two names, so the closed set never blocks an honest report of something unanticipated).
+`reason` stays mandatory and non-empty even for the two named causes, not only for `other` — the point of
+a caller-asserted marker is that it cannot be raised silently, and a bare enum value with no supporting
+account would degrade back toward that. The two-key `{cause, reason}` object reuses `report_finalize`'s
+own `outcome` argument shape (`{value, ...}` — a closed-set fact plus companion detail) rather than
+inventing a third validation style on the same schema.
+
+**The third decided point — whether anything mechanical can catch an undermarked late close — has a
+narrower negative answer than an earlier revision of this record stated, and the narrowing is itself
+recorded here (MR !525 review round 1, Major finding): no AUTHORITATIVE, deterministic mechanical
+VERDICT is possible — not "no mechanical check of any kind is possible".** The earlier text over-reached:
+its own justification only ever proved the narrower claim, and a limit written wider than what was proved
+reads as "this whole category is closed forever", which stops the next person from looking again — worse
+than recording nothing.
+
+**What the narrower claim rests on, unchanged from the earlier text.** The token-split refusal this
+Task's own instructions used as the target shape catches a MISSING measurement structurally: it can see,
+from the persisted report alone, that every token field on every entry is `null`, and refuse to finalize
+on that basis with no judgment about what the true figure should have been. A late-close check has no
+equivalent structural fact to test for an AUTHORITATIVE verdict. The only two instants that matter — when
+the dispatched sub-session actually returned, and when `report_patch_dispatch`'s `close: true` call was
+actually made — are known to two different parties: the orchestrator learns the first from the
+notification that wakes it (this Task's own text says so explicitly), and the server stamps the second
+itself, from its own clock, the moment the call is handled (#349). The server has no independent access
+to the first instant at all — not a stale copy, not a derivable proxy, nothing — so any rule that would
+REFUSE or REWRITE a fact on this basis ("refuse a window open longer than N minutes", "require
+`closeDelayed` past some threshold") would not be checking a fact, it would be guessing a plausible
+duration and treating the guess as ground truth: exactly the dishonesty this same decision record's own
+#349 entry above already rejected once, in the opposite direction (a caller-supplied timestamp merely
+"not impossible on its face"), now reappearing as a server-supplied plausibility judgment standing in for
+a fact instead of a caller-supplied value standing in for one. There is no shape of an AUTHORITATIVE check
+that stays honest, so none is added: `closeDelayed` remains, for that purpose, a caller-asserted account
+of a fact only the orchestrator can ever know, the same epistemic boundary `tokensUnavailable` (#479)
+already accepts for a token split no server can independently measure either.
+
+**Left explicitly OPEN, not rejected: a non-binding heuristic detector.** The class the rejection above
+does not reach is a detector that never stands as a verdict at all — it never blocks `report_finalize`,
+never refuses a call, and never rewrites `started`/`ended`/`closeDelayed` — it only flags an entry whose
+window looks anomalously long relative to some signal (token-to-duration ratio, distribution against a
+Task's own or the project's own history, or another signal not yet identified) and carries no
+`closeDelayed`, as a candidate for a human to look at. This is not quite the "boundary vs. detector" shape
+`workflow.md` §10 and `reviewer/SKILL.md` §5 describe for the hook layer — there, a detector's own
+incompleteness is harmless specifically because a separate BOUNDARY guard still enforces the property
+regardless, and no such boundary exists or could exist here (that is exactly what the narrower claim above
+establishes). What DOES carry over from those sections is the narrower, still-load-bearing principle: a
+guard whose job is to POINT, never to ADJUDICATE, does not need to be complete, authoritative, or backed
+by ground truth to be worth having — the standard this decision measures a late-close detector against is
+"does it plausibly help a human look sooner", not "is it correct". Whether building one is worth the cost,
+where it would live (this MCP server's own mining tooling is the natural candidate, since it already reads
+`dispatches[]` for other purposes), and what signal would actually discriminate a genuine late close from
+a genuinely long dispatch are all undecided — this Task does not settle them, and they are named here so
+the question stays visible rather than silently closed by the narrower claim above.
+
+`started`/`ended` stay exactly as Task #349 left them: permanently uncorrectable, never caller input. This
+Task, like #484, makes the resulting duration figure **readable as unreliable**, never editable. The two
+already-recorded `outageDelayed`-shaped entries from #484's own history (Task #479 `seq 2`, Task #477
+`seq 1`) and the newly-identified `seq 3` on #484's own report are left exactly as they are — historical
+fact, not retro-edited by this Task; whether they are ever repaired is Task #480's own per-class backfill
+decision, unchanged by this Task.
 
 ## Mined-field validation gap and the `--check` blind spot — decision record (Issue #452, Task #453)
 
@@ -336,3 +555,75 @@ section states it for a reader of the methodology.
 — kept separate from this decision record the same way `docs/dispatch-model-kind-repair-run.md` is kept
 separate from its own neighbouring decision document: this file is the design reasoning, that one is
 the numbers from the one time it was actually run.
+
+## The report schema becomes the runtime authority; close-time completeness — decision record
+
+**Before this Task, the shipped JSON Schema was documentation, never enforcement.** Every check on the
+write path was a hand-written mirror in `tools/lib/report-schema.cjs`, kept "consistent by hand" with
+the schema file — two sources of truth for one shape, free to drift silently, and the schema's only
+actual runtime consumer was a human-invoked, occasional maintenance script that ran on already-stored
+notes. This Task closes that gap: the schema file is validated at runtime, on every report write, and a
+non-conforming document is refused before it is ever persisted.
+
+**The engine reused, not reinvented.** The MCP server already had a small, self-contained JSON-Schema-
+subset validator enforcing every tool's own `inputSchema` before its handler ever runs. Extending that
+SAME validator's dialect (a handful of keywords the report schema needs and the tool-argument schemas
+never did: an exact-value constraint, a numeric lower bound, a string minimum length, a schema-shaped
+"every other key" constraint, a way to compose one schema on top of another, and a way to point at
+another schema file by name) and pointing it at the report schema too was strictly less machinery than
+building a second, parallel validation engine — and it means the two surfaces (a tool call's arguments,
+a report document) are provably held to the same standard of rigor, not two independently-maintained
+ones.
+
+**One chokepoint, not seven independent write paths.** Every tool that ever creates or updates the
+report note now goes through a single `persistReport` function: validate, then render, then write. A
+tool forgetting to validate before writing is no longer a reachable state.
+
+**A finalized report needs a STRICTER bar than a draft one, expressed as one more schema document
+composing onto the first, never a second copy of the shape.** The base schema states the shape once; a
+sibling schema references it and adds only the stricter `required` list a finalized report must satisfy.
+
+**Shape is not the same fact as completeness, and this is where a first pass at this Task under-
+delivered, before an Architect-and-user audit widened it back to the original ask.** A schema's
+`required` list only proves a KEY is present — it says nothing about whether the value behind that key
+is the genuine, mined fact rather than a null standing in for one. The first version of this work only
+auto-refused a `null` mined value for one field (the field this repository's own mining code happens to
+document as sometimes genuinely un-minable — no default branch to diff against, no MR either), while
+leaving the other three minable fields free to be `null` through both finalize and close, reasoning
+that those three are null far more often in this repository's own SYNTHETIC TEST FIXTURES (which never
+populate a fake label-event history) than in real production use. That reasoning was correct about the
+MECHANISM but wrong as a ground for the DECISION: the user's own binding requirement was unconditional
+over every field the finalized profile requires, and "a test fixture would need updating" is a cost to
+pay, never a reason to narrow a product guarantee. The audit also found the narrowing was not even
+theoretical — this project's own shipped test suite already had a "valid finalize succeeds" case that
+finalized with two of those three fields left `null` and asserted success, demonstrating live the exact
+gap the guarantee was supposed to close. The fix: every one of the four minable fields the finalized
+profile requires is now held to the identical rule — refuse if still `null` after mining, unless the
+caller's own explicit escalation argument supplies a value and a reason for exactly that field, refused
+outright if mining already produced a real value (the escalation exists for genuinely missing data,
+never as a way to override a measured one) — and the fixtures that used to rely on the gap were given
+real synthetic label-event history (or a direct escalation) instead of being left to exploit it.
+
+**Why the completeness rules split into two different enforcement points, not one.** Three of the
+completeness rules (review/qa null only when the role was never dispatched; the merge request null
+only when a no-diff-outcome explains its absence; the token-split presence rule) are enforced ONLY at
+Task-close time, deliberately not on every write: an already-shipped correction workflow exists
+precisely to fix an interim "finalized without an outcome yet" report AFTER it was written but BEFORE
+the Task closes, and a write-time refusal on every persist would foreclose that workflow before it
+could ever begin — there would be nothing left to correct. The fourth rule (the four minable fields
+must never be `null`) is different in kind, not merely degree: nothing about correcting one of those
+four fields back to a silent `null` is ever legitimate, so that rule is enforced at BOTH points — once
+at finalize time (so the gap is never created), and independently again at close time (so a later,
+otherwise-legitimate correction tool cannot silently reopen it). Collapsing all four rules onto one
+enforcement point would have meant either blocking the outcome-correction workflow that already ships,
+or leaving the one rule that has no legitimate exception exploitable through it.
+
+**The mirrors that used to duplicate the schema by hand are gone, not merely narrowed.** Every
+per-field shape check the schema itself can already express (an object's own key set, a number's lower
+bound, a string's non-emptiness, an enum's closed set) is now DERIVED from the loaded schema file at
+module-load time, via the same generic validator the persist chokepoint uses — never a second,
+hand-written copy of the same fact. What remains hand-coded is exactly the set of rules the schema
+dialect genuinely cannot express on its own: cross-field arithmetic (a token split's sum, a upper bound
+tied to a sibling field), a conditional-required relationship between two fields, and the completeness
+rules above, each carrying its own comment naming why it could not simply be pushed into the schema
+file instead.

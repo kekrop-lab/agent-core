@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
 /*
  * tools/mr-label-verify.cjs — `mr_label_verify` (#270). The verify/approval
  * sign-off tool: adds the Reviewer's or QA's own label to a merge request —

@@ -79,11 +79,12 @@ sweep at `.claude/task-close.md`) and follow both **exactly as written, for this
 adds no new run mechanics of its own and does not restate either.
 
 One thing about this item set genuinely does not exist anywhere else, so it is stated here rather than
-silently assumed: `/turnkey`'s own argument grammar **HALTs** on mixing an Issue iid with Task iids in
-one invocation ("one run, one shape") — that check exists only to disambiguate an ambiguous
-`$ARGUMENTS`. A milestone's open items carry no such ambiguity: each is read straight off the tracker by
-its own type (Issue or Task), so there is nothing here for that check to protect against. A milestone's
-open items legitimately mix open Issues and open standalone Tasks in the very same run.
+silently assumed: `/turnkey`'s own argument grammar resolves a named mix of Task and Issue iids through
+the by-label detection rule (`.claude/commands/turnkey.md` "Argument forms") — that rule exists only to
+disambiguate a bare iid `$ARGUMENTS` could otherwise read as either type. A milestone's open items carry
+no such ambiguity: each is read straight off the tracker by its own type (Issue or Task), never through
+that detection step, so there is nothing here for it to disambiguate. A milestone's open items
+legitimately mix open Issues and open standalone Tasks in the very same run.
 
 ### The gate between the phases
 

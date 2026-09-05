@@ -104,8 +104,34 @@ Two deltas, both consequences of QA not being dispatched here (§11):
 
 * Review findings are inline MR threads, as vendored §6 says, but **there is no QA verify pass and no
   committed red test** in this repository.
-* The merge gate is therefore: green MR pipeline **+** `review::approved` **+** zero unresolved threads.
-  `qa::passed` exists as a label and is never required, because it is never earned.
+* The merge gate is therefore: green MR pipeline **+** (`review::approved` **or**
+  `review::not-applicable`) **+** zero unresolved threads. `qa::passed` exists as a label and is never
+  required, because it is never earned.
+
+**A third leg, added by Task #516 — a checked review-skip carve-out, never a general escape hatch.**
+Twice in one run (#511, #512) the Reviewer could not independently re-verify the central claim of an MR
+it was auditing, because that MR's entire value **was** a measurement — an independent re-run would be
+the same model executing the same measurement a second time, no second pair of eyes to buy. The decision
+taken (2026-09-05): **the Reviewer is not given a credential path to re-run one** (no `reviewer.pat` in
+any script's PAT resolution order, no cross-project read channel — the precedent of #491 stands
+untouched), so a genuinely measurement-only MR is **not reviewed at all**, and that skip is written down
+as a rule rather than left as a per-MR judgment call ("skip it by hand this time" is exactly the
+unmeasurable gate `workflow.md` §5 warns against).
+* **`review::not-applicable`** sits beside `review::approved` on the MR (never the Task —
+  `workflow.md` §6's "sign-off labels live on the MR" is unchanged). `mr_merge`'s own approval leg
+  accepts either one.
+* **Architect-only, and CHECKED against the diff, never taken on trust.** `mr_label_verify`'s own
+  `narrowApprovalLabelOnly` keeps it off both Reviewer and QA (neither maps to it in
+  `APPROVAL_LABEL_BY_ROLE`), and Coder has no `mr_label_verify` entry on its own matrix at all — only the
+  Architect (full tool access, unnarrowed) may ever add it. Whenever it is the label actually satisfying
+  the leg (`review::approved` absent), `mr_merge` additionally reads the MR's own changed paths (via its
+  `diff_refs.base_sha`/`head_sha`, the same immutable pair `report_finalize`'s own code-mining already
+  reads) and refuses, naming the offending path, the moment one falls under `tooling/`, `core/`, `stack/`,
+  or is `bootstrap.sh` itself — this repository's own executable-logic surfaces. A measurement MR
+  legitimately carries only records produced by running existing scripts: a baseline file, a measured
+  population under `docs/`, and the MR's own text. Without this check the label would be a self-signed
+  waiver of the merge gate; with it, the carve-out can only ever exempt exactly the class of diff it was
+  created for.
 
 Everything else in §6 — Draft MR on handoff, plain `#<iid>`, resolution authority, ready/merge being the
 Architect's actions — applies unchanged.
@@ -122,6 +148,15 @@ Routing deltas specific to this repository:
 * **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
   The `stack/java/` layer is authored here for other people's projects; it is not a fact about this
   repository's code.
+* **The Reviewer is not dispatched for a Task whose MR will be measurement-only** (Task #516, the same
+  decision §6 above records the merge-gate side of). When the Architect already knows, at dispatch time,
+  that a Task's own output is a measurement with nothing else to review — the entire value of the diff is
+  a number an independent re-run could only reproduce, never check, because the Reviewer holds no
+  credential to re-run it with — it skips the Reviewer dispatch for that Task and instead adds
+  `review::not-applicable` to the MR itself once the diff is in and checked against §6's own path rule.
+  This is a narrow, per-Task judgment about what a specific diff actually contains, never a blanket
+  license to skip review for a whole class of Task by label alone: a Task whose diff is anything BUT a
+  pure measurement still gets the ordinary Reviewer dispatch, unchanged.
 
 The human gates (`/dispatch`, `/close`), the fresh non-inheriting sub-session mechanic, the invariants,
 the notification duty, the rework cap of 3 and the escalation rule are NOT overridden.

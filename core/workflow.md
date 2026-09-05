@@ -218,11 +218,12 @@ there.
 * An execution role works only on its own Task's branch — never the default branch, never another
   Task's.
 * **Concurrency.** Two repo-writing sessions sharing one working copy will clobber each other
-  (`field-notes.md` §7); the default is to **isolate every dispatch in its own git worktree**, solo or
-  concurrent (§11 states the mechanism, the recorded project opt-out back to concurrent-only isolation,
-  and what else a concurrent run shares). Whichever mode is in force, `field-notes.md` §7's
-  shared-`.git/config` traps apply: never `git config user.*`, never `git remote set-url`; identity and
-  push credential go inline, per invocation.
+  (`field-notes.md` §7); the default is to **isolate every fresh spawn in its own git worktree**, solo or
+  concurrent — never a later resumed round of the same Task, which the harness's own resume call has no
+  lever to isolate (§11 states the mechanism, why a resumed round is the one exception, the recorded
+  project opt-out back to concurrent-only isolation, and what else a concurrent run shares). Whichever
+  mode is in force, `field-notes.md` §7's shared-`.git/config` traps apply: never `git config user.*`,
+  never `git remote set-url`; identity and push credential go inline, per invocation.
 * **Local cleanup at close: `git branch -d`, never `-D`.** `-d` refuses to delete a branch not fully
   merged into the current one — an unmerged branch (parked, abandoned mid-rework, a failed merge) is
   never force-deleted; a parked Task keeps its branch until it resumes or the user drops it. This is the
@@ -786,12 +787,25 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
      dispatch per round. The reason is economic and measured, not stylistic: a rework round resumed inside
      the existing sub-session has cost on the order of tens of thousands of tokens, while a fresh dispatch
      pays the full role-load/auth/contract-reading cost again on **every** round — an order of magnitude
-     more, before the round's own work even starts. Two costs come with this choice and are recorded, not
+     more, before the round's own work even starts. Three costs come with this choice and are recorded, not
      hidden, because a real trade was made: **anchoring** — a resumed agent can defend the position it
      already argued in an earlier round, moving only under successive outside pressure rather than
-     re-deriving its own answer fresh — and **invisible compaction** — a long-lived sub-session may
+     re-deriving its own answer fresh — **invisible compaction** — a long-lived sub-session may
      compact its own context mid-run, and the orchestrating Architect has no way to see that this
-     happened; a role that has silently lost detail looks identical to one that never had it.
+     happened; a role that has silently lost detail looks identical to one that never had it — and
+     **lost isolation**, a third cost this section used to omit entirely. The harness call
+     that resumes a sub-session takes only an addressee, a message and a label — no `isolation`
+     argument exists on it at all, unlike the spawn call that opens a Task's first round (below). A
+     resumed round therefore cannot be confirmed as re-entering the worktree its first round may have
+     had — it runs in whatever checkout the harness leaves it in, and that outcome is not guaranteed
+     either way: a live multi-round run has measured BOTH, one round apart on the same Task — a resumed
+     session that kept its own worktree, and a later resumed session that silently fell back to the
+     shared main checkout instead, with no error and no refusal either time. This is a harness fact
+     about the resume call itself, not an Architect choice or an omission fixable by passing anything —
+     treat every resumed round as unconfirmed for scheduling purposes (below), never as inheriting its
+     first round's isolation either way; see "Isolation defaults..." below for the same gap stated from
+     the spawn side, and the round loop's shared-checkout check for how a role landing in the shared
+     checkout unnoticed is caught.
   3. **A fresh sub-session is the documented fallback for when resumption is genuinely impossible** — the
      prior sub-session's process is gone, or the harness offers no way to resume it — never a default
      reached for out of caution about point 2's costs. Do not treat a resumable session as unresumable
@@ -885,6 +899,16 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   duration, however many turns. `/release-turnkey`'s phase 1 takes every **open** item (Issue and Task
   alike) carrying the named milestone as the run's initial set, in place of an explicit argument; every
   mechanic below applies to it unchanged.
+* **Resolving the named work into the run's initial set.** `/dispatch` and `/turnkey`'s `$ARGUMENTS` may
+  name any mix of Task iids and Issue iids in a single invocation — the argument forms themselves and
+  the by-label detection rule are `.claude/commands/dispatch.md` and `.claude/commands/turnkey.md`'s own
+  "Argument forms" (identical text in both, deliberately never restated a third time here). Resolution
+  is the **union**: every named Task, plus every named Issue's open child Tasks. **Overlap is deduped,
+  never an error** — a Task reachable both directly and through a named Issue (its own, or another named
+  Issue's) enters the run once; the opening report notes the collapse in at most one line, worded as
+  intended behaviour, never as a warning that reads like a defect. This resolution step runs once,
+  before the readiness pre-pass below, which then walks the resolved set exactly as it would any
+  explicitly-named set of items.
 * **Readiness pre-pass — the run's entry step.** Before the first dispatch, walk every named item once.
   **For a Task:** one already `status::ready` (or later) is **admitted**, subject to Admissibility
   (below); one that is not ready (no `status::ready`, a missing/unparseable `depends-on`, too vague to
@@ -926,20 +950,40 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     not wait for a batch: as each sub-session returns, its outcome runs through the critical section
     below (apply its coupled label transition, §3; merge it if mergeable; recompute the frontier) and
     the next admissible Task dispatches immediately, up to the parallelism cap. A Task whose isolation
-    cannot be confirmed is dispatched alone, never overlapping another.
+    cannot be confirmed is dispatched alone, never overlapping another. **Confirmation covers that one
+    spawn, not the Task's later resumed rounds** ("Confirming isolation, mechanically" above) — a Task
+    back in the frontier for a resumed rework round cannot be confirmed as isolated regardless of what
+    its first round confirmed, so continuous scheduling must treat it as unconfirmed for scheduling
+    purposes from that dispatch on.
   * **Isolation not confirmed — the round barrier.** Dispatch the frontier as one parallel batch; wait
-    for all of it; check the shared main checkout for unexpected modifications (`git status
-    --porcelain`, once per batch) and deal with anything found (discard if it duplicates the Task's own
-    branch, escalate otherwise — never merge it in silently, never leave it on the default branch); then
-    run the critical section once for the whole batch before dispatching the next one.
-  * **The shared-checkout check relocates under confirmed isolation; it is not retired.** Under confirmed
-    isolation, no legitimate explanation is left for dirt in the shared checkout, so the sample relocates
-    into the critical section itself and runs on every entry to it — more often than the batch-level
-    sampling it replaces, never less — with the identical handling. **`worktree-isolation-guard.cjs` (§10)
-    is withdrawn** — it used to add a narrower, before-the-fact denial of a role's own branch-mutating
-    `git` command against the shared checkout, layered on top of this after-the-fact sample; no signal
-    available to it ever distinguished the one caller it needed to exempt (§10), so this relocated sample
-    is now the only mechanical check this property has, detecting rather than preventing.
+    for all of it; run the shared-checkout check (below) once per batch instead of once per critical-
+    section entry, and deal with anything found (discard if it duplicates the Task's own branch,
+    escalate otherwise — never merge it in silently, never leave it on the default branch); then run the
+    critical section once for the whole batch before dispatching the next one.
+  * **The shared-checkout check: branch as well as cleanliness — and it never fully retires, confirmed
+    isolation or not (correcting this bullet's own former reasoning).** The check is
+    two tests against the shared main checkout, not one: its current branch must be the repository's own
+    default branch, AND `git status --porcelain` must report nothing — `tooling/check-shared-checkout.sh`
+    (Classified agent-facing) runs both and reports the first that fails, run from the main
+    checkout's own root (never a linked worktree's). **The branch half exists because the
+    cleanliness-only check missed the very incident that named it:** a resumed sub-session whose
+    worktree the harness had already released fell back to the shared checkout, created a branch there,
+    and left the tree perfectly clean — `git status --porcelain` alone reported nothing wrong (measured
+    directly, on a live multi-round run). **This section used to reason that "under confirmed isolation, no
+    legitimate explanation is left for dirt in the shared checkout" — that claim assumed isolation held
+    for a Task's entire run, which "Confirming isolation, mechanically" above now states plainly is
+    false the instant any Task in the batch is resumed rather than freshly spawned.** So the check's
+    frequency still varies by scheduling mode exactly as before (batch-once under the round barrier
+    above, every critical-section entry under continuous scheduling) — confirmed isolation still narrows
+    how often it needs to run — but it never narrows WHAT the check tests for, since a resumed round's
+    isolation can never be confirmed under either mode — a live multi-round run has measured it landing
+    both ways, one round apart (Mechanic point 2 above), which is exactly why a mechanical check earns
+    its keep here rather than a rule either "always isolated" or "always not" could stand in for.
+    **`worktree-isolation-guard.cjs` (§10) is withdrawn** — it used to
+    add a narrower, before-the-fact denial of a role's own branch-mutating `git` command against the
+    shared checkout, layered on top of this after-the-fact sample; no signal available to it ever
+    distinguished the one caller it needed to exempt (§10), so this check is the only mechanical
+    backstop this property has, detecting rather than preventing.
   * **The critical section: shared-checkout check, then frontier recompute, then merge — serialized, one
     at a time.** Check the shared checkout first (above). Then, in this order (never reversed, since
     Admissibility reads `blocked` as part of its own predicate): **first**, remove `blocked` (§3) from
@@ -978,14 +1022,24 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   requirements consistency check below, never inferred from the file's identity. The scheduler never
   infers a resource dependency itself — an un-recorded overlap is a planning defect, and a run assumes
   the graph it was handed is complete. **A cycle in the graph HALTs before anything is dispatched.**
-* **Isolation defaults to every dispatch now, not only a concurrent one.** A solo dispatch used to run
+* **Isolation defaults to every fresh spawn now, not only a concurrent one — and it covers only that
+  spawn, never a later resumed round of the same Task (correcting this bullet's own former
+  "every dispatch" wording, which read as covering resumption too).** A solo spawn used to run
   directly in the shared checkout, on the reasoning that it was the only writer for as long as that
   held — sound about *collisions*, but it still wrote into the maintainer's own working copy (the
   directory their IDE has open), and it left "is this one concurrent?" a per-dispatch judgement call the
   Architect could get wrong by omission. **Default: pass `isolation: "worktree"` (mechanism below) on
-  every dispatch, concurrent or not.** A dispatched role resolves its own PAT via `git`
+  every spawn, concurrent or not.** A dispatched role resolves its own PAT via `git`
   (`field-notes.md` §7), so the credential half of the old harness-worktree caveat no longer disqualifies
-  it.
+  it. **This default has no lever to reapply on a resumed round** — "Mechanic" point 2 above states the
+  reason (the resume call itself accepts no `isolation` argument), and it is not a gap this default can
+  be widened to close: a resumed round's isolation cannot be confirmed one way or the other, full stop,
+  by harness limitation rather than choice, for as long as this project resumes rather than re-spawns
+  per round — no lever exists to pass, whatever the checkout it actually happens to land in turns out
+  to be. Nothing here is asking a Task to
+  be re-dispatched fresh every round instead — that would trade this cost for the order-of-magnitude one
+  point 2 already recorded; the honest fix is catching it (the round loop's shared-checkout check,
+  below), not pretending isolation still holds where the harness gives it no way to.
   * **A project whose build makes this expensive records an explicit opt-out** in `project_params.md`
     ("Branching & concurrency") and reverts to the previous **concurrent-only** mode: isolate a Task only
     when it will actually run alongside another already in flight, and dispatch a genuinely solo Task
@@ -1047,7 +1101,14 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     always-isolate default, that is the harness-unsupported escalation immediately above, never a silent
     fallback to an unisolated dispatch. This precondition has no mechanical backstop of its own any more —
     `worktree-isolation-guard.cjs` (§10), which used to be one, is withdrawn — so checking it here is not a
-    belt-and-suspenders duplication, it is the whole belt.
+    belt-and-suspenders duplication, it is the whole belt. **"Confirmed" describes one spawn call, never
+    a Task's whole run.** It lapses the instant that Task's own sub-session is resumed for a
+    later round — a rework round, or a further stage the same role's sub-session is asked to continue —
+    because the resume call carries no `isolation` argument to confirm in the first place ("Mechanic"
+    point 2, "Isolation defaults..." above). Treat a Task past its first round of a given role's
+    dispatch as running in the shared checkout for scheduling purposes, whatever its first round
+    confirmed; the shared-checkout check below is the actual backstop for exactly this gap, not this
+    confirmation step.
   * Where a project's gate command is broader than a Task's own surface (a reactor-wide build, a full
     test suite), every item in a run contends for whatever that gate touches — the common case, not an
     exotic one. The parallelism cap is a project parameter (`project_params.md`, "Branching &

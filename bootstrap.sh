@@ -176,10 +176,13 @@
 #      per role in tooling/mcp-gitlab/policy.cjs's own ROLES list (read back
 #      from the copy step 2 just vendored to <target>/.claude/tooling/mcp-gitlab/
 #      policy.cjs, never a second hardcoded copy of that list), each launching
-#      the CONSUMER's own vendored server (`node .claude/tooling/mcp-gitlab/
-#      server.cjs`, --mcp-server-path override below) instead of the source
-#      tree's bare `tooling/mcp-gitlab/server.cjs` path a hand-copy would leave
-#      behind (Task #290 — closes the exact class of manual transcription
+#      the CONSUMER's own vendored supervising wrapper (`node
+#      .claude/tooling/mcp-gitlab/supervisor.cjs`, --mcp-server-path override
+#      below — Task #498 changed the default from the bare `server.cjs` it
+#      wraps, so a crash and a refusal both leave evidence,
+#      docs/mcp-gitlab.md's "Diagnostics" section) instead of the source
+#      tree's bare `tooling/mcp-gitlab/supervisor.cjs` path a hand-copy would
+#      leave behind (Task #290 — closes the exact class of manual transcription
 #      #274 already caught, and the four env values docs/mcp-gitlab.md used to
 #      ask a consumer to fix by hand: host, project id, role, secrets dir).
 #      Coordinates (GitLab host + numeric project id) come from EITHER
@@ -300,13 +303,17 @@
 #   --mcp-server-path  OPTIONAL. The `args[0]` path baked into a NEWLY CREATED
 #              .mcp.json entry only — never rewritten on an entry that already
 #              exists (see step 6 above). Defaults to
-#              `.claude/tooling/mcp-gitlab/server.cjs`, the path every ordinary
-#              consumer's vendored copy lives at. THIS repository's own
-#              self-re-vendor (workflow_overrides.md §12) needs no override at
-#              all: its .mcp.json already carries all seven role entries at
-#              its own source-tree path (`tooling/mcp-gitlab/server.cjs`, no
-#              `.claude/` prefix), so step 6 finds every entry already present
-#              and only ever refreshes their env, never their args.
+#              `.claude/tooling/mcp-gitlab/supervisor.cjs`, the path every
+#              ordinary consumer's vendored copy of the supervising wrapper
+#              lives at (Task #498 — it launches the actual `server.cjs`
+#              sitting next to it, capturing its stderr and exit code/signal;
+#              see docs/mcp-gitlab.md's "Diagnostics" section). THIS
+#              repository's own self-re-vendor (workflow_overrides.md §12)
+#              needs no override at all: its .mcp.json already carries all
+#              seven role entries at its own source-tree path
+#              (`tooling/mcp-gitlab/supervisor.cjs`, no `.claude/` prefix), so
+#              step 6 finds every entry already present and only ever
+#              refreshes their env, never their args.
 #
 # Requires: bash, git, sha256sum, awk, sort, mktemp — all present on a stock
 # Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node`,
@@ -3024,7 +3031,7 @@ elif [ -f "$TARGET/.claude/project_params.md" ]; then
   fi
 fi
 
-MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/server.cjs}"
+MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/supervisor.cjs}"
 
 wire_mcp_json() {
   local mcp_abs="$TARGET/.mcp.json"
@@ -3131,7 +3138,7 @@ for (const role of ROLES) {
 
 // Deep-value equality, not JSON.stringify(data, null, 2) === original text.
 // A hand-authored .mcp.json (this repository's own included — single-line
-// `args` arrays, e.g. `["tooling/mcp-gitlab/server.cjs"]`) never matches
+// `args` arrays, e.g. `["tooling/mcp-gitlab/supervisor.cjs"]`) never matches
 // JSON.stringify's own multi-line array formatting byte-for-byte, even when
 // every value is identical. Comparing by TEXT would therefore "update" the
 // file — reformatting every entry's args array, printing NOT-yet-armed, and

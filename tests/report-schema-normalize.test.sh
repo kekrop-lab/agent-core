@@ -45,9 +45,15 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 TARGET="$REPO_ROOT/tooling/report-schema-normalize.cjs"
 SCHEMA_FILE="$REPO_ROOT/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json"
+# #488: TARGET no longer reads SCHEMA_FILE itself -- it requires the shared
+# loader below, which reads SCHEMA_FILE on TARGET's behalf. Both existence
+# checks stay: a missing schema file, or a missing loader, must fail loud
+# here rather than as a confusing `require()` stack trace mid-test.
+STORE_FILE="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/report-schema-store.cjs"
 
 [ -f "$TARGET" ] || { echo "ERROR: target script not found at $TARGET" >&2; exit 1; }
 [ -f "$SCHEMA_FILE" ] || { echo "ERROR: report schema not found at $SCHEMA_FILE" >&2; exit 1; }
+[ -f "$STORE_FILE" ] || { echo "ERROR: report schema store not found at $STORE_FILE" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/report-schema-normalize-test.$$)"
@@ -59,7 +65,10 @@ RUNNER="$WORK_DIR/run.cjs"
 # Written via a single-quoted heredoc so the shell performs NO expansion at
 # all on the Node source below (field-notes.md §3's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap). TARGET_PATH/
-# SCHEMA_PATH are handed in via environment variables instead.
+# WORK_DIR are handed in via environment variables instead. The real schema
+# object comes from TARGET's own `BASE_SCHEMA` export (#488) -- required
+# by report-schema-normalize.cjs itself from tools/lib/report-schema-store.cjs
+# -- never a second, independent read of the schema file from this test.
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 
@@ -70,14 +79,23 @@ const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
 const TARGET = process.env.TARGET_PATH;
-const SCHEMA_FILE = process.env.SCHEMA_PATH;
+// Task #533's own CLI E2E case needs the repository root as an explicit
+// `cwd` (never inherited) to prove the default --log location — derived
+// from TARGET itself (tooling/report-schema-normalize.cjs sits one level
+// below the repo root), never a second env var.
+const REPO_ROOT = path.resolve(path.dirname(TARGET), '..');
 const WORK_DIR = process.env.WORK_DIR;
 
 const mod = require(TARGET);
 const {
-  pruneUnknownKeys, loadSchema, deepEqual, hostOf, normalizeLF, extractJsonFence, classifyReportNote,
-  driftTokensFor, loadBaseline, repairModelField, repairKindField, repairDispatches,
-  parseEntriesArg, clearDispatchEntries,
+  pruneUnknownKeys, BASE_SCHEMA, deepEqual, hostOf, normalizeLF, extractJsonFence, classifyReportNote,
+  driftTokensFor, loadBaseline, repairModelField, repairKindField, repairKindFieldPositional,
+  repairRemoveDecidedDispatchKeys, repairRemoveDecidedTopLevelKeys, repairDispatches,
+  repairMissingQa, repairMissingReview, repairPipelineKind, repairBySeverityFold, repairReviewBySeverity,
+  repairCodeUnmeasuredFields, repairReportFields, parseEntriesArg, clearDispatchEntries,
+  fillDecidedModelEntries, buildFillDecidedModelCorrection, MODEL_NULL_DECIDED_VALUE,
+  MODEL_NULL_DECIDED_REASON, DISPATCH_ENTRY_DECIDED_REMOVE_KEYS, TOP_LEVEL_DECIDED_REMOVE_KEYS,
+  SCOPED_DECIDED_REMOVE_KEYS, removeDecidedKeyAtEntries,
 } = mod;
 
 let failCount = 0;
@@ -99,6 +117,14 @@ function checkEq(label, actual, expected) {
 function checkOk(label, cond, detail) {
   if (cond) pass(label);
   else fail(label, detail || 'condition was false');
+}
+
+// True when `candidate` resolves to a path strictly INSIDE REPO_ROOT — used
+// by the default --log CLI E2E case below (Task #533) to prove a scratch
+// default lands OUTSIDE the repository working tree.
+function isInsideRepoRoot(candidate) {
+  const rel = path.relative(REPO_ROOT, candidate);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
 function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.' } = {}) {
@@ -133,7 +159,7 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
   // pruneUnknownKeys against the REAL vendored schema, not a hand-rolled
   // mini schema — a stray top-level object and a stray key nested inside a
   // dispatches[] entry must both be removed, everything else untouched.
-  const schema = loadSchema(SCHEMA_FILE);
+  const schema = BASE_SCHEMA;
   const data = {
     schema: 'kekrop-task-report/1',
     draft: false,
@@ -288,9 +314,24 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
   ]);
   checkEq('repairModelField: "default" names no family -- family:null, never guessed', repairModelField('default'), { changed: true, value: { family: null, id: null } });
   checkEq('repairModelField: "inherit" names no family -- family:null, never guessed', repairModelField('inherit'), { changed: true, value: { family: null, id: null } });
-  checkEq('repairModelField: an unrecognized string is left alone and reported, never forced into a bucket', repairModelField('anthropic-latest'), { changed: false, unrecognized: true });
-  checkEq('repairModelField: an already-{family,id}-shaped model is untouched (nothing to decode)', repairModelField({ family: 'sonnet', id: 'sonnet-5' }), { changed: false });
-  checkEq('repairModelField: an already-null model is untouched -- a DIFFERENT, unrelated anomaly, out of scope', repairModelField(null), { changed: false });
+  checkEq(
+    'repairModelField: an unrecognized string is left alone, reported, and carries a reason -- never forced into a bucket',
+    repairModelField('anthropic-latest'),
+    { changed: false, unrecognized: true, reason: 'unrecognized legacy model string "anthropic-latest" -- not in the closed decode vocabulary (sonnet/opus/haiku/fable/default/inherit)' },
+  );
+  checkEq('repairModelField: an already-{family,id}-shaped model is untouched and NOT reported (nothing to decode)', repairModelField({ family: 'sonnet', id: 'sonnet-5' }), { changed: false });
+  // Task #495 (real iid #14 shape): model:null used to fall into the SAME
+  // silent `{changed: false}` bucket as an already-{family,id}-shaped
+  // object above -- indistinguishable from "nothing to do" even though it
+  // is genuinely schema-invalid (the schema's own model type is "object"
+  // alone, no "null" alternative). This case is the oracle Task #495's own
+  // "Done when" names explicitly: it FAILS against the pre-fix code, which
+  // returned the bare `{changed: false}` this assertion now refuses.
+  checkEq(
+    'repairModelField: model:null is left untouched but now reported as unrepaired, with a reason -- never silently indistinguishable from "nothing to do" (Task #495)',
+    repairModelField(null),
+    { changed: false, unrecognized: true, reason: 'model is null -- no legacy family name recorded to recover; inventing one would falsify the record' },
+  );
 
   checkEq('repairKindField: a retired rework synonym decodes to "rework"', repairKindField('qa-rework'), { changed: true, value: 'rework' });
   checkEq('repairKindField: every retired rework synonym decodes the same way', ['recheck', 'followup', 'verify-fix', 'reverify'].map(repairKindField), [
@@ -299,19 +340,56 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     { changed: true, value: 'rework' },
     { changed: true, value: 'rework' },
   ]);
-  checkEq('repairKindField: "resume" does not map losslessly -- left alone and reported, never guessed', repairKindField('resume'), { changed: false, unrecognized: true });
-  checkEq('repairKindField: \"fix\" does not map losslessly either (kind::bug Tasks first dispatch is routinely literally fix-the-bug, unlike the other five) -- left alone and reported, never guessed', repairKindField('fix'), { changed: false, unrecognized: true });
-  checkEq('repairKindField: \"verify\" does not map losslessly either (canonical verb for QAs whole job, not merely a check-it-again word, unlike recheck/reverify/verify-fix/qa-rework) -- left alone and reported, never guessed', repairKindField('verify'), { changed: false, unrecognized: true });
-  checkEq('repairKindField: an already-valid "initial" is untouched', repairKindField('initial'), { changed: false });
-  checkEq('repairKindField: an already-valid "rework" is untouched', repairKindField('rework'), { changed: false });
+  checkEq(
+    'repairKindField: "resume" does not map losslessly -- left alone, reported, with a reason, never guessed',
+    repairKindField('resume'),
+    { changed: false, unrecognized: true, reason: 'unrecognized legacy kind string "resume" -- not in the closed decode vocabulary' },
+  );
+  checkEq(
+    'repairKindField: \"fix\" does not map losslessly either (kind::bug Tasks first dispatch is routinely literally fix-the-bug, unlike the other five) -- left alone, reported, with a reason, never guessed',
+    repairKindField('fix'),
+    { changed: false, unrecognized: true, reason: 'unrecognized legacy kind string "fix" -- not in the closed decode vocabulary' },
+  );
+  checkEq(
+    'repairKindField: \"verify\" does not map losslessly either (canonical verb for QAs whole job, not merely a check-it-again word, unlike recheck/reverify/verify-fix/qa-rework) -- left alone, reported, with a reason, never guessed',
+    repairKindField('verify'),
+    { changed: false, unrecognized: true, reason: 'unrecognized legacy kind string "verify" -- not in the closed decode vocabulary' },
+  );
+  checkEq('repairKindField: an already-valid "initial" is untouched and NOT reported', repairKindField('initial'), { changed: false });
+  checkEq('repairKindField: an already-valid "rework" is untouched and NOT reported', repairKindField('rework'), { changed: false });
+  // Task #495: the same silent-decline gap repaired for model:null,
+  // mirrored for kind -- kind is a required, string-typed two-value enum in
+  // the schema, so null is genuinely invalid here too, unlike model (which
+  // has a legitimate non-string "already decoded" shape to fall back to).
+  checkEq(
+    'repairKindField: kind:null is left untouched but now reported as unrepaired, same defect class as model:null (Task #495)',
+    repairKindField(null),
+    { changed: false, unrecognized: true, reason: 'kind is null -- no value to classify as initial or rework' },
+  );
+  // A missing `kind` key (undefined) is deliberately OUT OF this narrow
+  // rule's scope -- PRUNE's own `missing-required` anomaly covers it, this
+  // mode's closed vocabulary never does.
+  checkEq('repairKindField: kind entirely absent (undefined) is left untouched and NOT reported here -- PRUNE\'s own missing-required territory', repairKindField(undefined), { changed: false });
 
   {
+    // seq 3 ("resume", role reviewer) and seq 5 ("verify", role qa) are now
+    // BOTH decoded by `repairKindFieldPositional` (agent-core Task #500's
+    // own follow-up on decision #16), not left unrepaired the way MR !499
+    // originally shipped it: "resume" always decodes to "rework"; "verify"
+    // decodes on POSITION -- seq 5 is qa's SECOND entry in this array (seq 4
+    // is qa's first), so it decodes to "rework" too, not "initial". The
+    // position rule's OTHER branch (a "verify" that IS its role's first
+    // entry) is covered by its own dedicated case below this one, precisely
+    // so the two outcomes are proven to differ, not merely asserted once.
     const dispatches = [
       { seq: 1, role: 'coder', kind: 'initial', model: 'sonnet' },
       { seq: 2, role: 'coder', kind: 'qa-rework', model: 'default' },
       { seq: 3, role: 'reviewer', kind: 'resume', model: { family: 'sonnet', id: 'sonnet-5' } },
       { seq: 4, role: 'qa', kind: 'rework', model: 'weird-unknown-family' },
       { seq: 5, role: 'qa', kind: 'verify', model: { family: 'opus', id: 'opus-1' } },
+      // Task #495, real iid #14 shape: model:null must surface in
+      // `unrepaired` exactly like an unrecognized string does.
+      { seq: 6, role: 'reviewer', kind: 'initial', model: null },
     ];
     const result = repairDispatches(dispatches);
     checkEq(
@@ -320,25 +398,563 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
       [
         { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
         { seq: 2, role: 'coder', kind: 'rework', model: { family: null, id: null } },
-        { seq: 3, role: 'reviewer', kind: 'resume', model: { family: 'sonnet', id: 'sonnet-5' } },
+        { seq: 3, role: 'reviewer', kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' } },
         { seq: 4, role: 'qa', kind: 'rework', model: 'weird-unknown-family' },
-        { seq: 5, role: 'qa', kind: 'verify', model: { family: 'opus', id: 'opus-1' } },
+        { seq: 5, role: 'qa', kind: 'rework', model: { family: 'opus', id: 'opus-1' } },
+        { seq: 6, role: 'reviewer', kind: 'initial', model: null },
       ],
     );
     checkEq(
-      'repairDispatches: records exactly the changes made, by path',
+      'repairDispatches: records exactly the changes made, by path (Task #500: resume/verify now decode too)',
       result.changes.map((c) => c.path).sort(),
-      ['dispatches[0].model', 'dispatches[1].kind', 'dispatches[1].model'].sort(),
+      ['dispatches[0].model', 'dispatches[1].kind', 'dispatches[1].model', 'dispatches[2].kind', 'dispatches[4].kind'].sort(),
     );
     checkEq(
-      'repairDispatches: records exactly the unrepaired items, by path -- "verify" reported alongside "resume", never guessed (MR !499 review round 2)',
+      'repairDispatches: records exactly the unrepaired items, by path -- only the genuinely-undecided ones remain (Task #495/#500)',
       result.unrepaired.map((u) => u.path).sort(),
-      ['dispatches[2].kind', 'dispatches[3].model', 'dispatches[4].kind'].sort(),
+      ['dispatches[3].model', 'dispatches[5].model'].sort(),
+    );
+    checkOk(
+      'repairDispatches: every unrepaired item carries a non-empty reason string (Task #495)',
+      result.unrepaired.every((u) => typeof u.reason === 'string' && u.reason.length > 0),
+      JSON.stringify(result.unrepaired),
     );
     checkOk(
       'repairDispatches: an untouched entry is the SAME reference, never copied for no reason',
-      result.dispatches[2] === dispatches[2] && result.dispatches[3] === dispatches[3] && result.dispatches[4] === dispatches[4],
+      result.dispatches[3] === dispatches[3] && result.dispatches[5] === dispatches[5],
     );
+  }
+
+  // The position rule's own substance (Task #500): the SAME "verify" string
+  // resolves to a DIFFERENT kind depending on whether it is that role's
+  // first entry in the report -- proven side by side, not merely asserted
+  // for one branch.
+  {
+    const firstForRole = repairDispatches([
+      { seq: 1, role: 'qa', kind: 'verify', model: { family: 'opus', id: null } },
+    ]);
+    checkEq('repairDispatches: "verify" AS the role\'s first entry decodes to "initial"', firstForRole.dispatches[0].kind, 'initial');
+    checkEq('repairDispatches: that decode is recorded as a change, not left unrepaired', firstForRole.unrepaired, []);
+
+    const notFirstForRole = repairDispatches([
+      { seq: 1, role: 'qa', kind: 'initial', model: { family: 'opus', id: null } },
+      { seq: 2, role: 'qa', kind: 'verify', model: { family: 'opus', id: null } },
+    ]);
+    checkEq('repairDispatches: "verify" NOT the role\'s first entry decodes to "rework"', notFirstForRole.dispatches[1].kind, 'rework');
+
+    // Cross-role independence: a DIFFERENT role's own dispatch never counts
+    // toward "first entry for THIS role".
+    const differentRoleDoesNotCount = repairDispatches([
+      { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+      { seq: 2, role: 'qa', kind: 'verify', model: { family: 'opus', id: null } },
+    ]);
+    checkEq(
+      'repairDispatches: "verify" is still that role\'s first entry even after an EARLIER, different role\'s dispatch',
+      differentRoleDoesNotCount.dispatches[1].kind,
+      'initial',
+    );
+  }
+
+  // "resume" is unconditional -- unlike "verify" it never depends on
+  // position, including as a role's very first (and only) entry.
+  {
+    const result = repairDispatches([{ seq: 1, role: 'qa', kind: 'resume', model: { family: 'opus', id: null } }]);
+    checkEq('repairDispatches: "resume" decodes to "rework" even as a role\'s first (and only) entry', result.dispatches[0].kind, 'rework');
+  }
+
+  // The position rule now ALSO covers "fix" (agent-core Task #519,
+  // 2026-09-05): the SAME string resolves to a DIFFERENT kind depending on
+  // whether it is that role's first entry in the report -- proven side by
+  // side, exactly like "verify" above.
+  {
+    const firstForRole = repairDispatches([
+      { seq: 1, role: 'coder', kind: 'fix', model: { family: 'sonnet', id: null } },
+    ]);
+    checkEq('repairDispatches: "fix" AS the role\'s first entry decodes to "initial" (Task #519)', firstForRole.dispatches[0].kind, 'initial');
+    checkEq('repairDispatches: that decode is recorded as a change, not left unrepaired (Task #519)', firstForRole.unrepaired, []);
+
+    const notFirstForRole = repairDispatches([
+      { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+      { seq: 2, role: 'coder', kind: 'fix', model: { family: 'sonnet', id: null } },
+    ]);
+    checkEq('repairDispatches: "fix" NOT the role\'s first entry decodes to "rework" (Task #519)', notFirstForRole.dispatches[1].kind, 'rework');
+  }
+
+  // repairKindFieldPositional, at the pure-function level, directly.
+  checkEq('repairKindFieldPositional: "resume" -> rework, unconditionally', repairKindFieldPositional('resume', 0, [], 'qa'), { changed: true, value: 'rework' });
+  checkEq(
+    'repairKindFieldPositional: "verify" as the first entry for its role -> initial',
+    repairKindFieldPositional('verify', 0, [{ seq: 1, role: 'qa', kind: 'verify' }], 'qa'),
+    { changed: true, value: 'initial' },
+  );
+  checkEq(
+    'repairKindFieldPositional: "verify" NOT the first entry for its role -> rework',
+    repairKindFieldPositional('verify', 1, [{ seq: 1, role: 'qa', kind: 'initial' }, { seq: 2, role: 'qa', kind: 'verify' }], 'qa'),
+    { changed: true, value: 'rework' },
+  );
+  checkEq('repairKindFieldPositional: every other value -- untouched, falls through to repairKindField', repairKindFieldPositional('initial', 0, [], 'qa'), { changed: false });
+  // "fix" now shares the identical positional rule as "verify" (agent-core
+  // Task #519, 2026-09-05) -- both directions proven side by side, exactly
+  // like "verify" above.
+  checkEq(
+    'repairKindFieldPositional: "fix" as the first entry for its role -> initial (Task #519)',
+    repairKindFieldPositional('fix', 0, [{ seq: 1, role: 'qa', kind: 'fix' }], 'qa'),
+    { changed: true, value: 'initial' },
+  );
+  checkEq(
+    'repairKindFieldPositional: "fix" NOT the first entry for its role -> rework (Task #519)',
+    repairKindFieldPositional('fix', 1, [{ seq: 1, role: 'qa', kind: 'initial' }, { seq: 2, role: 'qa', kind: 'fix' }], 'qa'),
+    { changed: true, value: 'rework' },
+  );
+
+  // repairRemoveDecidedDispatchKeys (decisions #9/#3): removes exactly the
+  // two BLANKET-decided keys, never any other unrecognized key on the same
+  // entry -- and, per agent-core Task #507's own rework r1, never
+  // "aborted" either: that one is deliberately NOT on this closed list any
+  // more (it moved to the scoped, per-instance SCOPED_DECIDED_REMOVE_KEYS
+  // vocabulary below), because unlike "note"/"round" its value can carry
+  // real per-instance content -- a fixture entry carrying "aborted" as a
+  // STRING must survive a full --repair pass untouched.
+  checkEq(
+    'DISPATCH_ENTRY_DECIDED_REMOVE_KEYS: exactly note/round, in that order (agent-core Task #507 rework r1 -- "aborted" pulled out)',
+    DISPATCH_ENTRY_DECIDED_REMOVE_KEYS,
+    ['note', 'round'],
+  );
+  {
+    const entry = {
+      seq: 1,
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: null },
+      note: 'stray prose',
+      round: 2,
+      aborted: 'parked by user before any action; re-dispatch reviewer verification on resume',
+      still_undecided: 'nobody has decided this one',
+    };
+    const result = repairRemoveDecidedDispatchKeys(entry);
+    checkOk('repairRemoveDecidedDispatchKeys: removes the decided "note" key', result.changed && !Object.prototype.hasOwnProperty.call(result.value, 'note'), JSON.stringify(result));
+    checkOk(
+      'repairRemoveDecidedDispatchKeys: removes the decided "round" key (agent-core Task #507)',
+      result.changed && !Object.prototype.hasOwnProperty.call(result.value, 'round'),
+      JSON.stringify(result.value),
+    );
+    checkOk(
+      'repairRemoveDecidedDispatchKeys: leaves "aborted" untouched even though its VALUE carries prose (agent-core Task #507 rework r1) -- not this rule\'s decision to make',
+      Object.prototype.hasOwnProperty.call(result.value, 'aborted') && result.value.aborted === 'parked by user before any action; re-dispatch reviewer verification on resume',
+      JSON.stringify(result.value),
+    );
+    checkOk(
+      'repairRemoveDecidedDispatchKeys: leaves an UNDECIDED key ("still_undecided") on the same entry untouched -- never the generic prune sweep',
+      Object.prototype.hasOwnProperty.call(result.value, 'still_undecided') && result.value.still_undecided === 'nobody has decided this one',
+      JSON.stringify(result.value),
+    );
+    checkEq(
+      'repairRemoveDecidedDispatchKeys: records only the two removed keys and their original values',
+      result.removed,
+      [{ key: 'note', value: 'stray prose' }, { key: 'round', value: 2 }],
+    );
+    checkOk('repairRemoveDecidedDispatchKeys: the input entry is never mutated in place', Object.prototype.hasOwnProperty.call(entry, 'note'));
+  }
+  checkEq('repairRemoveDecidedDispatchKeys: no decided key present -- nothing to do', repairRemoveDecidedDispatchKeys({ seq: 1, role: 'coder', kind: 'initial' }), { changed: false });
+
+  // repairRemoveDecidedTopLevelKeys (decision #11, agent-core Task #507):
+  // removes ONLY the one decided top-level key name ("verify"), never any
+  // other unrecognized top-level key.
+  checkEq('TOP_LEVEL_DECIDED_REMOVE_KEYS: exactly "verify" (agent-core Task #507)', TOP_LEVEL_DECIDED_REMOVE_KEYS, ['verify']);
+  {
+    const report = { schema: 'kekrop-task-report/1', draft: false, verify: 'stray top-level value', extra_mrs: 'still undecided', dispatches: [] };
+    const result = repairRemoveDecidedTopLevelKeys(report);
+    checkOk('repairRemoveDecidedTopLevelKeys: removes the decided "verify" key', result.changed && !Object.prototype.hasOwnProperty.call(result.value, 'verify'), JSON.stringify(result));
+    checkOk(
+      'repairRemoveDecidedTopLevelKeys: leaves an UNDECIDED top-level key ("extra_mrs") untouched',
+      Object.prototype.hasOwnProperty.call(result.value, 'extra_mrs') && result.value.extra_mrs === 'still undecided',
+      JSON.stringify(result.value),
+    );
+    checkEq('repairRemoveDecidedTopLevelKeys: records the removed key and its original value', result.removed, [{ key: 'verify', value: 'stray top-level value' }]);
+    checkOk('repairRemoveDecidedTopLevelKeys: the input report is never mutated in place', Object.prototype.hasOwnProperty.call(report, 'verify'));
+  }
+  checkEq('repairRemoveDecidedTopLevelKeys: no decided key present -- nothing to do', repairRemoveDecidedTopLevelKeys({ schema: 'kekrop-task-report/1', dispatches: [] }), { changed: false });
+
+  // -----------------------------------------------------------------------
+  // THE REMOVE-DECIDED-KEY MODE (agent-core Task #507 rework r1) -- pure
+  // functions. The scoped counterpart to DISPATCH_ENTRY_DECIDED_REMOVE_KEYS
+  // above: acts ONLY on caller-named (task, seq) pairs, for a key from the
+  // separate, closed SCOPED_DECIDED_REMOVE_KEYS vocabulary.
+  // -----------------------------------------------------------------------
+
+  checkEq('SCOPED_DECIDED_REMOVE_KEYS: exactly "aborted" (agent-core Task #507 rework r1)', SCOPED_DECIDED_REMOVE_KEYS, ['aborted']);
+
+  {
+    const dispatches = [
+      { seq: 1, role: 'reviewer', kind: 'rework', model: null, aborted: 'parked by user before any action; re-dispatch reviewer verification on resume' },
+      { seq: 2, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+    ];
+    const result = removeDecidedKeyAtEntries(dispatches, 'aborted', new Set([1]));
+    checkOk('removeDecidedKeyAtEntries: removes the named key from the named entry', result.changed !== false && !Object.prototype.hasOwnProperty.call(result.dispatches[0], 'aborted'), JSON.stringify(result.dispatches[0]));
+    checkEq(
+      'removeDecidedKeyAtEntries: reports the one change with its path and original value',
+      result.changes,
+      [{ seq: 1, path: 'dispatches[0].aborted', from: 'parked by user before any action; re-dispatch reviewer verification on resume' }],
+    );
+    checkEq('removeDecidedKeyAtEntries: no missing, no notPresent', { missing: result.missing, notPresent: result.notPresent }, { missing: [], notPresent: [] });
+    checkEq('removeDecidedKeyAtEntries: an untouched sibling entry is the SAME reference, never copied', result.dispatches[1], dispatches[1]);
+    checkOk('removeDecidedKeyAtEntries: the input array is never mutated in place', Object.prototype.hasOwnProperty.call(dispatches[0], 'aborted'));
+  }
+  {
+    // Named seq 2 does not carry "aborted" at all -- refused, never a
+    // silent no-op.
+    const dispatches = [{ seq: 2, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } }];
+    const result = removeDecidedKeyAtEntries(dispatches, 'aborted', new Set([2]));
+    checkEq('removeDecidedKeyAtEntries: a named seq missing the key is reported notPresent, never silently skipped', result.notPresent, [2]);
+    checkEq('removeDecidedKeyAtEntries: nothing is changed for a notPresent entry', result.changes, []);
+  }
+  checkEq(
+    'removeDecidedKeyAtEntries: a named seq that does not exist is reported missing',
+    removeDecidedKeyAtEntries([{ seq: 1, role: 'coder', kind: 'initial', model: null }], 'aborted', new Set([9])).missing,
+    [9],
+  );
+  checkEq('removeDecidedKeyAtEntries: a non-array dispatches -- treated as empty, everything named comes back missing', removeDecidedKeyAtEntries(null, 'aborted', new Set([1])).missing, [1]);
+
+  // -----------------------------------------------------------------------
+  // THE FILL-DECIDED-MODEL MODE (agent-core Task #507) -- pure functions.
+  // Deliberately distinct from repairModelField's own null decline: this
+  // mode acts ONLY on caller-named (task, seq) pairs, never a blanket scan.
+  // -----------------------------------------------------------------------
+
+  checkEq('MODEL_NULL_DECIDED_VALUE: the one decided replacement value', MODEL_NULL_DECIDED_VALUE, { family: 'sonnet', id: null });
+  checkOk('MODEL_NULL_DECIDED_REASON: states this was SET BY DECISION, not measured', /set by user decision/.test(MODEL_NULL_DECIDED_REASON) && /not measured/.test(MODEL_NULL_DECIDED_REASON));
+
+  {
+    const dispatches = [
+      { seq: 1, role: 'coder', kind: 'initial', model: null },
+      { seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'opus', id: null } },
+      { seq: 3, role: 'qa', kind: 'initial', model: 'sonnet' },
+    ];
+    const result = fillDecidedModelEntries(dispatches, new Set([1]));
+    checkOk('fillDecidedModelEntries: fills the named null-model entry', result.dispatches[0].model.family === 'sonnet' && result.dispatches[0].model.id === null, JSON.stringify(result.dispatches[0]));
+    checkEq('fillDecidedModelEntries: reports the one change with its path', result.changes, [{ seq: 1, path: 'dispatches[0].model' }]);
+    checkEq('fillDecidedModelEntries: no missing, no notNull', { missing: result.missing, notNull: result.notNull }, { missing: [], notNull: [] });
+    checkEq('fillDecidedModelEntries: an untouched sibling entry is the SAME reference, never copied', result.dispatches[1], dispatches[1]);
+    checkOk('fillDecidedModelEntries: the input array is never mutated in place', dispatches[0].model === null);
+  }
+  {
+    // Named seq 2 already carries a real {family,id} object -- refused,
+    // never silently overwritten.
+    const dispatches = [{ seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'opus', id: null } }];
+    const result = fillDecidedModelEntries(dispatches, new Set([2]));
+    checkEq('fillDecidedModelEntries: a named seq whose model is already an object is refused, never overwritten', result.notNull, [2]);
+    checkEq('fillDecidedModelEntries: nothing is changed for a refused entry', result.changes, []);
+    checkEq('fillDecidedModelEntries: the refused entry is untouched in the output', result.dispatches[0].model, { family: 'opus', id: null });
+  }
+  {
+    // Named seq 3 carries a legacy bare-string model -- also refused, never
+    // silently overwritten (that is repairModelField's own, separate job).
+    const dispatches = [{ seq: 3, role: 'qa', kind: 'initial', model: 'sonnet' }];
+    const result = fillDecidedModelEntries(dispatches, new Set([3]));
+    checkEq('fillDecidedModelEntries: a named seq whose model is a legacy bare string is also refused', result.notNull, [3]);
+  }
+  checkEq(
+    'fillDecidedModelEntries: a named seq that does not exist is reported missing',
+    fillDecidedModelEntries([{ seq: 1, role: 'coder', kind: 'initial', model: null }], new Set([9])).missing,
+    [9],
+  );
+  checkEq('fillDecidedModelEntries: a non-array dispatches -- treated as empty, everything named comes back missing', fillDecidedModelEntries(null, new Set([1])).missing, [1]);
+
+  {
+    const correction = buildFillDecidedModelCorrection(
+      [{ seq: 1, path: 'dispatches[0].model' }, { seq: 3, path: 'dispatches[2].model' }],
+      '2026-09-04T00:00:00.000Z',
+    );
+    checkEq('buildFillDecidedModelCorrection: stamps the given "at" verbatim', correction.at, '2026-09-04T00:00:00.000Z');
+    checkEq('buildFillDecidedModelCorrection: reason is the shared MODEL_NULL_DECIDED_REASON', correction.reason, MODEL_NULL_DECIDED_REASON);
+    checkEq(
+      'buildFillDecidedModelCorrection: one fields[] entry per named change, all sharing the decided value',
+      correction.fields,
+      {
+        'dispatches[0].model': { from: null, to: { family: 'sonnet', id: null } },
+        'dispatches[2].model': { from: null, to: { family: 'sonnet', id: null } },
+      },
+    );
+  }
+
+  // -----------------------------------------------------------------------
+  // THE REPAIR MODE'S WIDENED VOCABULARY (agent-core Task #491) -- pure
+  // cases for the three new closed-vocabulary rules (qa presence, code's
+  // unmeasured-count fields, review.rounds[].by_severity folding), plus the
+  // repairReportFields() combinator. None of these five functions exist on
+  // the pre-#491 script -- every case below fails (TypeError: not a
+  // function, or an undefined destructure) against that code, satisfying
+  // this Task's own "a case that fails against the pre-fix code" proof.
+  // -----------------------------------------------------------------------
+
+  checkEq('repairMissingQa: qa key absent -- adds qa: null (decision #7)', repairMissingQa({ schema: 'kekrop-task-report/1' }), { changed: true, value: null });
+  checkEq('repairMissingQa: qa already null -- key IS present, nothing to do', repairMissingQa({ qa: null }), { changed: false });
+  checkEq('repairMissingQa: qa already a real object -- key IS present, nothing to do (different, unrelated state)', repairMissingQa({ qa: { cap: 3, rounds: [] } }), { changed: false });
+
+  // Task #500's own further widening (decision #17, mirroring #7 exactly):
+  // review key ABSENT -- never review's VALUE once present.
+  checkEq('repairMissingReview: review key absent -- adds review: null (decision #17)', repairMissingReview({ schema: 'kekrop-task-report/1' }), { changed: true, value: null });
+  checkEq('repairMissingReview: review already null -- key IS present, nothing to do', repairMissingReview({ review: null }), { changed: false });
+  checkEq('repairMissingReview: review already a real object -- key IS present, nothing to do', repairMissingReview({ review: { cap: 3, rounds: [] } }), { changed: false });
+
+  // Task #500's own decision #10: the ONLY recognized pipelines[].kind
+  // repair is the closed master->branch map -- any other out-of-enum value
+  // is reported, never guessed at.
+  {
+    const branchEntry = { id: 2, kind: 'branch', status: 'success', seconds: 5 };
+    const mrEntry = { id: 3, kind: 'mr', status: 'success', seconds: 5 };
+    const r = repairPipelineKind([{ id: 1, kind: 'master', status: 'success', seconds: 10 }, branchEntry, mrEntry]);
+    checkOk('repairPipelineKind: master -> branch decoded', r.changed && r.value[0].kind === 'branch', JSON.stringify(r));
+    checkOk('repairPipelineKind: already-valid entries left byte-identical (same references)', r.value[1] === branchEntry && r.value[2] === mrEntry);
+    checkEq('repairPipelineKind: exactly one change recorded', r.changes.map((c) => c.path), ['pipelines[0].kind']);
+    checkEq('repairPipelineKind: no entry reported unrepaired', r.unrepaired, []);
+  }
+  {
+    const r = repairPipelineKind([{ id: 1, kind: 'nightly', status: 'success', seconds: 10 }]);
+    checkEq('repairPipelineKind: unrecognized kind -- no change made', r.changed, false);
+    checkOk(
+      'repairPipelineKind: unrecognized kind reported unrepaired, with a reason',
+      r.unrepaired.length === 1 && r.unrepaired[0].path === 'pipelines[0].kind' && r.unrepaired[0].value === 'nightly' && /not in the closed decode vocabulary/.test(r.unrepaired[0].reason),
+      JSON.stringify(r.unrepaired),
+    );
+  }
+  checkEq('repairPipelineKind: pipelines null -- nothing this rule can safely touch', repairPipelineKind(null), { changed: false, unrepaired: [] });
+  checkEq('repairPipelineKind: pipelines absent (undefined) -- same', repairPipelineKind(undefined), { changed: false, unrepaired: [] });
+
+  checkEq('repairBySeverityFold: no retired key present -- nothing to fold', repairBySeverityFold({ blocker: 0, major: 1, minor: 2 }), { changed: false });
+  checkEq('repairBySeverityFold: absent entirely (undefined) -- schema-legit, nothing to do, NOT reported', repairBySeverityFold(undefined), { changed: false });
+  // Task #495 (MR !535 round 1, real iid #14 shape): by_severity:null used to
+  // fall into the SAME silent bucket as undefined -- it is genuinely
+  // schema-invalid (the schema's own by_severity type is "object" alone, no
+  // "null" alternative) and must now be reported instead.
+  checkEq(
+    'repairBySeverityFold: by_severity:null is left untouched but now reported as unrepaired, same defect class as model:null (Task #495, real iid #14)',
+    repairBySeverityFold(null),
+    { changed: false, unrecognized: true, reason: 'by_severity is null -- schema requires an object; nothing here can safely reconstruct blocker/critical/major/minor' },
+  );
+  checkOk(
+    'repairBySeverityFold: a non-object, non-null by_severity is reported too (out-of-vocabulary shape)',
+    (() => {
+      const r = repairBySeverityFold('not-an-object');
+      return r.changed === false && r.unrecognized === true && typeof r.reason === 'string' && r.reason.length > 0;
+    })(),
+  );
+  {
+    const result = repairBySeverityFold({ blocker: 0, major: 4, minor: 2, unspecified: 3 });
+    checkEq('repairBySeverityFold: unspecified folds into major (decision #19), key removed', result.value, { blocker: 0, major: 7, minor: 2 });
+    checkEq('repairBySeverityFold: folded list names exactly the key/amount folded', result.folded, [{ key: 'unspecified', amount: 3 }]);
+  }
+  checkEq('repairBySeverityFold: untagged folds into major (decision #20), key removed', repairBySeverityFold({ blocker: 0, major: 0, minor: 4, untagged: 2 }).value, { blocker: 0, major: 2, minor: 4 });
+  checkEq('repairBySeverityFold: observation folds into major (decision #21), key removed', repairBySeverityFold({ blocker: 0, major: 1, minor: 2, observation: 1 }).value, { blocker: 0, major: 2, minor: 2 });
+  checkEq('repairBySeverityFold: major absent entirely -- created from the fold amount, never invented beyond it', repairBySeverityFold({ minor: 4, untagged: 2 }).value, { minor: 4, major: 2 });
+  checkEq('repairBySeverityFold: a present-but-zero retired key still folds (adds 0, still removes the key -- honest, not a no-op)', repairBySeverityFold({ blocker: 0, major: 0, minor: 0, untagged: 0 }).value, { blocker: 0, major: 0, minor: 0 });
+
+  checkEq('repairReviewBySeverity: review null -- nothing to do, unrepaired always present (empty)', repairReviewBySeverity(null), { changed: false, unrepaired: [] });
+  checkEq('repairReviewBySeverity: no rounds array -- nothing to do, unrepaired always present (empty)', repairReviewBySeverity({ cap: 3 }), { changed: false, unrepaired: [] });
+  checkEq(
+    'repairReviewBySeverity: no round carries a retired key -- nothing to do, unrepaired always present (empty)',
+    repairReviewBySeverity({ cap: 3, rounds: [{ round: 1, by_severity: { blocker: 0, major: 1, minor: 0 } }] }),
+    { changed: false, unrepaired: [] },
+  );
+  {
+    const review = {
+      cap: 3,
+      rounds: [
+        { round: 1, threads: 6, rejected: 0, by_severity: { blocker: 0, major: 0, minor: 4, untagged: 2 } },
+        { round: 2, threads: 0, rejected: 0, by_severity: { blocker: 0, major: 0, minor: 0, untagged: 0 } },
+      ],
+    };
+    const result = repairReviewBySeverity(review);
+    checkEq('repairReviewBySeverity: folds across every round independently (real iid #63 shape)', result.value, {
+      cap: 3,
+      rounds: [
+        { round: 1, threads: 6, rejected: 0, by_severity: { blocker: 0, major: 2, minor: 4 } },
+        { round: 2, threads: 0, rejected: 0, by_severity: { blocker: 0, major: 0, minor: 0 } },
+      ],
+    });
+    checkEq('repairReviewBySeverity: records one change per folded round', result.changes.map((c) => c.path), ['review.rounds[0].by_severity.untagged', 'review.rounds[1].by_severity.untagged']);
+    checkEq('repairReviewBySeverity: no unrepaired items when every round folds cleanly', result.unrepaired, []);
+    checkOk('repairReviewBySeverity: never mutates the input object in place', review.rounds[0].by_severity.untagged === 2);
+  }
+  // Task #495 (MR !535 round 1, real iid #14 shape, both rounds): a report
+  // whose EVERY round carries by_severity:null must surface BOTH, by path,
+  // with a reason each -- this exact shape is what the Reviewer ran
+  // repairReportFields against to find the gap.
+  {
+    const review = {
+      cap: 3,
+      rounds: [
+        { round: 1, threads: 2, rejected: 0, by_severity: null },
+        { round: 2, threads: 0, rejected: 0, by_severity: null },
+      ],
+    };
+    const result = repairReviewBySeverity(review);
+    checkEq('repairReviewBySeverity: by_severity:null on every round -- nothing folded (changed:false)', result.changed, false);
+    checkEq(
+      'repairReviewBySeverity: both by_severity:null rounds surface in unrepaired, by path (Task #495, real iid #14)',
+      result.unrepaired.map((u) => u.path),
+      ['review.rounds[0].by_severity', 'review.rounds[1].by_severity'],
+    );
+    checkOk(
+      'repairReviewBySeverity: every unrepaired entry carries a non-empty reason',
+      result.unrepaired.every((u) => typeof u.reason === 'string' && u.reason.length > 0),
+      JSON.stringify(result.unrepaired),
+    );
+  }
+  // A report with one foldable round and one by_severity:null round: both
+  // fire independently -- folding one round is never blocked by, and never
+  // masks, a genuine decline on a sibling round.
+  {
+    const review = {
+      cap: 3,
+      rounds: [
+        { round: 1, threads: 6, rejected: 0, by_severity: { blocker: 0, major: 0, minor: 4, untagged: 2 } },
+        { round: 2, threads: 0, rejected: 0, by_severity: null },
+      ],
+    };
+    const result = repairReviewBySeverity(review);
+    checkEq('repairReviewBySeverity: a foldable round and a declined round coexist -- fold still applies', result.changed, true);
+    checkEq('repairReviewBySeverity: round 0 folded, round 1 left null (no invention)', result.value.rounds[1].by_severity, null);
+    checkEq('repairReviewBySeverity: round 1 reported unrepaired despite round 0 changing', result.unrepaired.map((u) => u.path), ['review.rounds[1].by_severity']);
+  }
+
+  checkEq('repairCodeUnmeasuredFields: code null -- a different, unrelated state, nothing to do', repairCodeUnmeasuredFields(null), { changed: false });
+  checkEq('repairCodeUnmeasuredFields: code entirely absent (undefined) -- same unrelated state, nothing to do', repairCodeUnmeasuredFields(undefined), { changed: false });
+  checkEq('repairCodeUnmeasuredFields: no null field -- nothing to do', repairCodeUnmeasuredFields({ commits: 1, files_changed: 1, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 }), { changed: false });
+  checkEq('repairCodeUnmeasuredFields: tests_added: null -> 0 (decision #13)', repairCodeUnmeasuredFields({ commits: 1, files_changed: 1, loc_added: 5, loc_removed: 0, modules: [], tests_added: null }).value.tests_added, 0);
+  checkEq('repairCodeUnmeasuredFields: loc_added: null -> 0 (decision #14)', repairCodeUnmeasuredFields({ commits: 1, files_changed: 1, loc_added: null, loc_removed: 0, modules: [], tests_added: 0 }).value.loc_added, 0);
+  checkEq('repairCodeUnmeasuredFields: modules: null -> [] (decision #18)', repairCodeUnmeasuredFields({ commits: 1, files_changed: 1, loc_added: 0, loc_removed: 0, modules: null, tests_added: 0 }).value.modules, []);
+  // Task #495 round 2 (MR !535's OWN review round 2, Architect's decision):
+  // round 1 wrongly added commits/files_changed to the auto-zero-fill --
+  // exactly the fields agent-core Task #487 (commit 31db9f5) already fought
+  // to keep an honest "did not measure" null from becoming a plausible
+  // "measured zero". These two must now stay NULL through --write and
+  // surface in `unrepaired`, with a reason, instead. These assertions FAIL
+  // against the round-1 code (367ef3a/04c73c0), which zeroed them silently.
+  {
+    const result = repairCodeUnmeasuredFields({ commits: null, files_changed: 1, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
+    checkEq('repairCodeUnmeasuredFields: commits:null is NEVER auto-zero-filled (Task #495 round 2, per Task #487)', result.changed, false);
+    checkEq('repairCodeUnmeasuredFields: commits:null surfaces in unrepaired instead, with a reason', result.unrepaired.map((u) => u.field), ['commits']);
+    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for commits names #487', /#487/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
+  }
+  {
+    const result = repairCodeUnmeasuredFields({ commits: 1, files_changed: null, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
+    checkEq('repairCodeUnmeasuredFields: files_changed:null is NEVER auto-zero-filled (Task #495 round 2, per Task #487)', result.changed, false);
+    checkEq('repairCodeUnmeasuredFields: files_changed:null surfaces in unrepaired instead, with a reason', result.unrepaired.map((u) => u.field), ['files_changed']);
+    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for files_changed names #487', /#487/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
+  }
+  {
+    // Real iid #183/#184 shape: loc_added AND loc_removed both null on the
+    // SAME report, only loc_added named by the decision table -- the schema's
+    // own "unmeasured is 0" convention applied to the undecided sibling too,
+    // see this file's own header ("THE REPAIR MODE'S VOCABULARY WIDENED").
+    const result = repairCodeUnmeasuredFields({ commits: 3, files_changed: 1, loc_added: null, loc_removed: null, modules: [], tests_added: 0 });
+    checkEq('repairCodeUnmeasuredFields: loc_removed zeroed alongside loc_added -- same already-decided rule, its own sibling field', result.value, { commits: 3, files_changed: 1, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
+    checkEq('repairCodeUnmeasuredFields: records every field actually touched', result.changes.map((c) => c.field).sort(), ['loc_added', 'loc_removed']);
+    checkOk('repairCodeUnmeasuredFields: no unrepaired entry when commits/files_changed are both non-null', result.unrepaired === undefined);
+  }
+  {
+    // All six fields null on the same object: the three zero-fillable
+    // fields plus modules get zeroed/emptied, but commits/files_changed stay
+    // null and are BOTH reported -- neither masks nor is masked by the
+    // sibling fields that DID get repaired on the same object (Task #495
+    // round 2, the identical "a foldable round and a declined round coexist"
+    // discipline already proven for by_severity).
+    const result = repairCodeUnmeasuredFields({ commits: null, files_changed: null, loc_added: null, loc_removed: null, modules: null, tests_added: null });
+    checkEq('repairCodeUnmeasuredFields: commits/files_changed stay null; the other four are zeroed/emptied (Task #495 round 2)', result.value, { commits: null, files_changed: null, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
+    checkEq('repairCodeUnmeasuredFields: records only the four fields actually touched', result.changes.map((c) => c.field).sort(), ['loc_added', 'loc_removed', 'modules', 'tests_added']);
+    checkEq('repairCodeUnmeasuredFields: commits and files_changed both surface in unrepaired', result.unrepaired.map((u) => u.field).sort(), ['commits', 'files_changed']);
+  }
+  // Task #495: code present but genuinely neither null/undefined nor an
+  // object -- the same masked-refusal shape model/kind/by_severity were all
+  // fixed for, unobserved in the corpus this capability was designed
+  // against but the identical defect shape regardless.
+  {
+    const result = repairCodeUnmeasuredFields('not-an-object');
+    checkEq('repairCodeUnmeasuredFields: code present but not an object/null -- changed:false', result.changed, false);
+    checkEq(
+      'repairCodeUnmeasuredFields: code present but not an object/null is reported as unrepaired (Task #495)',
+      result.unrepaired,
+      [{ field: 'code', reason: 'code is neither null nor an object (got "not-an-object") -- schema requires an object or null; nothing here can safely reconstruct commits/files_changed/loc_added/loc_removed/modules/tests_added' }],
+    );
+  }
+
+  {
+    // Real iid #14 shape: dispatches[].model is genuinely null (not a bare
+    // legacy string) on this report -- repairModelField's own null rule
+    // leaves it untouched (no invented family) but now REPORTS it (Task
+    // #495), while the SAME report's code.modules: null still gets repaired
+    // independently.
+    const obj = {
+      schema: 'kekrop-task-report/1',
+      dispatches: [{ seq: 1, role: 'tech-writer', kind: 'initial', model: { family: 'sonnet', id: null } }, { seq: 2, role: 'reviewer', kind: 'initial', model: null }],
+      code: { commits: 2, files_changed: 2, loc_added: 8, loc_removed: 6, modules: null, tests_added: 0 },
+      qa: null,
+      review: null,
+    };
+    const result = repairReportFields(obj);
+    checkOk('repairReportFields: an unrelated dispatches[].model:null is left alone (no family invented)', result.updatedObj.dispatches[1].model === null);
+    checkEq('repairReportFields: code.modules is still repaired on the same report', result.updatedObj.code.modules, []);
+    checkEq('repairReportFields: qa already present -- untouched', result.updatedObj.qa, null);
+    checkEq('repairReportFields: exactly one change recorded (code.modules only)', result.changes.map((c) => c.path), ['code.modules']);
+    // Task #495's own "Done when" oracle: dispatches[].model:null must now
+    // surface in `unrepaired`, with a reason -- this assertion FAILS against
+    // the pre-#495 code, where repairReportFields' own unrepaired array was
+    // empty for this exact report shape.
+    checkEq(
+      'repairReportFields: dispatches[1].model:null is now recorded as unrepaired, never silently indistinguishable from "nothing to do" (Task #495)',
+      result.unrepaired.map((u) => u.path),
+      ['dispatches[1].model'],
+    );
+    checkOk(
+      'repairReportFields: the unrepaired entry carries a reason naming why it was left alone (Task #495)',
+      typeof result.unrepaired[0].reason === 'string' && /null/.test(result.unrepaired[0].reason),
+      JSON.stringify(result.unrepaired),
+    );
+    checkOk('repairReportFields: input object never mutated in place', obj.code.modules === null);
+  }
+  {
+    // The FULL real Task #14 shape (fetched live via report_get during MR
+    // !535's own review round 1) -- both dispatches[].model:null entries AND
+    // both review.rounds[].by_severity:null entries, on the SAME report.
+    // This is the exact case the Reviewer ran repairReportFields against to
+    // find the masked by_severity gap: pre-fix, `unrepaired` named only the
+    // two dispatches[].model entries and stayed silent on both by_severity
+    // ones.
+    const obj = {
+      schema: 'kekrop-task-report/1',
+      dispatches: [
+        { seq: 1, role: 'tech-writer', kind: 'initial', model: { family: 'sonnet', id: null } },
+        { seq: 2, role: 'reviewer', kind: 'initial', model: null },
+        { seq: 3, role: 'tech-writer', kind: 'rework', model: { family: 'sonnet', id: null } },
+        { seq: 4, role: 'reviewer', kind: 'rework', model: null },
+      ],
+      review: {
+        cap: 3,
+        rounds: [
+          { round: 1, threads: 2, rejected: 0, by_severity: null },
+          { round: 2, threads: 0, rejected: 0, by_severity: null },
+        ],
+      },
+      qa: null,
+      code: { commits: 2, files_changed: 2, loc_added: 8, loc_removed: 6, modules: [], tests_added: 0 },
+    };
+    const result = repairReportFields(obj);
+    checkEq('repairReportFields (real iid #14, full shape): nothing is actually repairable -- no changes', result.changes, []);
+    checkEq(
+      'repairReportFields (real iid #14, full shape): all four declines surface in unrepaired -- both dispatches[].model AND both review.rounds[].by_severity (Task #495)',
+      result.unrepaired.map((u) => u.path).sort(),
+      ['dispatches[1].model', 'dispatches[3].model', 'review.rounds[0].by_severity', 'review.rounds[1].by_severity'].sort(),
+    );
+    checkOk(
+      'repairReportFields (real iid #14, full shape): every unrepaired entry carries a reason',
+      result.unrepaired.every((u) => typeof u.reason === 'string' && u.reason.length > 0),
+      JSON.stringify(result.unrepaired),
+    );
+  }
+  {
+    const untouched = { schema: 'x', dispatches: [], qa: null, review: null, code: null };
+    checkOk('repairReportFields: no-op case returns the identical object reference, never a needless copy', repairReportFields(untouched).updatedObj === untouched);
   }
 
   // -----------------------------------------------------------------------
@@ -737,6 +1353,8 @@ async function main() {
             issue: null,
             branch: 'task/50-slug',
             mr: null,
+            qa: null,
+            review: null,
             dispatches: [
               { seq: 1, role: 'coder', kind: 'initial', model: 'sonnet' },
               { seq: 2, role: 'coder', kind: 'qa-rework', model: 'inherit' },
@@ -749,22 +1367,135 @@ async function main() {
       const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--repair-log', repairLog]);
       checkEq('e2e --repair (dry run): exits 0', result.status, 0);
       checkEq('e2e --repair (dry run): never issues a PUT', fake.state.putCount, 0);
-      checkOk('e2e --repair (dry run): reports would-repair counts', /TASK 50: would repair=3/.test(result.stdout), result.stdout);
-      checkOk('e2e --repair (dry run): reports the one unrepaired item (resume)', /UNREPAIRED task #50: dispatches\[2\]\.kind = "resume"/.test(result.stdout), result.stdout);
+      // Task #500: seq 3's "resume" now decodes too (unconditionally, to
+      // "rework") -- would repair=4, not 3, and nothing is unrepaired here
+      // any more.
+      checkOk('e2e --repair (dry run): reports would-repair counts', /TASK 50: would repair=4/.test(result.stdout), result.stdout);
+      checkOk('e2e --repair (dry run): "resume" is decoded, not reported unrepaired (Task #500)', /"dispatches\[2\]\.kind"/.test(result.stdout) && !/UNREPAIRED/.test(result.stdout), result.stdout);
       checkOk('e2e --repair (dry run): stated in the summary line', /DRY RUN: nothing was written to GitLab/.test(result.stdout), result.stdout);
 
       const stored = fake.state.notesByTask.get(50)[0].body;
-      checkOk('e2e --repair (dry run): the note body is untouched', stored.includes('"model": "sonnet"') && stored.includes('"model": "inherit"'), stored);
+      checkOk('e2e --repair (dry run): the note body is untouched', stored.includes('"model": "sonnet"') && stored.includes('"model": "inherit"') && stored.includes('"kind": "resume"'), stored);
 
       const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
-      checkEq('e2e --repair (dry run): the log already records the proposed changes (the safety net)', log.length, 3);
+      checkEq('e2e --repair (dry run): the log already records the proposed changes (the safety net)', log.length, 4);
       checkOk(
         'e2e --repair (dry run): log entries carry from/to, never a guessed id',
         log.some((e) => e.path === 'dispatches[0].model' && e.from === 'sonnet' && JSON.stringify(e.to) === JSON.stringify({ family: 'sonnet', id: null }))
           && log.some((e) => e.path === 'dispatches[1].model' && e.from === 'inherit' && JSON.stringify(e.to) === JSON.stringify({ family: null, id: null }))
-          && log.some((e) => e.path === 'dispatches[1].kind' && e.from === 'qa-rework' && e.to === 'rework'),
+          && log.some((e) => e.path === 'dispatches[1].kind' && e.from === 'qa-rework' && e.to === 'rework')
+          && log.some((e) => e.path === 'dispatches[2].kind' && e.from === 'resume' && e.to === 'rework'),
         JSON.stringify(log),
       );
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // Task #495 (real iid #14 shape), end-to-end through the CLI: a report
+  // whose dispatches[].model is genuinely `null` (never a bare legacy
+  // string, and never an already-`{family,id}` object) must be counted and
+  // printed under `unrepaired`, with a reason -- this is the exact defect
+  // Task #491's own repair run measured on nine agent-core reports, which
+  // printed `unrepaired=0` for all of them. This case FAILS against the
+  // pre-#495 code (the `TASK 60: ... unrepaired=1` and `UNREPAIRED task
+  // #60: dispatches[0].model = null` assertions below both read `unrepaired
+  // 0` and find no such line at all against that code). A second identical
+  // run over the SAME, still-unrepaired report proves the report is never
+  // silently treated as "already handled" -- there is no persisted
+  // suppression state, so a re-run over an already-repaired set keeps
+  // reporting a genuine decline every time.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 60 }];
+      fake.state.notesByTask.set(60, [
+        {
+          id: 6000,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 60,
+            issue: null,
+            branch: 'task/60-slug',
+            mr: null,
+            qa: null,
+            review: null,
+            dispatches: [{ seq: 1, role: 'reviewer', kind: 'initial', model: null }],
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-dry-60.json');
+      const args = ['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--repair-log', repairLog];
+
+      const first = await runCli(args);
+      checkEq('e2e --repair (model:null, Task #495): exits 0 -- a deliberate decline is never a failure', first.status, 0);
+      checkOk('e2e --repair (model:null, Task #495): the per-Task line counts it under unrepaired, not would-repair', /TASK 60: would repair=0 .*unrepaired=1/.test(first.stdout), first.stdout);
+      checkOk(
+        'e2e --repair (model:null, Task #495): the UNREPAIRED line names the report, the field, and a reason',
+        /UNREPAIRED task #60: dispatches\[0\]\.model = null \(model is null/.test(first.stdout),
+        first.stdout,
+      );
+      checkOk('e2e --repair (model:null, Task #495): the final REPAIR summary line counts it too', /REPAIR: .*unrepaired=1/.test(first.stdout), first.stdout);
+      checkEq('e2e --repair (model:null, Task #495): never issues a PUT for a declined-only report', fake.state.putCount, 0);
+
+      const second = await runCli(args);
+      checkOk(
+        'e2e --repair (model:null, Task #495): a second run over the SAME unrepaired report reports it again -- never falls silent',
+        /UNREPAIRED task #60: dispatches\[0\]\.model = null \(model is null/.test(second.stdout),
+        second.stdout,
+      );
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // Task #495 (MR !535 round 1, real iid #14 shape, review.rounds[].by_severity):
+  // end-to-end through the CLI, mirroring the model:null case above --
+  // review.rounds[].by_severity:null on BOTH rounds must be counted and
+  // printed under unrepaired too. FAILS against the pre-round-1 code (which
+  // read this exact report as unrepaired=0, per the Reviewer's own finding).
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 61 }];
+      fake.state.notesByTask.set(61, [
+        {
+          id: 6100,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 61,
+            issue: null,
+            branch: 'task/61-slug',
+            mr: null,
+            qa: null,
+            dispatches: [],
+            review: {
+              cap: 3,
+              rounds: [
+                { round: 1, threads: 2, rejected: 0, by_severity: null },
+                { round: 2, threads: 0, rejected: 0, by_severity: null },
+              ],
+            },
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-dry-61.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--repair-log', repairLog]);
+      checkEq('e2e --repair (by_severity:null, Task #495): exits 0', result.status, 0);
+      checkOk('e2e --repair (by_severity:null, Task #495): both rounds counted under unrepaired', /TASK 61: would repair=0 .*unrepaired=2/.test(result.stdout), result.stdout);
+      checkOk(
+        'e2e --repair (by_severity:null, Task #495): round 0 named with a reason',
+        /UNREPAIRED task #61: review\.rounds\[0\]\.by_severity = null \(by_severity is null/.test(result.stdout),
+        result.stdout,
+      );
+      checkOk(
+        'e2e --repair (by_severity:null, Task #495): round 1 named with a reason',
+        /UNREPAIRED task #61: review\.rounds\[1\]\.by_severity = null \(by_severity is null/.test(result.stdout),
+        result.stdout,
+      );
+      checkEq('e2e --repair (by_severity:null, Task #495): never issues a PUT for a declined-only report', fake.state.putCount, 0);
     } finally {
       await fake.close();
     }
@@ -786,6 +1517,8 @@ async function main() {
             issue: null,
             branch: 'task/51-slug',
             mr: null,
+            qa: null,
+            review: null,
             dispatches: [
               { seq: 1, role: 'coder', kind: 'initial', model: 'sonnet' },
               { seq: 2, role: 'coder', kind: 'resume', model: 'sonnet' },
@@ -803,16 +1536,16 @@ async function main() {
       const fence = extractJsonFence(stored);
       const decoded = JSON.parse(normalizeLF(fence.jsonText));
       checkEq(
-        'e2e --repair --write: model decoded, kind left alone (resume does not map losslessly)',
+        'e2e --repair --write: model decoded on both entries, "resume" ALSO decoded (Task #500: unconditionally to "rework")',
         decoded.dispatches,
         [
           { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
-          { seq: 2, role: 'coder', kind: 'resume', model: { family: 'sonnet', id: null } },
+          { seq: 2, role: 'coder', kind: 'rework', model: { family: 'sonnet', id: null } },
         ],
       );
 
       const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
-      checkEq('e2e --repair --write: the log records exactly the two model decodes', log.length, 2);
+      checkEq('e2e --repair --write: the log records the two model decodes plus the "resume" kind decode', log.length, 3);
     } finally {
       await fake.close();
     }
@@ -834,6 +1567,8 @@ async function main() {
             issue: null,
             branch: 'task/52-slug',
             mr: null,
+            qa: null,
+            review: null,
             dispatches: [{ seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } }],
           }),
         },
@@ -842,6 +1577,358 @@ async function main() {
       checkEq('e2e --repair: a report with nothing to decode exits 0', result.status, 0);
       checkEq('e2e --repair: never issues a PUT', fake.state.putCount, 0);
       checkOk('e2e --repair: reports_seen=1 reports_with_repairs=0', /reports_seen=1 reports_with_repairs=0/.test(result.stdout), result.stdout);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // --write, widened vocabulary end-to-end (agent-core Task #491): qa
+  // presence, code's unmeasured-count fields, and review.rounds[]
+  // by_severity folding, all applied and written together in one pass.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 53 }];
+      fake.state.notesByTask.set(53, [
+        {
+          id: 5300,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 53,
+            issue: null,
+            branch: 'task/53-slug',
+            mr: null,
+            dispatches: [{ seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } }],
+            review: { cap: 3, rounds: [{ round: 1, threads: 4, rejected: 0, by_severity: { blocker: 0, major: 1, minor: 2, observation: 1 } }] },
+            code: { commits: 1, files_changed: 1, loc_added: null, loc_removed: 0, modules: null, tests_added: 0 },
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-widened-53.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--write', '--repair-log', repairLog]);
+      checkEq('e2e --repair --write (widened): exits 0', result.status, 0);
+      checkEq('e2e --repair --write (widened): exactly one PUT issued', fake.state.putCount, 1);
+      checkOk(
+        'e2e --repair --write (widened): summary counts qa_added/code_fields_repaired/by_severity_folded',
+        /qa_added=1 review_added=0 code_fields_repaired=2 by_severity_folded=1/.test(result.stdout),
+        result.stdout,
+      );
+
+      const stored = fake.state.notesByTask.get(53)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkEq('e2e --repair --write (widened): qa added as null', decoded.qa, null);
+      checkEq('e2e --repair --write (widened): code nulls zeroed/emptied', decoded.code, { commits: 1, files_changed: 1, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
+      checkEq('e2e --repair --write (widened): observation folded into major, key gone', decoded.review.rounds[0].by_severity, { blocker: 0, major: 2, minor: 2 });
+
+      const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
+      checkEq('e2e --repair --write (widened): the log records all four changes', log.map((e) => e.path).sort(), ['code.loc_added', 'code.modules', 'qa', 'review.rounds[0].by_severity.observation'].sort());
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // Task #500's own follow-up ruling on decision #9, extended by agent-core
+  // Task #507's own ruling on decisions #3/#10/#11: `dispatches[].note`,
+  // `dispatches[].round`, `dispatches[].aborted` and the top-level `verify`
+  // key are all removed BY NAME, never via the generic prune sweep -- a
+  // sibling, genuinely UNDECIDED key ("still_undecided") on the SAME entry
+  // and another one at the top level ("extra_mrs") must both survive
+  // untouched, to prove this is a scoped, named removal and not a disguised
+  // blanket sweep. `aborted`, carrying a STRING (agent-core Task #507
+  // rework r1's own oracle requirement), must ALSO survive a full
+  // `--repair --write` pass untouched -- it is deliberately not on
+  // `DISPATCH_ENTRY_DECIDED_REMOVE_KEYS` any more, precisely because its
+  // value can carry real per-instance content indistinguishable, by key
+  // name alone, from the one occurrence that WAS decided.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 72 }];
+      fake.state.notesByTask.set(72, [
+        {
+          id: 7200,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 72,
+            issue: null,
+            branch: 'task/72-slug',
+            mr: null,
+            qa: null,
+            review: null,
+            verify: 'stray top-level value',
+            extra_mrs: 'still undecided',
+            dispatches: [
+              {
+                seq: 1,
+                role: 'coder',
+                kind: 'initial',
+                model: { family: 'sonnet', id: null },
+                note: 'stray prose',
+                round: 1,
+                aborted: 'parked by user before any action; re-dispatch reviewer verification on resume',
+                still_undecided: 'nobody has decided this one',
+              },
+            ],
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-note-72.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--write', '--repair-log', repairLog]);
+      checkEq('e2e --repair --write (decided-key removal): exits 0', result.status, 0);
+      checkOk('e2e --repair --write (decided-key removal): summary counts decided_keys_removed=3 (verify + note + round, never "aborted")', /decided_keys_removed=3/.test(result.stdout), result.stdout);
+      checkEq('e2e --repair --write (decided-key removal): exactly one PUT issued', fake.state.putCount, 1);
+
+      const stored = fake.state.notesByTask.get(72)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkOk('e2e --repair --write (decided-key removal): "note" is gone', !Object.prototype.hasOwnProperty.call(decoded.dispatches[0], 'note'), JSON.stringify(decoded.dispatches[0]));
+      checkOk('e2e --repair --write (decided-key removal): "round" is gone (agent-core Task #507)', !Object.prototype.hasOwnProperty.call(decoded.dispatches[0], 'round'), JSON.stringify(decoded.dispatches[0]));
+      checkOk('e2e --repair --write (decided-key removal): top-level "verify" is gone (agent-core Task #507)', !Object.prototype.hasOwnProperty.call(decoded, 'verify'), JSON.stringify(decoded));
+      checkOk(
+        'e2e --repair --write (decided-key removal): "aborted" carrying a STRING survives a full --repair --write untouched (agent-core Task #507 rework r1 -- the oracle this correction demands)',
+        decoded.dispatches[0].aborted === 'parked by user before any action; re-dispatch reviewer verification on resume',
+        JSON.stringify(decoded.dispatches[0]),
+      );
+      checkOk(
+        'e2e --repair --write (decided-key removal): the UNDECIDED sibling key "still_undecided" survives untouched -- never the blanket prune',
+        decoded.dispatches[0].still_undecided === 'nobody has decided this one',
+        JSON.stringify(decoded.dispatches[0]),
+      );
+      checkOk(
+        'e2e --repair --write (decided-key removal): the UNDECIDED top-level key "extra_mrs" survives untouched -- never the blanket prune',
+        decoded.extra_mrs === 'still undecided',
+        JSON.stringify(decoded),
+      );
+
+      const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
+      checkEq(
+        'e2e --repair --write (decided-key removal): the log records only the two BLANKET removals, never "aborted"',
+        log,
+        [
+          { task: 72, noteId: 7200, path: 'verify', from: 'stray top-level value' },
+          { task: 72, noteId: 7200, path: 'dispatches[0].note', from: 'stray prose' },
+          { task: 72, noteId: 7200, path: 'dispatches[0].round', from: 1 },
+        ],
+      );
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // THE REMOVE-DECIDED-KEY MODE (agent-core Task #507 rework r1) --
+  // end-to-end, through the CLI: explicit --entries AND --key required,
+  // dry-run-by-default, --write applies, a named entry NOT carrying the
+  // key is refused rather than silently no-op'd, a missing seq is a loud
+  // error that still lets a VALID sibling entry on the same report clear.
+  // -----------------------------------------------------------------------
+
+  // Usage errors: --key missing, --key outside the closed vocabulary, no
+  // --entries, and mutual exclusivity with --repair/--fill-decided-model.
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--remove-decided-key', '--entries', '80:1']);
+    checkEq('e2e --remove-decided-key with no --key: usage error, exit 2', result.status, 2);
+    checkOk('e2e --remove-decided-key with no --key: names the requirement', /--key is required/.test(result.stderr), result.stderr);
+  }
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--remove-decided-key', '--key', 'round', '--entries', '80:1']);
+    checkEq('e2e --remove-decided-key with an out-of-vocabulary --key: usage error, exit 2', result.status, 2);
+    checkOk('e2e --remove-decided-key with an out-of-vocabulary --key: names the requirement', /--key is required/.test(result.stderr), result.stderr);
+  }
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--remove-decided-key', '--key', 'aborted']);
+    checkEq('e2e --remove-decided-key with no --entries: usage error, exit 2', result.status, 2);
+    checkOk('e2e --remove-decided-key with no --entries: names the requirement', /--entries is required/.test(result.stderr), result.stderr);
+  }
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--remove-decided-key', '--key', 'aborted', '--entries', '80:1', '--repair']);
+    checkEq('e2e --remove-decided-key + --repair: mutually exclusive, exit 2', result.status, 2);
+    checkOk('e2e --remove-decided-key + --repair: names the conflict', /mutually exclusive/.test(result.stderr), result.stderr);
+  }
+
+  // Dry run: seq 1 carries "aborted" (would be removed), seq 2 does not
+  // carry it at all (named but a refusal, never overwritten/no-op'd).
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 80 }];
+      fake.state.notesByTask.set(80, [
+        {
+          id: 8000,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 80,
+            issue: null,
+            branch: 'task/80-slug',
+            mr: null,
+            dispatches: [
+              { seq: 1, role: 'reviewer', kind: 'rework', model: { family: 'sonnet', id: null }, aborted: true },
+              { seq: 2, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+            ],
+          }),
+        },
+      ]);
+      const removeLog = path.join(WORK_DIR, 'remove-log-dry-80.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--remove-decided-key', '--key', 'aborted', '--entries', '80:1,80:2', '--remove-decided-key-log', removeLog]);
+      checkEq('e2e --remove-decided-key (dry run): exits 1 -- seq 2 is a named not-present refusal', result.status, 1);
+      checkEq('e2e --remove-decided-key (dry run): never issues a PUT', fake.state.putCount, 0);
+      checkOk('e2e --remove-decided-key (dry run): reports one would-remove, seq 2 not_present', /TASK 80: would remove=1 seqs=\[1\] not_present=\[2\] missing=\[\]/.test(result.stdout), result.stdout);
+      checkOk('e2e --remove-decided-key (dry run): names the not-present refusal on stderr', /--entries names seq\(s\) \[2\] whose entry does not carry "aborted"/.test(result.stderr), result.stderr);
+      checkOk('e2e --remove-decided-key (dry run): stated in the summary line', /DRY RUN: nothing was written to GitLab/.test(result.stdout), result.stdout);
+
+      const stored = fake.state.notesByTask.get(80)[0].body;
+      checkOk('e2e --remove-decided-key (dry run): the note body is untouched', stored.includes('"aborted": true'), stored);
+
+      const log = JSON.parse(fs.readFileSync(removeLog, 'utf8'));
+      checkEq('e2e --remove-decided-key (dry run): the log already records the one proposed removal (the safety net)', log, [{ task: 80, noteId: 8000, seq: 1, path: 'dispatches[0].aborted', from: true }]);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // --write: removes "aborted" from seq 1 live, leaves seq 2 and every
+  // other field byte-identical.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 81 }];
+      fake.state.notesByTask.set(81, [
+        {
+          id: 8100,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 81,
+            issue: null,
+            branch: 'task/81-slug',
+            mr: null,
+            dispatches: [
+              { seq: 1, role: 'reviewer', kind: 'rework', model: { family: 'sonnet', id: null }, aborted: 'parked by user before any action; re-dispatch reviewer verification on resume' },
+              { seq: 2, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+            ],
+          }),
+        },
+      ]);
+      const removeLog = path.join(WORK_DIR, 'remove-log-write-81.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--remove-decided-key', '--key', 'aborted', '--entries', '81:1', '--write', '--remove-decided-key-log', removeLog]);
+      checkEq('e2e --remove-decided-key --write: exits 0', result.status, 0);
+      checkOk('e2e --remove-decided-key --write: reports the write', /WROTE TASK 81/.test(result.stdout), result.stdout);
+      checkEq('e2e --remove-decided-key --write: exactly one PUT issued', fake.state.putCount, 1);
+
+      const stored = fake.state.notesByTask.get(81)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkEq(
+        'e2e --remove-decided-key --write: seq 1 has "aborted" removed, seq 2 (not named) byte-identical',
+        decoded.dispatches,
+        [
+          { seq: 1, role: 'reviewer', kind: 'rework', model: { family: 'sonnet', id: null } },
+          { seq: 2, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: null } },
+        ],
+      );
+
+      const log = JSON.parse(fs.readFileSync(removeLog, 'utf8'));
+      checkEq('e2e --remove-decided-key --write: the log records exactly the one removal', log.length, 1);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // A --entries seq that does not exist on the report: reported missing,
+  // exit 1 -- but a VALID sibling seq on the SAME report still removes.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 82 }];
+      fake.state.notesByTask.set(82, [
+        {
+          id: 8200,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 82,
+            issue: null,
+            branch: 'task/82-slug',
+            mr: null,
+            dispatches: [{ seq: 1, role: 'reviewer', kind: 'rework', model: { family: 'sonnet', id: null }, aborted: true }],
+          }),
+        },
+      ]);
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--remove-decided-key', '--key', 'aborted', '--entries', '82:1,82:9', '--write', '--remove-decided-key-log', path.join(WORK_DIR, 'remove-log-missing-82.json')]);
+      checkEq('e2e --remove-decided-key: a missing seq is exit 1', result.status, 1);
+      checkOk('e2e --remove-decided-key: names the missing seq', /--entries names seq\(s\) \[9\]/.test(result.stderr), result.stderr);
+      checkOk('e2e --remove-decided-key: the valid sibling entry still removes', /WROTE TASK 82/.test(result.stdout), result.stdout);
+
+      const stored = fake.state.notesByTask.get(82)[0].body;
+      checkOk('e2e --remove-decided-key: seq 1 actually had "aborted" removed despite the missing sibling', !stored.includes('"aborted"'), stored);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // Task #495 round 2 (MR !535's OWN review round 2, Architect's decision):
+  // --write must NEVER turn a genuine code.commits/code.files_changed:null
+  // into a plausible-looking 0 -- exactly the #487 (commit 31db9f5) mistake
+  // reopened at the repair layer -- while a SIBLING zero-fillable field
+  // (loc_added) on the SAME code object still gets repaired and written.
+  // This test FAILS against the round-1 code (367ef3a/04c73c0), which wrote
+  // commits/files_changed as 0 here.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 54 }];
+      fake.state.notesByTask.set(54, [
+        {
+          id: 5400,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 54,
+            issue: null,
+            branch: 'task/54-slug',
+            mr: null,
+            qa: null,
+            review: null,
+            dispatches: [],
+            code: { commits: null, files_changed: null, loc_added: null, loc_removed: 0, modules: [], tests_added: 0 },
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-code-null-54.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--write', '--repair-log', repairLog]);
+      checkEq('e2e --repair --write (code.commits/files_changed:null, Task #495 round 2): exits 0', result.status, 0);
+      checkEq('e2e --repair --write (code.commits/files_changed:null): exactly one PUT issued (loc_added still repaired)', fake.state.putCount, 1);
+      checkOk(
+        'e2e --repair --write (code.commits/files_changed:null): the per-Task line counts both under unrepaired, one under repaired',
+        /TASK 54: repaired=1 .*unrepaired=2/.test(result.stdout),
+        result.stdout,
+      );
+      checkOk(
+        'e2e --repair --write (code.commits/files_changed:null): commits named with a reason citing #487',
+        /UNREPAIRED task #54: code\.commits = null \(code\.commits is null.*#487/.test(result.stdout),
+        result.stdout,
+      );
+      checkOk(
+        'e2e --repair --write (code.commits/files_changed:null): files_changed named with a reason citing #487',
+        /UNREPAIRED task #54: code\.files_changed = null \(code\.files_changed is null.*#487/.test(result.stdout),
+        result.stdout,
+      );
+
+      const stored = fake.state.notesByTask.get(54)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkEq(
+        'e2e --repair --write (code.commits/files_changed:null): comes out of --write STILL null, loc_added zeroed alongside',
+        decoded.code,
+        { commits: null, files_changed: null, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 },
+      );
+
+      const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
+      checkEq('e2e --repair --write (code.commits/files_changed:null): the log records only the actual write (loc_added), never the two declines', log.map((e) => e.path), ['code.loc_added']);
     } finally {
       await fake.close();
     }
@@ -1004,6 +2091,170 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------
+  // THE FILL-DECIDED-MODEL MODE (agent-core Task #507) -- end-to-end,
+  // through the CLI: explicit --entries required, dry-run-by-default,
+  // --write applies AND appends the corrections[] entry, a not-null named
+  // model is refused rather than overwritten, a missing seq is a loud
+  // error that still lets a VALID sibling entry on the same report fill.
+  // -----------------------------------------------------------------------
+
+  // Usage errors: no --entries at all, and mutual exclusivity with --repair.
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--fill-decided-model']);
+    checkEq('e2e --fill-decided-model with no --entries: usage error, exit 2', result.status, 2);
+    checkOk('e2e --fill-decided-model with no --entries: names the requirement', /--entries is required/.test(result.stderr), result.stderr);
+  }
+  {
+    const result = await runCli(['--host', 'http://127.0.0.1:1', '--project', PROJECT, '--fill-decided-model', '--entries', '70:1', '--repair']);
+    checkEq('e2e --fill-decided-model + --repair: mutually exclusive, exit 2', result.status, 2);
+    checkOk('e2e --fill-decided-model + --repair: names the conflict', /mutually exclusive/.test(result.stderr), result.stderr);
+  }
+
+  // Dry run: seq 1 holds a genuine null model (would be filled), seq 2
+  // already carries a real family (named but refused, never overwritten).
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 70 }];
+      fake.state.notesByTask.set(70, [
+        {
+          id: 7000,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 70,
+            issue: null,
+            branch: 'task/70-slug',
+            mr: null,
+            dispatches: [
+              { seq: 1, role: 'coder', kind: 'initial', model: null },
+              { seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'opus', id: null } },
+            ],
+          }),
+        },
+      ]);
+      const fillLog = path.join(WORK_DIR, 'fill-log-dry-70.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fill-decided-model', '--entries', '70:1,70:2', '--fill-decided-model-log', fillLog]);
+      checkEq('e2e --fill-decided-model (dry run): exits 1 -- seq 2 is a named not-null refusal', result.status, 1);
+      checkEq('e2e --fill-decided-model (dry run): never issues a PUT', fake.state.putCount, 0);
+      checkOk('e2e --fill-decided-model (dry run): reports one would-fill, seq 2 not_null', /TASK 70: would fill=1 seqs=\[1\] not_null=\[2\] missing=\[\]/.test(result.stdout), result.stdout);
+      checkOk('e2e --fill-decided-model (dry run): names the not-null refusal on stderr', /--entries names seq\(s\) \[2\] whose dispatches\[\]\.model is NOT null/.test(result.stderr), result.stderr);
+      checkOk('e2e --fill-decided-model (dry run): stated in the summary line', /DRY RUN: nothing was written to GitLab/.test(result.stdout), result.stdout);
+
+      const stored = fake.state.notesByTask.get(70)[0].body;
+      checkOk('e2e --fill-decided-model (dry run): the note body is untouched', stored.includes('"model": null'), stored);
+
+      const log = JSON.parse(fs.readFileSync(fillLog, 'utf8'));
+      checkEq('e2e --fill-decided-model (dry run): the log already records the one proposed fill (the safety net)', log.length, 1);
+      checkEq('e2e --fill-decided-model (dry run): the log entry names the decided replacement value', log[0].to, { family: 'sonnet', id: null });
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // --write: fills seq 1 live, and appends exactly one corrections[] entry
+  // whose reason states this was SET BY DECISION, never measured.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 71 }];
+      fake.state.notesByTask.set(71, [
+        {
+          id: 7100,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 71,
+            issue: null,
+            branch: 'task/71-slug',
+            mr: null,
+            dispatches: [
+              { seq: 1, role: 'tech-writer', kind: 'initial', model: null },
+              { seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: null } },
+            ],
+          }),
+        },
+      ]);
+      const fillLog = path.join(WORK_DIR, 'fill-log-write-71.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fill-decided-model', '--entries', '71:1', '--write', '--fill-decided-model-log', fillLog]);
+      checkEq('e2e --fill-decided-model --write: exits 0', result.status, 0);
+      checkOk('e2e --fill-decided-model --write: reports the write', /WROTE TASK 71/.test(result.stdout), result.stdout);
+      checkEq('e2e --fill-decided-model --write: exactly one PUT issued', fake.state.putCount, 1);
+
+      const stored = fake.state.notesByTask.get(71)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkEq(
+        'e2e --fill-decided-model --write: seq 1 filled with the decided value, seq 2 (not named) byte-identical',
+        decoded.dispatches,
+        [
+          { seq: 1, role: 'tech-writer', kind: 'initial', model: { family: 'sonnet', id: null } },
+          { seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: null } },
+        ],
+      );
+      checkEq('e2e --fill-decided-model --write: exactly one corrections[] entry appended', decoded.corrections.length, 1);
+      checkEq('e2e --fill-decided-model --write: the correction names the filled field with from/to', decoded.corrections[0].fields, { 'dispatches[0].model': { from: null, to: { family: 'sonnet', id: null } } });
+      checkOk(
+        'e2e --fill-decided-model --write: the correction reason states this was SET BY DECISION, never measured',
+        /set by user decision/.test(decoded.corrections[0].reason) && /not measured/.test(decoded.corrections[0].reason),
+        decoded.corrections[0].reason,
+      );
+      checkOk('e2e --fill-decided-model --write: the correction carries an "at" timestamp', typeof decoded.corrections[0].at === 'string' && decoded.corrections[0].at.length > 0);
+
+      const log = JSON.parse(fs.readFileSync(fillLog, 'utf8'));
+      checkEq('e2e --fill-decided-model --write: the log records exactly the one fill', log.length, 1);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // A --entries seq that does not exist on the report: reported missing,
+  // exit 1 -- but a VALID sibling seq on the SAME report still fills.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 73 }];
+      fake.state.notesByTask.set(73, [
+        {
+          id: 7300,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 73,
+            issue: null,
+            branch: 'task/73-slug',
+            mr: null,
+            dispatches: [{ seq: 1, role: 'coder', kind: 'initial', model: null }],
+          }),
+        },
+      ]);
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fill-decided-model', '--entries', '73:1,73:9', '--write', '--fill-decided-model-log', path.join(WORK_DIR, 'fill-log-missing-73.json')]);
+      checkEq('e2e --fill-decided-model: a missing seq is exit 1', result.status, 1);
+      checkOk('e2e --fill-decided-model: names the missing seq', /--entries names seq\(s\) \[9\]/.test(result.stderr), result.stderr);
+      checkOk('e2e --fill-decided-model: the valid sibling entry still fills', /WROTE TASK 73/.test(result.stdout), result.stdout);
+
+      const stored = fake.state.notesByTask.get(73)[0].body;
+      checkOk('e2e --fill-decided-model: seq 1 was actually filled despite the missing sibling', stored.includes('"family": "sonnet"'), stored);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // A Task named in --entries with no finalized report at all.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 74 }];
+      fake.state.notesByTask.set(74, []);
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fill-decided-model', '--entries', '74:1', '--fill-decided-model-log', path.join(WORK_DIR, 'fill-log-noreport-74.json')]);
+      checkEq('e2e --fill-decided-model: a Task with no report at all is exit 1', result.status, 1);
+      checkOk('e2e --fill-decided-model: names the Task with no report found', /task #74: named in --entries but no finalized kekrop-task-report\/1 report was found/.test(result.stderr), result.stderr);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // -----------------------------------------------------------------------
   // #454 stage 2: the baseline mechanism -- default-on filtering, --full,
   // --dump-baseline, and a malformed baseline file being a hard error.
   // -----------------------------------------------------------------------
@@ -1136,6 +2387,279 @@ async function main() {
     }
   }
 
+  // -----------------------------------------------------------------------
+  // THE REPAIR MODE'S FURTHER WIDENING (agent-core Task #500): review
+  // presence and pipelines[].kind's closed master->branch decode, end to
+  // end through the CLI. Both fail against pre-#500 code (no such repair
+  // exists there at all -- review stays absent, pipelines[].kind stays
+  // "master").
+  // -----------------------------------------------------------------------
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 70 }];
+      fake.state.notesByTask.set(70, [
+        {
+          id: 7000,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 70,
+            issue: null,
+            branch: 'task/70-slug',
+            mr: null,
+            qa: null,
+            dispatches: [],
+            pipelines: [
+              { id: 1, kind: 'master', status: 'success', seconds: 12 },
+              { id: 2, kind: 'mr', status: 'success', seconds: 8 },
+            ],
+          }),
+        },
+      ]);
+      const repairLog = path.join(WORK_DIR, 'repair-log-widened2-70.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--write', '--repair-log', repairLog]);
+      checkEq('e2e --repair --write (Task #500 widening): exits 0', result.status, 0);
+      checkOk(
+        'e2e --repair --write (Task #500 widening): summary counts review_added/pipeline_kind_repaired',
+        /review_added=1 code_fields_repaired=0 by_severity_folded=0/.test(result.stdout) && /pipeline_kind_repaired=1/.test(result.stdout),
+        result.stdout,
+      );
+
+      const stored = fake.state.notesByTask.get(70)[0].body;
+      const fence = extractJsonFence(stored);
+      const decoded = JSON.parse(normalizeLF(fence.jsonText));
+      checkEq('e2e --repair --write (Task #500 widening): review added as null', decoded.review, null);
+      checkEq('e2e --repair --write (Task #500 widening): pipelines[0].kind master -> branch', decoded.pipelines[0].kind, 'branch');
+      checkEq('e2e --repair --write (Task #500 widening): pipelines[1].kind (mr) untouched', decoded.pipelines[1].kind, 'mr');
+
+      const log = JSON.parse(fs.readFileSync(repairLog, 'utf8'));
+      checkEq(
+        'e2e --repair --write (Task #500 widening): the log records both changes',
+        log.map((e) => e.path).sort(),
+        ['pipelines[0].kind', 'review'].sort(),
+      );
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // An unrecognized pipelines[].kind value is reported unrepaired, never
+  // guessed at -- the closed-vocabulary discipline this whole file enforces
+  // everywhere else.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 71 }];
+      fake.state.notesByTask.set(71, [
+        {
+          id: 7100,
+          body: noteBody({
+            schema: 'kekrop-task-report/1',
+            draft: false,
+            task: 71,
+            issue: null,
+            branch: 'task/71-slug',
+            mr: null,
+            qa: null,
+            review: null,
+            dispatches: [],
+            pipelines: [{ id: 1, kind: 'nightly', status: 'success', seconds: 3 }],
+          }),
+        },
+      ]);
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--repair', '--repair-log', path.join(WORK_DIR, 'repair-log-71.json')]);
+      checkEq('e2e --repair (unrecognized pipelines[].kind): exits 0 -- a decline is never a failure', result.status, 0);
+      checkOk(
+        'e2e --repair (unrecognized pipelines[].kind): reported unrepaired, with a reason',
+        /UNREPAIRED task #71: pipelines\[0\]\.kind = "nightly" \(unrecognized pipelines\[\]\.kind/.test(result.stdout),
+        result.stdout,
+      );
+      checkEq('e2e --repair (unrecognized pipelines[].kind): never issues a PUT', fake.state.putCount, 0);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // THE LEGACY-FENCE MODE (--fix-legacy-fence, agent-core Task #500) --
+  // end to end through the CLI. A pre-#350 report note fences its JSON
+  // under the schema name itself (```kekrop-task-report/1) instead of
+  // ```json -- invisible to the ordinary sweep/--repair discovery, which is
+  // exactly why `inventory-report-gaps.cjs` buckets it as a DISCOVERY-level
+  // gap. Fails against pre-#500 code (no such mode exists there at all).
+  // -----------------------------------------------------------------------
+  function legacyFenceBody(jsonObj, prose = 'Some human-readable summary.') {
+    const jsonText = JSON.stringify(jsonObj, null, 2);
+    return `${prose}\n\n\`\`\`kekrop-task-report/1\n${jsonText}\n\`\`\`\n`;
+  }
+
+  // Dry run: reports what it would rewrite, issues no PUT, but the log (the
+  // safety net) is still written.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 80 }];
+      const original = {
+        schema: 'kekrop-task-report/1',
+        draft: false,
+        task: 80,
+        issue: 1,
+        branch: 'task/80-slug',
+        mr: 8,
+        dispatches: [{ seq: 1, role: 'coder', kind: 'initial', model: 'sonnet', tokens: 1000 }],
+      };
+      const body = legacyFenceBody(original);
+      fake.state.notesByTask.set(80, [{ id: 8000, body }]);
+      const legacyLog = path.join(WORK_DIR, 'legacy-fence-dry-80.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fix-legacy-fence', '--fix-legacy-fence-log', legacyLog]);
+      checkEq('e2e --fix-legacy-fence (dry run): exits 0', result.status, 0);
+      checkEq('e2e --fix-legacy-fence (dry run): never issues a PUT', fake.state.putCount, 0);
+      checkOk(
+        'e2e --fix-legacy-fence (dry run): reports what it would rewrite',
+        /TASK 80: would rewrite fence tag "```kekrop-task-report\/1" -> "```json"/.test(result.stdout),
+        result.stdout,
+      );
+      checkOk('e2e --fix-legacy-fence (dry run): the note body is untouched', fake.state.notesByTask.get(80)[0].body === body);
+
+      const log = JSON.parse(fs.readFileSync(legacyLog, 'utf8'));
+      checkEq('e2e --fix-legacy-fence (dry run): the log already records the proposed fix', log, [{ task: 80, noteId: 8000, from_tag: 'kekrop-task-report/1', to_tag: 'json' }]);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // --write: the fence tag is rewritten, the JSON content survives
+  // byte-for-byte (never reparsed-and-reserialized -- proven by preserving
+  // the exact same key order and whitespace JSON.stringify would not
+  // reproduce identically on its own from an object with a bare-string
+  // model), and everything outside the fence survives untouched too.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 81 }];
+      const original = {
+        schema: 'kekrop-task-report/1',
+        draft: false,
+        task: 81,
+        issue: 1,
+        branch: 'task/81-slug',
+        mr: 9,
+        dispatches: [{ seq: 1, role: 'coder', kind: 'initial', model: 'sonnet', tokens: 1000 }],
+      };
+      const body = legacyFenceBody(original, 'Some human-readable summary.\n\n| task | branch | MR | result |\n|---|---|---|---|\n| #81 | `task/81-slug` | !9 | merged |');
+      fake.state.notesByTask.set(81, [{ id: 8100, body }]);
+      const legacyLog = path.join(WORK_DIR, 'legacy-fence-write-81.json');
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fix-legacy-fence', '--write', '--fix-legacy-fence-log', legacyLog]);
+      checkEq('e2e --fix-legacy-fence --write: exits 0', result.status, 0);
+      checkEq('e2e --fix-legacy-fence --write: exactly one PUT issued', fake.state.putCount, 1);
+      checkOk('e2e --fix-legacy-fence --write: reports the write', /WROTE TASK 81/.test(result.stdout), result.stdout);
+
+      const stored = fake.state.notesByTask.get(81)[0].body;
+      checkOk('e2e --fix-legacy-fence --write: the new fence is tagged json', stored.includes('```json\n'), stored);
+      checkOk('e2e --fix-legacy-fence --write: the legacy tag is gone', !stored.includes('```kekrop-task-report/1'), stored);
+
+      const fence = extractJsonFence(stored);
+      checkOk('e2e --fix-legacy-fence --write: now discoverable by the ordinary ```json fence extractor', Boolean(fence));
+      const decoded = JSON.parse(fence.jsonText);
+      checkEq('e2e --fix-legacy-fence --write: the JSON content is byte-for-byte unchanged (still the legacy bare-string model)', decoded, original);
+
+      checkOk(
+        'e2e --fix-legacy-fence --write: the human-readable table above the fence survives untouched',
+        stored.includes('| #81 |') && stored.includes('merged'),
+        stored,
+      );
+
+      const log = JSON.parse(fs.readFileSync(legacyLog, 'utf8'));
+      checkEq('e2e --fix-legacy-fence --write: the log records exactly the one fix', log, [{ task: 81, noteId: 8100, from_tag: 'kekrop-task-report/1', to_tag: 'json' }]);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // An unrecognized legacy tag (never seen in this closed vocabulary) is
+  // reported, never guessed at or silently rewritten.
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [{ iid: 82 }];
+      const body = legacyFenceBody({ schema: 'kekrop-task-report/1', draft: false, task: 82, dispatches: [] })
+        .replace('```kekrop-task-report/1', '```some-other-legacy-tag');
+      fake.state.notesByTask.set(82, [{ id: 8200, body }]);
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--fix-legacy-fence', '--fix-legacy-fence-log', path.join(WORK_DIR, 'legacy-fence-82.json')]);
+      checkEq('e2e --fix-legacy-fence (unrecognized tag): exits 1 -- a discovery error, not a silent skip', result.status, 1);
+      checkOk(
+        'e2e --fix-legacy-fence (unrecognized tag): names the tag and the closed vocabulary',
+        /not in the closed decode vocabulary/.test(result.stderr) && /some-other-legacy-tag/.test(result.stderr),
+        result.stderr,
+      );
+      checkEq('e2e --fix-legacy-fence (unrecognized tag): never issues a PUT', fake.state.putCount, 0);
+    } finally {
+      await fake.close();
+    }
+  }
+
+  // --fix-legacy-fence combined with --repair is refused outright, the same
+  // way --check + --write already is.
+  {
+    const result = await runCli(['--host', 'http://example.invalid', '--project', 'x', '--fix-legacy-fence', '--repair']);
+    checkEq('--fix-legacy-fence + --repair: exits 2 (usage error)', result.status, 2);
+    checkOk(
+      '--fix-legacy-fence + --repair: error names the conflict',
+      /mutually exclusive/i.test(result.stderr) && /--fix-legacy-fence/.test(result.stderr),
+      result.stderr,
+    );
+  }
+
+  // ===========================================================================
+  // CLI E2E — the default --log location (Task #533). A plain invocation of
+  // the ordinary sweep (no --log) run with the repository ROOT as cwd — the
+  // exact shape this script's own Usage block documents (`node
+  // tooling/report-schema-normalize.cjs ...`) — must NOT write
+  // report-schema-normalize.log.json into the working tree any more; it
+  // must land in a fresh directory outside it (core/field-notes.md §13,
+  // Task #529). Proven against the REAL CLI entry point (a spawned
+  // subprocess), never against a unit check of the default-resolution
+  // helper in isolation. Zero fake Tasks is enough: the sweep's own final
+  // `fs.writeFileSync(args.log, ...)` runs unconditionally once discovery
+  // succeeds, whether or not any report actually needed pruning.
+  // ===========================================================================
+  {
+    const fake = await startFakeGitlab();
+    try {
+      fake.state.tasks = [];
+      const legacyLog = path.join(REPO_ROOT, 'report-schema-normalize.log.json');
+      try { fs.unlinkSync(legacyLog); } catch (e) { /* fine — it shouldn't exist */ }
+
+      const result = await runCli(['--host', fake.baseUrl, '--project', PROJECT], { cwd: REPO_ROOT });
+
+      checkEq('default --log: plain sweep (no --log) exits 0 (zero Tasks, nothing to prune)', result.status, 0);
+      checkOk(
+        'default --log: does NOT write the old repo-root-relative report-schema-normalize.log.json (Task #533)',
+        !fs.existsSync(legacyLog),
+        legacyLog,
+      );
+
+      const m = /log=(.+)$/m.exec(result.stdout);
+      checkOk('default --log: stdout names the actual path this run wrote to', Boolean(m), result.stdout);
+      if (m) {
+        const wrote = m[1].trim();
+        checkOk('default --log: the reported path actually exists', fs.existsSync(wrote), wrote);
+        checkOk(
+          'default --log: the reported path is OUTSIDE the repository working tree',
+          !isInsideRepoRoot(wrote),
+          wrote,
+        );
+        // Best-effort cleanup of the script's own scratch directory —
+        // never asserted on, since a leftover OS-temp dir is not this
+        // test's own failure mode.
+        try { fs.rmSync(path.dirname(wrote), { recursive: true, force: true }); } catch (e) { /* best-effort */ }
+      }
+    } finally {
+      await fake.close();
+    }
+  }
+
   console.log('');
   console.log(`${failCount === 0 ? 'OK' : 'FAIL'}: ${failCount} failing case(s)`);
   process.exit(failCount > 0 ? 1 : 0);
@@ -1152,5 +2676,5 @@ node --check "$RUNNER" || {
   exit 1
 }
 
-TARGET_PATH="$TARGET" SCHEMA_PATH="$SCHEMA_FILE" WORK_DIR="$WORK_DIR" node "$RUNNER" &&
+TARGET_PATH="$TARGET" WORK_DIR="$WORK_DIR" node "$RUNNER" &&
   echo "OK: report-schema-normalize.cjs: all cases passed"

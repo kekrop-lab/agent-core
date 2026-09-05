@@ -135,13 +135,18 @@
  *   1. A path-scoped match cannot find a claim that names a script with NO
  *      path at all. This script's own sweep is immune to that SPECIFIC
  *      failure (it globs every file under `tooling/`/`scripts/` by
- *      directory, never by name), but the analogous blind spot still exists
- *      one level up: a script that reaches the API only through a
- *      same-directory helper it `require()`s/sources BY NAME, with no
- *      "api/v4"/"PRIVATE-TOKEN"/`https?.request(`/`fetch(` text in the
- *      calling file itself, is invisible to this sweep — it would need its
- *      own declared entry naming the helper, not the caller, and nothing
- *      here catches a caller that silently omits that entry.
+ *      directory, never by name). The ONE-LEVEL-UP blind spot this bullet
+ *      used to describe — a script that reaches the API only through a
+ *      same-directory helper it `require()`s, with none of the four literal
+ *      signals in the calling file's own text — is CLOSED, not merely
+ *      documented, by the require-graph walk in "INDIRECT REACH VIA
+ *      require()" below (Task #506, measured empirically against
+ *      `tooling/repair-502-token-splits.cjs`: it reaches GitLab only via
+ *      `require(path.join(__dirname, 'mcp-gitlab', 'gitlab.cjs'))`, with
+ *      none of the four literal signals anywhere in its own source, and the
+ *      pre-#506 version of this checker reported it clean). That walk has
+ *      its own, separately documented limits — it is not a general JS
+ *      analyzer either.
  *   2. This checker cannot tell CODE from COMMENT any more than #444's own
  *      detector could tell PROVENANCE from a live, tense-bearing claim — a
  *      file whose ONLY match is inside a comment describing another script,
@@ -163,6 +168,72 @@
  *      every real call site in this tree keeps the literal `/api/v4` prefix
  *      or `PRIVATE-TOKEN` header name intact in source), but nothing here
  *      would catch it if one started to.
+ *
+ * INDIRECT REACH VIA require() (Task #506) — WHAT IT RESOLVES, AND WHERE IT
+ * DELIBERATELY REFUSES INSTEAD OF GUESSING. A root-level `tooling/*.cjs` or
+ * `scripts/*.cjs` candidate that does NOT trip the four literal signals
+ * above in its own text is not, on that basis alone, reported clean any
+ * more. Its own `require(...)` calls are walked, breadth-first, following
+ * ONLY two statically-resolvable shapes — exactly the two idioms this
+ * repository's own `.cjs` files actually use (verified against every
+ * current root-level candidate, Task #506):
+ *   - a literal string `require('./relative/path')` / `require('../relative/
+ *     path')`, resolved relative to the requiring file's own directory;
+ *   - `require(path.join(__dirname, 'seg1', 'seg2', ...))`, every segment
+ *     after `__dirname` a literal string (`tooling/repair-502-token-
+ *     splits.cjs`'s own shape: `require(path.join(__dirname, 'mcp-gitlab',
+ *     'gitlab.cjs'))`).
+ * Node's own built-in modules (matched against `require('module')
+ * .builtinModules`, never a hand-maintained list that could go stale) are
+ * recognized and skipped — they are not local files to walk into. Each
+ * resolved target file is read and checked against the SAME four-signal
+ * regex used above (`API_SIGNAL_RE`); a hit anywhere in the reachable graph
+ * means the CANDIDATE reaches the API, exactly as if the text had been in
+ * its own source (this is what actually catches `repair-502-token-
+ * splits.cjs`: it never mentions "PRIVATE-TOKEN"/"api/v4" itself, but the
+ * `gitlab.cjs` file two hops away does). This is a TRANSITIVE walk, not a
+ * single hop, on purpose — the Task's own instruction: a future helper that
+ * itself only wraps `gitlab.cjs` (no literal signal of its own either) and
+ * is in turn required by a caller must still be caught, not just today's
+ * two direct-require scripts. A `require()` occurrence written only as
+ * illustrative prose inside a block comment or a line comment does not feed
+ * this walk — comments are stripped before it runs (a narrower,
+ * purpose-built comment/string skip, not a full JS tokenizer) specifically
+ * because this repository's own `.cjs` headers illustrate the `require('./
+ * <name>')` shape in prose (`tooling/check-hooks-wired.cjs`'s own header is
+ * the measured case) and a raw-text scan over that prose would misreport an
+ * unrelated file as reaching an unresolvable target.
+ *   THE REFUSAL, NOT A SILENT "NOT REACHING" (the Task's own explicit
+ *   requirement — never present "found nothing" and "cannot tell" as the
+ *   same output, the identical discipline `tooling/hooks/push-credential-
+ *   guard.cjs`'s own header states for its inability to see through
+ *   shell-variable expansion): a `require(...)` call whose argument is
+ *   anything else — a bare, non-relative, non-builtin specifier; a
+ *   `path.join(...)` whose first argument is not `__dirname` or whose later
+ *   arguments are not all string literals; a template literal; string
+ *   concatenation; a variable — or a resolved target that does not exist on
+ *   disk under any of the extensions this tree actually uses (exact path,
+ *   `.cjs`, `.js`, or an `index.cjs`/`index.js` inside it), makes the WHOLE
+ *   candidate's reach UNDECIDED, not clean. This checker reports that as its
+ *   own loud `unresolvable_require_target` finding — a FOUND line and a
+ *   non-zero exit, same severity as every other finding here — rather than
+ *   quietly falling through to "not an API-reaching script". Full transitive
+ *   analysis of arbitrary JavaScript is not decidable in general and this
+ *   Task does not attempt it (this repository's own `push-credential-
+ *   guard.cjs` states the identical limit for shell-variable expansion); the
+ *   one property this walk actually guarantees is that it never mistakes
+ *   "I could not resolve this" for "there is nothing here". Two further,
+ *   explicitly UNCLOSED limits, stated rather than left implicit:
+ *   - A `.sh` script that `source`s or dot-includes another script by name
+ *     is not walked at all — this indirection is Node-`require()`-specific,
+ *     by the Task's own framing (the two measured scripts are both `.cjs`);
+ *     a shell-level indirection of the same shape remains exactly as
+ *     invisible as bullet 1 above already states for the direct-text case.
+ *   - The walk trusts `fs.existsSync`/`fs.readFileSync` against THIS run's
+ *     own `--repo-root`; it does not re-verify that a resolved target is
+ *     itself still reachable from `tooling/`/`scripts/` under version
+ *     control (a working-tree-only file would resolve and read the same as
+ *     a committed one).
  *
  * WHAT THIS SCRIPT DOES NOT VERIFY (stated once here rather than implied by
  * omission — the same discipline #438 requires of the hook, and #340's own
@@ -204,6 +275,11 @@
 
 const fs = require('fs');
 const path = require('path');
+// Node's own live builtin-module list — never a hand-maintained copy that
+// could go stale as Node itself gains/renames builtins (Task #506's own
+// require()-graph walk needs to tell "this is a local file to walk into"
+// from "this is a core module, stop here" without guessing).
+const BUILTIN_MODULES = new Set(require('module').builtinModules);
 
 function usage() {
   const src = fs.readFileSync(__filename, 'utf8');
@@ -267,17 +343,379 @@ function listCandidateFiles(repoRoot) {
   return out.sort();
 }
 
+/* ---------------------------------------------------------------------- *
+ * INDIRECT REACH — the require() graph walk (Task #506). See this file's
+ * own header, "INDIRECT REACH VIA require()", for the full model and its
+ * stated limits. Everything below is deliberately narrow: it resolves
+ * exactly the two require() shapes this repository's own .cjs files use,
+ * and refuses (never guesses) on anything else.
+ * ---------------------------------------------------------------------- */
+
 /**
- * Pure core: given every candidate's own text (relPath -> content), returns
- * the relPaths that actually trip the API signal — i.e. the REAL,
- * mechanically-observed set this checker declares against.
+ * Strips block comments and line comments from `text`, leaving string and
+ * template-literal CONTENT byte-for-byte untouched (a require() call's own
+ * string argument must survive intact for `findRequireArgs` below to read
+ * the real path out of it). A "//" or "/*" occurring INSIDE a string is
+ * correctly recognized as ordinary string content, not a comment start —
+ * this function still has to track string state to get THAT right, it just
+ * never blanks what it tracks. Not a JS tokenizer — it does not understand
+ * regex literals, so a regex containing "//" adjacent characters could in
+ * principle confuse it; none of this tree's current root-level .cjs files
+ * do that (verified, Task #506). Used ONLY by the require()-graph walk
+ * below — the pre-existing direct API_SIGNAL_RE sweep is intentionally left
+ * scanning raw text, unchanged (its own blind spot #2 is a stated, accepted
+ * cost, not something this Task's scope reopens).
  */
-function detectApiReaching(fileTexts) {
-  const found = [];
-  for (const [relPath, text] of fileTexts) {
-    if (API_SIGNAL_RE.test(text)) found.push(relPath);
+function stripComments(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    const two = text.slice(i, i + 2);
+    if (two === '//') {
+      while (i < n && text[i] !== '\n') i++;
+      continue;
+    }
+    if (two === '/*') {
+      i += 2;
+      const close = text.indexOf('*/', i);
+      i = close === -1 ? n : close + 2;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      out += ch;
+      i++;
+      while (i < n) {
+        if (text[i] === '\\') {
+          out += text.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        out += text[i];
+        if (text[i] === ch) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
   }
-  return found.sort();
+  return out;
+}
+
+/**
+ * Given text starting AT an opening '(' (index openIdx), returns the
+ * substring between it and its matching ')' (balanced, string-aware), plus
+ * the index just past that ')'. Returns argText: null if never closed
+ * (malformed/truncated source — the caller treats that as unresolvable).
+ */
+function extractBalancedParenArg(text, openIdx) {
+  let depth = 0;
+  let inString = null;
+  for (let i = openIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') {
+        i++;
+        continue;
+      }
+      if (ch === inString) inString = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inString = ch;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return { argText: text.slice(openIdx + 1, i), endIdx: i + 1 };
+      }
+    }
+  }
+  return { argText: null, endIdx: text.length };
+}
+
+/**
+ * Every REAL `require(...)` call's own raw argument text, found in
+ * (already comment-stripped) `text`. A single string-aware pass, on
+ * purpose: a plain `/\brequire\s*\(/g` regex over the whole text cannot
+ * tell "require(" written as actual code apart from that same substring
+ * sitting inside an unrelated string value elsewhere in the file — this
+ * repository's own measured case (Task #506): `tooling/check-hooks-
+ * wired.cjs` builds a real, non-require-related error message containing
+ * the literal text "require()d" inside a template literal. Tracking string
+ * state while scanning means a "require(" byte sequence encountered while
+ * `inString` is set is walked over as ordinary string content and never
+ * treated as a call site, while a genuine `require(...)` call — including
+ * one whose own argument is itself a string — is still matched correctly.
+ */
+function findRequireArgs(text) {
+  const results = [];
+  let i = 0;
+  const n = text.length;
+  let inString = null;
+  while (i < n) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === inString) inString = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inString = ch;
+      i++;
+      continue;
+    }
+    if (text.startsWith('require', i) && (i === 0 || !/[A-Za-z0-9_$]/.test(text[i - 1]))) {
+      let j = i + 'require'.length;
+      while (j < n && /\s/.test(text[j])) j++;
+      if (text[j] === '(') {
+        const { argText, endIdx } = extractBalancedParenArg(text, j);
+        if (argText !== null) results.push(argText);
+        i = argText !== null ? endIdx : j + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return results;
+}
+
+/** Splits `text` on top-level commas only (never inside nested (), [], {}
+ * or a string) — used to pull apart `path.join(__dirname, 'a', 'b')`'s own
+ * argument list. */
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depth = 0;
+  let inString = null;
+  let current = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      current += ch;
+      if (ch === '\\') {
+        i++;
+        if (i < text.length) current += text[i];
+        continue;
+      }
+      if (ch === inString) inString = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inString = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth++;
+      current += ch;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      depth--;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim() !== '') parts.push(current);
+  return parts;
+}
+
+const STRING_LITERAL_RE = /^(['"])((?:[^\\]|\\.)*?)\1$/;
+
+/**
+ * Classifies one require() argument's raw text into exactly one of:
+ *   { kind: 'literal', value } — a plain quoted string;
+ *   { kind: 'dirnameJoin', segments } — path.join(__dirname, 'a', 'b', ...)
+ *     with every segment after __dirname a string literal;
+ *   { kind: 'ambiguous', detail } — anything else this walk cannot resolve.
+ */
+function classifyRequireArg(rawArgText) {
+  const argText = rawArgText.trim().replace(/,\s*$/, '');
+  const literalMatch = argText.match(STRING_LITERAL_RE);
+  if (literalMatch) return { kind: 'literal', value: literalMatch[2] };
+
+  const joinMatch = argText.match(/^path\.join\(([\s\S]*)\)$/);
+  if (joinMatch) {
+    const parts = splitTopLevelCommas(joinMatch[1])
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
+    if (parts.length === 0 || parts[0] !== '__dirname') {
+      return {
+        kind: 'ambiguous',
+        detail: `path.join(...) does not start with __dirname: "${parts[0] || '(empty)'}"`,
+      };
+    }
+    const segments = [];
+    for (const p of parts.slice(1)) {
+      const sm = p.match(STRING_LITERAL_RE);
+      if (!sm) {
+        return { kind: 'ambiguous', detail: `path.join(__dirname, ...) argument is not a string literal: "${p}"` };
+      }
+      segments.push(sm[2]);
+    }
+    return { kind: 'dirnameJoin', segments };
+  }
+
+  return {
+    kind: 'ambiguous',
+    detail: `require() argument is neither a string literal nor path.join(__dirname, ...): "${argText.replace(/\s+/g, ' ').slice(0, 120)}"`,
+  };
+}
+
+/** Tries every extension/index shape this tree's own require()s actually
+ * resolve through; returns the first existing FILE path, or null. */
+function resolveWithExtensions(basePath) {
+  const candidates = [
+    basePath,
+    `${basePath}.cjs`,
+    `${basePath}.js`,
+    path.join(basePath, 'index.cjs'),
+    path.join(basePath, 'index.js'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+  }
+  return null;
+}
+
+/**
+ * Resolves one classified require() argument to an absolute local file
+ * path, relative to the file that contains the require() call
+ * (`requiringAbsPath`). Returns { kind: 'builtin' } for a Node core module,
+ * { kind: 'resolved', absPath } on success, or { kind: 'ambiguous', detail }
+ * when this walk cannot determine the target — never silently drops it.
+ */
+function resolveRequireTarget(classified, requiringAbsPath) {
+  if (classified.kind === 'ambiguous') return classified;
+
+  if (classified.kind === 'literal') {
+    const value = classified.value;
+    if (!value.startsWith('.')) {
+      const bare = value.startsWith('node:') ? value.slice(5) : value;
+      if (BUILTIN_MODULES.has(bare)) return { kind: 'builtin' };
+      return {
+        kind: 'ambiguous',
+        detail: `require("${value}") is a bare, non-relative specifier that is not a recognized Node builtin module — this project declares no third-party dependency, so it cannot be resolved to a known local file`,
+      };
+    }
+    const abs = resolveWithExtensions(path.resolve(path.dirname(requiringAbsPath), value));
+    if (!abs) return { kind: 'ambiguous', detail: `require("${value}") does not resolve to an existing file` };
+    return { kind: 'resolved', absPath: abs };
+  }
+
+  // classified.kind === 'dirnameJoin'
+  const abs = resolveWithExtensions(path.resolve(path.dirname(requiringAbsPath), ...classified.segments));
+  if (!abs) {
+    return {
+      kind: 'ambiguous',
+      detail: `require(path.join(__dirname, ${classified.segments.map((s) => JSON.stringify(s)).join(', ')})) does not resolve to an existing file`,
+    };
+  }
+  return { kind: 'resolved', absPath: abs };
+}
+
+/**
+ * Breadth-first walk of the LOCAL require() graph reachable from
+ * `startAbsPath` (the candidate file itself — its own require()s are the
+ * first ones walked; the candidate's OWN text is never re-checked here,
+ * that is the caller's job via API_SIGNAL_RE). Stops and reports a hit the
+ * instant a reached file's own raw text matches API_SIGNAL_RE. Otherwise
+ * exhausts every resolvable file and reports whether the walk stayed fully
+ * resolvable throughout (`ambiguousDetails` empty) or hit an unresolvable
+ * require() somewhere along the way (never silently treated as "clean").
+ */
+function walkRequireGraph(startAbsPath, repoRoot) {
+  const visited = new Set([startAbsPath]);
+  const queue = [startAbsPath];
+  const ambiguousDetails = [];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    let text;
+    try {
+      text = fs.readFileSync(current, 'utf8');
+    } catch (e) {
+      ambiguousDetails.push(`cannot read ${path.relative(repoRoot, current)}: ${e.message}`);
+      continue;
+    }
+    const stripped = stripComments(text);
+    for (const argText of findRequireArgs(stripped)) {
+      const classified = classifyRequireArg(argText);
+      const resolved = resolveRequireTarget(classified, current);
+      if (resolved.kind === 'builtin') continue;
+      if (resolved.kind === 'ambiguous') {
+        ambiguousDetails.push(`${path.relative(repoRoot, current)}: ${resolved.detail}`);
+        continue;
+      }
+      if (visited.has(resolved.absPath)) continue;
+      visited.add(resolved.absPath);
+      let targetText;
+      try {
+        targetText = fs.readFileSync(resolved.absPath, 'utf8');
+      } catch (e) {
+        ambiguousDetails.push(`cannot read ${path.relative(repoRoot, resolved.absPath)}: ${e.message}`);
+        continue;
+      }
+      if (API_SIGNAL_RE.test(targetText)) {
+        return { hit: true, hitVia: path.relative(repoRoot, resolved.absPath), ambiguousDetails: [] };
+      }
+      queue.push(resolved.absPath);
+    }
+  }
+  return { hit: false, hitVia: null, ambiguousDetails };
+}
+
+/**
+ * Pure core: given every candidate's own text (relPath -> content) and the
+ * repo root (needed to walk OUTSIDE the candidate set — e.g. into
+ * `tooling/mcp-gitlab/**`, which carries no declaration obligation of its
+ * own but is where the API signal a candidate indirectly reaches often
+ * actually lives), returns:
+ *   candidatePaths — every relPath that reaches the API, DIRECTLY (its own
+ *     text trips API_SIGNAL_RE) or INDIRECTLY (Task #506: a require()d
+ *     local file, walked transitively, trips it) — the REAL set this
+ *     checker declares against, same role `candidatePaths` always had;
+ *   ambiguous — [{ script, details }] for a candidate that is NOT a
+ *     direct/indirect hit but whose require() graph could not be fully
+ *     resolved either — the "cannot tell" set, reported as its own finding
+ *     by the caller rather than folded into "not reaching" (see this file's
+ *     header, "THE REFUSAL, NOT A SILENT 'NOT REACHING'").
+ */
+function detectApiReaching(fileTexts, repoRoot) {
+  const found = [];
+  const ambiguous = [];
+  for (const [relPath, text] of fileTexts) {
+    if (API_SIGNAL_RE.test(text)) {
+      found.push(relPath);
+      continue;
+    }
+    if (!relPath.endsWith('.cjs')) continue; // require() is a Node/.cjs concept only
+    const startAbsPath = path.join(repoRoot, relPath);
+    const walk = walkRequireGraph(startAbsPath, repoRoot);
+    if (walk.hit) {
+      found.push(relPath);
+    } else if (walk.ambiguousDetails.length > 0) {
+      ambiguous.push({ script: relPath, details: walk.ambiguousDetails });
+    }
+  }
+  return { candidatePaths: found.sort(), ambiguous };
 }
 
 /* ---------------------------------------------------------------------- *
@@ -532,8 +970,19 @@ function main() {
   const allRelPaths = listCandidateFiles(repoRoot);
   const allFiles = allRelPaths.map((relPath) => [relPath, fs.readFileSync(path.join(repoRoot, relPath), 'utf8')]);
 
-  const candidatePaths = detectApiReaching(allFiles);
+  const { candidatePaths, ambiguous } = detectApiReaching(allFiles, repoRoot);
   const findings = compare(manifest.entries, candidatePaths, allFiles, repoRoot);
+  // Task #506: a candidate whose require()-graph could not be fully
+  // resolved is NEVER folded into "not reaching" — it is its own loud
+  // finding, exactly as blocking as every other one, so this checker never
+  // reports "clean" over ground it could not actually see.
+  for (const a of ambiguous) {
+    findings.push({
+      kind: 'unresolvable_require_target',
+      script: a.script,
+      detail: `cannot determine whether this script reaches the GitLab API indirectly — ${a.details.join('; ')}`,
+    });
+  }
 
   process.stdout.write(
     'NOTE: not mechanically checked — "endpoints" completeness (only literal presence of each declared ' +
@@ -570,6 +1019,8 @@ if (require.main === module) {
 module.exports = {
   listCandidateFiles,
   detectApiReaching,
+  walkRequireGraph,
+  classifyRequireArg,
   parseManifest,
   validateEntry,
   endpointMissing,

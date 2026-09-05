@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1268,6 +1268,13 @@ const ARCHITECT_ONLY_TOOLS = [
   // see that tool's own header) — the same Architect-exclusive authority,
   // over the same corrections[] record.
   'report_correct_authored_text',
+  // #470's report_correct_dispatch_entry: corrects a dispatches[] entry's
+  // role/kind/model, identified by its own seq — the same Architect-
+  // exclusive authority as report_append_dispatch/report_patch_dispatch
+  // above, over the same record. Unlike its two report_correct_* siblings
+  // immediately above, it applies to a still-draft report too, not only an
+  // already-finalized one — see that tool's own header.
+  'report_correct_dispatch_entry',
   'park_ask',
   'park_answer',
   'comment_post',

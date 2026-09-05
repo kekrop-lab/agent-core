@@ -1,0 +1,729 @@
+{
+  "group": "kekrop-lab",
+  "generatedAt": "2026-09-04T15:31:59.949Z",
+  "projectsDiscovered": 5,
+  "perProject": [
+    {
+      "project": "kekrop-lab/infra",
+      "access": {
+        "project": "kekrop-lab/infra",
+        "projectRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "issuesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesProbedIssueIid": 22
+      },
+      "verdict": "adopted",
+      "evidence": "17 closed Task(s), 16 finalized report(s) found",
+      "hasStatusLabels": true,
+      "tasksSeen": 17,
+      "closedTasksSeen": 17,
+      "reportsFound": 16,
+      "schemaValidCount": 16,
+      "counts": {
+        "closed-task-no-report": 1,
+        "legacy-no-fence": 0,
+        "discovery-error": 0
+      },
+      "discoveryClasses": {
+        "closed-task-no-report": [
+          22
+        ],
+        "legacy-no-fence": [],
+        "discovery-error": []
+      },
+      "schemaGapClasses": {},
+      "classWeightPercent": {
+        "closed-task-no-report": 100,
+        "legacy-no-fence": 0,
+        "discovery-error": 0
+      },
+      "affectedReportsUnion": 1,
+      "closeGateCounts": {
+        "mr: finalized-mr-null": 2
+      },
+      "closeGateClasses": {
+        "mr: finalized-mr-null": [
+          3,
+          10
+        ]
+      },
+      "closeGateWeightPercent": {
+        "mr: finalized-mr-null": 100
+      },
+      "closeGateAffectedUnion": 2,
+      "implausibleClasses": {},
+      "implausibleSamples": {}
+    },
+    {
+      "project": "kekrop-lab/dashboards/dashboard",
+      "access": {
+        "project": "kekrop-lab/dashboards/dashboard",
+        "projectRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "issuesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesProbedIssueIid": 95
+      },
+      "verdict": "adopted",
+      "evidence": "68 closed Task(s), 67 finalized report(s) found",
+      "hasStatusLabels": true,
+      "tasksSeen": 72,
+      "closedTasksSeen": 68,
+      "reportsFound": 67,
+      "schemaValidCount": 63,
+      "counts": {
+        "closed-task-no-report": 1,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].aborted: is not a recognized argument — remove it, or check this tool's inputSchema": 1,
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": 3
+      },
+      "discoveryClasses": {
+        "closed-task-no-report": [
+          78
+        ],
+        "legacy-no-fence": [],
+        "discovery-error": []
+      },
+      "schemaGapClasses": {
+        "dispatches[].aborted: is not a recognized argument — remove it, or check this tool's inputSchema": [
+          50
+        ],
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": [
+          9,
+          14,
+          17
+        ]
+      },
+      "classWeightPercent": {
+        "closed-task-no-report": 20,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].aborted: is not a recognized argument — remove it, or check this tool's inputSchema": 20,
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": 60
+      },
+      "affectedReportsUnion": 5,
+      "closeGateCounts": {
+        "code: finalized-field-missing": 2
+      },
+      "closeGateClasses": {
+        "code: finalized-field-missing": [
+          75,
+          87
+        ]
+      },
+      "closeGateWeightPercent": {
+        "code: finalized-field-missing": 100
+      },
+      "closeGateAffectedUnion": 2,
+      "implausibleClasses": {},
+      "implausibleSamples": {}
+    },
+    {
+      "project": "kekrop-lab/agent-core/instructions",
+      "access": {
+        "project": "kekrop-lab/agent-core/instructions",
+        "projectRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "issuesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesProbedIssueIid": 505
+      },
+      "verdict": "adopted",
+      "evidence": "419 closed Task(s), 412 finalized report(s) found",
+      "hasStatusLabels": true,
+      "tasksSeen": 424,
+      "closedTasksSeen": 419,
+      "reportsFound": 412,
+      "schemaValidCount": 369,
+      "counts": {
+        "closed-task-no-report": 7,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].started: is required but missing": 8,
+        "dispatches[].round: is not a recognized argument — remove it, or check this tool's inputSchema": 18,
+        "dispatches[].model: must be of type object": 13,
+        "dispatches[].started: must be of type string": 3,
+        "verify: is not a recognized argument — remove it, or check this tool's inputSchema": 1
+      },
+      "discoveryClasses": {
+        "closed-task-no-report": [
+          9,
+          76,
+          143,
+          182,
+          242,
+          293,
+          351
+        ],
+        "legacy-no-fence": [],
+        "discovery-error": []
+      },
+      "schemaGapClasses": {
+        "dispatches[].started: is required but missing": [
+          228,
+          254,
+          255,
+          257,
+          267,
+          274,
+          276,
+          278
+        ],
+        "dispatches[].round: is not a recognized argument — remove it, or check this tool's inputSchema": [
+          224,
+          241,
+          249,
+          251,
+          252,
+          259,
+          260,
+          261,
+          262,
+          263,
+          264,
+          269,
+          270,
+          271,
+          272,
+          273,
+          275,
+          277
+        ],
+        "dispatches[].model: must be of type object": [
+          14,
+          53,
+          54,
+          56,
+          57,
+          58,
+          59,
+          60,
+          61,
+          62,
+          77,
+          117,
+          195
+        ],
+        "dispatches[].started: must be of type string": [
+          81,
+          82,
+          83
+        ],
+        "verify: is not a recognized argument — remove it, or check this tool's inputSchema": [
+          6
+        ]
+      },
+      "classWeightPercent": {
+        "closed-task-no-report": 14,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].started: is required but missing": 16,
+        "dispatches[].round: is not a recognized argument — remove it, or check this tool's inputSchema": 36,
+        "dispatches[].model: must be of type object": 26,
+        "dispatches[].started: must be of type string": 6,
+        "verify: is not a recognized argument — remove it, or check this tool's inputSchema": 2
+      },
+      "affectedReportsUnion": 50,
+      "closeGateCounts": {
+        "dispatches[].tokens: token-split-unmeasured": 17,
+        "code: finalized-field-missing": 6
+      },
+      "closeGateClasses": {
+        "dispatches[].tokens: token-split-unmeasured": [
+          5,
+          16,
+          36,
+          37,
+          38,
+          39,
+          63,
+          80,
+          98,
+          103,
+          104,
+          105,
+          106,
+          107,
+          111,
+          115,
+          462
+        ],
+        "code: finalized-field-missing": [
+          24,
+          32,
+          34,
+          316,
+          318,
+          319
+        ]
+      },
+      "closeGateWeightPercent": {
+        "dispatches[].tokens: token-split-unmeasured": 73.9,
+        "code: finalized-field-missing": 26.1
+      },
+      "closeGateAffectedUnion": 23,
+      "implausibleClasses": {},
+      "implausibleSamples": {}
+    },
+    {
+      "project": "kekrop-lab/dnd-helper/back/core",
+      "access": {
+        "project": "kekrop-lab/dnd-helper/back/core",
+        "projectRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "issuesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesProbedIssueIid": 67
+      },
+      "verdict": "adopted",
+      "evidence": "51 closed Task(s), 51 finalized report(s) found",
+      "hasStatusLabels": true,
+      "tasksSeen": 55,
+      "closedTasksSeen": 51,
+      "reportsFound": 51,
+      "schemaValidCount": 49,
+      "counts": {
+        "closed-task-no-report": 0,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].started: must be of type string": 1,
+        "dispatches[].model: must be of type object": 1
+      },
+      "discoveryClasses": {
+        "closed-task-no-report": [],
+        "legacy-no-fence": [],
+        "discovery-error": []
+      },
+      "schemaGapClasses": {
+        "dispatches[].started: must be of type string": [
+          57
+        ],
+        "dispatches[].model: must be of type object": [
+          31
+        ]
+      },
+      "classWeightPercent": {
+        "closed-task-no-report": 0,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "dispatches[].started: must be of type string": 50,
+        "dispatches[].model: must be of type object": 50
+      },
+      "affectedReportsUnion": 2,
+      "closeGateCounts": {
+        "qa: finalized-qa-null": 1,
+        "dispatches[].tokens: token-split-unmeasured": 2
+      },
+      "closeGateClasses": {
+        "qa: finalized-qa-null": [
+          15
+        ],
+        "dispatches[].tokens: token-split-unmeasured": [
+          8,
+          9
+        ]
+      },
+      "closeGateWeightPercent": {
+        "qa: finalized-qa-null": 33.3,
+        "dispatches[].tokens: token-split-unmeasured": 66.7
+      },
+      "closeGateAffectedUnion": 3,
+      "implausibleClasses": {},
+      "implausibleSamples": {}
+    },
+    {
+      "project": "kekrop-lab/kekrop-framework/back/core",
+      "access": {
+        "project": "kekrop-lab/kekrop-framework/back/core",
+        "projectRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "issuesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesRead": {
+          "status": 200,
+          "ok": true,
+          "detail": null
+        },
+        "notesProbedIssueIid": 298
+      },
+      "verdict": "adopted",
+      "evidence": "224 closed Task(s), 111 finalized report(s) found",
+      "hasStatusLabels": true,
+      "tasksSeen": 224,
+      "closedTasksSeen": 224,
+      "reportsFound": 111,
+      "schemaValidCount": 105,
+      "counts": {
+        "closed-task-no-report": 113,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "pipelines[].seconds: must be of type integer": 1,
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": 3,
+        "dispatches[].model: must be of type object": 2
+      },
+      "discoveryClasses": {
+        "closed-task-no-report": [
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23,
+          25,
+          26,
+          27,
+          28,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47,
+          50,
+          51,
+          52,
+          53,
+          54,
+          56,
+          57,
+          59,
+          60,
+          61,
+          63,
+          64,
+          66,
+          69,
+          70,
+          72,
+          74,
+          79,
+          80,
+          81,
+          82,
+          84,
+          85,
+          86,
+          87,
+          88,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          99,
+          100,
+          101,
+          102,
+          103,
+          105,
+          106,
+          108,
+          109,
+          110,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118,
+          119,
+          120,
+          121,
+          122,
+          124,
+          125,
+          128,
+          129,
+          130,
+          131,
+          132,
+          133,
+          134,
+          135,
+          136,
+          139,
+          165,
+          176,
+          186,
+          187,
+          188,
+          208,
+          209,
+          213,
+          214,
+          215,
+          216,
+          218,
+          219,
+          255,
+          296
+        ],
+        "legacy-no-fence": [],
+        "discovery-error": []
+      },
+      "schemaGapClasses": {
+        "pipelines[].seconds: must be of type integer": [
+          243
+        ],
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": [
+          142,
+          210,
+          223
+        ],
+        "dispatches[].model: must be of type object": [
+          179,
+          180
+        ]
+      },
+      "classWeightPercent": {
+        "closed-task-no-report": 95,
+        "legacy-no-fence": 0,
+        "discovery-error": 0,
+        "pipelines[].seconds: must be of type integer": 0.8,
+        "pipelines[].kind: must be one of [\"branch\",\"mr\"]": 2.5,
+        "dispatches[].model: must be of type object": 1.7
+      },
+      "affectedReportsUnion": 119,
+      "closeGateCounts": {
+        "mr: finalized-mr-null": 1,
+        "dispatches[].tokens: token-split-unmeasured": 51,
+        "review: finalized-review-null": 1
+      },
+      "closeGateClasses": {
+        "mr: finalized-mr-null": [
+          231
+        ],
+        "dispatches[].tokens: token-split-unmeasured": [
+          141,
+          143,
+          144,
+          145,
+          147,
+          148,
+          149,
+          150,
+          151,
+          157,
+          158,
+          159,
+          160,
+          161,
+          162,
+          163,
+          164,
+          166,
+          167,
+          168,
+          169,
+          170,
+          171,
+          172,
+          173,
+          174,
+          175,
+          181,
+          182,
+          183,
+          184,
+          185,
+          189,
+          190,
+          194,
+          195,
+          196,
+          199,
+          201,
+          202,
+          203,
+          204,
+          205,
+          206,
+          207,
+          212,
+          220,
+          222,
+          224,
+          226,
+          228
+        ],
+        "review: finalized-review-null": [
+          211
+        ]
+      },
+      "closeGateWeightPercent": {
+        "mr: finalized-mr-null": 1.9,
+        "dispatches[].tokens: token-split-unmeasured": 96.2,
+        "review: finalized-review-null": 1.9
+      },
+      "closeGateAffectedUnion": 53,
+      "implausibleClasses": {},
+      "implausibleSamples": {}
+    }
+  ],
+  "repairCostByClass": {
+    "closed-task-no-report": "Nothing available from this Task's own history — no note exists to correct or backfill. The only options are a manual, per-Task investigation (one manual step per iid, reconstructing facts from commits/MR history) or accepting the gap as permanent and undated.",
+    "legacy-no-fence": "Nothing scripted today — a pre-#350 render with no fence to parse at all needs a human read of the raw note text per iid to decide whether the numbers can be reconstructed by hand; no tool covers this shape.",
+    "discovery-error": "Nothing scripted today — an ambiguous/unparseable candidate needs a human read of the actual note(s) per iid before any mechanical fix is even possible.",
+    "dispatches[].aborted: is not a recognized argument — remove it, or check this tool's inputSchema": "An extra/unrecognized key predating the current schema shape. One script invocation: tooling/report-schema-normalize.cjs --write (its PRUNE sweep), scoped via --task to this class's own iid list.",
+    "pipelines[].kind: must be one of [\"branch\",\"mr\"]": "A wrong-shaped or wrong-valued field on a legacy pre-schema report. No batch tool exists for this shape today — a per-iid manual read of the report JSON is needed to decide the right repair before any mechanical fix is possible.",
+    "dispatches[].started: is required but missing": "Recomputable case-by-case: report_finalize already mines this same field from GitLab history unconditionally (route/timing/pipelines/code, #477/#478) — no BATCH tool exists yet to run that mining against an already-closed Task's iid list and persist the result via report_correct_mined_fields, so this is \"no tool yet\", not \"no data\" (except where the underlying GitLab-side history has itself aged out, e.g. a deleted branch).",
+    "dispatches[].round: is not a recognized argument — remove it, or check this tool's inputSchema": "An extra/unrecognized key predating the current schema shape. One script invocation: tooling/report-schema-normalize.cjs --write (its PRUNE sweep), scoped via --task to this class's own iid list.",
+    "dispatches[].model: must be of type object": "A wrong-shaped or wrong-valued field on a legacy pre-schema report. No batch tool exists for this shape today — a per-iid manual read of the report JSON is needed to decide the right repair before any mechanical fix is possible.",
+    "dispatches[].started: must be of type string": "A wrong-shaped or wrong-valued field on a legacy pre-schema report. No batch tool exists for this shape today — a per-iid manual read of the report JSON is needed to decide the right repair before any mechanical fix is possible.",
+    "verify: is not a recognized argument — remove it, or check this tool's inputSchema": "An extra/unrecognized key predating the current schema shape. One script invocation: tooling/report-schema-normalize.cjs --write (its PRUNE sweep), scoped via --task to this class's own iid list.",
+    "pipelines[].seconds: must be of type integer": "A wrong-shaped or wrong-valued field on a legacy pre-schema report. No batch tool exists for this shape today — a per-iid manual read of the report JSON is needed to decide the right repair before any mechanical fix is possible."
+  },
+  "sampleByClass": {
+    "closed-task-no-report": {
+      "project": "kekrop-lab/infra",
+      "iid": 22,
+      "excerpt": "Closed Task, 5 note(s) on it, none matching the kekrop-task-report/1 schema+draft markers."
+    },
+    "dispatches[].aborted: is not a recognized argument — remove it, or check this tool's inputSchema": {
+      "project": "kekrop-lab/dashboards/dashboard",
+      "iid": 50,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":50,\"issue\":46,\"branch\":\"task/50-trend-zoom-rerender\",\"mr\":47,\"route\":[\"ready\",\"impl\",\"review\",\"impl\",\"review\"],\"timing\":{\"created\":\"2026-08-21T07:33:41.811Z\",\"closed\":\"2026-08-21T10:18:00.439Z\",\"stage_seconds\":{\"ready\":7348,\"impl\":1358,\"review\":1140},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"coder\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-21T08:27:32Z\",\"ended\":\"2026-08-21T09:05:00Z\",\"tokens\":null,\"aborted\":true,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"coder\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-21T09:38:08Z\",\"ended\":\"2026-08-21T09:53:00Z\",\"tokens\":6390446,\"input\":96,\"output\":67254,\"cache_read\":5972708,\"cache_write\":350388,\"cache_write_1h\":0},{\"seq\":3,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-21T09:54:30Z\",\"ended\":\"2026-08-21T10:08:00Z\",\"tokens\":11357746,\"input\":166,\"output\":75551,\"cache_read\":10873419,\"cache_write\":408610,\"cache_write_1h\":0},{\"seq\":4,\"role\":\"coder\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null}"
+    },
+    "pipelines[].kind: must be one of [\"branch\",\"mr\"]": {
+      "project": "kekrop-lab/dashboards/dashboard",
+      "iid": 9,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":9,\"issue\":8,\"branch\":\"task/9-publish-to-report-host\",\"mr\":18,\"route\":[\"impl\",\"review\"],\"timing\":{\"created\":\"2026-08-12T11:58:29Z\",\"closed\":\"2026-08-14T07:18:26Z\",\"stage_seconds\":{\"impl\":557,\"review\":599},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-14T06:59:10Z\",\"ended\":\"2026-08-14T07:04:47Z\",\"tokens\":3002628,\"input\":64,\"output\":21401,\"cache_read\":2877988,\"cache_write\":103175,\"cache_write_1h\":0},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-14T07:05:42Z\",\"ended\":\"2026-08-14T07:10:30Z\",\"tokens\":2361328,\"input\":50,\"output\":29113,\"cache_read\":2215886,\"cache_write\":116279,\"cache_write_1h\":0},{\"seq\":3,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-14T07:12:01Z\",\"ended\":\"2026-08-14T07:14:00Z\",\"tokens\":1361378,\"input\":50,\"output\":10646,\"cache_read\":1284946,\"cache_write\":65736,\"cache_write_1h\":0},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-14T07:14:46Z\",\"ended\":\"2026-08-14T07:1"
+    },
+    "dispatches[].started: is required but missing": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 228,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":228,\"issue\":226,\"branch\":\"task/228-red-pipeline-fix-loop\",\"mr\":261,\"route\":[\"impl\",\"review\"],\"timing\":{\"created\":\"2026-08-22T11:01:05Z\",\"closed\":\"2026-08-22T20:32:26Z\",\"stage_seconds\":{\"backlog\":362,\"ready\":3336,\"impl\":1616,\"review\":925},\"awaiting_answer\":{\"parks\":1,\"seconds\":28039}},\"dispatches\":[{\"seq\":1,\"role\":\"coder\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T12:03:12.615Z\",\"ended\":\"2026-08-22T12:05:52.753Z\"},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T12:07:04.918Z\",\"ended\":\"2026-08-22T12:12:35.626Z\"},{\"seq\":3,\"role\":\"coder\",\"kind\":\"rework\",\"round\":1,\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"round\":1,\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\""
+    },
+    "dispatches[].round: is not a recognized argument — remove it, or check this tool's inputSchema": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 224,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":224,\"issue\":226,\"branch\":\"task/224-qodana-local-recipe\",\"mr\":276,\"route\":[\"impl\",\"review\"],\"dispatches\":[{\"seq\":1,\"role\":\"coder\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T20:50:40.339Z\",\"ended\":\"2026-08-22T20:52:39.904Z\"},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T20:54:08.982Z\",\"ended\":\"2026-08-22T20:56:42.842Z\"},{\"seq\":3,\"role\":\"coder\",\"kind\":\"rework\",\"round\":1,\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T20:57:13.099Z\",\"ended\":\"2026-08-22T21:01:30.419Z\"},{\"seq\":4,\"role\":\"coder\",\"kind\":\"rework\",\"round\":2,\"model\":{\"family\":\"sonnet\",\"id\":null},\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null,\"started\":\"2026-08-22T21:02:46.263Z\",\"ended\":\"2026-08-22T21:04:22.648Z\"},{\"seq\":5,\"ro"
+    },
+    "dispatches[].model: must be of type object": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 14,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":14,\"issue\":1,\"branch\":\"task/14-manifesto-vendored-wording\",\"mr\":16,\"route\":[\"impl\",\"review\"],\"timing\":{\"created\":\"2026-08-02T14:13:37.959Z\",\"closed\":\"2026-08-02T14:29:58Z\",\"stage_seconds\":{\"impl\":391,\"review\":409},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"tech-writer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T14:14:53Z\",\"ended\":\"2026-08-02T14:16:46Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":null,\"started\":\"2026-08-02T14:17:07Z\",\"ended\":\"2026-08-02T14:21:31Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":3,\"role\":\"tech-writer\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T14:21:54Z\",\"ended\":\"2026-08-02T14:25:44Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":null,\"started\":\"2026-08-02T14:26:15Z\",\"ended\":\"2026-08-02T14:28:17Z\",\"tokens\":null,\"input\":null,\"output"
+    },
+    "dispatches[].started: must be of type string": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 81,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":81,\"issue\":null,\"branch\":\"task/81-publish-release-notes-source\",\"mr\":86,\"route\":[\"impl\",\"review\"],\"timing\":{\"created\":\"2026-08-07T22:58:59.382Z\",\"closed\":\"2026-08-07T23:50:23.717Z\",\"stage_seconds\":{\"backlog\":1949,\"impl\":522,\"review\":613},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":null,\"ended\":null,\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":null,\"ended\":null,\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":3,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":null,\"ended\":null,\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":null,\"ended\":null,\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null}],\"review\":{\"c"
+    },
+    "verify: is not a recognized argument — remove it, or check this tool's inputSchema": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 6,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":6,\"issue\":3,\"branch\":\"task/6-sync-instructions-command\",\"mr\":13,\"route\":[\"impl\",\"verify\",\"review\"],\"timing\":{\"created\":\"2026-08-01T16:42:19Z\",\"closed\":\"2026-08-02T12:37:45Z\",\"stage_seconds\":{\"impl\":2127,\"verify\":1328,\"review\":857},\"awaiting_answer\":{\"parks\":1,\"seconds\":623}},\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T11:15:29Z\",\"ended\":\"2026-08-02T11:32:00Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T11:45:27Z\",\"ended\":\"2026-08-02T11:47:18Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":3,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T11:50:02Z\",\"ended\":\"2026-08-02T11:52:20Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T11:55:04Z\",\"ended\":\"20"
+    },
+    "pipelines[].seconds: must be of type integer": {
+      "project": "kekrop-lab/kekrop-framework/back/core",
+      "iid": 243,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":243,\"issue\":235,\"branch\":\"task/243-hook-runtime-seam\",\"mr\":136,\"route\":[\"ready\",\"impl\",\"review\",\"verify\"],\"timing\":{\"created\":\"2026-08-16T16:38:31.758Z\",\"closed\":\"2026-08-16T18:54:49.497Z\",\"stage_seconds\":{\"verify\":1182},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"coder\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-16\",\"ended\":\"2026-08-16\",\"tokens\":16045161,\"input\":210,\"output\":95418,\"cache_read\":15552460,\"cache_write\":397073,\"cache_write_1h\":0},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-16\",\"ended\":\"2026-08-16\",\"tokens\":11600224,\"input\":150,\"output\":47026,\"cache_read\":11178960,\"cache_write\":374088,\"cache_write_1h\":0},{\"seq\":3,\"role\":\"coder\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-16\",\"ended\":\"2026-08-16\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-16\",\"ended\":\"2026-08-16\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,"
+    }
+  },
+  "closeGateRepairCostByClass": {
+    "mr: finalized-mr-null": "A decision, not a mechanical repair: either the MR iid genuinely exists and was simply never recorded (report_correct_mined_fields can fix that), or the Task shipped no diff and needs an explicit \"outcome\" via report_finalize/a correction call — which of the two applies is a per-iid judgment call, not a batch operation.",
+    "code: finalized-field-missing": "Recomputable case-by-case: report_finalize already mines this same field from GitLab history unconditionally (route/timing/pipelines/code, #477/#478) — report_correct_mined_fields can persist a recomputed value once this Task's own iid is picked up; no batch tool exists yet to run that mining against a whole class of already-closed Tasks in one invocation.",
+    "dispatches[].tokens: token-split-unmeasured": "One script invocation IF a local transcript still exists: tooling/mine-dispatch-tokens.cjs + report_patch_dispatch, scoped to this class's own iid list. Otherwise (transcript rotated away) the only route is report_finalize's/a correction tool's own tokensUnavailable reason field — records the gap honestly, never invents a number.",
+    "qa: finalized-qa-null": "Recomputable case-by-case via report_correct_mined_fields, once whoever repairs it confirms from the dispatches[] history what that role's actual review/qa outcome was — no batch tool exists yet.",
+    "review: finalized-review-null": "Recomputable case-by-case via report_correct_mined_fields, once whoever repairs it confirms from the dispatches[] history what that role's actual review/qa outcome was — no batch tool exists yet."
+  },
+  "closeGateSampleByClass": {
+    "mr: finalized-mr-null": {
+      "project": "kekrop-lab/infra",
+      "iid": 3,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"task\":3,\"issue\":2,\"branch\":null,\"mr\":null,\"draft\":false,\"route\":[\"backlog\",\"impl\"],\"timing\":{\"created\":\"2026-08-14T08:04:19.882Z\",\"closed\":\"2026-08-14T08:37:58.594Z\",\"stage_seconds\":{\"backlog\":1152,\"impl\":854},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-14T08:23:45Z\",\"ended\":\"2026-08-14T08:35:38Z\",\"tokens\":3385169,\"input\":54,\"output\":38994,\"cache_read\":3080892,\"cache_write\":265229,\"cache_write_1h\":0}],\"review\":null,\"qa\":null,\"pipelines\":[],\"code\":{\"commits\":0,\"files_changed\":0,\"loc_added\":0,\"loc_removed\":0,\"modules\":[],\"tests_added\":0}}"
+    },
+    "code: finalized-field-missing": {
+      "project": "kekrop-lab/dashboards/dashboard",
+      "iid": 75,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"task\":75,\"issue\":null,\"branch\":\"chore/gitattributes-line-endings\",\"mr\":61,\"route\":[\"backlog\",\"awaiting-answer\",\"backlog\",\"awaiting-answer\",\"backlog\",\"ready\"],\"timing\":{\"created\":\"2026-08-30T20:15:38.778Z\",\"closed\":\"2026-08-31T16:52:45.300Z\",\"stage_seconds\":{\"backlog\":19,\"awaiting-answer\":74119,\"ready\":89},\"awaiting_answer\":{\"parks\":2,\"seconds\":74119}},\"dispatches\":[],\"review\":null,\"qa\":null,\"pipelines\":[{\"id\":3406,\"kind\":\"mr\",\"status\":\"failed\",\"seconds\":836}],\"code\":null,\"draft\":false,\"outcome\":null,\"adoptionEntryText\":\"no adoption entry: pure tracker chore — a superseded MR was closed and its branch deleted; no code shipped, no consumer-facing knob introduced or default changed.\",\"followUpsText\":\"no follow-ups\",\"corrections\":[{\"at\":\"2026-09-04T14:32:23.318Z\",\"reason\":\"Task #493: re-mined from GitLab (report_finalize's own mining path — resource_label_events / the pipelines API) via tooling/remine-report-fields.cjs, gap classes 5/24/25/26 of Task #481's own table.\",\"fields\":{\"route\":{\"from\":null,\"to\":[\"backlog\",\"awaiting-answer\",\"backlog\",\"awaiting-answer\",\"backlog\",\"ready\"]},\"timing\":{\"from\":null,\"to\":{\"created\":\"2026-08-30T20:15:38.778Z\",\"closed\""
+    },
+    "dispatches[].tokens: token-split-unmeasured": {
+      "project": "kekrop-lab/agent-core/instructions",
+      "iid": 5,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":5,\"issue\":3,\"branch\":\"task/5-sync-button\",\"mr\":10,\"route\":[\"impl\",\"review\",\"verify\"],\"timing\":{\"created\":\"2026-08-01T16:42:18Z\",\"closed\":\"2026-08-02T11:07:00Z\",\"stage_seconds\":{\"impl\":1772,\"review\":1796,\"verify\":581},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T09:58:05Z\",\"ended\":\"2026-08-02T10:12:50Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-02T10:14:11Z\",\"ended\":\"2026-08-02T10:26:00Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":3,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-02T10:26:41Z\",\"ended\":\"2026-08-02T10:33:00Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-02T10:33:21Z\",\"ended\":\"2026-08-02T10:40:"
+    },
+    "qa: finalized-qa-null": {
+      "project": "kekrop-lab/dnd-helper/back/core",
+      "iid": 15,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"task\":15,\"issue\":null,\"branch\":\"task/15-permission-key-oracle\",\"mr\":75,\"draft\":false,\"route\":[\"backlog\",\"ready\",\"tests\"],\"timing\":{\"created\":\"2026-08-07T06:18:49Z\",\"closed\":\"2026-08-21T13:57:00Z\",\"stage_seconds\":{\"ready\":16,\"tests\":738},\"awaiting_answer\":{\"parks\":0,\"seconds\":0}},\"dispatches\":[{\"seq\":1,\"role\":\"qa\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-21T13:44:50Z\",\"ended\":\"2026-08-21T13:54:26Z\",\"tokens\":7765686,\"input\":106,\"output\":27814,\"cache_read\":7558856,\"cache_write\":178910,\"cache_write_1h\":0}],\"review\":null,\"qa\":null,\"pipelines\":[{\"id\":2587,\"kind\":\"mr\",\"status\":\"success\",\"seconds\":149}],\"code\":{\"commits\":1,\"files_changed\":2,\"loc_added\":242,\"loc_removed\":1,\"modules\":[\"app\"],\"tests_added\":3}}"
+    },
+    "review: finalized-review-null": {
+      "project": "kekrop-lab/kekrop-framework/back/core",
+      "iid": 211,
+      "excerpt": "{\"schema\":\"kekrop-task-report/1\",\"draft\":false,\"task\":211,\"issue\":127,\"branch\":\"task/211-agent-core-instructions-repo\",\"mr\":98,\"route\":[\"impl\",\"review\"],\"dispatches\":[{\"seq\":1,\"role\":\"devops\",\"kind\":\"initial\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-01T09:49:25Z\",\"ended\":\"2026-08-01T09:54:01Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":2,\"role\":\"reviewer\",\"kind\":\"initial\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-01T09:54:01Z\",\"ended\":null,\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":3,\"role\":\"devops\",\"kind\":\"rework\",\"model\":{\"family\":\"sonnet\",\"id\":null},\"started\":\"2026-08-01T10:01:08Z\",\"ended\":\"2026-08-01T10:04:30Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null},{\"seq\":4,\"role\":\"reviewer\",\"kind\":\"rework\",\"model\":{\"family\":\"opus\",\"id\":null},\"started\":\"2026-08-01T10:04:30Z\",\"ended\":\"2026-08-01T10:08:19Z\",\"tokens\":null,\"input\":null,\"output\":null,\"cache_read\":null,\"cache_write\":null,\"cache_write_1h\":null}],\"timing\":{\"created\":\"2026-08-01T08:25:50Z\",\"closed\":\"2026-08-01T10:19:12"
+    }
+  },
+  "discoveryErrors": []
+}

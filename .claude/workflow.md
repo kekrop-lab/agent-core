@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -219,11 +219,11 @@ there.
 * An execution role works only on its own Task's branch — never the default branch, never another
   Task's.
 * **Concurrency.** Two repo-writing sessions sharing one working copy will clobber each other
-  (`field-notes.md` §7); the default is to **serialize dispatches**. A project running them in parallel
-  MUST isolate each with its own git worktree and record that in `project_params.md` (§11 records
-  anything else a concurrent run shares). Either way, `field-notes.md` §7's shared-`.git/config` traps
-  apply: never `git config user.*`, never `git remote set-url`; identity and push credential go inline,
-  per invocation.
+  (`field-notes.md` §7); the default is to **isolate every dispatch in its own git worktree**, solo or
+  concurrent (§11 states the mechanism, the recorded project opt-out back to concurrent-only isolation,
+  and what else a concurrent run shares). Whichever mode is in force, `field-notes.md` §7's
+  shared-`.git/config` traps apply: never `git config user.*`, never `git remote set-url`; identity and
+  push credential go inline, per invocation.
 * **Local cleanup at close: `git branch -d`, never `-D`.** `-d` refuses to delete a branch not fully
   merged into the current one — an unmerged branch (parked, abandoned mid-rework, a failed merge) is
   never force-deleted; a parked Task keeps its branch until it resumes or the user drops it. This is the
@@ -649,10 +649,30 @@ session.
   agent-identity table (read live, at check time) — the mechanical counterpart of the prose-only "export
   identity before every commit" instruction every execution role's own agent-def already carries. Wired
   unconditionally. Mechanics: the hook's own header comment.
-* **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) denies a dispatched execution role's own
-  branch-mutating git commands run against the shared main checkout rather than a worktree of its own.
-  Never fires for the Architect's own interactive session (identifies the active role the same way
-  `session-hygiene.cjs` does). Wired unconditionally. Mechanics: the hook's own header comment.
+* **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) — **WITHDRAWN, unconditionally allows,
+  permanently.** It used to deny a dispatched sub-session's own branch-mutating git commands run against
+  the shared main checkout, gated on `CLAUDE_CODE_CHILD_SESSION` in the process environment (believed to
+  identify a dispatched context, never a resolved role — its earlier transcript-banner mechanism, "ROLE
+  RESOLUTION REMOVED", had already been measured to resolve confidently to the orchestrating Architect's
+  own last banner from inside a dispatch, every time). **That environment-variable gate was itself
+  disproven**, measured directly in the TOP-LEVEL interactive Architect session's own Bash environment, not
+  only a dispatched one (`field-notes.md` §7) — the variable identifies "launched by Claude Code", never
+  "dispatched", so the guard denied the Architect's own ordinary main-checkout work. No replacement signal
+  was found: `CLAUDE_CODE_SESSION_ID` is identical between a dispatched sub-session and its own top-level
+  launch (measured directly), and `transcript_path` — the one remaining `PreToolUse` payload field — is
+  exhausted by the same evidence already on record for the banner mechanism (its content, read from inside
+  a dispatched sub-session, is not scoped to that sub-session either). No environment variable and no
+  payload field this project has ever found distinguishes the Architect's own interactive session from a
+  dispatched one. A signal-free alternative was weighed too, not merely a Claude-Code one: denying a
+  branch-mutating verb whenever any linked worktree exists at all (plain `git worktree list`, no session
+  signal needed) was rejected on its own merits — it would deny the Architect's own recovery work at
+  exactly the moment an active worktree-isolated dispatch makes that recovery necessary. There is nothing
+  left to narrow this hook's gate down to. Still wired (never deleted, so
+  `check-hooks-wired.cjs` has nothing to flag and a future genuine signal has a home to land in), reduced to
+  a single unconditional `allow()`. The invariant it used to enforce mechanically — a dispatched execution
+  role never switches, stashes, or resets the shared checkout, or force-moves a branch there — is enforced
+  by instruction text alone now, exactly as before this hook first existed. Mechanics: the hook's own header
+  comment.
 * **`git-bans-guard.cjs`** (PreToolUse, `Bash`) denies, unconditionally, in every session: repointing the
   shared push remote, a credential-shaped argument anywhere on a `git` command line (detected by shape
   alone, never by reading a real secret), a force-push, and `--no-verify`. The force-push and
@@ -676,7 +696,20 @@ session.
   cannot be closed by heuristics over shell text, the same concession `gitlab-fence.cjs`'s own header
   already makes for shell-variable expansion. Fails open on a missing/throwing shared module. Wired
   unconditionally. Mechanics: the hook's own header comment.
-* These thirteen are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`push-credential-guard.cjs`** (PreToolUse, `Bash`) denies a resolved `git push` invocation unless its
+  own command line carries both halves of the read-only credential-helper recipe (`field-notes.md` §7): a
+  leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry naming a PAT file. It
+  originally also denied a recipe naming a PAT file other than the resolved acting role's own; that
+  second leg was removed once measurement showed the identical role-resolution defect
+  `worktree-isolation-guard.cjs` also removed its own use of — both hooks shared `active-role.cjs`'s
+  resolver, which resolves to the orchestrating Architect from inside every dispatched sub-session,
+  never the dispatched role's own identity. `active-role.cjs`'s resolver is still reused here, but only
+  cosmetically now — to name a
+  PAT file in the deny message's own ready-to-paste remedy, never to gate anything. Fires for EVERY
+  session, the Architect's own included — unlike `worktree-isolation-guard.cjs`'s own narrower scope, an
+  Architect pushing bare has the identical defect. Wired unconditionally. Mechanics: the hook's own
+  header comment.
+* These fourteen are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any project-specific hook beyond them is recorded in `project_params.md` ("Project-specific
   hooks"), including what it blocks.
 
@@ -704,10 +737,14 @@ still refuses regardless.
   downstream re-checks whether a raw mutation or a leaked token already happened. `gitlab-secrets-file-fence.cjs`'s
   documented bare-`Glob` path-enumeration gap is a non-breach, not a gap in this sense — it never exposes
   the file's *content*.
-* `bash-host-guard.cjs` and `worktree-isolation-guard.cjs` are likewise **boundaries with no detector**:
-  each is the only thing standing in front of its own mutation (spawning the runaway `find`; a
-  branch-mutating command against the shared checkout) — a gap in either is the underlying defect, not a
-  cheap early catch.
+* `bash-host-guard.cjs`, `worktree-isolation-guard.cjs` and `push-credential-guard.cjs` are likewise
+  **boundaries with no detector**: each is the only thing standing in front of its own mutation (spawning
+  the runaway `find`; a branch-mutating command against the shared checkout; a `git push` reaching the
+  remote under whichever identity the ambient credential manager happens to answer with) — a gap in any of
+  them is the underlying defect, not a cheap early catch. Nothing downstream re-checks a push's own
+  credential configuration once it has already gone out: `commit-identity-guard.cjs` checks the pushed
+  commits' author/committer, a disjoint property that can pass while the push itself still lands under the
+  wrong identity.
 * `vendored-file-write-fence.cjs` is an early **detector** for the same "no hand edit to a vendored
   file" property the project's own drift guard already polices as this property's boundary (a project
   wiring the `tooling` layer runs it as a merge-gate CI job, `project_params.md` §4) — it stops the edit
@@ -725,21 +762,44 @@ still refuses regardless.
 
 ## 11. Orchestrated Dispatch (sub-session pipeline) **(referenced by number — keep)**
 
-The binding contract for dispatching execution roles into fresh sub-sessions. Dispatch is an **option**;
-the manual `/clear`-per-role flow stays valid.
+The binding contract for dispatching execution roles into sub-sessions — a fresh one at first dispatch,
+resumed across that same Task's later rounds where possible (see "Mechanic" below). Dispatch is an
+**option**; the manual `/clear`-per-role flow stays valid.
 
 * **Human gates — four slash commands.** `/dispatch` authorizes dispatch; `/close` the final close;
   `/turnkey` both, for one unpaused round; `/release-turnkey vX.Y.Z` a whole release (§12). See
   `.claude/commands/*.md` for exactly what each authorizes. Plan and agree the plan first
   (`manifesto.md` §1). The Architect never closes a Task without a human gate.
-* **Mechanic.** One role per sub-session, spawned fresh and non-inheriting via the `Agent` tool
-  (`subagent_type: "<role>"`). The agent-def at `.claude/agents/<role>.md` pins that role's model, tool
-  allowlist and role-load/auth boilerplate — a recorded decision. **Overriding the model at dispatch on
-  the agent's own judgment is STRICTLY PROHIBITED** (it silently overturns that decision and roughly
-  doubles limit consumption for an upgrade); if a slice warrants a different model, stop and ask the
-  user, dispatching only per their answer, or per a concrete criterion the user has already recorded in
-  `workflow_overrides.md` §11. **Blocking by default:** spawn, wait for the final message, then drive the
-  next `status::*` transition.
+* **Mechanic — three distinct rules, not one.** These used to be collapsed into a single phrase
+  ("spawned fresh and non-inheriting"); they are separated here because the letter of that phrase forbade
+  more than its own reason justified.
+  1. **An execution role never inherits the orchestrating Architect's own context.** Unchanged and hard,
+     with no exception: one role per sub-session, via the `Agent` tool (`subagent_type: "<role>"`). The
+     agent-def at `.claude/agents/<role>.md` pins that role's model, tool allowlist and role-load/auth
+     boilerplate — a recorded decision. **Overriding the model at dispatch on the agent's own judgment is
+     STRICTLY PROHIBITED** (it silently overturns that decision and roughly doubles limit consumption for
+     an upgrade); if a slice warrants a different model, stop and ask the user, dispatching only per their
+     answer, or per a concrete criterion the user has already recorded in `workflow_overrides.md` §11.
+  2. **Resuming a role's own already-dispatched sub-session across the rounds of the SAME Task is the
+     norm, not a deviation.** It is not the case the rule above forbids: the role inherits its own prior
+     turn, never the Architect's, so nothing about "never inherits the Architect's context" is touched by
+     continuing a round-2 message inside the same sub-session that did round 1. Prefer it over a fresh
+     dispatch per round. The reason is economic and measured, not stylistic: a rework round resumed inside
+     the existing sub-session has cost on the order of tens of thousands of tokens, while a fresh dispatch
+     pays the full role-load/auth/contract-reading cost again on **every** round — an order of magnitude
+     more, before the round's own work even starts. Two costs come with this choice and are recorded, not
+     hidden, because a real trade was made: **anchoring** — a resumed agent can defend the position it
+     already argued in an earlier round, moving only under successive outside pressure rather than
+     re-deriving its own answer fresh — and **invisible compaction** — a long-lived sub-session may
+     compact its own context mid-run, and the orchestrating Architect has no way to see that this
+     happened; a role that has silently lost detail looks identical to one that never had it.
+  3. **A fresh sub-session is the documented fallback for when resumption is genuinely impossible** — the
+     prior sub-session's process is gone, or the harness offers no way to resume it — never a default
+     reached for out of caution about point 2's costs. Do not treat a resumable session as unresumable
+     merely because anchoring or compaction is a risk; those costs are the reason to watch the resumed
+     round's own output, not a reason to discard the cheaper path.
+  **Blocking by default, either way:** spawn or resume, wait for the final message, then drive the next
+  `status::*` transition.
 * **Pre-dispatch availability check.** Before dispatching to a role, call `health` on that role's own
   MCP server. A failed probe means: do not dispatch — report it instead. Partial availability is real,
   not hypothetical — a run has been measured with `architect` up and every one of the six execution-role
@@ -873,13 +933,14 @@ the manual `/clear`-per-role flow stays valid.
     --porcelain`, once per batch) and deal with anything found (discard if it duplicates the Task's own
     branch, escalate otherwise — never merge it in silently, never leave it on the default branch); then
     run the critical section once for the whole batch before dispatching the next one.
-  * **The shared-checkout check relocates under confirmed isolation; it is not retired.**
-    `worktree-isolation-guard.cjs` (§10) only denies a role's own branch-mutating `git` command against
-    the shared checkout via the `Bash` tool — a narrower property than the retired per-batch sample,
-    which caught **any** unexpected modification by any mechanism. Under confirmed isolation, no
-    legitimate explanation is left for dirt in the shared checkout, so the sample relocates into the
-    critical section itself and runs on every entry to it — more often than the batch-level sampling it
-    replaces, never less — with the identical handling.
+  * **The shared-checkout check relocates under confirmed isolation; it is not retired.** Under confirmed
+    isolation, no legitimate explanation is left for dirt in the shared checkout, so the sample relocates
+    into the critical section itself and runs on every entry to it — more often than the batch-level
+    sampling it replaces, never less — with the identical handling. **`worktree-isolation-guard.cjs` (§10)
+    is withdrawn** — it used to add a narrower, before-the-fact denial of a role's own branch-mutating
+    `git` command against the shared checkout, layered on top of this after-the-fact sample; no signal
+    available to it ever distinguished the one caller it needed to exempt (§10), so this relocated sample
+    is now the only mechanical check this property has, detecting rather than preventing.
   * **The critical section: shared-checkout check, then frontier recompute, then merge — serialized, one
     at a time.** Check the shared checkout first (above). Then, in this order (never reversed, since
     Admissibility reads `blocked` as part of its own predicate): **first**, remove `blocked` (§3) from
@@ -918,16 +979,50 @@ the manual `/clear`-per-role flow stays valid.
   requirements consistency check below, never inferred from the file's identity. The scheduler never
   infers a resource dependency itself — an un-recorded overlap is a planning defect, and a run assumes
   the graph it was handed is complete. **A cycle in the graph HALTs before anything is dispatched.**
-* **Parallel dispatch requires recorded isolation of every resource a concurrent run touches, worktree
-  included** (§4). Where `project_params.md` ("Branching & concurrency") has not recorded it, a
-  multi-item run **degrades to serial silently**. **This precondition is CHECKED, not merely
-  recorded:** before dispatching a Task that will run concurrently with another already in flight, the
-  Architect confirms isolation is **actually** in force for every item about to run concurrently — an
-  item it cannot confirm is dispatched alone.
-  * **Mechanism: the `Agent` tool's `isolation: "worktree"` parameter**, where the harness supports it —
-    pass it on every concurrent dispatch. A dispatched role resolves its own PAT via `git`
-    (`field-notes.md` §7), so the credential half of the old harness-worktree caveat no longer
-    disqualifies it.
+* **Isolation defaults to every dispatch now, not only a concurrent one.** A solo dispatch used to run
+  directly in the shared checkout, on the reasoning that it was the only writer for as long as that
+  held — sound about *collisions*, but it still wrote into the maintainer's own working copy (the
+  directory their IDE has open), and it left "is this one concurrent?" a per-dispatch judgement call the
+  Architect could get wrong by omission. **Default: pass `isolation: "worktree"` (mechanism below) on
+  every dispatch, concurrent or not.** A dispatched role resolves its own PAT via `git`
+  (`field-notes.md` §7), so the credential half of the old harness-worktree caveat no longer disqualifies
+  it.
+  * **A project whose build makes this expensive records an explicit opt-out** in `project_params.md`
+    ("Branching & concurrency") and reverts to the previous **concurrent-only** mode: isolate a Task only
+    when it will actually run alongside another already in flight, and dispatch a genuinely solo Task
+    directly in the shared checkout. A fresh worktree has no build output — a Maven/Gradle/npm-style
+    dependency cache stays machine-global and is not lost, but compiled output is not carried over, so a
+    heavy build pays a full build per dispatch under the always-isolate default instead of an incremental
+    one under this opt-out. **That opt-out costs build time, never protection: the push-credential guard
+    (§6, `field-notes.md` §7) covers the shared checkout unconditionally, in either mode.**
+  * **Whichever isolation mode is in force, recorded isolation of every OTHER resource a concurrent run
+    touches** (a database, a fixed host port, a build cache, a licence server, a shared tenant) is still
+    required — the worktree default above only ever answers the filesystem half, under `always` exactly
+    as under `concurrent-only`. Where `project_params.md` ("Branching & concurrency") has not recorded a
+    needed shared resource as isolated, a multi-item concurrent run **degrades to serial silently** for
+    that resource. **This precondition is CHECKED, not merely recorded:** before dispatching a Task that
+    will run concurrently with another already in flight, the Architect confirms isolation is
+    **actually** in force for every item about to run concurrently — an item it cannot confirm is
+    dispatched alone. This check is unconditional on isolation mode; only the filesystem half above ever
+    varied by mode.
+  * **Worktree dispatch has measured friction — named here rather than left for a project turning on the
+    default to hit one dispatch at a time.** The push recipe this file and every `agents/<role>.md` print
+    resolves the secrets-directory path from a bare, standalone `git rev-parse` command whose printed
+    output is then spelled out as a plain literal — never captured into a shell variable via a `$(...)`
+    substitution — because the harness's own worktree-isolation sandbox refuses ANY command that nests a
+    `git` invocation inside a substitution from a dispatched worktree, even one with no push attached: a
+    git command judged too complex to verify it stays inside the worktree (verified empirically;
+    `docs/decisions/worktree-push-recipe.md` records the measurements). That is also the one shape
+    verified to satisfy this project's own push-credential guard, whose tokenizer needs
+    the literal `-c credential.helper=!"..."` text to actually appear, unhidden behind a variable. A
+    `SessionStart` hook never fires again for a role dispatched into a linked worktree — `field-notes.md`
+    §7 already records this and its consequence (no per-worktree state can be established by a
+    `SessionStart` hook keyed to the dispatch itself). And a dispatched sub-session's own hooks execute
+    out of the MAIN checkout, never the sub-session's own worktree — `field-notes.md` §7 also records
+    this now — so a hook fix authored inside a worktree can never be verified
+    end-to-end by the very session that wrote it — narrowing or fixing that mismatch is also a tracked,
+    still-open follow-up. None of this is a reason to withhold the default; it is what turning it on
+    should be expected to cost.
   * **What a harness-created worktree carries in beyond tracked content: whatever the project's own
     `.worktreeinclude` lists — verified empirically, not merely read from the harness's own
     documentation; format and mechanics: `field-notes.md` §7.** A project that ships one at its
@@ -947,10 +1042,13 @@ the manual `/clear`-per-role flow stays valid.
   * **Where a harness does not support `isolation: "worktree"` at all**, that is an escalation to the
     user (`manifesto.md` §3), never an improvised `git worktree add` of its own — see `field-notes.md`
     §7 for the measured reasons no manual fallback is offered.
-  * **Confirming isolation, mechanically, before the batch:** the dispatch call named `isolation:
-    "worktree"` for every item about to run concurrently. An item this cannot be confirmed for does not
-    enter the batch. `worktree-isolation-guard.cjs` (§10) is the mechanical backstop behind this
-    precondition, not a substitute for checking it here.
+  * **Confirming isolation, mechanically:** the dispatch call named `isolation: "worktree"` for every
+    item being dispatched (the always-isolate default), or for every item about to run concurrently (the
+    concurrent-only opt-out). An item this cannot be confirmed for does not enter the batch — under the
+    always-isolate default, that is the harness-unsupported escalation immediately above, never a silent
+    fallback to an unisolated dispatch. This precondition has no mechanical backstop of its own any more —
+    `worktree-isolation-guard.cjs` (§10), which used to be one, is withdrawn — so checking it here is not a
+    belt-and-suspenders duplication, it is the whole belt.
   * Where a project's gate command is broader than a Task's own surface (a reactor-wide build, a full
     test suite), every item in a run contends for whatever that gate touches — the common case, not an
     exotic one. The parallelism cap is a project parameter (`project_params.md`, "Branching &

@@ -29,6 +29,12 @@ rather than with one invented blanket answer.
   anything under `tooling/**/*.cjs` or `tests/**/*.cjs`.
 * Build tool: **none.** There is no compile step for either the shell or the Node surface — a `.cjs`
   file is run directly, never bundled or transpiled.
+* **An ad-hoc manual verification (a one-off `node`/shell invocation to reproduce or check something,
+  not a committed test) never writes scratch output into the working tree** — a `mktemp -d` or this
+  session's own scratchpad directory, per `core/field-notes.md` §13. A diagnostic-dump run (e.g.
+  `--report-on-fatalerror` against `tooling/mcp-gitlab/`) additionally passes every redaction flag the
+  runtime offers (`--report-exclude-env`), same section — the very surface `report-guard.cjs` protects
+  in production is not something to reproduce unprotected by hand.
 * Roots the Coder may touch (task permitting): `core/**`, `stack/**` (the vendored instruction content
   this repo authors for consumers); `tooling/**` (every shell script and every `.cjs` module, the whole
   `tooling/mcp-gitlab/` server included); `tests/**` (the repository's own table-driven oracle suite,

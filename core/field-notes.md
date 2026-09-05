@@ -365,6 +365,40 @@ occasional `glab` use alike:
   §4) — the directory and the branch underneath it are two separate objects and removing one never
   removes the other. `git worktree remove` itself still refuses uncommitted changes unless forced, and
   forcing it blind is never the answer — that would discard work with no recovery path.
+* **`locked` in `git worktree list --porcelain` does NOT reliably track a sub-session's liveness —
+  measured directly against a live dispatched worktree, not assumed from the harness's own
+  documentation, which says nothing about the annotation's lifecycle at all. It fails in BOTH
+  directions, not one — neither a `locked` reading nor its absence is a safe signal.**
+  * **False negative:** two currently-dispatched worktrees, both genuinely live at the moment of the
+    read, DID carry `locked claude agent agent-<id> (pid <n>)` — but the recorded `pid` was IDENTICAL
+    across both, because a dispatched sub-session runs inside the same OS process as its own top-level
+    launch (this section's own earlier bullets), never a distinct child process of its own; the pid in
+    the reason string therefore cannot distinguish one sub-session's liveness from another's, even
+    where both happen to be locked. A THIRD worktree, holding a Task still genuinely open at
+    `status::impl` with no `handoff::done` yet — i.e. an actively in-progress dispatch, not a finished
+    one — carried **no `locked` annotation at all** at the same read: an actively-worked worktree can be
+    observed unlocked.
+  * **False positive, measured separately at a different, already-closed Task's own worktree
+    cleanup:** a worktree whose Coder sub-session had already returned and whose Task had already
+    closed — verified clean (`git status --porcelain` empty) and landed (HEAD `256bbf4` an ancestor of
+    `master`), a genuinely finished worktree by every other measure — still carried `locked claude
+    agent agent-a0e284a0941cd1dc8 (pid 27032)`, and `git worktree remove` refused outright: `fatal:
+    cannot remove a locked working tree, lock reason: claude agent agent-a0e284a0941cd1dc8 (pid
+    27032)`. That single reading, taken at Task-close time, is all the measurement supports: the lock
+    persisted long enough to refuse that one removal attempt — no
+    claim here about how long a confirmed-finished worktree stays `locked` in general (the harness has
+    separately been observed clearing worktrees on its own, below).
+  Together these falsify "locked tracks liveness" in either reading: its absence does not mean finished
+  (false negative, above), and its presence does not mean still running (false positive, above).
+  **Consequence: `locked` must never be read as, or substituted for, "this worktree's sub-session is
+  confirmed finished"** — `core/task-close.md`'s Worktree Cleanup criterion deliberately does not use
+  it as an identification signal, keeping that fact one only the closing session's own tracker
+  knowledge can supply (`handoff::done` observed, work pushed) rather than a `git worktree list` field;
+  the same section also covers what to do with a `locked` worktree that meets every removal property
+  and still refuses `git worktree remove` — leave it in place, same as any other unremovable worktree,
+  since the harness has been observed clearing such worktrees itself. A future change reaching for
+  `locked` as a mechanical liveness proxy needs a stronger measurement than this one, not a re-reading
+  of the same data.
 * **"Uncommitted changes" is not always real work — a worktree can come back `MM` (modified in both
   index and worktree) under `git status --porcelain` with zero actual changed lines, whatever produced
   that state.** Measured directly: two orphaned worktrees each showed several files in `MM` state under
@@ -636,3 +670,20 @@ loaded-at-startup registry; there is no hot-reload or file watch mechanism.
   a real `PreToolUse` call would — never editing the hook/`settings.json` and re-testing through the live
   Bash tool in the same session, which would still be running the pre-edit hook (or none at all, if the
   hook was newly wired) and would silently pass a change that has not actually taken effect yet.
+
+## 13. Ad-hoc verification & scratch output
+
+**Not GitLab-specific, not a shell-quoting/encoding trap — a distinct topic of its own, not a fit for
+any of §1-§12 above.** It is about WHERE a manual, uncommitted check leaves its files, on any project,
+any OS, any tool.
+
+* **An ad-hoc verification (a manual reproduction, a one-off diagnostic run — anything that is not a
+  committed test or script) writes its scratch output OUTSIDE the repository working tree, never
+  straight into the checkout.** Use a `mktemp -d` (or platform equivalent) or the session's own
+  scratchpad directory. A project's `.gitignore`, and any redaction/retention a project has built for
+  its OWN diagnostic tooling, cover known, declared paths — not wherever a manual run happens to point
+  an output flag this time; a file dropped in the tree by hand sits outside both until someone notices
+  and removes it by hand. **A run that can itself produce a process diagnostic/report dump (e.g. Node's
+  `--report-on-fatalerror`) additionally passes every redaction flag the tool offers for it (e.g.
+  `--report-exclude-env`)** — such a report otherwise captures the full process environment, secrets
+  included, in plaintext, which is exactly what the flag exists to prevent.

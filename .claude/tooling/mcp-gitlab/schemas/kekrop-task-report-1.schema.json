@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "kekrop-task-report/1",
@@ -53,8 +53,16 @@
             "required": ["family", "id"],
             "additionalProperties": false,
             "properties": {
-              "family": { "type": "string", "enum": ["sonnet", "opus", "haiku", "fable"] },
-              "id": { "type": "string", "minLength": 1 }
+              "family": {
+                "type": ["string", "null"],
+                "enum": ["sonnet", "opus", "haiku", "fable", null],
+                "description": "null is reserved for a report-schema-normalize.cjs --repair conversion of a legacy bare-string model value that named no family at all (\"default\"/\"inherit\") -- never a value report_append_dispatch itself may write for a new dispatch (policy.cjs's validateModel still refuses null/unrecognized outright there); this nullability exists solely so a historically-repaired record validates cleanly instead of drifting forever."
+              },
+              "id": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "description": "null is reserved the same way family's null is: a legacy bare-string model value never recorded an id at all, and report-schema-normalize.cjs --repair never invents one. A live report_append_dispatch call still requires a non-empty string (policy.cjs's validateModel)."
+              }
             }
           },
           "started": { "type": "string" },
@@ -190,7 +198,7 @@
     },
     "corrections": {
       "type": "array",
-      "description": "Additive, optional (#344) — absent entirely on a report predating report_correct_mined_fields, no schema version bump. One entry per report_correct_mined_fields OR report_correct_authored_text call (#447 — a distinct tool sharing this same array for adoptionEntryText/followUpsText corrections), appended, never rewritten or removed.",
+      "description": "Additive, optional (#344) — absent entirely on a report predating report_correct_mined_fields, no schema version bump. One entry per report_correct_mined_fields OR report_correct_authored_text call (#447 — a distinct tool sharing this same array for adoptionEntryText/followUpsText corrections), OR report_correct_dispatch_entry call (#470 — a third distinct tool sharing this same array, for a dispatches[] entry's role/kind/model, keyed under dispatches[<seq>].<field> and applicable to a draft report too), appended, never rewritten or removed.",
       "items": {
         "type": "object",
         "required": ["at", "reason", "fields"],

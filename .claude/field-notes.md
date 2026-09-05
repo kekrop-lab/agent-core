@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
@@ -177,11 +177,14 @@ occasional `glab` use alike:
   same way whether or not a helper is in the picture. See the push recipe above rather than embedding a
   token anywhere.
 * **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
-  the checked-out branch and uncommitted edits of one session can be clobbered by another. Isolate each
-  concurrent repo-writing session with its own worktree, or serialize the dispatches; a single
-  repo-writing session at a time needs no isolation. This applies to any orchestrating session's own
-  git operations too — don't switch branches or stash in a shared working copy while a dispatched
-  session is actively using it.
+  the checked-out branch and uncommitted edits of one session can be clobbered by another. This is why
+  isolation now defaults to every dispatch, not only a concurrent one (`workflow.md` §11): a solo
+  dispatch isolated in its own worktree can never hit this collision, and the Architect no longer has to
+  correctly judge "is this one concurrent?" on every dispatch to avoid it. A project that opts back into
+  concurrent-only isolation (same section) reintroduces exactly this risk for anything dispatched
+  outside that mode's own coverage, and must still isolate every genuinely concurrent dispatch, or
+  serialize instead. This applies to any orchestrating session's own git operations too — don't switch
+  branches or stash in a shared working copy while a dispatched session is actively using it.
 * **A linked worktree is a fresh checkout: the repository's git-ignored files are NOT in it — a
   `.worktreeinclude` (next bullet) is the verified fix; a manual copy is only the fallback for a
   project that has not adopted one.** `git worktree add` materializes tracked content only, so
@@ -221,37 +224,91 @@ occasional `glab` use alike:
   checkout, and still resolves to the main checkout's own `.git` — never the worktree's private
   `.git/worktrees/<name>` administrative area — from a linked one) — its parent is therefore always the
   main checkout's own root, one `dirname` away, regardless of which one the current process's own
-  working directory happens to be. Compute it once:
-  `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/secrets/gitlab"`,
-  then use `$SECRETS_DIR/<role>.pat` (falling back to `$SECRETS_DIR/agent.pat` per the two identity
-  shapes) — but ONLY inside a command already headed by `git` or `glab` (see the next bullet for why that
-  restriction is load-bearing, not stylistic). A GitLab MCP server built on this project's own
-  `tooling/mcp-gitlab/` conventions resolves the identical fallback automatically on the READ side (its
-  own `createClient()`), so nothing needs to be composed by hand there at all — this bullet is about the
-  shell/`git` side specifically, the one a role's own agent-def still composes by hand for `git push` and
-  (where no MCP server is adopted at all) for `glab`.
-* **`$SECRETS_DIR` is safe in this project's own two documented uses ONLY because each keeps it inside a
-  command a project's own fence (`gitlab-fence.cjs`, where adopted) already trusts wholesale — never
-  because the fence itself understands the variable.** That fence's secrets-path filter is a textual
-  match against `.claude/secrets` in a command's own tokens, with **no shell-variable expansion** — a
-  documented limit of the hook itself, not something specific to this recipe. A LITERAL path reference
-  (`cat .claude/secrets/gitlab/coder.pat`) is denied outright; a reference that only exists after
-  expanding a shell variable is invisible to it. Verified empirically, directly against
-  `tooling/hooks/gitlab-fence.cjs`: once `SECRETS_DIR` has been assigned (a bare `NAME=value` assignment
-  is itself allowed — there is no command to check yet), a **bare, standalone**
-  `cat "$SECRETS_DIR/coder.pat"` — no `git`, no `glab` in the same segment — is **allowed** and prints the
-  token straight into the session transcript; the same command written with the literal path instead is
-  denied. This project's two actually-documented uses never do that: a role's own agent-def "Push
-  credential" step embeds `<pat-file>` as one argument of a `-c credential.helper=...` value inside a
-  command whose resolved command word is `git` — the fence's one carve-out, which exempts the WHOLE
-  command, including every argument token, regardless of what any of them name. **The restriction that
-  keeps this safe is discipline, not fence coverage: never read `$SECRETS_DIR/<role>.pat` (or reference it
-  at all) as a command whose own resolved command word is anything other than `git`/`glab` — and never in
-  a THIRD, otherwise-unrelated command sharing the same Bash tool call as either of those two.** A future
-  third use of this variable that is not itself headed by `git` or `glab` would reproduce the exact bypass
-  just described; there is no way to add one safely without that restriction, and no fence-side fix closes
-  it (matching variable expansion in a heuristic guard is undecidable in general, not merely unimplemented
-  here).
+  working directory happens to be. **Run this command PLAIN — its own, standalone command, with no
+  assignment and no `$(...)`/backtick substitution wrapped around it — and read its printed output
+  directly, rather than capturing it.** A harness-level worktree-isolation sandbox, a layer distinct from
+  anything under this project's own `tooling/hooks/`, refuses ANY command that nests a `git` invocation
+  inside a substitution from a dispatched worktree — EVEN a bare, standalone
+  `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/secrets/gitlab"`
+  assignment with no push anywhere in the same command, denied with "this command names git in a form too
+  complex to verify that it stays inside the worktree" — verified empirically, from inside an actual
+  dispatched worktree (`docs/decisions/worktree-push-recipe.md`'s "Sandbox behaviour" section records the
+  exact forms tried). Take the plain
+  output's own parent directory (drop the trailing `/.git`) and append `/.claude/secrets/gitlab` — that is
+  the secrets directory, the SAME whether you're in the main checkout or a linked worktree — and carry it
+  from here on as a **plain literal string, never a shell variable substituted from another command**:
+  spell out the full path (e.g. `<checkout-root>/.claude/secrets/gitlab/<role>.pat`, falling back to
+  `<checkout-root>/.claude/secrets/gitlab/agent.pat` per the two identity shapes) directly, in whichever
+  single command uses it — but ONLY inside a command already headed by `git` or `glab` (see the next
+  bullet for why that restriction is load-bearing, not stylistic). A GitLab MCP server built on this
+  project's own `tooling/mcp-gitlab/` conventions resolves the identical fallback automatically on the
+  READ side (its own `createClient()`), so nothing needs to be composed by hand there at all — this
+  bullet is about the shell/`git` side specifically, the one a role's own agent-def still composes by
+  hand for `git push` and (where no MCP server is adopted at all) for `glab`.
+* **A secrets-directory path is safe in this project's own documented uses ONLY because each keeps it
+  inside a command a project's own fence (`gitlab-fence.cjs`, where adopted) already trusts wholesale — a
+  `git`/`glab`-headed command's carve-out, never a property of writing the path as a literal instead of a
+  variable.** That fence's secrets-path filter denies ANY segment that references `.claude/secrets` — a
+  literal path and a variable-expanded one alike — with exactly ONE exemption: a segment whose own
+  resolved command word is `git` or `glab` is exempted WHOLESALE, every argument token included,
+  regardless of what any of them name. Outside that carve-out, a LITERAL path reference (`cat
+  .claude/secrets/gitlab/coder.pat`) is denied outright — and, a DISTINCT, narrower gap, since the filter
+  is a textual match with **no shell-variable expansion**, a reference that only exists after expanding a
+  shell variable (e.g. `$SECRETS_DIR`) is additionally invisible to it, even where the literal form would
+  have been caught. Verified empirically, directly against `tooling/hooks/gitlab-fence.cjs`: once a
+  `SECRETS_DIR` variable has been assigned (a bare `NAME=value` assignment is itself allowed — there is no
+  command to check yet), a **bare, standalone** `cat "$SECRETS_DIR/coder.pat"` — no `git`, no `glab` in
+  the same segment — is **allowed** and prints the token straight into the session transcript; the same
+  command written with the literal path instead is denied there, precisely BECAUSE neither one is inside
+  a `git`/`glab`-headed segment — the carve-out, not the literal/variable distinction, is what would have
+  saved it. This project's documented recipe (previous bullet) never does either: it embeds the secrets
+  path — a plain literal, never a variable — as one argument of a `-c credential.helper=...` value
+  inside a command whose resolved command word is `git`, the fence's one carve-out. **The restriction that keeps this safe is discipline, not fence coverage: never reference a
+  secrets-directory path — literal or variable — as, or inside, a command whose own resolved command word
+  is anything other than `git`/`glab`, and never in a THIRD, otherwise-unrelated command sharing the same
+  Bash tool call as either of those two.** A future reference to a secrets path that is not itself headed
+  by `git` or `glab` would be denied outright in literal form, and would reproduce the exact invisible
+  bypass just described in variable form; there is no way to add either safely without that restriction,
+  and no fence-side fix closes the variable-expansion gap (matching variable expansion in a heuristic
+  guard is undecidable in general, not merely unimplemented here).
+* **Two independent, unrelated systems both narrow the recipe down to exactly one shape — spell every
+  path out as a plain literal, with no shell variable and no command substitution anywhere in the single
+  command that runs the push.** Verified empirically, from inside an actual dispatched worktree — two
+  Coders hit this independently on separate, unrelated work, and the push that carried this fix itself
+  proves the shape (`docs/decisions/worktree-push-recipe.md` records the measurements and the decision
+  in full). `tooling/hooks/push-credential-guard.cjs` reads the RAW text of a `git push` invocation and
+  requires the literal string `credential.helper=!` to actually appear in one of its own `-c` argument
+  tokens — hiding that whole `-c` value behind a shell variable (e.g. a `CRED_ARG="..."` assigned earlier
+  and referenced as `-c "$CRED_ARG"`) makes that literal text invisible to the guard's own tokenizer, the
+  identical shape of blind spot the previous bullet already names for `gitlab-fence.cjs`'s secrets-path
+  filter — so that half of the recipe was never negotiable. The harness's own worktree-isolation sandbox
+  (two bullets up) independently refuses ANY `git` invocation nested inside a `$(...)`/backtick
+  substitution from a dispatched worktree, regardless of whether a push follows in the same command — so
+  the secrets-directory half cannot be computed by substitution either, only read from a standalone
+  command's own plain output and then typed out literally from there. **Neither constraint is a defect to
+  route around, and loosening either one is not this project's call to make:** the sandbox belongs to the
+  harness, not to this repository, and it is correctly protecting a real boundary — a worktree-isolated
+  agent's git operations reaching outside its own worktree, which resolving the MAIN CHECKOUT's own
+  secrets directory from inside a worktree deliberately does, by design, every time. And a guard whose
+  tokenizer resolved a shell variable could never again distinguish a correctly-configured push from one
+  merely claiming to be one — the exact property `push-credential-guard.cjs`'s own header already names as
+  unrecoverable ("matching variable expansion in a heuristic guard is undecidable in general, not merely
+  unimplemented here"). The recipe printed in every `agents/<role>.md`'s "Push credential" step follows
+  exactly this shape.
+* **A document that merely QUOTES this same recipe trips `push-credential-guard.cjs` too — a known,
+  accepted false positive, not a bug to route around.** The hook collects every heredoc in a Bash
+  command and recursively evaluates the heredoc BODY as a command string; a document authored through a
+  Bash heredoc whose text quotes a `git push` recipe (this repo's own release notes, built around the
+  recipe two bullets up, are the recurring example) is read as a real push and denied the same way a
+  smuggled one would be. The recursion is the point of the check, not a defect: without it a genuine
+  push could be hidden inside a heredoc and never inspected, and telling document text that quotes a
+  command apart from a command about to run is not decidable in general — the identical class of limit
+  already named above for `gitlab-fence.cjs`'s inability to see through shell-variable expansion. **The
+  rule is therefore about how a document gets authored, not about the hook: a document is written with
+  the `Edit`/`Write` tool, never through a Bash heredoc**, which the hook never inspects at all (it only
+  ever looks at a Bash command's own text). A role whose tool allowlist has no `Write` still has a
+  route: create the file empty with a Bash command that carries no push text (`: > path/to/file.md`),
+  then fill it with `Edit`.
 * **Under `isolation: "worktree"`, a dispatched role's worktree may be checked out on a placeholder
   branch of the harness's own naming (e.g. `worktree-agent-<id>`), never on the Task branch itself.**
   This is not a defect of the dispatch mechanism — it is the only outcome available to it against a
@@ -336,6 +393,99 @@ occasional `glab` use alike:
   only the worktrees it created itself — so the manual path silently disabled cleanup on top of
   scattering directories. A harness genuinely lacking the parameter is therefore an escalation to the
   user (`manifesto.md` §3, `architect/SKILL.md` §6), never an improvised worktree path of your own.
+* **A `SessionStart` hook does not fire again for a role dispatched into a linked worktree — measured
+  directly, not inferred from the MCP-approval behaviour above (§11) — that finding and this one share
+  the same underlying cause (the dispatched sub-session runs inside the same session/process as the
+  top-level launch, inheriting its state), they simply answer differently: MCP tools are already
+  available there, a fresh `SessionStart` is not.** Read from inside a genuinely dispatched sub-session's
+  own environment: `CLAUDE_PROJECT_DIR` is **empty** in that Bash tool's process environment, alongside
+  `CLAUDE_CODE_CHILD_SESSION=1` and a `CLAUDE_CODE_SESSION_ID` — **neither of which distinguishes a
+  dispatched sub-session from its own top-level interactive launch; see this section's own later bullets**
+  for what that was wrongly believed to settle and what a further measurement corrected — and the
+  session's own JSONL transcript (`~/.claude/projects/<project>/<sessionId>.jsonl`) carries
+  exactly ONE `hookName: "SessionStart:*"` attachment for the entire session's lifetime — at the
+  session's true top-level launch, with `cwd` the main checkout, never a second one at the point a
+  Coder/Reviewer/etc. role is dispatched into a worktree. **Consequence: no `git config --worktree ...`
+  (or any other per-worktree state) can be established by a `SessionStart` hook keyed to the dispatch
+  itself** — there is no dispatch-time `SessionStart` event to hook at all in this harness's actual
+  dispatch mechanism (a dispatched role continues inside the SAME session/process that already ran its
+  one `SessionStart`, in the main checkout, rather than spawning a fresh session of its own inside the
+  worktree). A guard that needs to run once per worktree, before a dispatched role's first git operation
+  in it, needs a different trigger than `SessionStart` — one that actually fires at worktree-creation
+  time (the harness's own worktree setup — the `.worktreeinclude` bullet documented earlier in this
+  same section cannot help here either, since it only copies files into the working tree, never into
+  the git admin directory a `--worktree`-scoped config lives in) or per-invocation (a `PreToolUse` guard
+  on the operation itself), never a session-lifecycle hook a dispatched sub-session never re-enters.
+* **A dispatched sub-session's own `PreToolUse`/`PostToolUse`/etc. hooks execute from `$CLAUDE_PROJECT_DIR`,
+  which resolves to the MAIN checkout, never the sub-session's own worktree — verified directly, a
+  consequence of the same fact the bullet above already established (the dispatched sub-session runs
+  inside the SAME session/process as the top-level launch, which started in the main checkout, and never
+  spawns a fresh process of its own rooted at the worktree).** Every hook entry this project wires in
+  `.claude/settings.json` (or that a consumer's own copy carries after `bootstrap.sh`) names its script
+  as `node "$CLAUDE_PROJECT_DIR/.../tooling/hooks/<hook>.cjs"` — that variable is resolved ONCE, from the
+  top-level session's own project root, and stays pinned there for the dispatch's entire lifetime,
+  whatever worktree the dispatched role is actually given to work in. **Consequence: a hook FIX authored
+  by editing a `tooling/hooks/*.cjs` file inside a worktree can never be verified end-to-end by the very
+  session that wrote it** — that session's own Bash tool calls keep running against the UNCHANGED
+  main-checkout copy of the hook for the rest of its dispatch, regardless of what its own worktree now
+  contains; only a session actually running IN the main checkout (ordinarily the Architect, at the point
+  it merges the fix) ever exercises the edited version. This is not a reason to avoid editing a hook from
+  a worktree — it is why such a Task's own "done when" cannot include "and I confirmed the fixed hook
+  actually fires", only a manually-constructed oracle run directly against the source file under `node`
+  (exactly what this project's own `tests/*-guard.test.sh` family already does, deliberately never
+  relying on the harness's own hook dispatch to prove a fix).
+* **A `checkout`/`switch`/`stash`/`reset`-denying hook keyed on `CLAUDE_CODE_CHILD_SESSION` (see the
+  preceding bullet's own "dispatched sub-session" predicate) DOES receive that variable in its own
+  spawned process — measured, for one branch-mutating verb, in the main checkout, from a NON-isolated
+  dispatch.** A role dispatched with no worktree isolation at all, working directly in the main
+  checkout, ran `git checkout <a-nonexistent-ref>` there; the hook denied it, citing itself and the
+  shared-checkout rule. **That measured only that the environment variable reaches the hook's own process
+  for that one verb, in that one configuration — nothing more, and it was later recorded as such at the
+  time.** It was NOT evidence that the variable distinguishes a dispatched sub-session from the
+  Architect's own interactive session, and it was never read as such at the time either — but the guard
+  built on it was, and that gap went unnoticed until it denied the Architect's own ordinary work in the
+  main checkout: `CLAUDE_CODE_CHILD_SESSION=1` is set in the TOP-LEVEL interactive session's own Bash
+  environment too, measured directly the same way. So is `CLAUDE_CODE_SESSION_ID`: read from inside a
+  dispatched sub-session, it is IDENTICAL to the top-level session's own id, not a distinct one minted for
+  the dispatch — a dispatched sub-session runs inside the SAME session/process as its own top-level launch
+  (this section's own preceding bullets), so it is never issued an id of its own to gate on. No environment
+  variable, and no field the hook's own `PreToolUse` payload carries either (`tool_name`, `tool_input`,
+  `cwd`, `transcript_path` — `transcript_path` read from inside a dispatched sub-session resolves to the
+  orchestrating session's own content, not the dispatched sub-session's own, the identical shape already
+  recorded above for the transcript-banner mechanism this hook used before it switched to this
+  environment variable), has ever been found to distinguish the two. A signal-free alternative was also weighed
+  and rejected on its own merits, not for lack of a signal: denying a branch-mutating verb in the main
+  checkout whenever any linked worktree exists at all (readable from plain `git worktree list`, no
+  Claude-Code-specific signal) would deny the Architect's own recovery work at exactly the moment an
+  active worktree-isolated dispatch makes that recovery necessary — see the hook's own header for the
+  full account. The guard that was keyed on the environment variable is withdrawn.
+* **That measurement could only be taken non-isolated, because an ISOLATED dispatch cannot take it at
+  all — a separate, harness-native guard forecloses the attempt before the project's own hook is ever
+  consulted.** From inside a worktree-isolated Bash tool call, both `cd <main-checkout> && git checkout
+  <ref>` and `git -C <main-checkout> checkout <ref>` were denied — identically, even with the sandbox
+  override on, which rules out ordinary OS-level sandboxing as the cause. The denial text ("this agent
+  is isolated in the worktree ..., Refusing to run it — a worktree-isolated agent's git operations must
+  target its own worktree") matches NOTHING in this project's own `tooling/hooks/*.cjs` (grepped the
+  whole tree): it is not the project's own checkout/switch/stash/reset-denying hook's `denyMessage()`
+  text, which is entirely different wording and cites its own originating Task by number. It is a
+  separate, harness-native worktree-isolation guard that intercepts a `git` invocation redirected at the
+  main checkout from a worktree-isolated dispatched session UNCONDITIONALLY, before and regardless of
+  whatever verdict the project's own hook would have reached, and it fires even for a git subcommand
+  invocation that would itself mutate nothing (a `checkout` of a nonexistent ref). Keeping these two
+  guards distinct is what let a genuine third outcome be recognised here, instead of forcing the result
+  into one of two anticipated readings: an isolated dispatch's denial says nothing about the project's
+  own hook at all, and proving anything about that hook needs a vantage point the harness's own guard
+  does not also foreclose — a non-isolated dispatch (above), the main checkout's own interactive
+  session, or a manually-constructed oracle invoking the hook script directly, the same discipline this
+  section's own preceding bullet already prescribes for an edited hook.
+* **`CLAUDE_PROJECT_DIR` is EMPTY in a dispatched role's own Bash environment even when NOT
+  worktree-isolated — this is not only the isolated-dispatch fact the preceding bullet already
+  recorded.** Every hook entry is wired as `node "$CLAUDE_PROJECT_DIR/tooling/hooks/<hook>.cjs"`, yet
+  the hook above still resolved and ran against a real path and produced its denial. The harness
+  substitutes `$CLAUDE_PROJECT_DIR` itself at the point it invokes a hook's own command, from state the
+  hook-invocation channel holds independently of whatever the dispatched role's own shell sees; a role
+  must never expect to read that variable from its own Bash tool calls, isolated or not, and its absence
+  there says nothing about whether a hook wired through it will resolve.
 
 ## 8. Commit-message mechanics (Bash tool)
 

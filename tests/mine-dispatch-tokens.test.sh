@@ -19,8 +19,11 @@
 # They cover: the agentId join (parent notification -> sub-agent transcript),
 # the message.id dedup (partial then final usage line for the same message),
 # an unattributable agent (notification summary that does not match the
-# "<role> · #<iid> · <subject>" shape), a "rework r1" label, and the 5m/1h
-# cache-write split.
+# "<role> · #<iid> · <subject>" shape), a "rework r1" label, the 5m/1h
+# cache-write split, an OLD-FORMAT label with role recovered via its own
+# tool-use-id (#492), and an old-format-SHAPED notification whose tool-use-id
+# resolves to an untrusted subagent_type (stays unattributed, never
+# fabricates a role).
 #
 # Self-contained: no token, no network, no GitLab API call, no real
 # ~/.claude/projects data read.
@@ -118,6 +121,21 @@ OUT_CCC="$(node "$SCRIPT" --session "$SESSION" --agent-id ccc333)"
 EXPECT_CCC='{"agentId":"ccc333","role":null,"task":null,"kind":null,"subject":null,"input":1,"output":1,"cache_read":1,"cache_write":1,"cache_write_1h":0,"tokens":4,"started":"2026-08-22T09:15:01.000Z","ended":"2026-08-22T09:15:01.000Z"}'
 assert_eq "agent-id: ccc333 unattributed, not dropped" "$EXPECT_CCC" "$OUT_CCC"
 
+# --- eee555: OLD FORMAT (#492) — summary "Implement #77 widget fix" carries
+# no role of its own; role "coder" is recovered from the preceding
+# "tool_use"/"Agent" block's own input.subagent_type, joined by tool-use-id.
+OUT_EEE="$(node "$SCRIPT" --session "$SESSION" --agent-id eee555)"
+EXPECT_EEE='{"agentId":"eee555","role":"coder","task":77,"kind":"initial","subject":"widget fix","input":7,"output":9,"cache_read":0,"cache_write":0,"cache_write_1h":0,"tokens":16,"started":"2026-08-22T09:20:01.000Z","ended":"2026-08-22T09:20:01.000Z"}'
+assert_eq "agent-id: eee555 old-format label, role recovered via tool-use-id" "$EXPECT_EEE" "$OUT_EEE"
+
+# --- fff666: OLD FORMAT text-shaped ("Move #99 back to impl") but its own
+# tool-use-id resolves to subagent_type "general-purpose" — not one of
+# OLD_FORMAT_ROLES, so it stays UNATTRIBUTED (an Architect housekeeping
+# sub-agent call, never a real Task dispatch) rather than fabricating a role.
+OUT_FFF="$(node "$SCRIPT" --session "$SESSION" --agent-id fff666)"
+EXPECT_FFF='{"agentId":"fff666","role":null,"task":null,"kind":null,"subject":null,"input":2,"output":3,"cache_read":0,"cache_write":0,"cache_write_1h":0,"tokens":5,"started":"2026-08-22T09:25:01.000Z","ended":"2026-08-22T09:25:01.000Z"}'
+assert_eq "agent-id: fff666 old-format-shaped but untrusted subagent_type stays unattributed" "$EXPECT_FFF" "$OUT_FFF"
+
 # --- unknown agentId with no sub-agent transcript at all: ERROR + non-zero
 if node "$SCRIPT" --session "$SESSION" --agent-id nope999 >"$WORK_DIR/out" 2>"$WORK_DIR/err"; then
   UNKNOWN_EXIT=0
@@ -185,8 +203,8 @@ assert_contains "task: no attributed dispatch error names task" "task #999" "$NO
 # =====================================================================
 
 OUT_ALL="$(node "$SCRIPT" --session "$SESSION" --all)"
-EXPECT_ALL='{"dispatches":[{"agentId":"aaa111","role":"coder","task":42,"kind":"initial","subject":"add widget","input":8,"output":80,"cache_read":100,"cache_write":120,"cache_write_1h":0,"tokens":308,"started":"2026-08-22T09:00:01.000Z","ended":"2026-08-22T09:00:03.000Z"},{"agentId":"bbb222","role":"reviewer","task":42,"kind":"initial","subject":"review","input":10,"output":40,"cache_read":50,"cache_write":200,"cache_write_1h":50,"tokens":300,"started":"2026-08-22T09:05:01.000Z","ended":"2026-08-22T09:05:01.000Z"},{"agentId":"ddd444","role":"coder","task":42,"kind":"rework","subject":"rework r1","input":2,"output":5,"cache_read":500,"cache_write":0,"cache_write_1h":0,"tokens":507,"started":"2026-08-22T09:10:01.000Z","ended":"2026-08-22T09:10:01.000Z"}],"unattributed":1,"unattributed_agent_ids":["ccc333"],"windowed":[],"unbucketed":0,"unbucketed_messages":[],"overlaps":[],"conservation":[]}'
-assert_eq "all: dispatches ordered + unattributed counted (no --windows-file: windowed/unbucketed/overlaps/conservation all empty, #469)" "$EXPECT_ALL" "$OUT_ALL"
+EXPECT_ALL='{"dispatches":[{"agentId":"aaa111","role":"coder","task":42,"kind":"initial","subject":"add widget","input":8,"output":80,"cache_read":100,"cache_write":120,"cache_write_1h":0,"tokens":308,"started":"2026-08-22T09:00:01.000Z","ended":"2026-08-22T09:00:03.000Z"},{"agentId":"bbb222","role":"reviewer","task":42,"kind":"initial","subject":"review","input":10,"output":40,"cache_read":50,"cache_write":200,"cache_write_1h":50,"tokens":300,"started":"2026-08-22T09:05:01.000Z","ended":"2026-08-22T09:05:01.000Z"},{"agentId":"ddd444","role":"coder","task":42,"kind":"rework","subject":"rework r1","input":2,"output":5,"cache_read":500,"cache_write":0,"cache_write_1h":0,"tokens":507,"started":"2026-08-22T09:10:01.000Z","ended":"2026-08-22T09:10:01.000Z"},{"agentId":"eee555","role":"coder","task":77,"kind":"initial","subject":"widget fix","input":7,"output":9,"cache_read":0,"cache_write":0,"cache_write_1h":0,"tokens":16,"started":"2026-08-22T09:20:01.000Z","ended":"2026-08-22T09:20:01.000Z"}],"unattributed":2,"unattributed_agent_ids":["ccc333","fff666"],"windowed":[],"unbucketed":0,"unbucketed_messages":[],"overlaps":[],"conservation":[]}'
+assert_eq "all: dispatches ordered (old-format eee555 included via tool-use-id role recovery, #492) + unattributed counted (fff666's untrusted subagent_type stays unattributed) (no --windows-file: windowed/unbucketed/overlaps/conservation all empty, #469)" "$EXPECT_ALL" "$OUT_ALL"
 
 # =====================================================================
 # --all --windows-file — time-window PARTITION attribution (#469 round 2).

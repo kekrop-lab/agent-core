@@ -218,6 +218,14 @@ const itemReopen = loadTool('item-reopen.cjs');
 const mrLabelVerify = loadTool('mr-label-verify.cjs');
 
 const policy = require(path.join(toolsDir, '..', 'policy.cjs'));
+// #486: item-close.cjs's own Task-arm report gate now calls listNotes/
+// findReportNote before closing a Task — every Task fixture in this file
+// therefore needs a report note the gate accepts, or every item_close
+// Task-arm case in this file (its actual subject: status-transition,
+// handoff::done sweep, Parent-Issue Closure Sweep — none of it about
+// reports) would break on an unrelated "no report" refusal. See
+// autoCompleteReportNoteFor's own header below.
+const { renderReportComment } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
 
 function textOf(res) {
   return res.content[0].text;
@@ -537,6 +545,40 @@ function handleGraphQL(body) {
 const notesByIssue = new Map();
 let nextNoteId = 1;
 
+/**
+ * #486: a SCHEMA-VALID, COMPLETE, already-finalized report, synthesized on
+ * demand for ANY Task iid this file's own item_close cases close — this
+ * file's own subject is status-transition/handoff::done-sweep/Parent-Issue
+ * Closure Sweep mechanics, never report content, so every fixture gets an
+ * identical, generic, gate-passing report rather than requiring each of the
+ * (many) existing `seed()` call sites to be individually re-authored with
+ * one of its own. `tests/mcp-gitlab-item-close-report-gate.test.sh` is the
+ * dedicated oracle for the report gate ITSELF (refused/incomplete/invalid
+ * cases); this helper exists only so THAT gate never fires here at all.
+ */
+function autoCompleteReportNoteFor(iid) {
+  return {
+    id: 900000 + iid,
+    body: renderReportComment({
+      schema: 'kekrop-task-report/1',
+      task: iid,
+      issue: null,
+      branch: 'task/' + iid + '-fixture',
+      mr: 900000 + iid,
+      route: ['impl'],
+      timing: { created: '2026-01-01T00:00:00.000Z' },
+      dispatches: [],
+      review: null,
+      qa: null,
+      pipelines: [],
+      code: { commits: 1, files_changed: 1, loc_added: 1, loc_removed: 0, modules: [], tests_added: 0 },
+      draft: false,
+      adoptionEntryText: 'no adoption entry: fixture',
+      followUpsText: 'no follow-ups',
+    }),
+  };
+}
+
 // #423 rework r1: a one-shot switch letting the item_unblock FAILURE WINDOW
 // case (below) force the blocked-label PUT to fail AFTER the resolvedBy
 // note has already posted — the identical pattern
@@ -580,8 +622,13 @@ const server = http.createServer((req, res) => {
 
     requestLog.push({ method: req.method, pathname, body: parsedBody });
 
-    function send(status, obj) {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    function send(status, obj, extraHeaders) {
+      // #486: extraHeaders added so the new notes-collection GET handler can
+      // supply the "X-Next-Page" header gitlab.cjs's restPaginated requires
+      // on every page (its own loud "no usable X-Next-Page" refusal
+      // otherwise fires) — every EXISTING call site here still passes only
+      // (status, obj), so this stays a strict, backward-compatible addition.
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
 
@@ -640,6 +687,15 @@ const server = http.createServer((req, res) => {
     const notesCollectionMatch = pathname.match(
       new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/notes$'),
     );
+    if (notesCollectionMatch && req.method === 'GET') {
+      // #486: item-close.cjs's own report gate (listNotes/findReportNote) —
+      // see autoCompleteReportNoteFor's own header just above for why every
+      // Task iid gets a synthetic, gate-passing report by default here.
+      const iid = Number(notesCollectionMatch[1]);
+      const notes = notesByIssue.get(iid) || [autoCompleteReportNoteFor(iid)];
+      send(200, notes, { 'X-Next-Page': '' });
+      return;
+    }
     if (notesCollectionMatch && req.method === 'POST') {
       const iid = Number(notesCollectionMatch[1]);
       const note = { id: nextNoteId, body: parsedBody.body };

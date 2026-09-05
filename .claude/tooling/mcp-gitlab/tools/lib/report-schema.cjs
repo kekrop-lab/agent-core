@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.12 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -405,6 +405,144 @@ function applyDispatchPatch(entry, patch, endedValue) {
     for (const f of TOKEN_FIELDS) out[f] = patch[f];
   }
   return out;
+}
+
+/**
+ * `report_correct_dispatch_entry` (agent-core Task #470) — the field set a
+ * correction may ever touch on an already-appended `dispatches[]` entry:
+ * `role`/`kind`/`model`, the SAME three fields `validateDispatchEntry` above
+ * requires a caller to supply at append time, and the ONLY ones a human
+ * types by hand at every dispatch (Task #470's own origin: a `model.family`
+ * typo on #469's `seq1`, noticed a minute after being written and, until
+ * this Task, permanently unfixable). Deliberately excludes `started`/`ended`
+ * (server-stamped, permanently uncorrectable — see `nowIso()`'s own header;
+ * unchanged by this Task), `seq` (this module's own auto-assigned
+ * invariant, never a target of a correction any more than of an append),
+ * and the six token-split fields (`report_patch_dispatch`'s own exclusive
+ * domain, with all of its own cross-field validation — this correction tool
+ * refuses them outright rather than offering a second, weaker path to the
+ * same fields).
+ */
+const DISPATCH_ENTRY_CORRECTION_FIELDS = ['role', 'kind', 'model'];
+
+/**
+ * Validates `report_correct_dispatch_entry`'s own `fields` argument: an
+ * object naming at least one of `role`/`kind`/`model` (never empty, never
+ * `undefined` — a correction with nothing to correct is refused, the same
+ * "nothing to do" discipline `validateDispatchPatch` already applies to an
+ * empty patch), no key outside `DISPATCH_ENTRY_CORRECTION_FIELDS` (in
+ * particular `started`/`ended`/`seq` and the six token-split fields are all
+ * refused here, by name, as unrecognized/forbidden keys — the same
+ * enforcement point `validateDispatchEntry`/`validateDispatchPatch` already
+ * use for their own stray keys), and each PRESENT value checked against the
+ * EXACT SAME rules `validateDispatchEntry` applies at append time: `role`
+ * against `ROLES`, `kind` against `DISPATCH_KINDS`, `model` against
+ * `validateModel` (`policy.cjs`) — never a looser, second copy of any of the
+ * three.
+ */
+function validateDispatchEntryCorrectionFields(fields) {
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    return refuse(
+      'dispatch-entry-correction-fields',
+      `fields is required and must be an object naming at least one of ${JSON.stringify(DISPATCH_ENTRY_CORRECTION_FIELDS)}, got ${JSON.stringify(fields)}`,
+      { fields },
+    );
+  }
+  const keys = Object.keys(fields);
+  if (keys.length === 0) {
+    return refuse(
+      'dispatch-entry-correction-fields-empty',
+      `fields is an empty object — name at least one of ${JSON.stringify(DISPATCH_ENTRY_CORRECTION_FIELDS)} actually being corrected`,
+      { fields },
+    );
+  }
+  const unknown = keys.filter((k) => !DISPATCH_ENTRY_CORRECTION_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return refuse(
+      'dispatch-entry-correction-fields-unknown-key',
+      `fields carries unrecognized/forbidden key(s) ${JSON.stringify(unknown)} — a correction may only ever touch ${JSON.stringify(DISPATCH_ENTRY_CORRECTION_FIELDS)}. ` +
+        '"started"/"ended" stay permanently uncorrectable (server-stamped measurements), "seq" is this module\'s own ' +
+        'auto-assigned invariant, and the six token-split fields move only through report_patch_dispatch, with all of ' +
+        'its own validation — never through this tool.',
+      { unknown, allowed: DISPATCH_ENTRY_CORRECTION_FIELDS },
+    );
+  }
+  if (fields.role !== undefined && !ROLES.includes(fields.role)) {
+    return refuse('dispatch-entry-correction-role', `"${fields.role}" is not a recognized role`, { role: fields.role, allowed: ROLES });
+  }
+  if (fields.kind !== undefined && !DISPATCH_KINDS.includes(fields.kind)) {
+    return refuse('dispatch-entry-correction-kind', `"${fields.kind}" is not a recognized dispatch kind`, {
+      kind: fields.kind,
+      allowed: DISPATCH_KINDS,
+    });
+  }
+  if (fields.model !== undefined) {
+    const modelResult = validateModel(fields.model);
+    if (!modelResult.ok) return modelResult;
+  }
+  return ok('dispatch-entry-correction-fields', { fields });
+}
+
+/**
+ * Whether an ALREADY-VALIDATED `fields` correction would change nothing on
+ * `entry` — every supplied value already equal to what is stored. A no-op
+ * call is refused by the tool handler rather than silently accepted: "a
+ * correction that corrects nothing should not pollute corrections[]" (Task
+ * #470's own scope). `model` is compared by its two component values
+ * (`family`/`id`), never by object identity.
+ */
+function dispatchEntryCorrectionIsNoop(entry, fields) {
+  return Object.keys(fields).every((key) => {
+    if (key === 'model') {
+      const current = entry.model || {};
+      return current.family === fields.model.family && current.id === fields.model.id;
+    }
+    return entry[key] === fields[key];
+  });
+}
+
+/**
+ * Applies an ALREADY-VALIDATED, ALREADY-KNOWN-NOT-A-NOOP `fields` correction
+ * onto the `dispatches[]` entry at `index` (its own `seq` already confirmed
+ * to equal `seq` by the caller) — never appending a new entry, never
+ * touching any other entry. Builds the corrected copy first, exactly like
+ * `applyDispatchPatch`/`applyMinedFieldsCorrection` never mutate the
+ * existing report in place before the write succeeds.
+ *
+ * Each corrected key is recorded into the SAME `report.corrections[]` array
+ * `applyMinedFieldsCorrection`/`applyAuthoredTextCorrection` already append
+ * to — reused, never a second array — but under a field-path key scoped to
+ * the entry it belongs to (`dispatches[<seq>].role`, not bare `role`): a
+ * report can carry more than one `dispatches[]` entry, so an unscoped
+ * `role` key would leave a later reader unable to tell WHICH entry's `role`
+ * was corrected. The existing `corrections[].fields` schema shape
+ * (`additionalProperties: {from, to}`, any string key) already accepts an
+ * arbitrary key name — no schema change was needed for this.
+ */
+function applyDispatchEntryCorrection(report, seq, index, fields, reason) {
+  const dispatches = Array.isArray(report.dispatches) ? report.dispatches : [];
+  const entry = dispatches[index];
+  const updatedEntry = Object.assign({}, entry);
+  const changed = {};
+  for (const key of Object.keys(fields)) {
+    const fieldPath = `dispatches[${seq}].${key}`;
+    if (key === 'model') {
+      const currentModel = entry.model && typeof entry.model === 'object' ? { family: entry.model.family, id: entry.model.id } : null;
+      changed[fieldPath] = { from: currentModel, to: { family: fields.model.family, id: fields.model.id } };
+      updatedEntry.model = { family: fields.model.family, id: fields.model.id };
+    } else {
+      changed[fieldPath] = { from: Object.prototype.hasOwnProperty.call(entry, key) ? entry[key] : null, to: fields[key] };
+      updatedEntry[key] = fields[key];
+    }
+  }
+
+  const patchedDispatches = dispatches.slice();
+  patchedDispatches[index] = updatedEntry;
+  const out = Object.assign({}, report, { dispatches: patchedDispatches });
+
+  const entryRecord = { at: nowIso(), reason, fields: changed };
+  out.corrections = (Array.isArray(report.corrections) ? report.corrections : []).concat([entryRecord]);
+  return { report: out, entry: entryRecord };
 }
 
 /**
@@ -1374,6 +1512,10 @@ module.exports = {
   validateDispatchEntry,
   validateDispatchPatch,
   applyDispatchPatch,
+  DISPATCH_ENTRY_CORRECTION_FIELDS,
+  validateDispatchEntryCorrectionFields,
+  dispatchEntryCorrectionIsNoop,
+  applyDispatchEntryCorrection,
   sweepOpenDispatchWindows,
   buildDispatchEntry,
   validateMinedFields,

@@ -1528,6 +1528,14 @@ function violationsForGraphqlIssuesMilestoneState(body) {
  * (TASK #338): a strict SUBSET of this check — it reads only
  * `default_branch`, already asserted below — never a new field, so no new
  * assertion function is needed for it.
+ *
+ * TASK #477 adds a THIRD consumer of the identical field:
+ * `tools/lib/report-mining.cjs`'s `mineReportFields` reads
+ * `default_branch` off this SAME endpoint as its fallback "from" ref for
+ * diffing a Task's own branch when no MR exists (mirroring
+ * `branch-create.cjs`'s own read above) — a strict SUBSET of this check,
+ * same as that one, so no new assertion function or contract point is
+ * needed for it either.
  */
 function violationsForRestProject(obj) {
   const out = [];
@@ -1655,6 +1663,16 @@ function violationsForRestIssueMilestoneRef(m) {
  * check — it reads only `iid`/`title`/`state` off each returned issue,
  * all three already asserted below, off the SAME issue resource shape
  * (a milestone's own issues list, not a new endpoint family).
+ *
+ * TASK #478 — `closed_at` added. `tools/lib/report-mining.cjs`'s own
+ * `mineReportFields` reads it off this IDENTICAL response (alongside
+ * `state`, already checked above) to resolve `report_finalize`'s own
+ * `timing.closed` stamp: the item's real `closed_at` when `state ===
+ * "closed"`, otherwise the tool's own clock. Only the invariant that field
+ * actually depends on is checked — `closed_at` must be a non-empty string
+ * whenever `state` is `"closed"` — never a stricter round-trip claim about
+ * an OPENED issue's own `closed_at` (null/absent), which no production
+ * reader here depends on either way.
  */
 function violationsForRestIssue(obj) {
   const out = [];
@@ -1667,6 +1685,12 @@ function violationsForRestIssue(obj) {
     out.push(
       `issue: state vocabulary mismatch — got ${JSON.stringify(obj && obj.state)}, want exactly "opened" or ` +
         `"closed" (REST issue state, never GraphQL's OPEN/CLOSED)`,
+    );
+  }
+  if (obj && obj.state === 'closed' && !isNonEmptyString(obj.closed_at)) {
+    out.push(
+      `issue: state is "closed" but closed_at is missing/invalid: ${JSON.stringify(obj && obj.closed_at)} ` +
+        '(report-mining.cjs\'s mineReportFields reads it off THIS response to stamp timing.closed)',
     );
   }
   if (!obj || !Array.isArray(obj.labels)) {
@@ -1783,6 +1807,19 @@ function violationsForRestMergeRequest(obj) {
         'qa::passed legs — #313, #317)',
     );
   }
+  // TASK #477: closes a real gap, not a re-description of one — this
+  // single-GET-by-iid response's own `target_branch` was read live
+  // (report-mining.cjs's `mineReportFields`, the "from" ref for code
+  // mining when a Task carries an MR) but never actually asserted here; a
+  // pointer comment once claimed it was "already checked below", which was
+  // false (violationsForRestMergeRequestListEntry checks it on the LIST
+  // response, a DIFFERENT endpoint — see that function's own header on why
+  // list and single-GET shapes are not interchangeable). Mirrors
+  // source_branch's own check immediately above, the sibling field GitLab
+  // returns alongside it on every MR object.
+  if (!obj || !isNonEmptyString(obj.target_branch)) {
+    out.push('merge_request: missing/invalid target_branch (report-mining.cjs\'s own read, the "from" ref for code mining)');
+  }
   const diffRefs = obj && obj.diff_refs;
   if (!diffRefs || typeof diffRefs !== 'object') {
     out.push('merge_request: missing diff_refs object (mr-thread-create.cjs\'s buildPosition() reads base_sha/head_sha/start_sha off it)');
@@ -1790,6 +1827,21 @@ function violationsForRestMergeRequest(obj) {
     for (const key of ['base_sha', 'head_sha', 'start_sha']) {
       if (!isNonEmptyString(diffRefs[key])) out.push(`merge_request: diff_refs.${key} missing/invalid`);
     }
+  }
+  // #516 rework r1: a NEW field read this Task added — mr-merge.cjs's own
+  // not-applicable-diff leg cross-checks this against repository/compare's
+  // own diffs.length before trusting that array as exhaustive (the
+  // truncation defense; see that module's own header). GitLab reports it
+  // as a numeric string, or its own overflow shape with a trailing "+"
+  // (e.g. "1000+") on a large enough MR — both shapes accepted here, since
+  // mr-merge.cjs itself treats the overflow shape as its own distinct
+  // refusal, not a malformed value.
+  if (!obj || typeof obj.changes_count !== 'string' || !/^\d+\+?$/.test(obj.changes_count)) {
+    out.push(
+      `merge_request: missing/invalid changes_count — got ${JSON.stringify(obj && obj.changes_count)} (mr-merge.cjs's ` +
+        "not-applicable-diff leg cross-checks it against repository/compare's diffs.length before trusting that " +
+        'array as exhaustive)',
+    );
   }
   if (!obj || typeof obj.title !== 'string') {
     out.push('merge_request: missing/invalid title (mr-merge.cjs reads mr.title for the closing-keyword leg and the un-draft prefix strip)');
@@ -2157,6 +2209,14 @@ const NOTE_TYPE_VOCAB = [null, 'DiffNote', 'DiscussionNote'];
  * and countUnresolvedDiscussions (`n.resolvable === true && n.resolved ===
  * false`) already read it the same defensive way, never assuming the key is
  * present.
+ *
+ * TASK #477 — also stands for tools/lib/report-mining.cjs's own
+ * `mineReviewQaRounds`, reading the SAME LIST endpoint above: only
+ * `notes[0].created_at` (to bucket a thread into a review/qa dispatch
+ * window) and `notes[0].body` (fed to `tooling/mine-severity.cjs`'s own
+ * `classify()` — already exercised by that script's own oracle, never
+ * re-derived here) — a strict subset of what this contract point already
+ * checks live, no new assertion function needed.
  *
  * TASK #338 — also stands for two readers of the SINGLE-discussion-by-id
  * endpoint (`GET .../merge_requests/:iid/discussions/:discussionId`, the
@@ -2596,6 +2656,34 @@ const SELF_TEST_CASES = [
     expectClean: true,
   },
   {
+    // TASK #478 — the field this Task added a check for.
+    name: 'restIssue-good-closed',
+    fn: violationsForRestIssue,
+    input: {
+      iid: 30,
+      title: 'x',
+      web_url: 'http://localhost:8929/x',
+      state: 'closed',
+      closed_at: '2026-09-03T17:53:14.723Z',
+      labels: [],
+      issue_type: 'task',
+      type: 'TASK',
+      milestone: null,
+    },
+    expectClean: true,
+  },
+  {
+    // TASK #478 — an issue reporting state:"closed" with no closed_at at
+    // all is exactly the shape mineReportFields would otherwise silently
+    // treat as "not a string", falling through to its own "otherwise stamp
+    // the tool's own clock" branch as though the item were still open.
+    name: 'restIssue-bad-478-closed-missing-closed-at',
+    fn: violationsForRestIssue,
+    input: { iid: 30, title: 'x', web_url: 'http://localhost:8929/x', state: 'closed', labels: [], issue_type: 'task', type: 'TASK', milestone: null },
+    mustMention: 'closed_at',
+    expectClean: false,
+  },
+  {
     // TASK #329 — the field this Task added a check for.
     name: 'restIssue-bad-329-web-url-missing',
     fn: violationsForRestIssue,
@@ -2676,11 +2764,13 @@ const SELF_TEST_CASES = [
       draft: false,
       web_url: 'http://localhost:8929/kekrop-lab/agent-core/instructions/-/merge_requests/70',
       source_branch: 'task/70-some-slug',
+      target_branch: 'master',
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: some MR',
       description: 'why this MR exists',
       sha: 'c'.repeat(40),
       head_pipeline: { id: 2840, status: 'success' },
+      changes_count: '3',
     },
     expectClean: true,
   },
@@ -2696,11 +2786,15 @@ const SELF_TEST_CASES = [
       draft: false,
       web_url: 'http://localhost:8929/x',
       source_branch: 'chore/agent-core-v2.0.1',
+      target_branch: 'master',
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: some MR',
       description: '',
       sha: 'c'.repeat(40),
       head_pipeline: null,
+      // The overflow shape ("1000+") is a legitimate value too — mr-merge.cjs
+      // treats it as its own distinct refusal, never a malformed field.
+      changes_count: '1000+',
     },
     expectClean: true,
   },
@@ -2807,6 +2901,50 @@ const SELF_TEST_CASES = [
       title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: null,
     },
     mustMention: 'source_branch',
+    expectClean: false,
+  },
+  {
+    // TASK #477 — mutation-proof for the target_branch check just added:
+    // an otherwise fully valid MR missing ONLY target_branch (source_branch
+    // present, mirroring restMergeRequest-bad-317's own shape in reverse).
+    name: 'restMergeRequest-bad-477-target-branch-missing',
+    fn: violationsForRestMergeRequest,
+    input: {
+      iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
+      source_branch: 'task/477-x',
+      diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
+      title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: null,
+    },
+    mustMention: 'target_branch',
+    expectClean: false,
+  },
+  {
+    // #516 rework r1 — mutation-proof for the changes_count check just
+    // added: an otherwise fully valid MR missing ONLY changes_count.
+    name: 'restMergeRequest-bad-516-changes-count-missing',
+    fn: violationsForRestMergeRequest,
+    input: {
+      iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
+      source_branch: 'task/516-x', target_branch: 'master',
+      diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
+      title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: null,
+    },
+    mustMention: 'changes_count',
+    expectClean: false,
+  },
+  {
+    // #516 rework r1 — same check, a malformed value (not GitLab's own
+    // "<digits>" or "<digits>+" shape) rather than an absent field.
+    name: 'restMergeRequest-bad-516-changes-count-malformed',
+    fn: violationsForRestMergeRequest,
+    input: {
+      iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
+      source_branch: 'task/516-x', target_branch: 'master',
+      diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
+      title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: null,
+      changes_count: 'many',
+    },
+    mustMention: 'changes_count',
     expectClean: false,
   },
   {
@@ -3532,7 +3670,9 @@ function buildContractPoints(workItemsSource) {
         'status.test.sh\'s own PUT returns the same full shape, but legacy.test.sh\'s and work-items.test.sh\'s ' +
         'own PUT handlers return a DIFFERENT, narrower shape ({iid, title, description} — no state at all); see ' +
         'NOT_COVERED. This script never issues a PUT (no mutation, ever — file header), so no PUT response shape ' +
-        'is ever actually checked live by any contract point, in this project or in any other.',
+        'is ever actually checked live by any contract point, in this project or in any other. TASK #478: also ' +
+        'stands for tools/lib/report-mining.cjs\'s own read of the SAME single-GET-by-iid endpoint (`closed_at`) ' +
+        '— the closing-instant source for report_finalize\'s own timing.closed stamp.',
       run: async (host, token, project) => {
         const issues = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues?per_page=1`);
         if (!Array.isArray(issues) || issues.length === 0) {
@@ -3547,6 +3687,13 @@ function buildContractPoints(workItemsSource) {
       standsFor:
         'tests/mcp-gitlab-mr.test.sh and tests/mcp-gitlab-merge.test.sh (mrMatch GET-by-iid handler; mr.test.sh\'s ' +
         'own PUT mrMatch handler ALSO returns this identical full shape, so it needs no separate mention). ' +
+        'TASK #477: also stands for tools/lib/report-mining.cjs\'s own read of the SAME single-GET-by-iid ' +
+        'endpoint (`target_branch`) — the "from" ref for code mining when a Task DOES carry an MR. Review ' +
+        'thread (MR !519): a first pass here claimed target_branch was "already checked below" — false; ' +
+        'violationsForRestMergeRequest never asserted it before this Task, only ' +
+        'violationsForRestMergeRequestListEntry did, on the DIFFERENT list endpoint. Fixed by ADDING the ' +
+        'assertion to violationsForRestMergeRequest itself (see its own doc comment), closing the real gap ' +
+        'rather than describing a coverage that did not exist. ' +
         'CORRECTION (rework #289 r1): the LIST endpoint (GET .../merge_requests) and the single GET-by-iid ' +
         'endpoint are NOT the same shape on live GitLab — live-verified directly (project 3): the list response ' +
         'carries draft/state/labels/web_url but never diff_refs/head_pipeline/changes_count, only the single ' +
@@ -3576,6 +3723,10 @@ function buildContractPoints(workItemsSource) {
     {
       name: 'rest-pipeline',
       standsFor:
+        'TASK #477: also stands for tools/lib/report-mining.cjs\'s own pipeline mining — the SAME LIST endpoint ' +
+        '(filtered by ref, id/source only) for kind classification, then the SAME single-GET-by-id endpoint ' +
+        '(status/duration) per discovered id; every field it reads is already checked live by this contract ' +
+        'point, no new assertion function needed. ' +
         'tests/mcp-gitlab-misc.test.sh (pipelines list/get stubs). CORRECTION (rework #289 r2): the LIST endpoint ' +
         '(GET .../pipelines) and the single GET-by-id endpoint are NOT the same shape on live GitLab — live-verified ' +
         'directly (project 3, pipeline 2844): the list response never carries `duration` (pipeline_get.cjs\'s own ' +
@@ -3945,7 +4096,14 @@ const NOT_COVERED = [
       'GET .../issues/:iid/resource_label_events AND GET .../merge_requests/:iid/resource_label_events ' +
       '(label_events, both itemType branches) — the raw event feed, never mined or aggregated by this ' +
       "tool (its own header); same reasoning as misc.test.sh's own narrower issues-only stub below. " +
-      'Its own reader: label-events.cjs (TASK #338).',
+      'Its own reader: label-events.cjs (TASK #338). TASK #477: tools/lib/report-mining.cjs\'s ' +
+      '`mineRoute`/`mineTiming\' now read the identical GET .../issues/:iid/resource_label_events endpoint ' +
+      'directly (never through label-events.cjs itself) — the SAME disclosed gap as above, read a second ' +
+      'time, not a new one: no live CONTRACT_POINTS check exists for this shape at all, for either reader. ' +
+      'Unlike label-events.cjs, report-mining.cjs DOES mine/aggregate this feed (route/stage_seconds/ ' +
+      'awaiting_answer) — that computation is exercised by tests/mcp-gitlab-report-mining.test.sh\'s own ' +
+      'fixture-fed oracle, never by this live-shape checker, which checks response shape only, never what a ' +
+      'reader does with it.',
   },
   {
     file: 'tests/mcp-gitlab-labels-provision.test.sh',
@@ -3964,7 +4122,24 @@ const NOT_COVERED = [
     file: 'tests/mcp-gitlab-misc.test.sh',
     endpoints:
       'POST/DELETE .../repository/branches; GET .../repository/compare (its own reader: branch-compare.cjs, ' +
-      'TASK #338); GET/POST .../repository/tags (its own reader: tag-create.cjs\'s existence-probe GET, ' +
+      'TASK #338; TASK #477: tools/lib/report-mining.cjs\'s own `mineCode` reads the IDENTICAL success shape ' +
+      '(commits[]/diffs[].diff) off the SAME endpoint — the same disclosed gap as branch-compare.cjs\'s own ' +
+      'read, no live CONTRACT_POINTS check exists for it either, read a second time rather than a new gap. ' +
+      'TASK #516: tools/mr-merge.cjs\'s own `not-applicable-diff` leg is a THIRD reader of the identical ' +
+      '{commits, diffs: [{old_path, new_path}]} shape off the SAME endpoint (queried by base_sha/head_sha, ' +
+      'never by branch name) — same disclosed gap, read a third time, not a new one; its own truncation ' +
+      'cross-check against mr.changes_count IS live-checked, but only as a field on the already-covered ' +
+      'rest-merge-request contract point above, never as a property of this endpoint itself. ' +
+      'TASK #477 ALSO makes this endpoint\'s 404 STATUS CODE — for a deleted/nonexistent branch — load-bearing ' +
+      'for the first time (report-mining.cjs\'s own header: a 404 there now mines code as a real zero rather ' +
+      'than refusing the whole report_finalize call). That is a BEHAVIOUR dependency on an error path, not a ' +
+      'response SHAPE — explicitly out of what this script ever checks (this file\'s own header: "Response ' +
+      'SHAPE and VALUE VOCABULARY only, never behaviour"), so it is deliberately and visibly NOT a candidate ' +
+      'for a live contract point here. Verified instead by tests/mcp-gitlab-report-mining.test.sh\'s own ' +
+      'fake-client orchestrator cases (a 404 mines as zero; a non-404 error still propagates) — never by a ' +
+      'live call against this project\'s own GitLab instance, since deliberately deleting a real branch to ' +
+      'provoke a live 404 would be exactly the "no mutation, ever" boundary this file\'s own header forbids.); ' +
+      'GET/POST .../repository/tags (its own reader: tag-create.cjs\'s existence-probe GET, ' +
       'TASK #338); POST .../releases (its own reader: release-create.cjs\'s existence-probe GET against ' +
       '.../repository/tags and its own post-write verify refetch against .../releases/:tag_name, TASK #338); ' +
       'GET/PUT .../releases/:tag_name (its own reader: release-update.cjs\'s existence-precheck GET and its ' +
