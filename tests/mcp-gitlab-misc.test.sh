@@ -46,6 +46,31 @@
 # own existing-tag case already establishes — never attaches a Release to a
 # pre-existing tag).
 #
+# Plus #561 (release_create: mint a genuinely annotated tag and verify the
+# tag object) — extends the same ALLOWED case above to also assert the POST
+# body actually carried a non-empty `tag_message`; an explicitly-passed
+# `tagMessage` reaching the wire verbatim; a `tagMessage` of "" or
+# whitespace-only refused up front, no network call; the stub answering a
+# LIGHTWEIGHT tag (no `message`) on the separate post-write
+# `GET .../repository/tags/<tag>` release_create now makes, and the tool
+# refusing, naming that state; and the stub answering a genuinely annotated
+# tag on that same GET, the tool succeeding end to end.
+#
+# Plus #562 (release_create's attachToExistingTag REPAIR mode — the second
+# half of parent Issue #560): reuses the SAME v9.9.9 pre-existing, lightweight
+# tag fixture the default-flag-absent existing-tag refusal above already
+# establishes has no Release object yet. Cases: attachToExistingTag:true
+# together with ref, or with tagMessage, each refused with no network call
+# (neither can apply to a tag that already exists); attachToExistingTag:true
+# on a tag that does not exist, refused with no POST (a repair path, never an
+# alternative create path); attachToExistingTag:true on v9.9.9 succeeds —
+# exactly one POST /releases whose body carries no "ref"/"tag_message" key at
+# all, and the result REPORTS (never refuses) the lightweight tag state plus
+# the full "not an unqualified success" repair warning, asserted as actual
+# prose, not merely a stray substring; and a second attachToExistingTag:true
+# call against that now-repaired tag surfaces GitLab's own
+# already-exists-a-Release refusal verbatim.
+#
 # Plus release_update (#428, tools/release-update.cjs — editing an ALREADY-
 # published Release's description/name, PUT projects/:id/releases/:tag_name):
 # one ALLOWED case (PUTs the fixture Release release_create's own happy-path
@@ -130,6 +155,31 @@ let tagCreatePosted = false;
 let milestone20ClosePut = false;
 let releaseCreatePosted = false;
 let releaseUpdatePut = false;
+
+// #561: release_create now sends `tag_message` on every write and makes a
+// SEPARATE post-write GET /repository/tags/<tag> to confirm the tag object
+// itself came out annotated. `releaseCreatedTags` tracks, by tag name, what
+// that side-effect tag object looks like (a real `message`, or null for a
+// simulated lightweight tag); `v9.9.9` stays the fixed pre-existing-tag
+// fixture handled separately below, never tracked here. `lastReleaseCreateTagMessage`
+// captures the most recent POST /releases body's own `tag_message`, so a
+// test can assert it was sent, and sent verbatim. `nextReleaseTagLightweight`
+// is a one-shot toggle: when armed, the VERY NEXT POST /releases mints a
+// LIGHTWEIGHT tag (no message) regardless of the `tag_message` it was sent —
+// simulating the real defect #561 measured against a live instance.
+const releaseCreatedTags = new Map(); // tagName -> { message: string|null }
+let lastReleaseCreateTagMessage = null;
+let nextReleaseTagLightweight = false;
+// #562: attachToExistingTag repair mode. `lastReleaseCreatePostBody` captures
+// the most recent POST /releases request body verbatim (never just its
+// `tag_message`, unlike the #561 variable above) so a test can assert the
+// wire body carries no `ref`/`tag_message` KEY AT ALL in attach mode, not
+// merely an empty value for either. The stub also refuses a second
+// POST /releases for a tag that already has a Release object (409, GitLab's
+// own real-world response shape for this collision) — this is what backs
+// the "GitLab's own refusal reaches the caller verbatim" case, reusing the
+// same `releases` map release_update's own precheck already reads.
+let lastReleaseCreatePostBody = null;
 
 // ---- #282: post-write verify state --------------------------------------
 // milestone_create/milestone_rename now verify the title (gitlab.cjs's
@@ -250,11 +300,23 @@ const server = http.createServer((req, res) => {
     }
 
     // ---- tags ----------------------------------------------------------------
-    if (req.method === 'GET' && p === '/api/v4/projects/1/repository/tags/v1.2.3') {
+    // #561: a single GET .../repository/tags/<name> handler covers both
+    // tag_create's own precheck (a name never created here is always 404,
+    // `v9.9.9` stays the fixed already-there fixture) AND release_create's
+    // own post-write tag-object verify (a name release_create's own POST
+    // /releases actually created answers from `releaseCreatedTags`, real
+    // `message` or simulated lightweight `null` alike).
+    const tagGetMatch = p.match(/^\/api\/v4\/projects\/1\/repository\/tags\/([^/]+)$/);
+    if (req.method === 'GET' && tagGetMatch) {
+      const tagName = decodeURIComponent(tagGetMatch[1]);
+      if (tagName === 'v9.9.9') {
+        return send(200, { name: 'v9.9.9', commit: { id: 'already-there-sha' } });
+      }
+      if (releaseCreatedTags.has(tagName)) {
+        const rec = releaseCreatedTags.get(tagName);
+        return send(200, { name: tagName, message: rec.message, commit: { id: 'release-create-tag-sha' } });
+      }
       return send(404, { message: '404 Tag Not Found' });
-    }
-    if (req.method === 'GET' && p === '/api/v4/projects/1/repository/tags/v9.9.9') {
-      return send(200, { name: 'v9.9.9', commit: { id: 'already-there-sha' } });
     }
     if (req.method === 'POST' && p === '/api/v4/projects/1/repository/tags') {
       tagCreatePosted = true;
@@ -263,8 +325,28 @@ const server = http.createServer((req, res) => {
 
     // ---- releases (#270 — the tag+Release atomic creation) -----------------
     if (req.method === 'POST' && p === '/api/v4/projects/1/releases') {
+      lastReleaseCreatePostBody = body;
+      // #562: GitLab's own refusal for a tag that already carries a Release
+      // object — surfaced verbatim by the tool (asToolResult's own
+      // GitlabRequestError catch), never translated or swallowed. Checked
+      // BEFORE the ordinary write path so a second attach-mode call against
+      // an already-repaired tag hits this instead of silently overwriting.
+      if (releases.has(body.tag_name)) {
+        return send(409, { message: `Release already exists for tag "${body.tag_name}"` });
+      }
       releaseCreatePosted = true;
+      lastReleaseCreateTagMessage = body.tag_message;
       releases.set(body.tag_name, { tag_name: body.tag_name, name: body.name, description: body.description });
+      // #561: mint the side-effect tag object — lightweight (null message)
+      // when the one-shot toggle is armed, otherwise annotated with
+      // whatever non-empty tag_message this POST actually carried.
+      const tagMessage = nextReleaseTagLightweight
+        ? null
+        : typeof body.tag_message === 'string' && body.tag_message.trim() !== ''
+          ? body.tag_message
+          : null;
+      nextReleaseTagLightweight = false;
+      releaseCreatedTags.set(body.tag_name, { message: tagMessage });
       return send(201, { tag_name: body.tag_name, name: body.name, description: body.description });
     }
     // Post-write verify's own re-fetch (#282, gitlab.cjs's own verify mechanic)
@@ -458,6 +540,81 @@ async function main() {
     afterReleasePosts === beforeReleasePosts + 1,
     'expected exactly one POST to /releases, saw ' + (afterReleasePosts - beforeReleasePosts),
   );
+  // #561: the happy path must always carry a non-empty tag_message — GitLab
+  // mints a lightweight tag otherwise. No tagMessage was passed above, so
+  // this also proves the default (the effective release title) landed on
+  // the wire.
+  assertTrue(
+    'release_create-tag-message-nonempty',
+    typeof lastReleaseCreateTagMessage === 'string' && lastReleaseCreateTagMessage.trim() !== '',
+    'release_create happy path did not send a non-empty tag_message in the POST body: ' + JSON.stringify(lastReleaseCreateTagMessage),
+  );
+
+  // #561: an explicitly-passed tagMessage reaches the wire verbatim.
+  lastReleaseCreateTagMessage = null;
+  await callOk('release_create-explicit-tag-message', 'release-create.cjs', {
+    tagName: 'v1.2.7',
+    ref: 'master',
+    description: 'Release notes body for the explicit tag-message case.',
+    tagMessage: 'Explicit tag message text -- v1.2.7',
+  });
+  assertTrue(
+    'release_create-tag-message-verbatim',
+    lastReleaseCreateTagMessage === 'Explicit tag message text -- v1.2.7',
+    'release_create did not send the explicitly-passed tagMessage verbatim on the wire: ' + JSON.stringify(lastReleaseCreateTagMessage),
+  );
+
+  // #561: a tagMessage of "" or whitespace-only is refused up front, no
+  // network call at all — never silently replaced by the default.
+  const beforeTagMessageEmpty = requestLog.length;
+  const tagMessageEmptyRes = await callRefused('release_create-tag-message-empty', 'release-create.cjs', {
+    tagName: 'v1.2.8',
+    ref: 'master',
+    description: 'notes',
+    tagMessage: '   ',
+  });
+  assertTrue(
+    'release_create-tag-message-empty-no-network',
+    requestLog.length === beforeTagMessageEmpty,
+    'an empty/whitespace tagMessage should refuse before any network call, but a request was made',
+  );
+  if (tagMessageEmptyRes) {
+    assertTrue(
+      'release_create-tag-message-empty-message',
+      tagMessageEmptyRes.content[0].text.indexOf('tagMessage') !== -1,
+      'refusal did not name tagMessage: ' + tagMessageEmptyRes.content[0].text,
+    );
+  }
+
+  // #561: the stub answers a LIGHTWEIGHT tag (no message) on the separate
+  // post-write tags GET — release_create must refuse, naming that state,
+  // even though the Release object itself was created successfully.
+  nextReleaseTagLightweight = true;
+  const lightweightTagRes = await callRefused('release_create-lightweight-tag-refused', 'release-create.cjs', {
+    tagName: 'v1.2.6',
+    ref: 'master',
+    description: 'notes for the lightweight-tag refusal case',
+  });
+  if (lightweightTagRes) {
+    assertTrue(
+      'release_create-lightweight-tag-refused-message',
+      lightweightTagRes.content[0].text.indexOf('LIGHTWEIGHT') !== -1,
+      'release_create did not refuse naming the lightweight tag state: ' + lightweightTagRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'release_create-lightweight-tag-toggle-consumed',
+    nextReleaseTagLightweight === false,
+    'the lightweight-tag one-shot toggle was armed but the stub never received the expected POST /releases',
+  );
+
+  // #561: the stub answers a genuinely ANNOTATED tag on the post-write GET
+  // (the ordinary, unmangled case) and the tool succeeds end to end.
+  await callOk('release_create-annotated-tag-succeeds', 'release-create.cjs', {
+    tagName: 'v1.2.9',
+    ref: 'master',
+    description: 'notes for the annotated-tag success case',
+  });
 
   // #428's release_update — edits the v1.2.3 Release the release_create case
   // just published, both description and name in the same call, verified
@@ -615,6 +772,143 @@ async function main() {
       'release_create-existing-tag-message',
       releaseExistingRes.content[0].text.indexOf('already exists') !== -1,
       'refusal did not say the tag already exists: ' + releaseExistingRes.content[0].text,
+    );
+  }
+
+  // ---- #562: release_create's attachToExistingTag repair mode ------------
+  // The default-flag-absent case above (release_create-existing-tag) already
+  // proves the ordinary refusal is untouched. Everything below is the new
+  // repair mode, reusing the SAME v9.9.9 fixture — a pre-existing,
+  // lightweight tag with no Release object yet — since that is exactly the
+  // out-of-band state this mode exists to repair.
+
+  // attachToExistingTag: true together with ref — refused, no network call,
+  // naming why: the tag already exists, there is nothing left to cut it from.
+  const beforeAttachRefRef = requestLog.length;
+  const attachWithRefRes = await callRefused('release_create-attach-refuses-ref', 'release-create.cjs', {
+    tagName: 'v9.9.9',
+    ref: 'master',
+    description: 'attach-mode notes',
+    attachToExistingTag: true,
+  });
+  assertTrue(
+    'release_create-attach-refuses-ref-no-network',
+    requestLog.length === beforeAttachRefRef,
+    'attachToExistingTag:true together with ref should refuse before any network call, but a request was made',
+  );
+  if (attachWithRefRes) {
+    assertTrue(
+      'release_create-attach-refuses-ref-message',
+      attachWithRefRes.content[0].text.indexOf('"ref"') !== -1 || attachWithRefRes.content[0].text.indexOf('ref') !== -1,
+      'refusal did not name ref: ' + attachWithRefRes.content[0].text,
+    );
+  }
+
+  // attachToExistingTag: true together with tagMessage — refused the same way.
+  const beforeAttachTagMessage = requestLog.length;
+  const attachWithTagMessageRes = await callRefused('release_create-attach-refuses-tag-message', 'release-create.cjs', {
+    tagName: 'v9.9.9',
+    description: 'attach-mode notes',
+    attachToExistingTag: true,
+    tagMessage: 'should be refused',
+  });
+  assertTrue(
+    'release_create-attach-refuses-tag-message-no-network',
+    requestLog.length === beforeAttachTagMessage,
+    'attachToExistingTag:true together with tagMessage should refuse before any network call, but a request was made',
+  );
+  if (attachWithTagMessageRes) {
+    assertTrue(
+      'release_create-attach-refuses-tag-message-message',
+      attachWithTagMessageRes.content[0].text.indexOf('tagMessage') !== -1,
+      'refusal did not name tagMessage: ' + attachWithTagMessageRes.content[0].text,
+    );
+  }
+
+  // attachToExistingTag: true on a tag that does NOT exist — refused, no
+  // POST: this is a repair path, never an alternative create path.
+  const beforeAttachMissingPosts = requestLog.filter((r) => r.method === 'POST' && r.path === '/api/v4/projects/1/releases').length;
+  const attachMissingRes = await callRefused('release_create-attach-tag-does-not-exist', 'release-create.cjs', {
+    tagName: 'v0.0.2-never-tagged',
+    description: 'attach-mode notes',
+    attachToExistingTag: true,
+  });
+  const afterAttachMissingPosts = requestLog.filter((r) => r.method === 'POST' && r.path === '/api/v4/projects/1/releases').length;
+  assertTrue(
+    'release_create-attach-tag-does-not-exist-no-post',
+    afterAttachMissingPosts === beforeAttachMissingPosts,
+    'attachToExistingTag:true must never mint a Release for a tag that does not exist, but a POST /releases was made anyway',
+  );
+  if (attachMissingRes) {
+    assertTrue(
+      'release_create-attach-tag-does-not-exist-message',
+      attachMissingRes.content[0].text.indexOf('v0.0.2-never-tagged') !== -1,
+      'refusal did not name the missing tag: ' + attachMissingRes.content[0].text,
+    );
+  }
+
+  // attachToExistingTag: true on the pre-existing LIGHTWEIGHT v9.9.9 tag —
+  // succeeds: exactly one POST /releases, whose body carries no "ref" and no
+  // "tag_message" key at all, and the result REPORTS (never refuses) the
+  // lightweight state plus the "tag pipeline already ran without a Release"
+  // warning — the case #561's own verify would have refused outright.
+  const beforeAttachSuccessPosts = requestLog.filter((r) => r.method === 'POST' && r.path === '/api/v4/projects/1/releases').length;
+  const attachSuccessRes = await callOk('release_create-attach-lightweight-tag-succeeds', 'release-create.cjs', {
+    tagName: 'v9.9.9',
+    description: 'attach-mode notes for the lightweight-tag repair case',
+    attachToExistingTag: true,
+  });
+  const afterAttachSuccessPosts = requestLog.filter((r) => r.method === 'POST' && r.path === '/api/v4/projects/1/releases').length;
+  assertTrue(
+    'release_create-attach-lightweight-tag-posted-exactly-once',
+    afterAttachSuccessPosts === beforeAttachSuccessPosts + 1,
+    'expected exactly one POST to /releases for the attach-mode success case, saw ' + (afterAttachSuccessPosts - beforeAttachSuccessPosts),
+  );
+  assertTrue(
+    'release_create-attach-lightweight-tag-no-ref-in-body',
+    !!lastReleaseCreatePostBody && !Object.prototype.hasOwnProperty.call(lastReleaseCreatePostBody, 'ref'),
+    'attach-mode POST /releases body must carry no "ref" key at all: ' + JSON.stringify(lastReleaseCreatePostBody),
+  );
+  assertTrue(
+    'release_create-attach-lightweight-tag-no-tag-message-in-body',
+    !!lastReleaseCreatePostBody && !Object.prototype.hasOwnProperty.call(lastReleaseCreatePostBody, 'tag_message'),
+    'attach-mode POST /releases body must carry no "tag_message" key at all: ' + JSON.stringify(lastReleaseCreatePostBody),
+  );
+  if (attachSuccessRes) {
+    const attachSuccessText = attachSuccessRes.content[0].text;
+    assertTrue(
+      'release_create-attach-success-names-lightweight',
+      attachSuccessText.indexOf('LIGHTWEIGHT') !== -1,
+      'attach-mode success result did not name the lightweight tag state: ' + attachSuccessText,
+    );
+    // The Task's own oracle demands more than "the word appears somewhere":
+    // the result must not be readable as an unqualified success — assert
+    // the actual warning prose, not merely its presence as a stray string.
+    assertTrue(
+      'release_create-attach-success-warns-not-unqualified',
+      attachSuccessText.indexOf('NOT AN UNQUALIFIED SUCCESS') !== -1 &&
+        attachSuccessText.indexOf('tag pipeline has') !== -1 &&
+        attachSuccessText.indexOf('already run with no Release object to read') !== -1 &&
+        attachSuccessText.indexOf('checked BY HAND') !== -1,
+      'attach-mode success result did not carry the full repair warning: ' + attachSuccessText,
+    );
+  }
+
+  // attachToExistingTag: true AGAIN on the now-repaired v9.9.9 tag — GitLab's
+  // own refusal (a Release already exists for this tag) reaches the caller
+  // verbatim, never translated or swallowed.
+  const attachAgainRes = await callRefused('release_create-attach-release-already-exists', 'release-create.cjs', {
+    tagName: 'v9.9.9',
+    description: 'attach-mode notes, second attempt',
+    attachToExistingTag: true,
+  });
+  if (attachAgainRes) {
+    assertTrue(
+      'release_create-attach-release-already-exists-message',
+      attachAgainRes.content[0].text.indexOf('Release already exists for tag') !== -1 &&
+        attachAgainRes.content[0].text.indexOf('v9.9.9') !== -1 &&
+        attachAgainRes.content[0].text.indexOf('409') !== -1,
+      "GitLab's own already-exists refusal was not surfaced verbatim: " + attachAgainRes.content[0].text,
     );
   }
 
@@ -787,7 +1081,13 @@ async function main() {
       'release_create, release_update, protected_branches_list, protected_tags_list, plus bad-tag-name ' +
       'refusal, existing-tag refusal, milestone_close refused-while-open, release_create ' +
       'bad-tag-name/existing-tag refusals, release_update no-Release-for-tag/nothing-to-update refusals, ' +
-      'protected_branches_list/protected_tags_list empty-set-then-populated cases (#430), and #282 ' +
+      'protected_branches_list/protected_tags_list empty-set-then-populated cases (#430), #561\'s ' +
+      'release_create tag_message default/verbatim/empty-refusal and lightweight-tag-refused/' +
+      'annotated-tag-succeeds post-write tag-object verify cases, #562\'s release_create ' +
+      'attachToExistingTag repair mode (ref/tagMessage refused together with it, tag-must-already-exist ' +
+      'refusal, lightweight-tag succeeds with the no-ref/no-tag_message wire body and the full ' +
+      'not-an-unqualified-success warning, and GitLab\'s own release-already-exists refusal surfaced ' +
+      'verbatim), and #282 ' +
       'post-write verify catching a mangled re-fetch for release_create/release_update/milestone_create/' +
       'milestone_rename)\n',
   );

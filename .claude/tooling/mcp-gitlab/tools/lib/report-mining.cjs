@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-mining.cjs — `report_finalize`'s own in-process mining of
  * the GitLab-side fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`),
@@ -140,6 +140,7 @@
 
 const { classify } = require('../../../mine-severity.cjs');
 const { GitlabRequestError } = require('../../gitlab.cjs');
+const { isGuessedBoundEntry } = require('./report-schema.cjs');
 
 const STATUS_PREFIX = 'status::';
 const AWAITING_ANSWER = 'awaiting-answer';
@@ -273,11 +274,24 @@ function mineTiming(events, closedAt) {
 // ---------------------------------------------------------------------------
 
 /**
- * One round per non-autoClosed `dispatches[]` entry of the given `role`, in
- * the order they were dispatched — `core/task-close.md`'s own "one round
- * per dispatch window, never a total", and its own carve-out: "a window
- * report_finalize itself marked autoClosed: true ... produces no
- * review.rounds/qa.rounds element at all". A thread is bucketed into
+ * One round per LIVE `dispatches[]` entry of the given `role`, in the order
+ * they were dispatched — `core/task-close.md`'s own "one round per dispatch
+ * window, never a total", and its own carve-out: a window that is a
+ * GUESSED bound (`tools/lib/report-schema.cjs`'s own `isGuessedBoundEntry`
+ * — the current `finalizeUpperBound: true` shape, or the legacy
+ * `autoClosed: true` + `ended === started` shape predating it) produces no
+ * `review.rounds`/`qa.rounds` element at all. Agent-core Task #558 rework
+ * r1 (Reviewer-caught): this filter now calls that ONE shared predicate
+ * rather than re-deriving the check inline — the original fix keyed
+ * exclusion off `finalizeUpperBound` alone, which silently STOPPED
+ * excluding the legacy shape, reinterpreting an already-finalized report's
+ * stored history. A round `autoCloseOpenWindowsForNewRound` closed because
+ * the NEXT round opened is a REAL dispatch that genuinely ran (its own
+ * `ended` is a real measurement: the next round's own start), and
+ * undercounting it here would be exactly the "mining badly" the
+ * maintainer's own yardstick warns against — `isGuessedBoundEntry` returns
+ * `false` for that shape, so it is never excluded; only a genuinely guessed
+ * window is. A thread is bucketed into
  * whichever round's `[started, ended]` window contains its FIRST note's own
  * `created_at` (mine-severity.cjs's own convention: the first note is the
  * one carrying the severity tag). A thread whose first note falls outside
@@ -304,7 +318,7 @@ function mineTiming(events, closedAt) {
  */
 function mineReviewQaRounds(discussions, dispatches, role) {
   const roleDispatches = (Array.isArray(dispatches) ? dispatches : []).filter(
-    (d) => d && d.role === role && d.autoClosed !== true && d.started && d.ended,
+    (d) => d && d.role === role && d.started && d.ended && !isGuessedBoundEntry(d),
   );
   if (roleDispatches.length === 0) return null;
 

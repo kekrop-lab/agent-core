@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -73,11 +73,16 @@ cannot express it (no conditional-required keyword, no arithmetic), stay hand-co
     additive `report.assertedFields` record. The SAME non-null check is repeated independently at close
     time, so a later correction tool cannot silently reopen the gap for one of these four fields after
     finalize.
-  - `review`/`qa` may be `null` only when `dispatches[]` carries no non-`autoClosed` entry for that
-    role — the server verifies this itself, mechanically, from the report's own `dispatches[]`.
+  - `review`/`qa` may be `null` only when `dispatches[]` carries no non-`finalizeUpperBound` entry for
+    that role — keyed off `finalizeUpperBound` specifically, never off bare `autoClosed` (see the
+    `dispatches[]` entry `autoClosed` bullet below for why the two are no longer the same test) — the
+    server verifies this itself, mechanically, from the report's own `dispatches[]`.
   - `mr` may be `null` only when `outcome` is present — a report with no merge request either records a
     decision (a Task can ship a decision instead of a diff) or is missing data.
-  - the token-split presence rule stays exactly as it already was (`tokensUnavailable`'s own escape).
+  - the token-split presence rule stays exactly as it already was in SHAPE (a non-empty `dispatches[]`
+    never persists all-null with no reason recorded) — its own WRITE PATH is now entirely server-side:
+    `report_finalize` resolves an unmeasured entry itself and, only when it genuinely cannot, writes
+    the machine-readable `tokensUnavailable` reason itself; see the measuring-procedure section below.
   These last three rules (review/qa, mr, the token-split) are a CLOSE-time gate, deliberately not a
   write-time one: `item_close`'s own Task arm is the one place they actually run
   (`tools/lib/report-schema.cjs`'s `validateFinalizedCompleteness`, reused by `item-close.cjs`'s own
@@ -90,6 +95,13 @@ cannot express it (no conditional-required keyword, no arithmetic), stay hand-co
   report is still a draft, when it fails the shape check above, or when it fails this completeness
   check — naming the missing step or field path either way (`item_close`'s own tool description carries
   the exact wording).
+
+**Closing is also where the Task's last handoff is accepted.** `item_close`'s
+Task arm removes `handoff::done` in the SAME request as the terminal `status::*` removal — this is not
+merely stranded-label recovery, it is the documented terminal acceptance of the Reviewer's approving
+handoff, never a `review -> review` self-loop or an uncoupled removal elsewhere
+(`docs/decisions/task-close.md` records the two rejected alternatives). A Task legitimately carries
+`handoff::done` at `status::review` for the whole span between approval and the close.
 
 **Where the knowledge exists but has no structured field to hold
 it — a narrative worth keeping about how a Task actually ran — it is written as an ordinary comment
@@ -128,6 +140,7 @@ produce them, is `tooling/backfill-dispatch-tokens.cjs`.
              "awaiting_answer": {"parks": 1, "seconds": 5700}},
   "dispatches": [
     {"seq": 1, "role": "coder", "kind": "initial", "model": {"family": "sonnet", "id": "sonnet-5"},
+     "agent_id": "agent-a1b2c3", "session_id": "session-d4e5f6",
      "started": "...", "ended": "...",
      "input": 62, "output": 2794, "cache_read": 1944877, "cache_write": 76625,
      "cache_write_1h": 0, "tokens": 2024358}
@@ -231,16 +244,36 @@ the split cannot be measured for a given dispatch, every one of these fields —
 meanings across entries is worse than an honest gap (`AGENTS.md` Part 1 §3, zero hallucination).
 
 **`dispatches[]` entry `autoClosed`.**
-Additive and optional, exactly like the token fields above — absent on every entry `report_finalize`
-never had to sweep, and on every report finalized before this field existed. Present, and always `true`
-when present, on an entry whose window `report_finalize` itself closed because it was still open at
-finalize time (see the "At close, the Architect finalizes" bullet under Data Principles below): the
-entry's `ended` was set equal to its own `started` — a zero-length window — rather than to the finalize
-call's own wall-clock time, so the recorded duration is honestly zero, never a guessed positive one. The
-field is a fact about HOW the window closed, not a duration itself, and is never read as one: a mining
-consumer sums `ended - started` exactly as before and gets zero for this entry, the same as it would for
-any other zero-length window, with no new branch to add on the read side. Its only other effect is on
+Additive and optional, exactly like the token fields above — absent on every entry never closed
+automatically. Present, and always `true` when present, on an entry this server closed WITHOUT an
+explicit `report_patch_dispatch close:true` call — TWO distinct causes, told apart by the sibling
+`finalizeUpperBound` field immediately below (an earlier version of this schema only ever produced one of
+the two, so `autoClosed` alone used to be enough to identify it — it is not any more):
+  - **`autoClosed: true` WITHOUT `finalizeUpperBound`** — the window was still open when the NEXT round
+    opened (a status transition declaring a new dispatch, or another `report_append_dispatch` call for
+    the same stage — see "A round's boundaries are its status transitions" below): `ended` is a REAL
+    measurement, stamped at that next round's own start, never a guess.
+  - **`autoClosed: true` WITH `finalizeUpperBound: true`** — the window was still open at FINALIZE time,
+    with no next round left to bound it against: `ended` is `report_finalize`'s own clock, an honest
+    UPPER BOUND, never a measured end — see `finalizeUpperBound`'s own bullet below for the full account,
+    including why this superseded this schema's earlier "`ended` equal to `started`" zero-length answer.
+The field itself is a fact about HOW the window closed, never a duration on its own; a mining
+consumer that only ever checked `autoClosed` to decide whether to trust `ended - started` must now check
+`finalizeUpperBound` too — see `finalizeUpperBound`'s own bullet. Its only other effect is on
 round mining, described where that mining is defined below.
+
+**`dispatches[]` entry `finalizeUpperBound`.** Additive and optional — present and
+`true` ONLY on an entry `report_finalize` itself closed because it was still open at finalize time, with
+no next round left to bound it against. Always accompanied by `autoClosed: true`. Superseded this
+schema's own earlier answer to the same situation ("`ended` set equal to `started`", a zero-length
+window) with an honest UPPER BOUND instead — `report_finalize`'s own clock at finalize time — because a
+zero-length window silently corrupted token-mining boundary attribution downstream (a zero-length window
+absorbs everything from its own `started` to the transcript's end, under `mine-dispatch-tokens.cjs`'s
+half-open partition rule) FAR more than an honest gap would have; see `docs/decisions/task-close.md` for
+the fuller account. A report finalized BEFORE this field existed may still carry the old shape
+(`autoClosed: true`, `ended === started`, no `finalizeUpperBound` at all) — existing reports are never
+rewritten, this is a going-forward change only. A mining consumer excludes any entry carrying this flag
+from duration statistics, exactly as it already excluded the old zero-length shape.
 
 **`dispatches[]` entry `closeDelayed`.** Additive and optional, the same shape as `autoClosed` above —
 absent on every entry whose close was never delayed. A late close inflates the honestly server-stamped
@@ -253,8 +286,9 @@ and producing the identical corruption on the report. The anti-fabrication guara
 clock ever writes, never a caller-supplied timestamp. A `close: true` call may instead ALSO carry
 `closeDelayed`, an object naming the CAUSE from a closed set (`channel-outage` / `orchestrator-delay` /
 `other`) plus a mandatory non-empty `reason` — never inferred by the tool, which has no independent way
-to know why a close was late, the same "caller-asserted, never silent" shape `tokensUnavailable` already
-uses — persisted onto the entry so a mining consumer can exclude that window from duration statistics
+to know why a close was late, the same "caller-asserted, never silent" shape `tokensUnavailable`'s own
+original design used before it became a server-computed field — persisted onto the entry so a mining
+consumer can exclude that window from duration statistics
 instead of averaging a lie, rather than being made caller-editable. Naming the cause from a closed set,
 rather than a bare reason string, matters because a marker that only ever covered one of the known causes
 teaches a reader to treat its absence as "the duration is fine" — exactly the wrong inference once a
@@ -295,9 +329,13 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     the consumer's reviewer/QA `project_patterns.md`. Threads are bucketed into `review.rounds` /
     `qa.rounds` entries by their creation timestamps against the reviewer/QA dispatch windows already
     recorded live in `dispatches` (one round per dispatch window, never a total) — **except a window
-    `report_finalize` itself marked `autoClosed: true` (see the finalizing bullet below): that window
-    was never actually worked, so it produces no `review.rounds` / `qa.rounds` element at all**, never a
-    round of zeros standing in for a review/QA pass that never happened. A whole role never dispatched
+    `report_finalize` itself marked `finalizeUpperBound: true` (see the finalizing
+    bullet below): that window was never actually worked, so it produces no `review.rounds` /
+    `qa.rounds` element at all**, never a round of zeros standing in for a review/QA pass that never
+    happened. A window `autoClosed: true` WITHOUT `finalizeUpperBound` — closed because the NEXT round's
+    own opening act started (never a guess: the next
+    round's own start genuinely is this round's own end) — is a REAL, live dispatch and DOES still mine a
+    round; only the guessed-bound shape is excluded. A whole role never dispatched
     at all (its own `dispatches[]` role never appears) mines as `review`/`qa: null` — "this section does
     not apply", a different fact from a role that WAS dispatched and found zero threads (`rounds: []`).
     `review.cap`/`qa.cap` are the one sub-field mining does not touch — a project's own configured
@@ -336,11 +374,27 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     stay genuinely nullable because "unmeasured" and "measured zero" are different facts there; no
     mined field has that same carve-out.
 
-* **Recorded live — only `dispatches[]`'s `role`/`kind`/`model`/`started`/`ended`.** Role, `kind`
-  (`initial`/`rework`) and model are known only to the orchestrating Architect at dispatch time, so they
+* **Recorded live — only `dispatches[]`'s `role`/`kind`/`model`/`agent_id`/`session_id`/`started`/`ended`.**
+  Role, `kind` (`initial`/`rework`) and model are known only to the orchestrating Architect at dispatch
+  time, so they
   are captured **as they happen**: at the Task's **first dispatch** the Architect creates a draft comment
   on the Task carrying the schema with `"draft": true`; **every subsequent dispatch appends a new entry to
-  `dispatches`** (edit-in-place via the GitLab notes API). **The dispatch window itself —
+  `dispatches`** (edit-in-place via the GitLab notes API). **`agent_id`/`session_id` are recorded the same
+  live way, and are REQUIRED at append time — `report_append_dispatch` refuses an entry omitting either,
+  naming which.** Both are additive and optional on the DOCUMENT (a report
+  finalized before this field existed carries neither, no schema version bump — the identical
+  already-established pattern this file's own "mined number that comes back empty" bullet and
+  `closeDelayed` both already set) while being mandatory on this write path going forward; the two facts
+  hold together, not in tension. The Architect already has both in hand at every dispatch — `agent_id` is
+  what the sub-session spawn/resume call itself returns, `session_id` is the orchestrating session's own
+  id, fixed for the whole dispatch — so recording them costs nothing beyond passing values already read.
+  `report_finalize`'s own resolver (`tools/lib/token-split-resolve.cjs`) PREFERS this recorded key, for any
+  entry that has it, over the label-parsing/notification join it still uses, unchanged, as the fallback for
+  an entry that does not — see that module's own "Step 0" for the exact mechanics, and its header for the
+  honest limit this recorded pair alone does not close (one
+  `agent_id` still serves every round of a resumed sub-session; only the pair with chronological order
+  identifies a round, and only the local journal's own per-round delta computation turns that into a
+  per-round number). **The dispatch window itself —
   `started`/`ended` — is stamped by the tool, never composed by hand** (see
   `docs/decisions/task-close.md`'s "Data Principles" section for why an earlier, weaker design was
   replaced): `report_append_dispatch` stamps `started` from its own clock, at the instant the call is
@@ -366,6 +420,21 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   (`resource_label_events`, `handoff::done`); that script was never vendored to any consumer and no
   longer exists — there is no equivalent capability for a consumer to reach for.
 
+  **What "server-stamped" honestly measures, stated plainly rather than left to be inferred from the
+  guarantee above:** `started`/`ended` are the instant the ORCHESTRATOR CALLED the tool that stamps
+  them, never a direct observation of the round's own actual runtime — a status transition (or a bare
+  `report_append_dispatch`/`report_patch_dispatch` call) is a moment the orchestrator CHOOSES to make,
+  not a sensor reading of when a sub-session actually started consuming compute or actually returned.
+  Measured directly on this project's own already-finalized reports: a stored window can be SHORTER
+  than the real run it describes, not only longer — one dispatch's own recorded window measures a few
+  seconds against a sub-session whose own transcript shows it genuinely ran closer to half a minute.
+  This is a permanent property of stamping at the CALL, never a bug this schema tries to close — the
+  server has no other clock to read from, and inventing one (capturing the harness's own reported
+  duration, say) is new scope, not a repair of this one. The `closeDelayed` discussion above already
+  names the identical fact for the CLOSE side specifically, to explain why no automated detector can
+  catch an inflated window; this paragraph states the same fact once, generally, for both sides at
+  once, so it is not left to be inferred only from that narrower context.
+
 * **`role`/`kind`/`model` are correctable, unlike `started`/`ended` on the same entry — deliberately,
   and for the opposite reason.** They are the only three fields of a `dispatches[]` entry a human types
   by hand, at every single dispatch, so a typo is possible in a way it never is for a server-stamped
@@ -386,22 +455,37 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   own cross-field validation, rather than gaining a second, weaker way to reach the same fields.
 
 * **The token fields are not part of that live capture — they are measured after the fact, from the
-  dispatched session's own local transcript.** The orchestrating Architect never observes the split at
-  dispatch time: the Agent tool result it receives carries no token accounting at all, only the
-  dispatched session's own text output. `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h` and
-  `tokens` (redefined above as their measured sum) are therefore populated by a separate, later
-  measurement step that reads the dispatched session's local transcript, and merged into the entry already
-  appended live for that same dispatch (never a new entry) — a consumer that vendors the `tooling` layer
-  performs this merge with the same `report_patch_dispatch` mentioned above. Where no transcript can be
-  measured for a dispatch (a legacy entry predating this capability, the manual `/clear`-per-role flow,
-  a transcript that no longer exists locally), every one of these fields — including `tokens` — is
-  `null`, an honest absence, never invented (see `AGENTS.md` Part 1 §3 zero-hallucination) and never the
-  old, differently-scaled figure. Legacy/manual gaps anywhere else in the schema stay `null` for the
-  same reason.
+  dispatched session's own local transcript, and `report_finalize` now performs that measurement
+  ITSELF, on every call, rather than depending on a separate step the Architect remembers to run.** The
+  orchestrating Architect never observes the split at dispatch time: the Agent tool result it receives
+  carries no token accounting at all, only the dispatched session's own text output.
+  `input`/`output`/`cache_read`/`cache_write`/`cache_write_1h` and `tokens` (redefined above as their
+  measured sum) are populated at finalize time, in order: (1) a durable local journal a `SubagentStop`
+  hook appends to the instant each dispatch finishes (the numbers themselves, never merely a transcript
+  path — a transcript is pruned by Claude Code itself on a rolling cycle, the journal line is not); (2)
+  no journal line for a given entry → the dispatched session's own local transcript, read directly, the
+  identical attribution the measuring-procedure bullets below describe; (3) neither → `report_finalize`
+  writes a machine-readable reason itself (see the closed-set bullet further below) and finalizes
+  regardless. This is merged into the entry already appended live for that same dispatch (never a new
+  entry), exactly as the manual path always did — a consumer that vendors the `tooling` layer can still
+  invoke `report_patch_dispatch` by hand (a pre-emptive backfill before finalize is even called, or a
+  transcript the automatic resolution genuinely could not reach), but doing so is no longer required:
+  `report_finalize` reaches the same data through the same underlying miner on its own. Where NEITHER
+  the journal NOR the transcript can supply a real number for a dispatch (the transcript genuinely no
+  longer exists locally, or the dispatch was interrupted before either ever captured anything), every one
+  of the six token fields — including `tokens` — stays `null`, an honest absence, never invented (see
+  `AGENTS.md` Part 1 §3 zero-hallucination) and never the old, differently-scaled figure; the report
+  still finalizes, carrying the machine-readable reason described below instead. Legacy/manual gaps
+  anywhere else in the schema stay `null` for the same reason.
 
 * **The measuring procedure — `tooling/mine-dispatch-tokens.cjs`.** This portable model defines only which
   fields `dispatches[]` carries and where the values come from; a consumer that vendors the `tooling`
-  layer gets the miner itself, not a re-derivation of this procedure per project.
+  layer gets the miner itself, not a re-derivation of this procedure per project. `report_finalize`'s own
+  automatic resolution (described above) is built on this exact procedure, never a second one — its
+  transcript-fallback step performs the identical attribution the bullets below describe, and its
+  journal-first step (`tooling/dispatch-token-journal.cjs`) is a thin wrapper reusing this same miner's
+  own per-transcript summation. Everything below still applies whether a human runs the miner by hand
+  (a backfill, a manual pre-emptive merge) or `report_finalize` runs it internally.
   * **Attribution to an AGENT is EXACT, never a wall-clock guess.** The split lives in two LOCAL
     transcripts: the orchestrating session's own **parent** transcript, which ties a dispatched agent's
     `agentId` to the dispatch label the Architect actually used at dispatch time
@@ -478,45 +562,103 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   once `draft` flips to `false`, the tool that closes a window (`report_patch_dispatch`) refuses forever
   on an already-finalized report, so an entry left open past this point could never be closed again —
   only the way that fact is served changed, not the fact itself. Rather than turn it into a refusal that
-  blocks the close, `report_finalize` now closes every still-open entry itself: it writes `ended =
-  started` (a zero-length window — honest about there being nothing to measure, never a guessed
-  duration) and marks the entry `autoClosed: true`, then proceeds with finalization. The list of zeroed
-  `seq`(s) is returned in the tool's result, so the sweep is automatic but never silent: the rare case
-  where it zeros a window a role genuinely worked in (the Architect forgot to close a returned role's
-  own window before finalizing) stays visible after the fact in the report itself, rather than
-  dissolving into an ordinary closed entry indistinguishable from one honestly measured. The entry stays
+  blocks the close, `report_finalize` now closes every still-open entry itself. **Superseding this
+  bullet's own former answer:** it writes `ended` as THIS call's own clock — an honest
+  UPPER BOUND, never the old `ended = started` zero-length window, which turned out to corrupt
+  token-mining boundary attribution downstream far more than an honest gap would have — and marks the
+  entry `autoClosed: true` PLUS `finalizeUpperBound: true` (a NEW, distinct marker from `autoClosed`
+  alone — see that field's own bullet above), then proceeds with finalization. The list of bounded
+  `seq`(s) is returned in the tool's result (field name `zeroedSeqs`, kept from the earlier design; its
+  meaning is "bounded", not "zeroed", from this Task on), so the sweep is automatic but never silent: the
+  rare case where it bounds a window a role genuinely worked in (every earlier round in the SAME stage is
+  now closed automatically the instant the next one opens — see "A round's boundaries are its status
+  transitions" below — so by the time THIS sweep ever runs, only the Task's very LAST round can still
+  reach it) stays visible after the fact in the report itself, rather than dissolving into an ordinary
+  closed entry indistinguishable from one honestly measured. The entry stays
   in `dispatches[]` exactly as before otherwise — the fact that a dispatch was attempted, and cut short,
-  is never erased — and, per the round-bucketing bullet above, an `autoClosed` entry mines no
-  `review.rounds` / `qa.rounds` element of its own.
+  is never erased — and, per the round-bucketing bullet above, a `finalizeUpperBound` entry mines no
+  `review.rounds` / `qa.rounds` element of its own (an `autoClosed` entry WITHOUT `finalizeUpperBound`
+  still does — it is a real, live round).
 
-* **Finalizing REFUSES a non-empty `dispatches[]` whose every entry still carries an all-null token
-  split.** The token fields are the one part of this schema the tool cannot mine for itself (see the
-  measuring-procedure bullets above): the split lives in a local Claude Code session transcript, and
-  the MCP server serving `report_finalize` has no session awareness at all — no session id, no
-  transcript path, nothing to read. So the half of the principle it CAN still enforce is the other
-  one: it never lets the Task close as though the split had been measured and simply came back
-  empty. This is deliberately the SAME "automatic, but never silent" shape the open-window sweep just
-  above already uses, not merely a similar one: refusing here is that shape's "automatic" half — a
-  genuinely unmeasured split can never silently pass as though nothing were missing — and the one
-  escape is its "never silent" half, exactly mirroring the sweep's own visible `autoClosed: true`
-  marker rather than a bare, unmarked write. The escape: a caller-supplied, non-empty
-  `tokensUnavailable` reason string (`report_finalize`'s own optional argument) is accepted in place
-  of a measured split — a genuinely unmeasurable dispatch (a rotated-away transcript, a session that
-  crashed before any token accounting was ever written) must still be closable — but it is PERSISTED
-  on the report itself, inside the same JSON fence, and readable back through `report_get`, never
-  merely accepted and discarded: a caller can still be wrong about why the split is missing, but
-  cannot be silent about it. An empty `dispatches[]` (a pure tracker chore, never dispatched to an
-  execution role, that never grew a branch to diff) has nothing to demand a split for and is never
-  refused this way. A consumer that vendors the `tooling` layer gets this refusal built into
-  `report_finalize` itself (`tools/lib/report-schema.cjs`'s `validateTokenSplitPresence` carries the
-  full decision record); this Task deliberately performs no backfill of the entries already missing a
-  split before this refusal existed — that is its own, separate Issue.
+* **A round's boundaries are its status transitions — entering a dispatchable
+  stage without declaring the round is mechanically impossible, not merely discouraged.** `status_transition`/
+  `handoff_accept` refuse to advance a Task INTO one of `policy.cjs`'s `DISPATCHABLE_TASK_STATUSES`
+  (`status::impl`/`status::tests`/`status::review`/`status::verify`) unless the SAME call also declares
+  either `dispatch` (role/kind/model/`agent_id`/`session_id` — `report_append_dispatch`'s own required
+  entry shape) or `notDispatching` (an explicit, non-empty reason nobody is), and unless the Task already
+  carries an OPEN report (refusing, naming `report_open`, otherwise — the exact shape a real-world
+  measurement once found: a real batch of Tasks with genuine commits and an empty `dispatches[]`,
+  reconstructed by hand after the fact because nothing had recorded which case it was). The declaring
+  call opens the round on the report
+  itself — appending the dispatch entry, or recording the `notDispatching` declaration — auto-closing
+  whatever the PREVIOUS round left open first, from this server's own clock, before the label ever moves
+  (`tools/lib/round-boundary.cjs`). `report_append_dispatch` performs the identical auto-close on its own
+  for the ONE case a status transition cannot cover: an additional round of the SAME
+  stage, which has no transition to hang a declaration on. **The residual gap, named rather than
+  designed away, the same discipline this project already applies to
+  `tooling/check-status-transitions.cjs`'s own `unclassifiable` blind spot:** nothing forces that second
+  `report_append_dispatch` call to actually happen — an additional round of the same stage can still go
+  entirely undeclared. This is the accepted cost of leaving the status graph unchanged (no
+  `status::impl -> status::impl` self-edge — GitLab emits no `resource_label_event` for a label added
+  again onto an item that already carries it, so a self-edge round would be invisible to every miner that
+  reads `route` from the event feed — and no round modelled as a separate entity, which would change a
+  vendored transition table every consumer, not only this one, would then carry): smaller than what it
+  buys — an empty `dispatches[]` and an unclosed window both become impossible — but real, and never to
+  be described as closed.
 
-* **The measurement step itself is a numbered, executable step, not only prose here.**
-  `.claude/commands/close.md` names `tooling/mine-dispatch-tokens.cjs` and `report_patch_dispatch`
-  explicitly, as its own step between finalizing the report and closing the Task — the refusal above is
-  the mechanical backstop for when that step is skipped or forgotten, never a substitute for stating it
-  as a step the Architect actually follows; `.claude/commands/turnkey.md` and
+**`notDispatched[]`** — additive, optional top-level array, absent entirely on a
+report predating this field. One `{stage, reason, at}` entry per round-boundary call whose caller
+declared `notDispatching` instead of `dispatch` — the legitimate "nobody is being dispatched this round"
+case, recorded as a declaration rather than left as the silent, indistinguishable-from-forgotten gap the
+bullet above describes. Appended only, never rewritten; `tools/lib/round-boundary.cjs`'s `openRound` is
+the only writer.
+
+* **Finalizing NEVER REFUSES over an unmeasured token split any more — it resolves what it can, and
+  writes a machine-readable reason for the rest.** This is a deliberate reversal of an earlier design
+  that DID refuse a non-empty `dispatches[]` whose every entry still carried an all-null split, and
+  accepted a caller-supplied free-text `tokensUnavailable` reason as the one escape: that escape stopped
+  describing an exception and became the standing way to close over an entry nobody had bothered to
+  measure, including entries a later mining pass showed were fully recoverable the whole time
+  (`docs/decisions/task-close.md` carries the measured record). The tool no longer takes the caller's
+  word for "this cannot be measured" at all — that argument does not exist any more, and a call still
+  passing one is refused outright, naming the replacement below. Instead, for every `dispatches[]` entry
+  still carrying an all-null split at finalize time, `report_finalize` performs the three-step
+  resolution described above itself (journal, then transcript) and, ONLY when neither step produced a
+  real number, writes one value from a closed, machine-readable set onto the report's own
+  `tokensUnavailable` field: the transcript was once locatable but no longer exists on disk (a
+  permanent, legitimate end state — Claude Code's own transcript retention window, or a manual
+  rotation); or neither the journal nor any local transcript ever attributed anything to this dispatch
+  at all (the shape a genuinely interrupted dispatch takes — `SubagentStop` does not fire when a
+  dispatch is killed mid-run, measured directly, so no journal line is ever written for it, though its
+  transcript can still survive and be found by step two). A THIRD value in the same closed set names
+  the opposite evidentiary shape from the first — the transcript(s) plainly still exist on disk, but
+  the same attribution join simply never named this dispatch at all, so nothing can be tied to it
+  without guessing; this is a genuinely distinct, evidenced condition from "nothing was ever found
+  here", never written by the live resolution above (telling the two apart needs secondary,
+  out-of-band correlation this tool deliberately does not attempt) and reserved for a human-directed
+  retroactive repair that has already done that correlation. A FOURTH value in the same closed set
+  exists for a Task with no `dispatches[]` entries at all — a fact `report_finalize` has never demanded
+  a reason for and still does not (an empty `dispatches[]` has nothing to explain); that value is for a
+  DIFFERENT, later repair path to use when populating one retroactively, never something this tool
+  writes on its own. **Closing must never become harder than it already is:** a Task whose split is
+  genuinely unrecoverable still finalizes and still closes — the server records why and proceeds,
+  exactly the same "automatic, but never silent" shape the open-window sweep above already uses, with
+  the difference that there is no longer a refusal in the automatic half at all, only a resolution
+  attempt and an honest record of its outcome. A consumer that vendors the `tooling` layer gets all of
+  this built into `report_finalize` itself (`tools/lib/token-split-resolve.cjs` for the resolution,
+  `tools/lib/token-split-reason.cjs` for the closed set of reasons) — the underlying schema-level
+  invariant this replaces (a non-empty `dispatches[]` never persists all-null with no reason recorded)
+  is unchanged and still enforced at close time (`tools/lib/report-schema.cjs`'s
+  `validateTokenSplitPresence`, reused by `validateFinalizedCompleteness`), it is simply satisfied by
+  the tool's own measurement now rather than by a caller's assertion. A report finalized under the
+  earlier design may still carry a free-text reason in this same field — those are historical fact, not
+  rewritten by this change.
+
+* **The measurement step is no longer a separate, executable step in the close procedure at all.**
+  `.claude/commands/close.md` used to name `tooling/mine-dispatch-tokens.cjs` and
+  `report_patch_dispatch` explicitly, as its own step between finalizing the report and closing the
+  Task; that step is gone because `report_finalize` now performs the equivalent measurement itself, on
+  the same call that fills in every other mined field. `.claude/commands/turnkey.md` and
   `.claude/commands/release-turnkey.md` inherit the same close procedure by reference and never restate
   or disagree with it.
 

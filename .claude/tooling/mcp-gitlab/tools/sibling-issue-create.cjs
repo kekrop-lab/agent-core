@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW

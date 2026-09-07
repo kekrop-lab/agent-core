@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 // report-schema-normalize.cjs — detects, reports, and (on request) removes
 // keys a finalized kekrop-task-report/1 execution-report note carries that
 // its own schema level does not define; ALSO (--repair, Task #461) decodes
@@ -806,10 +806,13 @@
 // given without a non-empty --entries, --remove-decided-key given without
 // --key or with a --key outside SCOPED_DECIDED_REMOVE_KEYS, --help).
 //
-// Classified agent-facing, Task #445 -- the Architect's own report-
-// maintenance tool (task-close.md); carries the same architect.pat/
-// agent.pat resolution as the release-checklist scripts; not wired into
-// any CI job. See docs/decisions/tooling-execution-contexts.md.
+// Classified architect-only, Task #547 -- narrowed from agent-facing (Task
+// #445): this is a WRITE-capable report-maintenance tool (task-close.md)
+// and must run only from the Architect's own interactive, main-checkout
+// session, never from a dispatched sub-session's isolated worktree; carries
+// the same architect.pat/agent.pat resolution as the release-checklist
+// scripts; not wired into any CI job. See
+// docs/decisions/tooling-execution-contexts.md.
 
 'use strict';
 
@@ -1562,7 +1565,7 @@ function repairCodeUnmeasuredFields(code) {
     if (value[field] === null) {
       unrepaired.push({
         field,
-        reason: `code.${field} is null -- schema types it "integer" alone (no "null" alternative), the same shape as tests_added/loc_added/loc_removed, but agent-core Task #495 (round 2, per Task #487 commit 31db9f5) deliberately excludes it from the auto-zero-fill: a null here can mean "genuinely never measured" or "measurement failed" (e.g. a 404 diff after branch deletion), and writing a plausible-looking 0 would erase that distinction the same way #487 already stopped report_finalize from doing. Reconstruct via report_correct_mined_fields with an explicit per-case reason instead.`,
+        reason: `code.${field} is null -- schema types it "integer" alone (no "null" alternative), the same shape as tests_added/loc_added/loc_removed, but this field is deliberately excluded from the auto-zero-fill: a null here can mean "genuinely never measured" or "measurement failed" (e.g. a 404 diff after branch deletion), and writing a plausible-looking 0 would erase that distinction -- the same distinction report_finalize's own mining path already takes care to preserve. Reconstruct via report_correct_mined_fields with an explicit per-case reason instead.`,
       });
     }
   }
@@ -1794,12 +1797,10 @@ function clearDispatchEntries(dispatches, entriesForTask) {
 // shape, never guessed per-entry.
 const MODEL_NULL_DECIDED_VALUE = Object.freeze({ family: 'sonnet', id: null });
 const MODEL_NULL_DECIDED_REASON =
-  'set by user decision (agent-core Task #507, closing decision #4 of the #503 residual, ' +
-  'docs/group-report-final-residual.md §5): dispatches[].model was null -- the model family was ' +
-  'never recorded at dispatch time for this entry, unlike a legacy bare-string model (Task #481 ' +
-  'decision #2, Task #491) where the family WAS recorded and only the object shape needed fixing -- ' +
-  'so this value is SET BY DECISION, not measured or recovered from any source, and is recorded here ' +
-  'so it stays distinguishable from a genuinely measured model.';
+  'set by user decision, for a named batch of entries: dispatches[].model was null -- the model family was ' +
+  'never recorded at dispatch time for this entry, unlike a legacy bare-string model where the family WAS ' +
+  'recorded and only the object shape needed fixing -- so this value is SET BY DECISION, not measured or ' +
+  'recovered from any source, and is recorded here so it stays distinguishable from a genuinely measured model.';
 
 /**
  * Applies THE FILL-DECIDED-MODEL MODE's decode to ONE report's
@@ -2739,7 +2740,7 @@ async function main() {
   ) {
     process.stderr.write(
       'ERROR: --fix-legacy-fence is mutually exclusive with --check/--dump-baseline/--audit-crlf/--repair/' +
-        '--clear-dispatch-tokens in the same invocation -- it is its own mode (a pre-#350 report fence\'s own ' +
+        '--clear-dispatch-tokens in the same invocation -- it is its own mode (a legacy report fence\'s own ' +
         'info-string rewrite, never a JSON value change). Drop the other flag(s).\n',
     );
     process.exit(2);

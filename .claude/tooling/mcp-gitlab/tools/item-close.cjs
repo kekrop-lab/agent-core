@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -80,6 +80,20 @@
  *     defense-in-depth over a state the rest of this tool family already
  *     makes unreachable — exactly the "do not widen the tool family beyond
  *     these two gaps" instruction #302 gives.
+ *
+ * PROMOTED FROM RECOVERY TO DOCUMENTED TERMINAL ACCEPTANCE (agent-core Task
+ * #559). The sweep above is not merely stranded-label recovery any more: it
+ * IS the terminal acceptance of the Task's last handoff — ordinarily the
+ * Reviewer's approving `handoff::done` at `status::review`. Two alternatives
+ * (a `status::review -> status::review` self-loop; an uncoupled removal
+ * added to `handoff-accept.cjs`) were named and rejected — see
+ * `docs/decisions/task-close.md`'s own "Closing accepts the Task's terminal
+ * handoff" entry for both, and why this coupling needs no exception in
+ * `tooling/check-status-transitions.cjs` (a status REMOVE with nothing added
+ * already counts as the coupled mechanic honoured, per that script's own
+ * header). Pinned by `tests/mcp-gitlab-item-close-handoff-terminal.test.sh`
+ * so a future refactor of this arm knows the property is load-bearing, not
+ * defensive.
  *
  * PARENT-ISSUE CLOSURE SWEEP, TASK ARM ONLY (#468). Before this fix,
  * closing a Task never checked whether it was its parent Issue's last open

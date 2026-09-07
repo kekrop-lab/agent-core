@@ -1,0 +1,227 @@
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
+/*
+ * tools/lib/round-boundary.cjs — the shared "opening a round is a status
+ * transition" mechanic (agent-core Task #558), wired into `status-
+ * transition.cjs` and `handoff-accept.cjs` alike, never duplicated between
+ * them. Under this design, a round's boundaries are its status transitions:
+ * entering a dispatchable Task status (`policy.cjs`'s
+ * `isDispatchableTaskStatus`, the ONE authoritative list — this module never
+ * hand-copies it) now REQUIRES the caller to declare, in the SAME call,
+ * either who is being dispatched (role/kind/model/agent_id/session_id —
+ * `report_append_dispatch`'s own required entry shape, reused verbatim via
+ * `validateDispatchEntry`) or an explicit non-empty reason nobody is
+ * (`notDispatching`). Forgetting becomes impossible rather than merely
+ * discouraged, and the legitimate never-dispatched case stops being silence
+ * and becomes a declaration — the shape agent-core Task #544 lacked.
+ *
+ * OWNS: validating that declaration, requiring an already-OPEN report to
+ * exist (naming `report_open` as the missing step otherwise — Task #544's
+ * exact shape: a dispatchable stage reached with nothing to declare it on),
+ * auto-closing any dispatch window still open on the report (the previous
+ * round's own boundary, absorbing #555 — see
+ * `tools/lib/report-schema.cjs`'s `autoCloseOpenWindowsForNewRound`) before
+ * opening the new one, and persisting all of it in one write.
+ *
+ * DELIBERATELY DOES NOT OWN: which statuses count as dispatchable
+ * (`policy.cjs`'s `isDispatchableTaskStatus` is the single source — this
+ * module is just a consumer of it) and the item's own `status::` label
+ * mutation (the calling tool's own job, performed AFTER this module's own
+ * report-side write has already succeeded — see the WRITE ORDER note
+ * below).
+ *
+ * WRITE ORDER, AND WHY (status-transition.cjs/handoff-accept.cjs's own
+ * calling convention, stated once here rather than in both): the report
+ * write this module performs happens BEFORE the label PUT that actually
+ * advances `status::`. If the label PUT then fails, the round is already
+ * recorded — an extra, harmlessly-visible entry on a retry, never a
+ * dispatch that happened with nothing declared. The reverse order (label
+ * first) would risk the exact defect Task #558 exists to make impossible:
+ * a Task visibly at a dispatchable stage with no round declared at all, if
+ * the report write failed afterward. Between the two failure directions,
+ * only one of them reproduces Task #544's own shape — this module's own
+ * callers are required to pick the other one.
+ *
+ * WHAT THIS DELIBERATELY DOES NOT CLOSE (residual gap, stated plainly per
+ * Task #558's own "write it down, don't design it away" instruction): an
+ * ADDITIONAL round of the SAME stage — a second Coder rework pass, say,
+ * with no status change to hang a declaration on — is NOT forced through
+ * this module at all. `report_append_dispatch` (called directly, its own
+ * tool surface unchanged in shape) is still the only place that records
+ * it, and nothing forces that second call to happen; it now auto-closes the
+ * previous round's window when it IS called (the SAME
+ * `autoCloseOpenWindowsForNewRound` this module uses), but a round that is
+ * simply never appended stays invisible, exactly as before. See
+ * `core/workflow.md` §11 and this project's own module headers for the
+ * identical statement, repeated rather than left implicit in one place
+ * only.
+ *
+ * A SECOND, UNRELATED KNOWN BLIND SPOT, ALSO NOT CLOSED BY THIS MODULE
+ * (agent-core Task #558 rework r1): the `started` this call stamps, via
+ * `report-schema.cjs`'s `buildDispatchEntry`, is the instant THIS TOOL CALL
+ * is handled — the moment the orchestrator chose to declare the round, not
+ * a direct observation of when the dispatched sub-session actually began
+ * consuming compute. `core/task-close.md`'s own "What 'server-stamped'
+ * honestly measures" paragraph states this generally, for both `started`
+ * and `ended`, with a measured real-world example; not repeated in full
+ * here. Capturing the harness's own reported duration instead is a
+ * DIFFERENT, larger Task, out of this module's own scope.
+ */
+
+'use strict';
+
+const { listNotes } = require('./notes.cjs');
+const {
+  findReportNote,
+  validateDispatchEntry,
+  validateNonEmptyString,
+  buildDispatchEntry,
+  autoCloseOpenWindowsForNewRound,
+  nowIso,
+} = require('./report-schema.cjs');
+const { persistReport } = require('./report-persist.cjs');
+
+function refuse(rule, reason, extra) {
+  return Object.assign({ ok: false, rule, reason }, extra || {});
+}
+
+/**
+ * The shared `inputSchema` fragments `status-transition.cjs` and
+ * `handoff-accept.cjs` both splice into their own "dispatch"/
+ * "notDispatching" properties — defined ONCE here so the two tools can
+ * never drift apart on the declaration shape. `DISPATCH_DECLARATION_SCHEMA`
+ * is reused verbatim from `report-append-dispatch.cjs`'s own "entry" shape
+ * (role/kind/model/agent_id/session_id), deliberately WITHOUT the six
+ * token-split fields — unknown and unmeasured at round-open time.
+ */
+const DISPATCH_DECLARATION_SCHEMA = {
+  type: 'object',
+  description:
+    'Declares WHO is being dispatched as this round opens (agent-core Task #558) — required, together with ' +
+    'entering a dispatchable status::, unless "notDispatching" is given instead. Exactly the shape ' +
+    'report_append_dispatch\'s own "entry" requires at append time; never the six token-split fields, which are ' +
+    'unmeasured at this point. Mutually exclusive with "notDispatching".',
+  properties: {
+    role: { type: 'string' },
+    kind: { type: 'string', enum: ['initial', 'rework'] },
+    model: {
+      type: 'object',
+      properties: { family: { type: 'string' }, id: { type: 'string' } },
+      required: ['family', 'id'],
+      additionalProperties: false,
+    },
+    agent_id: { type: 'string' },
+    session_id: { type: 'string' },
+  },
+  required: ['role', 'kind', 'model', 'agent_id', 'session_id'],
+  additionalProperties: false,
+};
+
+const NOT_DISPATCHING_SCHEMA = {
+  type: 'string',
+  description:
+    'Declares that nobody is being dispatched as this round opens, and why (agent-core Task #558) — required, ' +
+    'together with entering a dispatchable status::, unless "dispatch" is given instead. Mutually exclusive ' +
+    'with "dispatch".',
+};
+
+/**
+ * Validates a caller's round declaration — `status_transition`'s/
+ * `handoff_accept`'s own "dispatch" / "notDispatching" arguments — shape
+ * only, no GitLab call, no persistence. Exactly one of the two is required;
+ * neither, or both, is refused outright. Returns `{ok:true, dispatch}` or
+ * `{ok:true, notDispatching}` (never both keys at once) or a refusal in the
+ * same `{ok:false, rule, reason, ...}` shape every other validator in this
+ * family already returns.
+ */
+function validateRoundDeclaration({ dispatch, notDispatching } = {}) {
+  const hasDispatch = dispatch !== undefined && dispatch !== null;
+  const hasReason = notDispatching !== undefined && notDispatching !== null;
+
+  if (hasDispatch && hasReason) {
+    return refuse(
+      'round-declaration-ambiguous',
+      'a round declaration is either "dispatch" (who is being dispatched) or "notDispatching" (why nobody is) ' +
+        '— never both in the same call',
+      {},
+    );
+  }
+  if (!hasDispatch && !hasReason) {
+    return refuse(
+      'round-declaration-required',
+      'entering a dispatchable stage requires a round declaration: "dispatch" (role/kind/model/agent_id/' +
+        'session_id — report_append_dispatch\'s own required entry shape) or "notDispatching" (a non-empty ' +
+        'reason nobody is being dispatched this round)',
+      {},
+    );
+  }
+
+  if (hasDispatch) {
+    // Reused verbatim from report-append-dispatch.cjs's own entry shape
+    // (report-schema.cjs's validateDispatchEntry): role/kind/model/
+    // agent_id/session_id required, the six token-split fields optional and
+    // simply left absent here (unmeasured — the dispatch has not happened
+    // yet), any other key refused as unknown.
+    const check = validateDispatchEntry(dispatch);
+    if (!check.ok) return check;
+    return { ok: true, rule: 'round-declaration', dispatch };
+  }
+
+  const reasonCheck = validateNonEmptyString('round-declaration-not-dispatching-reason', notDispatching, 'notDispatching');
+  if (!reasonCheck.ok) return reasonCheck;
+  return { ok: true, rule: 'round-declaration', notDispatching };
+}
+
+/**
+ * Opens a round on the Task's report — the write-side half of Task #558's
+ * design. MUST be called (by `status-transition.cjs`/`handoff-accept.cjs`)
+ * only AFTER the caller's own status-graph legality check already passed,
+ * and only for a `to` that `policy.isDispatchableTaskStatus` names —
+ * neither of those is re-checked here, this function trusts its caller for
+ * both, exactly like `report-schema.cjs`'s own validators trust an
+ * already-validated `declaration`.
+ *
+ * Refuses (naming `report_open` as the missing step) when the Task carries
+ * no OPEN `kekrop-task-report/1` report at all — Task #544's own shape.
+ * Auto-closes every dispatch window still open on the report BEFORE
+ * opening the new one, unconditionally — a round's boundary closes the
+ * previous one regardless of whether the round now opening turns out to be
+ * a real dispatch or a "notDispatching" declaration.
+ */
+async function openRound(client, projectId, taskIid, to, declaration) {
+  const notes = await listNotes(client, projectId, taskIid);
+  const found = findReportNote(notes);
+  if (!found) {
+    return refuse(
+      'round-open-report-not-open',
+      `Task #${taskIid} carries no kekrop-task-report/1 comment yet — call report_open first, before entering ${to}`,
+      {},
+    );
+  }
+  if (found.report.draft !== true) {
+    return refuse(
+      'round-open-report-already-finalized',
+      `Task #${taskIid}'s report is already finalized (draft=false) — a finalized report never opens a new round`,
+      {},
+    );
+  }
+
+  const report = found.report;
+  const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches);
+
+  const updatedReport = Object.assign({}, report, { dispatches: closedDispatches });
+
+  if (declaration.dispatch) {
+    const nextSeq = (closedDispatches || []).length + 1;
+    updatedReport.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, declaration.dispatch)]);
+  } else {
+    const notDispatchedEntry = { stage: to, reason: declaration.notDispatching, at: nowIso() };
+    updatedReport.notDispatched = (Array.isArray(report.notDispatched) ? report.notDispatched : []).concat([notDispatchedEntry]);
+  }
+
+  const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
+  if (!persisted.ok) return persisted;
+
+  return { ok: true, rule: 'round-open', report: updatedReport, closedSeqs };
+}
+
+module.exports = { validateRoundDeclaration, openRound, DISPATCH_DECLARATION_SCHEMA, NOT_DISPATCHING_SCHEMA };

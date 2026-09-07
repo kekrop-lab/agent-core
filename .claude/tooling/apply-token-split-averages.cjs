@@ -1,42 +1,85 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 // apply-token-split-averages.cjs — fills an ALREADY-FINALIZED
 // kekrop-task-report/1 report's `dispatches[]` entries that carry NO
 // measured token split (all six token fields null) with a COMPUTED AVERAGE,
-// per role, mined from the SAME project's own reports that DO carry one.
+// per (role, kind), mined from the SAME project's own reports that DO carry
+// one.
 //
 // WHY THIS EXISTS, AND WHY IT IS NOT THE ORDINARY ANSWER (agent-core Task
-// #508, Issue #480's residual). This project's own default rule — set by
-// Issue #480's earlier decision №23 — is the OPPOSITE of what this script
-// does: "restore from the local transcript where it survives; the rest gets
-// an honest `tokensUnavailable` reason, never an average", because a
-// written average is indistinguishable, in the field itself, from a real
-// measurement. Task #508 carries a FRESH, explicit user decision reversing
-// that rule for exactly 70 already-decided reports across three projects —
-// the Architect objected on the identical "indistinguishable from a
-// measurement" ground and the user reaffirmed anyway. This script exists
-// ONLY to execute that reversed decision, never to make it a general
-// answer: nothing here is wired into `report_finalize`, any role's routine
-// duties, or any other script in this family, and it refuses to run at all
-// without an explicit `--target` list naming exactly which reports the
-// decision covers (never "every unmeasured report this project has").
+// #508, Issue #480's residual; RE-AUTHORIZED, bounded to a second named
+// pass, by agent-core Task #552, Issue #537's own closing pass — see "THE
+// UNLOCK IS BOUNDED, TWICE NOW, NEVER A STANDING PERMISSION" below). This
+// project's own default rule — set by Issue #480's earlier decision №23,
+// restated and held firm as the GO-FORWARD rule by Task #552's own maintainer
+// decision — is the OPPOSITE of what this script does: "restore from the
+// local transcript where it survives; the rest gets an honest
+// `tokensUnavailable` reason, never an average", because a written average
+// is indistinguishable, in the field itself, from a real measurement. Task
+// #508 carried a FRESH, explicit user decision reversing that rule for
+// exactly 70 already-decided reports across three projects — the Architect
+// objected on the identical "indistinguishable from a measurement" ground
+// and the user reaffirmed anyway. Task #552 carries a SECOND, independently
+// stated reversal, quoted verbatim on its own Task description, in two
+// parts where the second bounds the first: "if it cannot be recovered,
+// write average values ... firm and will not change" — immediately followed
+// by "averaging is only for our repo's own backfill ... once counting is
+// fixed [it] will no longer be needed, and if it genuinely cannot be
+// recorded, it will be null, not an average, but only after all the fixes."
+// This script exists ONLY to execute these two reversed, EXPLICITLY BOUNDED
+// decisions, never to make averaging a general answer: nothing here is
+// wired into `report_finalize`, any role's routine duties, or any other
+// script in this family, and it refuses to run at all without an explicit
+// `--target` list naming exactly which reports a decision covers (never
+// "every unmeasured report this project has").
 //
-// THE ONE CONDITION THE DECISION WAS TAKEN UNDER (non-negotiable, per Task
-// #508's own text): every value this script writes carries a
-// `corrections[]` entry whose `reason` states, in its own words, that the
-// value is a COMPUTED AVERAGE, NOT A MEASUREMENT, together with the exact
-// method and the sample size it was derived from. The `dispatches[]` field
-// itself reads exactly like a real measurement once written — the
-// correction history is the ONLY place a later reader can tell these apart
-// from the ordinary case.
+// THE UNLOCK IS BOUNDED, TWICE NOW, NEVER A STANDING PERMISSION. Task #508
+// bounded itself to 70 named reports across three projects. Task #552 does
+// NOT widen that scope to "any project, any time a maintainer says so" —
+// it bounds itself, by name, to its OWN three named backfill populations
+// (Issue #537's own closing inventory): the 44 unrecoverable entries across
+// `kekrop-lab/kekrop-framework/back/core` and `kekrop-lab/dashboards/
+// dashboard` (Task #546's own record), the 26 unrecoverable entries on
+// `kekrop-lab/agent-core/instructions` itself (Task #545's own record), and
+// — via this file's own sibling `tooling/apply-legacy-scalar-token-
+// split.cjs`, a DIFFERENT script for a DIFFERENT, strictly better shape,
+// never this file's own `--target` list — the 37 legacy scalar-only
+// entries Task #550 named. A THIRD population, discovered after either
+// pass, is NOT automatically in scope: it needs its own named decision, the
+// same way Task #552 needed one rather than simply reusing Task #508's.
+// This file's own `--target` refusal (see below) is what makes that bound
+// mechanically real, not merely stated in prose: an iid not already
+// decided for by name is not a valid `--target` value for either pass.
+//
+// THE GO-FORWARD RULE THIS SCRIPT NEVER TOUCHES (restated here because an
+// earlier version of this header, and of `apply-measured-token-
+// splits.cjs`'s and `tooling/restore-missing-dispatches.cjs`'s own headers,
+// stated the OLD "no averages, ever" rule as though it still held without
+// qualification — Task #552's own instruction: correct every shipped header
+// that still cites that as unqualified, while keeping the real rule
+// prominent). Once the counting fixes Task #552 itself depends on land
+// (#548/#550/#551/#554), a genuinely unresolvable dispatch on ANY project
+// STILL records `null` together with its `tools/lib/token-split-
+// reason.cjs` reason, exactly as it does today — never an average. This
+// script is not wired into `report_finalize`, is not run by any role's
+// routine duties, and this Task does not retire a single value out of that
+// reason vocabulary. Averaging is the backfill's own one-time answer for a
+// FIXED, ALREADY-CLOSED historical population; it is never the live path's
+// answer for a dispatch that fails to measure ITSELF from now on.
 //
 // METHOD. For the SAME project (`--project`), scan every closed Task's
 // FINALIZED report (draft === false) and collect every `dispatches[]` entry
 // whose all six token-split fields (`input`/`output`/`cache_read`/
 // `cache_write`/`cache_write_1h`/`tokens`) are already present and
-// non-null — the "measured corpus". Group that corpus BY ROLE — never
-// blended across roles, since a Reviewer pass and a Coder pass are not the
-// same size (Task #508's own instruction) — and compute, per role, the
+// non-null — the "measured corpus". Group that corpus BY (ROLE, KIND) —
+// never blended across roles (a Reviewer pass and a Coder pass are not the
+// same size, Task #508's own instruction), and, since Task #552, never
+// blended across "initial" and "rework" either (an initial round and its
+// own immediately-following rework round can differ by an order of
+// magnitude or more on this project's own measured history — see
+// `tools/lib/token-split-average-corpus.cjs`'s own header, "WHY A GROUP IS
+// (project, role, kind)", for the full defence of this change from Task
+// #508's own role-only grouping). Per (role, kind) group, compute the
 // arithmetic mean of each of the five STORED fields (`input`, `output`,
 // `cache_read`, `cache_write`, `cache_write_1h`), rounded to the nearest
 // integer. `tokens` is never averaged directly: it is RECOMPUTED as
@@ -49,22 +92,27 @@
 // clamped to `cache_write` for the identical reason (the same invariant
 // `validateTokenSplit` holds every LIVE write to).
 //
-// A role with a ZERO-SIZE measured corpus on this project has no average to
-// compute — this script never invents a placeholder or borrows another
-// role's number, and never falls back to a different project's own corpus
-// either (Task #508: "do not source anything from the dashboard" — sourcing
-// from a DIFFERENT project's corpus would be the identical category error,
-// averaging over data this project's own history never produced). Every
-// `dispatches[]` entry whose role has no corpus is left untouched and
-// reported by name (Task iid + seq + role), never silently skipped.
+// A (role, kind) GROUP WITH FEWER THAN `MIN_SAMPLE_SIZE` (5) MEASURED
+// ENTRIES GETS NO AVERAGE AT ALL — see `tools/lib/token-split-average-
+// corpus.cjs`'s own header, "WHY A MINIMUM SAMPLE SIZE EXISTS, AND WHY IT
+// IS 5", for the full defence (Task #552's own explicit instruction: "make
+// the small-sample case behave deliberately rather than incidentally"). A
+// group below the floor is reported by name, with its own actual `n`, in
+// EXACTLY the same "skipped" shape a zero-size group already used — never
+// silently degraded to a lower-confidence number nobody asked for, and
+// never distinguishable from a genuine zero-corpus skip only by reading the
+// reason string closely: both are "this run wrote nothing for this seq",
+// named why.
 //
-// CORPUS SCOPE IS THIS PROJECT ONLY, DELIBERATELY (Task #508's own written
-// instruction covers three projects with three very different report
-// volumes — agent-core, dnd-helper, kekrop-framework — precisely because a
-// blended, cross-project average would mix each project's own distinct
-// codebase/review shape into the others'; the corpus for a project's own
-// unmeasured entries is that SAME project's own measured history, nothing
-// wider.
+// A role/kind combination with a ZERO-SIZE measured corpus has no average
+// to compute — this script never invents a placeholder or borrows another
+// role's or kind's number, and never falls back to a different project's
+// own corpus either (Task #508: "do not source anything from the
+// dashboard" — sourcing from a DIFFERENT project's corpus would be the
+// identical category error, averaging over data this project's own history
+// never produced). Every `dispatches[]` entry whose (role, kind) has no
+// corpus, or a too-small one, is left untouched and reported by name (Task
+// iid + seq + role + kind), never silently skipped.
 //
 // REUSE, NEVER A SECOND IMPLEMENTATION. Credential resolution
 // (architect.pat, falling back to agent.pat, never coder.pat) and the
@@ -73,13 +121,27 @@
 // (`listNotes` + `findReportNote`) and the persisted document shape
 // (`persistReport`, the ONE chokepoint every report write goes through,
 // agent-core Task #486) are the exact same `tools/lib/` functions
-// `report_correct_mined_fields`/`remine-report-fields.cjs` already use —
-// this script only adds the ONE thing none of those already do: correcting
-// the six FLAT token-split fields on an entry, with a `corrections[]`
-// record, on an ALREADY-FINALIZED report (`report_patch_dispatch` refuses
-// outright once `draft === false`, and `report_correct_dispatch_entry`
-// only ever touches `role`/`kind`/`model`, never the token split — see
-// `tools/lib/report-schema.cjs`'s own `DISPATCH_ENTRY_CORRECTION_FIELDS`).
+// `report_correct_mined_fields`/`remine-report-fields.cjs` already use.
+// The corpus-building, per-(role,kind) averaging, minimum-sample-size gate
+// and the two computed-fill markers are `tools/lib/token-split-average-
+// corpus.cjs`'s own exported functions (agent-core Task #552 extraction) —
+// this script's own sibling, `tooling/apply-legacy-scalar-token-split.cjs`,
+// shares the identical corpus/average logic from that ONE module, so the
+// two scripts can never compute two different answers for "the average
+// (role, kind) split on this project" — this file only adds the ONE thing
+// that module deliberately does not do: filling a FULLY unmeasured entry
+// wholesale with the plain average.
+//
+// ENDPOINTS REACHED — never a literal URL built in THIS file any more since
+// the Task #552 extraction above; every one goes through `tools/lib/token-
+// split-average-corpus.cjs`'s own `scanProjectForCorpus` and `report-
+// persist.cjs`'s own `persistReport`, which in turn call `gitlab.cjs`'s/
+// `notes.cjs`'s already-built REST calls: `GET /projects/:id/issues`
+// (`issue_type=task&state=all`, paginated, the full-project corpus scan),
+// `GET /projects/:id/issues/:iid/notes` (paginated, locates each report
+// note), `PUT /projects/:id/issues/:iid/notes/:noteId` (`persistReport`'s
+// own `updateNote`), `GET /projects/:id/issues/:iid/notes/:noteId` (the
+// SAME call's own post-write verify read).
 //
 // DRY-RUN IS THE DEFAULT — the identical discipline every sibling script in
 // this family uses (`report-schema-normalize.cjs`, `remine-report-
@@ -108,19 +170,19 @@
 //   --project <path-or-id> REQUIRED. The project to read/write reports on.
 //   --target <iid>         REQUIRED, repeatable. One Task iid this run is
 //                           authorized to fill an average into — taken from
-//                           a FRESH `tooling/inventory-report-gaps.cjs
-//                           --group` run's own close-gate iid list, never
-//                           guessed. A target whose report does not
-//                           actually match "dispatches[] non-empty, every
-//                           entry all-null" any more is skipped and named,
-//                           never forced.
+//                           one of this file's own named, bounded backfill
+//                           decisions (see "THE UNLOCK IS BOUNDED, TWICE
+//                           NOW" above), never guessed. A target whose
+//                           report does not actually match "dispatches[]
+//                           non-empty, every entry all-null" any more is
+//                           skipped and named, never forced.
 //   --write                 Explicit write-pass flag. Absent: dry-run.
 //   --out <path>            Where the machine-readable per-task plan/result
 //                           is written (JSON). Default (Task #532): a FRESH
 //                           directory OUTSIDE the repository working tree
 //                           (`fs.mkdtempSync(path.join(os.tmpdir(),
-//                           'apply-token-split-averages-'))`, the same idiom
-//                           tooling/backfill-dispatch-tokens.cjs and
+//                           'apply-token-split-averages-'))`, the same
+//                           idiom tooling/backfill-dispatch-tokens.cjs and
 //                           tooling/detect-timing-closed-drop.cjs already
 //                           use), holding apply-token-split-averages.out.json
 //                           — never a plain repo-root-relative filename any
@@ -136,8 +198,11 @@
 //   --secrets-dir <path>    TEST-ONLY escape hatch, passed straight through
 //                           to gitlab.cjs's own createClient().
 //
-// Classified agent-facing, Task #508 — Issue #480's residual, the second
-// batch of the user's decisions of 2026-09-04. Same architect.pat/agent.pat
+// Classified architect-only, Task #547 -- narrowed from agent-facing (Task
+// #508 — Issue #480's residual, the second batch of the user's decisions of
+// 2026-09-04): this is a WRITE-capable report-repair tool and must run only
+// from the Architect's own interactive, main-checkout session, never from a
+// dispatched sub-session's isolated worktree. Same architect.pat/agent.pat
 // resolution as report-schema-normalize.cjs/remine-report-fields.cjs; not
 // wired into any CI job or role's routine duties.
 
@@ -147,13 +212,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const { createClient, restPaginated, GitlabTokenError } = require(path.join(__dirname, 'mcp-gitlab', 'gitlab.cjs'));
-const { listNotes } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'notes.cjs'));
-const {
-  findReportNote,
-  TOKEN_FIELDS,
-  nowIso,
-} = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'report-schema.cjs'));
+const { createClient, GitlabTokenError } = require(path.join(__dirname, 'mcp-gitlab', 'gitlab.cjs'));
+const { nowIso } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'report-schema.cjs'));
 const { validateFinalizedReport } = require(path.join(
   __dirname,
   'mcp-gitlab',
@@ -162,10 +222,18 @@ const { validateFinalizedReport } = require(path.join(
   'report-schema-store.cjs',
 ));
 const { persistReport } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'report-persist.cjs'));
+const {
+  TOKEN_FIELDS,
+  groupKey,
+  syntheticSeqSet,
+  addReportToCorpus,
+  buildCorpusFromReports,
+  computeGroupAverages,
+  scanProjectForCorpus,
+} = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'token-split-average-corpus.cjs'));
 
 const DEFAULT_OUT_FILE = 'apply-token-split-averages.out.json';
 const DEFAULT_LOG_FILE = 'apply-token-split-averages.log.json';
-const STORED_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'];
 
 // The default --out/--log location — a FRESH directory OUTSIDE the
 // repository working tree, never a plain repo-root-relative filename (Task
@@ -206,7 +274,11 @@ function resolveClient(host, secretsDir) {
 }
 
 // ---------------------------------------------------------------------
-// Pure helpers — no network, exported for testing.
+// Pure helpers — no network, exported for testing. Corpus/average
+// arithmetic itself lives in tools/lib/token-split-average-corpus.cjs
+// (agent-core Task #552 extraction) and is re-exported below unchanged, so
+// existing callers/tests importing it FROM this file keep working; only
+// the entry-fill logic below is specific to THIS script.
 // ---------------------------------------------------------------------
 
 /** Whether a dispatches[] entry carries a fully-measured (all six present, non-null) token split. */
@@ -219,57 +291,67 @@ function isFullyUnmeasured(entry) {
   return TOKEN_FIELDS.every((f) => !entry || entry[f] === null || entry[f] === undefined);
 }
 
-/** Whether report.dispatches is non-empty and EVERY entry is fully unmeasured — the target shape. */
-function reportIsAllUnmeasuredTarget(report) {
-  const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];
-  return dispatches.length > 0 && dispatches.every(isFullyUnmeasured);
-}
-
 /**
- * Given a corpus (Map role -> array of {input, output, cache_read,
- * cache_write, cache_write_1h}), computes, per role, the rounded mean of
- * each stored field plus a recomputed `tokens` and a clamped
- * `cache_write_1h` — see this file's own header, "METHOD". Returns a Map
- * role -> {n, values: {input, output, cache_read, cache_write,
- * cache_write_1h, tokens}}.
+ * Whether report.dispatches is non-empty and AT LEAST ONE entry is fully
+ * unmeasured — the target shape. WIDENED by Task #552 from the original
+ * Task #508 rule (dispatches non-empty and EVERY entry unmeasured): Task
+ * #552's own two named backfill populations are dominated by MIXED reports
+ * — an otherwise fully-measured report carrying one or two entries Task
+ * #545/#546 already marked `dispatch-interrupted-unreadable` (`docs/
+ * residual-token-split-repair-run.md`, `docs/sibling-projects-token-split-
+ * repair-run.md`) — never a report where NOTHING at all was ever measured.
+ * Requiring the WHOLE report to be unmeasured, as Task #508's own narrower
+ * population happened to allow, would silently skip almost every report
+ * this Task actually needs to touch. `buildCorrectedDispatches` below
+ * already operates per-entry regardless — this function only gates which
+ * `--target` iids are even worth attempting.
  */
-function computeRoleAverages(corpusByRole) {
-  const out = new Map();
-  for (const [role, entries] of corpusByRole.entries()) {
-    if (!entries || entries.length === 0) continue;
-    const n = entries.length;
-    const mean = {};
-    for (const f of STORED_FIELDS) {
-      const sum = entries.reduce((acc, e) => acc + e[f], 0);
-      mean[f] = Math.round(sum / n);
-    }
-    if (mean.cache_write_1h > mean.cache_write) mean.cache_write_1h = mean.cache_write;
-    mean.tokens = mean.input + mean.output + mean.cache_read + mean.cache_write;
-    out.set(role, { n, values: mean });
-  }
-  return out;
+function reportHasAnyUnmeasuredTarget(report) {
+  const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];
+  return dispatches.length > 0 && dispatches.some(isFullyUnmeasured);
 }
 
 /**
  * Builds the corrected dispatches[] array for `report` plus the
  * `corrections[]` reason text, filling every fully-unmeasured entry whose
- * role has an average in `roleAverages`. Returns
- * {dispatches, changedFields, filledSeqs, skipped} — `changedFields` is the
- * `{fieldPath: {from, to}}` map for the single corrections[] entry this
- * report gets; `skipped` names any entry whose role had no corpus.
+ * OWN (role, kind) has a computed average in `groupAverages` (a
+ * `computeGroupAverages().averages` Map, keyed by `groupKey(role, kind)`).
+ * Returns {dispatches, changedFields, filledSeqs, skipped} —
+ * `changedFields` is the `{fieldPath: {from, to}}` map for the single
+ * corrections[] entry this report gets; `skipped` names any entry whose
+ * (role, kind) had no corpus at all OR a corpus below MIN_SAMPLE_SIZE (the
+ * latter named via `smallSamples`, so the two reasons are never
+ * indistinguishable in the report).
  */
-function buildCorrectedDispatches(report, roleAverages, generatedAt) {
+function buildCorrectedDispatches(report, groupAverages, generatedAt, smallSamples) {
   const dispatches = Array.isArray(report.dispatches) ? report.dispatches : [];
   const changedFields = {};
   const filledSeqs = [];
   const skipped = [];
   const reasonParts = [];
+  const small = smallSamples || new Map();
 
   const patched = dispatches.map((entry) => {
     if (!isFullyUnmeasured(entry)) return entry;
-    const avg = roleAverages.get(entry.role);
+    const key = groupKey(entry.role, entry.kind);
+    const avg = groupAverages.get(key);
     if (!avg) {
-      skipped.push({ seq: entry.seq, role: entry.role, reason: `no measured corpus for role "${entry.role}" on this project` });
+      const smallInfo = small.get(key);
+      if (smallInfo) {
+        skipped.push({
+          seq: entry.seq,
+          role: entry.role,
+          kind: entry.kind,
+          reason: `sample too small for role="${entry.role}" kind="${entry.kind}" on this project: n=${smallInfo.n} < MIN_SAMPLE_SIZE — average deliberately withheld, not written`,
+        });
+      } else {
+        skipped.push({
+          seq: entry.seq,
+          role: entry.role,
+          kind: entry.kind,
+          reason: `no measured corpus for role="${entry.role}" kind="${entry.kind}" on this project`,
+        });
+      }
       return entry;
     }
     const updated = Object.assign({}, entry);
@@ -279,9 +361,10 @@ function buildCorrectedDispatches(report, roleAverages, generatedAt) {
     }
     filledSeqs.push(entry.seq);
     reasonParts.push(
-      `seq ${entry.seq} (role="${entry.role}"): COMPUTED AVERAGE, NOT A MEASUREMENT — mean (rounded) of ${avg.n} ` +
-        `measured "${entry.role}" dispatches[] entries on this project as of ${generatedAt}; tokens recomputed as ` +
-        'input+output+cache_read+cache_write from the averaged components, cache_write_1h clamped to <= cache_write.',
+      `seq ${entry.seq} (role="${entry.role}", kind="${entry.kind}"): COMPUTED AVERAGE, NOT A MEASUREMENT — mean ` +
+        `(rounded) of ${avg.n} measured "${entry.role}"/"${entry.kind}" dispatches[] entries on this project as of ` +
+        `${generatedAt}; tokens recomputed as input+output+cache_read+cache_write from the averaged components, ` +
+        'cache_write_1h clamped to <= cache_write.',
     );
     return updated;
   });
@@ -298,115 +381,13 @@ function buildCorrectedDispatches(report, roleAverages, generatedAt) {
 function applyTokenSplitAverageCorrection(report, dispatches, changedFields, reasonParts) {
   const out = Object.assign({}, report, { dispatches });
   const reason =
-    'Task #508 (Issue #480 residual, user decision 2026-09-04, reversing decision №23 for this named batch): ' +
+    'Explicit, batch-scoped user override authorizing a computed-average fill (this project\'s ordinary default ' +
+    'is to record dispatchesUnavailable rather than an average — this script exists only to execute that named ' +
+    'override, never as a general rule): ' +
     reasonParts.join(' ');
   const entryRecord = { at: nowIso(), reason, fields: changedFields };
   out.corrections = (Array.isArray(report.corrections) ? report.corrections : []).concat([entryRecord]);
   return { report: out, entry: entryRecord };
-}
-
-// A synthetic average, once written, is INDISTINGUISHABLE from a real
-// measurement in the dispatches[] field itself (this file's own header,
-// "THE ONE CONDITION" — the exact property Issue #480's decision №23 warned
-// against). Left unguarded, a SECOND run of this same corpus scan (e.g. a
-// later Task fixing a different gap class first, which turns a
-// schema-invalid report schema-valid and pulls it into THIS scan for the
-// first time) would silently fold an earlier synthetic average back into
-// the "measured" corpus as though it were real data — self-referential
-// contamination, discovered empirically while building this script (Task
-// #508's own run report names the two affected kekrop-framework reports).
-// The arithmetic mean is provably invariant under adding copies of itself
-// (mean(X plus k copies of mean(X)) === mean(X)), so a contaminated corpus
-// does not actually change the WRITTEN VALUE — but it does inflate the
-// STATED sample size this script's own corrections[] reason records, which
-// is exactly the provenance fact Task #508 was told to get right. This
-// function reads a report's OWN corrections[] history and returns the set
-// of dispatches[] seqs THIS SCRIPT (or an identically-marked run) already
-// filled with a computed average, so scanProject() below can exclude them
-// from the corpus outright rather than merely getting lucky on the
-// arithmetic a second time.
-const SYNTHETIC_AVERAGE_MARKER = 'COMPUTED AVERAGE, NOT A MEASUREMENT';
-const DISPATCH_FIELD_PATH_RE = /^dispatches\[(\d+)\]\./;
-
-function syntheticSeqSet(report) {
-  const seqs = new Set();
-  const corrections = Array.isArray(report.corrections) ? report.corrections : [];
-  for (const c of corrections) {
-    if (typeof c.reason !== 'string' || !c.reason.includes(SYNTHETIC_AVERAGE_MARKER)) continue;
-    for (const fieldPath of Object.keys(c.fields || {})) {
-      const m = DISPATCH_FIELD_PATH_RE.exec(fieldPath);
-      if (m) seqs.add(Number(m[1]));
-    }
-  }
-  return seqs;
-}
-
-/**
- * Folds ONE report's dispatches[] into `corpusByRole` (mutated in place) —
- * the pure core of the corpus build, isolated from every network call so it
- * can be driven directly by a fixture in a test, never only indirectly
- * through `scanProject`'s own live GET calls. Applies the synthetic-average
- * exclusion (`syntheticSeqSet`) BEFORE the fully-measured check, exactly as
- * `scanProject` below relies on — the ordering is what makes a previously
- * written average invisible to a later corpus scan, never merely documented
- * as invisible.
- */
-function addReportToCorpus(corpusByRole, report) {
-  const dispatches = Array.isArray(report.dispatches) ? report.dispatches : [];
-  const synthetic = syntheticSeqSet(report);
-  for (const entry of dispatches) {
-    if (synthetic.has(entry.seq)) continue; // a computed average, never real corpus data
-    if (!isFullyMeasured(entry)) continue;
-    if (!corpusByRole.has(entry.role)) corpusByRole.set(entry.role, []);
-    corpusByRole.get(entry.role).push({
-      input: entry.input,
-      output: entry.output,
-      cache_read: entry.cache_read,
-      cache_write: entry.cache_write,
-      cache_write_1h: entry.cache_write_1h,
-    });
-  }
-}
-
-/**
- * Builds the FULL corpus (Map role -> array of stored-field objects) from a
- * plain array of already-fetched report objects — no network, no client,
- * exported so a test can feed it a fixture directly. `scanProject` below is
- * the only live caller, and it feeds this the exact same shape (a report's
- * own `.report` object) it would get from `findReportNote`.
- */
-function buildCorpusFromReports(reports) {
-  const corpusByRole = new Map();
-  for (const report of reports) addReportToCorpus(corpusByRole, report);
-  return corpusByRole;
-}
-
-// ---------------------------------------------------------------------
-// Project scan — builds the measured corpus AND locates every finalized
-// report on this project, so the corpus never needs a second full sweep.
-// ---------------------------------------------------------------------
-
-async function scanProject(client, projectId) {
-  const tasks = await restPaginated(client, `/projects/${projectId}/issues`, { issue_type: 'task', state: 'all' });
-  const reportsByIid = new Map(); // iid -> {note, report}
-  const errors = [];
-
-  for (const t of tasks) {
-    let notes;
-    try {
-      notes = await listNotes(client, projectId, t.iid);
-    } catch (e) {
-      errors.push(`task #${t.iid}: could not list notes: ${e.message}`);
-      continue;
-    }
-    const found = findReportNote(notes);
-    if (!found || found.report.draft !== false) continue;
-    reportsByIid.set(t.iid, found);
-  }
-
-  const corpusByRole = buildCorpusFromReports(Array.from(reportsByIid.values()).map((f) => f.report));
-
-  return { reportsByIid, corpusByRole, errors, tasksScanned: tasks.length };
 }
 
 // ---------------------------------------------------------------------
@@ -414,7 +395,7 @@ async function scanProject(client, projectId) {
 // ---------------------------------------------------------------------
 
 const USAGE_START_MARKER = '// ' + 'Usage:';
-const USAGE_END_MARKER = 'Classified ' + 'agent-facing';
+const USAGE_END_MARKER = 'Classified ' + 'architect-only';
 
 function usage() {
   const src = fs.readFileSync(__filename, 'utf8');
@@ -500,18 +481,20 @@ async function main() {
   }
 
   process.stdout.write(`Scanning project ${args.project} for the measured token-split corpus...\n`);
-  const { reportsByIid, corpusByRole, errors, tasksScanned } = await scanProject(client, args.project);
+  const { reportsByIid, corpusByGroup, errors, tasksScanned } = await scanProjectForCorpus(client, args.project);
   for (const e of errors) process.stderr.write(`WARN: ${e}\n`);
 
   const generatedAt = nowIso();
-  const roleAverages = computeRoleAverages(corpusByRole);
+  const { averages: groupAverages, smallSamples } = computeGroupAverages(corpusByGroup);
 
-  process.stdout.write(`Scanned ${tasksScanned} tasks; measured corpus per role:\n`);
-  for (const [role, avg] of roleAverages.entries()) {
-    process.stdout.write(`  role="${role}": n=${avg.n} values=${JSON.stringify(avg.values)}\n`);
+  process.stdout.write(`Scanned ${tasksScanned} tasks; measured corpus per (role, kind):\n`);
+  for (const avg of groupAverages.values()) {
+    process.stdout.write(`  role="${avg.role}" kind="${avg.kind}": n=${avg.n} values=${JSON.stringify(avg.values)}\n`);
   }
-  for (const role of corpusByRole.keys()) {
-    if (!roleAverages.has(role)) process.stdout.write(`  role="${role}": corpus present but empty after filtering — no average\n`);
+  for (const small of smallSamples.values()) {
+    process.stdout.write(
+      `  role="${small.role}" kind="${small.kind}": sample too small — n=${small.n} < MIN_SAMPLE_SIZE — no average\n`,
+    );
   }
 
   const results = [];
@@ -525,7 +508,7 @@ async function main() {
       hadError = true;
       continue;
     }
-    if (!reportIsAllUnmeasuredTarget(found.report)) {
+    if (!reportHasAnyUnmeasuredTarget(found.report)) {
       results.push({
         iid,
         ok: true,
@@ -541,12 +524,13 @@ async function main() {
 
     const { dispatches, changedFields, filledSeqs, skipped, reasonParts } = buildCorrectedDispatches(
       found.report,
-      roleAverages,
+      groupAverages,
       generatedAt,
+      smallSamples,
     );
 
     if (filledSeqs.length === 0) {
-      results.push({ iid, ok: true, nothingToDo: true, skipped, reason: 'no entry could be filled — every role on this report has no measured corpus' });
+      results.push({ iid, ok: true, nothingToDo: true, skipped, reason: 'no entry could be filled — every (role, kind) on this report has no usable corpus' });
       continue;
     }
 
@@ -585,7 +569,8 @@ async function main() {
       {
         generatedAt,
         tasksScanned,
-        roleAverages: Object.fromEntries(Array.from(roleAverages.entries()).map(([r, v]) => [r, v])),
+        groupAverages: Object.fromEntries(Array.from(groupAverages.entries()).map(([k, v]) => [k, v])),
+        smallSamples: Object.fromEntries(Array.from(smallSamples.entries()).map(([k, v]) => [k, v])),
         results,
       },
       null,
@@ -608,12 +593,16 @@ if (require.main === module) {
   module.exports = {
     isFullyMeasured,
     isFullyUnmeasured,
-    reportIsAllUnmeasuredTarget,
-    computeRoleAverages,
+    reportHasAnyUnmeasuredTarget,
     buildCorrectedDispatches,
     applyTokenSplitAverageCorrection,
+    // Re-exported from tools/lib/token-split-average-corpus.cjs (agent-core
+    // Task #552 extraction) so an existing caller/test importing these
+    // names FROM THIS FILE keeps working unchanged.
+    groupKey,
     syntheticSeqSet,
     addReportToCorpus,
     buildCorpusFromReports,
+    computeGroupAverages,
   };
 }

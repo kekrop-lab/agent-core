@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -195,6 +195,13 @@ Architect's inbox. Acting on a handoff is a **single coupled action**: verify th
 `handoff::done` AND advance `status::*` together. **`handoff::answered` is the same mechanic in reverse
 for the park state** — set on an answer, read against `status::awaiting-answer`, removed only coupled
 with the resume (§11's comment-channel section has the full mechanic).
+
+**The Task's LAST handoff is accepted by closing it, not by advancing its status.** `item_close`'s
+Task arm removes `handoff::done` in the SAME request as the terminal `status::*` removal — the close
+itself is the coupled action; there is no stage move to make just to shed the label. Consequence: a
+Task legitimately carries `handoff::done` at `status::review` for as long as it sits between the
+Reviewer's approval and the merge — read whether it is approved off the MR's own `review::approved`
+label, never off the Task's status.
 
 **Label mutation mechanic (CRITICAL — additive/subtractive only, never a full-set replacement).**
 Labels move only through `handoff_signal`, `status_transition`, `label_add`/`label_remove`, and
@@ -691,12 +698,14 @@ session.
   than a denylist: a script invocation resolving directly under a `tooling`/`.claude/tooling` directory is
   denied unless that script's own header carries a `Classified agent-facing`/`Classified hybrid` marker —
   a script with no marker at all, or one classified `human-only`/`ci-only`/`vendoring-engine`, is denied,
-  including a script this hook has simply never heard of. Catches confusion and drift (a role that misread
-  an instruction, a script run out of its own context, a new undeclared script); does NOT catch a session
-  that deliberately writes a wrapper around a fenced script or pipes one into a shell by hand — that hole
-  cannot be closed by heuristics over shell text, the same concession `gitlab-fence.cjs`'s own header
-  already makes for shell-variable expansion. Fails open on a missing/throwing shared module. Wired
-  unconditionally. Mechanics: the hook's own header comment.
+  including a script this hook has simply never heard of. A sixth bucket, `architect-only`, is neither of
+  those two flat dispositions: it is conditionally permitted based on the Bash call's own cwd rather than
+  identity — denied from inside a linked worktree, permitted from the main checkout. Catches confusion and
+  drift (a role that misread an instruction, a script run out of its own context, a new undeclared
+  script); does NOT catch a session that deliberately writes a wrapper around a fenced script or pipes one
+  into a shell by hand — that hole cannot be closed by heuristics over shell text, the same concession
+  `gitlab-fence.cjs`'s own header already makes for shell-variable expansion. Fails open on a
+  missing/throwing shared module. Wired unconditionally. Mechanics: the hook's own header comment.
 * **`push-credential-guard.cjs`** (PreToolUse, `Bash`) denies a resolved `git push` invocation unless its
   own command line carries both halves of the read-only credential-helper recipe (`field-notes.md` §7): a
   leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry naming a PAT file. It
@@ -941,11 +950,23 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
 * **The round loop.** Compute the **frontier** — the next pending stage of every in-flight Task, plus
   every newly admissible Task (below) — and, for every Task newly entering the frontier at impl, open
   its branch, Draft MR and draft execution report together first (§4, §6; `report_open`) so the dispatch
-  prompt can carry the MR iid. **Every dispatch in the round records itself live**, the same kind of fact
-  as the shared-checkout check below, executed every round rather than read only at close: append the
-  Task's report entry (`report_append_dispatch`) immediately before the sub-session spawns, and close
-  that entry's window (`report_patch_dispatch`, `close: true`) the instant it returns — schema and
-  rationale stay in `task-close.md`, never duplicated here. What happens next forks on whether isolation
+  prompt can carry the MR iid. **A round's boundaries are its status transitions:**
+  entering a dispatchable stage is **mechanically impossible** without declaring, in the SAME
+  `status_transition`/`handoff_accept` call, either who is being dispatched (role, `kind`, model, the
+  `agent_id`/`session_id` the spawn/resume call returned) or an explicit reason nobody is — and impossible
+  at all unless the Task already carries an open report (`report_open` first). The declaring call opens
+  the round on the report itself, auto-closing whatever the previous round left open, before the status
+  label ever moves — forgetting the declaration is no longer possible, and the legitimate
+  never-dispatched case is a recorded statement, not silence. Close the window the instant the dispatch
+  returns (`report_patch_dispatch`, `close: true`) — this stays the ordinary, primary closing act; the
+  auto-close above is a safety net for a forgotten one, not a replacement for it — schema and rationale
+  stay in `task-close.md`, never duplicated here. **The one gap this design does not close, stated
+  plainly rather than implied shut:** an ADDITIONAL round of the SAME stage — a second Coder rework pass,
+  say — has no status transition to hang a declaration on; `report_append_dispatch`, called directly, is
+  still the only place that records it (auto-closing the previous round's own window the same way), and
+  nothing forces that second call to happen. This is the accepted cost of leaving the status graph itself
+  unchanged (no `status::impl -> status::impl` self-edge, no separate round entity) — smaller than what it
+  buys, but real, and not to be described as closed. What happens next forks on whether isolation
   is **confirmed** for every Task about to run concurrently:
   * **Confirmed isolation — continuous scheduling (the default once confirmed).** Dispatch does
     not wait for a batch: as each sub-session returns, its outcome runs through the critical section

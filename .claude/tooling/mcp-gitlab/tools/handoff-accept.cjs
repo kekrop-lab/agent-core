@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-accept.cjs — `handoff_accept` (#253). The Architect's
  * coupled handoff-acceptance act (workflow.md §3): "Acting on a handoff is
@@ -28,6 +28,19 @@
  * handoff are both the Architect's exclusive authority). Routed into
  * policy.cjs's ARCHITECT_ONLY_TOOLS in the SAME commit that adds this
  * module.
+ *
+ * ROUND-DECLARATION GATE INTO A DISPATCHABLE STAGE (agent-core Task #558) —
+ * IDENTICAL mechanic to status-transition.cjs's own (see that file's header
+ * for the full account, not repeated here): once the two checks above
+ * already pass, advancing INTO one of `policy.cjs`'s
+ * `DISPATCHABLE_TASK_STATUSES` additionally requires exactly one of
+ * "dispatch"/"notDispatching", and requires the Task to already carry an
+ * OPEN report — both enforced by the SAME `tools/lib/round-boundary.cjs`
+ * this file and status-transition.cjs share, never duplicated. The report
+ * write happens BEFORE the coupled label PUT below — round-boundary.cjs's
+ * own header states why. This is the common case in practice: accepting a
+ * handoff usually advances straight from one dispatchable stage into the
+ * next (e.g. status::impl -> status::review).
  */
 
 'use strict';
@@ -35,6 +48,7 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
+const roundBoundary = require('./lib/round-boundary.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
@@ -45,7 +59,9 @@ module.exports = {
     'status::* in ONE request — refuses to do either half alone, so no window exists where the Task carries ' +
     'both labels or neither. Refuses when the Task does not carry handoff::done at all (nothing to accept), or ' +
     "when the requested transition is not legal from its current status (policy.cjs's TASK_GRAPH). Task only — " +
-    'an Issue carries no handoff::done.',
+    'an Issue carries no handoff::done. Advancing INTO a dispatchable status:: (agent-core Task #558) requires ' +
+    'exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an open report ' +
+    '(refuses naming report_open otherwise) — see this module\'s own header.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -57,6 +73,8 @@ module.exports = {
           'Required only when resuming FROM the park state (status::awaiting-answer): the exact status:: label ' +
           'it was parked from.',
       },
+      dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
+      notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
     },
     required: ['iid', 'to'],
     additionalProperties: false,
@@ -97,6 +115,27 @@ module.exports = {
           `${check.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
           check,
         );
+      }
+
+      // ---- Round-declaration gate into a dispatchable stage (#558 — see
+      // file header, and status-transition.cjs's own for the full
+      // reasoning). Runs AFTER both checks above already passed, BEFORE
+      // the coupled label PUT below.
+      if (policy.isDispatchableTaskStatus('task', a.to)) {
+        const declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
+        if (!declCheck.ok) {
+          return ctxLib.refusedResult(
+            `${declCheck.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
+            declCheck,
+          );
+        }
+        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
+        if (!openResult.ok) {
+          return ctxLib.refusedResult(
+            `${openResult.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
+            openResult,
+          );
+        }
       }
 
       // ---- the coupled action: ONE PUT, remove handoff::done + old status,

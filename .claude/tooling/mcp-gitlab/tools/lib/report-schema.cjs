@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -61,12 +61,20 @@
 const { validateModel, ROLES } = require('../../policy.cjs');
 const { validateValue: schemaValidateValue } = require('../../schema-validate.cjs');
 const { BASE_SCHEMA, resolveRef } = require('./report-schema-store.cjs');
+const { isKnownTokenSplitUnmeasurableReason } = require('./token-split-reason.cjs');
+// TOKEN_FIELDS's canonical source is token-split-completeness.cjs, NOT a
+// local literal here (agent-core Task #550 rework r1, reviewer-found: the
+// original fix declared its OWN copy of this six-name list to sidestep a
+// require() cycle, reproducing the exact "two independent definitions of
+// one entity" defect this project already caught twice today, #545/#549 —
+// see token-split-completeness.cjs's own header for why THAT module is the
+// leaf and this one imports from it, never the other way round).
+const { TOKEN_FIELDS, isLegacyScalarOnly } = require('./token-split-completeness.cjs');
 
 const REPORT_SCHEMA = 'kekrop-task-report/1';
 // DERIVED from the shipped schema file (#486), never a second hand-written
 // mirror of it — see BASE_SCHEMA.properties.dispatches.items.properties.kind.
 const DISPATCH_KINDS = BASE_SCHEMA.properties.dispatches.items.properties.kind.enum;
-const TOKEN_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h', 'tokens'];
 
 // Same fenced-block shape as policy.cjs's own DEPENDS_ON_FENCE_RE, but the
 // schema tag lives INSIDE the JSON body here (`"schema": "..."`), not in the
@@ -218,17 +226,25 @@ function validateTokenSplit(entry) {
 
 /**
  * The field set a `dispatches[]` entry's CALLER-SUPPLIED input may ever
- * carry — `role`/`kind`/`model` plus the six FLAT token-split fields.
- * `seq` is deliberately excluded: it is this module's own auto-assigned
- * invariant (`report-append-dispatch.cjs`), never a caller input.
- * `started`/`ended` are ALSO excluded here (#349): both are stamped by
- * `nowIso()` below, from this server's own clock, at the moment
+ * carry — `role`/`kind`/`model`/`agent_id`/`session_id` plus the six FLAT
+ * token-split fields. `seq` is deliberately excluded: it is this module's
+ * own auto-assigned invariant (`report-append-dispatch.cjs`), never a
+ * caller input. `started`/`ended` are ALSO excluded here (#349): both are
+ * stamped by `nowIso()` below, from this server's own clock, at the moment
  * `report_append_dispatch`/`report_patch_dispatch` is actually called —
  * never a value a caller composes and passes in. See `nowIso()`'s own
  * header for why the ability to pass either by hand was removed outright
  * rather than kept as an option.
+ *
+ * `agent_id`/`session_id` (agent-core Task #551, Issue #537's own
+ * "record it, don't reconstruct it" half). The Architect already knows both
+ * at dispatch time — the sub-session spawn/resume call returns `agent_id`,
+ * and `session_id` is the orchestrating session's own id, fixed for the
+ * whole dispatch — so recording them costs nothing beyond passing values
+ * already in hand. See `validateDispatchEntry`'s own header for why BOTH are
+ * REQUIRED at append time, never merely accepted.
  */
-const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model'].concat(TOKEN_FIELDS);
+const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model', 'agent_id', 'session_id'].concat(TOKEN_FIELDS);
 
 /**
  * #349 — decision record for why `started`/`ended` are stamped by this
@@ -314,23 +330,81 @@ function validateEndedNotBeforeStarted(started, ended) {
 
 /**
  * Validates one `dispatches[]` entry's CALLER-SUPPLIED input, as
- * `report_append_dispatch` receives it: `role`/`kind`/`model` (required)
- * plus the six FLAT token-split fields (`input`/`output`/`cache_read`/
- * `cache_write`/`cache_write_1h`/`tokens`, sitting directly on `entry` —
- * never nested). `started`/`ended` are NOT part of this input at all
- * (#349, see `nowIso()`'s own decision record above) — `seq` never was
- * either. A caller supplying either is refused the same way any other
- * stray key is, below.
+ * `report_append_dispatch` receives it: `role`/`kind`/`model`/`agent_id`/
+ * `session_id` (all required) plus the six FLAT token-split fields
+ * (`input`/`output`/`cache_read`/`cache_write`/`cache_write_1h`/`tokens`,
+ * sitting directly on `entry` — never nested). `started`/`ended` are NOT
+ * part of this input at all (#349, see `nowIso()`'s own decision record
+ * above) — `seq` never was either. A caller supplying either is refused the
+ * same way any other stray key is, below.
+ *
+ * `agent_id`/`session_id` (agent-core Task #551) are REQUIRED, not merely
+ * accepted — the Task's own explicit demand: "an optional field is one
+ * forgetful session away from reproducing exactly the state Issue #537
+ * exists to remove, and it would fail silently the same way". Both are
+ * ADDITIVE and OPTIONAL on the DOCUMENT (a report finalized before this
+ * field existed, or any report read back via `report_get`, legitimately
+ * carries neither at all — see the shipped JSON Schema, which does not add
+ * either to `dispatches[].items.required`) while being MANDATORY on this
+ * WRITE PATH going forward — the same two-facts-stated-together shape
+ * `core/task-close.md` already documents for `closeDelayed`/
+ * `dispatchesUnavailable`/`loc_unmeasured_reason`.
+ *
+ * **REQUIRED AT TWO LAYERS, WITH DIFFERENT PRECEDENCE — stated precisely
+ * because the two do not agree with each other, and a reader must not
+ * assume they do.** `agent_id`/`session_id` are ALSO listed in
+ * `report_append_dispatch`'s own `inputSchema.entry.required` array,
+ * alongside `role`/`kind`/`model`, which were already required there before
+ * this Task. For any call made through the real "tools/call" transport
+ * (`server.cjs`), `schema-validate.cjs` checks a schema's own `required`
+ * array's PRESENCE for every listed key, in one pass, BEFORE it ever
+ * descends into `properties` to check one field's SHAPE — so a call
+ * omitting `agent_id` is refused "is required but missing" at that
+ * transport layer, before `entry.model`'s own shape (a bogus nested key or
+ * not) is ever inspected, exactly as an omitted `role`/`kind`/`model`
+ * already was, before this Task existed. This function's OWN hand-coded
+ * check below (see its own inline comment) is checked LAST relative to the
+ * OTHER hand-coded rules in this same function — but that ordering only
+ * governs what actually REACHES this function: a value present but an
+ * EMPTY STRING (JSON Schema's `required` keyword tests key presence only,
+ * never non-emptiness, so an empty string passes it) and a call that
+ * invokes this function directly, bypassing the transport's own schema
+ * check entirely (every table-driven test in this project's own `tests/`
+ * does exactly that). An entirely OMITTED `agent_id`/`session_id` on a call
+ * that actually goes through the transport never reaches this function's
+ * own ordering at all — it is refused earlier, the same way an omitted
+ * `role` always was. `session_id` is recorded
+ * ALONGSIDE `agent_id`, not merely `agent_id` alone, because the Claude Code
+ * harness itself shards a sub-agent's own transcript by BOTH
+ * (`<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl`,
+ * `tools/lib/token-split-resolve.cjs`'s own header) — nothing in that
+ * contract guarantees `agent_id` is unique OUTSIDE one session's own
+ * `subagents/` directory, and the resolver searches EVERY local project
+ * directory and session at once. Recording the pair makes the join key
+ * exactly as unique as the path the harness itself already uses to keep
+ * sub-agent transcripts apart, so two different orchestrating sessions can
+ * never collide on a same-looking `agent_id`. **The honest limit, stated
+ * here rather than left for a reader to assume away:** one `agent_id`
+ * serves EVERY round of a resumed sub-session, so the id alone can never
+ * separate this entry's own `seq` from a sibling round sharing the same
+ * `agent_id` — what identifies a round is the pair (`agent_id`,
+ * chronological order), which the resolver reconstructs from `dispatches[]`'s
+ * own append order (`tools/lib/token-split-resolve.cjs`'s own "Step 0"), not
+ * from this field alone.
  *
  * Refuses an unknown/forbidden key on `entry` outright (#302 fold-in, MR
- * !331 round 2, unchanged by #349 other than the shrunk allow-list):
- * `server.cjs` never validates a call's arguments against a tool's
- * `inputSchema` before invoking its handler, so `additionalProperties:
- * false` on `report_append_dispatch`'s own schema is documentation, not
- * enforcement — the exact gap thread 1 already closed on
- * `report_patch_dispatch`'s sibling `validateDispatchPatch`. A silent drop
- * would read as success to the caller, which is strictly worse than an
- * error.
+ * !331 round 2, unchanged by #349 other than the shrunk allow-list) — this
+ * hand-coded check is ALSO run by `server.cjs`'s own generic `inputSchema`
+ * check before this function is ever reached, for any call that goes
+ * through the real "tools/call" transport (#304: `additionalProperties:
+ * false` on `report_append_dispatch`'s own schema IS enforced there now,
+ * unconditionally, not merely documentation — see `validateDispatchEntry`'s
+ * own header, "REQUIRED AT TWO LAYERS", for the fuller account of what that
+ * transport-level check does and does not cover). This function's own copy
+ * stays as defense in depth for a caller that reaches the handler directly,
+ * bypassing that transport (this project's own tests do exactly that) — a
+ * silent drop here would read as success to such a caller, which is
+ * strictly worse than an error.
  */
 function validateDispatchEntry(entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -359,6 +433,22 @@ function validateDispatchEntry(entry) {
 
   const tokenResult = validateTokenSplit(entry);
   if (!tokenResult.ok) return tokenResult;
+
+  // #551: REQUIRED at append time — see this function's own header, "REQUIRED
+  // AT TWO LAYERS", for why an optional field was rejected outright AND for
+  // the precise scope of the claim that follows. Checked LAST among THIS
+  // function's own hand-coded rules, so an entry that reaches this point
+  // and is ALSO wrong one of the ways above (bad model, partial split, a
+  // stray key) is still refused for THAT more specific reason first. This
+  // does NOT mean an entirely OMITTED agent_id/session_id ever reaches this
+  // point on a real call — report_append_dispatch's own inputSchema already
+  // requires both, and that transport-level presence check runs BEFORE this
+  // function at all; what actually reaches here and is checked last is an
+  // EMPTY-STRING value, or any caller invoking this function directly.
+  const agentIdResult = validateNonEmptyString('dispatch-entry-agent-id', entry.agent_id, 'entry.agent_id');
+  if (!agentIdResult.ok) return agentIdResult;
+  const sessionIdResult = validateNonEmptyString('dispatch-entry-session-id', entry.session_id, 'entry.session_id');
+  if (!sessionIdResult.ok) return sessionIdResult;
 
   return ok('dispatch-entry', { entry });
 }
@@ -454,18 +544,21 @@ function validateDispatchPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     return refuse('dispatch-patch', 'patch must be an object', { patch });
   }
-  // `inputSchema.additionalProperties: false` on the tool's own schema is
-  // documentation only — server.cjs never validates a tool call's arguments
-  // against inputSchema before invoking the handler (MR !331 review round
-  // 1). A forbidden key (role/kind/model/started/ended/seq — "ended"
-  // specifically since #349: this validator refuses it exactly like any
-  // other stray key, since the ONLY way to close a window is now the
-  // boolean "close" request, never a caller-supplied timestamp) must
-  // therefore be refused HERE, at the one point that actually runs —
-  // mirroring report-finalize.cjs's own `fields`/`MINED_FIELDS` unknown-key
-  // check rather than inventing a second style. Silently dropping the extra
-  // key would read as success to the caller, which is strictly worse than
-  // an error.
+  // `inputSchema.additionalProperties: false` on the tool's own schema IS
+  // enforced — server.cjs validates every tool call's arguments against that
+  // schema, unconditionally, before the handler ever runs (#304; MR !331
+  // review round 1 predates that fix, back when this really was
+  // documentation only). This function's own copy of the check is a SECOND
+  // line, reached only by a caller that invokes it directly, bypassing that
+  // transport entirely (this project's own tests do exactly that). A
+  // forbidden key (role/kind/model/started/ended/seq — "ended" specifically
+  // since #349: this validator refuses it exactly like any other stray key,
+  // since the ONLY way to close a window is now the boolean "close" request,
+  // never a caller-supplied timestamp) is refused HERE too, mirroring
+  // report-finalize.cjs's own `fields`/`MINED_FIELDS` unknown-key check
+  // rather than inventing a second style — a silent drop here would read as
+  // success to a caller that reached this function directly, which is
+  // strictly worse than an error.
   const unknown = Object.keys(patch).filter((k) => !DISPATCH_PATCH_FIELDS.includes(k));
   if (unknown.length > 0) {
     return refuse(
@@ -707,23 +800,52 @@ function applyDispatchEntryCorrection(report, seq, index, fields, reason) {
  * push the problem back onto an operator who may not be able to act on it
  * at all (a crashed session leaves nothing to re-dispatch and re-close).
  *
- * For each open entry, writes `ended = entry.started` — a zero-length
- * window, honest about there being nothing to measure, NEVER `nowIso()`
- * (which would credit the entry with elapsed wall-clock time nobody
- * actually worked, the exact lie this Task exists to stop telling) — and
- * adds `autoClosed: true`, the visible marker that this window was closed
- * by the sweep rather than a real `report_patch_dispatch` close. Returns a
- * NEW `{dispatches, zeroedSeqs}` pair; like `applyDispatchPatch`, this
- * function never mutates the caller's array/entries in place before the
- * write it feeds actually succeeds.
+ * UPPER BOUND, NOT ZERO-LENGTH (agent-core Task #558, absorbing #556 —
+ * superseding this function's OWN former "ended = entry.started" answer).
+ * Under #558's design, a round's boundary is normally either the NEXT
+ * status transition (which now REQUIRES a declaration — see
+ * `tools/lib/round-boundary.cjs`) or another `report_append_dispatch` call
+ * for the SAME stage (`autoCloseOpenWindowsForNewRound` below, which THIS
+ * finalize-time sweep is deliberately NOT the same function as — that one
+ * runs when a REAL next round is known to exist; this one runs precisely
+ * because none ever did). By the time `report_finalize` ever reaches this
+ * sweep, there is no next round left to bound the window against, so the
+ * only honest thing left to write is an UPPER bound: `ended = nowIso()`
+ * (THIS call's own clock, #349's doctrine unchanged — never a
+ * caller-supplied timestamp), marked `finalizeUpperBound: true` ALONGSIDE
+ * the existing `autoClosed: true` — a NEW, DISTINCT flag, deliberately
+ * never reusing the old "ended === started" shape to mean this: a reader
+ * that already knows `autoClosed: true` used to mean "zero-length, nothing
+ * to measure" must not silently reinterpret a real, non-zero elapsed time
+ * as one, and `autoCloseOpenWindowsForNewRound`'s own OTHER shape (a real
+ * `ended` because the NEXT round genuinely started then, `autoClosed: true`
+ * WITHOUT `finalizeUpperBound`) must stay tellable apart from THIS one too.
+ * `window-usability.cjs`'s `isUsableWindow`, `report-mining.cjs`'s
+ * `mineReviewQaRounds` and this file's own `validateFinalizedCompleteness`
+ * all key off `finalizeUpperBound` specifically, never off `autoClosed`
+ * alone, for exactly this reason (see each one's own comment). A report
+ * finalized BEFORE this Task keeps whatever it already carries — this is a
+ * going-forward change to what NEW sweeps write, never a rewrite of stored
+ * history (Task #558's own instruction): an old entry with `ended ===
+ * started` and no `finalizeUpperBound` is still readable, by that exact
+ * shape, as the legacy zero-length case.
+ *
+ * Returns a NEW `{dispatches, zeroedSeqs}` pair (the field NAME is kept
+ * unchanged from #352 — every existing caller of `report_finalize`'s result
+ * already reads it — even though the value is no longer literally zero;
+ * `zeroedSeqs` now means "the seq(s) this sweep bounded", read that way by
+ * every doc comment referencing it from here on). Like `applyDispatchPatch`,
+ * this function never mutates the caller's array/entries in place before
+ * the write it feeds actually succeeds.
  *
  * Deliberately schema-agnostic about every OTHER field on the entry: only
- * `ended`/`started`/`seq` are read, and everything else is carried across
- * via `Object.assign` untouched — so a legacy-shaped entry (`model` as a
- * bare string rather than `{family,id}`, no token-split keys present at
- * all — the shape that predates the `dispatches[]` token fields, see this
- * file's own decision record above) sweeps cleanly without being
- * "upgraded" to the current shape as a side effect of merely closing it.
+ * `ended`/`autoClosed`/`finalizeUpperBound` are written, and everything
+ * else is carried across via `Object.assign` untouched — so a legacy-shaped
+ * entry (`model` as a bare string rather than `{family,id}`, no
+ * token-split keys present at all — the shape that predates the
+ * `dispatches[]` token fields, see this file's own decision record above)
+ * sweeps cleanly without being "upgraded" to the current shape as a side
+ * effect of merely closing it.
  */
 function sweepOpenDispatchWindows(report) {
   const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];
@@ -731,22 +853,150 @@ function sweepOpenDispatchWindows(report) {
   const swept = dispatches.map((d) => {
     if (d.ended !== undefined && d.ended !== null) return d;
     zeroedSeqs.push(d.seq);
-    return Object.assign({}, d, { ended: d.started, autoClosed: true });
+    return Object.assign({}, d, { ended: nowIso(), autoClosed: true, finalizeUpperBound: true });
   });
   return { dispatches: swept, zeroedSeqs };
 }
 
 /**
- * Refuses a finalization whose `dispatches[]` is non-empty while EVERY entry
- * carries an all-null token split (Task #479, `#476`'s third and last Task —
- * the one case the tool cannot mine the data for itself: the split lives in a
- * LOCAL Claude Code session transcript, and the MCP server has no session
- * awareness at all, see `tooling/mine-dispatch-tokens.cjs`'s own header and
- * `core/task-close.md`'s "the token fields are not part of that live
- * capture" bullet). The remaining half of the "the tool doesn't let it close
- * without the data" principle: it does not fetch the measurement, but it
- * refuses to let a Task close as if it had been measured and simply came
- * back empty.
+ * Auto-closes every `dispatches[]` entry whose window is still open, BEFORE
+ * a new round is about to be appended (agent-core Task #558, absorbing
+ * #555). Under this design a round's boundary is either a status
+ * transition (`tools/lib/round-boundary.cjs`) or another
+ * `report_append_dispatch` call for the SAME stage — whichever one opens
+ * the next round closes whatever the previous one left open, honestly,
+ * from THIS SERVER's own clock (#349's doctrine — `nowIso()` is the one
+ * call site here, exactly as everywhere else in this module; never a
+ * caller-supplied timestamp).
+ *
+ * A REAL MEASUREMENT, DELIBERATELY UNLIKE `sweepOpenDispatchWindows` ABOVE:
+ * the previous round genuinely ended the instant the next one began, so
+ * `ended` is stamped as NOW, never backdated to `started` (that would be a
+ * false zero-length window) and never left for `finalizeUpperBound` to
+ * mark as a guess (there is nothing guessed here — the next round's own
+ * start IS this round's own end). The marker is `autoClosed: true` alone
+ * (the same boolean `sweepOpenDispatchWindows` already uses — "closed
+ * automatically, not via an explicit `report_patch_dispatch` call", never a
+ * duration itself), WITHOUT `finalizeUpperBound`: a reader distinguishes
+ * the two auto-close shapes exactly that way —
+ * `autoClosed && !finalizeUpperBound` is a real, measured close (this
+ * function, or an ordinary `report_patch_dispatch close:true`);
+ * `autoClosed && finalizeUpperBound` is a guess made because there was no
+ * next round left to measure against (`sweepOpenDispatchWindows`).
+ *
+ * Returns a NEW `{dispatches, closedSeqs}` pair — never mutates the
+ * caller's array/entries in place, same discipline as every sibling
+ * function in this module. `closedSeqs` is `[]` in the ordinary,
+ * disciplined case (the previous round was already closed by an explicit
+ * `report_patch_dispatch` call before the next one opened) — this function
+ * is a safety net, not the primary closing mechanism, which stays
+ * `report_patch_dispatch`'s own job unchanged.
+ */
+function autoCloseOpenWindowsForNewRound(dispatches) {
+  const list = Array.isArray(dispatches) ? dispatches : [];
+  const closedSeqs = [];
+  const closed = list.map((d) => {
+    if (d.ended !== undefined && d.ended !== null) return d;
+    closedSeqs.push(d.seq);
+    return Object.assign({}, d, { ended: nowIso(), autoClosed: true });
+  });
+  return { dispatches: closed, closedSeqs };
+}
+
+/**
+ * True when `d` (a `dispatches[]` entry) carries a GUESSED bound rather than
+ * a measured one — the ONE shared predicate `tools/lib/window-usability.cjs`'s
+ * `isUsableWindow`, this file's own `validateFinalizedCompleteness`
+ * (`hasLiveDispatchFor`), and `tools/lib/report-mining.cjs`'s
+ * `mineReviewQaRounds` must ALL agree on (agent-core Task #558 rework r1,
+ * Reviewer-caught: two of the three had their own independent copy of this
+ * test, and drifted apart from the third in the SAME commit that introduced
+ * `finalizeUpperBound` — `mineReviewQaRounds`/`hasLiveDispatchFor` moved to
+ * `finalizeUpperBound !== true` and silently dropped the legacy shape,
+ * reinterpreting an already-finalized report's stored history, exactly the
+ * one thing Task #558 explicitly forbade doing). Every caller of this
+ * predicate MUST call this function rather than re-deriving the check
+ * inline — the exact discipline `window-usability.cjs`'s own header already
+ * states for ITS callers, extended here to cover this function itself, so a
+ * fourth copy can never drift apart from the other three the same way.
+ *
+ * Recognizes BOTH shapes a "this window was never actually measured, only
+ * bounded" entry can carry:
+ *   - `finalizeUpperBound: true` — the CURRENT shape, going forward: the
+ *     window was still open at finalize time, closed with `report_finalize`'s
+ *     own clock as an honest upper bound, never a real end (see
+ *     `sweepOpenDispatchWindows`, above).
+ *   - `autoClosed: true` with `ended === started` — the LEGACY shape, the
+ *     ONLY one this schema could produce before `finalizeUpperBound`
+ *     existed (this file's own former `sweepOpenDispatchWindows`, which
+ *     wrote `ended = started` rather than `nowIso()`). **THIS ARM CAN NEVER
+ *     BE DROPPED.** Those records are already finalized, already live on
+ *     the tracker, and this project's own discipline for a schema change is
+ *     "going forward only, never a rewrite of stored history" — the legacy
+ *     shape is not migrated, not backfilled, and stays written exactly as
+ *     it is, forever. Dropping this arm would silently REINTERPRET every
+ *     one of those already-closed reports the instant a caller of this
+ *     predicate started keying off `finalizeUpperBound` alone — precisely
+ *     the regression this predicate exists to make impossible a second
+ *     time.
+ *
+ * A window WITHOUT either shape (`started`/`ended` both present, no
+ * `finalizeUpperBound`, and either no `autoClosed` at all or `autoClosed`
+ * with `ended !== started`) is a REAL measurement, not a guessed bound —
+ * this predicate returns `false` for it, whether the window was closed by
+ * an explicit `report_patch_dispatch` call or by
+ * `autoCloseOpenWindowsForNewRound` (the next round genuinely starting IS
+ * this round's own real end, never a guess).
+ */
+function isGuessedBoundEntry(d) {
+  if (!d) return false;
+  if (d.finalizeUpperBound === true) return true;
+  if (d.autoClosed === true && d.ended === d.started) return true;
+  return false;
+}
+
+/**
+ * STILL USED, but no longer called directly by `report-finalize.cjs`'s OWN
+ * finalize path (Task #540): `report_finalize` now resolves an unmeasured
+ * dispatches[] entry's split itself, before this check would ever run
+ * (`tools/lib/token-split-resolve.cjs`), and never refuses on the outcome —
+ * it writes a machine-readable `tokensUnavailable` reason itself instead
+ * (`tools/lib/token-split-reason.cjs`) when resolution genuinely comes up
+ * empty. This function's OWN refusal behaviour still fires from
+ * `validateFinalizedCompleteness` below — the ONE place it actually runs is
+ * `item-close.cjs`'s own Task-arm close-time gate (`checkTaskReportGate`),
+ * not `report-persist.cjs`'s `persistReport` (that chokepoint validates
+ * SHAPE alone, never these hand-coded completeness rules — see
+ * `report-persist.cjs`'s own header for why the split is deliberate). It
+ * remains the schema-level safety net asserting the invariant Task #540's
+ * own resolution step is SUPPOSED to guarantee (a non-empty `dispatches[]`
+ * never closes with an entry all-null and no reason recorded), not the
+ * primary mechanism enforcing it any more.
+ *
+ * PER-ENTRY, NOT PER-REPORT (Task #541, Issue #537's own measured finding).
+ * Before this Task, the check collapsed the WHOLE `dispatches[]` array to
+ * one boolean via `list.every(...)`: ONE measured entry silenced every
+ * OTHER entry's silently-empty split, with no refusal, no reason and no
+ * trace — `tooling/report-completeness-oracle.cjs`'s own header records the
+ * measured cost (a 26-fold under-report: 3 reports the old per-report check
+ * caught vs. 78 a real per-entry walk found, 15 of them exactly this
+ * "mixed" shape, agent-core Task #509 the cleanest specimen: four
+ * dispatches, one all-null, three measured, `tokensUnavailable: null`,
+ * closed anyway). The fix checks EVERY entry independently and refuses the
+ * instant even ONE remains unmeasured with no reason recorded, naming its
+ * own `seq` — never again only "was the whole array all-null".
+ *
+ * Refuses a finalization whose `dispatches[]` is non-empty while ANY entry
+ * carries an all-null token split and no reason is recorded (Task #479,
+ * `#476`'s third and last Task, narrowed from "every entry" to "any entry"
+ * by Task #541 — the one case the tool cannot mine the data for itself: the
+ * split lives in a LOCAL Claude Code session transcript, and the MCP server
+ * has no session awareness at all, see `tooling/mine-dispatch-tokens.cjs`'s
+ * own header and `core/task-close.md`'s "the token fields are not part of
+ * that live capture" bullet). The remaining half of the "the tool doesn't
+ * let it close without the data" principle: it does not fetch the
+ * measurement, but it refuses to let a Task close as if every dispatch had
+ * been measured and one simply came back empty.
  *
  * Modeled deliberately on `sweepOpenDispatchWindows` just above — the SAME
  * "automatic, but never silent" shape, not merely a similar one: refusing
@@ -756,19 +1006,26 @@ function sweepOpenDispatchWindows(report) {
  * marker (rather than a bare, unmarked write) keeps its own auto-repair
  * visible after the fact.
  *
- * The escape: a caller-supplied, non-empty `tokensUnavailable` reason string
- * (report_finalize's own optional argument) is accepted in place of a
- * measured split — genuinely unmeasurable data (a rotated-away transcript, a
- * session that crashed before any token accounting was ever written) must
- * still be closable — but the caller can only take that path by writing the
- * reason down somewhere a later reader of the report can see (persisted on
- * the report itself and readable back through `report_get`, wired by
- * `report-finalize.cjs`, not here — this function only decides whether the
- * escape was actually exercised, never persists anything itself). A caller
- * can still lie about why the split is missing; they cannot lie SILENTLY —
- * the same trade `sweepOpenDispatchWindows`'s own `autoClosed: true` marker
- * already makes for an operator who forgot to close a window before
- * finalizing.
+ * The escape: a non-empty `tokensUnavailable` reason string on the REPORT
+ * itself — since Task #540 always one of `tools/lib/token-split-reason.cjs`'s
+ * own closed-set values on a report `report_finalize` produced from that
+ * Task onward, but this function does not itself enforce closed-set
+ * membership (an older #479-era free-text value is accepted the same way,
+ * unchanged, and is never rewritten by this Task — repairing an existing
+ * finalized report is agent-core Task #545's own separate scope, never
+ * this one's) — is accepted in place of a measured split for EVERY
+ * still-unmeasured entry at once, never only the entry a caller happens to
+ * name: genuinely unmeasurable data (a rotated-away transcript, a session
+ * that crashed before any token accounting was ever written) must still be
+ * closable. A caller can still lie about why the split is missing; they
+ * cannot lie SILENTLY — the same trade `sweepOpenDispatchWindows`'s own
+ * `autoClosed: true` marker already makes for an operator who forgot to
+ * close a window before finalizing. `report_finalize` (Task #540) computes
+ * this same reason UNCONDITIONALLY whenever any entry remains unmeasured
+ * after its own journal/transcript resolution, so an honest close through
+ * that path can never trip this refusal — closing does not get harder; the
+ * gap this closes is a report that reached `draft: false` some OTHER way
+ * (a pre-#540 finalize, or a direct data edit).
  *
  * Deliberately reads the token fields directly off whichever `dispatches[]`
  * array the caller passes in — `sweepOpenDispatchWindows` only ever writes
@@ -777,34 +1034,83 @@ function sweepOpenDispatchWindows(report) {
  * finalize.cjs` calls it before, alongside its other pre-mutation checks.
  * An EMPTY `dispatches[]` (a pure tracker chore, never dispatched to an
  * execution role, that never grew a branch to diff) has nothing to demand a
- * split for and is never refused here, `tokensUnavailable` or not.
+ * split for and is never refused here, `tokensUnavailable` or not — this
+ * carve-out is UNCHANGED by Task #541.
+ *
+ * THE LEGACY SCALAR-ONLY DECISION (agent-core Task #550, Issue #537). A
+ * `dispatches[]` entry can carry a non-null `tokens` grand total while all
+ * five raw split fields stay null — `isLegacyScalarOnly()`,
+ * `tools/lib/token-split-completeness.cjs`'s own shared predicate (read
+ * that function's header for the population and why it can never be
+ * recovered). Before this Task, this function's own "unmeasured" test —
+ * ALL SIX fields null — read such an entry as measured, purely because
+ * `tokens` itself was non-null: the gate passed it silently, while
+ * `apply-measured-token-splits.cjs`'s own `isEntryUnmeasured` (the same
+ * shape of test, independently written) could never annotate it either.
+ * Simultaneously "good enough to close" and "impossible to explain" is not
+ * a defensible resting state for either tool.
+ *
+ * The DECISION, made explicit here rather than left an accident of which
+ * fields happen to be null: a legacy scalar-only entry is treated EXACTLY
+ * like a fully-null one for this check — it counts as "unmeasured" and
+ * needs the SAME `tokensUnavailable` reason before a report carrying it can
+ * close. The alternative — refusing outright, unconditionally, whenever
+ * this shape is present — was rejected: the 37 entries this shape is known
+ * to describe today are all on ALREADY-CLOSED Tasks on two sibling
+ * projects, and their `tokens` scalar can never grow a five-way split (no
+ * surviving transcript to mine it from, Task #546's own measured finding);
+ * a hard refusal would make any of those Tasks permanently unclosable if
+ * ever reopened, for a gap nobody can ever fill. Requiring a RECORDED
+ * REASON instead keeps the identical trade this function already makes for
+ * a fully-unmeasured entry: a caller can still lie about why the split is
+ * missing, but never lie silently, and the report stays honestly closable
+ * either way.
+ *
+ * A genuinely partial split that is NEITHER all-null NOR legacy-scalar-only
+ * (`tooling/report-completeness-oracle.cjs`'s own `entry-partial-other`
+ * class) is deliberately NOT swept into this same rule — no such entry has
+ * ever been observed on a real report (this project's own write-time
+ * `validateTokenSplit` has refused a partial split outright since long
+ * before this Task), and inventing a rule for a shape nobody has evidenced
+ * would be exactly the kind of guess `core/task-close.md`'s Data Principles
+ * warn against. Widen this check again only once a real specimen exists.
  */
 function validateTokenSplitPresence(dispatches, tokensUnavailable) {
   const list = Array.isArray(dispatches) ? dispatches : [];
   if (list.length === 0) {
     return ok('token-split-presence', {});
   }
-  const allUnmeasured = list.every((d) => TOKEN_FIELDS.every((f) => d[f] === null || d[f] === undefined));
-  if (!allUnmeasured) {
-    // At least one entry already carries a measured split — the ordinary,
+  // #541: per ENTRY, never `list.every(...)` collapsed to one boolean — see
+  // this function's own header for the measured cost of that shortcut.
+  // #550: OR legacy-scalar-only — see this function's own header, "THE
+  // LEGACY SCALAR-ONLY DECISION".
+  const unmeasured = list.filter(
+    (d) => TOKEN_FIELDS.every((f) => d[f] === null || d[f] === undefined) || isLegacyScalarOnly(d),
+  );
+  if (unmeasured.length === 0) {
+    // Every entry already carries a measured split — the ordinary,
     // already-mined case.
     return ok('token-split-presence', {});
   }
-  if (tokensUnavailable !== undefined && tokensUnavailable !== null) {
-    // Type/emptiness of the reason itself is `report-finalize.cjs`'s own
-    // job (it reuses `validateNonEmptyString`, the same helper every other
-    // required-or-escaped answer on this tool already goes through) — this
-    // function only decides whether a *supplied* reason exempts the Task
-    // from the refusal below, never whether the reason itself is well-formed.
+  const reasonCheck = validateNonEmptyString('token-split-presence-reason', tokensUnavailable, 'tokensUnavailable');
+  if (reasonCheck.ok) {
+    // A recorded reason covers EVERY unmeasured entry at once, not only the
+    // ones named in the refusal below — see this function's own header on
+    // why this stays a single report-level field rather than a per-entry
+    // one.
     return ok('token-split-presence', {});
   }
+  const seqs = unmeasured.map((d) => d.seq);
   return refuse(
     'token-split-unmeasured',
-    `dispatches[] carries ${list.length} entr${list.length === 1 ? 'y' : 'ies'} but every one has an all-null token ` +
-      'split — run tooling/mine-dispatch-tokens.cjs and merge the result in with report_patch_dispatch before ' +
-      'finalizing, or pass "tokensUnavailable": "<why>" (e.g. a rotated-away transcript, a crashed session) if the ' +
-      'split is genuinely unmeasurable now',
-    { dispatchCount: list.length },
+    `dispatches[] carries ${unmeasured.length} unmeasured entr${unmeasured.length === 1 ? 'y' : 'ies'} (seq ` +
+      `${JSON.stringify(seqs)}) with an all-null or legacy scalar-only token split and no "tokensUnavailable" ` +
+      'reason recorded — one measured entry elsewhere in dispatches[] never exempts another that stayed silently ' +
+      'empty or scalar-only (agent-core Task #541, widened to the legacy scalar-only shape by Task #550). ' +
+      'report_finalize (Task #540) resolves an unmeasured split itself and writes a machine-readable reason ' +
+      '(tools/lib/token-split-reason.cjs) whenever it genuinely cannot — re-run it, or repair this report directly, ' +
+      'before this Task can close',
+    { seqs, unmeasuredCount: unmeasured.length },
   );
 }
 
@@ -836,11 +1142,15 @@ function normalizeTokenFields(entry) {
  * `report-append-dispatch.cjs` from the report's own current length, and a
  * caller-supplied `entry.seq` (or any other stray top-level key) MUST NOT be
  * able to reach the persisted entry and collide with or override it. Only
- * the known field set this schema defines — `role`/`kind`/`model` plus the
- * six FLAT token fields — is ever read off the caller's `entry`;
- * `core/task-close.md`'s Schema Core and the shipped JSON Schema both put
- * the token fields directly on the dispatch entry, never nested under a
- * `tokens` sub-object.
+ * the known field set this schema defines — `role`/`kind`/`model`/`agent_id`/
+ * `session_id` plus the six FLAT token fields — is ever read off the
+ * caller's `entry`; `core/task-close.md`'s Schema Core and the shipped JSON
+ * Schema both put the token fields directly on the dispatch entry, never
+ * nested under a `tokens` sub-object.
+ *
+ * `agent_id`/`session_id` (#551) are copied straight across, already known
+ * to be non-empty strings by the time this function runs (`validateDispatchEntry`
+ * already required both) — never defaulted or guessed here.
  *
  * `started` (#349) is NEVER read off `entry` — there is no such input field
  * any more — it is stamped HERE, via `nowIso()`, at the moment this
@@ -857,6 +1167,8 @@ function buildDispatchEntry(seq, entry) {
     role: entry.role,
     kind: entry.kind,
     model: { family: entry.model.family, id: entry.model.id },
+    agent_id: entry.agent_id,
+    session_id: entry.session_id,
     started: nowIso(),
     // Always open at append time (#349) — closed later by
     // report_patch_dispatch's own server-stamped "close" request.
@@ -1698,6 +2010,7 @@ function renderReportComment(report) {
 // instead of a diff" (the concrete case: #339, a disproved hypothesis,
 // code.commits: 0, branch deleted, MR never merged).
 const OUTCOME_SCHEMA = BASE_SCHEMA.properties.outcome;
+const DISPATCHES_UNAVAILABLE_SCHEMA = BASE_SCHEMA.properties.dispatchesUnavailable;
 const OUTCOME_VALUES = OUTCOME_SCHEMA.properties.value.enum;
 const OUTCOME_KEYS = Object.keys(OUTCOME_SCHEMA.properties);
 
@@ -1765,6 +2078,61 @@ function validateOutcome(outcome, codeCommits) {
 }
 
 /**
+ * Validates `dispatchesUnavailable` (Task #544 rework r1) — the retroactive
+ * repair marker for an already-finalized report whose `dispatches[]` is
+ * empty despite real evidence a dispatch once happened (a shipped diff, a
+ * self-documented "opened at close" note, ...), and whose own local record
+ * of that dispatch has since been confirmed unattributable by any means
+ * this project's tooling can join. Modeled directly on `validateOutcome`
+ * just above: shape-checked against the schema's own sub-object, then a
+ * precondition the schema dialect cannot express is hand-checked here.
+ * `dispatches` is the CALL's own already-known array — never re-read from
+ * the object being validated — mirroring `validateOutcome`'s own
+ * `codeCommits` parameter shape.
+ *
+ * TWO hand-checks, neither expressible in the JSON Schema dialect:
+ *   1. `dispatches` must be EMPTY. This field asserts something about the
+ *      ABSENCE of dispatches[] entries; a report that already carries real
+ *      entries has nothing for it to explain, and setting it there would
+ *      let a stale marker silently outlive the exact restoration that
+ *      makes it wrong (`tooling/restore-missing-dispatches.cjs`'s own
+ *      "restore" mode always targets a report this same precondition
+ *      would otherwise let `--mark-unavailable` clobber).
+ *   2. `reason` must be one of `token-split-reason.cjs`'s own closed set —
+ *      re-checked here via `isKnownTokenSplitUnmeasurableReason` even
+ *      though the JSON Schema's own `enum` already constrains it, so this
+ *      hand-coded gate never merely trusts the JSON literal to have stayed
+ *      in sync with the source module.
+ */
+function validateDispatchesUnavailable(dispatchesUnavailable, dispatches) {
+  if (dispatchesUnavailable === null || dispatchesUnavailable === undefined) {
+    return ok('dispatches-unavailable-type', {});
+  }
+  const shapeErr = schemaValidateValue(dispatchesUnavailable, DISPATCHES_UNAVAILABLE_SCHEMA, 'dispatchesUnavailable', resolveRef);
+  if (shapeErr) {
+    return refuse('dispatches-unavailable-type', `"${shapeErr.path}" ${shapeErr.message}`, { dispatchesUnavailable });
+  }
+  if (!isKnownTokenSplitUnmeasurableReason(dispatchesUnavailable.reason)) {
+    return refuse(
+      'dispatches-unavailable-unknown-reason',
+      `dispatchesUnavailable.reason "${dispatchesUnavailable.reason}" is not one of tools/lib/token-split-reason.cjs's ` +
+        'own closed set — never a free-text excuse',
+      { reason: dispatchesUnavailable.reason },
+    );
+  }
+  const list = Array.isArray(dispatches) ? dispatches : [];
+  if (list.length !== 0) {
+    return refuse(
+      'dispatches-unavailable-requires-empty-dispatches',
+      `dispatchesUnavailable may only be recorded when "dispatches" is empty — this report carries ${list.length} ` +
+        'entr' + (list.length === 1 ? 'y' : 'ies') + ', which has nothing for this field to explain',
+      { dispatchCount: list.length },
+    );
+  }
+  return ok('dispatches-unavailable-type', {});
+}
+
+/**
  * The completeness rules a FINALIZED report must satisfy that the shipped
  * JSON Schema genuinely CANNOT express (agent-core Task #486, "Completeness
  * at close — user decision, 2026-09-04", item 4 of the pinned design
@@ -1798,12 +2166,13 @@ function validateOutcome(outcome, codeCommits) {
  *     merge request either shipped no diff and RECORDS why (`outcome`,
  *     #347's "a Task can ship a decision instead of a diff"), or it is
  *     simply missing data nobody supplied yet.
- *   - the token-split presence rule stays exactly as `report_finalize.cjs`
- *     already applies it via `validateTokenSplitPresence` above (#479) —
- *     re-run here too so ANY path that persists an already-finalized report
- *     (a correction, not only the original `report_finalize` call) is held
- *     to the identical bar, not only the one call site that happened to
- *     check it first.
+ *   - the token-split presence rule (`validateTokenSplitPresence` above,
+ *     narrowed from per-report to per-entry by Task #541) is checked HERE,
+ *     at close time — this is the only place it actually runs (see that
+ *     function's own header) — so ANY already-finalized report reaching
+ *     `item_close` (a report `report_finalize` itself produced, or one
+ *     reshaped afterward by a correction tool) is held to the identical
+ *     bar, never assumed clean just because it once passed shape validation.
  *
  * DELIBERATELY NOT EXTENDED to `branch`/`adoptionEntryText`/`followUpsText`
  * (agent-core Task #490, which widened `branch`/`adoptionEntryText` to admit
@@ -1835,21 +2204,34 @@ function validateFinalizedCompleteness(report) {
   }
 
   const dispatches = Array.isArray(report.dispatches) ? report.dispatches : [];
-  const hasLiveDispatchFor = (role) => dispatches.some((d) => d.role === role && d.autoClosed !== true);
+  // agent-core Task #558 rework r1 (Reviewer-caught): keyed off the ONE
+  // shared `isGuessedBoundEntry` predicate, never a bare `finalizeUpperBound`
+  // check re-derived here — that re-derivation is exactly what silently
+  // dropped the LEGACY zero-length `autoClosed` shape the first time this
+  // exclusion was written, reinterpreting an already-finalized report's
+  // stored history. A round auto-closed because the NEXT round opened
+  // (`autoCloseOpenWindowsForNewRound`) is a REAL dispatch that genuinely
+  // ran and must still count as "live" here; only a genuinely GUESSED
+  // window (current `finalizeUpperBound: true` shape, or the legacy
+  // `autoClosed: true` + `ended === started` shape) is excluded — see
+  // `isGuessedBoundEntry`'s own header for the full account, and
+  // `report-mining.cjs`'s `mineReviewQaRounds` for the identical exclusion
+  // drawn the same way.
+  const hasLiveDispatchFor = (role) => dispatches.some((d) => d.role === role && !isGuessedBoundEntry(d));
 
   if (report.review === null && hasLiveDispatchFor('reviewer')) {
     return refuse(
       'finalized-review-null',
-      '"review" is null but dispatches[] carries a non-autoClosed "reviewer" entry — a Task that was actually ' +
-        'reviewed must carry review data, never null (core/task-close.md)',
+      '"review" is null but dispatches[] carries a live "reviewer" entry — a Task that was actually reviewed ' +
+        'must carry review data, never null (core/task-close.md)',
       {},
     );
   }
   if (report.qa === null && hasLiveDispatchFor('qa')) {
     return refuse(
       'finalized-qa-null',
-      '"qa" is null but dispatches[] carries a non-autoClosed "qa" entry — a Task that actually went through QA ' +
-        'must carry qa data, never null (core/task-close.md)',
+      '"qa" is null but dispatches[] carries a live "qa" entry — a Task that actually went through QA must ' +
+        'carry qa data, never null (core/task-close.md)',
       {},
     );
   }
@@ -2027,6 +2409,8 @@ module.exports = {
   dispatchEntryCorrectionIsNoop,
   applyDispatchEntryCorrection,
   sweepOpenDispatchWindows,
+  autoCloseOpenWindowsForNewRound,
+  isGuessedBoundEntry,
   validateTokenSplitPresence,
   buildDispatchEntry,
   validateMinedFields,
@@ -2041,6 +2425,7 @@ module.exports = {
   validateBranchArgument,
   applyBranchCorrection,
   validateOutcome,
+  validateDispatchesUnavailable,
   validateNonEmptyString,
   validateFinalizedCompleteness,
   ASSERTABLE_FIELDS,

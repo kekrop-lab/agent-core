@@ -1,7 +1,7 @@
 ---
 name: tech-writer
 description: Use this skill for writing concise, contract-focused in-code documentation. This role explains the "Why" and does not modify executable code.
-model: haiku
+model: sonnet
 tools: Read, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-tech-writer
 ---
 

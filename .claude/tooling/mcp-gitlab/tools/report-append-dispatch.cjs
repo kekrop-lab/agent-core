@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
 /*
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
@@ -16,36 +16,78 @@
  * `nowIso()` for the full decision record. `ended` is always persisted
  * `null` (window open) at append time — `report-patch-dispatch.cjs` is the
  * only place that ever closes it, also from the server's own clock, never
- * from a caller-supplied timestamp.
+ * from a caller-supplied timestamp. **"At the moment this call is handled"
+ * is a CALL-TIME stamp, not a direct observation of the sub-session's own
+ * actual start** (agent-core Task #558 rework r1) — `core/task-close.md`'s
+ * own "What 'server-stamped' honestly measures" paragraph states this
+ * generally, with a measured real-world example; not repeated in full
+ * here.
  *
  * `report-patch-dispatch.cjs` — a SEPARATE tool, deliberately not folded
  * into this one — is the only place that closes an already-appended
  * entry's `ended` and/or merges its measured token split; this module only
  * ever CREATES a new entry, never edits one already appended (see
  * report-schema.cjs's own header on the validate/apply split for the
- * reasoning).
+ * reasoning) — EXCEPT for the auto-close described next, which edits
+ * OTHER, already-open entries, never the one this call is about to create.
+ *
+ * AUTO-CLOSES ANY DISPATCH WINDOW STILL OPEN, BEFORE APPENDING THE NEW ONE
+ * (agent-core Task #558, absorbing #555). Under #558's design, a round's
+ * boundary is either a status transition (`tools/lib/round-boundary.cjs`,
+ * which performs the identical auto-close for the FIRST round of a new
+ * stage) or another `report_append_dispatch` call for the SAME stage —
+ * exactly this call, for an ADDITIONAL round nothing else triggers. Before
+ * appending the new entry, every OTHER entry whose window is still open is
+ * closed automatically, from THIS SERVER's own clock
+ * (`tools/lib/report-schema.cjs`'s `autoCloseOpenWindowsForNewRound` —
+ * `nowIso()`, never a caller-supplied timestamp, #349's doctrine
+ * unchanged). In the ordinary, disciplined case this is a no-op: the
+ * PREVIOUS round was already closed by an explicit `report_patch_dispatch
+ * close:true` call before this one is appended, so nothing is open to
+ * close — this is a safety net for the forgotten-close case #555 named,
+ * not a replacement for that explicit close. The closed seq(s), if any,
+ * come back in this call's own result (`closedSeqs`) so the auto-close is
+ * automatic but never silent, the same "automatic but never silent"
+ * transparency `report_finalize`'s own sweep already gives.
  */
 
 'use strict';
 
 const { listNotes } = require('./lib/notes.cjs');
-const { findReportNote, validateDispatchEntry, buildDispatchEntry } = require('./lib/report-schema.cjs');
+const {
+  findReportNote,
+  validateDispatchEntry,
+  buildDispatchEntry,
+  autoCloseOpenWindowsForNewRound,
+} = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
   name: 'report_append_dispatch',
   description:
-    'Appends one dispatches[] entry (role, kind, model family+id, token split) to a Task\'s open report. ' +
-    'The window\'s "started" is stamped by THIS SERVER, from its own clock, the instant this call is ' +
+    'Appends one dispatches[] entry (role, kind, model family+id, agent_id, session_id, token split) to a ' +
+    'Task\'s open report. "agent_id"/"session_id" (agent-core Task #551) are REQUIRED, not merely accepted ' +
+    '— the dispatch\'s own agent id (as the spawn/resume call returned it) and the orchestrating session\'s ' +
+    'own id, recorded together so report_finalize\'s resolver can join this entry straight to its own local ' +
+    'dispatch-token-journal/transcript history by key, instead of reconstructing the join from the dispatch ' +
+    'label (Issue #537). Additive and optional on the DOCUMENT — a report finalized before this field ' +
+    'existed carries neither at all — but mandatory on THIS call: an omitted or empty agent_id/session_id ' +
+    'is refused, naming which one. The window\'s "started" is stamped by THIS SERVER, from its own clock, ' +
+    'the instant this call is ' +
     'handled — it is never accepted as caller input (#349); the window always starts OPEN ("ended" is ' +
     'always persisted null at append time) and report_patch_dispatch closes it later, also from the ' +
     'server\'s own clock. The token split may be omitted/null at append time — measured after the fact and ' +
     'merged in later via report_patch_dispatch. Refuses an unrecognized model family, a partial token ' +
     'split, a tokens value that does not equal input+output+cache_read+cache_write, a cache_write_1h ' +
-    'greater than cache_write, or an entry carrying any key other than role/kind/model plus the six ' +
-    'token-split fields — in particular, a "started" or "ended" key on the entry is refused outright as ' +
-    'an unrecognized/forbidden key: neither may ever be supplied by a caller, by design.',
+    'greater than cache_write, a missing/empty agent_id or session_id, or an entry carrying any key other ' +
+    'than role/kind/model/agent_id/session_id plus the six token-split fields — in particular, a "started" ' +
+    'or "ended" key on the entry is refused outright as an unrecognized/forbidden key: neither may ever be ' +
+    'supplied by a caller, by design. Before appending, auto-closes any OTHER dispatches[] entry whose window ' +
+    'is still open (agent-core Task #558, absorbing #555) — from this server\'s own clock, marked ' +
+    '"autoClosed": true, never a caller-supplied timestamp; the closed seq(s), if any, come back as this ' +
+    'call\'s own "closedSeqs" (usually empty — this is a safety net for a forgotten close, not the ordinary ' +
+    'path, which stays an explicit report_patch_dispatch close:true call).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -67,6 +109,13 @@ module.exports = {
             // actually read is exactly {family, id} — see report-schema.cjs.
             additionalProperties: false,
           },
+          // #551: the dispatch's own agent id and the orchestrating
+          // session's own id — REQUIRED (see this tool's own description
+          // above for why), never merely accepted. Additive/optional on the
+          // persisted DOCUMENT (a pre-#551 report carries neither), but this
+          // call itself refuses an omitted or empty value for either.
+          agent_id: { type: 'string' },
+          session_id: { type: 'string' },
           // Flat, directly on the dispatch entry — never nested under a
           // `tokens` sub-object — matching core/task-close.md's Schema Core
           // and the shipped kekrop-task-report-1.schema.json exactly. All
@@ -83,16 +132,19 @@ module.exports = {
           // optional property) would put the ability back within reach; see
           // report-schema.cjs's nowIso() for the full decision record.
         },
-        required: ['role', 'kind', 'model'],
-        // #304/#349: reconciled with report-schema.cjs's own
-        // DISPATCH_ENTRY_INPUT_FIELDS (`role`/`kind`/`model` plus the six
-        // token-split fields, exactly the property set above).
-        // validateDispatchEntry's own "dispatch-entry-unknown-field" rule
-        // stays in place as the second line for a caller invoking it
-        // directly (server.cjs's own header) — `server.cjs` never validates
-        // a call's own arguments against this inputSchema before invoking
-        // the handler, so `additionalProperties: false` here is
-        // documentation, not enforcement, on its own.
+        required: ['role', 'kind', 'model', 'agent_id', 'session_id'],
+        // #304/#349/#551: reconciled with report-schema.cjs's own
+        // DISPATCH_ENTRY_INPUT_FIELDS (`role`/`kind`/`model`/`agent_id`/
+        // `session_id` plus the six token-split fields, exactly the property
+        // set above).
+        // `server.cjs` DOES validate every "tools/call" request's arguments
+        // against this inputSchema, unconditionally, before the handler ever
+        // runs (#304 — see server.cjs's own header) — this
+        // `additionalProperties: false` is therefore enforced at that
+        // transport layer, not merely documentation. `validateDispatchEntry`'s
+        // own "dispatch-entry-unknown-field" rule stays in place as a SECOND
+        // line, reached only by a caller that invokes it directly, bypassing
+        // this server entirely (this project's own tests do exactly that).
         additionalProperties: false,
       },
     },
@@ -122,20 +174,30 @@ module.exports = {
     }
 
     const report = found.report;
-    const nextSeq = (report.dispatches || []).length + 1;
+    // #558: auto-close any OTHER entry still open, from this server's own
+    // clock, BEFORE appending the new one — see this file's own header
+    // ("AUTO-CLOSES ANY DISPATCH WINDOW..."). A no-op (closedSeqs: [])
+    // whenever the previous round was already closed explicitly.
+    const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches);
+    const nextSeq = (closedDispatches || []).length + 1;
     // Never Object.assign/spread the raw caller `entry` over the
     // auto-assigned `seq` — a caller-supplied `entry.seq` (or any other
     // stray key) must not be able to override it or otherwise pollute the
     // persisted entry (Task #254 rework, review round 1). buildDispatchEntry
     // copies only the known field set, by name, with `seq` always
     // auto-assigned last-writer-wins in this function's own hands.
-    report.dispatches = (report.dispatches || []).concat([buildDispatchEntry(nextSeq, entry)]);
+    report.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, entry)]);
 
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
     if (!persisted.ok) {
       return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
     }
-    return okResult({ noteId: found.note.id, report });
+    // closedSeqs (#558): the seq(s) auto-closed by THIS append, before the
+    // new entry was created — [] in the ordinary case (see this file's own
+    // header), always present so a caller never has to guess whether an
+    // empty list means "nothing was open" or "the field was omitted", the
+    // same transparency report_finalize's own "zeroedSeqs" already gives.
+    return okResult({ noteId: found.note.id, report, closedSeqs });
   }),
 };

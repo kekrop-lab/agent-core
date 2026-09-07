@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core -->
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "kekrop-task-report/1",
@@ -72,6 +72,16 @@
               }
             }
           },
+          "agent_id": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "Additive, optional on this DOCUMENT (agent-core Task #551) — absent on every report finalized before this field existed, no schema version bump (the identical 'a mining consumer already ignores fields it does not recognize' reasoning autoClosed/closeDelayed/dispatchesUnavailable already rely on). MANDATORY on the WRITE PATH going forward: report_append_dispatch refuses a NEW entry that omits it (tools/lib/report-schema.cjs's validateDispatchEntry) — both facts hold at once, they are not in tension. The dispatch's own agent id, exactly as the sub-session spawn/resume call returned it to the Architect at dispatch time — lets a later reader join this entry straight to its own local dispatch-token-journal/transcript history by key, instead of reconstructing the join from the '<role> - #<iid> - <subject>' dispatch label (Issue #537, Task #548's own reconstruction this field makes secondary, never removes). One agent_id serves EVERY round of a resumed sub-session — see session_id's own description for why it is recorded alongside, and tools/lib/token-split-resolve.cjs's own header for how a round is actually identified from this pair."
+          },
+          "session_id": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "description": "Additive, optional on this DOCUMENT, MANDATORY on the WRITE PATH — the identical two-facts-at-once shape as agent_id's own description; recorded ALONGSIDE it, never alone. The orchestrating session's own id, fixed for the whole dispatch. Recorded because the Claude Code harness itself shards a sub-agent's own transcript by BOTH session and agent id (<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl) — nothing guarantees agent_id is unique OUTSIDE one session's own subagents/ directory, and the resolver searches every local project directory and session at once (tools/lib/token-split-resolve.cjs). The pair (session_id, agent_id) is therefore the join key that cannot collide across sessions, where agent_id alone theoretically could."
+          },
           "started": { "type": "string" },
           "ended": {
             "type": ["string", "null"],
@@ -79,7 +89,11 @@
           },
           "autoClosed": {
             "type": "boolean",
-            "description": "Additive, optional (#352) — absent on every entry report_finalize never had to sweep. true on an entry whose window was still open at finalize time: report_finalize set ended = started itself (an honest zero-length window, never a guessed duration) rather than refusing to close the Task. Never false; either present-and-true, or absent."
+            "description": "Additive, optional (#352, meaning widened by agent-core Task #558). true on an entry this server closed automatically rather than via an explicit report_patch_dispatch close:true call — TWO distinct causes, told apart by the sibling 'finalizeUpperBound' field below: (1) autoClosed:true WITHOUT finalizeUpperBound — the window was still open when the NEXT round opened (a status transition declaring a new dispatch, or another report_append_dispatch call for the same stage), so 'ended' is a REAL measurement, stamped at that next round's own start (Task #558's autoCloseOpenWindowsForNewRound); (2) autoClosed:true WITH finalizeUpperBound:true — the window was STILL open at finalize time, with no next round to measure against, so 'ended' is report_finalize's own clock at finalize time, a GUESSED UPPER BOUND, never a real end (Task #558, superseding this field's own pre-#558 answer of 'ended = started', a zero-length window — see finalizeUpperBound's own description). Never false; either present-and-true, or absent."
+          },
+          "finalizeUpperBound": {
+            "type": "boolean",
+            "description": "Additive, optional (agent-core Task #558) — present and true ONLY on an entry report_finalize itself closed because it was still open at finalize time, with no next round left to bound it against (tools/lib/report-schema.cjs's sweepOpenDispatchWindows). Always accompanied by autoClosed:true. Marks 'ended' on THIS entry as an UPPER BOUND produced at finalize time (report_finalize's own clock), never a measured end and never the old zero-length 'ended = started' shape this field's own introduction retired going forward: an entry finalized BEFORE this field existed may still carry that older shape (autoClosed:true, ended === started, no finalizeUpperBound at all) — existing reports are never rewritten. A mining consumer excludes any entry carrying this flag from duration statistics, exactly as it already excluded the old zero-length shape (tools/lib/window-usability.cjs's isUsableWindow). Never present on an entry autoCloseOpenWindowsForNewRound closed (a REAL measurement — the next round's own start) or on one report_patch_dispatch closed explicitly."
           },
           "closeDelayed": {
             "type": "object",
@@ -100,6 +114,20 @@
             "type": ["number", "null"],
             "description": "Measured input+output+cache_read+cache_write when the split is present; null (never the old blended figure) when unmeasured."
           }
+        }
+      }
+    },
+    "notDispatched": {
+      "type": "array",
+      "description": "Additive, optional (agent-core Task #558) — absent entirely on a report predating this field, no schema version bump. One entry per round-boundary call (status_transition/handoff_accept entering a dispatchable status::) whose caller declared 'notDispatching' instead of 'dispatch' — the legitimate 'nobody is being dispatched this round' case (a Coder writing tests directly during impl, a decision made without a sub-session), recorded as a DECLARATION rather than left as the silent, indistinguishable-from-forgotten gap agent-core Task #544 found (27 Tasks with real commits and an empty dispatches[]). Appended, never rewritten or removed — tools/lib/round-boundary.cjs's openRound is the only writer.",
+      "items": {
+        "type": "object",
+        "required": ["stage", "reason", "at"],
+        "additionalProperties": false,
+        "properties": {
+          "stage": { "type": "string", "description": "The dispatchable status::* being entered (policy.cjs's DISPATCHABLE_TASK_STATUSES) when this declaration was made." },
+          "reason": { "type": "string", "minLength": 1, "description": "The caller's own non-empty reason nobody is being dispatched this round." },
+          "at": { "type": "string", "description": "Server-stamped instant the declaration was recorded, never caller-supplied (the same #349 doctrine every other timestamp in this schema follows)." }
         }
       }
     },
@@ -219,7 +247,20 @@
     },
     "tokensUnavailable": {
       "type": ["string", "null"],
-      "description": "Additive, optional (#479) — absent-as-null on every report predating this report_finalize argument, no schema version bump. The one escape from report_finalize's own all-null-token-split refusal: a non-empty reason (e.g. a rotated-away transcript, a crashed session) explaining why dispatches[]'s token split could not be measured for this Task. Hand-validated by tools/lib/report-schema.cjs's validateTokenSplitPresence/validateNonEmptyString, not by a JSON Schema engine."
+      "description": "Additive, optional (#479, write path replaced by Task #540) — absent-as-null on every report predating this field, no schema version bump. Introduced as a free-text caller-supplied reason (#479); as of Task #540 the field is SERVER-WRITTEN ONLY — report_finalize resolves a dispatches[] entry's token split itself (the local dispatch-token-journal, then the local sub-agent transcript directly) and writes this field itself, from tools/lib/token-split-reason.cjs's own closed set of machine-readable values, only when neither source had data. A report finalized before Task #540 may still carry an older free-text value here — those are NOT rewritten (out of scope, Task #540) — so a reader must not assume every non-null value here is one of the closed-set strings; a value produced by report_finalize from Task #540 onward always is. Hand-validated by tools/lib/report-schema.cjs's validateTokenSplitPresence/validateNonEmptyString, not by a JSON Schema engine."
+    },
+    "dispatchesUnavailable": {
+      "type": ["object", "null"],
+      "description": "Additive, optional (Task #544 rework r1) — absent-as-null on every report predating this field, no schema version bump. Set only when \"dispatches\" is empty AND that absence has been investigated and confirmed permanently unrecoverable (a real dispatch happened, but no local record of it — journal, parent-session notification, or sub-agent transcript join — can be attributed with confidence any more) — never a standing default for an ordinary decision-only Task, which already reads correctly as empty dispatches[] plus branch:null, code.commits:0, or outcome:{no-change|absorbed}, with no need for this field at all. \"reason\" is one of tools/lib/token-split-reason.cjs's own closed TOKEN_SPLIT_UNMEASURABLE_REASON set, reused rather than a second vocabulary for the same underlying fact (\"local evidence of a dispatch is gone\") one level up from a single entry's token split to the whole array's own existence. Hand-validated, beyond this shape, by tools/lib/report-schema.cjs's validateDispatchesUnavailable — including the \"dispatches must be empty\" precondition, which this JSON Schema file does not itself express (the same split outcome's own code.commits precondition already uses). Written only by tooling/restore-missing-dispatches.cjs's own --mark-unavailable mode, never by report_finalize or any other live MCP write path — this is a retroactive repair field for an already-finalized report, not a fresh-finalize argument.",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": ["transcript-gone", "dispatch-interrupted-unreadable", "attribution-unresolvable", "no-dispatches"],
+          "description": "Kept in sync BY HAND with tools/lib/token-split-reason.cjs's own TOKEN_SPLIT_UNMEASURABLE_REASON values — a JSON Schema file cannot require() a .cjs module, so this enum is a literal mirror; the hand-coded validateDispatchesUnavailable additionally checks the value through isKnownTokenSplitUnmeasurableReason() itself, never trusting this JSON copy alone."
+        }
+      },
+      "required": ["reason"],
+      "additionalProperties": false
     },
     "assertedFields": {
       "type": ["object", "null"],

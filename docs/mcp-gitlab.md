@@ -531,7 +531,27 @@ role's own reach, not `ARCHITECT_ONLY_TOOLS` — and strictly read-only: no crea
 protected refs exists anywhere in this family; changing who may push to a protected branch is its own,
 separate, security-boundary Task if it is ever wanted.
 
-**Tag and release operations:** `tag_create`, `tag_delete`; `release_create`, `release_delete` (deletes
+**Tag and release operations:** `tag_create`, `tag_delete`; `release_create` (#561: always sends a
+non-empty `tag_message` — GitLab mints a LIGHTWEIGHT tag otherwise — defaulting to the effective release
+title (`name` when non-empty, else `tagName`) when the optional `tagMessage` input is omitted; an
+explicitly-passed empty/whitespace-only `tagMessage` is refused up front, no network call. After the
+write, a SEPARATE explicit `GET .../repository/tags/<tag>` — distinct from the built-in `verify` re-fetch
+of `/releases/:tag` that already checks the Release `description` — confirms the tag object itself came
+out with a non-empty `message`; a lightweight tag at that point is a refused result naming that the
+Release was created but the tag was not genuinely annotated. #562's `attachToExistingTag` (default
+`false`) is a SEPARATE REPAIR MODE, never a relaxation of the refuse-on-existing-tag rule above: with it
+`true` the tag is REQUIRED to already exist (refused, naming the tag, if it does not — a repair path,
+never an alternative create path), `ref`/`tagMessage` are refused if given at all (neither can apply to a
+tag that already exists — expressed as a handler-level refusal, since JSON Schema's flat `required` array
+cannot express "required only in the other mode"), and #561's own lightweight-tag verify above REPORTS
+rather than refuses in this mode — a pre-existing lightweight tag is exactly the state being repaired.
+Either way, the success result for this mode always carries an explicit `warning`: the tag already
+existed before the call, so its own tag pipeline already ran with no Release object to read, so this
+project's `scripts/publish-release.sh` (or anything else reading the Release synchronously on that
+pipeline) got nothing for this tag — the publish target must still be checked by hand. This is
+deliberate: an attach-mode result must never be readable as an unqualified success. GitLab's own refusal
+when a Release already exists for that tag reaches the caller verbatim, same posture as `tag_delete`'s
+own protected-tag refusal), `release_delete` (deletes
 only the Release object, never the underlying tag — call `tag_delete` separately for that); `release_update`
 (#428, Architect-only, same authority as the two above — edits an ALREADY-published Release's `description`
 and/or `name` only, `PUT .../releases/:tag_name`, never `released_at`/`milestones`/asset links and never
