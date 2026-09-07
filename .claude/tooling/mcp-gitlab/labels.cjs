@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/labels.cjs — the mandatory-label-family provisioner behind the
  * `labels_ensure` and `label_create` tools (#261, child of the mcp-gitlab
@@ -50,15 +50,21 @@
  * `require`, exactly the same precedent policy.cjs itself already uses for
  * `check-status-transitions.cjs`'s `ALLOWED_TRANSITIONS` — never a second,
  * hand-typed copy of "the label vocabulary" (#261's own dispatch
- * instruction). Only FIVE pure signalling labels have no equivalent
+ * instruction). Only SIX pure signalling labels have no equivalent
  * anywhere in policy.cjs at all (`handoff::done`, `handoff::answered`,
- * `qa::passed`, `review::approved`, `follow-up`) — those are the one
- * legitimate hand-typed name set in this module, because there is nothing to
- * derive them from. `handoff::answered` (#341) joined this set for the
- * identical reason the other four are here: it is a signalling label read
- * relative to `status::awaiting-answer`, never a `status::` value of its
- * own (workflow.md §3's own distinction between the two families), so
- * policy.cjs's status graphs have nothing to derive it from either.
+ * `qa::passed`, `review::approved`, `review::not-applicable`, `follow-up`) —
+ * those are the one legitimate hand-typed name set in this module, because
+ * there is nothing to derive them from. `handoff::answered` (#341) joined
+ * this set for the identical reason the other four are here: it is a
+ * signalling label read relative to `status::awaiting-answer`, never a
+ * `status::` value of its own (workflow.md §3's own distinction between the
+ * two families), so policy.cjs's status graphs have nothing to derive it
+ * from either. `review::not-applicable` (#516) joined it the same way: it
+ * sits on an MR, alongside `review::approved`, not on a status graph — the
+ * merge gate's review leg accepts either one, and `mr_merge` additionally
+ * checks the MR's own changed paths before honouring it (see
+ * tools/mr-merge.cjs's own header) — a checked carve-out, never a
+ * self-signed waiver.
  *
  * COLOURS/DESCRIPTIONS ARE TRANSCRIBED BY HAND from
  * `tooling/provision-tracker.sh`'s own `LABELS` table — that script is
@@ -135,7 +141,14 @@ const BLOCKED_LABEL_NAME = policy.BLOCKED_LABEL;
 
 // The one hand-typed set — see header comment: nothing in policy.cjs governs
 // these five, so there is nothing to derive them from.
-const SIGNALLING_LABEL_NAMES = ['handoff::done', 'handoff::answered', 'qa::passed', 'review::approved', 'follow-up'];
+const SIGNALLING_LABEL_NAMES = [
+  'handoff::done',
+  'handoff::answered',
+  'qa::passed',
+  'review::approved',
+  'review::not-applicable',
+  'follow-up',
+];
 
 const MANDATORY_LABEL_NAMES = Array.from(
   new Set(
@@ -203,6 +216,13 @@ const LABEL_METADATA = {
     color: '#6699cc',
     description:
       'Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed',
+  },
+  'review::not-applicable': {
+    color: '#8E44AD',
+    description:
+      'Review is skipped for this MR because its entire value is a measurement no independent re-run could add ' +
+      'anything to (workflow_overrides.md §6/§11). Architect-only; mr_merge accepts it in place of review::approved ' +
+      'ONLY after confirming the MR\'s own changed paths touch no executable logic.',
   },
   blocked: {
     color: '#D9534F',

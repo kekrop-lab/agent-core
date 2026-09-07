@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 
 # /close
 
@@ -44,6 +44,13 @@ the ready report. When the intent is not unambiguous, treat the gate as closed a
 3. **`$ARGUMENTS`**, if given, names the Task to close. If empty, close the Task most recently
    reported ready in this session — and if that is not unambiguous, ask which one.
 
+**This command does not widen — deliberately, not by oversight.** `$ARGUMENTS` here names the single
+Task this gate closes; it never declared the several-Task/several-Issue/mixed forms `/dispatch` and
+`/turnkey` share, because its own argument is a single reported-ready Task, not a set to resolve — the
+multi-item behaviour a run needs already comes from `/turnkey`'s own run (step 6 below, the
+parent-issue closure sweep this gate's authorization extends to), never from this gate's own argument
+grammar.
+
 ## What the Architect does once the gate is open
 
 Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workflow.md` §6/§12:
@@ -61,9 +68,19 @@ Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workf
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented
    (`manifesto.md` §3).
-4. Run the **blocked-label sweep**, exactly as `.claude/task-close.md` defines it — not restated here.
-5. Close the Task, and only then report the close.
-6. This authorization extends to the close procedure's **parent-issue closure sweep**
+4. **Measure and merge this Task's token split, before that finalize call succeeds — or in direct
+   response to its own refusal, if it is attempted first.** Run `tooling/mine-dispatch-tokens.cjs` over
+   the local session transcripts for every dispatch this Task's report recorded, then merge each
+   measured split in with `report_patch_dispatch` — `.claude/task-close.md`'s own "measuring procedure"
+   section names the mechanics, not restated here. `report_finalize` itself refuses to finalize a
+   non-empty `dispatches[]` whose every entry still carries an all-null token split, naming this same
+   miner and patch tool in its own refusal — the one escape is `report_finalize`'s own `tokensUnavailable`
+   reason argument, and it is for a genuinely unmeasurable split only (a rotated-away transcript, a
+   session that crashed before any token accounting was ever written), never a shortcut around running
+   the miner first.
+5. Run the **blocked-label sweep**, exactly as `.claude/task-close.md` defines it — not restated here.
+6. Close the Task, and only then report the close.
+7. This authorization extends to the close procedure's **parent-issue closure sweep**
    (`.claude/task-close.md`): when the Task just closed was its parent Issue's last open child, the
    gate also authorizes closing that Issue — the procedure names the mechanics, this gate merely covers
    acting on them.

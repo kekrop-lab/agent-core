@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # merge-gate legs — reads a project's LIVE GitLab settings and reports, leg
 # by leg, which parts of core/workflow.md §6's merge gate this project has

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
@@ -28,8 +28,9 @@
 
 'use strict';
 
-const { listNotes, updateNote } = require('./lib/notes.cjs');
-const { findReportNote, validateDispatchEntry, buildDispatchEntry, renderReportComment } = require('./lib/report-schema.cjs');
+const { listNotes } = require('./lib/notes.cjs');
+const { findReportNote, validateDispatchEntry, buildDispatchEntry } = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
@@ -130,8 +131,11 @@ module.exports = {
     // auto-assigned last-writer-wins in this function's own hands.
     report.dispatches = (report.dispatches || []).concat([buildDispatchEntry(nextSeq, entry)]);
 
-    const body = renderReportComment(report);
-    await updateNote(client, ctx.projectId, taskIid, found.note.id, body);
+    // #486: the single validate-then-persist chokepoint.
+    const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
+    if (!persisted.ok) {
+      return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
+    }
     return okResult({ noteId: found.note.id, report });
   }),
 };

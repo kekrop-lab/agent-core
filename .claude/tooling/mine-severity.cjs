@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * mine-severity — the mechanical severity thread-tag matcher and summarizer
  * behind core/task-close.md's mining step: MR discussions → per-round
@@ -86,6 +86,16 @@
  * Classified agent-facing, Task #445 — the Architect's own report-mining
  * tool (task-close.md); pure local JSON processor; not wired into any CI
  * job. See docs/decisions/tooling-execution-contexts.md.
+ *
+ * REQUIRABLE AS A LIBRARY, Task #477 — `classify()` is now also exported via
+ * `module.exports`, so `report_finalize`'s own in-process mining
+ * (`tooling/mcp-gitlab/tools/lib/report-mining.cjs`) can reuse the exact same
+ * tag-matching rule this CLI enforces, rather than a second copy of TAG_RE
+ * drifting out of sync with it. `main()` — which reads `process.argv` and
+ * calls `process.exit()` — stays behind a `require.main === module` guard so
+ * a `require()` of this file never runs the CLI entry point or touches
+ * `process.exit` as a side effect of loading; every existing CLI invocation
+ * (`node tooling/mine-severity.cjs ...`) is unaffected.
  */
 
 'use strict';
@@ -251,4 +261,12 @@ function main() {
   }
 }
 
-main();
+// CLI entry point only when run directly (`node tooling/mine-severity.cjs
+// ...`) — never when `require()`d as a library (Task #477's own
+// `report-mining.cjs`), so loading this module never reads `process.argv`
+// or calls `process.exit()` as a side effect.
+if (require.main === module) {
+  main();
+}
+
+module.exports = { classify };

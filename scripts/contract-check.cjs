@@ -1290,6 +1290,7 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 // ---------------------------------------------------------------------------
 // Assertion functions — pure, JSON in, array of violation strings out.
@@ -2401,6 +2402,205 @@ function violationsForRestPaginationPage(evidence) {
 }
 
 // ---------------------------------------------------------------------------
+// Local sub-agent transcript shape (Task #539) — a DIFFERENT kind of
+// contract point than every one above: not a GitLab response, a Claude Code
+// sub-agent transcript's own `message.usage` object, the shape
+// `tooling/hooks/subagent-token-journal.cjs` (the SubagentStop journal hook,
+// Issue #537's design) depends on to measure a dispatch's own token split.
+// A Claude Code update that renames or restructures these fields must turn
+// THIS pipeline red rather than silently stop producing measurements —
+// exactly the same "a fake or an assumption that quietly stops matching
+// reality is worse than no check at all" principle this whole file already
+// enforces for GitLab, applied to the one non-GitLab assumption this
+// project's own tooling depends on.
+//
+// SCOPE, STATED HONESTLY. This checks the TRANSCRIPT FILE'S OWN shape —
+// whether a real, on-disk usage-bearing message still carries
+// `input_tokens`/`output_tokens`/`cache_read_input_tokens`/
+// `cache_creation_input_tokens` (and, when present, a well-shaped
+// `cache_creation.ephemeral_1h_input_tokens`) — never the LIVE
+// `SubagentStop` hook payload's own field names (`agent_transcript_path`
+// itself). That second assumption can only be exercised by a real dispatch,
+// which this expensive-tier, no-network check does not run; it is instead
+// proven by tests/subagent-token-journal-hook.test.sh feeding the hook
+// script a real payload shape directly. This function is the ONE place
+// checking the OTHER assumption.
+// ---------------------------------------------------------------------------
+
+const SUBAGENT_USAGE_FIELDS = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'];
+
+/**
+ * Pure: JSON in (one sub-agent transcript line's own `message.usage`
+ * object), array of violation strings out. Mirrors the exact field set
+ * `tooling/mine-dispatch-tokens.cjs`'s own `mineUsage()` (reused, not
+ * duplicated, by `tooling/dispatch-token-journal.cjs`) reads.
+ */
+function violationsForSubagentUsage(usage) {
+  const out = [];
+  if (!usage || typeof usage !== 'object') {
+    out.push('subagent-usage: message.usage is missing or not an object');
+    return out;
+  }
+  for (const field of SUBAGENT_USAGE_FIELDS) {
+    if (typeof usage[field] !== 'number') {
+      out.push(`subagent-usage: usage.${field} is not a number (got ${JSON.stringify(usage[field])})`);
+    }
+  }
+  if (usage.cache_creation !== undefined && usage.cache_creation !== null) {
+    if (typeof usage.cache_creation !== 'object') {
+      out.push(`subagent-usage: usage.cache_creation is present but not an object (got ${JSON.stringify(usage.cache_creation)})`);
+    } else if (
+      usage.cache_creation.ephemeral_1h_input_tokens !== undefined &&
+      typeof usage.cache_creation.ephemeral_1h_input_tokens !== 'number'
+    ) {
+      out.push(
+        `subagent-usage: usage.cache_creation.ephemeral_1h_input_tokens is present but not a number ` +
+          `(got ${JSON.stringify(usage.cache_creation.ephemeral_1h_input_tokens)})`,
+      );
+    }
+  }
+  return out;
+}
+
+// Bounded, non-recursive-`find` local walk (core/field-notes.md §10's own
+// "find / on Windows" trap is exactly what this avoids): plain
+// fs.readdirSync at each of three FIXED levels
+// (`~/.claude/projects/<project>/<session>/subagents/agent-*.jsonl`), never
+// an unbounded recursive descent. Caps exist purely so a machine with an
+// unusually large local transcript history still terminates promptly, not
+// because the real search is expected to need them.
+const LOCAL_SCAN_MAX_PROJECT_DIRS = 200;
+const LOCAL_SCAN_MAX_SESSION_DIRS_PER_PROJECT = 200;
+const LOCAL_SCAN_MAX_USAGE_MESSAGES = 20;
+
+function listSubdirs(dirPath) {
+  let names;
+  try {
+    names = fs.readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+  return names.filter((n) => {
+    try {
+      return fs.statSync(path.join(dirPath, n)).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Best-effort local search for ONE real sub-agent transcript file carrying
+ * at least one usage-bearing message, under `~/.claude/projects` — this
+ * MACHINE's own local Claude Code transcript history, genuinely absent in a
+ * CI job's own container filesystem (core/task-close.md's own "Recorded
+ * live" section). Returns `{found: false, reason}` when the directory does
+ * not exist at all, or exists but nothing usable was found within the
+ * bounded walk; `{found: true, filePath, messages}` otherwise, `messages`
+ * capped at `LOCAL_SCAN_MAX_USAGE_MESSAGES` for the first file that had any.
+ */
+function findLocalSubagentUsageSample() {
+  const projectsRoot = path.join(os.homedir(), '.claude', 'projects');
+  if (!fs.existsSync(projectsRoot) || !fs.statSync(projectsRoot).isDirectory()) {
+    return { found: false, reason: `no local Claude Code transcripts directory at ${projectsRoot} (expected in a CI job's own container)` };
+  }
+
+  const projectDirs = listSubdirs(projectsRoot).slice(0, LOCAL_SCAN_MAX_PROJECT_DIRS);
+  for (const projName of projectDirs) {
+    const projDir = path.join(projectsRoot, projName);
+    const sessionDirs = listSubdirs(projDir).slice(0, LOCAL_SCAN_MAX_SESSION_DIRS_PER_PROJECT);
+    for (const sessionName of sessionDirs) {
+      const subagentsDir = path.join(projDir, sessionName, 'subagents');
+      if (!fs.existsSync(subagentsDir)) continue;
+      let agentFiles;
+      try {
+        agentFiles = fs.readdirSync(subagentsDir).filter((f) => /^agent-.+\.jsonl$/.test(f));
+      } catch {
+        continue;
+      }
+      for (const fileName of agentFiles) {
+        const filePath = path.join(subagentsDir, fileName);
+        let lines;
+        try {
+          lines = fs.readFileSync(filePath, 'utf8').split('\n');
+        } catch {
+          continue;
+        }
+        const messages = [];
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+          let obj;
+          try {
+            obj = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const usage = obj && obj.message && obj.message.usage;
+          if (usage) messages.push(usage);
+          if (messages.length >= LOCAL_SCAN_MAX_USAGE_MESSAGES) break;
+        }
+        if (messages.length > 0) {
+          return { found: true, filePath, messages };
+        }
+      }
+    }
+  }
+  return {
+    found: false,
+    reason: `no sub-agent transcript with at least one usage-bearing message found under ${projectsRoot} (searched up to ${LOCAL_SCAN_MAX_PROJECT_DIRS} project dir(s))`,
+  };
+}
+
+/**
+ * Runs the local sub-agent transcript shape check and prints its own
+ * PASS/NOT-COVERED/FAIL line(s) — modeled on the live-contract-point loop's
+ * own output shape, but never a network call and never gated by
+ * `--self-test-only`/`GITLAB_TOKEN` (there is nothing here that needs
+ * either).
+ *
+ * NOT COVERED, never a silent SKIP (Task #539 rework r1, Reviewer thread
+ * d57a013). This check's own designated home — the `contract-check` CI job —
+ * runs in a fresh container that never has `~/.claude/projects` at all (Claude
+ * Code never runs there), so on that job this reports `NOT COVERED` on every
+ * single run, by construction, not merely "this one happened to have no
+ * data". Printed with the SAME `NOT COVERED:` vocabulary and the SAME
+ * `n.file — n.reason` shape the static `NOT_COVERED` array below already
+ * uses for a fake-file endpoint this script deliberately does not check live
+ * — a reader scanning the job log for that literal string sees this point
+ * exactly where every other uncovered one already is, never a differently-
+ * spelled, easy-to-miss `SKIP`. Counted in the final summary line the same
+ * way (see `main()`'s own `notCoveredTotal`). Meaningfully exercising this
+ * point at all needs a machine that genuinely has local transcript history —
+ * recorded as its own release precondition in
+ * `.claude/workflow_overrides.md` §12, not something this CI job can ever
+ * satisfy on its own.
+ */
+function checkLocalSubagentTranscriptShape() {
+  const sample = findLocalSubagentUsageSample();
+  if (!sample.found) {
+    process.stdout.write(`  NOT COVERED: local-subagent-transcript-usage-shape — ${sample.reason}\n`);
+    return { anyFail: false, notCovered: true };
+  }
+  const violations = [];
+  for (const usage of sample.messages) {
+    violations.push(...violationsForSubagentUsage(usage));
+  }
+  if (violations.length === 0) {
+    process.stdout.write(
+      `  PASS [local-subagent-transcript-usage-shape] — ${sample.messages.length} usage message(s) from ` +
+        `${sample.filePath} carry every field tooling/hooks/subagent-token-journal.cjs depends on\n`,
+    );
+    return { anyFail: false, notCovered: false };
+  }
+  process.stdout.write(`  FAIL [local-subagent-transcript-usage-shape] — ${sample.filePath}\n`);
+  for (const v of [...new Set(violations)]) {
+    process.stdout.write(`    - ${v}\n`);
+  }
+  return { anyFail: true, notCovered: false };
+}
+
+// ---------------------------------------------------------------------------
 // Self-test — offline, no network, run first and unconditionally. The BAD
 // fixtures reproduce the #286 defect (or an equivalent divergence for the
 // other contract points) byte-for-byte where practical.
@@ -3485,6 +3685,60 @@ const SELF_TEST_CASES = [
     input: { label: 'pipelines', requestedPerPage: 2, body: { oops: true }, headers: { 'x-next-page': '' } },
     expectClean: false,
   },
+  // subagent-usage (Task #539) — a real, well-shaped assistant-message
+  // usage object (mirroring tests/fixtures/mine-dispatch-tokens' own
+  // fixture shape) vs. the #539 harness-update regression: a field renamed
+  // out from under the hook this check exists to protect.
+  {
+    name: 'subagentUsage-good',
+    fn: violationsForSubagentUsage,
+    input: {
+      input_tokens: 5,
+      output_tokens: 50,
+      cache_read_input_tokens: 100,
+      cache_creation_input_tokens: 20,
+      cache_creation: { ephemeral_5m_input_tokens: 20, ephemeral_1h_input_tokens: 0 },
+    },
+    expectClean: true,
+  },
+  {
+    // No cache_creation object at all is legitimate (mine-dispatch-tokens.cjs
+    // itself treats a missing cache_creation as zero, never a violation).
+    name: 'subagentUsage-good-no-cache-creation',
+    fn: violationsForSubagentUsage,
+    input: { input_tokens: 5, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    expectClean: true,
+  },
+  {
+    name: 'subagentUsage-bad-missing-usage-object',
+    fn: violationsForSubagentUsage,
+    input: null,
+    expectClean: false,
+    mustMention: 'message.usage is missing',
+  },
+  {
+    // The #539 regression this check exists to catch: a Claude Code update
+    // renaming input_tokens to something else, silently starving the
+    // SubagentStop journal hook of the field it sums.
+    name: 'subagentUsage-bad-renamed-field',
+    fn: violationsForSubagentUsage,
+    input: { inputTokens: 5, output_tokens: 50, cache_read_input_tokens: 100, cache_creation_input_tokens: 20 },
+    expectClean: false,
+    mustMention: 'usage.input_tokens is not a number',
+  },
+  {
+    name: 'subagentUsage-bad-cache-creation-wrong-type',
+    fn: violationsForSubagentUsage,
+    input: {
+      input_tokens: 5,
+      output_tokens: 50,
+      cache_read_input_tokens: 100,
+      cache_creation_input_tokens: 20,
+      cache_creation: { ephemeral_1h_input_tokens: 'zero' },
+    },
+    expectClean: false,
+    mustMention: 'ephemeral_1h_input_tokens is present but not a number',
+  },
 ];
 
 function runSelfTest() {
@@ -4190,6 +4444,24 @@ const NOT_COVERED = [
       "this PUT was previously named in neither list — the original instance of the gap this file's own header" +
       ' now warns about generally.',
   },
+  {
+    // Task #552 (Issue #537's closing pass) — the token-split averaging
+    // backfill's own shared corpus/averaging module, new under
+    // tooling/mcp-gitlab/tools/lib/ (its two root-level tooling/*.cjs
+    // callers, apply-token-split-averages.cjs/apply-legacy-scalar-token-
+    // split.cjs, are outside this checker's own scanned tree, but this
+    // shared lib file lives inside it).
+    file: 'tests/mcp-gitlab-token-split-average-corpus.test.sh',
+    endpoints:
+      'GET .../issues (list, issue_type=task&state=all, paginated) — tools/lib/token-split-average-corpus.cjs' +
+      '\'s own scanProjectForCorpus, reading only each returned issue\'s own `.iid` (to iterate ' +
+      'every Task and locate its report note via the already-covered rest-note/listNotes path) — REST ' +
+      'shape only, no new vocabulary beyond rest-issue above, the identical reasoning legacy.test.sh\'s own ' +
+      'entry above already gives for the same list endpoint. This file\'s own table-driven test exercises ' +
+      'the pure corpus-building/averaging/ratio-split arithmetic only (groupKey, computeGroupAverages, ' +
+      'splitKnownTotalByRatios, ...) — never this network call — so no live shape comparison exists for it ' +
+      'here either.',
+  },
   { file: 'tests/mcp-gitlab-work-items.test.sh', endpoints: 'GraphQL workItemCreate(...) and workItemUpdate(...) mutations; POST .../issues/:iid/links; PUT .../issues/:iid — same distinct narrower shape as legacy.test.sh\'s own PUT above: {iid, title, description}, no state' },
   {
     // Task #292 finding 2 (this file's own header, "TASK #292") — #288's own
@@ -4297,8 +4569,19 @@ async function main() {
     process.stdout.write(`  NO GITLAB FAKE: ${n.file} — ${n.reason}\n`);
   }
 
+  process.stdout.write(
+    '\n=== contract-check: local sub-agent transcript shape (Task #539 — the SubagentStop journal ' +
+      'hook\'s own harness assumption; no live GitLab call, best-effort against THIS MACHINE\'S local data) ===\n',
+  );
+  const localResult = checkLocalSubagentTranscriptShape();
+
   if (opts.selfTestOnly) {
-    process.stdout.write('\n--self-test-only given: no live call made.\n');
+    if (localResult.anyFail) {
+      process.stderr.write('\nERROR: the local sub-agent transcript shape check failed — see FAIL lines above.\n');
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write('\n--self-test-only given: no live GitLab call made.\n');
     return;
   }
 
@@ -4338,15 +4621,21 @@ async function main() {
     }
   }
 
-  if (anyFail) {
-    process.stderr.write('\nERROR: one or more live contract points disagree with the fakes they stand for, or a live call failed.\n');
+  if (anyFail || localResult.anyFail) {
+    process.stderr.write(
+      '\nERROR: one or more live contract points disagree with the fakes they stand for, a live call failed, ' +
+        'or the local sub-agent transcript shape check failed.\n',
+    );
     process.exitCode = 1;
     return;
   }
+  const notCoveredTotal = NOT_COVERED.length + (localResult.notCovered ? 1 : 0);
   process.stdout.write(
     `\nOK: contract-check passed (self-test + ${contractPoints.length} live contract points against ${opts.host}, ` +
-      `${NOT_COVERED.length} fake-file groups named not-covered, ${NO_GITLAB_FAKE_TO_COMPARE.length} named as ` +
-      `carrying no GitLab fake to compare)\n`,
+      `${notCoveredTotal} not-covered group(s) named (${NOT_COVERED.length} fake-file group(s)` +
+      `${localResult.notCovered ? ' + local-subagent-transcript-usage-shape (no local transcript history in this environment)' : ''}), ` +
+      `${NO_GITLAB_FAKE_TO_COMPARE.length} named as carrying no GitLab fake to compare` +
+      `${localResult.notCovered ? '' : ', local sub-agent transcript shape checked live'})\n`,
   );
 }
 
@@ -4375,5 +4664,7 @@ module.exports = {
   violationsForRestWhoami,
   violationsForRestNote,
   violationsForRestPaginationPage,
+  violationsForSubagentUsage,
+  findLocalSubagentUsageSample,
   extractBacktickConst,
 };

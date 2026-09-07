@@ -491,9 +491,20 @@ exists, both would corrupt or rewrite label history); `labels_ensure` (project-l
 
 **Status operations:** `status_transition` (change a Task's `status::*` label — Architect-only; resuming a
 Task out of `status::awaiting-answer` also removes `handoff::answered` in that SAME request, #341, below).
+**Round-declaration gate (agent-core Task #558):** entering one of `policy.cjs`'s
+`DISPATCHABLE_TASK_STATUSES` (`status::impl`/`status::tests`/`status::review`/`status::verify`) now
+additionally requires exactly one of `dispatch` (role/kind/model/agent_id/session_id —
+`report_append_dispatch`'s own required entry shape) or `notDispatching` (a non-empty reason nobody is),
+and requires the Task to already carry an OPEN `kekrop-task-report/1` report (refuses naming
+`report_open` otherwise) — the shared mechanic lives in `tools/lib/round-boundary.cjs`, consulted by both
+`status_transition` and `handoff_accept` alike. Auto-closes any dispatch window still open on the report
+before opening the new one (absorbing #555). The report write happens BEFORE the label PUT — a failure
+leaves the label untouched.
 
 **Handoff operations:** `handoff_signal` (execution role's only tracker act — add `handoff::done` to own
-Task); `handoff_accept` (Architect's coupled removal and status advance); `park_answer`/`status_transition`'s
+Task); `handoff_accept` (Architect's coupled removal and status advance — the SAME round-declaration gate
+above applies when the `to` status is dispatchable, since accepting a handoff usually advances straight
+from one dispatchable stage into the next); `park_answer`/`status_transition`'s
 own `handoff::answered` add/remove pair is this family's mirror for the opposite direction, but only the
 REMOVE side (`status_transition`'s resume-from-park, above) is a genuine single-request coupling —
 `park_answer`'s ADD side is two sequential calls, honestly weaker, see below.
@@ -611,7 +622,11 @@ always persisted `null` (window open) at append time — #349, superseding #337'
 value, cross-check it against a server clock" compromise; the token split may be left open, for a dispatch
 still in flight — refuses an entry carrying any key other than role/kind/model plus the six token fields,
 in particular a `started` or `ended` key, MR !331 review round 2 / #302 fold-in / #349: the same "refuse
-rather than silently drop a stray key" rule its sibling below already enforces on a patch);
+rather than silently drop a stray key" rule its sibling below already enforces on a patch. Agent-core
+Task #558, absorbing #555: before appending, auto-closes any OTHER `dispatches[]` entry whose window is
+still open — from this server's own clock, marked `autoClosed: true`, the closed seq(s) if any coming
+back as `closedSeqs`; `[]` in the ordinary, disciplined case where the previous round was already closed
+explicitly, a safety net for a forgotten close, never the primary closing path);
 `report_patch_dispatch` (#302 — the two-beat scheme's second beat: `patch.close: true` closes an
 already-appended entry's window, `ended` stamped the same way `started` was — this server's own clock,
 never caller input (#349) — and/or merges its measured token split, identified by `seq`, never appending a
@@ -625,16 +640,38 @@ caller-supplied `ended`, still refused as input regardless of whatever else the 
 every call, including `timing.closed` and the Task's own currently-active status segment — #477/#478: the
 item's own `closed_at` when already closed at that moment, otherwise the call's own clock, off by no more
 than the few seconds between finalizing the report and closing the Task; close and format — any
-`dispatches[]` entry still open at finalize time is SWEPT rather than blocking the call: `ended` is set
-equal to that entry's own `started` (an honest zero-length window, never a guessed positive duration) and
-the entry is marked `autoClosed: true`, then finalization proceeds; the zeroed `seq`(s), if any, come back
-in the tool's own result — #352, superseding #302's MR !331 review round 1 original refusal, whose
-underlying reason (once `draft` flips to `false`, `report_patch_dispatch` refuses forever on that entry)
-still holds and is recorded in `core/task-close.md`, only the response changed from a refusal to an
-automatic, visibly-marked close; #344: `fields` is REQUIRED — the mined-field object; an omitted
+`dispatches[]` entry still open at finalize time is SWEPT rather than blocking the call: `ended` is set to
+THIS call's own clock — an honest UPPER BOUND, agent-core Task #558, superseding #352's own "equal to
+that entry's own `started`" zero-length answer, since under #558's design there is no next round left to
+bound the window against by the time this sweep ever runs — and the entry is marked `autoClosed: true`
+PLUS `finalizeUpperBound: true` (a NEW, distinct marker from the plain `autoClosed: true`
+`report_append_dispatch`'s own auto-close writes above — the latter is a real measurement, this one is a
+guess), then finalization proceeds; the bounded `seq`(s), if any, come back in the tool's own result field
+`zeroedSeqs` (name kept from #352, meaning updated) — #352, superseding #302's MR !331 review round 1
+original refusal, whose underlying reason (once `draft` flips to `false`, `report_patch_dispatch` refuses
+forever on that entry) still holds and is recorded in `core/task-close.md`, only the response changed from
+a refusal to an automatic, visibly-marked close; #344: `fields` is REQUIRED — the mined-field object; an omitted
 argument or an empty object are both refused, never silently accepted as "nothing to mine" — and so,
 since #478, is the literal string `"none"` that #344 used to accept as that escape: mining is
-unconditional now, so there is no longer a Task that argument can honestly declare has nothing to mine); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
+unconditional now, so there is no longer a Task that argument can honestly declare has nothing to mine;
+#540: also RESOLVES a `dispatches[]` entry's own token split itself, before ever needing a caller's word
+for whether it can be measured — the local dispatch-token-journal a `SubagentStop` hook already wrote at
+dispatch end (`tooling/dispatch-token-journal.cjs`) first, the local sub-agent transcript directly second
+(`tooling/mine-dispatch-tokens.cjs`'s own attribution, reused rather than re-derived), and, only when
+neither has data, a machine-readable reason the tool writes itself onto `tokensUnavailable`
+(`tools/lib/token-split-reason.cjs`'s own closed set) — never a refusal any more, and the free-text
+`tokensUnavailable` ARGUMENT that used to accept a caller's own claim is gone outright, refused by name
+if still passed. **`MCP_GITLAB_CLAUDE_PROJECTS_DIR`** overrides the root this resolution reads local
+per-dispatch data from — `~/.claude/projects` by default, the same directory Claude Code itself writes
+every session/sub-agent transcript under — used verbatim, no further lookup, the identical
+"explicit override wins outright" contract `MCP_GITLAB_LOG_DIR`/`MCP_GITLAB_SECRETS_DIR` already have.
+It exists for test isolation: this repository's own committed `tests/mcp-gitlab-report*.test.sh`
+fixtures point it at a directory that deliberately never exists, so a test run never scans whatever
+real local transcript history happens to sit on the machine it runs on. **Environment-only, never a
+tool argument** — no tool in this family, `report_finalize` included, accepts a root or a path for this
+in its own `inputSchema`, so a CALLER cannot use it to redirect the server at a directory of its own
+choosing and feed it a fabricated measurement; only the server process's own environment, fixed before
+that process starts, can move it); `report_correct_mined_fields` (#344 — the only way to change a mined field on an
 ALREADY-finalized report: appends one entry to the report's own `corrections` array recording `at`
 (server-stamped), the caller's `reason`, and both the superseded `from` and new `to` value for every
 field touched — never a silent overwrite; refuses against a report still in draft); `report_correct_authored_text`
@@ -739,7 +776,8 @@ even when nothing crashes: no record of which tool ran, with what outcome, or wh
    termination signal are recorded the moment the child actually exits (`[supervisor] child exited
    code=... signal=...`) — a deliberately killed child now leaves both in the log.
 2. **The server's own call journal**, `tooling/mcp-gitlab/call-journal.cjs` — wired into `server.cjs`'s
-   `handleToolsCall` at every one of its own exit points. One JSON line per `tools/call`, appended to
+   `handleToolsCall` at every one of its own exit points, PLUS one more point since Task #553 (see "A
+   fourth surface" below): `main()`'s own stdin-close handler. One JSON line per event, appended to
    `<role>-journal.log`: `tool`, `server` (`mcp-gitlab-<role>`), `role`, `outcome`, `reason`, `durationMs`,
    `ts`. `outcome` reuses `server.cjs`'s own already-documented taxonomy verbatim (that file's header,
    "A REFUSED PRECONDITION IS A TOOL RESULT, NEVER A TRANSPORT ERROR"): `"ok"` (the handler ran, no
@@ -911,3 +949,75 @@ impossible directory) and `tests/mcp-gitlab-supervisor.test.sh`'s own added scen
 * a genuine heap-OOM scenario (see the "Known limit" callout above) proving the "reliably covers a
   genuine V8-level fatal error" half of that claim automatically, rather than resting on a one-off manual
   observation the way it did before this rework round.
+
+### A fourth surface: client disconnect and the heartbeat (Task #553)
+
+**Why:** a real 2026-09-06 outage — all seven `mcp-gitlab-*` servers dropped in the same session — left
+the logs able to rule out every SERVER-side cause conclusively (the call journal's last twelve entries
+were all `ok`, `--report-on-fatalerror` produced no dump, `supervisor.cjs`'s own log carried no
+`child exited` line, memory was nowhere near this project's own documented leak threshold), yet unable to
+say WHY, because of three gaps: `supervisor.cjs` logged its child's death but never its own; on Windows a
+process-TREE kill goes through `TerminateProcess`, which no signal handler — this project's own or
+Node's — can intercept, making the existing `SIGINT`/`SIGTERM`/`SIGHUP` forwarding loop moot on the
+platform this project actually runs on; and `server.cjs` read stdin through `readline` with no
+`close`/`end` handler at all, so even an ORDERLY client disconnect left no trace either. An ordinary
+disconnect and a hard kill were therefore indistinguishable — both were silence.
+
+**Two additions, one in each file, neither changing any protocol behaviour:**
+
+1. **`server.cjs`'s stdin `close` event is now journaled.** `main()`'s `rl.on('close', ...)` — previously
+   a bare `process.exit(0)` — now calls `call-journal.cjs`'s `record()` first, with a NEW, distinct
+   outcome value, `"disconnect"` (`tool` always `null` — this is not a `tools/call` outcome, see
+   `call-journal.cjs`'s own header for why it is a fourth vocabulary entry rather than an overload of
+   `"ok"`/`"refusal"`/`"error"`), `reason` naming this process's own uptime in milliseconds. This is the
+   one client-side teardown event genuinely observable on every platform this project runs on, Windows
+   included: `readline`'s own `close` fires the moment stdin's pipe is closed at the OS level — there is
+   no `TerminateProcess`-shaped bypass for it, because it is not a signal handler at all, it is this
+   process reading EOF off its own stdin. A `"disconnect"` line, on its own, now means, unambiguously,
+   "the client hung up cleanly" — and its ABSENCE at the moment of an outage means the opposite: this
+   process never got the chance to run any JS at all.
+2. **`supervisor.cjs` now writes a periodic `[supervisor] heartbeat ...` line** to its own log, on a fixed
+   `HEARTBEAT_INTERVAL_MS` timer (five minutes in production — see that constant's own comment in
+   `supervisor.cjs` for the full reasoning), for as long as its child is alive, unconditionally on whether
+   any MCP traffic is flowing. Its purpose is narrow and deliberate: bracket an abrupt kill in time. A
+   supervisor that dies WITH its child (a bare-abort/host-kill, or on Windows specifically a
+   whole-process-tree `TerminateProcess`) writes neither a `"child exited"` line nor a `"disconnect"`
+   line — the log simply stops — and the LAST heartbeat before that gap is what proves the death was
+   sudden, rather than merely arguing it from the absence of anything else (this Task's own "Done when":
+   "an abrupt kill is identifiable by a heartbeat that stops, rather than by the absence of any record").
+   `MCP_GITLAB_SUPERVISOR_HEARTBEAT_INTERVAL_MS` is a test-only override (the same shape
+   `MCP_GITLAB_SUPERVISOR_CHILD_PATH`/`MCP_GITLAB_SUPERVISOR_CHILD_EXTRA_ARGV` already have) — waiting out
+   a real five-minute interval is not a reasonable oracle budget.
+
+**Interval choice, stated plainly rather than left implicit:** five minutes is deliberately coarse. This
+line exists only to bound a silent gap, never to describe activity (the call journal already does that,
+per tool call) — a chattier interval buys nothing for that one job while making the log noisier to read
+after a real incident, exactly the trade this Task's own "Done when" warns against ("a heartbeat that
+floods it makes the incident harder to find, not easier"). At this project's own fixed 256 KiB/file,
+5-file bounded-log.cjs cap, a heartbeat-only log would need roughly nine days of continuous, otherwise-
+silent running to fill even the active file — negligible against the budget real captured stderr and
+start/exit lines already share it with. The heartbeat deliberately keeps running through a long-idle
+session rather than pausing when there is no traffic: a silent server is exactly the case whose death
+needs to stay bounded in time, not the case to stop measuring.
+
+**Two further decisions made in this same Task, recorded here rather than left to be guessed at later:**
+
+* **The "starting" line now also names `parent_pid=` (`process.ppid`)** — the process that launched this
+  supervisor (the session's own orchestrating process, per `.mcp.json`'s own launch mechanics) — so a
+  supervisor/child pid pair can be correlated against the session that spawned it without falling back to
+  a separate process-table capture the way this Task's own origin incident had to. A raw OS pid, nothing
+  more: this file has no notion of a session id of its own to attach instead.
+* **The signal-forwarding loop's own comment now states plainly, not merely implies, that it does not
+  cover the Windows kill path** — `SIGINT`/`SIGTERM`/`SIGHUP` forwarding only ever helps for a real POSIX
+  signal delivered TO this process; a whole-process-tree `TerminateProcess` on Windows terminates it
+  directly, with no signal and no handler ever running, this one included. The heartbeat above exists
+  precisely to cover what that handler cannot.
+
+**Reproduced, not merely reasoned about (this Task's own explicit requirement):** both cases were driven
+against real subprocesses of the actual `supervisor.cjs`/`server.cjs` from a scratch directory outside
+the working tree — a live server's stdin pipe closed from a controlling Node driver (asserting the
+`"disconnect"` line lands in the journal, additional to the ordinary per-call entries), and the
+supervisor's own process killed abruptly mid-run with a short, overridden heartbeat interval (asserting
+several heartbeats land, then genuinely stop, with no `"child exited"` line ever written). The same two
+scenarios are now committed oracles: `tests/mcp-gitlab-server.test.sh` scenario 5, and
+`tests/mcp-gitlab-supervisor.test.sh` scenario 9.

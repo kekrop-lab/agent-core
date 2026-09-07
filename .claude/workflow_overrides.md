@@ -144,7 +144,11 @@ Routing deltas specific to this repository:
 * **QA is not dispatched** — a markdown + shell repository offers no execution oracle to verify against.
   The QA role's `project_patterns.md` records that stance explicitly, because `SKILL.md`'s fail-stop
   cannot tell "not used here" from "forgotten": an explicit stub is the only way to say it.
-* **Runner** has had no work here so far.
+* **Runner** has never been dispatched for ordinary Task work — the one exception is a single,
+  non-isolated probe dispatch under Task #457 (2026-09-02), launched to measure whether
+  `CLAUDE_CODE_CHILD_SESSION` reaches `worktree-isolation-guard.cjs`'s own process from a
+  non-isolated dispatch (`field-notes.md` §7 records the finding). That probe, not a Task branch, is
+  what its report's `dispatches[]` entry records.
 * **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
   The `stack/java/` layer is authored here for other people's projects; it is not a fact about this
   repository's code.
@@ -213,6 +217,26 @@ Two deltas to the vendored checklist:
   carries a green run — but it is recorded here explicitly, as its own named precondition, per the same
   discipline step 5 already applies to the expensive tier: a check that gates silently, by construction alone,
   with no line anyone can point to, is one MR pipeline config change away from being quietly dropped.
+
+* **A green LOCAL `scripts/contract-check.cjs` run — on a machine that actually has `~/.claude/projects`
+  — is a precondition for cutting the tag (Task #539).** The `contract-check` CI job (`.gitlab-ci.yml`,
+  `publish` stage, the tag/release-branch pipeline) always runs in a fresh `alpine:3.20` container that
+  has never run Claude Code, so its own "local sub-agent transcript shape" contract point
+  (`checkLocalSubagentTranscriptShape()`, guarding the exact field names
+  `tooling/hooks/subagent-token-journal.cjs` depends on — Issue #537) can only ever report `SKIP` there,
+  by construction, for every tag this project ever cuts: no fixture closes that gap, since a committed
+  frozen transcript proves the parser still parses that ONE fixture, never that the LIVE harness still
+  writes the same shape. Checking this assumption at all therefore needs a run on a machine that
+  genuinely has local transcript history — an Architect's own machine, before cutting the tag — via
+  `node scripts/contract-check.cjs --self-test-only` (the self-test proves the detector still catches a
+  seeded wrong-shape fixture; the local-transcript section, unlike the GitLab-live legs, always runs even
+  under `--self-test-only`, since it needs no host/token) and confirming its own `PASS
+  [local-subagent-transcript-usage-shape]` line, not a `SKIP`. This is recorded here explicitly, per the
+  same discipline the `revendor-rehearsal` precondition above states for itself: a check that gates
+  silently, with no line anyone can point to, is one config change (or one release cut nobody happened to
+  run it for) away from being quietly dropped — the CI job's own `NOT COVERED:` line for this point
+  (added the same Task) makes the gap visible in the pipeline log, but visibility in a log nobody reads
+  before cutting a tag is not the same thing as the precondition actually being met.
 
 Ownership (the Architect owns releases, the cut is the user's call), the branch name, the tag, the release
 notes and the SemVer discipline are NOT overridden; the SemVer *policy text* for this project is a value

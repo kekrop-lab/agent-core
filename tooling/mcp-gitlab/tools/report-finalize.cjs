@@ -80,27 +80,47 @@
  * WHAT this call does about it: rather than refuse and hand the problem back
  * to an operator who may have nothing left to act on (a crashed session
  * leaves nothing to re-dispatch and re-close), this call closes every such
- * entry itself — `ended = started` (an honest zero-length window, never a
- * guessed positive duration) and `autoClosed: true` — and proceeds with
- * finalization. The zeroed `seq`(s), if any, are returned in the tool result
- * so the sweep is automatic but never silent. See `sweepOpenDispatchWindows`
- * (`tools/lib/report-schema.cjs`) and `core/task-close.md`.
+ * entry itself. AGENT-CORE TASK #558, SUPERSEDING #352's OWN ANSWER: the
+ * closed value is now `ended = nowIso()` (THIS call's own clock) marked
+ * `finalizeUpperBound: true` — an honest UPPER BOUND, never the old
+ * `ended = started` zero-length window, which under #558's design (a
+ * round's boundary is normally the NEXT round's own opening act —
+ * `tools/lib/round-boundary.cjs`/`report_append_dispatch`'s own auto-close,
+ * see their headers) is only ever reached here because there was no next
+ * round left to bound the window against — see `sweepOpenDispatchWindows`'s
+ * own header (`tools/lib/report-schema.cjs`) for the full account,
+ * including why the two `autoClosed` shapes are kept tellable apart. The
+ * bounded `seq`(s), if any, are still returned in the tool result's
+ * `zeroedSeqs` (the field NAME is kept, its meaning is not — see that same
+ * header) so the sweep is automatic but never silent. See
+ * `core/task-close.md`.
  *
- * REFUSES AN ALL-NULL TOKEN SPLIT ON A NON-EMPTY `dispatches[]` (#479, the
- * third and last Task under #476 — the one case this whole tool family
- * cannot mine the data for itself: the split lives in a LOCAL Claude Code
- * session transcript, and this MCP server has no session awareness at all,
- * see `tooling/mine-dispatch-tokens.cjs`'s own header). The remaining half
- * of "the tool doesn't let it close without the data": it cannot fetch the
- * measurement, so it refuses to let the Task close as though nothing were
- * missing. Modeled on the exact same "automatic, but never silent" shape as
- * the open-window sweep just above — refusing is the "automatic" half; the
- * one escape, a caller-supplied non-empty `tokensUnavailable` reason string,
- * is the "never silent" half — it is persisted on the report itself (readable
- * back through `report_get`), never merely accepted and discarded, so a
- * caller can still close over a genuinely unmeasurable split, but never
- * silently. See `validateTokenSplitPresence` (`tools/lib/report-schema.cjs`)
- * and `core/task-close.md`.
+ * RESOLVES THE TOKEN SPLIT ITSELF, NEVER TAKES THE AGENT'S WORD FOR IT
+ * (Task #540, superseding #479's own caller-escape design — Issue #537's
+ * SETTLED section). #479 refused to finalize a non-empty `dispatches[]`
+ * whose every entry carried an all-null token split UNLESS the caller
+ * supplied a free-text `tokensUnavailable` reason — a design that stopped
+ * being an exception and became the standing escape hatch for every
+ * dispatch a caller found inconvenient to measure (four Tasks closed
+ * claiming "not measurable" while the complete split sat, still readable,
+ * in local transcripts). THAT ARGUMENT IS GONE: `report_finalize` now
+ * resolves an unmeasured entry's split ITSELF, in three steps
+ * (`tools/lib/token-split-resolve.cjs`'s own `resolveTokenSplit`) — (1) the
+ * local dispatch-token-journal a `SubagentStop` hook already wrote at
+ * dispatch end (Task #539); (2) no journal line → the local sub-agent
+ * transcript directly, attributed the same way `tooling/mine-dispatch-
+ * tokens.cjs` already attributes one; (3) neither → this tool writes the
+ * reason ITSELF, one of `tools/lib/token-split-reason.cjs`'s own closed set
+ * (`TRANSCRIPT_GONE` / `DISPATCH_INTERRUPTED_UNREADABLE`), onto the exact
+ * same `tokensUnavailable` field #479 introduced — never a refusal, ever:
+ * "closing must not become harder" (Task #540) means a Task whose split is
+ * genuinely unrecoverable must still close, the server records why, and
+ * finalization proceeds regardless. A CALL STILL PASSING A
+ * `tokensUnavailable` ARGUMENT IS REFUSED OUTRIGHT, naming this
+ * replacement — the agent supplies nothing to this field, ever, any more;
+ * see the refusal itself, below. An EMPTY `dispatches[]` (a pure tracker
+ * chore, never dispatched to an execution role) still needs no reason at
+ * all, unchanged from #479 — `resolveTokenSplit` never invents one for it.
  */
 
 'use strict';
@@ -112,7 +132,6 @@ const {
   validateMinedFields,
   validateOutcome,
   sweepOpenDispatchWindows,
-  validateTokenSplitPresence,
   validateAssertedFields,
   applyAssertedFields,
   validateAssertableFieldsPresent,
@@ -120,6 +139,7 @@ const {
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 const { mineReportFields } = require('./lib/report-mining.cjs');
+const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 const { restPaginated } = require('../gitlab.cjs');
 
 module.exports = {
@@ -144,17 +164,19 @@ module.exports = {
     'when this call\'s (mined) code.commits is not exactly 0 — #347: outcome is a justification for the ' +
     'ABSENCE of a diff, never recorded alongside one), if the report is not open, or if it is already ' +
     'finalized. Any dispatches[] entry still open (ended absent/null) at this point is SWEPT rather than ' +
-    'blocking the call (#352): its "ended" is set equal to its own "started" (an honest zero-length ' +
-    'window) and it is marked "autoClosed": true, then finalization proceeds — the zeroed seq(s), if ' +
-    'any, come back in this call\'s own result so the sweep is automatic but never silent. Once ' +
+    'blocking the call (#352, its own written UPPER BOUND shape superseded by Task #558): its "ended" is set ' +
+    'to THIS call\'s own clock (never the old "equal to its own started" zero-length shape) and it is marked ' +
+    '"autoClosed": true plus "finalizeUpperBound": true, then finalization proceeds — the bounded seq(s), if ' +
+    'any, come back in this call\'s own "zeroedSeqs" result field (name kept, meaning updated) so the sweep ' +
+    'is automatic but never silent. Once ' +
     'finalized, a mined field is corrected (never silently overwritten) only via the separate ' +
-    'report_correct_mined_fields tool. REFUSES a non-empty dispatches[] whose every entry ' +
-    'carries an all-null token split (#479) — this server has no session awareness and cannot mine the ' +
-    'split itself, so it refuses to let the Task close as though nothing were missing; the refusal names ' +
-    'tooling/mine-dispatch-tokens.cjs and report_patch_dispatch as the fix. The one escape is a non-empty ' +
-    '"tokensUnavailable" reason string, which is persisted on the report itself (readable back through ' +
-    'report_get) rather than merely accepted and discarded — a genuinely unmeasurable split can still ' +
-    'close the Task, but never silently. VALIDATES THE ASSEMBLED REPORT AGAINST THE SHIPPED JSON SCHEMA ' +
+    'report_correct_mined_fields tool. RESOLVES A NON-EMPTY dispatches[] ENTRY\'S TOKEN SPLIT ITSELF ' +
+    '(Task #540, superseding #479): the local dispatch-token-journal first, the local sub-agent transcript ' +
+    'directly second, and — only when neither has data — writes the machine-readable reason itself onto ' +
+    '"tokensUnavailable" (tools/lib/token-split-reason.cjs\'s own closed set) and finalizes anyway; this ' +
+    'never refuses on an unmeasured split any more. The "tokensUnavailable" ARGUMENT ITSELF IS GONE — a ' +
+    'call still passing one is REFUSED outright, naming this replacement, so a stale caller fails loudly ' +
+    'rather than having its input silently dropped. VALIDATES THE ASSEMBLED REPORT AGAINST THE SHIPPED JSON SCHEMA ' +
     '(#486) before ever persisting it — a non-conforming or incomplete finalized report (a required ' +
     'field genuinely missing, review/qa null while dispatches[] shows the role ran, mr null with no ' +
     'outcome) is refused, naming the field path, rather than written. The one escape when mining itself ' +
@@ -193,13 +215,12 @@ module.exports = {
       tokensUnavailable: {
         type: ['string', 'null'],
         description:
-          'Optional (#479) — the ONE escape from the all-null-token-split refusal: a non-empty reason string ' +
-          '(e.g. "transcript rotated away", "session crashed before any usage was recorded") explaining why ' +
-          'dispatches[]\'s token split is genuinely unmeasurable right now. Required (non-empty) only when it is ' +
-          'actually needed to avoid the refusal; irrelevant and simply persisted as given otherwise. Persisted on ' +
-          'the report itself and readable back through report_get — never merely accepted and discarded — so a ' +
-          'caller can still close over a genuinely unmeasured split, but never silently. Omitted or null persists ' +
-          'as null, same as every other optional report field.',
+          'REMOVED (Task #540) — #479\'s own caller-supplied escape is gone. report_finalize now resolves an ' +
+          'unmeasured dispatches[] entry\'s token split itself (the local dispatch-token-journal, then the local ' +
+          'sub-agent transcript directly, then, only if neither has data, a machine-readable reason it writes ' +
+          'itself) — the agent supplies nothing here, ever, any more. Declared here ONLY so a call still passing ' +
+          'this argument is refused with a specific, informative message rather than a generic schema error; any ' +
+          'value supplied — including explicit null — is refused outright.',
       },
       assertedFields: {
         type: ['object', 'null'],
@@ -218,7 +239,7 @@ module.exports = {
     additionalProperties: false,
   },
   handler: withClient(async (client, ctx, args) => {
-    const { taskIid, mr, adoptionEntryText, followUpsText, fields, outcome, tokensUnavailable, assertedFields } = args;
+    const { taskIid, mr, adoptionEntryText, followUpsText, fields, outcome, assertedFields } = args;
     if (!Number.isInteger(taskIid) || taskIid <= 0) {
       return errorResult('taskIid is required and must be a positive integer');
     }
@@ -226,21 +247,26 @@ module.exports = {
       return errorResult('mr is required and must be an integer or null');
     }
 
+    // Task #540: the `tokensUnavailable` ARGUMENT is gone outright — checked
+    // via hasOwnProperty (not `!== undefined`) so an explicit `null` is
+    // refused exactly the same as any other value; a caller has no reason
+    // to pass this key at all any more, and a stale caller that still does
+    // fails loudly, naming the replacement, rather than having the value
+    // silently dropped.
+    if (Object.prototype.hasOwnProperty.call(args, 'tokensUnavailable')) {
+      return errorResult(
+        'token-split-unavailable-argument-removed: the "tokensUnavailable" argument is gone (Task #540) — ' +
+          'report_finalize now resolves dispatches[]\'s token split itself, in order: the local dispatch-token-' +
+          'journal (Task #539), then the local sub-agent transcript directly, then, only if neither has data, a ' +
+          'machine-readable reason it writes itself (tools/lib/token-split-reason.cjs) — the caller supplies ' +
+          'nothing here any more; remove this argument from the call',
+      );
+    }
+
     const adoptionCheck = validateNonEmptyString('adoption-entry', adoptionEntryText, 'adoptionEntryText');
     if (!adoptionCheck.ok) return errorResult(`${adoptionCheck.rule}: ${adoptionCheck.reason}`);
     const followUpsCheck = validateNonEmptyString('follow-ups', followUpsText, 'followUpsText');
     if (!followUpsCheck.ok) return errorResult(`${followUpsCheck.rule}: ${followUpsCheck.reason}`);
-
-    // #479's escape argument, WHEN SUPPLIED, must itself be a genuine reason
-    // (a non-empty string) — validated here, up front, the same discipline
-    // as the two required answers just above, regardless of whether the
-    // all-null-token-split refusal below actually ends up needing it (the
-    // report persists whatever was supplied either way, see the
-    // Object.assign further down).
-    if (tokensUnavailable !== undefined && tokensUnavailable !== null) {
-      const tokensUnavailableCheck = validateNonEmptyString('token-split-unavailable-reason', tokensUnavailable, 'tokensUnavailable');
-      if (!tokensUnavailableCheck.ok) return errorResult(`${tokensUnavailableCheck.rule}: ${tokensUnavailableCheck.reason}`);
-    }
 
     // Validates the WHOLE `fields` argument — its own shape, every key
     // against MINED_FIELDS, and every present value against the schema
@@ -268,16 +294,15 @@ module.exports = {
       return errorResult(`report-already-finalized: Task #${taskIid}'s report is already finalized (draft=false)`);
     }
 
-    // Refuses a non-empty dispatches[] whose every entry carries an all-null
-    // token split, UNLESS tokensUnavailable (validated above) supplies the
-    // one escape (#479) — reads found.report.dispatches directly, ahead of
-    // the sweep below, which never touches any of the six token fields
-    // itself (see validateTokenSplitPresence's own header for why reading
-    // it before or after that sweep is identical either way).
-    const tokenSplitCheck = validateTokenSplitPresence(found.report.dispatches, tokensUnavailable);
-    if (!tokenSplitCheck.ok) {
-      return errorResult(`${tokenSplitCheck.rule}: ${tokenSplitCheck.reason}`);
-    }
+    // Task #540: resolve every unmeasured dispatches[] entry's token split
+    // ITSELF — journal, then transcript, then (only if neither has data) a
+    // machine-readable reason — ahead of the sweep below, which never
+    // touches any of the six token fields itself, so running this before or
+    // after that sweep is identical either way (the same reasoning
+    // #479's own refusal check used to state here). NEVER refuses — see
+    // tools/lib/token-split-resolve.cjs's own header.
+    const tokenSplitResolution = resolveTokenSplit({ dispatches: found.report.dispatches, taskIid });
+    const reportWithResolvedDispatches = Object.assign({}, found.report, { dispatches: tokenSplitResolution.dispatches });
 
     // Task #477/#478: mine route/timing/review/qa/pipelines/code from
     // GitLab itself — UNCONDITIONALLY, on every call, now that `fields:
@@ -306,7 +331,7 @@ module.exports = {
         taskIid,
         branch: found.report.branch,
         mr,
-        dispatches: found.report.dispatches,
+        dispatches: reportWithResolvedDispatches.dispatches,
       });
     } catch (e) {
       if (e && typeof e.message === 'string' && e.message.startsWith('code-diff-unreadable:')) {
@@ -397,11 +422,12 @@ module.exports = {
     // (report-already-finalized above) — there is no tool left that could
     // ever close such an entry past this point, the same reason #302 acted
     // HERE. What changed is the response — see sweepOpenDispatchWindows's own
-    // header (core/task-close.md) for why a sweep, not a refusal, is correct
-    // now: closing it here, with an honest zero-length window and a visible
-    // `autoClosed: true` marker, is strictly better than leaving the Task
-    // unclosable over data nobody can ever supply again.
-    const { dispatches: sweptDispatches, zeroedSeqs } = sweepOpenDispatchWindows(found.report);
+    // header (tools/lib/report-schema.cjs, core/task-close.md) for why a
+    // sweep, not a refusal, is correct now: closing it here, with a visible
+    // `autoClosed: true` + `finalizeUpperBound: true` marker on a real (never
+    // zero-length, Task #558) upper-bound `ended`, is strictly better than
+    // leaving the Task unclosable over data nobody can ever supply again.
+    const { dispatches: sweptDispatches, zeroedSeqs } = sweepOpenDispatchWindows(reportWithResolvedDispatches);
 
     // outcome persists exactly as validated above — undefined normalized to
     // an explicit `null` (never left `undefined`), the same round-trip
@@ -415,12 +441,15 @@ module.exports = {
       draft: false,
       dispatches: sweptDispatches,
       outcome: outcome === undefined ? null : outcome,
-      // #479: persisted exactly as `outcome` just above — undefined
-      // normalized to an explicit `null` (never left `undefined`, for the
-      // identical JSON.stringify/parse round-trip reason) — readable back
-      // through report_get regardless of whether the refusal above actually
-      // needed it to pass.
-      tokensUnavailable: tokensUnavailable === undefined ? null : tokensUnavailable,
+      // Task #540: SERVER-COMPUTED only, from tools/lib/token-split-
+      // resolve.cjs's own resolveTokenSplit call above — never caller
+      // input any more (the argument itself is refused outright, above).
+      // `null` when every entry is now measured (or dispatches[] was empty
+      // to begin with); otherwise one of tools/lib/token-split-reason.cjs's
+      // own closed-set values. Same field, same JSON.stringify/parse
+      // round-trip safety #479 already established — still readable back
+      // through report_get either way.
+      tokensUnavailable: tokenSplitResolution.reason,
       // #486: persisted exactly the same way — additive, absent-as-null
       // unless a field was actually asserted this call.
       assertedFields: assertedFieldsRecord,
@@ -439,9 +468,15 @@ module.exports = {
     if (!persisted.ok) {
       return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
     }
-    // zeroedSeqs (#352): the seq(s) the sweep above closed, `[]` when none
-    // were open — always present so a caller never has to guess whether an
-    // empty list means "nothing was open" or "the field was omitted".
-    return okResult({ noteId: found.note.id, report, zeroedSeqs });
+    // zeroedSeqs (#352, field name kept, meaning updated by Task #558 — see
+    // sweepOpenDispatchWindows's own header): the seq(s) the sweep above
+    // bounded, `[]` when none were open — always present so a caller never
+    // has to guess whether an empty list means "nothing was open" or "the
+    // field was omitted".
+    // resolvedSeqs (Task #540): the seq(s) resolveTokenSplit actually filled
+    // in from the journal/transcript this call, `[]` when none were
+    // unmeasured to begin with — the same "automatic but never silent"
+    // transparency zeroedSeqs already gives the open-window sweep.
+    return okResult({ noteId: found.note.id, report, zeroedSeqs, resolvedSeqs: tokenSplitResolution.resolvedSeqs });
   }),
 };

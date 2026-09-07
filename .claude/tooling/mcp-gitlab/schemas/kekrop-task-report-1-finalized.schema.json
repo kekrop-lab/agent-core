@@ -1,0 +1,23 @@
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "kekrop-task-report/1-finalized",
+  "title": "kekrop-task-report/1 — finalized completeness profile",
+  "description": "The stricter shape a report must satisfy once it is FINALIZED (draft: false) — every field a closed Task's report must actually carry, not merely a document that happens to be shape-valid (agent-core Task #486). Composed from the base document schema (kekrop-task-report-1.schema.json) via allOf + a local $ref, adding ONLY a stricter \"required\" list — the shape itself is stated exactly once, in the base file, never copied here. A key named here as required may still hold the value null where the base schema itself allows it (e.g. \"review\"/\"qa\" for a Task that never dispatched that role) — \"required\" only enforces PRESENCE of the key, never non-nullness; the further completeness rules the base schema genuinely cannot express (review/qa null only when no dispatch entry for that role; mr null only when outcome is present; the token-split presence rule) stay hand-coded in tools/lib/report-schema.cjs, each with a comment naming why. DELIBERATELY EXCLUDES every field the base schema itself documents as \"additive, optional\" (adoptionEntryText/followUpsText, outcome, tokensUnavailable, assertedFields, corrections, legacyAnswersUnrecoverable) — each one, by that very description, is legitimately absent on an already-finalized report that predates the Task/rework that introduced it (report_correct_mined_fields/report_correct_authored_text must still be able to persist a correction against a genuinely pre-#350 report carrying neither adoptionEntryText nor followUpsText at all, the concrete case that motivated narrowing this list). Only route/timing/review/qa/pipelines/code/draft — present as explicit keys (possibly null) on every report since the schema's own inception, #254 — are added to the base schema's own already-required schema/task/issue/branch/mr/dispatches. Runtime-enforced by tools/lib/report-schema-store.cjs's validateFinalizedReport, consulted by report-persist.cjs's single persistReport chokepoint before every write of an already-finalized (or about-to-be-finalized) report. REVIEWED against agent-core Task #490's widening of \"branch\"/\"adoptionEntryText\" to admit null in the base schema: \"branch\" was already named here, and stays named here, for the identical PRESENCE-only reason as \"review\"/\"qa\" above — its own null value (a Task that genuinely never had one) is exactly as legitimate on a finalized report as a null \"review\" is, and this file requires nothing new of it. \"adoptionEntryText\" stays EXCLUDED from this list for the identical reason it always was: a present null (nobody ever checked the adoption question, agent-core Task #490) and an absent key (predates the field, or predates its own move inside the fence, #350) are both still legitimately unenforced here — neither widening needed a hand-coded completeness rule of its own in tools/lib/report-schema.cjs, unlike mr/review/qa/the token split, because no currently-shipped write path can ever persist a NEW null for either field: report_open's own required non-empty-string \"branch\" argument, and report_finalize's/report_correct_authored_text's own required non-empty-string \"adoptionEntryText\" checks, already refuse one outright, independently of what this schema file permits structurally. REVIEWED again against agent-core Task #496's widening of \"followUpsText\" (adoptionEntryText's twin, introduced by the same #350 change and null on the identical 25 already-finalized reports) to admit null in the base schema: \"followUpsText\" stays EXCLUDED from this list for the identical reason \"adoptionEntryText\" already is — a present null (nobody ever checked the follow-ups question) and an absent key (predates the field entirely) are both still legitimately unenforced here, and no currently-shipped write path can ever persist a NEW null for it: report_finalize's and report_correct_authored_text's own required non-empty-string \"followUpsText\" checks already refuse one outright, independently of what this schema file permits structurally.",
+  "allOf": [{ "$ref": "kekrop-task-report-1.schema.json" }],
+  "required": [
+    "schema",
+    "task",
+    "issue",
+    "branch",
+    "mr",
+    "route",
+    "timing",
+    "dispatches",
+    "review",
+    "qa",
+    "pipelines",
+    "code",
+    "draft"
+  ]
+}

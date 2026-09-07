@@ -94,7 +94,22 @@
 // CURRENT state, never asked for on the command line (a caller only names
 // WHICH tasks, never which field each one needs):
 //   - route:     current value is null              -> mine (class 24)
-//   - timing:    current value is null              -> mine (class 25)
+//   - timing:    current value is null              -> mine (class 25), OR
+//                current value is a non-null object missing at least one of
+//                its own mined sub-keys ("created"/"closed"/"stage_seconds"/
+//                "awaiting_answer" — mineTiming's own key set) -> mine
+//                (Task #538: widened from the original null-only check.
+//                Every report this widening was written for was finalized
+//                BEFORE Task #478 ever taught report_finalize to mine
+//                "timing.closed" at all, so its stored `timing` carries no
+//                `closed` key whatsoever rather than an explicit null — the
+//                identical "the key was never populated in the first
+//                place" shape `code`/`loc_unmeasured_reason` already has
+//                above, just on a different field. This is not a new
+//                mining path: `mineTimingFor` below is called exactly the
+//                same way for either trigger, and always re-mines the
+//                WHOLE `timing` object fresh from GitLab, never a
+//                key-by-key patch.)
 //   - pipelines: current value is null               -> mine (class 26), OR
 //                current value is an array carrying at least one entry
 //                whose own "seconds" key is explicitly null              (class 5)
@@ -243,11 +258,14 @@
 //                          fallback-free once given). Omitted in ordinary
 //                          use — see this file's own header, "CREDENTIALS".
 //
-// Classified agent-facing, Task #493 -- the Architect's own report-repair
-// tool for the mined-field gap classes GitLab itself can still answer
-// (core/task-close.md); carries the same architect.pat/agent.pat resolution
-// as report-schema-normalize.cjs/the release-checklist scripts; not wired
-// into any CI job. See docs/decisions/tooling-execution-contexts.md.
+// Classified architect-only, Task #547 -- narrowed from agent-facing (Task
+// #493): this is a WRITE-capable report-repair tool for the mined-field gap
+// classes GitLab itself can still answer (core/task-close.md), and must run
+// only from the Architect's own interactive, main-checkout session, never
+// from a dispatched Coder/Reviewer/etc. sub-session's isolated worktree;
+// carries the same architect.pat/agent.pat resolution as
+// report-schema-normalize.cjs/the release-checklist scripts; not wired into
+// any CI job. See docs/decisions/tooling-execution-contexts.md.
 
 'use strict';
 
@@ -304,11 +322,12 @@ function scratchDir() {
   return scratchDirCache;
 }
 const CORRECTION_REASON =
-  "Task #493: re-mined from GitLab (report_finalize's own mining path — resource_label_events / the pipelines " +
-  "API) via tooling/remine-report-fields.cjs, gap classes 5/24/25/26 of Task #481's own table.";
+  "Re-mined from GitLab (report_finalize's own mining path — resource_label_events / the pipelines " +
+  'API) via tooling/remine-report-fields.cjs, repairing a mined field this report was finalized with stale, ' +
+  'unmeasured, or otherwise unrepaired.';
 const CODE_CORRECTION_REASON =
-  'Task #525: re-mined `code` from GitLab via tooling/remine-report-fields.cjs --remine-code, repairing the ' +
-  '#524 `loc_added`/`loc_removed` under-count for a diffs[] entry GitLab itself marked collapsed/too_large — ' +
+  'Re-mined `code` from GitLab via tooling/remine-report-fields.cjs --remine-code, repairing a ' +
+  '`loc_added`/`loc_removed` under-count for a diffs[] entry GitLab itself marked collapsed/too_large — ' +
   "an mr-backed report is re-mined against the MR's own /diffs+/commits (a REAL, non-collapsing count, NOT " +
   'the /repository/compare path report_finalize itself still uses), recovering the true number rather than ' +
   'merely annotating the old one; the rare no-mr report still falls back to /repository/compare and may carry ' +
@@ -323,7 +342,7 @@ const CODE_CORRECTION_REASON =
 // this comment explains why they are built from concatenated fragments
 // instead of one literal that would match itself).
 const USAGE_START_MARKER = '// ' + 'Usage:';
-const USAGE_END_MARKER = 'Classified ' + 'agent-facing';
+const USAGE_END_MARKER = 'Classified ' + 'architect-only';
 
 function usage() {
   const src = fs.readFileSync(__filename, 'utf8');
@@ -355,7 +374,7 @@ function resolveClient(host, secretsDir) {
   }
   throw new Error(
     'no GitLab PAT file found for role "architect" or "agent" — this script deliberately never falls back to ' +
-      'coder.pat or any other role (Task #491: that widening was tried and reverted as a defect)',
+      'coder.pat or any other role (a wider fallback was tried on this project and reverted as a defect)',
   );
 }
 
@@ -368,6 +387,33 @@ function pipelinesNeedsRemining(pipelines) {
   if (pipelines === null || pipelines === undefined) return true;
   if (!Array.isArray(pipelines)) return false; // already schema-invalid in a way this script does not touch
   return pipelines.some((p) => p && Object.prototype.hasOwnProperty.call(p, 'seconds') && p.seconds === null);
+}
+
+// The full set of keys `mineTiming` (report-mining.cjs) itself ever
+// produces on a non-null result — "created" always, "stage_seconds" always
+// (even as an empty object), "awaiting_answer" always, "closed" only when a
+// closedAt was actually available at mining time. Kept local to this
+// script rather than imported from mineTiming's own module: mineTiming is a
+// pure function with no reason to export its own output-key list, and this
+// script's caller already has the freshly-mined VALUE to compare against,
+// never a need to import the shape a second way.
+const TIMING_KEYS = ['created', 'closed', 'stage_seconds', 'awaiting_answer'];
+
+// Task #538: widened from the original "timing === null" check alone. A
+// report finalized before Task #478 taught report_finalize to mine
+// "timing.closed" at all carries a `timing` object with every OTHER key
+// present and complete but no "closed" key whatsoever — non-null, so the
+// original check never reached it (Task #536 repaired one such report,
+// #462, by hand; this project's six remaining ones, #312/#322/#323/#325/
+// #329/#330, are the same shape, found by #536's own closing sweep and
+// named in Task #538). This function is the general form of that same
+// question: "does this report's own `timing` still need a re-mine", never
+// hardcoded to "closed" alone — a future gap in any of mineTiming's own
+// other keys is caught by the identical rule, not a fifth special case.
+function timingNeedsRemining(timing) {
+  if (timing === null || timing === undefined) return true;
+  if (typeof timing !== 'object' || Array.isArray(timing)) return false; // already schema-invalid in a way this script does not touch
+  return TIMING_KEYS.some((k) => !Object.prototype.hasOwnProperty.call(timing, k));
 }
 
 // `code` is deliberately NEVER pre-fetch-detected the way route/timing/
@@ -583,7 +629,7 @@ async function processTask(client, projectId, iid, write, logEntries, logPath, o
     }
   }
 
-  if (report.timing === null || report.timing === undefined) {
+  if (timingNeedsRemining(report.timing)) {
     const timing = await mineTimingFor(client, projectId, iid);
     if (timing === null) {
       skipped.push({ field: 'timing', reason: 'resource_label_events is empty — genuinely unminable' });
@@ -836,8 +882,9 @@ if (require.main === module) {
   // Reachable for testing without spawning a subprocess — same "expose
   // internals only when required, run as a CLI otherwise" shape
   // report-schema-normalize.cjs already uses (its own header comment on
-  // this exact split explains why). `pipelinesNeedsRemining`/`codeUnchanged`
-  // are for the e2e/pure per-field detection logic (the e2e cases in this
+  // this exact split explains why). `pipelinesNeedsRemining`/
+  // `timingNeedsRemining`/`codeUnchanged` are for the e2e/pure per-field
+  // detection logic (the e2e cases in this
   // script's own oracle still spawn a real subprocess for argv parsing,
   // --write's hard-stop behaviour, and the --out/--log files this module
   // scope alone cannot observe). `mineCodeFor`/`resolveClient` are exposed
@@ -846,5 +893,5 @@ if (require.main === module) {
   // rather than re-deriving the identical MR-/diffs+/commits/branch-compare
   // orchestration or the identical architect.pat/agent.pat credential
   // resolution a second time).
-  module.exports = { pipelinesNeedsRemining, codeUnchanged, mineCodeFor, resolveClient };
+  module.exports = { pipelinesNeedsRemining, timingNeedsRemining, codeUnchanged, mineCodeFor, resolveClient };
 }

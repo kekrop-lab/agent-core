@@ -67,16 +67,13 @@ Follow the vendored close procedure (`.claude/task-close.md`) and `.claude/workf
    severity, pipelines, the branch diff against its merge-base with the default branch, status-change
    timings), set `mr`, flip `"draft": false`. Unknown values stay `null` — never invented
    (`manifesto.md` §3).
-4. **Measure and merge this Task's token split, before that finalize call succeeds — or in direct
-   response to its own refusal, if it is attempted first.** Run `tooling/mine-dispatch-tokens.cjs` over
-   the local session transcripts for every dispatch this Task's report recorded, then merge each
-   measured split in with `report_patch_dispatch` — `.claude/task-close.md`'s own "measuring procedure"
-   section names the mechanics, not restated here. `report_finalize` itself refuses to finalize a
-   non-empty `dispatches[]` whose every entry still carries an all-null token split, naming this same
-   miner and patch tool in its own refusal — the one escape is `report_finalize`'s own `tokensUnavailable`
-   reason argument, and it is for a genuinely unmeasurable split only (a rotated-away transcript, a
-   session that crashed before any token accounting was ever written), never a shortcut around running
-   the miner first.
+4. **The token split is no longer something to measure and merge by hand.** `report_finalize` resolves
+   it itself, on the same call — the local dispatch-token-journal first, the local sub-agent transcript
+   directly second, and, only when neither has data, a machine-readable reason it writes itself — never
+   a refusal any more; `.claude/task-close.md`'s own "measuring procedure" section names the mechanics,
+   not restated here. There is no manual `tooling/mine-dispatch-tokens.cjs` run to perform before this
+   step and no `report_patch_dispatch` merge to make afterward — step 3's own `report_finalize` call
+   already covers it.
 5. Run the **blocked-label sweep**, exactly as `.claude/task-close.md` defines it — not restated here.
 6. Close the Task, and only then report the close.
 7. This authorization extends to the close procedure's **parent-issue closure sweep**

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-mined-fields.cjs — `report_correct_mined_fields`
  * (#344, scope item 2): the ONLY way to change a mined field
@@ -87,15 +87,15 @@
 
 'use strict';
 
-const { listNotes, updateNote } = require('./lib/notes.cjs');
+const { listNotes } = require('./lib/notes.cjs');
 const {
   findReportNote,
   validateNonEmptyString,
   validateMinedFieldsCorrection,
   applyMinedFieldsCorrection,
   validateOutcome,
-  renderReportComment,
 } = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
@@ -209,8 +209,11 @@ module.exports = {
       hasOutcome ? { value: outcome === undefined ? null : outcome } : undefined,
     );
 
-    const body = renderReportComment(report);
-    await updateNote(client, ctx.projectId, taskIid, found.note.id, body);
+    // #486: the single validate-then-persist chokepoint.
+    const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
+    if (!persisted.ok) {
+      return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
+    }
     return okResult({ noteId: found.note.id, report, correction: entry });
   }),
 };

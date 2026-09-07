@@ -93,6 +93,31 @@ assertEq(
   ]),
 );
 
+// The contrast agent-core Task #559 names on the record: the OLD
+// self-loop-shaped bounce (status::review -> status::impl -> status::review,
+// used purely to shed handoff::done, with no genuine rework behind it) is
+// legal per tooling/check-status-transitions.cjs's own ALLOWED_TRANSITIONS
+// table (review -> impl is a real edge), so that checker reports it clean —
+// but it still POLLUTES the mined route with a spurious "impl" segment that
+// carries no round behind it, exactly the property #559's own chosen answer
+// (accepting the handoff at the close instead) avoids entirely. Kept as a
+// fixture so this is a measurement, not only a paragraph in the Task's own
+// text.
+assertEq(
+  'route: agent-core Task #559 contrast -- the old review->impl->review bounce pollutes the route with a bare impl segment',
+  ['review', 'impl', 'review'],
+  rm.mineRoute([
+    { action: 'add', label: { name: 'status::review' }, created_at: '2026-09-01T12:00:00.000Z' },
+    { action: 'add', label: { name: 'handoff::done' }, created_at: '2026-09-01T12:01:00.000Z' },
+    { action: 'add', label: { name: 'status::impl' }, created_at: '2026-09-01T12:02:00.000Z' },
+    { action: 'remove', label: { name: 'status::review' }, created_at: '2026-09-01T12:02:00.000Z' },
+    { action: 'remove', label: { name: 'handoff::done' }, created_at: '2026-09-01T12:02:00.000Z' },
+    { action: 'add', label: { name: 'status::review' }, created_at: '2026-09-01T12:03:00.000Z' },
+    { action: 'remove', label: { name: 'status::impl' }, created_at: '2026-09-01T12:03:00.000Z' },
+    { action: 'add', label: { name: 'handoff::done' }, created_at: '2026-09-01T12:04:00.000Z' },
+  ]),
+);
+
 // ===== mineTiming =====
 
 assertEq('timing: empty feed -> null', null, rm.mineTiming([]));
@@ -173,12 +198,64 @@ assertEq(
   rm.mineReviewQaRounds([], [{ role: 'coder', kind: 'initial', started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:10:00.000Z' }], 'reviewer'),
 );
 
+// agent-core Task #558: the exclusion is keyed on
+// report-schema.cjs's shared isGuessedBoundEntry predicate now, never a
+// re-derived check here — see that function's own header for the two
+// guessed-bound shapes it recognizes.
 assertEq(
-  'review-qa: an autoClosed-only dispatch of the role -> null, not a zero-length round',
+  'review-qa: a finalizeUpperBound dispatch of the role -> null, not a guessed-bound round',
   null,
   rm.mineReviewQaRounds(
     [],
-    [{ role: 'reviewer', kind: 'initial', started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:00:00.000Z', autoClosed: true }],
+    [
+      {
+        role: 'reviewer',
+        kind: 'initial',
+        started: '2026-01-01T00:00:00.000Z',
+        ended: '2026-01-01T00:05:00.000Z',
+        autoClosed: true,
+        finalizeUpperBound: true,
+      },
+    ],
+    'reviewer',
+  ),
+);
+
+// rework r1 (Reviewer-caught, Blocker): the LEGACY zero-length shape — an
+// entry predating "finalizeUpperBound" entirely (autoClosed: true,
+// ended === started, NO finalizeUpperBound key at all) — the ONLY shape
+// every report finalized before this Task could ever carry. This is the
+// exact case the original fix's "finalizeUpperBound !== true" filter
+// silently stopped excluding (undefined !== true -> true -> included),
+// reinterpreting an already-finalized report's stored history as a live
+// round it never was. This case would have FAILED before this rework.
+assertEq(
+  'review-qa: a LEGACY zero-length autoClosed dispatch (no finalizeUpperBound key) -> null, not a guessed-bound round',
+  null,
+  rm.mineReviewQaRounds(
+    [],
+    [
+      {
+        role: 'reviewer',
+        kind: 'initial',
+        started: '2026-01-01T00:00:00.000Z',
+        ended: '2026-01-01T00:00:00.000Z',
+        autoClosed: true,
+      },
+    ],
+    'reviewer',
+  ),
+);
+
+// #558: the OTHER autoClosed shape — closed because the NEXT round opened
+// (tools/lib/report-schema.cjs's autoCloseOpenWindowsForNewRound) — is a
+// REAL, measured round and must still count, unlike either shape above.
+assertEq(
+  'review-qa: an autoClosed-but-not-finalizeUpperBound dispatch of the role still counts as a real round',
+  [{ round: 1, threads: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }],
+  rm.mineReviewQaRounds(
+    [],
+    [{ role: 'reviewer', kind: 'initial', started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:05:00.000Z', autoClosed: true }],
     'reviewer',
   ),
 );

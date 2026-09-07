@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
  * of `core/task-close.md`'s two-beat scheme (#302 gap 1). Patches ONE
@@ -73,6 +73,33 @@
  * `close` key at all) is unaffected and still applies normally to an
  * already-closed entry, exactly as before.
  *
+ * "closeDelayed" — READABLE AS UNRELIABLE, NEVER EDITABLE (#485, superseding
+ * #484's narrower "outageDelayed", the Architect's own decision on that
+ * Task, taken before dispatch). A late close inflates the honestly
+ * server-stamped `ended` with the delay itself, not real work — an MCP
+ * channel outage (measured live at up to ~25 minutes of downtime standing in
+ * for ~4 minutes of actual work) is one cause; the orchestrator simply not
+ * closing the window promptly because it was busy on a sibling Task is
+ * another, with no visible channel problem at all and the identical
+ * corruption on the report (measured on #484's OWN report: a 75-minute
+ * window against a measured 151814 ms/~2.5-minute sub-session, channel
+ * healthy throughout). #349's guarantee is NOT reopened to fix this: `ended`
+ * still stays a value only this server's own clock ever writes. Instead, a
+ * `close: true` call may ALSO carry `closeDelayed`, an object naming the
+ * CAUSE (`cause`, one of `channel-outage`/`orchestrator-delay`/`other`) plus
+ * a mandatory non-empty `reason`, persisted onto the entry so a consumer can
+ * exclude that window from duration statistics instead of averaging a lie —
+ * modeled explicitly on the same TWO existing shapes #484's narrower version
+ * already used (`autoClosed`'s additive-and-optional-on-the-entry carrying,
+ * a fact about HOW the window closed, never a duration itself; and
+ * `tokensUnavailable`'s caller-asserted-reason-string carrying, #479 — never
+ * inferred by this server, never silent), plus a third, `validateOutcome`'s
+ * own `{value, ...}` shape for the closed-set `cause`. See
+ * `tools/lib/report-schema.cjs`'s own `validateDispatchPatch` header for the
+ * full decision record, including why it is accepted ONLY alongside
+ * `close: true` in the same call, and `docs/decisions/task-close.md` for why
+ * #484's narrower spelling did not survive contact.
+ *
  * Architect-only — see report-open.cjs's header for the permission-matrix
  * reasoning; this tool sits in the exact same family as report_open/
  * report_append_dispatch/report_finalize.
@@ -80,15 +107,16 @@
 
 'use strict';
 
-const { listNotes, updateNote } = require('./lib/notes.cjs');
+const { listNotes } = require('./lib/notes.cjs');
 const {
   findReportNote,
   validateDispatchPatch,
   validateEndedNotBeforeStarted,
   applyDispatchPatch,
   nowIso,
-  renderReportComment,
+  CLOSE_DELAYED_CAUSES,
 } = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
@@ -99,14 +127,21 @@ module.exports = {
     'role/kind/model/started/seq, which stay exactly as report_append_dispatch first recorded them live. ' +
     'The window is closed by passing "close: true" — this server stamps the actual "ended" timestamp ' +
     'itself, from its own clock, the instant this call is handled; "ended" is never accepted as caller ' +
-    'input at all (#349). Refuses an unknown seq, a patch carrying any key other than "close" or the six ' +
-    'token-split fields (role/kind/model/started/ended/seq included — "ended" specifically, since it is ' +
-    'never caller input any more), a patch that sets neither "close: true" nor a full token split, a ' +
-    'partial token split, a tokens value that does not equal input+output+cache_read+cache_write, a ' +
-    'cache_write_1h greater than cache_write, or "close: true" at all once the entry already carries a ' +
-    'non-null "ended" (naming the existing value): a closed window is never reopened or moved by a later ' +
-    'patch. "started" itself stays permanently uncorrectable — see this file\'s own header for why that is ' +
-    'still coherent now that neither tool ever accepts a caller-supplied timestamp at all.',
+    'input at all (#349). A "close: true" call may ALSO carry "closeDelayed", an object naming the CAUSE ' +
+    `a close was late (${JSON.stringify(CLOSE_DELAYED_CAUSES)}) plus a mandatory non-empty "reason" ` +
+    '(#485, superseding the narrower "outageDelayed" string) — never a timestamp, never accepted without ' +
+    '"close: true" in the same call, and "started"/"ended" stay exactly as server-stamped either way: this ' +
+    'marker makes the resulting window READABLE AS UNRELIABLE, it never makes it editable. Refuses an ' +
+    'unknown seq, a patch carrying any key other than "close", "closeDelayed" or the six token-split fields ' +
+    '(role/kind/model/started/ended/seq included — "ended" specifically, since it is never caller input any ' +
+    'more), a patch that sets neither "close: true" nor a full token split, "closeDelayed" without "close: ' +
+    'true" in the same call, a "closeDelayed" with an unrecognized "cause", a missing/blank "reason", or an ' +
+    'unknown key inside "closeDelayed" itself, a partial token split, a tokens value that does not equal ' +
+    'input+output+cache_read+cache_write, a cache_write_1h greater than cache_write, or "close: true" at ' +
+    'all once the entry already carries a non-null "ended" (naming the existing value): a closed window is ' +
+    'never reopened or moved by a later patch. "started" itself stays permanently uncorrectable — see this ' +
+    'file\'s own header for why that is still coherent now that neither tool ever accepts a caller-supplied ' +
+    'timestamp at all.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -118,6 +153,19 @@ module.exports = {
           // #349: a REQUEST, never a timestamp — this server stamps "ended"
           // itself, from its own clock, only when this is exactly `true`.
           close: { type: 'boolean' },
+          // #485 (superseding #484's plain "outageDelayed" string): a
+          // caller-asserted claim about CIRCUMSTANCE (why THIS close is
+          // delayed, and of what CAUSE), never a timestamp — accepted only
+          // together with "close: true" in the same call. See this file's
+          // own header.
+          closeDelayed: {
+            type: ['object', 'null'],
+            properties: {
+              cause: { type: 'string', enum: CLOSE_DELAYED_CAUSES },
+              reason: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
           // Flat, directly on the patch — never nested under a `tokens`
           // sub-object — matching the persisted entry shape exactly. All six
           // absent/null together is accepted (a patch that only closes the
@@ -214,8 +262,11 @@ module.exports = {
     patchedDispatches[index] = applyDispatchPatch(patchedDispatches[index], patch, endedToApply);
     report.dispatches = patchedDispatches;
 
-    const body = renderReportComment(report);
-    await updateNote(client, ctx.projectId, taskIid, found.note.id, body);
+    // #486: the single validate-then-persist chokepoint.
+    const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
+    if (!persisted.ok) {
+      return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
+    }
     return okResult({ noteId: found.note.id, report });
   }),
 };

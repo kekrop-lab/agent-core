@@ -229,6 +229,12 @@ process.env.MCP_GITLAB_HOST = 'http://127.0.0.1:1';
 process.env.MCP_GITLAB_PROJECT_ID = '1';
 process.env.MCP_GITLAB_ROLE = 'architect';
 process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+// Task #540: point report_finalize's own token-split resolution at a
+// directory that never exists, so it never scans this machine's real
+// "~/.claude/projects" transcript history — this file's own fixtures never
+// intend to exercise that (tools/lib/token-split-resolve.cjs's own
+// MCP_GITLAB_CLAUDE_PROJECTS_DIR override).
+process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
 const reportFinalize = loadTool('report-finalize.cjs');
 const { validateAuthoredTextCorrection } = loadTool('lib/report-schema.cjs');

@@ -31,10 +31,11 @@
  *   script            - the file's own repo-relative path, e.g.
  *                        "tooling/merge-gate-legs.sh" (string)
  *   executionContext  - for a "tooling/*.sh"/"tooling/*.cjs" entry: one of
- *                        the five bucket words #445's own marker format
- *                        uses ("human-only", "agent-facing", "ci-only",
- *                        "hybrid", "vendoring-engine") — READ FROM the
- *                        file's own `Classified <bucket>, Task #<iid> —
+ *                        the six bucket words #445's own marker format uses
+ *                        (widened by Task #547's `architect-only` addition)
+ *                        ("human-only", "agent-facing", "ci-only", "hybrid",
+ *                        "vendoring-engine", "architect-only") — READ FROM
+ *                        the file's own `Classified <bucket>, Task #<iid> —
  *                        ...` header marker, never re-derived or
  *                        hand-transcribed; this script cross-checks it
  *                        against that marker on every run (see "WHY THE
@@ -99,7 +100,7 @@
  * file's own header for the identical, deliberately narrow pattern
  * `docs/decisions/tooling-execution-contexts.md` already documents and
  * verified (`Classified (human-only|agent-facing|ci-only|hybrid|
- * vendoring-engine)`) and fails the run the instant the live marker and the
+ * vendoring-engine|architect-only)`) and fails the run the instant the live marker and the
  * declared `executionContext` disagree — the header is authoritative, this
  * declaration is a derivative, exactly as that decision record states for
  * #445's own table. This is deliberately the SAME strict pattern, not a bare
@@ -773,7 +774,7 @@ function parseManifest(rawText) {
  * ---------------------------------------------------------------------- */
 
 const SCHEMA_KEYS = ['script', 'executionContext', 'endpoints', 'credential', 'reasonKind', 'reason', 'trackedBy'];
-const MARKER_CONTEXTS = ['human-only', 'agent-facing', 'ci-only', 'hybrid', 'vendoring-engine'];
+const MARKER_CONTEXTS = ['human-only', 'agent-facing', 'ci-only', 'hybrid', 'vendoring-engine', 'architect-only'];
 const SCRIPTS_DIR_CONTEXT = 'ci-only-by-directory';
 const REASON_KINDS = ['no-tool-possible', 'no-tool-yet'];
 
@@ -852,7 +853,7 @@ function endpointMissing(endpoint, text) {
  * Classified-marker cross-check (tooling/ entries only).
  * ---------------------------------------------------------------------- */
 
-const CLASSIFIED_RE = /Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine)/;
+const CLASSIFIED_RE = /Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)/;
 
 function liveClassifiedBucket(text) {
   const m = text.match(CLASSIFIED_RE);

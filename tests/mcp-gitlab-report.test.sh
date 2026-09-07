@@ -318,7 +318,14 @@ const commentUpdate = loadTool('comment-update.cjs');
 const commentsList = loadTool('comments-list.cjs');
 
 const { renderQuestion, renderAnswer } = require(path.join(toolsDir, 'lib', 'park-schema.cjs'));
-const { MINED_FIELDS, renderReportComment, validateEndedNotBeforeStarted, sweepOpenDispatchWindows } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
+const {
+  MINED_FIELDS,
+  renderReportComment,
+  validateEndedNotBeforeStarted,
+  sweepOpenDispatchWindows,
+  isGuessedBoundEntry,
+  validateFinalizedCompleteness,
+} = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
 
 // Read the ACTUAL schema file (#321) rather than restating its shape by
 // hand — a schema/validator drift then shows up as a failing assertion
@@ -341,13 +348,19 @@ const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
 // report_finalize/report_correct_mined_fields at all — only
 // scripts/migrate-report-adoption-followups.cjs ever writes it, for exactly
 // the legacy notes it cannot recover — so it can never be a "fields"-argument
-// key either. "tokensUnavailable" (#479) is the same shape once more: it is
-// report_finalize's own named escape argument for the all-null-token-split
-// refusal, never a value the "fields" argument itself may carry.
+// key either. "tokensUnavailable" (#479, write path replaced by Task #540)
+// is the same shape once more: it is an ordinary, non-mined report field
+// report_finalize sets directly (SERVER-COMPUTED only, as of Task #540 —
+// no caller argument of this name exists at all any more), never a value
+// the "fields" argument itself may carry.
 // "assertedFields" (#486) is the same shape yet again: report_finalize's own
 // named escalation-record argument (mapping a field name to {reason} —
 // never the value itself, which lives in that field's own top-level slot),
 // never a key the "fields" argument itself may carry.
+// "notDispatched" (agent-core Task #558) is the same shape once more: it is
+// never written by report_finalize/report_correct_mined_fields at all —
+// only tools/lib/round-boundary.cjs's openRound ever appends to it, at
+// round-open time — so it can never be a "fields"-argument key either.
 const CORE_REPORT_KEYS = [
   'schema',
   'task',
@@ -363,6 +376,8 @@ const CORE_REPORT_KEYS = [
   'legacyAnswersUnrecoverable',
   'tokensUnavailable',
   'assertedFields',
+  'dispatchesUnavailable',
+  'notDispatched',
 ];
 const schemaMinedFieldNames = Object.keys(schema.properties).filter((k) => !CORE_REPORT_KEYS.includes(k));
 
@@ -672,6 +687,15 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // Task #540: report_finalize now resolves an unmeasured dispatches[]
+  // entry's token split itself, via tools/lib/token-split-resolve.cjs,
+  // which by default scans this MACHINE's own real "~/.claude/projects"
+  // history. This file's own fixtures never intend to exercise that real
+  // filesystem at all — point the override at a directory that never
+  // exists, so resolution always and immediately falls through to its own
+  // "neither" outcome rather than scanning real, possibly large, local
+  // transcript history on whatever machine happens to run this test.
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   // ===== Case 1+2 (#513 rework): report_open, then a second report_open on
   // the SAME still-open draft REUSES it rather than refusing — the
@@ -731,6 +755,8 @@ async function main() {
       role: 'coder',
       kind: 'initial',
       model: { family: 'sonnet', id: 'sonnet-9999-never-seen-before' },
+      agent_id: 'agent-new-version',
+      session_id: 'session-new-version',
     },
   });
   assertTrue(
@@ -876,6 +902,43 @@ async function main() {
     JSON.stringify(appendEndedForbidden),
   );
 
+  // ===== New (agent-core Task #551): "agent_id"/"session_id" are REQUIRED
+  // at append time — an otherwise fully valid entry omitting either, or
+  // supplying an empty string for either, is refused outright, naming which
+  // one. Checked LAST in validateDispatchEntry (report-schema.cjs), so an
+  // entry that is ALSO wrong some other way is refused for that more
+  // specific reason first — the three cases below are each valid in every
+  // other respect, isolating this one check.
+  const appendMissingAgentId = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, session_id: 'session-x' },
+  });
+  assertTrue(
+    'append-dispatch-missing-agent-id-refused',
+    appendMissingAgentId.isError === true && /dispatch-entry-agent-id/.test(appendMissingAgentId.content[0].text),
+    JSON.stringify(appendMissingAgentId),
+  );
+
+  const appendMissingSessionId = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-x' },
+  });
+  assertTrue(
+    'append-dispatch-missing-session-id-refused',
+    appendMissingSessionId.isError === true && /dispatch-entry-session-id/.test(appendMissingSessionId.content[0].text),
+    JSON.stringify(appendMissingSessionId),
+  );
+
+  const appendEmptyAgentId = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: '', session_id: 'session-x' },
+  });
+  assertTrue(
+    'append-dispatch-empty-agent-id-refused',
+    appendEmptyAgentId.isError === true && /dispatch-entry-agent-id/.test(appendEmptyAgentId.content[0].text),
+    JSON.stringify(appendEmptyAgentId),
+  );
+
   // ===== Case 1 (cont'd): a fully valid dispatch entry is accepted, and
   // "started" is stamped by THIS SERVER's own clock (#349) — never the
   // caller's — a parseable UTC ISO8601 instant close to "now" at call time.
@@ -886,6 +949,8 @@ async function main() {
       role: 'coder',
       kind: 'initial',
       model: { family: 'sonnet', id: 'sonnet-5' },
+      agent_id: 'agent-valid-dispatch',
+      session_id: 'session-valid-dispatch',
       input: 62, output: 2794, cache_read: 1944877, cache_write: 76625, cache_write_1h: 0, tokens: 2024358,
     },
   });
@@ -919,6 +984,11 @@ async function main() {
       'expected "started" between ' + beforeValidDispatch + ' and ' + afterValidDispatch + ', got ' + validDispatchStartedMs,
     );
     assertTrue('append-dispatch-valid-ended-null', validDispatchEntry.ended === null, JSON.stringify(validDispatchEntry));
+    // agent-core Task #551: the persisted entry carries the caller's own
+    // agent_id/session_id back, verbatim — a round-trip proof, not merely
+    // that the append call itself did not refuse.
+    assertEq('append-dispatch-valid-agent-id-persisted', validDispatchEntry.agent_id, 'agent-valid-dispatch');
+    assertEq('append-dispatch-valid-session-id-persisted', validDispatchEntry.session_id, 'session-valid-dispatch');
     // Close this entry too (#349: same reasoning as newVersionEntry above)
     // so it does not block the finalize flow later in this file.
     const closeValidDispatch = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: validDispatchEntry.seq, patch: { close: true } });
@@ -945,7 +1015,13 @@ async function main() {
   // shape and why it does not itself weaken the "append-dispatch-open-
   // ended-ok" assertion it still records first.
   const { report: reportAfterOpenAppend, entry: openEntry } = await appendDispatchCompat(
-    { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    {
+      role: 'reviewer',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      agent_id: 'agent-open-ended',
+      session_id: 'session-open-ended',
+    },
     'append-dispatch-open-ended-ok',
   );
   const openSeq = openEntry ? openEntry.seq : -1;
@@ -1165,7 +1241,13 @@ async function main() {
   // reasoning as openSeq above: `alreadyClosedSeq` feeds every remaining
   // assertion in this sub-case.
   const { report: reportBeforeAlreadyClosed, entry: alreadyClosedEntry } = await appendDispatchCompat(
-    { role: 'devops', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    {
+      role: 'devops',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      agent_id: 'agent-already-closed',
+      session_id: 'session-already-closed',
+    },
     'append-for-already-closed-ok',
   );
   const alreadyClosedSeq = alreadyClosedEntry ? alreadyClosedEntry.seq : -1;
@@ -1379,12 +1461,16 @@ async function main() {
   );
 
   // ===== Case 5: append_dispatch refuses once already finalized ==========
+  // (an otherwise-valid entry — #551's own agent_id/session_id requirement
+  // must not mask this refusal behind a different one).
   const appendAfterFinalize = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
     entry: {
       role: 'coder',
       kind: 'rework',
       model: { family: 'sonnet', id: 'sonnet-5' },
+      agent_id: 'agent-after-finalize',
+      session_id: 'session-after-finalize',
     },
   });
   assertTrue(
@@ -1828,7 +1914,7 @@ async function main() {
   // inside it (Major + Minor).
   const reviewAppend = await reportAppendDispatch.handler({
     taskIid: FIELDS_TASK_IID,
-    entry: { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    entry: { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-fixture-review', session_id: 'session-fixture-review' },
   });
   assertTrue('fixture-review-append-ok', reviewAppend.isError === false, JSON.stringify(reviewAppend));
   const reviewSeq = JSON.parse(reviewAppend.content[0].text).report.dispatches.slice(-1)[0].seq;
@@ -1843,7 +1929,7 @@ async function main() {
   // by_severity mines as all zero without needing a dedicated fixture note.
   const qaAppend = await reportAppendDispatch.handler({
     taskIid: FIELDS_TASK_IID,
-    entry: { role: 'qa', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    entry: { role: 'qa', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-fixture-qa', session_id: 'session-fixture-qa' },
   });
   assertTrue('fixture-qa-append-ok', qaAppend.isError === false, JSON.stringify(qaAppend));
   const qaSeq = JSON.parse(qaAppend.content[0].text).report.dispatches.slice(-1)[0].seq;
@@ -1955,12 +2041,15 @@ async function main() {
     // agreeing with it.
     fields: wrongCallerFields,
     // This fixture's own reviewer/qa dispatch entries (appended above, to
-    // build the review/qa mining fixture) never carry a real measured
-    // token split -- they exist only to give mineReviewQaRounds a real
-    // window to bucket threads into, never a real Claude Code session.
-    // "tokensUnavailable" is the ONE escape from #479's own all-null-split
-    // refusal, exactly the way a genuinely unmeasurable split would use it.
-    tokensUnavailable: 'test fixture: synthetic reviewer/qa dispatch entries, no real session token usage to measure',
+    // build the review/qa mining fixture) never carry a real measured token
+    // split -- they exist only to give mineReviewQaRounds a real window to
+    // bucket threads into, never a real Claude Code session. Task #540: the
+    // "tokensUnavailable" ARGUMENT is gone -- report_finalize now resolves
+    // (or, finding nothing, explains) the split itself; this call passes
+    // nothing here and still finalizes, with "tokensUnavailable" written by
+    // the server itself (this test's own MCP_GITLAB_CLAUDE_PROJECTS_DIR
+    // override, set above, guarantees no real local transcript ever
+    // matches, so resolution always falls through to its own reason).
   });
   assertTrue('fields-valid-finalize-ok', finalizeFieldsOk.isError === false, JSON.stringify(finalizeFieldsOk));
 
@@ -2381,7 +2470,9 @@ async function main() {
     });
   }
 
-  // ---- Case 22a: exactly one open window -> zeroed, marked, reported ----
+  // ---- Case 22a: exactly one open window -> bounded, marked, reported
+  // (agent-core Task #558: an UPPER BOUND at report_finalize's own clock,
+  // never the pre-#558 zero-length "ended = started" shape).
   const SWEEP_ONE_TASK_IID = 70;
   injectDraftReport(SWEEP_ONE_TASK_IID, [
     {
@@ -2390,6 +2481,7 @@ async function main() {
       input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,
     },
   ]);
+  const beforeSweepOne = Date.now();
   const sweepOneRes = await reportFinalize.handler({
     taskIid: SWEEP_ONE_TASK_IID,
     // #486: "mr: null" without an "outcome" now refuses at the finalized
@@ -2400,22 +2492,32 @@ async function main() {
     followUpsText: 'no follow-ups',
     fields: { route: ['backlog'] },
     // This synthetic single-entry report is injected with an all-null token
-    // split on purpose (it targets the ended/autoClosed sweep, #479 is out
-    // of scope for this case) — the #479 refusal would otherwise fire here
-    // too, since this is this report's only entry.
-    tokensUnavailable: 'test fixture: this synthetic entry never carries a token split',
+    // split on purpose (it targets the ended/autoClosed sweep, token-split
+    // resolution is out of scope for this case) — Task #540: no argument to
+    // pass any more; report_finalize resolves (here, this test's own
+    // MCP_GITLAB_CLAUDE_PROJECTS_DIR isolation guarantees "explains") the
+    // split itself and finalizes regardless.
   });
+  const afterSweepOne = Date.now();
   assertTrue('sweep-one-finalize-ok', sweepOneRes.isError === false, JSON.stringify(sweepOneRes));
   const sweepOneParsed = JSON.parse(sweepOneRes.content[0].text);
   assertEq('sweep-one-zeroed-seqs', JSON.stringify(sweepOneParsed.zeroedSeqs), JSON.stringify([1]));
   const sweepOneEntry = sweepOneParsed.report.dispatches.find((d) => d.seq === 1);
-  assertTrue('sweep-one-ended-equals-started', sweepOneEntry.ended === sweepOneEntry.started, JSON.stringify(sweepOneEntry));
+  // #558: "ended" is now THIS call's own clock (an upper bound), never
+  // equal to "started" — checked as a real, recent timestamp instead.
+  const sweepOneEndedMs = Date.parse(sweepOneEntry.ended);
+  assertTrue(
+    'sweep-one-ended-is-finalize-clock-not-started',
+    sweepOneEntry.ended !== sweepOneEntry.started && sweepOneEndedMs >= beforeSweepOne && sweepOneEndedMs <= afterSweepOne,
+    JSON.stringify(sweepOneEntry),
+  );
   assertTrue('sweep-one-autoclosed-true', sweepOneEntry.autoClosed === true, JSON.stringify(sweepOneEntry));
+  assertTrue('sweep-one-finalize-upper-bound-true', sweepOneEntry.finalizeUpperBound === true, JSON.stringify(sweepOneEntry));
   // draft must actually have flipped — the sweep proceeds TO finalization,
   // it does not merely close the window and stop.
   assertTrue('sweep-one-draft-false', sweepOneParsed.report.draft === false, JSON.stringify(sweepOneParsed.report));
 
-  // ---- Case 22b: several open windows -> all zeroed; an ALREADY-closed
+  // ---- Case 22b: several open windows -> all bounded; an ALREADY-closed
   // entry in the SAME report is left completely untouched (no autoClosed,
   // "ended" unchanged) — the sweep only ever touches a genuinely open entry.
   const SWEEP_MANY_TASK_IID = 71;
@@ -2436,6 +2538,7 @@ async function main() {
       input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,
     },
   ]);
+  const beforeSweepMany = Date.now();
   const sweepManyRes = await reportFinalize.handler({
     taskIid: SWEEP_MANY_TASK_IID,
     // #486: same reason as SWEEP_ONE_TASK_IID above — this report also
@@ -2447,24 +2550,40 @@ async function main() {
     followUpsText: 'no follow-ups',
     fields: { route: ['backlog'] },
   });
+  const afterSweepMany = Date.now();
   assertTrue('sweep-many-finalize-ok', sweepManyRes.isError === false, JSON.stringify(sweepManyRes));
   const sweepManyParsed = JSON.parse(sweepManyRes.content[0].text);
   assertEq('sweep-many-zeroed-seqs', JSON.stringify(sweepManyParsed.zeroedSeqs.slice().sort()), JSON.stringify([1, 3]));
   const sweepManySeq1 = sweepManyParsed.report.dispatches.find((d) => d.seq === 1);
   const sweepManySeq2 = sweepManyParsed.report.dispatches.find((d) => d.seq === 2);
   const sweepManySeq3 = sweepManyParsed.report.dispatches.find((d) => d.seq === 3);
+  const sweepManySeq1EndedMs = Date.parse(sweepManySeq1.ended);
   assertTrue(
-    'sweep-many-seq1-zeroed',
-    sweepManySeq1.ended === sweepManySeq1.started && sweepManySeq1.autoClosed === true,
+    'sweep-many-seq1-bounded',
+    sweepManySeq1.ended !== sweepManySeq1.started &&
+      sweepManySeq1EndedMs >= beforeSweepMany &&
+      sweepManySeq1EndedMs <= afterSweepMany &&
+      sweepManySeq1.autoClosed === true &&
+      sweepManySeq1.finalizeUpperBound === true,
     JSON.stringify(sweepManySeq1),
   );
+  const sweepManySeq3EndedMs = Date.parse(sweepManySeq3.ended);
   assertTrue(
-    'sweep-many-seq3-zeroed',
-    sweepManySeq3.ended === sweepManySeq3.started && sweepManySeq3.autoClosed === true,
+    'sweep-many-seq3-bounded',
+    sweepManySeq3.ended !== sweepManySeq3.started &&
+      sweepManySeq3EndedMs >= beforeSweepMany &&
+      sweepManySeq3EndedMs <= afterSweepMany &&
+      sweepManySeq3.autoClosed === true &&
+      sweepManySeq3.finalizeUpperBound === true,
     JSON.stringify(sweepManySeq3),
   );
   assertEq('sweep-many-seq2-ended-untouched', sweepManySeq2.ended, '2026-01-01T01:05:00.000Z');
   assertTrue('sweep-many-seq2-no-autoclosed', sweepManySeq2.autoClosed === undefined, JSON.stringify(sweepManySeq2));
+  assertTrue(
+    'sweep-many-seq2-no-finalize-upper-bound',
+    sweepManySeq2.finalizeUpperBound === undefined,
+    JSON.stringify(sweepManySeq2),
+  );
 
   // ---- Case 22c (addendum, agent-core Task #75's own draft report shape):
   // a genuinely LEGACY-shaped entry — "model" a bare string rather than
@@ -2492,15 +2611,27 @@ async function main() {
       { seq: 8, role: 'reviewer', kind: 'rework', model: 'opus', started: '2026-08-07T11:58:00.000Z', ended: null, tokens: null },
     ],
   };
+  const beforeLegacySweep = Date.now();
   const legacySweepResult = sweepOpenDispatchWindows(legacySweepInput);
+  const afterLegacySweep = Date.now();
   assertEq('sweep-legacy-zeroed-seqs', JSON.stringify(legacySweepResult.zeroedSeqs), JSON.stringify([8]));
   const sweepLegacyEntry = legacySweepResult.dispatches.find((d) => d.seq === 8);
+  // #558: "ended" is now this call's own clock (an upper bound), never the
+  // pre-#558 "equal to started" zero-length shape.
+  const sweepLegacyEndedMs = Date.parse(sweepLegacyEntry.ended);
   assertTrue(
-    'sweep-legacy-ended-equals-started',
-    sweepLegacyEntry.ended === sweepLegacyEntry.started && sweepLegacyEntry.ended === '2026-08-07T11:58:00.000Z',
+    'sweep-legacy-ended-is-sweep-clock-not-started',
+    sweepLegacyEntry.ended !== sweepLegacyEntry.started &&
+      sweepLegacyEndedMs >= beforeLegacySweep &&
+      sweepLegacyEndedMs <= afterLegacySweep,
     JSON.stringify(sweepLegacyEntry),
   );
   assertTrue('sweep-legacy-autoclosed-true', sweepLegacyEntry.autoClosed === true, JSON.stringify(sweepLegacyEntry));
+  assertTrue(
+    'sweep-legacy-finalize-upper-bound-true',
+    sweepLegacyEntry.finalizeUpperBound === true,
+    JSON.stringify(sweepLegacyEntry),
+  );
   // Every other field on the legacy entry must survive completely
   // untouched — mutation-proof: these go RED if the sweep ever started
   // "upgrading" a legacy entry's shape as a side effect of closing it.
@@ -2516,6 +2647,89 @@ async function main() {
       sweepLegacyEntry.cache_write === undefined &&
       sweepLegacyEntry.cache_write_1h === undefined,
     JSON.stringify(sweepLegacyEntry),
+  );
+
+  // ---- Case 22d (Task #558 rework r1, Reviewer-caught Blockers 1 & 2):
+  // isGuessedBoundEntry — the ONE shared predicate window-usability.cjs,
+  // validateFinalizedCompleteness and report-mining.cjs's mineReviewQaRounds
+  // must all agree on — recognizes BOTH guessed-bound shapes and neither
+  // measured one. Proven directly, as a pure function, the same way
+  // validateEndedNotBeforeStarted above is.
+  const legacyZeroLength = { role: 'reviewer', started: 'T', ended: 'T', autoClosed: true };
+  const currentUpperBound = { role: 'reviewer', started: 'T', ended: 'T2', autoClosed: true, finalizeUpperBound: true };
+  const realAutoClosedNextRound = { role: 'reviewer', started: 'T', ended: 'T2', autoClosed: true };
+  const explicitlyClosed = { role: 'reviewer', started: 'T', ended: 'T2' };
+  assertTrue(
+    'is-guessed-bound-legacy-zero-length-true',
+    isGuessedBoundEntry(legacyZeroLength) === true,
+    JSON.stringify(legacyZeroLength),
+  );
+  assertTrue(
+    'is-guessed-bound-current-finalize-upper-bound-true',
+    isGuessedBoundEntry(currentUpperBound) === true,
+    JSON.stringify(currentUpperBound),
+  );
+  assertTrue(
+    'is-guessed-bound-real-autoclosed-next-round-false',
+    isGuessedBoundEntry(realAutoClosedNextRound) === false,
+    JSON.stringify(realAutoClosedNextRound),
+  );
+  assertTrue(
+    'is-guessed-bound-explicitly-closed-false',
+    isGuessedBoundEntry(explicitlyClosed) === false,
+    JSON.stringify(explicitlyClosed),
+  );
+
+  // ---- Case 22e (Task #558 rework r1, Reviewer-caught Blocker 2): the
+  // SAME legacy shape proven against validateFinalizedCompleteness's own
+  // "review may be null only when dispatches[] carries no live entry for
+  // that role" rule — this is the exact function the Reviewer's second
+  // Blocker thread named (hasLiveDispatchFor, report-schema.cjs:2162). An
+  // already-finalized report carrying ONLY a legacy zero-length "reviewer"
+  // entry and review:null must still pass — unmodified historical data
+  // must never start refusing to close over a schema change.
+  const legacyReportReviewNull = {
+    task: 1,
+    issue: null,
+    branch: 'task/1-legacy',
+    mr: 900001,
+    route: ['impl'],
+    timing: { created: '2026-01-01T00:00:00.000Z' },
+    dispatches: [
+      {
+        seq: 1, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+        started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:00:00.000Z', autoClosed: true,
+        input: 1, output: 1, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 2,
+      },
+    ],
+    review: null,
+    qa: null,
+    pipelines: [],
+    code: { commits: 1, files_changed: 1, loc_added: 1, loc_removed: 0, modules: [], tests_added: 0 },
+  };
+  const legacyCompleteness = validateFinalizedCompleteness(legacyReportReviewNull);
+  assertTrue(
+    'legacy-report-review-null-still-passes-completeness',
+    legacyCompleteness.ok === true,
+    JSON.stringify(legacyCompleteness),
+  );
+  // Contrast: the SAME shape, but the "reviewer" entry is a REAL
+  // autoClosed-next-round window (not a guess) — review:null must now
+  // refuse, exactly as it always did for a genuinely live dispatch.
+  const liveReportReviewNull = Object.assign({}, legacyReportReviewNull, {
+    dispatches: [
+      {
+        seq: 1, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+        started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:05:00.000Z', autoClosed: true,
+        input: 1, output: 1, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 2,
+      },
+    ],
+  });
+  const liveCompleteness = validateFinalizedCompleteness(liveReportReviewNull);
+  assertTrue(
+    'live-report-review-null-still-refused',
+    liveCompleteness.ok === false && liveCompleteness.rule === 'finalized-review-null',
+    JSON.stringify(liveCompleteness),
   );
 
   // #486's own positive proof, using this exact legacy shape: a document
@@ -2539,7 +2753,6 @@ async function main() {
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
     fields: { route: ['backlog'] },
-    tokensUnavailable: 'test fixture: this synthetic legacy entry never carries a token split',
   });
   assertTrue(
     'sweep-legacy-finalize-now-refused-by-schema',
@@ -2577,7 +2790,7 @@ async function main() {
   // entry's window closed.
   const orphanAppend = await reportAppendDispatch.handler({
     taskIid: ORPHAN_TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-orphan-1', session_id: 'session-orphan-1' },
   });
   assertTrue('orphan-append-before-crash-ok', orphanAppend.isError === false, JSON.stringify(orphanAppend));
   const orphanAfterAppend = JSON.parse((await reportGet.handler({ taskIid: ORPHAN_TASK_IID })).content[0].text).report;
@@ -2647,7 +2860,7 @@ async function main() {
   }
   const orphanAppend2 = await reportAppendDispatch.handler({
     taskIid: ORPHAN_TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-orphan-2', session_id: 'session-orphan-2' },
   });
   assertTrue('orphan-append-2-ok', orphanAppend2.isError === false, JSON.stringify(orphanAppend2));
   const orphanAfterAppend2 = JSON.parse((await reportGet.handler({ taskIid: ORPHAN_TASK_IID })).content[0].text).report;
@@ -2665,11 +2878,10 @@ async function main() {
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
     fields: { route: ['backlog'] },
-    // Neither dispatch entry above carries a token split — #479 refuses a
-    // non-empty dispatches[] whose every entry is all-null unless this
-    // escape is given; this fixture's own dispatch entries are deliberately
-    // minimal (only role/kind/model), so the escape is the honest answer.
-    tokensUnavailable: 'test fixture: these synthetic dispatch entries never carry a token split',
+    // Neither dispatch entry above carries a token split — Task #540: no
+    // argument to pass any more; report_finalize resolves (here, isolated
+    // by this test's own MCP_GITLAB_CLAUDE_PROJECTS_DIR, "explains") the
+    // split itself and finalizes regardless.
   });
   assertTrue('orphan-finalize-ok', orphanFinalize.isError === false, JSON.stringify(orphanFinalize));
   if (orphanFinalize.isError === false) {
@@ -2719,7 +2931,9 @@ async function main() {
       'report_finalize sweeping (never refusing) a still-open dispatches[] window at finalize time — one ' +
       'open window, several in one report (with an already-closed sibling left untouched), none open at ' +
       'all, and a genuinely legacy-shaped entry (agent-core Task #75\'s own draft shape) — each marked ' +
-      '"autoClosed": true and reported via the tool\'s own "zeroedSeqs", with report_patch_dispatch still ' +
+      '"autoClosed": true + "finalizeUpperBound": true (agent-core Task #558: a real upper bound at this ' +
+      'call\'s own clock, never the pre-#558 zero-length "ended = started" shape) and reported via the ' +
+      'tool\'s own "zeroedSeqs", with report_patch_dispatch still ' +
       'refusing a caller-supplied "autoClosed" key (#352), and report_open (#513) REUSING an existing OPEN ' +
       'draft rather than refusing — same note id, dispatches[] preserved, branch/issue refreshed to the ' +
       'redo\'s own values, observably marked "reused": true — while still refusing outright once a report is ' +

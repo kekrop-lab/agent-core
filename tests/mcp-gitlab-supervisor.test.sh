@@ -108,6 +108,33 @@
 #      no backgrounding needed — an OOM is fast and deterministic, unlike
 #      scenario 7's deliberately long-lived child) and a `report.*.json`
 #      file is asserted to exist in the log directory afterward.
+#   9. TASK #553 — THE HEARTBEAT ACTUALLY APPEARS, AND ACTUALLY STOPS ON AN
+#      ABRUPT KILL, RATHER THAN BEING ASSERTED FROM READING THE SOURCE.
+#      `MCP_GITLAB_SUPERVISOR_HEARTBEAT_INTERVAL_MS` (test-only, see
+#      supervisor.cjs's own header) is set to a few hundred milliseconds —
+#      waiting out the real 5-minute production interval is not a
+#      reasonable oracle budget. The wrapper is started BACKGROUNDED
+#      (`&`, same shape as scenario 7's own hold-open case) against the
+#      `hold-open` fixture so it stays alive long enough to accumulate
+#      several heartbeat lines; once at least two are on disk, this
+#      supervisor's OWN process (not its child) is killed via a small
+#      Node one-liner calling `process.kill(pid, 'SIGKILL')` — the
+#      documented cross-platform shape that IS a real, unblockable SIGKILL
+#      on Linux (this project's own CI image) and IS Node's own forceful,
+#      abrupt, TerminateProcess-equivalent kill on Windows (Node's own
+#      docs: "the signal argument will be ignored, and the process will be
+#      killed forcefully and abruptly (similar to 'SIGKILL')") — the same
+#      failure shape this Task's own origin incident names, without this
+#      file needing a platform-specific `taskkill`/`kill -9` branch at all.
+#      After the kill, this test waits comfortably longer than the
+#      (short, overridden) heartbeat interval and asserts the log file's
+#      OWN byte length never grows again — the heartbeat genuinely stopped,
+#      it did not merely slow down — and that no "child exited" or "failed
+#      to spawn" line EVER appears: this supervisor process died before it
+#      could log its own end, which is exactly the "identifiable by a
+#      heartbeat that stops, rather than by the absence of any record"
+#      shape this Task's own "Done when" describes, proven against the
+#      real file on disk rather than reasoned about from the source.
 #
 # Usage: sh tests/mcp-gitlab-supervisor.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -591,9 +618,130 @@ else
   FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
+# =====================================================================
+# 9. TASK #553 — the heartbeat actually appears, and actually stops on an
+#    abrupt kill. See this file's own header, scenario 9, for the full
+#    rationale (including why a small `process.kill(pid, 'SIGKILL')` Node
+#    one-liner is the cross-platform stand-in for a real, unblockable kill
+#    on this project's own Linux CI image AND for Windows's own forceful,
+#    TerminateProcess-equivalent kill Node's own docs describe).
+# =====================================================================
+HEARTBEAT_LOG_DIR="$WORK_DIR/heartbeat-logs"
+mkdir -p "$HEARTBEAT_LOG_DIR"
+HEARTBEAT_LOG_FILE="$HEARTBEAT_LOG_DIR/coder-supervisor.log"
+
+# hold-open, same fixture as scenario 7: stays alive on its own long enough
+# for several short-interval heartbeats to land, and for this test to still
+# kill the SUPERVISOR (never this fixture child directly) while it is alive.
+MCP_GITLAB_ROLE=coder \
+MCP_GITLAB_LOG_DIR="$HEARTBEAT_LOG_DIR" \
+MCP_GITLAB_SUPERVISOR_CHILD_PATH="$WORK_DIR/fixture-child.cjs" \
+FIXTURE_MODE=hold-open \
+FIXTURE_HOLD_OPEN_MS=3000 \
+MCP_GITLAB_SUPERVISOR_HEARTBEAT_INTERVAL_MS=200 \
+  node "$SUPERVISOR" </dev/null >/dev/null 2>"$WORK_DIR/heartbeat-stderr.txt" &
+HEARTBEAT_SUPERVISOR_JOB_PID=$!
+
+# NOTE: the kill target below is read back from the log's own
+# "supervisor_pid=" field, NEVER from `$!` above. On a Git-Bash/MSYS shell
+# (this project's own Windows dev loop), `$!` names the shell's own job-
+# control pid for the background job, which is NOT the same number as the
+# native Windows pid the supervisor process itself reports via
+# `process.pid` — sending a signal to the WRONG one either misses entirely
+# or hits an unrelated process, silently making this scenario prove
+# nothing. Reading "supervisor_pid=" back out of the log this same process
+# already wrote is the one value guaranteed to name the real process,
+# identically on Linux (this project's own CI image) and on Windows.
+HEARTBEAT_REAL_PID=""
+HEARTBEAT_PID_POLL=0
+while [ "$HEARTBEAT_PID_POLL" -lt 20 ]; do
+  HEARTBEAT_REAL_PID=$(grep '\[supervisor\] starting' "$HEARTBEAT_LOG_FILE" 2>/dev/null | sed -n 's/.*supervisor_pid=\([0-9]*\).*/\1/p' | head -n1)
+  [ -n "$HEARTBEAT_REAL_PID" ] && break
+  sleep 0.2
+  HEARTBEAT_PID_POLL=$((HEARTBEAT_PID_POLL + 1))
+done
+
+# Poll for at least two heartbeat lines, bounded (20 * 0.2s = 4s ceiling —
+# comfortably more than enough at a 200ms interval) rather than a fixed
+# sleep, so this assertion is driven by the log's own content, not a guess
+# about scheduling jitter on a loaded CI runner.
+HEARTBEAT_COUNT_BEFORE_KILL=0
+HEARTBEAT_POLL=0
+while [ "$HEARTBEAT_POLL" -lt 20 ]; do
+  HEARTBEAT_COUNT_BEFORE_KILL=$(grep -c '\[supervisor\] heartbeat' "$HEARTBEAT_LOG_FILE" 2>/dev/null || true)
+  [ -z "$HEARTBEAT_COUNT_BEFORE_KILL" ] && HEARTBEAT_COUNT_BEFORE_KILL=0
+  if [ "$HEARTBEAT_COUNT_BEFORE_KILL" -ge 2 ]; then
+    break
+  fi
+  sleep 0.2
+  HEARTBEAT_POLL=$((HEARTBEAT_POLL + 1))
+done
+
+if [ "$HEARTBEAT_COUNT_BEFORE_KILL" -ge 2 ]; then
+  echo "PASS heartbeat-lines-actually-appear-at-the-configured-interval ($HEARTBEAT_COUNT_BEFORE_KILL line(s) before kill)"
+else
+  echo "FAIL heartbeat-lines-actually-appear-at-the-configured-interval: only $HEARTBEAT_COUNT_BEFORE_KILL line(s) after polling"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+if [ -z "$HEARTBEAT_REAL_PID" ]; then
+  echo "FAIL heartbeat-real-pid-resolved-from-log: no supervisor_pid= found in $HEARTBEAT_LOG_FILE — cannot target the kill, scenario aborted"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# THE KILL ITSELF — this supervisor's own process (the REAL pid read back
+# from its own log, never `$!` — see the comment above), not its child. See
+# this file's own header, scenario 9, for why this one call is the correct
+# cross-platform stand-in for both a real SIGKILL and a Windows
+# TerminateProcess-shaped tree kill.
+if [ -n "$HEARTBEAT_REAL_PID" ]; then
+  node -e "try { process.kill(Number(process.argv[1]), 'SIGKILL'); } catch { /* already gone */ }" "$HEARTBEAT_REAL_PID"
+fi
+
+# Measured AFTER the kill, at two points a full interval-multiple apart,
+# rather than compared against the pre-kill size directly: a heartbeat tick
+# already in flight the instant the kill signal lands (scheduling jitter,
+# or the kill itself taking a moment to actually land on Windows) can add
+# exactly one more line — that is not the process surviving, it is the
+# last tick that was already queued. What proves the heartbeat GENUINELY
+# stopped, rather than merely raced the kill once, is that the log stops
+# growing ACROSS a settled window well after that: two full seconds
+# (ten intervals' worth) with zero growth between them.
+sleep 0.5
+HEARTBEAT_SIZE_SETTLED_A=$(wc -c < "$HEARTBEAT_LOG_FILE" 2>/dev/null | tr -d ' ')
+[ -z "$HEARTBEAT_SIZE_SETTLED_A" ] && HEARTBEAT_SIZE_SETTLED_A=0
+sleep 2
+HEARTBEAT_SIZE_SETTLED_B=$(wc -c < "$HEARTBEAT_LOG_FILE" 2>/dev/null | tr -d ' ')
+[ -z "$HEARTBEAT_SIZE_SETTLED_B" ] && HEARTBEAT_SIZE_SETTLED_B=0
+
+if [ "$HEARTBEAT_SIZE_SETTLED_B" -eq "$HEARTBEAT_SIZE_SETTLED_A" ]; then
+  echo "PASS heartbeat-genuinely-stops-after-an-abrupt-kill-no-further-growth (log settled at $HEARTBEAT_SIZE_SETTLED_B bytes)"
+else
+  echo "FAIL heartbeat-genuinely-stops-after-an-abrupt-kill-no-further-growth: log grew from $HEARTBEAT_SIZE_SETTLED_A to $HEARTBEAT_SIZE_SETTLED_B bytes across a settled 2s window after the kill"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# The differential proof this Task's own "Done when" asks for: the log
+# never gained a "child exited" (a clean/graceful stop) or "failed to spawn"
+# line at all — this supervisor died before it could log its own end, which
+# is exactly what makes the stopped heartbeat, on its own, the evidence of
+# an ABRUPT kill rather than an ordinary shutdown.
+if ! grep -q '\[supervisor\] child exited' "$HEARTBEAT_LOG_FILE" 2>/dev/null && ! grep -q '\[supervisor\] failed to spawn' "$HEARTBEAT_LOG_FILE" 2>/dev/null; then
+  echo "PASS heartbeat-stop-is-the-ONLY-evidence-no-exit-line-was-ever-written"
+else
+  echo "FAIL heartbeat-stop-is-the-ONLY-evidence-no-exit-line-was-ever-written: an exit/spawn-failure line was found, this scenario proves nothing"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# Cleanup: the supervisor is already gone; its orphaned fixture child exits
+# on its own at FIXTURE_HOLD_OPEN_MS. `wait` here just reaps the shell's own
+# background job record without blocking (the supervisor process itself no
+# longer exists).
+wait "$HEARTBEAT_SUPERVISOR_JOB_PID" 2>/dev/null || true
+
 if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAIL: $FAIL_COUNT supervisor.cjs case(s) failed (see PASS/FAIL lines above)" >&2
   exit 1
 fi
 
-echo "OK: supervisor.cjs stdio pass-through + exit-code/signal capture + secret redaction + logging-failure-never-crashes + timestamped/pid-paired lines + crash-report generation/redaction + startup-time redaction sweep (discriminating) + genuine-OOM report generation all passed"
+echo "OK: supervisor.cjs stdio pass-through + exit-code/signal capture + secret redaction + logging-failure-never-crashes + timestamped/pid-paired lines + crash-report generation/redaction + startup-time redaction sweep (discriminating) + genuine-OOM report generation + heartbeat appears and genuinely stops on an abrupt kill all passed"

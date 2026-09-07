@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-dispatch-entry.cjs — `report_correct_dispatch_entry`
  * (agent-core Task #470): the ONLY way to change a `dispatches[]` entry's
@@ -70,15 +70,15 @@
 
 'use strict';
 
-const { listNotes, updateNote } = require('./lib/notes.cjs');
+const { listNotes } = require('./lib/notes.cjs');
 const {
   findReportNote,
   validateNonEmptyString,
   validateDispatchEntryCorrectionFields,
   dispatchEntryCorrectionIsNoop,
   applyDispatchEntryCorrection,
-  renderReportComment,
 } = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 
 module.exports = {
@@ -163,8 +163,11 @@ module.exports = {
 
     const { report: correctedReport, entry } = applyDispatchEntryCorrection(report, seq, index, fields, reason);
 
-    const body = renderReportComment(correctedReport);
-    await updateNote(client, ctx.projectId, taskIid, found.note.id, body);
+    // #486: the single validate-then-persist chokepoint.
+    const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, correctedReport);
+    if (!persisted.ok) {
+      return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
+    }
     return okResult({ noteId: found.note.id, report: correctedReport, correction: entry });
   }),
 };

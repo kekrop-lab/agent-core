@@ -1,9 +1,9 @@
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "kekrop-task-report/1",
   "title": "kekrop-task-report/1 — Task execution report",
-  "description": "The fenced JSON block a Task's execution-report comment carries, as core/task-close.md documents. Ships alongside tooling/mcp-gitlab/server.cjs (#254) so the shape is defined once, in one file, rather than re-derived from prose in every consumer of the report. Hand-validated by tooling/mcp-gitlab/tools/lib/report-schema.cjs, not by a JSON Schema engine (this repository takes no runtime dependency, including a JSON Schema validator) — this document is the single source both that module and any external mining tool are kept consistent with.",
+  "description": "The fenced JSON block a Task's execution-report comment carries, as core/task-close.md documents. Ships alongside tooling/mcp-gitlab/server.cjs (#254) so the shape is defined once, in one file, rather than re-derived from prose in every consumer of the report. RUNTIME-ENFORCED (agent-core Task #486): this file IS the runtime authority for report shape, validated on every write by tooling/mcp-gitlab/schema-validate.cjs's own narrow-dialect engine (the identical engine that already enforces every MCP tool's own inputSchema, #304) through tools/lib/report-schema-store.cjs and tools/lib/report-persist.cjs's single persistReport chokepoint — never hand-mirrored, and never merely descriptive prose a consumer keeps in sync by hand. This repository still takes no runtime dependency, including a third-party JSON Schema library — schema-validate.cjs is a small, self-contained validator covering exactly the keyword dialect this file and its sibling kekrop-task-report-1-finalized.schema.json actually use. The few rules that dialect genuinely cannot express (arithmetic/cross-field invariants — a dispatch entry's token-split sum, review/qa null only when undispatched, mr null only when outcome is present) stay hand-coded in tools/lib/report-schema.cjs, each with a comment naming why.",
   "type": "object",
   "required": ["schema", "task", "issue", "branch", "mr", "dispatches", "draft"],
   "additionalProperties": false,
@@ -11,7 +11,11 @@
     "schema": { "const": "kekrop-task-report/1" },
     "task": { "type": "integer", "minimum": 1, "description": "This Task's own iid." },
     "issue": { "type": ["integer", "null"], "description": "The parent Issue's iid, or null if the Task is standalone." },
-    "branch": { "type": "string", "minLength": 1 },
+    "branch": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The Task branch name, e.g. task/254-mcp-execution-report. null means this Task never had one — a pure tracker chore, never dispatched to an execution role, that never grew a branch to diff (agent-core Task #490: measured against 6 already-finalized reports predating this field's own write-time enforcement). Still a REQUIRED key on every report (see this schema's own top-level \"required\") — only the value may be null. Writing a NEW null here is a REAL, VALIDATED write path since agent-core Task #517: report_open's own inputSchema/handler accept explicit null (never an empty/whitespace string, and never an obviously bogus placeholder such as the literal string \"null\"/\"none\", case/whitespace-insensitive, both refused outright by tools/lib/report-schema.cjs's validateBranchArgument), and report_correct_branch repairs an already-stored value the same way. Mining (tools/lib/report-mining.cjs) treats a null branch as a genuine, computed zero for pipelines/code — there is no ref to diff or run a pipeline against — never an unmeasured gap."
+    },
     "mr": { "type": ["integer", "null"], "description": "The Task's merge request iid, null until it exists." },
     "route": {
       "type": ["array", "null"],
@@ -23,7 +27,10 @@
       "description": "Mined at close from resource_label_events: created/closed timestamps, per-stage seconds, awaiting_answer parks/seconds.",
       "properties": {
         "created": { "type": "string" },
-        "closed": { "type": "string" },
+        "closed": {
+          "type": "string",
+          "description": "Stamped by report_finalize itself (Task #478): the item's own closed_at when already closed at finalize time, otherwise the tool's own clock (commands/close.md finalizes one step before item_close, so the two differ by at most a few seconds). Populated on every report finalized from Task #478 onward; absent on an older report that predates it and was never corrected."
+        },
         "stage_seconds": {
           "type": "object",
           "description": "Maps a status::* stage name to elapsed seconds. An unmeasured stage's value is 0, never null.",
@@ -73,6 +80,16 @@
           "autoClosed": {
             "type": "boolean",
             "description": "Additive, optional (#352) — absent on every entry report_finalize never had to sweep. true on an entry whose window was still open at finalize time: report_finalize set ended = started itself (an honest zero-length window, never a guessed duration) rather than refusing to close the Task. Never false; either present-and-true, or absent."
+          },
+          "closeDelayed": {
+            "type": "object",
+            "description": "Additive, optional (#485, superseding #484's narrower 'outageDelayed' string) — absent on every entry whose close was never delayed. An object naming the CAUSE from a closed set plus a mandatory non-empty caller-asserted reason, set only together with a report_patch_dispatch close:true call, recording that the honestly server-stamped 'ended' on THIS entry measures the delay itself (a channel outage, the orchestrator running late, or another cause) rather than genuine dispatch duration. Never a timestamp and never inferred by the server — 'started'/'ended' stay exactly as stamped either way (#349's guarantee is preserved, not reopened); this field makes the resulting window READABLE AS UNRELIABLE for duration statistics, it never makes 'ended' itself editable.",
+            "required": ["cause", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "cause": { "type": "string", "enum": ["channel-outage", "orchestrator-delay", "other"] },
+              "reason": { "type": "string", "minLength": 1 }
+            }
           },
           "input": { "type": ["number", "null"] },
           "output": { "type": ["number", "null"] },
@@ -162,25 +179,29 @@
     },
     "code": {
       "type": ["object", "null"],
-      "description": "An unmeasured count here (commits, files_changed, loc_added, loc_removed, tests_added) is 0, never null.",
+      "description": "An unmeasured count here (commits, files_changed, loc_added, loc_removed, tests_added) is 0, never null. When loc_unmeasured_reason is non-null, loc_added/loc_removed are a real but partial count, excluding the named path(s) — not the same as the honest zero this sentence otherwise describes.",
       "properties": {
         "commits": { "type": "integer", "minimum": 0 },
         "files_changed": { "type": "integer", "minimum": 0 },
         "loc_added": { "type": "integer", "minimum": 0 },
         "loc_removed": { "type": "integer", "minimum": 0 },
         "modules": { "type": "array", "items": { "type": "string" } },
-        "tests_added": { "type": "integer", "minimum": 0 }
+        "tests_added": { "type": "integer", "minimum": 0 },
+        "loc_unmeasured_reason": {
+          "type": ["string", "null"],
+          "description": "Additive, optional (#524) — absent-as-null on every report predating this field, no schema version bump. Non-null names every diff path GitLab's own GET /repository/compare marked collapsed/too_large (empty diff body, real content omitted server-side) rather than a genuinely empty change — loc_added/loc_removed then EXCLUDE those files and undercount the real change by an unknown amount, never a guessed real number. tools/lib/report-mining.cjs's own mineCode is this field's only writer."
+        }
       },
       "additionalProperties": false
     },
     "draft": { "type": "boolean", "description": "true from report_open until report_finalize flips it." },
     "adoptionEntryText": {
-      "type": "string",
-      "description": "The adoption-entry answer core/task-close.md's Adoption-Entry Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). Absent entirely before report_finalize has ever run; report_get returns it as null in that case, never a missing key."
+      "type": ["string", "null"],
+      "description": "The adoption-entry answer core/task-close.md's Adoption-Entry Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). ABSENT entirely before report_finalize has ever run (report_get returns it as null in that case, never a missing key). A PRESENT null (agent-core Task #490: measured against 25 already-finalized reports written before this answer moved inside the fence) is a DIFFERENT fact from absence: nobody ever checked whether an adoption entry was needed — distinct from the string \"no adoption entry: <reason>\", which means somebody checked and found nothing to record (core/task-close.md's own \"an omitted line reads as 'not checked', not as 'not needed'\"). Writing a NEW null here stays refused: report_finalize's own required-non-empty-string argument, and report_correct_authored_text's own identical check when this key is named, both reject null unconditionally — this widened type only lets the document schema describe an already-existing historical fact honestly; it grants no new write path."
     },
     "followUpsText": {
-      "type": "string",
-      "description": "The follow-ups answer core/task-close.md's Follow-Ups Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). Absent entirely before report_finalize has ever run; report_get returns it as null in that case, never a missing key."
+      "type": ["string", "null"],
+      "description": "The follow-ups answer core/task-close.md's Follow-Ups Recording section requires at close — an ordinary field inside this fence since #350 (previously rendered only as a prose paragraph OUTSIDE the fence, alongside it). ABSENT entirely before report_finalize has ever run (report_get returns it as null in that case, never a missing key). A PRESENT null (agent-core Task #496: followUpsText is adoptionEntryText's twin, introduced by the same change and null on the identical 25 already-finalized reports — invisible only because the validator returns the first refusal per document, and adoptionEntryText failed first) is a DIFFERENT fact from absence: nobody ever checked whether there were follow-ups — distinct from the string \"no follow-ups\", which means somebody checked and found none (core/task-close.md's own \"an omitted line reads as 'not checked', not as 'not needed'\"). Writing a NEW null here stays refused: report_finalize's own required-non-empty-string argument, and report_correct_authored_text's own identical check when this key is named, both reject null unconditionally — this widened type only lets the document schema describe an already-existing historical fact honestly; it grants no new write path."
     },
     "legacyAnswersUnrecoverable": {
       "type": "boolean",
@@ -195,6 +216,20 @@
       },
       "required": ["value"],
       "additionalProperties": false
+    },
+    "tokensUnavailable": {
+      "type": ["string", "null"],
+      "description": "Additive, optional (#479) — absent-as-null on every report predating this report_finalize argument, no schema version bump. The one escape from report_finalize's own all-null-token-split refusal: a non-empty reason (e.g. a rotated-away transcript, a crashed session) explaining why dispatches[]'s token split could not be measured for this Task. Hand-validated by tools/lib/report-schema.cjs's validateTokenSplitPresence/validateNonEmptyString, not by a JSON Schema engine."
+    },
+    "assertedFields": {
+      "type": ["object", "null"],
+      "description": "Additive, optional (#486) — absent-as-null on every report predating this field, no schema version bump. Records WHICH of route/timing/pipelines/code was supplied by the user rather than mined, and why — never the asserted VALUE itself, which lives in that field's own top-level slot exactly like a mined one. Populated only via report_finalize's own \"assertedFields\" argument, and only for a field mining genuinely produced null for (report-finalize.cjs refuses an assertion for a field mining already supplied). Hand-validated by tools/lib/report-schema.cjs's validateAssertedFields, not by a JSON Schema engine — which of the six mined fields this may ever name, and the \"mining already supplied this\" precondition, are business rules this schema file does not itself express.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["reason"],
+        "additionalProperties": false,
+        "properties": { "reason": { "type": "string", "minLength": 1 } }
+      }
     },
     "corrections": {
       "type": "array",

@@ -134,7 +134,8 @@ a markdown + bash project, no stack layer applies.
 **3. Role usage in this repo**
 * All seven roles' `SKILL.md` are vendored (behavior is portable); which of them are actually
   dispatched here is settled by `.claude/workflow_overrides.md` §11 — **Coder**, **DevOps**, **Reviewer** and
-  **Tech-Writer** are, **QA** is not, and **Runner** has had no work here so far.
+  **Tech-Writer** are, **QA** is not, and **Runner** has run exactly once, for a one-off environment
+  probe (#457), never for ordinary Task work.
 * **Coder is genuinely dispatched here.** Its subject is simply not application code: it implements
   this repository's own artifacts — `core/`, `stack/<name>/`, `tooling/`, `bootstrap.sh` and the
   project's own files. The details (editable vs. off-limits paths, the gate, the idiom) live in

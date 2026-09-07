@@ -170,9 +170,10 @@ before this Task; they do now.
 Classified <bucket>[ (<detail>)], Task #<iid> — <one-line reason>.
 ```
 
-* `<bucket>` is exactly one of five fixed words: `human-only`, `agent-facing`, `ci-only`, `hybrid`,
-  `vendoring-engine`. Nothing else is a legal bucket word — a checker built on this format matches
-  against this closed vocabulary, never free text.
+* `<bucket>` is exactly one of six fixed words: `human-only`, `agent-facing`, `ci-only`, `hybrid`,
+  `vendoring-engine`, `architect-only` (the sixth, added by Task #547 — see "Architect-only execution
+  tier" below). Nothing else is a legal bucket word — a checker built on this format matches against
+  this closed vocabulary, never free text.
 * `<detail>` is optional, parenthetical, and for a human reader only — e.g. `hybrid (ci + agent)`. A
   checker matches on the bucket word alone; it never needs to parse the parenthetical.
 * `Task #<iid>` names the Task that most recently set (or, for the three untouched files, originally
@@ -181,18 +182,21 @@ Classified <bucket>[ (<detail>)], Task #<iid> — <one-line reason>.
   vendored `*.md` file — this format only ever appears in `.sh`/`.cjs` header comments, which
   `coder/project_patterns.md`'s own comment-citation rule already permits to carry a Task reference).
 
-**The mechanical matcher (verified, see "Verification" below):**
+**The mechanical matcher (verified, see "Verification" below; widened by Task #547 to the six-word
+vocabulary — the LIVE pattern, kept in sync with `tooling/hooks/script-allowlist-guard.cjs`'s own
+`CLASSIFIED_MARKER_RE` and `scripts/check-script-api-facts-drift.cjs`'s own `CLASSIFIED_RE`, never a
+second, independently-drifting copy):**
 
 ```
-grep -noE "Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine)" tooling/*.sh tooling/*.cjs
+grep -noE "Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)" tooling/*.sh tooling/*.cjs
 ```
 
 This is deliberately **not** the bare `grep -n "Classified"` this record's own earlier section used for
 the first-pass triage: `tooling/merge-gate-legs.sh` line 31 also carries an unrelated `Classified
 ENFORCED` marker (a branch-protection-outcome fact, nothing to do with execution context) that a bare
-`"Classified"` grep would wrongly fold into this axis. Anchoring the pattern to the five-word closed
-vocabulary above is exactly what keeps that collision out of a future checker's own match set — the
-`ENFORCED` line matches `grep -n "Classified"` but never the stricter pattern here.
+`"Classified"` grep would wrongly fold into this axis. Anchoring the pattern to the closed vocabulary
+above is exactly what keeps that collision out of a future checker's own match set — the `ENFORCED` line
+matches `grep -n "Classified"` but never the stricter pattern here.
 
 **Bucket assignment (Task #445), by file — the table below is DERIVED from the headers, not the other
 way around; if the two ever disagree, the header wins and this table is stale and needs updating, not
@@ -203,8 +207,9 @@ the reverse:**
 | `ci-only` | `check-hooks-wired.cjs` |
 | `hybrid` | `closing-keyword-guard.sh` (ci + agent-manual), `instructions-drift.sh` (ci + agent), `sync-instructions.sh` (ci + agent) |
 | `human-only` | `provision-tracker.sh`, `post-mr-note.sh`, `backfill-dispatch-tokens.cjs` (all three: pre-existing Task #318 markers, format unchanged) |
-| `agent-facing` | `git-credential-agent.sh`, `merge-gate-legs.sh`, `milestone-reconcile.sh`, `milestone-reconcile-adoption.sh`, `milestone-reconcile-outcome.cjs`, `milestone-reconcile-adoption-outcome.cjs`, `check-status-transitions.cjs`, `mine-severity.cjs`, `mine-dispatch-tokens.cjs`, `report-schema-normalize.cjs` |
+| `agent-facing` | `git-credential-agent.sh`, `merge-gate-legs.sh`, `milestone-reconcile.sh`, `milestone-reconcile-adoption.sh`, `milestone-reconcile-outcome.cjs`, `milestone-reconcile-adoption-outcome.cjs`, `check-status-transitions.cjs`, `mine-severity.cjs`, `mine-dispatch-tokens.cjs` |
 | `vendoring-engine` | `apply.sh`, `deep-equal.cjs` |
+| `architect-only` (Task #547 — see "Architect-only execution tier" below) | `report-schema-normalize.cjs` (moved out of `agent-facing`, Task #547 — was listed there at the time this table was first built), `remine-report-fields.cjs`, `apply-token-split-averages.cjs`, `apply-measured-token-splits.cjs`, `fix-pipeline-kind-and-code.cjs` (the latter four added to `tooling/` by Tasks #493/#508/#542, all four Classified `agent-facing` at the time they were added and narrowed to `architect-only` by Task #547) |
 
 **Why headers, not this table, are the source of truth from here on:** the two-copy problem this Task
 exists to prevent (a table drifting from the code it describes) does not go away just because the copy
@@ -247,6 +252,11 @@ tooling/sync-instructions.sh:248:Classified hybrid
 Confirmed against `merge-gate-legs.sh` line 31's unrelated `Classified ENFORCED` marker: it does not
 appear above — the stricter pattern excludes it, exactly as designed.
 
+**Superseded for one file, Task #547:** `tooling/report-schema-normalize.cjs`'s own marker above
+(`Classified agent-facing`) reflects this Task's own point-in-time tree and is frozen as historical
+record, not re-run here — see "Architect-only execution tier — Task #547" below for what it reads now
+and why.
+
 ## The credential audit, closed — no accidental overlap found (Task #436)
 
 Task #436 (Issue #433's own first move) re-read every CI-run script named above and the two `scripts/`
@@ -263,3 +273,132 @@ session) — except the two already-known deliberate `architect.pat`/`agent.pat`
 counterpart to their own CI path, not a gap.** Nothing in `tooling/` or `scripts/` was changed by this
 Task — no code fix was needed because no accidental overlap existed; the deliverable is the recorded
 mapping and the confirmed negative test, not a diff.
+
+## Architect-only execution tier — Task #547
+
+**The problem.** Five files in the report-repair family — `report-schema-normalize.cjs`,
+`remine-report-fields.cjs`, `apply-token-split-averages.cjs`, `apply-measured-token-splits.cjs`,
+`fix-pipeline-kind-and-code.cjs` — are all `Classified agent-facing`: unconditionally permitted from any
+agent session. All five actually WRITE to GitLab (a `PUT /projects/:id/issues/:iid/notes/:noteId`
+against an already-finalized `kekrop-task-report/1` report, confirmed directly by grepping each for
+`method: 'PUT'`/`persistReport` — the exact sweep that also confirmed no OTHER `tooling/*.cjs` file does
+the same). Every one of the five is a maintainer tool the Architect runs by hand, from the main checkout,
+against a report that has already passed through the ordinary MCP-tool close gate — a dispatched
+Coder/Reviewer/etc. sub-session has no legitimate reason to invoke one of these directly, and running one
+by mistake (confusion, not malice — the same threat model this whole guard already states it is built
+for) would silently rewrite report history from inside an isolated worktree, invisible to the very
+session whose report it might be touching. `agent-facing` was too wide for this family; `human-only` is
+too narrow (the Architect genuinely does need to run these, interactively). Neither of the five existing
+buckets fits — hence a sixth.
+
+**What was tried first, and disproven by measurement (not merely considered and rejected on paper).** An
+IDENTITY-based check — gate on an environment variable that names which role is running — was the first,
+most obvious shape. `MCP_GITLAB_ROLE` was the candidate: `.mcp.json` injects it per MCP-server entry, so
+in principle a Coder's own server process carries a different value than the Architect's. Measured
+directly: a plain `node -e "console.log(process.env.MCP_GITLAB_ROLE)"` run from a dispatched sub-session's
+own Bash tool prints `undefined` — that variable exists ONLY inside the MCP server's own subprocess,
+never in an ordinary Bash-tool child process, so it reads `undefined` IDENTICALLY whether the Architect or
+a dispatched Coder runs a standalone script. A check keyed on it would be a permanent no-op on the exact
+path it was meant to police — worse than no check at all, since it would read as coverage that does not
+exist. This is not a one-off surprise: it is the same shape of finding this hook family has already hit
+twice before, for the identical underlying reason — `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_SESSION_ID`
+were BOTH tried and disproven for a DIFFERENT guard (the `checkout`/`switch`/`stash`/`reset`-denying hook,
+withdrawn for exactly this reason — see `.claude/field-notes.md` §7's own account). No environment
+variable, and no `PreToolUse` payload field, has ever been found to distinguish a dispatched sub-session
+from the Architect's own interactive one. Identity is simply not a signal this harness exposes to a hook.
+
+**What was chosen instead, and why it holds.** The signal that DOES hold is about LOCATION, not identity.
+`project_params.md` §3 sets this project's own isolation mode to `always`: every dispatch, solo or
+concurrent, gets its own linked git worktree under `.claude/worktrees/<name>/`, while the Architect's own
+interactive session runs in the main checkout. `.claude/field-notes.md` §7 already establishes,
+independently of this Task, that a dispatched sub-session's own hooks execute with `CLAUDE_PROJECT_DIR`
+PINNED to the main checkout (never the worktree) while the Bash tool call's own `cwd` is the worktree.
+`path.relative(<projectDir>/.claude/worktrees, cwd)` therefore correctly classifies the main-checkout
+root and a plain subdirectory of it as MAIN, and both a genuinely dispatched worktree and any other
+currently-live sibling worktree as WORKTREE — verified directly against both shapes before this bucket
+was wired into the guard. `architect-only` is PERMITTED when that check finds MAIN, DENIED when it finds
+WORKTREE — gated on cwd, never on identity, and reusing the guard's own already-verified
+`toNativePath()`/`initialCwd` plumbing rather than a second path-resolution idiom.
+
+**The stated limit — recorded in the same breath as the capability, not left implicit (per this Task's
+own instruction).** This check does NOT cover a resumed dispatch that fell back to the shared main
+checkout: the harness's resume call carries no `isolation` argument to re-create a lost worktree, and a
+session that correctly refuses to improvise one keeps working from wherever it was resumed — the main
+checkout. From there, a dispatched session's own `cwd` is BYTE-IDENTICAL to the Architect's own, and no
+heuristic over a cwd string can ever tell them apart. This is not hypothetical: it happened twice during
+this very Task's own run (Task #542's session, and this Task's own predecessor session). The guard's own
+header states this limit directly, in the same register it already uses for the deliberate-workaround
+hole in its own threat model — a guard that reads as complete when it is partial is worse than no guard.
+
+**What changed, mechanically.** `tooling/hooks/script-allowlist-guard.cjs` gained the sixth bucket word
+(`CLASSIFIED_MARKER_RE`, `ARCHITECT_ONLY_BUCKET`, `isInsideWorktreesTree()`, a dedicated deny message);
+the five files above had their own header markers narrowed from `agent-facing` to `architect-only`, Task
+#547 cited as the classification's new provenance; `scripts/check-script-api-facts-drift.cjs`'s own
+`MARKER_CONTEXTS`/`CLASSIFIED_RE` and `.claude/project_params.md`'s own `script-api-facts` declarations
+for the same five files were updated in the same commit so the cross-check between the header and the
+declaration keeps agreeing. `tests/script-allowlist-guard.test.sh` gained a dedicated case group proving
+the DENY fires for a worktree cwd and the ALLOW still holds for the main-checkout root, a plain
+subdirectory of it, and a payload carrying no cwd at all — against both a synthetic fixture and this
+repository's own real `remine-report-fields.cjs`.
+
+**Rework round 1 — the bucket was reachable but the invocation it exists to deny could not reach it.**
+Round 1's own tests all deliberately invoked the fixture/live script by an ABSOLUTE path, which isolated
+the cwd-gate cleanly — and hid a composition defect at the same time. `governedRelativePath()` recognized
+a script ONLY when it sat directly under `<projectDir>/tooling` or `<projectDir>/.claude/tooling`, with
+`projectDir` pinned to the main checkout. A linked worktree is a FULL checkout: every tracked
+`tooling/`/`.claude/tooling/` file is physically present there too, nested one level deeper under
+`.claude/worktrees/<name>/`. A dispatched role's own natural invocation — `node tooling/foo.cjs`, a
+RELATIVE path, cwd already its own worktree — resolves, by ordinary filesystem semantics, against THAT
+worktree's own copy, three path segments deeper than the shape `governedRelativePath()` recognized. That
+invocation fell out of "governed" entirely, for every bucket, before any bucket check ever ran — a
+pre-existing gap (this project's own isolation mode is `always`, so every dispatched role's Bash calls
+have run this way since dispatch isolation began), but a FATAL one for `architect-only` specifically:
+the bucket denies exactly the invocation shape this gap made unrecognizable, so the deny could never fire
+for the one caller it was built to stop. As shipped in round 1, the bucket denied a case that cannot occur
+(an absolute invocation naming the main checkout's own copy, cwd in a worktree — a shape nothing in this
+project's own tooling instructs a role to type) and permitted the case that does (a relative invocation
+resolving against the worktree's own copy).
+
+**The fix — widen `governedRelativePath()` to recognize the SAME script under any checkout, main or
+worktree alike, never widen `architect-only`'s own gate.** A new pattern,
+`^\.claude\/worktrees\/[^/]+\/(tooling|\.claude\/tooling)\/([^/]+)$` (matched against the path already
+relative to `projectDir`, case-folded and separator-normalized exactly as the two existing patterns
+already are), recognizes a worktree-resident copy — any worktree name, one level of `tooling`/
+`.claude/tooling` nesting — as the SAME governed script, and the function's own return value is
+normalized back to the un-nested `tooling/<file>`/`.claude/tooling/<file>` display form regardless of
+which checkout actually answered the read, so a deny message names a script identically either way. Two
+consequences, both intended: (1) `architect-only` now actually reaches the invocation shape it was built
+to deny — proven by a fixture case using a plain relative path with cwd inside a worktree, denied, versus
+the identical relative path with cwd at the main checkout, permitted; (2) the identical widening applies
+to EVERY bucket, since `governedRelativePath()` has exactly one caller and no bucket-specific branch of
+its own — a `human-only`/`ci-only` script invoked relatively from a worktree cwd was silently PERMITTED
+before this fix (never governed at all) and is correctly DENIED now, a quiet pre-existing defect closed
+as a side effect of fixing `architect-only`'s own reachability, never a new restriction invented for its
+own sake. `agent-facing`/`hybrid` stay unconditionally permitted either way — proven by a fixture case
+(direct and vendored-mirror shape alike) showing the relative-from-worktree invocation is now actually
+governed AND still correctly allowed, so "never governed, therefore allowed" and "governed, and the
+bucket permits it" are indistinguishable from the outside, as they must be.
+
+**What did NOT change.** `architect-only`'s own gate (`isInsideWorktreesTree()`) is untouched by this
+fix — it was already correct once the bucket check was actually reached; the defect was entirely in
+reachability, not in the gate's own logic. The stated limit — a resumed dispatch that fell back to the
+shared main checkout is indistinguishable from the Architect's own session, since its cwd is
+byte-identical — is unchanged and still applies identically after this fix; this round closes a
+DIFFERENT gap (an invocation shape that used to evade "governed" entirely) and does not touch, weaken, or
+retire that one. `architect.pat`→`agent.pat` resolution order and `--secrets-dir` in the five narrowed
+scripts were not touched by this round either — this fix is confined to the guard's own path-recognition
+logic.
+
+## A sixth report-repair script joins the tier — Task #552 (addendum, table not rewritten)
+
+`tooling/apply-legacy-scalar-token-split.cjs` (new, Task #552, Issue #537's closing pass) is `Classified
+architect-only` from the day it shipped — the identical WRITE-capable report-repair shape (a
+`PUT`/`persistReport` against an already-finalized `kekrop-task-report/1` report) the "Architect-only
+execution tier — Task #547" section above already covers for its five siblings, for the identical
+reason. Per this document's own stated policy ("headers, not this table, are the source of truth from
+here on" — the frozen Task #547 table above is a point-in-time snapshot, not re-run per addition), the
+table itself is left untouched rather than edited to grow a sixth name; `tooling/hooks/script-
+allowlist-guard.cjs`'s own `CLASSIFIED_MARKER_RE` reads the marker directly off each invoked script's own
+source at runtime, so this new script is already governed the same way its siblings are, with no
+allowlist edit needed anywhere. Recorded here only so a future reader of the frozen table is not left
+wondering whether the sixth file was overlooked.

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -19,8 +19,20 @@ document ships with the mcp-gitlab server** (`tooling/mcp-gitlab/schemas/kekrop-
 lands at `.claude/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json` in a consumer that has
 vendored the `tooling` layer) — the shape
 below is illustrative prose, kept consistent with that file by hand; the schema file is the one place
-the shape is actually defined, not re-derived per consumer. A consumer that has not vendored the
-`tooling` layer has no such file and keeps reading the shape from this prose alone, exactly as before.
+the shape is actually defined, not re-derived per consumer. **The schema file is now the RUNTIME
+authority for that shape, not merely a document kept consistent with the code by hand**
+(`docs/decisions/task-close.md` carries the full decision record): every report write path
+(`report_open`, `report_append_dispatch`, `report_patch_dispatch`,
+`report_finalize`, `report_correct_mined_fields`, `report_correct_authored_text`,
+`report_correct_dispatch_entry`, `report_correct_branch`) goes through ONE chokepoint, `tools/lib/report-persist.cjs`'s
+`persistReport`, which validates the assembled document against the base schema — via
+`tools/lib/report-schema-store.cjs`, itself validated through `schema-validate.cjs`'s own narrow-dialect
+engine (the identical engine that already enforces every MCP tool's own `inputSchema`) — before
+ever rendering or writing the note; a non-conforming document is refused, never persisted. A second
+shipped schema document, `kekrop-task-report-1-finalized.schema.json`, composes onto the base file via
+`allOf` + a local `$ref` and adds only a stricter `required` list — the completeness profile a report
+must additionally satisfy once `draft` is `false`. A consumer that has not vendored the `tooling` layer
+has no such file and keeps reading the shape from this prose alone, exactly as before.
 The report is **dashboard-first**
 — it is built from the JSON blocks alone, never by parsing the prose. Every report carries the parent
 Issue identifier (or `null` if the Task is standalone) so per-Issue roll-ups need no guessing. The
@@ -30,10 +42,56 @@ schema reserves `"backfill": true` for a possible later change of mind, but the 
 **The report carries machine data and nothing else.** Every field the schema defines, mined or
 live-recorded, is a number, a string drawn from a closed shape (a stage name, a status, a model id), or
 a nested record built from those. `report_finalize`
-validates the mined fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`) against the JSON Schema
-above field by field and **refuses** a call where one of them is prose instead of the structured shape
-the schema declares — naming the offending field path, what was found, and what was expected. It does
-not repair or coerce what it is given. **Where the knowledge exists but has no structured field to hold
+**mines the six GitLab-side fields itself** (`route`/`timing`/`review`/`qa`/`pipelines`/`code` —
+`resource_label_events`, MR discussions, the pipelines API, and a branch-diff compare, the same tracker
+surfaces the "Mined at close" bullet below names) rather than accepting them as caller-computed
+arguments — a decision that withdrew an earlier design under which this tool only *validated* what a
+caller supplied and never computed anything itself; see `docs/decisions/task-close.md` for why that
+earlier design held only as long as the mining lived genuinely outside this tool, and became the cause
+of the very defect it was meant to prevent once "outside" turned out to mean an agent's own memory
+rather than a verifiable computation. `report_finalize` validates every mined value's shape GENERICALLY
+against the shipped JSON Schema (via `tools/lib/report-schema.cjs`'s `validateMinedFields`, which reads
+each field's own sub-schema out of the loaded schema file rather than a second, hand-written mirror of
+it) and **refuses** a call where one of them is prose instead of the structured shape the schema
+declares — naming the offending field path, what was found, and what was expected — it does not repair
+or coerce what it is given; it simply no longer trusts a caller to have computed the six GitLab-side
+ones correctly in the first place. Two sub-fields remain caller-supplied because they are not GitLab-side
+facts at all: `review.cap`/`qa.cap` are a project's own configured rework-cap policy constant (prose in
+that project's own docs, not readable from the tracker).
+
+**Completeness at close.** A valid SHAPE is not the same fact as a COMPLETE
+report: the shipped schema's own `required` lists only prove a key is present, never that its value is
+the genuine, mined fact rather than a null standing in for one. `docs/decisions/task-close.md` carries
+the full decision record; the rules themselves, each with its own comment naming why the schema dialect
+cannot express it (no conditional-required keyword, no arithmetic), stay hand-coded in
+`tools/lib/report-schema.cjs`:
+  - `route`/`timing`/`pipelines`/`code` — every field genuinely minable from data every Task has — must
+    never stay `null`, at finalize time AND at close time: `report_finalize` REFUSES, naming the field,
+    unless the caller's own `assertedFields` argument supplies `{value, reason}` for it — refused
+    outright when mining already produced a real value, so this is an escape for GENUINELY missing
+    data, never a way to override a measured one. The reason (never the value) is persisted as an
+    additive `report.assertedFields` record. The SAME non-null check is repeated independently at close
+    time, so a later correction tool cannot silently reopen the gap for one of these four fields after
+    finalize.
+  - `review`/`qa` may be `null` only when `dispatches[]` carries no non-`autoClosed` entry for that
+    role — the server verifies this itself, mechanically, from the report's own `dispatches[]`.
+  - `mr` may be `null` only when `outcome` is present — a report with no merge request either records a
+    decision (a Task can ship a decision instead of a diff) or is missing data.
+  - the token-split presence rule stays exactly as it already was (`tokensUnavailable`'s own escape).
+  These last three rules (review/qa, mr, the token-split) are a CLOSE-time gate, deliberately not a
+  write-time one: `item_close`'s own Task arm is the one place they actually run
+  (`tools/lib/report-schema.cjs`'s `validateFinalizedCompleteness`, reused by `item-close.cjs`'s own
+  gate) — never inside `persistReport` itself, since `report_correct_mined_fields`'s own `outcome`
+  correction target exists precisely to fix an interim "mr: null, no outcome yet" report AFTER it was
+  finalized but BEFORE the Task closes; a write-time refusal on every persist would foreclose that
+  workflow before it could begin. The route/timing/pipelines/code non-null rule above is DIFFERENT: it
+  is enforced at BOTH points, since nothing about correcting one of those four fields back to `null`
+  should ever be legitimate. **Closing a Task now refuses** when it carries no report at all, when that
+  report is still a draft, when it fails the shape check above, or when it fails this completeness
+  check — naming the missing step or field path either way (`item_close`'s own tool description carries
+  the exact wording).
+
+**Where the knowledge exists but has no structured field to hold
 it — a narrative worth keeping about how a Task actually ran — it is written as an ordinary comment
 posted next to the report, on the same Task** (`comment_post`). That channel already exists, costs
 nothing, and carries no length limit;
@@ -42,11 +100,13 @@ it either.
 
 **Two maintenance tools operate on already-stored reports, outside this procedure — neither is wired
 into any role's routine duties, any release-checklist step, or any slash command; both are
-human-invoked, occasional, decision-gated.** Nothing above catches a report that drifted from this
-schema AFTER being written: `report_finalize`/`report_correct_mined_fields` validate only on write, and
-`schema-validate.cjs` validates tool *arguments*, never a stored note. A drifted, already-finalized
-report is detected with `tooling/report-schema-normalize.cjs --check` (read-only; a consumer that has
-vendored the `tooling` layer gets it at `.claude/tooling/report-schema-normalize.cjs`). Once a project
+human-invoked, occasional, decision-gated.** A report that somehow drifted from this schema after being
+written (e.g. hand-edited, or written by an older consumer that never enforced it) is detected with
+`tooling/report-schema-normalize.cjs --check` (read-only; a consumer that has
+vendored the `tooling` layer gets it at `.claude/tooling/report-schema-normalize.cjs`) — every NEW write
+now goes through `persistReport`'s own schema gate, so drift can only ever be a historical fact from
+before the schema became the runtime authority, never something a live write path can still produce.
+Once a project
 has deliberately decided to leave some already-drifted reports as accepted historical fact rather than
 repair them, `--check` reads a checked-in baseline file by default and reports only drift SINCE that
 accepted state — never the same unchanging headline forever, which trains readers to stop reading it.
@@ -88,9 +148,15 @@ produce them, is `tooling/backfill-dispatch-tokens.cjs`.
   "code": {"commits": 5, "files_changed": 9, "loc_added": 210, "loc_removed": 40,
            "modules": ["<module>"], "tests_added": 7},
   "outcome": null,
+  "assertedFields": null,
   "adoptionEntryText": "...", "followUpsText": "..."
 }
 ```
+
+**`assertedFields`.** Additive, optional — absent-as-null unless `report_finalize`'s own
+`assertedFields` argument was actually used. Maps a field name (`route`/`timing`/`pipelines`/`code` —
+see "Completeness at close" above) to `{reason}` — never the value itself, which lives in that field's
+own top-level slot exactly like a mined one.
 
 **`legacyAnswersUnrecoverable`.**
 Additive, optional — absent (never `false`) on every report except the small set the one-off migration
@@ -176,6 +242,40 @@ consumer sums `ended - started` exactly as before and gets zero for this entry, 
 any other zero-length window, with no new branch to add on the read side. Its only other effect is on
 round mining, described where that mining is defined below.
 
+**`dispatches[]` entry `closeDelayed`.** Additive and optional, the same shape as `autoClosed` above —
+absent on every entry whose close was never delayed. A late close inflates the honestly server-stamped
+`ended` with the delay itself rather than genuine work, whatever produced it: an MCP channel outage
+between a dispatch returning and `report_patch_dispatch` next being reachable is one cause, measured live
+at up to ~25 minutes of downtime standing in for ~4 minutes of actual work; the orchestrator simply not
+closing the window promptly, because it was busy elsewhere, is another — with no channel problem at all,
+and producing the identical corruption on the report. The anti-fabrication guarantee on `started`/`ended`
+(below) is **preserved, not reopened**, to fix either: `ended` still stays a value only the tool's own
+clock ever writes, never a caller-supplied timestamp. A `close: true` call may instead ALSO carry
+`closeDelayed`, an object naming the CAUSE from a closed set (`channel-outage` / `orchestrator-delay` /
+`other`) plus a mandatory non-empty `reason` — never inferred by the tool, which has no independent way
+to know why a close was late, the same "caller-asserted, never silent" shape `tokensUnavailable` already
+uses — persisted onto the entry so a mining consumer can exclude that window from duration statistics
+instead of averaging a lie, rather than being made caller-editable. Naming the cause from a closed set,
+rather than a bare reason string, matters because a marker that only ever covered one of the known causes
+teaches a reader to treat its absence as "the duration is fine" — exactly the wrong inference once a
+second cause producing the identical corruption is known. Accepted only together with `close: true` in
+the same call: the only moment an operator actually learns a close was late is exactly when the tool
+becomes reachable again to close the window, so there is no legitimate standalone use for the marker on
+an entry not being closed right now. The field makes the recorded window **readable as unreliable, never
+editable** — the "Done when" bullet this field's own origin Issue named is satisfied by that distinction,
+not by widening `started`/`ended`'s own uncorrectable guarantee. No AUTHORITATIVE, deterministic
+mechanical verdict can catch an undermarked late close: the server sees only the instant
+`report_patch_dispatch` is actually called, never the instant the dispatched sub-session actually
+returned, so it has no independent ground truth to render a binding judgment on whether a given window's
+duration is plausible — only the orchestrator, from the notification that woke it, ever knows that
+instant, and this field can only ever be as honest as the caller who sets it. That narrower claim leaves
+explicitly OPEN, not rejected, a separate and genuinely different class: a non-binding heuristic
+detector — never blocking `report_finalize`, never rewriting `started`/`ended`/`closeDelayed` — that
+flags an anomalously long window carrying no `closeDelayed` as a candidate for a human to look at.
+Whether such a detector is worth building, and what signal would actually discriminate a genuine late
+close from a genuinely long dispatch, is undecided; see `docs/decisions/task-close.md` for the reasoning
+behind leaving it open rather than folding it into the impossibility claim above.
+
 ## Data Principles
 
 **Raw-first principle.** The report stores **raw counts and per-event records, never derived
@@ -183,8 +283,10 @@ ratios/aggregates** — per-Issue roll-ups, cost, first-pass yield, trend lines 
 downstream by reporting tooling from these raw fields, not pre-computed into the comment. Every field
 is either **mined at close** or **recorded live**, never both, and never guessed:
 
-* **Mined at close, from the tracker itself — nothing tracked live for these.** When the Task closes,
-  the Architect pulls:
+* **Mined at close, from the tracker itself — nothing tracked live for these.** `report_finalize`
+  itself mines these, directly from GitLab, the instant it runs — a consumer that vendors
+  the `tooling` layer gets this mining built into the tool; a consumer that has not vendored it keeps
+  computing these by hand, exactly as every consumer did before this mining existed:
   * MR discussions → per-round review/QA thread counts and `by_severity`, via severity thread-tag
     conventions. The mined shapes are the canonical `[Severity: Blocker | Critical | Major | Minor]`
     and the bare `[Blocker]` / `[Critical]` / `[Major]` / `[Minor]` form, either one optionally carrying
@@ -195,13 +297,37 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     recorded live in `dispatches` (one round per dispatch window, never a total) — **except a window
     `report_finalize` itself marked `autoClosed: true` (see the finalizing bullet below): that window
     was never actually worked, so it produces no `review.rounds` / `qa.rounds` element at all**, never a
-    round of zeros standing in for a review/QA pass that never happened.
+    round of zeros standing in for a review/QA pass that never happened. A whole role never dispatched
+    at all (its own `dispatches[]` role never appears) mines as `review`/`qa: null` — "this section does
+    not apply", a different fact from a role that WAS dispatched and found zero threads (`rounds: []`).
+    `review.cap`/`qa.cap` are the one sub-field mining does not touch — a project's own configured
+    rework-cap constant is not a GitLab-side fact, so it stays caller-supplied.
   * Pipelines API → the `pipelines` list, one record per run (`id`/`kind`/`status`/`seconds`), never
-    pre-aggregated into `runs`/`failed`/totals.
+    pre-aggregated into `runs`/`failed`/totals. `kind` is GitLab's own pipeline `source` field
+    translated to this schema's closed `branch`/`mr` enum: `source === "merge_request_event"` mines as
+    `"mr"`, every other source as `"branch"`.
   * Task branch diff against its merge-base with the default branch → `commits` / `loc_added` /
-    `loc_removed` / `modules` / `tests_added` (net-new test methods, a mechanical count off the diff).
-  * Task's `resource_label_events` (status-change timestamps) → `stage_seconds` and `awaiting_answer`
-    parks/`seconds`.
+    `loc_removed` / `modules`, mechanically (added/removed unified-diff line counts, and each changed
+    file's own top-level path segment). **`tests_added` ("net-new test methods, a mechanical count off
+    the diff") is deliberately left unmined** — no portable, mechanical definition of "test method"
+    exists across every stack this schema serves (a project whose own test files are single hand-rolled
+    scripts, never a suite of discrete methods, has no such unit to count at all); inventing a
+    per-project heuristic here would be exactly the guessed fact this file's own "never guessed"
+    sentence above forbids. A project that DOES have a mechanical definition for its own stack records
+    it via `report_correct_mined_fields` after finalize, the same path any other mined-field correction
+    uses.
+  * Task's `resource_label_events` (status-change timestamps) → `route`, `stage_seconds` and
+    `awaiting_answer` parks/`seconds`. A FULLY ELAPSED status segment (a label `add` paired with a
+    later `remove` of the same name) contributes its measured span. **`timing.closed`, and the Task's
+    own CURRENTLY ACTIVE segment at finalize time, are ALSO mined.** `report_finalize` reads the Task
+    item's own `closed_at` when it is already closed at the moment finalize runs, and otherwise stamps
+    its own clock: finalizing normally happens before the separate `item_close` step that actually
+    closes the Task, so the true closing instant does not usually exist yet, and the tool's own clock
+    is the closest available fact — off by no more than the few seconds between the two steps. The
+    identical instant closes the Task's own still-open status segment too, so `stage_seconds` carries a
+    real (if occasionally slightly early) figure for the final stage rather than omitting it.
+    `timing.closed` is therefore populated on every report a current `report_finalize` produces; an
+    older report with `closed` still absent needs `report_correct_mined_fields` to fill it in by hand.
   * **A mined number that comes back empty is written as `0`, never `null`.** Zero review rounds means
     `review.cap`/`review.rounds` entries carry `0` counts (or `rounds: []`), not `null` standing in for
     "nothing to report" — `null` there is refused by `report_finalize`'s own schema validation, naming
@@ -343,8 +469,9 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     structurally (it needs no notion of "resumption" at all), and is deliberately not built into the
     miner itself: see `mine-dispatch-tokens.cjs`'s own header for the trade recorded there.
 
-* **At close, the Architect finalizes** the draft into the closing report: fills in every mined field,
-  sets `mr`, and flips `"draft": false`. **Finalizing SWEEPS every `dispatches[]` entry whose window is
+* **At close, the Architect finalizes** the draft into the closing report by calling `report_finalize`,
+  which mines every GitLab-side field itself (see above), sets `mr`, and flips `"draft": false`.
+  **Finalizing SWEEPS every `dispatches[]` entry whose window is
   still open (`ended` absent/`null`) instead of refusing** (`docs/decisions/task-close.md`'s "Data
   Principles" section covers the earlier, refusal-based design this replaced, and why its own
   underlying reason still holds unchanged):
@@ -362,19 +489,52 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   is never erased — and, per the round-bucketing bullet above, an `autoClosed` entry mines no
   `review.rounds` / `qa.rounds` element of its own.
 
+* **Finalizing REFUSES a non-empty `dispatches[]` whose every entry still carries an all-null token
+  split.** The token fields are the one part of this schema the tool cannot mine for itself (see the
+  measuring-procedure bullets above): the split lives in a local Claude Code session transcript, and
+  the MCP server serving `report_finalize` has no session awareness at all — no session id, no
+  transcript path, nothing to read. So the half of the principle it CAN still enforce is the other
+  one: it never lets the Task close as though the split had been measured and simply came back
+  empty. This is deliberately the SAME "automatic, but never silent" shape the open-window sweep just
+  above already uses, not merely a similar one: refusing here is that shape's "automatic" half — a
+  genuinely unmeasured split can never silently pass as though nothing were missing — and the one
+  escape is its "never silent" half, exactly mirroring the sweep's own visible `autoClosed: true`
+  marker rather than a bare, unmarked write. The escape: a caller-supplied, non-empty
+  `tokensUnavailable` reason string (`report_finalize`'s own optional argument) is accepted in place
+  of a measured split — a genuinely unmeasurable dispatch (a rotated-away transcript, a session that
+  crashed before any token accounting was ever written) must still be closable — but it is PERSISTED
+  on the report itself, inside the same JSON fence, and readable back through `report_get`, never
+  merely accepted and discarded: a caller can still be wrong about why the split is missing, but
+  cannot be silent about it. An empty `dispatches[]` (a pure tracker chore, never dispatched to an
+  execution role, that never grew a branch to diff) has nothing to demand a split for and is never
+  refused this way. A consumer that vendors the `tooling` layer gets this refusal built into
+  `report_finalize` itself (`tools/lib/report-schema.cjs`'s `validateTokenSplitPresence` carries the
+  full decision record); this Task deliberately performs no backfill of the entries already missing a
+  split before this refusal existed — that is its own, separate Issue.
+
+* **The measurement step itself is a numbered, executable step, not only prose here.**
+  `.claude/commands/close.md` names `tooling/mine-dispatch-tokens.cjs` and `report_patch_dispatch`
+  explicitly, as its own step between finalizing the report and closing the Task — the refusal above is
+  the mechanical backstop for when that step is skipped or forgotten, never a substitute for stating it
+  as a step the Architect actually follows; `.claude/commands/turnkey.md` and
+  `.claude/commands/release-turnkey.md` inherit the same close procedure by reference and never restate
+  or disagree with it.
+
 * **Finalizing requires an explicit mined-fields answer** (see
   `docs/decisions/task-close.md`'s "Data Principles" section for the incident this closes: a malformed
   tool call once dropped the mined-fields argument entirely, and `report_finalize` accepted the call
   anyway, flipping `draft: false` with every mined field left `null` — a record indistinguishable
   from a Task that genuinely had nothing to mine). The fix is not merely "make the argument required": an
-  empty object is exactly as silent as an omitted one, so it is refused the same way. The one honest way
-  to say a Task genuinely has nothing to mine (e.g. a pure tracker chore, never dispatched to an
-  execution role, that never grew a branch to diff) is the literal sentinel string `"none"` — an
-  affirmative marker the Architect must actually type, never a default a malformed call can silently fall
-  into. A consumer that vendors the `tooling` layer gets this refusal built into `report_finalize` itself
-  (`tools/lib/report-schema.cjs`'s own decision record carries the full reasoning); a consumer that closes
-  Tasks by some other means adopts the same rule: an omitted or empty mined-fields answer is never treated
-  as "nothing to report", only an explicit "none" is.
+  empty object is exactly as silent as an omitted one, so it is refused the same way. `report_finalize`
+  mines route/timing/review/qa/pipelines/code itself, from GitLab, on every call — a caller still passes
+  the mined-field object either way (only `review.cap`/`qa.cap` are actually honoured; every other value
+  is validated then discarded), and an omitted or empty answer is never treated as "nothing to report".
+  `timing` in particular is minable from `resource_label_events`, which exist for every Task, including a
+  pure tracker chore never dispatched to an execution role and with no branch ever grown — so there is no
+  longer a Task this argument can honestly declare has nothing to mine, and no sentinel value stands in
+  for that claim any more. A consumer that vendors the `tooling` layer gets this refusal built into
+  `report_finalize` itself (`tools/lib/report-schema.cjs`'s own decision record carries the full
+  reasoning); a consumer that closes Tasks by some other means adopts the same rule.
 
 * **An already-finalized report's mined fields are correctable — deliberately, and differently from how
   `dispatches[]`'s `started`/`ended` are NOT** (the other half of the same incident above: once
@@ -516,33 +676,76 @@ branch is already held by another worktree (`field-notes.md` §7) — so a Task'
 located by branch name at all — and its path is not knowable at the moment the dispatch call is made,
 so recording it then is not available either.
 
-**Identification is therefore by two properties, checked together over `git worktree list`, never by
-branch name or a recorded path:**
+**Identification needs THREE properties, all holding together — never two, and the first is not
+observable from git at all:**
 
-* its HEAD commit is already an ancestor of the default branch (its work has landed) —
-  `git merge-base --is-ancestor <worktree HEAD> <default branch>` exiting 0, with the HEAD taken from
-  `git worktree list --porcelain`'s own HEAD field; and
-* its own working tree is clean (`git status --porcelain`, run inside it, reports nothing).
+1. **The worktree's own sub-session is confirmed finished** — known only to the session actually
+   closing the Task, from the Task's own tracker state (`handoff::done` observed, its work already
+   pushed) and the Architect's own certainty that this worktree is not about to be reused for a rework
+   round in place (`field-notes.md` §7). **This is the primary gate, never a caveat bolted onto the
+   two git properties below.** A worktree whose sub-session has simply not committed anything YET
+   satisfies both of those trivially: its HEAD is the default branch's own tip as of worktree creation
+   (an ancestor by construction) and its tree is clean until the agent starts writing. Measured, not
+   hypothetical: closing one Task, two still-running Coder worktrees dispatched for two other,
+   unrelated Tasks both sat at a HEAD that became an ancestor of `master` the instant that Task's own
+   merge landed, tree still clean — both satisfied properties 2 and 3 below while their sub-sessions
+   were actively working. Only a missing property-1 confirmation stops that removal; nothing in
+   properties 2/3 alone does.
+   **Do not substitute a mechanical proxy for this knowledge.** `git worktree list --porcelain` marks a
+   live harness worktree `locked <reason>` (`field-notes.md` §7) — but this was checked empirically,
+   against a live dispatched worktree, rather than assumed from harness documentation, and it does
+   **not** reliably track sub-session liveness: a Task's own worktree, genuinely still open with no `handoff::done` yet, was
+   observed carrying no `locked` annotation at all, and the `pid` a `locked` reason records was the
+   SAME across two distinct concurrently-dispatched worktrees, not a per-sub-session value. `locked`'s
+   absence must therefore never be read as "safe to remove" — property 1 stays a fact only the closing
+   session itself holds, not a `git worktree list` field.
+2. its HEAD commit is already an ancestor of the default branch (its work has landed) —
+   `git merge-base --is-ancestor <worktree HEAD> <default branch>` exiting 0, with the HEAD taken from
+   `git worktree list --porcelain`'s own HEAD field; and
+3. its own working tree is clean (`git status --porcelain`, run inside it, reports nothing).
 
-Both are observable from git alone and independent of whatever the harness happened to name the
-worktree or its branch — the only such property available at close time.
+Properties 2 and 3 are observable from git alone and independent of whatever the harness happened to
+name the worktree or its branch — but on their own they identify a worktree that COULD be the one
+already confirmed finished under property 1, never a substitute for confirming it.
 
-* **Never `--force`, and never remove a worktree that does not meet BOTH properties.** A worktree whose
-  HEAD has not landed on the default branch, or that carries uncommitted changes, is **left in place**
-  and reported by path — it may hold unrecovered work. `git worktree remove` already refuses
-  uncommitted changes on its own; this rule never papers over that refusal by forcing it.
+* **Never `--force`, and never remove a worktree that does not meet ALL THREE properties.** A worktree
+  whose sub-session is not confirmed finished, whose HEAD has not landed on the default branch, or that
+  carries uncommitted changes, is **left in place** and reported by path — it may hold unrecovered or
+  still-in-progress work. `git worktree remove` already refuses uncommitted changes on its own; this
+  rule never papers over that refusal by forcing it.
+* **A worktree meeting ALL THREE properties can still refuse removal — `locked`, inherited from the
+  harness, is a reachable state on its own and is handled the same way as any other refusal: still no
+  `--force`.** Measured, not hypothetical: at a separate, already-closed Task's own worktree cleanup,
+  its worktree was clean, HEAD `256bbf4` an ancestor of `master`, and its Coder sub-session had already
+  returned and the Task was closed — every property held — yet `git worktree remove` refused outright:
+  `fatal: cannot remove a locked working tree, lock reason: claude agent agent-a0e284a0941cd1dc8 (pid
+  27032)`. Leave it in place and report it
+  by path exactly as for any other unremovable worktree, with a note that the lock is the harness's own
+  bookkeeping rather than a sign of unfinished work — and that the harness has been observed removing
+  such worktrees itself with no further action needed (both Reviewer worktrees from this same run
+  vanished on their own).
 * **The removal order itself is unchanged** — `.claude/workflow.md` §4 already states it in full;
   follow it as written, including the `git fetch --prune` step where a stale remote-tracking ref blocks
   the delete.
 * **Verifiable, not aspirational.** After the Task closes, the Architect re-reads `git worktree list`
-  and confirms it names no linked worktree meeting both properties above, and reports that check as
-  part of the close — not merely performs the removal once and assumes it stuck.
+  and confirms it names no linked worktree meeting ALL THREE properties (2 and 3, AND ALSO confirmed
+  finished under property 1) — the worktree that should have been removed and was not — and reports
+  that check as part of the close, not merely performs the removal once and assumes it stuck. **This is
+  a direct generalisation of the original two-property check, never its inversion:** a worktree meeting
+  properties 2 and 3 while property 1 is NOT yet confirmed is exactly the legitimate case this Task
+  protects (a genuinely concurrent Task's own worktree, landed and clean but not yet finished) and MUST
+  remain unreported by this check — reporting it would fail every ordinary parallel dispatch and would,
+  in effect, re-impose the unsafe two-property rule this Task withdraws. **A worktree already identified
+  and reported under the `locked` bullet above is not a failure of this check** — it met all three
+  properties and was already handled there; this step asks for nothing beyond the same by-path report
+  that bullet already prescribes, not a second, alarmed one.
 * **No standalone sweep.** This check and the removal it may trigger are the Architect's own step, at
   the point a Task actually closes — never a background sweep script polling `git worktree list` on its
-  own schedule. Only the session actually closing a Task knows a given worktree's sub-session is truly
-  done and not about to be reused for a rework round in place (`field-notes.md` §7); a background sweep
-  would have to reinvent that same check or risk removing a worktree still in use. Nothing under
-  `tooling/` is added for this.
+  own schedule. Property 1 is exactly why: only the session actually closing a Task knows a given
+  worktree's sub-session is truly done and not about to be reused for a rework round in place
+  (`field-notes.md` §7); a background sweep would have to reinvent that same check — and no mechanical
+  `git worktree list` field stands in for it, `locked` included (property 1 above) — or risk removing a
+  worktree still in use. Nothing under `tooling/` is added for this.
 
 ## Blocked-Label Sweep (Part of Every Task Close)
 

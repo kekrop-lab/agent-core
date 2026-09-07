@@ -34,7 +34,12 @@
  * agent, the windowed BOUNDARY RULE) by construction rather than by two
  * copies staying in sync by hand.
  *
- * Usable window. An entry's own `started`/`ended` are usable when BOTH are
+ * Usable window (the predicate itself, `isUsableWindow()`, now lives in
+ * `tools/lib/window-usability.cjs` — agent-core Task #545 rework round 1,
+ * extracted once `apply-measured-token-splits.cjs` was found writing
+ * plausible-but-unearned values for exactly the zero-length windows this
+ * rule exists to exclude; see that module's own header for the full
+ * account). An entry's own `started`/`ended` are usable when BOTH are
  * present (non-null, non-missing) AND the entry is not a zero-length
  * `autoClosed` window (`ended === started` together with `autoClosed ===
  * true` — report_finalize's own sweep for a dispatch left open at
@@ -91,7 +96,18 @@
  * already fixed for the unusable-window case, just not yet applied here.
  * "Complete" is mechanically decidable per entry: all six fields (`input`,
  * `output`, `cache_read`, `cache_write`, `cache_write_1h`, `tokens`) are
- * present and non-null.
+ * present and non-null. The predicate itself (`isCompleteSplit()`) is now
+ * `tools/lib/token-split-completeness.cjs`'s own shared definition
+ * (agent-core Task #549), the same extraction `tools/lib/window-
+ * usability.cjs` (Task #545) already did for "usable window" once a SECOND
+ * caller needed the identical check: `apply-measured-token-splits.cjs`
+ * silently overwrote an already-complete entry for want of this exact test.
+ * The POLICY built on top of it still deliberately diverges between the two
+ * callers — THIS file never overwrites a PROTECTED entry, under any flag;
+ * `apply-measured-token-splits.cjs` may, under its own explicit
+ * `--allow-overwrite` flag and a computed conservation check (that script's
+ * own header, Task #549) — see that file's header for why the two scripts'
+ * PREDICATE must never drift apart while their POLICY legitimately does.
  *
  * PROTECTED BUT NO BOUNDARY (#475 — corrects a false premise #473 itself
  * introduced). #473's own text claimed a protected entry "always carries a
@@ -361,6 +377,8 @@ const os = require('os');
 const { spawnSync } = require('child_process');
 const http = require('http');
 const https = require('https');
+const { isUsableWindow } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'window-usability.cjs'));
+const { isCompleteSplit } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'token-split-completeness.cjs'));
 
 const MINE_SCRIPT = path.join(__dirname, 'mine-dispatch-tokens.cjs');
 const REPORT_SCHEMA = 'kekrop-task-report/1';
@@ -429,19 +447,12 @@ const FENCE_RE = /```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n```/g;
 const SCHEMA_RE = /"schema"\s*:\s*"kekrop-task-report\/1"/;
 const DRAFT_FALSE_RE = /"draft"\s*:\s*false/;
 const TOKEN_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'];
-const ALL_SIX_FIELDS = TOKEN_FIELDS.concat(['tokens']);
 
-/**
- * True when a dispatches[] entry already carries a COMPLETE six-field
- * split — every one of ALL_SIX_FIELDS present and non-null. Such an entry
- * is PROTECTED (see this file's own header, #466): never nulled when
- * unmatched, never overwritten when matched either, since a "match" is not
- * trustworthy against an already-complete entry (a resumed sub-agent's
- * mining unit can legitimately outrun what a single report position holds).
- */
-function isCompleteSplit(d) {
-  return ALL_SIX_FIELDS.every((f) => d[f] !== null && d[f] !== undefined);
-}
+// isCompleteSplit() itself is tools/lib/token-split-completeness.cjs's own
+// shared predicate now (agent-core Task #549) — see this file's own header,
+// "A COMPLETE six-field split is PROTECTED", for why the predicate must
+// never drift apart from apply-measured-token-splits.cjs's own copy even
+// though the two scripts' POLICY on top of it deliberately differs.
 
 /**
  * True when a `dispatches[]` entry carries NO `started` timestamp at all —
@@ -634,16 +645,10 @@ function mergeWindowed(allWindowed) {
   return merged;
 }
 
-/**
- * A `dispatches[]` entry's own window is USABLE when both `started` and
- * `ended` are present (non-null, non-missing) and it is not a zero-length
- * `autoClosed` window — see this file's own header, "Usable window".
- */
-function isUsableWindow(d) {
-  if (d.started == null || d.ended == null) return false;
-  if (d.autoClosed === true && d.ended === d.started) return false;
-  return true;
-}
+// isUsableWindow() moved to tools/lib/window-usability.cjs (agent-core Task
+// #545 rework round 1) — see this file's own header, "Usable window", and
+// that module's own header for why it is now the ONE shared definition,
+// required above rather than redefined here.
 
 /**
  * Builds the windows-file CONTENT (an in-memory object, written to a real
@@ -981,9 +986,9 @@ function computeForReport(pr, windowedMerged, taskGroups) {
         protectedUnusableWindowCount++;
         protectedNotes = protectedNotes || [];
         protectedNotes.push(
-          `${key} seq ${d.seq}: protected entry has no started timestamp (legacy, pre-#349) — excluded from the ` +
-            `partition entirely, never sent as a boundary; neighbouring windows in this Task may have absorbed ` +
-            `messages that genuinely belonged to it`,
+          `${key} seq ${d.seq}: protected entry has no started timestamp (a legacy entry, from before this ` +
+            `schema began server-stamping started/ended) — excluded from the partition entirely, never sent as a ` +
+            `boundary; neighbouring windows in this Task may have absorbed messages that genuinely belonged to it`,
         );
       }
       continue;

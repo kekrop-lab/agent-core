@@ -184,13 +184,37 @@ run_case "handoff-without-advance" '[
 # handoff::done removed together with a status::* REMOVE only (no add) —
 # the legitimate closing shape, NOT a violation: the coupled mechanic is
 # honoured by the status remove itself (the terminal step), even though
-# no new status is added.
+# no new status is added. This is also the general shape agent-core Task
+# #559's own decision leans on — see the dedicated, explicitly-named case
+# right below for that Task's own chosen answer specifically.
 # =====================================================================
 run_case "handoff-removed-on-close-not-flagged" '[
   {"id":1,"created_at":"2026-08-01T10:00:00.000Z","action":"add","label":{"name":"status::review"}},
   {"id":2,"created_at":"2026-08-01T11:00:00.000Z","action":"add","label":{"name":"handoff::done"}},
   {"id":3,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"handoff::done"}},
   {"id":4,"created_at":"2026-08-01T12:00:00.000Z","action":"remove","label":{"name":"status::review"}}
+]' 0 "OK: no illegal status::* transitions"
+
+# =====================================================================
+# agent-core Task #559's own chosen answer, pinned explicitly: the
+# Reviewer's approving handoff::done is accepted BY THE CLOSE itself — no
+# review -> review self-loop, no uncoupled removal, just status::review
+# added (the Reviewer round opening) then a close action removing
+# handoff::done and status::review TOGETHER, with nothing added. Zero
+# findings, in particular no handoff_without_advance, is the measured claim
+# that this coupling needs no exception anywhere in this checker (its own
+# header already states a status REMOVE alone counts as the coupled
+# mechanic honoured).
+# =====================================================================
+run_case "terminal-handoff-accepted-at-close-agent-core-559" '[
+  {"id":1,"created_at":"2026-09-01T10:00:00.000Z","action":"add","label":{"name":"status::impl"}},
+  {"id":2,"created_at":"2026-09-01T11:00:00.000Z","action":"add","label":{"name":"handoff::done"}},
+  {"id":3,"created_at":"2026-09-01T12:00:00.000Z","action":"add","label":{"name":"status::review"}},
+  {"id":4,"created_at":"2026-09-01T12:00:00.000Z","action":"remove","label":{"name":"handoff::done"}},
+  {"id":5,"created_at":"2026-09-01T12:00:00.000Z","action":"remove","label":{"name":"status::impl"}},
+  {"id":6,"created_at":"2026-09-01T15:00:00.000Z","action":"add","label":{"name":"handoff::done"}},
+  {"id":7,"created_at":"2026-09-01T16:00:00.000Z","action":"remove","label":{"name":"handoff::done"}},
+  {"id":8,"created_at":"2026-09-01T16:00:00.000Z","action":"remove","label":{"name":"status::review"}}
 ]' 0 "OK: no illegal status::* transitions"
 
 # =====================================================================

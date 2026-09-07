@@ -53,29 +53,113 @@
  * `scripts/` — is simply not this guard's concern and passes through
  * unexamined, exactly as it did before this Task.
  *
+ * **"AT THE PROJECT ROOT" MEANS EVERY CHECKOUT'S OWN ROOT, MAIN OR
+ * WORKTREE ALIKE (Task #547 rework round 1, closing a defect the bucket
+ * added in round 1 exposed rather than merely inherited).** A linked
+ * worktree under `.claude/worktrees/<name>/` is a FULL checkout — every
+ * tracked `tooling/`/`.claude/tooling/` file physically exists there too,
+ * nested one level deeper. `governedRelativePath()` originally recognized
+ * ONLY the un-nested shape (`tooling/<file>` or `.claude/tooling/<file>`,
+ * relative to `projectDir`, which is pinned to the MAIN checkout — see
+ * "architect-only" below): a RELATIVE script invocation from a Bash call
+ * whose own cwd already sits inside a worktree resolves, by ordinary
+ * filesystem semantics, against THAT worktree's own copy — a path THREE
+ * levels deeper than the recognized shape — and fell out of "governed"
+ * entirely, for every bucket, before any bucket check ever ran. This was
+ * always a live gap (this project's own isolation mode is `always` — every
+ * dispatched role's own Bash calls run with a worktree cwd from the moment
+ * of dispatch), but round 1's own `architect-only` bucket made it fatal
+ * specifically for itself: the bucket denies exactly the invocation shape
+ * this gap made unrecognizable, so the deny could never fire for the one
+ * caller it exists to stop. `governedRelativePath()` now ALSO recognizes
+ * `.claude/worktrees/<name>/tooling/<file>` and
+ * `.claude/worktrees/<name>/.claude/tooling/<file>` (any worktree name, one
+ * level of `tooling`/`.claude/tooling` nesting under it) as the SAME
+ * governed script, normalizing the returned display path so a deny message
+ * reads identically regardless of which checkout the invocation actually
+ * resolved against. This closes the gap for every bucket, not only the new
+ * one: a `human-only`/`ci-only` script invoked relatively from inside a
+ * worktree was silently PERMITTED before this fix (never governed at all)
+ * and is correctly DENIED now — a quiet pre-existing defect this rework
+ * closes as a side effect, not a new restriction invented for its own sake.
+ *
  * THE MARKER THIS GUARD KEYS ON — read directly off the target script's own
  * header, at check time, never a separate hand-maintained list (the same
  * "no second copy of a fact that already belongs to the file" decision
  * Task #445 recorded, and the same "read the source, don't cache a claim
  * about it" discipline `vendored-file-write-fence.cjs` already applies to
  * `.claude/instructions.yml`): `Classified <bucket>[ (<detail>)], Task
- * #<iid> — <reason>.` `<bucket>` is one of five closed-vocabulary words —
- * `human-only`, `agent-facing`, `ci-only`, `hybrid`, `vendoring-engine` —
- * matched by the SAME anchored pattern
- * `docs/decisions/tooling-execution-contexts.md` already verified catches
- * every real marker and excludes `merge-gate-legs.sh`'s unrelated
- * `Classified ENFORCED` line. **Permitted buckets: `agent-facing` and
- * `hybrid`** (a hybrid script genuinely has an agent-session path, whether
- * or not it ALSO has a CI path — see that decision document's own
+ * #<iid> — <reason>.` `<bucket>` is one of SIX closed-vocabulary words —
+ * `human-only`, `agent-facing`, `ci-only`, `hybrid`, `vendoring-engine`,
+ * `architect-only` (Task #547, see below) — matched by the SAME anchored
+ * pattern `docs/decisions/tooling-execution-contexts.md` already verified
+ * catches every real marker and excludes `merge-gate-legs.sh`'s unrelated
+ * `Classified ENFORCED` line. **Unconditionally permitted buckets:
+ * `agent-facing` and `hybrid`** (a hybrid script genuinely has an
+ * agent-session path, whether or not it ALSO has a CI path — see that
+ * decision document's own
  * `closing-keyword-guard.sh`/`instructions-drift.sh`/`sync-instructions.sh`
- * entries). **Denied buckets: `human-only`, `ci-only`, `vendoring-engine`.**
- * `vendoring-engine` (`apply.sh`, `deep-equal.cjs`) is denied here
- * deliberately even though it is legitimate machinery: it runs only as a
- * SUBPROCESS of an already-permitted script (`sync-instructions.sh` calls
- * `apply.sh` internally) — that inner call is never a separate Bash-tool
- * invocation this hook ever sees, so this guard has no reason to permit it
- * directly, and Task #437's own record already states it is "never named
- * as something a role invokes directly on its own".
+ * entries). **Unconditionally denied buckets: `human-only`, `ci-only`,
+ * `vendoring-engine`.** `vendoring-engine` (`apply.sh`, `deep-equal.cjs`) is
+ * denied here deliberately even though it is legitimate machinery: it runs
+ * only as a SUBPROCESS of an already-permitted script (`sync-instructions.sh`
+ * calls `apply.sh` internally) — that inner call is never a separate
+ * Bash-tool invocation this hook ever sees, so this guard has no reason to
+ * permit it directly, and Task #437's own record already states it is
+ * "never named as something a role invokes directly on its own".
+ *
+ * **`architect-only` (Task #547) — CONDITIONALLY permitted, gated on the
+ * Bash call's own cwd, never on identity.** This bucket exists for a
+ * write-capable script in the report-repair family (`remine-report-fields.cjs`,
+ * `apply-token-split-averages.cjs`, `apply-measured-token-splits.cjs`,
+ * `fix-pipeline-kind-and-code.cjs`, `report-schema-normalize.cjs`) that must
+ * run only from the Architect's own interactive, main-checkout session, never
+ * from a dispatched Coder/Reviewer/etc. sub-session's isolated worktree.
+ * TWO SIGNALS WERE MEASURED FOR THIS, NOT ONE — the choice below is the
+ * SURVIVOR, not the only candidate tried (Task #547's own dispatch record):
+ * an IDENTITY-based check (e.g. an `MCP_GITLAB_ROLE`-shaped environment
+ * variable) was measured FIRST and DISPROVEN — that variable exists only
+ * inside the MCP server's own subprocess (injected per `.mcp.json` server
+ * entry), never in a plain Bash-tool process, so it reads `undefined`
+ * IDENTICALLY whether the Architect or a dispatched Coder runs a standalone
+ * script; a check keyed on it would be a permanent no-op on the exact path
+ * it exists to police. This matches every other identity-signal search this
+ * hook family has already run and failed (`CLAUDE_CODE_CHILD_SESSION`,
+ * `CLAUDE_CODE_SESSION_ID` — see `.claude/field-notes.md` §7's own account
+ * of `checkout`/`switch`/`stash`/`reset`-denying hook's withdrawal for the
+ * identical reason: neither variable, nor any `PreToolUse` payload field,
+ * has ever been found to distinguish a dispatched sub-session from the
+ * Architect's own interactive one). The signal that DOES hold is about
+ * LOCATION, not identity: this project's own `project_params.md` §3 sets
+ * isolation mode to `always`, so a fresh dispatch runs in a linked worktree
+ * under `.claude/worktrees/<name>/` while the Architect's own interactive
+ * session runs in the main checkout — and `.claude/field-notes.md` §7
+ * already establishes, independently of this Task, that a dispatched
+ * sub-session's own hooks execute with `CLAUDE_PROJECT_DIR` PINNED to the
+ * main checkout (never the worktree) while the Bash call's own `cwd` is the
+ * worktree. `path.relative(<projectDir>/.claude/worktrees, cwd)` therefore
+ * correctly classifies the main-checkout root and a plain subdirectory of it
+ * as MAIN (not inside `..`, not absolute), and both a genuinely dispatched
+ * worktree and any other currently-live sibling worktree as WORKTREE — cheap
+ * to compute, and reuses this file's own already-verified `toNativePath()`/
+ * `initialCwd` plumbing rather than a second path-resolution idiom.
+ * `architect-only` is denied when that check finds the call's own cwd inside
+ * a linked worktree, permitted otherwise.
+ *
+ * **THE GAP THIS DOES NOT CLOSE — stated in the same breath as the
+ * capability, not left implicit.** This check does NOT cover a resumed
+ * dispatch that fell back to the shared main checkout (the harness's resume
+ * call carries no `isolation` argument to re-create a lost worktree, and a
+ * session that correctly refuses to improvise one keeps working from
+ * wherever it was resumed) — from there a dispatched session's own `cwd` is
+ * BYTE-IDENTICAL to the Architect's own, and this guard has no way, and no
+ * heuristic ever could have one, to tell them apart. That is not
+ * hypothetical: it happened twice during this very Task's own run. This
+ * header does not offer a partial mitigation for that hole and does not
+ * pretend one exists — doing so would make a reader trust coverage this
+ * guard does not have, which is worse than admitting the gap plainly (the
+ * identical posture this header's own "THE THREAT MODEL" section above
+ * already takes for the deliberate-workaround hole).
  *
  * **A script with NO `Classified` marker at all is DENIED, not allowed** —
  * this is the allowlist's own logical consequence, not a separate rule: an
@@ -84,7 +168,10 @@
  * a governed path this guard cannot actually READ (missing, a directory,
  * a permission error) is treated as undeclared and denied — the safe
  * direction for an allowlist is always "cannot verify -> deny", never
- * "cannot verify -> allow".
+ * "cannot verify -> allow". The identical fail-closed direction governs
+ * `architect-only`'s own cwd check below: a cwd this guard cannot resolve
+ * against the worktrees root is treated as "not provably the main checkout"
+ * and denied, never allowed.
  *
  * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
  * substitution bodies, here-doc bodies), `./command-resolve.cjs`
@@ -256,16 +343,63 @@ function readStdin() {
   }
 }
 
-// The five-word closed vocabulary Task #445's format decided, matched the
-// SAME anchored way `docs/decisions/tooling-execution-contexts.md`'s own
-// verification grep does — never a bare "Classified" match, which would
-// also hit `merge-gate-legs.sh`'s unrelated `Classified ENFORCED` line.
-const CLASSIFIED_MARKER_RE = /Classified\s+(human-only|agent-facing|ci-only|hybrid|vendoring-engine)\b/;
+// The six-word closed vocabulary Task #445's format decided (widened by
+// Task #547's `architect-only` addition), matched the SAME anchored way
+// `docs/decisions/tooling-execution-contexts.md`'s own verification grep
+// does — never a bare "Classified" match, which would also hit
+// `merge-gate-legs.sh`'s unrelated `Classified ENFORCED` line.
+const CLASSIFIED_MARKER_RE = /Classified\s+(human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)\b/;
 
-// Buckets an agent session may run directly. Everything else — including a
-// governed script with no marker at all — is denied (see header, "A script
-// with NO Classified marker").
+// Buckets an agent session may run directly, UNCONDITIONALLY. Everything
+// else — including a governed script with no marker at all — is denied (see
+// header, "A script with NO Classified marker"), EXCEPT `architect-only`
+// (see `ARCHITECT_ONLY_BUCKET` below), which is CONDITIONALLY permitted
+// based on the Bash call's own cwd rather than being in this set at all.
 const PERMITTED_BUCKETS = new Set(['agent-facing', 'hybrid']);
+
+// The one CONDITIONALLY-permitted bucket (Task #547, see header,
+// "architect-only") — deliberately kept OUT of `PERMITTED_BUCKETS` above,
+// since membership there means "always allowed" and this bucket is anything
+// but. `checkGovernedInvocation()` branches on this constant explicitly.
+const ARCHITECT_ONLY_BUCKET = 'architect-only';
+
+// The linked-worktree root every dispatched, isolated role's own cwd sits
+// under (`project_params.md` §3's isolation mode: `always`) — relative to
+// `projectDir`, never to the Bash call's own effective cwd, since the
+// question is "does this project have a worktrees tree", a repository-layout
+// fact, not a per-call one.
+const WORKTREES_RELATIVE_DIR = path.join('.claude', 'worktrees');
+
+/**
+ * True when `cwd` sits inside `<projectDir>/.claude/worktrees/...` — the one
+ * signal Task #547's own measurement found (see header, "architect-only"):
+ * `CLAUDE_PROJECT_DIR` (this hook's own `projectDir`) is pinned to the MAIN
+ * checkout for a dispatched sub-session's hooks exactly as for the
+ * Architect's own interactive session, while a dispatched, isolated role's
+ * own Bash-call `cwd` sits in a linked worktree under this directory. Both
+ * `cwd` and `projectDir` are expected ALREADY in native form (this hook's
+ * own `toNativePath()`, applied once by every caller before this function
+ * ever sees either value) — this function performs no translation of its
+ * own, reusing the existing plumbing rather than a second path-resolution
+ * idiom. Fails CLOSED (returns `true`, "is inside a worktree", so the
+ * caller denies) when `path.relative()` itself throws — the same
+ * "cannot verify -> deny" direction this guard's own header already states
+ * for every other unverifiable case; this is NOT the same direction as "no
+ * `.claude/worktrees` in this project at all", which correctly falls through
+ * to `false` (an ordinary `path.relative()` result starting with `..`) since
+ * a project with none at all cannot be hiding a dispatched role's cwd inside
+ * one.
+ */
+function isInsideWorktreesTree(cwd, projectDir) {
+  const worktreesRoot = path.join(projectDir, WORKTREES_RELATIVE_DIR);
+  let rel;
+  try {
+    rel = path.relative(worktreesRoot, cwd);
+  } catch {
+    return true; // cannot verify -> not provably the main checkout -> deny
+  }
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
 
 const NODE_INTERPRETERS = new Set(['node', 'nodejs']);
 const NODE_INLINE_FLAGS = new Set(['-e', '--eval', '-p', '--print']);
@@ -346,19 +480,42 @@ function candidateScriptPath(command, args) {
   return null;
 }
 
+// A linked worktree is a FULL checkout: `.claude/worktrees/<name>/tooling/`
+// and `.claude/worktrees/<name>/.claude/tooling/` physically carry the same
+// tracked files as the main checkout's own `tooling/`/`.claude/tooling/`,
+// one level deeper (Task #547 rework round 1, see header, "AT THE PROJECT
+// ROOT MEANS EVERY CHECKOUT'S OWN ROOT"). `<name>` is matched as a single
+// path segment (`[^/]+`, same shape `WORKTREES_RELATIVE_DIR`'s own
+// `isInsideWorktreesTree()` consumer expects), never further nested. Kept as
+// its own named pattern, tested independently of the two un-nested
+// `^tooling\/...`/`^\.claude\/tooling\/...` patterns below, rather than
+// folded into one combined regex — three visibly separate cases are easier
+// to verify than one regex expressing all three at once.
+const WORKTREE_TOOLING_RE = /^\.claude\/worktrees\/[^/]+\/(tooling|\.claude\/tooling)\/([^/]+)$/;
+
 /**
  * True when `absPath` sits DIRECTLY inside a `tooling` or `.claude/tooling`
- * directory (relative to `projectDir`) with a `.sh`/`.cjs` extension — the
- * exact set Task #445 put `Classified` markers into (see header, "WHAT THIS
- * GUARD GOVERNS"). Case-insensitive and separator-normalized, the same
- * "cheap insurance against a case-insensitive filesystem" posture
- * `vendored-file-write-fence.cjs`'s own header already documents.
+ * directory — checked against BOTH the main checkout (`projectDir` itself)
+ * AND any linked worktree's own physical copy of the same tree (Task #547
+ * rework round 1, see header) — with a `.sh`/`.cjs` extension. The exact set
+ * Task #445 put `Classified` markers into (see header, "WHAT THIS GUARD
+ * GOVERNS"). Case-insensitive and separator-normalized, the same "cheap
+ * insurance against a case-insensitive filesystem" posture
+ * `vendored-file-write-fence.cjs`'s own header already documents. The
+ * returned display path is ALWAYS normalized to the un-nested
+ * `tooling/<file>`/`.claude/tooling/<file>` form, even when `absPath`
+ * actually resolved inside a worktree's own copy — a deny message names the
+ * SAME script the SAME way regardless of which checkout answered the read,
+ * and the vendored-vs-source split `denyMessageFor()` already applies to
+ * the `.claude/tooling/` prefix stays correct either way.
  */
 function governedRelativePath(absPath, projectDir) {
   const rel = path.relative(projectDir, absPath).split(path.sep).join('/').toLowerCase();
   if (!/\.(sh|cjs)$/.test(rel)) return null;
   if (/^tooling\/[^/]+$/.test(rel)) return rel;
   if (/^\.claude\/tooling\/[^/]+$/.test(rel)) return rel;
+  const worktreeMatch = WORKTREE_TOOLING_RE.exec(rel);
+  if (worktreeMatch) return worktreeMatch[1] + '/' + worktreeMatch[2];
   return null;
 }
 
@@ -424,6 +581,28 @@ function denyMessageFor(displayPath, bucket) {
 }
 
 /**
+ * The dedicated `architect-only` deny message (Task #547, see header,
+ * "architect-only") — distinct from `denyMessageFor()` above because the
+ * reason is about WHERE this call is running, never about the bucket word
+ * itself being unrecognized or off-limits outright: the identical script IS
+ * permitted, from a different cwd, in the very same session type.
+ */
+function denyMessageForArchitectOnly(displayPath) {
+  return (
+    '**Blocked: `' + displayPath + '` is classified `architect-only`, and this Bash call\'s own cwd ' +
+    'sits inside a linked worktree (`.claude/worktrees/...`).** This project runs an ALLOWLIST ' +
+    '(Task #438); `architect-only` (Task #547) is a write-capable report-repair script that may run ' +
+    'only from the Architect\'s own interactive, main-checkout session — never from a dispatched ' +
+    'Coder/Reviewer/etc. sub-session\'s isolated worktree, regardless of how confident that session is ' +
+    'that this call is warranted. Run it from the main checkout instead. **Stated limit, not a partial ' +
+    'guarantee:** this check cannot catch a dispatched sub-session that fell back to the shared main ' +
+    'checkout (e.g. a resumed dispatch with no worktree of its own) — from there this call\'s own cwd is ' +
+    'byte-identical to the Architect\'s, and no heuristic over a cwd string can tell them apart; see this ' +
+    'file\'s own header, "THE GAP THIS DOES NOT CLOSE".'
+  );
+}
+
+/**
  * Checks one resolved `{command, args}` invocation. Returns a deny message
  * when it names a governed, non-permitted script; `null` otherwise.
  * `cwd` is the Bash call's own EFFECTIVE working directory at this point in
@@ -438,6 +617,10 @@ function denyMessageFor(displayPath, bucket) {
  * actually delivers) makes `path.resolve()` produce garbage that never
  * matches `projectDir`'s own native form, silently falling through to
  * "not governed" — see `native-path.cjs`'s own header for the full account.
+ * `cwd` is ALSO what `architect-only`'s own conditional check (Task #547,
+ * see header) is gated on, via `isInsideWorktreesTree()` — reusing the
+ * SAME already-native `cwd`/`projectDir` pair this function already
+ * resolves for the tooling-root check, never a second resolution.
  */
 function checkGovernedInvocation(command, args, projectDir, cwd) {
   const candidate = candidateScriptPath(command, args);
@@ -455,6 +638,15 @@ function checkGovernedInvocation(command, args, projectDir, cwd) {
 
   const bucket = readClassifiedBucket(absPath);
   if (bucket !== null && PERMITTED_BUCKETS.has(bucket)) return null; // agent-facing / hybrid — permitted
+
+  if (bucket === ARCHITECT_ONLY_BUCKET) {
+    // Conditionally permitted — gated on cwd, never on identity (see
+    // header, "architect-only"). `cwd` here is already native form (see
+    // this function's own docstring); `projectDir` is native too (resolved
+    // once in main()).
+    if (!isInsideWorktreesTree(toNativePath(cwd), projectDir)) return null; // main checkout — permitted
+    return denyMessageForArchitectOnly(relPath);
+  }
 
   return denyMessageFor(relPath, bucket);
 }

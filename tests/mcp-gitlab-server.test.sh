@@ -78,6 +78,17 @@
 #      all (nothing to verify against — no network attempted) is refused
 #      too — a REVERSAL from the #334-rework-r1-era behaviour this file used
 #      to pin for that specific case.
+#   5. TASK #553 — AN ORDERLY STDIN CLOSE JOURNALS A DISTINCT "disconnect"
+#      OUTCOME. Piping a finite request stream through the server closes
+#      stdin at EOF, firing `main()`'s own `rl.on('close', ...)` — the
+#      client-hung-up-cleanly shape this Task exists to make greppable,
+#      distinct from a hard process kill (which never runs this line, or
+#      any other JS in this process, at all — see supervisor.cjs's own
+#      heartbeat, tests/mcp-gitlab-supervisor.test.sh, for that other half).
+#      Asserts the resulting `<role>-journal.log` carries a `"tool":null`,
+#      `"outcome":"disconnect"` entry naming the cause, ADDITIONAL to (never
+#      instead of) the ordinary per-call entry for the "health" call made
+#      just before the disconnect.
 #
 # Usage: sh tests/mcp-gitlab-server.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -757,6 +768,43 @@ if [ "$PERM_EXIT" -ne 0 ]; then
 FAIL [permission-gate-harness]: harness exited non-zero (see PASS/FAIL lines printed above)"
 fi
 
+# =====================================================================
+# 5. TASK #553 — an orderly stdin close journals a distinct "disconnect"
+#    outcome. Piping a finite input through `node "$SERVER"` closes stdin
+#    at EOF the instant the pipe's writer (this shell's own `printf`) is
+#    done — the exact "client hung up cleanly" shape readline's own 'close'
+#    event exists to catch, same mechanism as scenarios 2/3 above already
+#    rely on to make the process exit at all. MCP_GITLAB_LOG_DIR points at a
+#    scratch subdirectory (same convention tests/mcp-gitlab-supervisor.test.sh
+#    already uses) so this assertion reads back a real, on-disk journal
+#    file rather than the repository's own git-ignored default location.
+# =====================================================================
+
+DISCONNECT_LOG_DIR="$WORK_DIR/disconnect-logs"
+mkdir -p "$DISCONNECT_LOG_DIR"
+
+DISCONNECT_REQUEST="$(printf '%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"health","arguments":{"ok":true}}}')"
+
+printf '%s\n' "$DISCONNECT_REQUEST" | env MCP_GITLAB_ROLE=coder MCP_GITLAB_LOG_DIR="$DISCONNECT_LOG_DIR" \
+  node "$SERVER" >/dev/null 2>"$WORK_DIR/disconnect-stderr.txt"
+
+DISCONNECT_JOURNAL_FILE="$DISCONNECT_LOG_DIR/coder-journal.log"
+if [ -f "$DISCONNECT_JOURNAL_FILE" ]; then
+  DISCONNECT_JOURNAL_CONTENT="$(cat "$DISCONNECT_JOURNAL_FILE")"
+else
+  DISCONNECT_JOURNAL_CONTENT=""
+fi
+
+assert_contains "stdin-close: journal carries a disconnect outcome" '"outcome":"disconnect"' "$DISCONNECT_JOURNAL_CONTENT"
+assert_contains "stdin-close: disconnect entry names no tool" '"tool":null' "$DISCONNECT_JOURNAL_CONTENT"
+assert_contains "stdin-close: disconnect reason names the cause" "stdin closed by client" "$DISCONNECT_JOURNAL_CONTENT"
+# The preceding "health" tools/call must ALSO still be journaled normally —
+# proving the new disconnect entry is an ADDITION, never a replacement of
+# the ordinary per-call journaling.
+assert_contains "stdin-close: the preceding tools/call is still journaled too" '"tool":"health","outcome":"ok"' "$DISCONNECT_JOURNAL_CONTENT"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -764,4 +812,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration + per-role permission gate)"
+echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration + per-role permission gate + stdin-close disconnect journaling)"

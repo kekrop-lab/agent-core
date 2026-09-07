@@ -132,9 +132,12 @@
 //   --secrets-dir <path>   TEST-ONLY escape hatch, passed straight through
 //                          to gitlab.cjs's own createClient().
 //
-// Classified agent-facing, Task #508 — Issue #480's residual. Same
-// architect.pat/agent.pat resolution as remine-report-fields.cjs; not
-// wired into any CI job or role's routine duties.
+// Classified architect-only, Task #547 -- narrowed from agent-facing (Task
+// #508 — Issue #480's residual): this is a WRITE-capable report-repair tool
+// and must run only from the Architect's own interactive, main-checkout
+// session, never from a dispatched sub-session's isolated worktree. Same
+// architect.pat/agent.pat resolution as remine-report-fields.cjs; not wired
+// into any CI job or role's routine duties.
 
 'use strict';
 
@@ -181,9 +184,9 @@ function scratchDir() {
   return scratchDirCache;
 }
 const CORRECTION_REASON =
-  "Task #508 (Issue #480 residual, user decision 2026-09-04): re-mined from GitLab (report_finalize's own " +
-  'mining path — the live pipelines API for pipelines[].kind/seconds, the MR\'s own diff_refs for ' +
-  'code.files_changed, agent-core Task #487) via tooling/fix-pipeline-kind-and-code.cjs.';
+  "Re-mined from GitLab (report_finalize's own mining path — the live pipelines API for " +
+  "pipelines[].kind/seconds, the MR's own diff_refs for code.files_changed) via " +
+  'tooling/fix-pipeline-kind-and-code.cjs, repairing a stored value the mining path used to under-report.';
 const VALID_PIPELINE_KINDS = ['branch', 'mr'];
 
 // ---------------------------------------------------------------------
@@ -314,7 +317,7 @@ async function processTask(client, projectId, iid, write, logEntries, logPath) {
 // ---------------------------------------------------------------------
 
 const USAGE_START_MARKER = '// ' + 'Usage:';
-const USAGE_END_MARKER = 'Classified ' + 'agent-facing';
+const USAGE_END_MARKER = 'Classified ' + 'architect-only';
 
 function usage() {
   const src = fs.readFileSync(__filename, 'utf8');

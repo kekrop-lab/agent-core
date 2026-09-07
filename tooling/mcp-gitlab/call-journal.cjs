@@ -18,6 +18,16 @@
  *     malformed `tools/call` params, an unrecognized/unset
  *     `MCP_GITLAB_ROLE`, a schema-validation failure, or a handler that
  *     threw.
+ *   - "disconnect" — Task #553, NOT a `tools/call` outcome at all (`tool`
+ *     is always `null` on this one): recorded once, from `server.cjs`'s own
+ *     `main()`, when its stdin `readline` interface fires `close` — the
+ *     client's pipe was closed, an orderly disconnect distinct from a hard
+ *     process kill (which never reaches this line, or any other JS in this
+ *     process, at all). `reason` carries this process's own uptime in
+ *     milliseconds. Kept as its own value, never folded into "ok"/"error",
+ *     because it answers a different question than a call outcome does:
+ *     not "how did a call finish" but "why did this process stop accepting
+ *     calls at all".
  *
  * ONE JOURNAL FILE PER ROLE — `<logDir>/<role>-journal.log` — bounded and
  * rotated through `bounded-log.cjs` (this project's fixed cap, recorded in

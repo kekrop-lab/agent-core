@@ -343,7 +343,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/script-allowlist-guard.test.sh"
     ],
-    "successSignature": "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, and is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes"
+    "successSignature": "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes, (Task #547) conditionally permits the sixth architect-only bucket based on the Bash call's own cwd rather than identity -- denying it inside a linked worktree (a fresh dispatch and a sibling live worktree alike) and permitting it from the main-checkout root, a plain subdirectory of it, or a payload carrying no cwd at all, with a dedicated deny message naming the bucket and the stated resumed-dispatch-fallback gap, proven both against a fixture and against this repository's own real remine-report-fields.cjs, and (Task #547 rework round 1) recognizes the identical governed script under a linked worktree's own physical tooling/.claude/tooling copy (any worktree name, main checkout or vendored-mirror shape alike) so a PLAIN RELATIVE invocation from inside a worktree is correctly governed too -- denying architect-only and human-only alike from a worktree cwd where both were previously silently permitted, while agent-facing (direct and vendored-mirror) stays correctly permitted now that it is finally actually governed"
   },
   {
     "job": "push-credential-guard-test",
@@ -434,6 +434,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all measure-shadowed-report-notes.cjs classifier table-driven cases passed (classifyShadowImpact zero/one/two/many + non-empty detail)"
   },
   {
+    "job": "report-completeness-oracle-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/report-completeness-oracle.test.sh"
+    ],
+    "successSignature": "OK: all report-completeness-oracle.cjs table-driven cases passed (module self-test subprocess + classifyDispatchEntry/classifyDispatchesForReport/classifyTiming/enumerateReportNotes/measureTaskFromNotes/aggregateProject/mergeProjectSummaries + default --out outside the working tree)"
+  },
+  {
     "job": "mine-dispatch-tokens-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -454,6 +465,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/backfill-dispatch-tokens.test.sh"
     ],
     "successSignature": "OK: all backfill-dispatch-tokens.cjs table-driven cases passed"
+  },
+  {
+    "job": "dispatch-token-journal-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/dispatch-token-journal.test.sh"
+    ],
+    "successSignature": "OK: tooling/dispatch-token-journal.cjs — journalPathForTranscript, parseDispatchLabel, mineTranscriptUsage (cross-checked against mine-dispatch-tokens.cjs), buildJournalEntry, appendJournalLine/readJournalEntries round-trip and malformed-line tolerance, deriveRoundUsage (first-stop passthrough, second-stop delta, a real measured five-stop sequence summing back to its own last cumulative total, and a decrease clamped at zero), and every documented error case all verified"
+  },
+  {
+    "job": "subagent-token-journal-hook-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/subagent-token-journal-hook.test.sh"
+    ],
+    "successSignature": "OK: tooling/hooks/subagent-token-journal.cjs — a good SubagentStop payload journals exactly one entry (numbers cross-checked against mine-dispatch-tokens.cjs), malformed stdin / no agent_transcript_path / a deleted transcript / a corrupted transcript line / a blocked journal target all leave the hook exiting 0 with no stderr, and a resumed agent's second stop over the same growing transcript journals only that round's own delta usage with started equal to the first stop's own ended"
   },
   {
     "job": "report-schema-normalize-test",
@@ -900,8 +933,8 @@ sweep/comparison model, its documented detection limits, and its own explicit "w
 verify" list. Same shape as `ci-job-facts` above: DECLARED FIELDS ONLY, no prose fallback.
 
 **`executionContext` is read from the script's own header, never re-derived or hand-transcribed.** For a
-`tooling/*.sh`/`tooling/*.cjs` entry it is one of the five bucket words `Classified <bucket>, Task
-#<iid> — <reason>.` (#445) uses, and the checker re-greps that exact marker on every run — the header is
+`tooling/*.sh`/`tooling/*.cjs` entry it is one of the six bucket words `Classified <bucket>, Task
+#<iid> — <reason>.` (#445, widened by #547's `architect-only`) uses, and the checker re-greps that exact marker on every run — the header is
 authoritative, this table is its derivative, exactly the posture `docs/decisions/tooling-execution-contexts.md`
 already states for #445's own table. `scripts/` was deliberately never marked by #445 (it is this
 repository's own never-vendored release/CI-publish tier — path alone already declares who runs it, see
@@ -1017,7 +1050,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   },
   {
     "script": "tooling/report-schema-normalize.cjs",
-    "executionContext": "agent-facing",
+    "executionContext": "architect-only",
     "endpoints": [
       "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
       "GET /projects/:id/issues/:iid/notes (paginated)",
@@ -1096,7 +1129,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   },
   {
     "script": "tooling/remine-report-fields.cjs",
-    "executionContext": "agent-facing",
+    "executionContext": "architect-only",
     "endpoints": [
       "GET /projects/:id/issues/:iid/notes (paginated, locates the report note)",
       "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)",
@@ -1117,21 +1150,61 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   },
   {
     "script": "tooling/apply-token-split-averages.cjs",
-    "executionContext": "agent-facing",
+    "executionContext": "architect-only",
     "endpoints": [
       "GET /projects/:id/issues (issue_type=task&state=all, paginated, full-project corpus scan)",
       "GET /projects/:id/issues/:iid/notes (paginated, locates each report note)",
       "PUT /projects/:id/issues/:iid/notes/:noteId",
       "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
     ],
-    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution and the same reasoning as remine-report-fields.cjs's own declared entry (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab indirectly, through tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and persists through the identical applyTokenSplitAverageCorrection + persistReport pair, mirroring remine-report-fields.cjs's own applyMinedFieldsCorrection + persistReport shape for the one field class that tool cannot reach (dispatches[]'s flat token-split fields, never a mined top-level field).",
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution and the same reasoning as remine-report-fields.cjs's own declared entry (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab indirectly, through tools/lib/token-split-average-corpus.cjs's own scanProjectForCorpus (agent-core Task #552 extraction — this script no longer builds the corpus scan or the REST calls itself) and report-persist.cjs's own persistReport, both of which are built on tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client. Persists through the identical applyTokenSplitAverageCorrection + persistReport pair, mirroring remine-report-fields.cjs's own applyMinedFieldsCorrection + persistReport shape for the one field class that tool cannot reach (dispatches[]'s flat token-split fields, never a mined top-level field).",
     "reasonKind": "no-tool-possible",
-    "reason": "No MCP tool can write dispatches[]'s six token-split fields onto an ALREADY-FINALIZED report at all: report_patch_dispatch refuses outright once draft=false (its own declared behaviour), and report_correct_dispatch_entry only ever touches role/kind/model, never the token split (tools/lib/report-schema.cjs's own DISPATCH_ENTRY_CORRECTION_FIELDS). Task #508's own user decision (Issue #480's residual, reversing decision №23 for one named batch) needed exactly this write, across three different GitLab-lab projects (agent-core, dnd-helper, kekrop-framework) — this script takes --host/--project/--target as arguments rather than sweeping, the same shape remine-report-fields.cjs already established for the identical cross-project need.",
+    "reason": "No MCP tool can write dispatches[]'s six token-split fields onto an ALREADY-FINALIZED report at all: report_patch_dispatch refuses outright once draft=false (its own declared behaviour), and report_correct_dispatch_entry only ever touches role/kind/model, never the token split (tools/lib/report-schema.cjs's own DISPATCH_ENTRY_CORRECTION_FIELDS). Task #508's own user decision (Issue #480's residual, reversing decision №23 for one named batch) needed exactly this write, across three different GitLab-lab projects (agent-core, dnd-helper, kekrop-framework) — this script takes --host/--project/--target as arguments rather than sweeping, the same shape remine-report-fields.cjs already established for the identical cross-project need. Task #552 (Issue #537's closing pass) re-authorized a SECOND, separately-named batch under the same script and extracted its corpus/averaging arithmetic into tools/lib/token-split-average-corpus.cjs so tooling/apply-legacy-scalar-token-split.cjs (below) could reuse the identical logic — the endpoints/credential above are unchanged by that extraction, only where in the source they are issued from.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/apply-legacy-scalar-token-split.cjs",
+    "executionContext": "architect-only",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated, full-project corpus scan)",
+      "GET /projects/:id/issues/:iid/notes (paginated, locates each report note)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — the identical resolution and reasoning as apply-token-split-averages.cjs's own declared entry immediately above (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab exclusively through tools/lib/token-split-average-corpus.cjs's own scanProjectForCorpus and report-persist.cjs's own persistReport — this script builds no REST call of its own at all, the same shared plumbing apply-token-split-averages.cjs reuses, so the two scripts' declared endpoints above are identical by construction, not merely by coincidence.",
+    "reasonKind": "no-tool-possible",
+    "reason": "agent-core Task #552 (Issue #537's closing pass). No MCP tool can write dispatches[]'s six token-split fields onto an ALREADY-FINALIZED report at all — the identical gap apply-token-split-averages.cjs's own entry above states. This script is that script's own strictly-separate sibling for the 37 legacy scalar-only entries Task #550 named (tools/lib/token-split-completeness.cjs's own isLegacyScalarOnly shape): those already carry a REAL, measured tokens grand total, so filling them with apply-token-split-averages.cjs's own wholesale average would discard a real measurement in favour of a synthetic one it does not need. Kept as a genuinely separate file (this Task's own explicit instruction, \"keep it separate code\") rather than a second branch inside apply-token-split-averages.cjs's own target check, while sharing every piece of corpus/averaging/persist plumbing through tools/lib/token-split-average-corpus.cjs so the two scripts can never compute two different answers for the same (role, kind) average.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/apply-measured-token-splits.cjs",
+    "executionContext": "architect-only",
+    "endpoints": [
+      "GET /projects/:id/issues/:iid/notes (paginated, locates each target report note)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution and the same reasoning as remine-report-fields.cjs's/apply-token-split-averages.cjs's own declared entries (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab indirectly, through tooling/mcp-gitlab/gitlab.cjs's own createClient() (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and persists through the identical persistReport chokepoint every sibling script in this family already uses. The token-split VALUES it writes are never computed here at all — every one comes from spawning tooling/mine-dispatch-tokens.cjs as a subprocess (argv array via spawnSync, no shell) against LOCAL Claude Code session transcripts, never a second copy of that mining logic.",
+    "reasonKind": "no-tool-possible",
+    "reason": "agent-core Task #542 (Issue #537): no MCP tool can write dispatches[]'s six token-split fields onto an ALREADY-FINALIZED report at all, checked directly against the live tool set before this script was written — report_patch_dispatch refuses outright once draft=false, report_correct_dispatch_entry only ever touches role/kind/model (tools/lib/report-schema.cjs's own DISPATCH_ENTRY_CORRECTION_FIELDS), and report_correct_mined_fields only accepts route/timing/review/qa/pipelines/code (its own MINED_FIELDS) — dispatches[] is not a mined top-level field. tooling/backfill-dispatch-tokens.cjs can write this but is Classified human-only (no agent session may invoke it); tooling/apply-token-split-averages.cjs is deliberately bound to COMPUTED AVERAGES (Task #508's own one-time decision) and must stay that way. This script is the missing MEASURED-value sibling, reusing every other script's own credential/persist/discovery plumbing rather than re-deriving it. Task #545 (Issue #537's own MIXED-report residual) widened this same script with a `--mark-unresolved <iid>=<reason>` mode, reusing the identical endpoints/credential/persist chokepoint above — no MCP tool accepts a machine-readable tools/lib/token-split-reason.cjs value for a report's own `tokensUnavailable` field either (report_correct_mined_fields's own MINED_FIELDS names neither dispatches nor tokensUnavailable) — the caller supplies the reason itself, mirroring restore-missing-dispatches.cjs's own --mark-unavailable discipline for the sibling dispatchesUnavailable field, since only a human-directed correlation pass can tell TRANSCRIPT_GONE/DISPATCH_INTERRUPTED_UNREADABLE apart from ATTRIBUTION_UNRESOLVABLE.",
+    "trackedBy": null
+  },
+  {
+    "script": "tooling/restore-missing-dispatches.cjs",
+    "executionContext": "architect-only",
+    "endpoints": [
+      "GET /projects/:id/issues/:iid/notes (paginated, locates each target report note)",
+      "PUT /projects/:id/issues/:iid/notes/:noteId",
+      "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution and the same reasoning as remine-report-fields.cjs's/apply-measured-token-splits.cjs's own declared entries (Task #491's reverted coder.pat-first widening never repeated here). Reaches GitLab indirectly, through tooling/mcp-gitlab/gitlab.cjs's own createClient() (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and persists through the identical persistReport chokepoint every sibling script in this family already uses. Neither the restored token split nor the model family it writes is computed here: the split comes from spawning tooling/mine-dispatch-tokens.cjs as a subprocess against LOCAL Claude Code session transcripts, and the model family is derived from that same transcript's own literal \"model\" field — never a second copy of either.",
+    "reasonKind": "no-tool-possible",
+    "reason": "agent-core Task #544 rework r1 (Issue #537's third, separate gap): no MCP tool can append a BRAND-NEW dispatches[] entry to an ALREADY-FINALIZED report at all (report_append_dispatch/report_open only ever operate on a draft), and no tool can write the new dispatchesUnavailable field either (report_correct_mined_fields's own MINED_FIELDS names neither dispatches nor dispatchesUnavailable). This script is the missing retroactive-repair sibling to apply-measured-token-splits.cjs, one level up: that script patches an EXISTING entry's token split, this one restores or explains the ENTIRE array's own absence. Declared \"architect-only\" from the start (Task #547's own bucket, merged into master before this Task's own MR) rather than \"agent-facing\" plus a later migration commit, on the Architect's own explicit instruction.",
     "trackedBy": null
   },
   {
     "script": "tooling/fix-pipeline-kind-and-code.cjs",
-    "executionContext": "agent-facing",
+    "executionContext": "architect-only",
     "endpoints": [
       "GET /projects/:id/issues/:iid/notes (paginated, locates the report note)",
       "GET /projects/:id/issues/:iid/notes/:noteId (post-write verify)",
@@ -1175,6 +1248,19 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "reasonKind": "no-tool-possible",
     "reason": "Task #531's own sizing pass: is a corrections[] entry's own from.timing.closed ever present while the report's CURRENT timing carries no closed at all (the CARRY_FORWARD_MERGE_KEYS gap the Reviewer asked about for timing, established unreachable through every live mining caller but sized here regardless, per this Task's own instruction)? report_get covers one Task at a time for an in-session caller; this needs every already-finalized report on the whole project swept and diffed against its own correction history in one pass — no MCP tool batches that, the identical cross-Task sweep gap remine-report-fields.cjs/measure-shadowed-report-notes.cjs already declare for their own reasons.",
     "trackedBy": null
+  },
+  {
+    "script": "tooling/report-completeness-oracle.cjs",
+    "executionContext": "agent-facing",
+    "endpoints": [
+      "GET /projects/:id/issues (issue_type=task&state=all, paginated)",
+      "GET /projects/:id/issues/:iid/notes (paginated)",
+      "GET /groups/:id/projects (include_subgroups=true, paginated, group mode project discovery)"
+    ],
+    "credential": "architect.pat, falling back (when unset) to agent.pat — same resolution as measure-shadowed-report-notes.cjs's own declared entry, for the identical reason (Task #491's reverted coder.pat-first widening never repeated here). Built directly on tooling/mcp-gitlab/gitlab.cjs's own createClient()/restPaginated (the SAME client the MCP server itself uses) rather than a hand-rolled HTTP client, and locates/reads each note through the identical listNotes (tools/lib/notes.cjs) + extractReport (tools/lib/report-schema.cjs) pair findReportNote itself calls — never a second, hand-rolled schema detector, and never validateTokenSplitPresence (Task #543's own independence requirement). Read-only, unconditionally: this script makes no POST/PUT/PATCH/DELETE call anywhere in its own source.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Same bulk-sweep reasoning as tooling/inventory-report-gaps.cjs's/tooling/measure-shadowed-report-notes.cjs's own declared entries: report_get/comments_list cover ONE Task at a time for an in-session caller, but this Task's own completeness oracle needs every FINALIZED report-shaped note on every Task-type work item across a whole GitLab group, classified per dispatches[] entry rather than per report, in one pass — no MCP tool batches that, and reusing the existing gate's own per-report validateTokenSplitPresence would defeat the independence this Task exists to provide (Issue #537's own measured finding: the gate's per-report shortcut is the defect this oracle checks for, not a dependency it can safely take).",
+    "trackedBy": null
   }
 ]
 ```
@@ -1186,7 +1272,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

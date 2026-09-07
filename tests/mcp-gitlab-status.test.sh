@@ -720,6 +720,22 @@ const server = http.createServer((req, res) => {
       send(200, note);
       return;
     }
+    if (noteItemMatch && req.method === 'PUT') {
+      // #558: tools/lib/round-boundary.cjs's openRound persists the report
+      // it opens via notes.cjs's updateNote (PUT + byte-verify GET refetch)
+      // — same shape tests/mcp-gitlab-report.test.sh's own stub already
+      // handles for report_patch_dispatch/report_finalize.
+      const iid = Number(noteItemMatch[1]);
+      const noteId = Number(noteItemMatch[2]);
+      const note = (notesByIssue.get(iid) || []).find((n) => n.id === noteId);
+      if (!note) {
+        send(404, { message: '404 Note Not Found' });
+        return;
+      }
+      note.body = parsedBody.body;
+      send(200, note);
+      return;
+    }
 
     const mrMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/merge_requests\\/(\\d+)$'));
     if (mrMatch) {
@@ -767,6 +783,36 @@ async function main() {
   const NO_AGENT_CONFIG = path.join(workDir, 'agent-config-absent.md');
   process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
 
+  // #558: seeds an OPEN (draft:true) kekrop-task-report/1 note on `iid`,
+  // via the SAME notesByIssue store `autoCompleteReportNoteFor` falls back
+  // to when nothing was explicitly seeded — every scenario below that
+  // enters a dispatchable status:: (policy.cjs's DISPATCHABLE_TASK_STATUSES)
+  // now requires the Task to already carry one (tools/lib/round-boundary.cjs's
+  // openRound), so a fixture reaching that gate needs its own OPEN report,
+  // never the module-level autoComplete fallback (which is FINALIZED,
+  // draft:false, and would itself refuse "report-open-report-already-finalized").
+  function seedOpenReport(iid) {
+    const note = {
+      id: nextNoteId,
+      body: renderReportComment({
+        schema: 'kekrop-task-report/1',
+        task: iid,
+        issue: null,
+        branch: 'task/' + iid + '-fixture',
+        mr: null,
+        dispatches: [],
+        draft: true,
+        adoptionEntryText: null,
+        followUpsText: null,
+      }),
+    };
+    nextNoteId += 1;
+    notesByIssue.set(iid, [note]);
+  }
+  seedOpenReport(105);
+  seedOpenReport(106);
+  seedOpenReport(32);
+
   // =====================================================================
   // 1. status_transition: legal + illegal, per item type.
   // =====================================================================
@@ -812,7 +858,15 @@ async function main() {
   // direction of the park mechanic.
   // =====================================================================
   requestLog.length = 0;
-  const resumeWithAnswered = await statusTransition.handler({ iid: 105, to: 'status::impl', parkedFrom: 'status::impl' });
+  const resumeWithAnswered = await statusTransition.handler({
+    iid: 105,
+    to: 'status::impl',
+    parkedFrom: 'status::impl',
+    // #558: status::impl is dispatchable — a round declaration is now
+    // required; this scenario is about the park/handoff::answered coupling,
+    // not round-boundary itself, so "notDispatching" keeps it focused.
+    notDispatching: 'resumed manually, fixture only',
+  });
   assertTrue('resume-with-answered-ok', resumeWithAnswered.isError === false, JSON.stringify(resumeWithAnswered));
   const resumeWithAnsweredPuts = requestsMatching('PUT', /\/issues\/105$/);
   assertEq('resume-with-answered-exactly-one-put', resumeWithAnsweredPuts.length, 1);
@@ -832,7 +886,12 @@ async function main() {
   // (a harmless no-op — GitLab ignores removing an absent label), never a
   // refusal.
   requestLog.length = 0;
-  const resumeWithoutAnswered = await statusTransition.handler({ iid: 106, to: 'status::impl', parkedFrom: 'status::impl' });
+  const resumeWithoutAnswered = await statusTransition.handler({
+    iid: 106,
+    to: 'status::impl',
+    parkedFrom: 'status::impl',
+    notDispatching: 'resumed manually, fixture only',
+  });
   assertTrue('resume-without-answered-ok', resumeWithoutAnswered.isError === false, JSON.stringify(resumeWithoutAnswered));
   const resumeWithoutAnsweredPuts = requestsMatching('PUT', /\/issues\/106$/);
   assertEq('resume-without-answered-exactly-one-put', resumeWithoutAnsweredPuts.length, 1);
@@ -846,7 +905,14 @@ async function main() {
   // 3. handoff_accept: single-request coupling.
   // =====================================================================
   requestLog.length = 0;
-  const acceptRes = await handoffAccept.handler({ iid: 32, to: 'status::review' });
+  const acceptRes = await handoffAccept.handler({
+    iid: 32,
+    to: 'status::review',
+    // #558: status::review is dispatchable — a round declaration is now
+    // required; this scenario is about the handoff::done coupling, not
+    // round-boundary itself, so "notDispatching" keeps it focused.
+    notDispatching: 'reviewed manually, fixture only',
+  });
   assertTrue('handoff-accept-happy-ok', acceptRes.isError === false, JSON.stringify(acceptRes));
   const acceptPuts = requestsMatching('PUT', /\/issues\/32$/);
   assertEq('handoff-accept-exactly-one-put', acceptPuts.length, 1);

@@ -618,6 +618,122 @@ otherwise-legitimate correction tool cannot silently reopen it). Collapsing all 
 enforcement point would have meant either blocking the outcome-correction workflow that already ships,
 or leaving the one rule that has no legitimate exception exploitable through it.
 
+## Task #544 — the 21 zero-dispatch Tasks: cause established, recoverability measured per-Task
+
+**Population:** Tasks #305-#311, #321, #325, #326, #362, #363, #388-#390, #392-#394, #397-#399 — a real
+branch and 1-9 commits each, `dispatches[]` empty. Investigated per Issue #537 item 4; this Task's own
+brief was investigation only, not repair (a competing vocabulary would pre-empt sibling Task #540's own
+closed-set design for "unmeasurable" reasons).
+
+**Cause, established from evidence, not inferred:** `report_open` (call it at first dispatch) was
+already documented in this very file since Task #254 (2026-08-23). The obligation to also call
+`report_append_dispatch`/`report_patch_dispatch` **per round, live**, was NOT wired into the actual
+round-loop procedure (`core/workflow.md` §11) until Task #365, commit `64b7078` (2026-08-29 03:29
++0500) — six days later; that commit's own message states the gap plainly: the obligation "was stated
+only in task-close.md ... read at close, not in the loop that has to execute it every round." Before
+that, whether an orchestrating session actually called `report_append_dispatch` depended entirely on
+that session's own diligence in re-reading close-time prose, with no live-loop prompt forcing it.
+
+Direct measurement against the surviving local orchestrating-session transcripts (`.jsonl`,
+`~/.claude/projects/C--dev-agent-core/`, all still on disk — the population is 8-11 days old as of
+2026-09-06, well inside the harness's own transcript retention, contrary to this Task's own prior
+"probably already cleaned" assumption) confirms the mechanism directly, not just the timing:
+
+* Session `aed7f1ca-aaf5-44d7-a716-60962a2d2a9f` (2026-08-26 19:10-23:09 UTC) called `report_open` for
+  #305-#311 (7/7) and `report_append_dispatch` for **zero** of them.
+* Session `6e07adc0-5bb7-4482-ad09-bc9481eef341` (2026-08-27) called `report_open` for 15 Tasks
+  including #321/#325/#326, and DID call `report_append_dispatch` for 12 of those 15 (#322-#324,
+  #327-#334, #337) — but not for #321, #325 or #326. The omission is therefore a per-Task lapse within
+  an otherwise-compliant session, not a session-wide blind spot — evidence against "the session never
+  knew", for evidence toward "an unenforced, easy-to-skip manual step".
+* Session `0513286e-ffa4-41cd-9953-a7c4d7f48bf3` (2026-08-28 21:22 - 2026-08-28 23:01 UTC) opened
+  #362/#363/#364/#365 and called `report_append_dispatch` only for #364/#365 — #365 being the very Task
+  that then wired the fix into §11, hours later (03:29 +0500 = 2026-08-28 22:29 UTC, inside this same
+  session's own window).
+* Session `bcce871e-81ca-42ca-b971-b7189617dcd8` (2026-08-29 16:39-20:32 UTC) opened reports for
+  #388-#390/#392-#399 and called `report_append_dispatch` for **none** of them, **even though the §365
+  fix had already landed and been re-vendored** (`.claude/` re-vendored to v2.0.5 at 2026-08-28 22:54:33
+  UTC, before this session started) — this session's own context still carried v2.0.6 by the time it
+  ran. This batch has a second, distinct, SELF-DOCUMENTED cause on top: Task #388's own `report_finalize`
+  call (in the same session, same message flow as its own `report_open`) states outright — *"this report
+  was opened at close rather than at first dispatch, so `dispatches[]` is empty and the timing/review
+  fields are absent rather than measured."* The scaffolding for this batch was created retroactively at
+  close time, in one sweep, not live during dispatch at all — a second, independent failure mode landing
+  in the same date window as the first, not one root cause covering all 21.
+
+**Recoverability, measured per-Task with `tooling/mine-dispatch-tokens.cjs --session <path> --all`
+(never assumed):**
+
+* **#305, #306, #307, #308, #309, #310, #311, #321, #325, #326, #362, #363 — RECOVERABLE, and
+  recovered as a measurement (not yet written back — out of this Task's own investigation-only scope).**
+  The three sessions above still hold, in their own `subagents/` directories, every sub-agent transcript
+  for these dispatches, and the parent transcript's own `<task-notification>` join resolves cleanly. Full
+  role/kind/model and five-way token split were mined for all of them — e.g. Task #305: `coder/initial`
+  (input 62, output 1159, cache_read 1,783,941, cache_write 72,252, tokens 1,857,414,
+  2026-08-26T19:34:49.534Z-19:37:55.450Z) and `reviewer/initial` (input 22, output 382, cache_read
+  659,539, cache_write 76,846, tokens 736,789, 19:38:27.328Z-19:40:07.565Z). #321/#325/#326 and
+  #362/#363 mined identically clean, full role/kind breakdowns for every round including rework.
+* **#388, #389, #390, #392, #393, #394, #397, #398, #399 — NOT cleanly recoverable by the same, exact
+  method.** `--all` on session `bcce871e` finds 0 attributed dispatches and 36 unattributed ones (no
+  `<task-notification>` join resolves for any of them) — this session ran hours after Tasks #356/#358
+  (worktree-isolated continuous scheduling) landed, and the notification shape this tool parses may not
+  be what that new round loop emitted; not established further, since establishing it would mean
+  attempting a reconstruction this Task's own brief rules out. A courser check (grepping the 36
+  sub-agent transcripts for each Task's own branch name, e.g. `task/388-fence-heredoc-process-
+  substitution`) DOES find matching files — so the underlying data is not gone — but a branch-name
+  grep hit is not an exact join (a transcript can cite a branch name in passing, as unrelated work
+  citing prior art, without being a dispatch FOR that Task — measured directly elsewhere in this same
+  investigation, e.g. many unrelated sub-agent transcripts mention "#305" as cited context, not as their
+  own dispatch). Reconstructing this batch's records with confidence needs a dedicated, careful pass
+  outside this Task's own scope, not a plausible-fill guess this Task is explicitly told to avoid.
+
+**The 8 legitimate zero-dispatch Tasks (#76, #348, #391, #395, #396, #474, #515, #521) — confirmed
+untouched, verified by `report_get`, not merely trusted from the Issue's own list.** #76 and #521 both
+carry `branch: null`, `mr: null`, `code.commits: 0` — genuinely never dispatched. #391 is the interesting
+case: it DOES carry a real branch and MR (`task/391-settings-hooks-existence-check`, MR !431) and WAS
+dispatched to a Coder — but its own report already carries `"outcome":{"value":"absorbed","absorbedBy":
+392}`, `code.commits: 0`: the approved work landed on **Task #392's** branch instead, so #391's own diff
+is genuinely, permanently zero. This is precisely the shape #543's oracle needs to keep separating from
+the 21 above — a Task can be dispatched, reviewed and merged-in-substance while still correctly reporting
+zero commits of its own, and the `outcome` field already exists to say so machine-readably. None of the
+8 were modified by this investigation.
+
+**Recommendation for the still-open half (recording, not done here) — is it #540's own vocabulary,
+applied one level up?** Yes, in substance, with one necessary adjustment. #540 is designing a closed,
+machine-computed set of reasons for why a token split is missing on an EXISTING `dispatches[]` entry —
+and this Task's own dispatch prompt already names "no `dispatches[]` entry to measure at all" as one of
+the cases that vocabulary is meant to cover. But that reason has no home to be recorded IN today: there
+is no `dispatches[]` entry to attach it to when the array is empty, and `dispatches` is not one of the
+fields `report_correct_mined_fields` can touch (its own `fields` argument covers only
+route/timing/review/qa/pipelines/code — verified by reading `tools/report_correct_mined_fields.cjs`'s
+own tool description) — nor is `outcome` usable here, since it is gated on `code.commits === 0`, the
+opposite of this population (1-9 real commits each). Concretely:
+* **Field:** a new, additive, optional REPORT-level field, sibling to `tokensUnavailable` and `outcome`
+  in `tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json` — e.g. `dispatchesUnavailable:
+  {"reason": <one of #540's own closed-vocabulary values, specifically its "no entry to measure" member>}`
+  — never a free-text field the agent fills in (the same lesson #537 §2 already drew about
+  `tokensUnavailable`'s drift into a standing excuse).
+* **Where:** report-level, not nested under a `dispatches[]` entry, because by definition no entry
+  exists for it to live inside.
+* **Write path:** NOT `report_finalize` (these 12 unresolved Tasks are already finalized) and not a new
+  argument on `report_correct_mined_fields` (that tool's per-field validation assumes a MINED value with
+  a real shape to check against; "no entry ever existed and none will be recovered" is a meta-fact about
+  the array itself, not a value within it). The closer precedent is `report_correct_branch` — a small,
+  single-purpose correction tool scoped to exactly one field, with its own validation and its own
+  `corrections[]` entry, applicable to an already-finalized report. A same-shaped dedicated tool (or a
+  narrowly-special-cased branch inside `report_correct_mined_fields`, mirroring how it already
+  special-cases `outcome`) is the two candidate shapes; which one is the Architect's call, not decided
+  here.
+* **Oracle side:** `report-completeness-oracle.cjs`'s existing `report-zero-dispatches-real-diff` class
+  (confirmed present via its own `--self-test-only` mode, 22/22 cases passing at time of writing) would
+  then read this new field to distinguish "investigated, confirmed unrecoverable" from "not yet looked
+  at" — exactly the disambiguation this Task's own "Done when" asks for, without a second vocabulary.
+
+No file diff was needed to reach this verdict beyond this record; the 12 still-open Tasks above are left
+exactly as `report-completeness-oracle.cjs` already found them, pending the Architect's decision on the
+field/write-path shape above and, separately, a dedicated attempt (if the Architect wants one) at
+reconstructing the `bcce871e` batch by a non-exact method.
+
 **The mirrors that used to duplicate the schema by hand are gone, not merely narrowed.** Every
 per-field shape check the schema itself can already express (an object's own key set, a number's lower
 bound, a string's non-emptiness, an enum's closed set) is now DERIVED from the loaded schema file at
@@ -627,3 +743,177 @@ dialect genuinely cannot express on its own: cross-field arithmetic (a token spl
 tied to a sibling field), a conditional-required relationship between two fields, and the completeness
 rules above, each carrying its own comment naming why it could not simply be pushed into the schema
 file instead.
+
+---
+
+## `tokensUnavailable` stops being a caller argument; `report_finalize` resolves the split itself
+
+**The escape hatch stopped describing an exception.** The original design (the token-split-presence
+rule above) refused to finalize a non-empty `dispatches[]` whose every entry carried an all-null split
+UNLESS the caller supplied a free-text `tokensUnavailable` reason — designed for a genuinely
+unmeasurable case (a rotated-away transcript, a session that crashed before any accounting was ever
+written). In practice it became the standing way past the refusal: four Tasks closed asserting the
+split "could not be measured", worded as a standing property of the orchestration path rather than a
+one-off accident. Measured directly against the local transcripts still on disk for all four: every one
+of them had a complete, mineable five-way split the whole time — `tooling/mine-dispatch-tokens.cjs`
+recovered it in seconds. The tool was asking the party it could not verify to certify its own
+un-measurability, and taking the answer on faith.
+
+**What was considered and rejected: narrowing the escape's wording, or requiring a reason from a fixed
+enum the caller still chose.** Either would still leave the actual determination — "is this genuinely
+unmeasurable" — in the hands of the one party with an incentive not to have to run the miner. The
+premise this decision explicitly discards is "the server cannot measure this itself" — that premise was
+true only because nothing had ever wired the measurement INTO the server's own write path; it was never
+a structural limit.
+
+**The chosen design: measure it first, from data the server can reach on its own, and reserve the
+reason field for when that measurement genuinely comes up empty.** Two data sources are locally
+available and were not previously read at finalize time: a durable per-dispatch journal a
+`SubagentStop` hook now appends to the instant a dispatch finishes (the numbers themselves, immune to
+Claude Code's own transcript-retention cleanup), and the dispatched session's own local transcript
+directly, using the identical attribution `tooling/mine-dispatch-tokens.cjs` already performs for a
+manual run. `report_finalize` tries the journal, then the transcript, and only writes a reason when
+NEITHER produced a number — at which point the reason is chosen by the server itself, from a closed,
+machine-readable set (`tools/lib/token-split-reason.cjs`), never accepted as caller prose. The
+`tokensUnavailable` ARGUMENT is removed outright, not merely deprecated: a call still passing one is
+refused, naming the replacement, so a caller written against the old contract fails loudly instead of
+having its input silently ignored.
+
+**One measured limit shapes the design, not an assumption: `SubagentStop` does not fire for an
+interrupted dispatch.** Probed directly — a `TaskStop`-killed sub-agent produced `PreToolUse` and
+`PostToolUse` events and no `SubagentStop` at all, while its transcript survived with its usage records
+intact. A journal-only design would therefore have a permanent, structural gap for exactly the dispatch
+shape most likely to need this reasoning in the first place (a crashed or interrupted run) — the
+transcript fallback step is mandatory for that reason, never an optional nicety layered on for
+completeness.
+
+**The closed-set reason values distinguish "gone" from "never captured" from "nothing to capture",
+because collapsing them costs a real distinction.** A transcript that once existed and was found by a
+journal/notification match, but is no longer on disk, is a different, PERMANENT fact from a dispatch
+neither source ever attributed anything to at all (which may or may not still be recoverable by some
+other means later) — and both are different again from a Task that never dispatched anything and so has
+no split to explain in the first place. Three sibling Tasks under the same Issue consume this
+vocabulary for three different purposes (a per-entry gate, a retroactive population for zero-dispatch
+Tasks, a repair of the four Tasks that motivated this whole investigation) — a single freeform string
+could not have served any of them without being re-parsed first.
+
+**Closing must never become harder as a side effect of closing this gap.** The refusal this design
+removes existed to stop a Task from closing AS IF it had been measured; nothing about fixing that
+should introduce a NEW way for a Task to become unclosable over data that genuinely cannot be produced
+again. `report_finalize` therefore never refuses over the token split any more, in either direction — it
+resolves what it can and records, honestly, what it cannot.
+
+**Out of scope, deliberately: rewriting what is already on disk.** Reports closed under the old design
+still carry whatever free-text reason (or measured split) they were given; this decision changes the
+write path going forward only. Repairing the specific four Tasks whose stated "unmeasurable" claim was
+demonstrably false, narrowing the per-report presence check to per-entry granularity, and populating a
+reason for the Tasks that never recorded any dispatches at all are each their own, later, separate
+Task — building on the reason vocabulary this decision defines, never re-deriving it.
+
+---
+
+## A round's boundaries are its status transitions — Task #558, superseding/absorbing #555 and #556
+
+**The cause, once more.** A round's record lived in separate calls — open the window
+(`report_append_dispatch`), close it (`report_patch_dispatch`) — either of which could simply not happen.
+Task #544 (above) is the worst-observed form: 27 Tasks with real commits and a completely empty
+`dispatches[]`. The completeness oracle catches this after the fact; nothing had ever prevented it.
+
+**The three-way fork, and why option 1 ("no new vocabulary") was chosen over the other two, stated here
+so it is not re-litigated.** The Task text as filed asked whether a round needed its OWN entity, separate
+from `status::*`, or a self-edge (`status::impl -> status::impl`) added to the graph, or neither. Both
+alternatives were rejected for concrete, measured reasons, not merely on taste:
+  - **A `status::impl -> status::impl` self-edge is invisible to the mining this schema exists to
+    support.** GitLab emits NO `resource_label_event` when a label already on an item is added again —
+    verified against this GitLab CE instance's own behaviour, the same class of empirical check
+    `field-notes.md` §1 already records for label deletion/rename. `tooling/check-status-transitions.cjs`
+    and every `route` miner reads history from that event feed; a self-edge round would simply never
+    appear there, defeating the entire "the mined route tells the truth" premise this schema was built
+    on.
+  - **A round modelled as its own entity changes a VENDORED transition table every consumer carries, for
+    a fact that belongs to THIS project's own accounting, not to the portable methodology.**
+    `tooling/check-status-transitions.cjs`'s `ALLOWED_TRANSITIONS` and `policy.cjs`'s `TASK_GRAPH` (which
+    binds to it by `require`) ship to every consumer of the `tooling` layer. Widening either to
+    accommodate a concept — "how many times has the Task been at this stage" — that is orthogonal to
+    "where is the Task right now" would impose that widening on every consumer, whether or not they ever
+    needed it.
+  - **Option 1 costs exactly one honest gap (see below), and the alternative each of the other two
+    options costs is worse, not merely different.** A self-edge is silently unobservable; a separate
+    round entity is a vendored-graph change with no portable justification. Declaring the round AT the
+    transition — no new graph vocabulary, only new REQUIRED arguments on two already-Architect-only
+    tools — buys the actual guarantee (no dispatchable stage is ever entered with nothing declared, no
+    report window survives a Task's own close) at the cost of one class of undeclared round this decision
+    names explicitly rather than hides.
+
+**A consequence, not a design goal, worth stating so nobody "fixes" it by adding a fictitious edge back
+in:** the lap through `status::review` every extra Coder round used to have to perform (entering `review`
+and immediately leaving again, purely so SOME transition existed to hang the round declaration on)
+disappears on its own under this design — an extra round of the SAME stage no longer needs a status
+change at all, because `report_append_dispatch` now performs the identical auto-close
+(`autoCloseOpenWindowsForNewRound`) that a status transition performs, without touching `status::`. Those
+fictitious segments already sitting in closed reports' mined `route` arrays are historical fact, never
+rewritten by this Task.
+
+**Why the finalize-time sweep changed from a zero-length window to an upper bound, a decision independent
+of the fork above.** The original #352 sweep (superseded here) wrote `ended = started` — a deliberately
+honest "nothing to measure" zero. Once round-open auto-close (this Task) started closing MOST forgotten
+windows with a REAL timestamp (the next round's own start) rather than leaving them all for the
+finalize-time sweep, the sweep itself became reachable ONLY for a Task's genuinely LAST round — the one
+case where a zero-length window is actively misleading for token-mining boundary attribution
+(`tools/lib/window-usability.cjs`'s own header: a zero-length window absorbs every trailing transcript
+message under the half-open partition rule). An honest upper bound (`report_finalize`'s own clock,
+flagged `finalizeUpperBound: true`, distinct from the real-measurement `autoClosed: true` shape) is a
+strictly better answer to the ONE case that still reaches this sweep, and costs nothing the zero-length
+answer did not already cost (both are already-known-imprecise placeholders for data that cannot be
+recovered).
+
+**The residual gap, stated once more, here, for the same reason `check-status-transitions.cjs`'s own
+`unclassifiable` blind spot is stated in its own file rather than left to be discovered:** an additional
+round of the SAME stage still has no MANDATORY trigger — `report_append_dispatch`, called directly, is
+the only place that records it, and nothing forces that call to happen. Closing this residual gap would
+require exactly the self-edge or separate-entity vocabulary this decision rejected above; it is the
+accepted, named cost of that rejection, not an oversight.
+
+## Closing accepts the Task's terminal handoff — decision record (agent-core Task #559)
+
+**The capability was already there, unnamed.** `item_close`'s Task arm (Task #302 gap 2) has removed
+`handoff::done` in the SAME PUT as the terminal `status::*` removal since that fix landed — but its own
+header framed the sweep as recovery for a label GitLab would otherwise strand on an already-closed
+Task, never as the terminal acceptance of a handoff. The Reviewer's approving `handoff::done` — the last
+one of a Task's life — was therefore accepted by this sweep all along, with no stage move at all; this
+Task's whole scope is naming that fact where the next reader will find it, plus pinning it with a test,
+not building anything new.
+
+**Two alternatives were named and rejected, on the same grounds Task #558 already established for a
+different question with the same shape (see above):**
+
+1. **A `status::review -> status::review` self-loop.** Rejected for exactly the reason Task #558's own
+   decision record already gives for a self-edge in general: GitLab emits NO `resource_label_event` when
+   a label already on an item is added again (verified empirically against this GitLab CE instance,
+   `field-notes.md` §1's own class of check) — the round would be invisible to
+   `tooling/check-status-transitions.cjs` and to every `route` miner reading that same event feed,
+   defeating the premise those tools are built on. It also asks a single PUT to name one label in both
+   `add_labels` and `remove_labels` at once — undefined behaviour on this API, not merely inelegant.
+2. **An uncoupled `handoff::done` removal added to `handoff_accept`, with no status move.** Rejected
+   because it blunts a guard that already exists for a good reason:
+   `tooling/check-status-transitions.cjs`'s `handoff_without_advance` finding is precisely "a
+   `handoff::done`/`handoff::answered` REMOVE event in an action carrying no `status::*` event at all" —
+   the mechanical signature of the coupled mechanic breaking. A legitimate uncoupled removal would be
+   indistinguishable from that breakage in the event stream alone, so adding one would cost the finding
+   its meaning for every Task, not only the terminal case it was meant to serve.
+
+**Why the chosen answer needs no exception anywhere.** `item_close`'s Task arm always carries a
+`status::*` REMOVE event (the terminal step itself) — `check-status-transitions.cjs`'s own header
+already states that a status REMOVE alone counts as the coupled mechanic honoured, precisely because
+closing legitimately removes the current status with nothing added. Coupling the `handoff::done` removal
+into that SAME PUT costs the checker nothing new to learn; pinned by
+`tests/check-status-transitions.test.sh`'s dedicated fixture and by
+`tests/mcp-gitlab-item-close-handoff-terminal.test.sh`'s property test on `item_close` itself.
+
+**The accepted consequence, stated rather than hidden.** Between the Reviewer's approval and the merge,
+a Task sits at `status::review` still carrying `handoff::done` — the Architect's handoff inbox therefore
+shows it as unaccepted for that whole span, which is accurate: it IS unaccepted until the close.
+"Approved" vs. "needs rework" is read off the MR's own `review::approved` label, where that fact already
+lives, never off the Task's status or handoff state. Every non-terminal handoff (`review -> verify`,
+`review -> impl` rework, `verify -> impl`, and parking to `status::awaiting-answer`) is unaffected and
+keeps using `handoff_accept` exactly as before.

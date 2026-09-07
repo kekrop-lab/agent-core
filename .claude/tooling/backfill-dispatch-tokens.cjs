@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * backfill-dispatch-tokens — the batch counterpart of mine-dispatch-tokens.cjs
  * (#246): walks EVERY session transcript in one or more Claude Code project
@@ -334,6 +334,19 @@
  * future change wires this into a role's routine duties, give it the same
  * PAT-file fallback then — not preemptively, on a script no agent runs
  * today.
+ *
+ * SUBPROCESS INVOCATION FROM AN AGENT-FACING SCRIPT IS ONE OF THIS
+ * CLASSIFICATION'S OWN LEGITIMATE CASES, NOT A LOOPHOLE (Task #502,
+ * confirmed on Issue #480's chain): `human-only` means this script runs
+ * elsewhere — a CI job, a human at a terminal, or only as an internal
+ * subprocess of another script — never invoked directly from an agent
+ * session itself. `tooling/repair-502-token-splits.cjs` does exactly the
+ * third thing: it spawns this file's own OFFLINE path
+ * (`--reports-file`/`--write-out`) as a subprocess, which needs no
+ * `GITLAB_TOKEN` and makes no network call at all — the untouched axis
+ * this classification's own reason above is actually about. Reuse this
+ * way, rather than reimplementing the same windows-file mining a second
+ * time, is the correct choice here, not an exception to it.
  *
  * Exit codes: 0 clean; 1 a per-Task processing error occurred (bad fence,
  * wrong/missing schema, an un-verified write) — the run still processes

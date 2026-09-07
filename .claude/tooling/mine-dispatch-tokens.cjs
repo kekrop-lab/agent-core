@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * mine-dispatch-tokens — measures the per-dispatch token split (input,
  * output, cache_read, cache_write, cache_write_1h) from LOCAL Claude Code
@@ -217,6 +217,15 @@
  *     subject beginning "rework r<N>", case-insensitive). A task-notification
  *     can fire more than once for the same agentId (the agent resumed); the
  *     LAST one seen in file order wins.
+ *   - OLD FORMAT (#492): an early dispatch's `<summary>` instead reads
+ *     `Agent "<verb> #<iid> <subject>" finished` (e.g. "Implement #315 fence
+ *     oracle"), with no role of its own. Role is recovered from the SAME
+ *     transcript's own `"type":"tool_use","name":"Agent"` block (matched by
+ *     `<tool-use-id>`), whose `input.subagent_type` is the original
+ *     dispatch's real role — never guessed from the verb, which this
+ *     project's own history uses across several different roles
+ *     interchangeably. See parseNotifications()'s own OLD_LABEL_RE/
+ *     buildToolUseIndex() for the exact rule and its OLD_FORMAT_ROLES guard.
  *   - The SAME `message.id` can appear on several lines of a sub-agent
  *     transcript (a partial/streaming checkpoint, then the final one with
  *     the completed usage) — dedup by `message.id` or totals inflate. This
@@ -307,11 +316,31 @@ const path = require('path');
 // non-greedy so two blocks in the same content string are not merged.
 const NOTIFICATION_RE = /<task-notification>[\s\S]*?<\/task-notification>/g;
 const TASK_ID_RE = /<task-id>([^<]+)<\/task-id>/;
+const TOOL_USE_ID_RE = /<tool-use-id>([^<]+)<\/tool-use-id>/;
 const SUMMARY_RE = /<summary>Agent "([^"]*)" finished<\/summary>/;
 // "<role> · #<iid> · <subject>" — U+00B7 MIDDLE DOT either side, role is a
 // bare lowercase-with-hyphens word (matches the "role" this project's
 // dispatches actually use, e.g. "coder", "tech-writer").
 const LABEL_RE = /^([a-z][a-z-]*)\s*·\s*#(\d+)\s*·\s*(.+)$/i;
+// OLD FORMAT (#492 — predates the "<role> · #<iid> · <subject>" label,
+// still on disk for early dispatches, e.g. "Implement #315 fence oracle",
+// "Review #313 MR !347"): an arbitrary leading verb word, then "#<iid>",
+// then the rest of the text as subject. This shape carries no role of its
+// own — role is recovered separately, from the ORIGINAL dispatch's own
+// `subagent_type`, via TOOL_USE_ID_RE/buildToolUseIndex() below — never
+// guessed from the verb (measured directly against this project's own
+// local transcripts: "Implement" alone is used for coder, devops AND
+// tech-writer dispatches, so the verb cannot stand in for the role).
+const OLD_LABEL_RE = /^\S+\s+#(\d+)\b\s*(.*)$/;
+// The known dispatched-execution-role set this project's own `subagent_type`
+// actually uses (verified empirically against every OLD_LABEL_RE-shaped
+// dispatch on disk, #492) — narrower than "any string", on purpose: an
+// Architect's own internal housekeeping sub-agent call (not a real Task
+// dispatch) can coincidentally match OLD_LABEL_RE's own text shape too
+// (e.g. "Move #163 back to impl for rework r1"), but never carries one of
+// these `subagent_type` values, so it stays correctly unattributed rather
+// than polluting a Task's dispatch history with a fabricated role.
+const OLD_FORMAT_ROLES = ['coder', 'devops', 'reviewer', 'qa', 'tech-writer', 'runner'];
 const REWORK_RE = /^rework\s+r\d+/i;
 
 function readLines(filePath) {
@@ -323,14 +352,55 @@ function readLines(filePath) {
 }
 
 /**
+ * Scans the WHOLE parent session transcript for every `"type":"tool_use"`
+ * block naming `"name":"Agent"` (the dispatch call itself) and returns a
+ * Map `toolUseId -> subagent_type` — the join key OLD_LABEL_RE-shaped
+ * notifications need to recover a role, since the old summary text never
+ * carried one (see OLD_LABEL_RE's own header). Read once per session,
+ * independently of parseNotifications()'s own pass — a second full read of
+ * the same file, not folded into that function's own loop, since the two
+ * ideas (which notification belongs to which agentId; which tool-use-id
+ * dispatched which role) are genuinely separate lookups over the same data.
+ */
+function buildToolUseIndex(sessionPath) {
+  const map = new Map();
+  for (const raw of readLines(sessionPath)) {
+    let obj;
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const content = obj.message && obj.message.content;
+    if (!Array.isArray(content)) continue;
+    for (const item of content) {
+      if (
+        item &&
+        item.type === 'tool_use' &&
+        item.name === 'Agent' &&
+        typeof item.id === 'string' &&
+        item.input &&
+        typeof item.input.subagent_type === 'string'
+      ) {
+        map.set(item.id, item.input.subagent_type);
+      }
+    }
+  }
+  return map;
+}
+
+/**
  * Parses the parent session transcript. Returns a Map agentId ->
  * {role, task, kind, subject, order, notifiedAt}. An agentId whose
- * notification summary does not match the "<role> · #<iid> · <subject>"
- * shape is DELIBERATELY not added here — it stays unattributed, exactly
- * like an agentId with no notification at all.
+ * notification summary matches NEITHER the current "<role> · #<iid> ·
+ * <subject>" label NOR the OLD_LABEL_RE fallback (with a role recoverable
+ * via its own tool-use-id, restricted to OLD_FORMAT_ROLES) is DELIBERATELY
+ * not added here — it stays unattributed, exactly like an agentId with no
+ * notification at all.
  */
 function parseNotifications(sessionPath) {
   const map = new Map();
+  const toolUseIndex = buildToolUseIndex(sessionPath);
   let order = 0;
   for (const raw of readLines(sessionPath)) {
     let obj;
@@ -355,10 +425,27 @@ function parseNotifications(sessionPath) {
       const summaryMatch = SUMMARY_RE.exec(block);
       if (!summaryMatch) continue;
       const labelMatch = LABEL_RE.exec(summaryMatch[1]);
-      if (!labelMatch) continue; // not one of our tracked-role dispatches
-      const [, role, iid, subject] = labelMatch;
+      if (labelMatch) {
+        const [, role, iid, subject] = labelMatch;
+        map.set(agentId, {
+          role: role.toLowerCase(),
+          task: Number(iid),
+          kind: REWORK_RE.test(subject) ? 'rework' : 'initial',
+          subject,
+          order: order++,
+          notifiedAt: obj.timestamp || null,
+        });
+        continue;
+      }
+      // OLD FORMAT fallback (#492) — see OLD_LABEL_RE's own header.
+      const oldMatch = OLD_LABEL_RE.exec(summaryMatch[1]);
+      if (!oldMatch) continue; // not one of our tracked-role dispatches
+      const toolUseIdMatch = TOOL_USE_ID_RE.exec(block);
+      const role = toolUseIdMatch ? toolUseIndex.get(toolUseIdMatch[1]) : undefined;
+      if (!role || !OLD_FORMAT_ROLES.includes(role)) continue; // no recoverable, trusted role
+      const [, iid, subject] = oldMatch;
       map.set(agentId, {
-        role: role.toLowerCase(),
+        role,
         task: Number(iid),
         kind: REWORK_RE.test(subject) ? 'rework' : 'initial',
         subject,

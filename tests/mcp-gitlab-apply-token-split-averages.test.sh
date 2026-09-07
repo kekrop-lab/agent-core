@@ -1,20 +1,26 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Table-driven oracle for tooling/apply-token-split-averages.cjs's own PURE
-# functions (agent-core Task #508, Issue #480's residual) — no network, no
-# GitLab call, no token. Exercises the arithmetic/detection logic this
-# script's CLI wraps: isFullyMeasured/isFullyUnmeasured/
-# reportIsAllUnmeasuredTarget, computeRoleAverages (the rounded-mean +
-# recomputed-tokens + clamped-cache_write_1h method Task #508's own report
-# describes), buildCorrectedDispatches (per-entry fill + skip-when-no-corpus)
-# and applyTokenSplitAverageCorrection (the corrections[] shape and the
-# "COMPUTED AVERAGE, NOT A MEASUREMENT" reason text).
+# Table-driven oracle for tooling/apply-token-split-averages.cjs's own PURE,
+# SCRIPT-SPECIFIC functions (agent-core Task #508, Issue #480's residual;
+# widened by Task #552, Issue #537's closing pass) — no network, no GitLab
+# call, no token. The corpus-building/averaging arithmetic itself (grouping
+# by (role, kind), the MIN_SAMPLE_SIZE floor, the two computed-fill markers)
+# now lives in tools/lib/token-split-average-corpus.cjs and is covered by
+# its OWN dedicated table, tests/mcp-gitlab-token-split-average-corpus.test.sh
+# — this file exercises only what stays specific to THIS script:
+# isFullyMeasured/isFullyUnmeasured/reportHasAnyUnmeasuredTarget (Task #552
+# widened this from "every entry unmeasured" to "at least one entry
+# unmeasured" — most of Task #552's own two named populations are MIXED
+# reports, not fully-unmeasured ones), buildCorrectedDispatches (the
+# per-entry fill + the two distinct skip reasons: no corpus at all vs. a
+# too-small one) and applyTokenSplitAverageCorrection (the corrections[]
+# shape and the "COMPUTED AVERAGE, NOT A MEASUREMENT" reason text).
 #
 # Same shape and spirit as tests/mine-severity.test.sh: deliberately at the
 # repository ROOT, outside every vendored layer; runs against the WORKING
 # TREE copy of the script, never a vendored one.
 #
-# Usage: sh tests/apply-token-split-averages.test.sh
+# Usage: sh tests/mcp-gitlab-apply-token-split-averages.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
@@ -25,6 +31,7 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 SCRIPT="$REPO_ROOT/tooling/apply-token-split-averages.cjs"
+CORPUS_MODULE="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/token-split-average-corpus.cjs"
 
 [ -f "$SCRIPT" ] || { echo "ERROR: script not found at $SCRIPT" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
@@ -40,8 +47,10 @@ const os = require('os');
 const http = require('http');
 const { spawn } = require('child_process');
 const script = process.argv[2];
+const corpusModulePath = process.argv[3];
 const REPO_ROOT = path.resolve(path.dirname(script), '..');
 const mod = require(script);
+const corpusMod = require(corpusModulePath);
 
 let failCount = 0;
 const failures = [];
@@ -80,158 +89,97 @@ assertTrue('isFullyUnmeasured/all-null', mod.isFullyUnmeasured(unmeasured));
 assertFalse('isFullyUnmeasured/complete', mod.isFullyUnmeasured(measured));
 assertFalse('isFullyUnmeasured/partial', mod.isFullyUnmeasured(partial));
 
-// --- reportIsAllUnmeasuredTarget ---
-assertTrue('reportIsAllUnmeasuredTarget/all-null-entries', mod.reportIsAllUnmeasuredTarget({ dispatches: [unmeasured, Object.assign({}, unmeasured, { role: 'coder' })] }));
-assertFalse('reportIsAllUnmeasuredTarget/one-measured', mod.reportIsAllUnmeasuredTarget({ dispatches: [unmeasured, measured] }));
-assertFalse('reportIsAllUnmeasuredTarget/empty-dispatches', mod.reportIsAllUnmeasuredTarget({ dispatches: [] }));
+// --- reportHasAnyUnmeasuredTarget (Task #552 widening: ANY unmeasured
+// entry, never "every entry must be unmeasured" -- most of Task #552's own
+// populations are MIXED reports) ---
+assertTrue(
+  'reportHasAnyUnmeasuredTarget/all-null-entries',
+  mod.reportHasAnyUnmeasuredTarget({ dispatches: [unmeasured, Object.assign({}, unmeasured, { role: 'coder' })] }),
+);
+assertTrue(
+  'reportHasAnyUnmeasuredTarget/MIXED-report-one-measured-one-not (Task #552 widening)',
+  mod.reportHasAnyUnmeasuredTarget({ dispatches: [unmeasured, measured] }),
+);
+assertFalse('reportHasAnyUnmeasuredTarget/all-measured', mod.reportHasAnyUnmeasuredTarget({ dispatches: [measured, measured] }));
+assertFalse('reportHasAnyUnmeasuredTarget/empty-dispatches', mod.reportHasAnyUnmeasuredTarget({ dispatches: [] }));
 
-// --- computeRoleAverages ---
-const corpus = new Map();
-corpus.set('coder', [
-  { input: 100, output: 200, cache_read: 1000, cache_write: 300, cache_write_1h: 100 },
-  { input: 200, output: 400, cache_read: 3000, cache_write: 500, cache_write_1h: 500 },
-]);
-corpus.set('reviewer', []);
-const averages = mod.computeRoleAverages(corpus);
-assertTrue('computeRoleAverages/has-coder', averages.has('coder'));
-assertFalse('computeRoleAverages/empty-corpus-excluded', averages.has('reviewer'));
-const coderAvg = averages.get('coder');
-assertEq('computeRoleAverages/n', coderAvg.n, 2);
-assertEq('computeRoleAverages/input-mean', coderAvg.values.input, 150);
-assertEq('computeRoleAverages/output-mean', coderAvg.values.output, 300);
-assertEq('computeRoleAverages/cache_read-mean', coderAvg.values.cache_read, 2000);
-assertEq('computeRoleAverages/cache_write-mean', coderAvg.values.cache_write, 400);
-// mean(100,500) = 300, clamp to cache_write mean (400) -> stays 300 (no clamp needed here)
-assertEq('computeRoleAverages/cache_write_1h-mean', coderAvg.values.cache_write_1h, 300);
-// tokens recomputed as sum of the four components, never averaged directly
-assertEq('computeRoleAverages/tokens-recomputed', coderAvg.values.tokens, 150 + 300 + 2000 + 400);
+// --- buildCorrectedDispatches: fills per-entry by (role, kind); distinct
+// skip reasons for "no corpus at all" vs "corpus too small" ---
+const groupAverages = new Map();
+groupAverages.set(corpusMod.groupKey('coder', 'initial'), {
+  role: 'coder',
+  kind: 'initial',
+  n: 5,
+  values: { input: 150, output: 300, cache_read: 2000, cache_write: 400, cache_write_1h: 300, tokens: 2850 },
+});
+const smallSamples = new Map();
+smallSamples.set(corpusMod.groupKey('runner', 'rework'), { role: 'runner', kind: 'rework', n: 2 });
 
-// clamp case: cache_write_1h mean would exceed cache_write mean
-const clampCorpus = new Map();
-clampCorpus.set('qa', [
-  { input: 10, output: 10, cache_read: 10, cache_write: 10, cache_write_1h: 90 },
-  { input: 10, output: 10, cache_read: 10, cache_write: 10, cache_write_1h: 90 },
-]);
-const clampAvg = mod.computeRoleAverages(clampCorpus).get('qa');
-assertEq('computeRoleAverages/clamp-cache_write_1h', clampAvg.values.cache_write_1h, clampAvg.values.cache_write);
-
-// --- buildCorrectedDispatches ---
-const roleAverages = mod.computeRoleAverages(corpus);
 const report = {
   dispatches: [
-    Object.assign({ seq: 1, role: 'coder' }, unmeasured),
-    Object.assign({ seq: 2, role: 'ghost-role' }, unmeasured), // no corpus for this role
-    Object.assign({ seq: 3, role: 'coder' }, measured), // already measured, must be left untouched
+    Object.assign({ seq: 1, role: 'coder', kind: 'initial' }, unmeasured), // has an average -- gets filled
+    Object.assign({ seq: 2, role: 'ghost-role', kind: 'initial' }, unmeasured), // no corpus at all for this (role, kind)
+    Object.assign({ seq: 3, role: 'coder', kind: 'initial' }, measured), // already measured, must be left untouched
+    Object.assign({ seq: 4, role: 'runner', kind: 'rework' }, unmeasured), // corpus exists but is too small -- withheld deliberately
   ],
 };
-const built = mod.buildCorrectedDispatches(report, roleAverages, '2026-09-04T00:00:00.000Z');
+const built = mod.buildCorrectedDispatches(report, groupAverages, '2026-09-07T00:00:00.000Z', smallSamples);
 assertEq('buildCorrectedDispatches/filledSeqs', built.filledSeqs, [1]);
-assertEq('buildCorrectedDispatches/skipped-role', built.skipped.length, 1);
-assertEq('buildCorrectedDispatches/skipped-role-name', built.skipped[0].role, 'ghost-role');
-assertEq('buildCorrectedDispatches/seq1-input-filled', built.dispatches[0].input, coderAvg.values.input);
-assertEq('buildCorrectedDispatches/seq2-untouched', built.dispatches[1].input, null);
+assertEq('buildCorrectedDispatches/skipped-count', built.skipped.length, 2);
+const skippedBySeq = new Map(built.skipped.map((s) => [s.seq, s]));
+assertTrue(
+  'buildCorrectedDispatches/skip-reason-no-corpus-names-role-and-kind',
+  skippedBySeq.get(2).reason.includes('no measured corpus for role="ghost-role" kind="initial"'),
+);
+assertTrue(
+  'buildCorrectedDispatches/skip-reason-small-sample-DISTINCT-from-no-corpus',
+  skippedBySeq.get(4).reason.includes('sample too small'),
+);
+assertTrue('buildCorrectedDispatches/skip-reason-small-sample-names-actual-n', skippedBySeq.get(4).reason.includes('n=2'));
+assertTrue(
+  'buildCorrectedDispatches/the-two-skip-reasons-are-never-the-same-text',
+  skippedBySeq.get(2).reason !== skippedBySeq.get(4).reason,
+);
+assertEq('buildCorrectedDispatches/seq1-input-filled', built.dispatches[0].input, 150);
+assertEq('buildCorrectedDispatches/seq2-untouched-no-corpus', built.dispatches[1].input, null);
 assertEq('buildCorrectedDispatches/seq3-untouched-already-measured', built.dispatches[2].input, measured.input);
+assertEq('buildCorrectedDispatches/seq4-untouched-small-sample', built.dispatches[3].input, null);
 assertTrue('buildCorrectedDispatches/changedFields-has-seq1-tokens', Object.prototype.hasOwnProperty.call(built.changedFields, 'dispatches[1].tokens'));
-assertFalse('buildCorrectedDispatches/changedFields-has-no-seq3', Object.prototype.hasOwnProperty.call(built.changedFields, 'dispatches[3].tokens'));
+assertFalse('buildCorrectedDispatches/changedFields-has-no-seq4', Object.prototype.hasOwnProperty.call(built.changedFields, 'dispatches[4].tokens'));
+assertTrue('buildCorrectedDispatches/reasonParts-names-kind', built.reasonParts[0].includes('kind="initial"'));
 
 // --- applyTokenSplitAverageCorrection ---
 const applied = mod.applyTokenSplitAverageCorrection(report, built.dispatches, built.changedFields, built.reasonParts);
 assertEq('applyTokenSplitAverageCorrection/corrections-length', applied.report.corrections.length, 1);
 assertTrue('applyTokenSplitAverageCorrection/reason-names-computed-average', applied.entry.reason.includes('COMPUTED AVERAGE, NOT A MEASUREMENT'));
-assertTrue('applyTokenSplitAverageCorrection/reason-names-task-508', applied.entry.reason.includes('#508'));
+assertTrue('applyTokenSplitAverageCorrection/reason-names-the-override-not-an-iid', applied.entry.reason.includes('override'));
+assertTrue('applyTokenSplitAverageCorrection/reason-carries-no-project-specific-iid', !/#\d+/.test(applied.entry.reason));
 assertTrue('applyTokenSplitAverageCorrection/fields-shape', Object.prototype.hasOwnProperty.call(applied.entry.fields['dispatches[1].input'], 'from'));
 assertTrue('applyTokenSplitAverageCorrection/fields-shape-to', Object.prototype.hasOwnProperty.call(applied.entry.fields['dispatches[1].input'], 'to'));
 
-// --- syntheticSeqSet (contamination guard, Task #508 empirical fix) ---
-const reportWithSynthetic = {
-  corrections: [
-    { at: '2026-09-04T00:00:00.000Z', reason: 'unrelated mined-field correction', fields: { route: { from: null, to: 'x' } } },
-    {
-      at: '2026-09-04T01:00:00.000Z',
-      reason: 'Task #508 ...: seq 3 (role="coder"): COMPUTED AVERAGE, NOT A MEASUREMENT -- mean of 5 measured entries...',
-      fields: {
-        'dispatches[3].input': { from: null, to: 100 },
-        'dispatches[3].tokens': { from: null, to: 500 },
-      },
-    },
-  ],
-};
-const synthSet = mod.syntheticSeqSet(reportWithSynthetic);
-assertTrue('syntheticSeqSet/has-seq-3', synthSet.has(3));
-assertEq('syntheticSeqSet/size', synthSet.size, 1);
-assertEq('syntheticSeqSet/no-corrections', mod.syntheticSeqSet({}).size, 0);
-assertEq('syntheticSeqSet/unrelated-reason-ignored', mod.syntheticSeqSet({ corrections: [{ reason: 'ordinary mined correction', fields: { 'dispatches[9].input': { from: 1, to: 2 } } }] }).size, 0);
-
-// --- buildCorpusFromReports: the corpus-contamination regression (Task
-// #508 rework r1). Proves the EXCLUSION actually happens where the corpus
-// is BUILT, not merely that syntheticSeqSet() computes the right set in
-// isolation (a unit test of syntheticSeqSet alone would pass even if
-// scanProject/buildCorpusFromReports never called it at all -- exactly the
-// gap that let the first, undone version of this fix ship silently). A
-// fixture project carries two genuinely-measured "coder" reports plus a
-// THIRD report whose own corrections[] marks its one dispatch entry as a
-// COMPUTED AVERAGE -- with a value that is NOT the clean corpus's own mean
-// (9999 vs a clean mean in the low hundreds/thousands), so an unfiltered
-// scan is guaranteed to produce a visibly different result, never
-// coincidentally correct the way this Task's own live run's mean-of-mean
-// invariance made the FIRST contamination episode look harmless.
-assertTrue('buildCorpusFromReports/is-exported', typeof mod.buildCorpusFromReports === 'function');
-
-const cleanReportA = {
-  draft: false,
-  dispatches: [Object.assign({ seq: 1, role: 'coder' }, { input: 100, output: 200, cache_read: 1000, cache_write: 300, cache_write_1h: 100, tokens: 1600 })],
-};
-const cleanReportB = {
-  draft: false,
-  dispatches: [Object.assign({ seq: 1, role: 'coder' }, { input: 200, output: 400, cache_read: 3000, cache_write: 500, cache_write_1h: 500, tokens: 4100 })],
-};
-const syntheticValue = { input: 9999, output: 9999, cache_read: 9999, cache_write: 9999, cache_write_1h: 9999, tokens: 39996 };
-const corpusReportWithSynthetic = {
-  draft: false,
-  dispatches: [Object.assign({ seq: 7, role: 'coder' }, syntheticValue)],
-  corrections: [
-    {
-      at: '2026-09-04T00:00:00.000Z',
-      reason: 'Task #508 ...: seq 7 (role="coder"): COMPUTED AVERAGE, NOT A MEASUREMENT -- mean of 2 measured entries...',
-      fields: Object.keys(syntheticValue).reduce((acc, f) => {
-        acc[`dispatches[7].${f}`] = { from: null, to: syntheticValue[f] };
-        return acc;
-      }, {}),
-    },
-  ],
-};
-
-const corpusClean = mod.buildCorpusFromReports([cleanReportA, cleanReportB]);
-const corpusWithSynthetic = mod.buildCorpusFromReports([cleanReportA, cleanReportB, corpusReportWithSynthetic]);
-const avgClean = mod.computeRoleAverages(corpusClean).get('coder');
-const avgWithSynthetic = mod.computeRoleAverages(corpusWithSynthetic).get('coder');
-
-assertEq('buildCorpusFromReports/contamination-guard-n', avgWithSynthetic.n, avgClean.n);
-assertEq('buildCorpusFromReports/contamination-guard-values', avgWithSynthetic.values, avgClean.values);
-// A same-shaped fixture with NO synthetic entry at all (a plain third
-// MEASURED coder report) must still be admitted normally -- the guard
-// excludes only what a report's own corrections[] actually marks, never
-// every third report on principle.
-const genuineThird = {
-  draft: false,
-  dispatches: [Object.assign({ seq: 1, role: 'coder' }, { input: 300, output: 600, cache_read: 5000, cache_write: 700, cache_write_1h: 700, tokens: 6600 })],
-};
-const corpusWithGenuineThird = mod.buildCorpusFromReports([cleanReportA, cleanReportB, genuineThird]);
-assertEq('buildCorpusFromReports/genuine-third-admitted', mod.computeRoleAverages(corpusWithGenuineThird).get('coder').n, 3);
+// --- re-exported corpus/marker functions stay importable from THIS file
+// (back-compat for any existing caller importing them from here) ---
+assertTrue('re-export/groupKey-is-a-function', typeof mod.groupKey === 'function');
+assertTrue('re-export/syntheticSeqSet-is-a-function', typeof mod.syntheticSeqSet === 'function');
+assertTrue('re-export/buildCorpusFromReports-is-a-function', typeof mod.buildCorpusFromReports === 'function');
+assertTrue('re-export/computeGroupAverages-is-a-function', typeof mod.computeGroupAverages === 'function');
 
 // ===========================================================================
-// CLI E2E — the default --out/--log location (Task #532). A plain
-// invocation (no --out/--log) run with the repository ROOT as cwd — the
-// exact shape this script's own Usage block documents (`node
+// CLI E2E — the default --out/--log location (Task #532), AND the
+// MIN_SAMPLE_SIZE floor actually gating a live --write run (Task #552). A
+// plain invocation (no --out/--log) run with the repository ROOT as cwd —
+// the exact shape this script's own Usage block documents (`node
 // tooling/apply-token-split-averages.cjs ...`) — must NOT write
 // apply-token-split-averages.out.json/.log.json into the working tree any
 // more; both must land in a fresh directory outside it
 // (core/field-notes.md §13, Task #529). Proven against the REAL CLI entry
 // point spawned as a subprocess, on a --write run so BOTH defaults are
 // actually exercised. A minimal local http fixture stands in for the
-// GitLab REST surface this script's scanProject()/persistReport() need:
-// one MEASURED "coder" report (the corpus) and one fully-UNMEASURED
-// "coder" report (the --target this run fills an average into).
+// GitLab REST surface this script's scanProjectForCorpus()/persistReport()
+// need: FIVE MEASURED "coder"/"initial" reports (the corpus -- exactly
+// MIN_SAMPLE_SIZE, so the average is actually computed) and one MIXED
+// "coder"/"initial" target report (some entries measured, one fully
+// unmeasured -- Task #552's own widened target shape).
 // ===========================================================================
 
 const PROJECT = 'kekrop-lab%2Ffake-project'; // pre-encoded — the script itself encodeURIComponent()s its own --project
@@ -260,11 +208,6 @@ function baseReport(overrides) {
 
 function noteBody(report) {
   return '```json\n' + JSON.stringify(report, null, 2) + '\n```';
-}
-
-function extractReportFromBody(body) {
-  const m = /```json\n([\s\S]*?)\n```/.exec(body);
-  return m ? JSON.parse(m[1]) : null;
 }
 
 function startFakeGitlab(state) {
@@ -362,47 +305,59 @@ function isInside(parent, child) {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
-async function e2eDefaultOutLog() {
-  const measuredDispatch = {
-    seq: 1,
-    role: 'coder',
-    kind: 'initial',
-    model: { family: 'sonnet', id: 'fixture-model' },
-    started: '2026-09-04T00:00:00.000Z',
-    ended: '2026-09-04T00:10:00.000Z',
-    input: 100,
-    output: 200,
-    cache_read: 1000,
-    cache_write: 300,
-    cache_write_1h: 100,
-    tokens: 1600,
-  };
-  const unmeasuredDispatch = {
-    seq: 1,
-    role: 'coder',
-    kind: 'initial',
-    model: { family: 'sonnet', id: 'fixture-model' },
-    started: '2026-09-04T00:00:00.000Z',
-    ended: '2026-09-04T00:10:00.000Z',
-    input: null,
-    output: null,
-    cache_read: null,
-    cache_write: null,
-    cache_write_1h: null,
-    tokens: null,
-  };
-  const corpusReport = baseReport({ task: 900, dispatches: [measuredDispatch] });
-  const targetReport = baseReport({ task: 901, dispatches: [unmeasuredDispatch] });
+function measuredDispatch(seq, overrides) {
+  return Object.assign(
+    {
+      seq,
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'fixture-model' },
+      started: '2026-09-04T00:00:00.000Z',
+      ended: '2026-09-04T00:10:00.000Z',
+      input: 100,
+      output: 200,
+      cache_read: 1000,
+      cache_write: 300,
+      cache_write_1h: 100,
+      tokens: 1600,
+    },
+    overrides,
+  );
+}
+
+async function e2eDefaultOutLogAndMinSampleSize() {
+  // Exactly MIN_SAMPLE_SIZE (5) corpus reports -- one below this and the
+  // group would be withheld as a "small sample", never averaged.
+  const corpusReports = [];
+  for (let i = 0; i < 5; i++) {
+    corpusReports.push(baseReport({ task: 900 + i, dispatches: [measuredDispatch(1)] }));
+  }
+
+  // The target report: Task #552's own widened shape -- MIXED, not
+  // fully-unmeasured. One already-measured "reviewer"/"initial" entry
+  // (left untouched, no corpus needed for it in this fixture) plus one
+  // fully-unmeasured "coder"/"initial" entry (gets the average).
+  const targetReport = baseReport({
+    task: 950,
+    dispatches: [
+      Object.assign({}, measuredDispatch(1), { role: 'reviewer', input: 5, output: 5, cache_read: 5, cache_write: 5, cache_write_1h: 0, tokens: 20 }),
+      Object.assign({}, measuredDispatch(2), {
+        input: null,
+        output: null,
+        cache_read: null,
+        cache_write: null,
+        cache_write_1h: null,
+        tokens: null,
+      }),
+    ],
+    tokensUnavailable: 'dispatch-interrupted-unreadable', // pre-existing reason, as Task #545/#546's own runs left it
+  });
 
   const state = {
-    tasks: [
-      { iid: 900, state: 'closed' },
-      { iid: 901, state: 'closed' },
-    ],
-    notesByTask: new Map([
-      [900, [{ id: 1, body: noteBody(corpusReport) }]],
-      [901, [{ id: 2, body: noteBody(targetReport) }]],
-    ]),
+    tasks: corpusReports.map((r) => ({ iid: r.task, state: 'closed' })).concat([{ iid: 950, state: 'closed' }]),
+    notesByTask: new Map(
+      corpusReports.map((r) => [r.task, [{ id: r.task, body: noteBody(r) }]]).concat([[950, [{ id: 9500, body: noteBody(targetReport) }]]]),
+    ),
     putCount: 0,
   };
 
@@ -415,13 +370,32 @@ async function e2eDefaultOutLog() {
   try { fs.unlinkSync(legacyLog); } catch (e) { /* fine — it shouldn't exist */ }
 
   const r = await runCli(
-    ['--host', fake.baseUrl, '--project', 'kekrop-lab/fake-project', '--target', '901', '--secrets-dir', secretsDir, '--write'],
+    ['--host', fake.baseUrl, '--project', 'kekrop-lab/fake-project', '--target', '950', '--secrets-dir', secretsDir, '--write'],
     REPO_ROOT,
   );
 
-  assertEq('default --out/--log: --write run exits 0', r.status, 0);
-  assertEq('default --out/--log: exactly one PUT was made', state.putCount, 1);
-  if (r.status !== 0) failures.push(`default --out/--log run details: ${JSON.stringify(r)}`);
+  assertEq('MIN_SAMPLE_SIZE E2E: --write run exits 0', r.status, 0);
+  if (r.status !== 0) failures.push(`MIN_SAMPLE_SIZE E2E run details: ${JSON.stringify(r)}`);
+  assertEq('MIN_SAMPLE_SIZE E2E: exactly one PUT was made (the MIXED target report)', state.putCount, 1);
+  assertTrue('MIN_SAMPLE_SIZE E2E: stdout confirms the write for seq 2', r.stdout.includes('WROTE averages for seq(s) [2]'));
+
+  const writtenNote = state.notesByTask.get(950)[0];
+  const m = /```json\n([\s\S]*?)\n```/.exec(writtenNote.body);
+  const writtenReport = JSON.parse(m[1]);
+  assertEq('MIN_SAMPLE_SIZE E2E: the already-measured reviewer entry is untouched', writtenReport.dispatches[0].input, 5);
+  assertEq('MIN_SAMPLE_SIZE E2E: the unmeasured coder entry got the group average', writtenReport.dispatches[1].input, 100);
+  assertEq('MIN_SAMPLE_SIZE E2E: the unmeasured coder entry tokens recomputed from the average', writtenReport.dispatches[1].tokens, 100 + 200 + 1000 + 300);
+  assertEq(
+    'MIN_SAMPLE_SIZE E2E: the pre-existing tokensUnavailable reason is left untouched (historical fact, not cleared)',
+    writtenReport.tokensUnavailable,
+    'dispatch-interrupted-unreadable',
+  );
+  assertEq('MIN_SAMPLE_SIZE E2E: exactly one corrections[] entry added', writtenReport.corrections.length, 1);
+  assertTrue(
+    'MIN_SAMPLE_SIZE E2E: the correction reason names role AND kind',
+    writtenReport.corrections[0].reason.includes('role="coder", kind="initial"'),
+  );
+
   assertFalse('default --out/--log: does NOT write the old repo-root-relative .out.json (Task #532)', fs.existsSync(legacyOut));
   assertFalse('default --out/--log: does NOT write the old repo-root-relative .log.json (Task #532)', fs.existsSync(legacyLog));
 
@@ -441,13 +415,63 @@ async function e2eDefaultOutLog() {
   try { fs.rmSync(secretsDir, { recursive: true, force: true }); } catch (e) { /* best-effort */ }
 }
 
-e2eDefaultOutLog()
+async function e2eBelowMinSampleSizeWritesNothing() {
+  // Only FOUR corpus reports this time -- one below MIN_SAMPLE_SIZE (5) --
+  // proving the floor actually gates a live --write run, not merely the
+  // pure computeGroupAverages() call in isolation.
+  const corpusReports = [];
+  for (let i = 0; i < 4; i++) {
+    corpusReports.push(baseReport({ task: 800 + i, dispatches: [measuredDispatch(1)] }));
+  }
+  const targetReport = baseReport({
+    task: 850,
+    dispatches: [
+      Object.assign({}, measuredDispatch(1), {
+        input: null,
+        output: null,
+        cache_read: null,
+        cache_write: null,
+        cache_write_1h: null,
+        tokens: null,
+      }),
+    ],
+  });
+
+  const state = {
+    tasks: corpusReports.map((r) => ({ iid: r.task, state: 'closed' })).concat([{ iid: 850, state: 'closed' }]),
+    notesByTask: new Map(
+      corpusReports.map((r) => [r.task, [{ id: r.task, body: noteBody(r) }]]).concat([[850, [{ id: 8500, body: noteBody(targetReport) }]]]),
+    ),
+    putCount: 0,
+  };
+
+  const fake = await startFakeGitlab(state);
+  const secretsDir = makeSecretsDir();
+
+  const r = await runCli(
+    ['--host', fake.baseUrl, '--project', 'kekrop-lab/fake-project', '--target', '850', '--secrets-dir', secretsDir, '--write'],
+    REPO_ROOT,
+  );
+
+  assertEq('below-floor E2E: run still exits 0 (a withheld average is not an error)', r.status, 0);
+  assertEq('below-floor E2E: ZERO PUTs -- the small sample must not reach the tracker', state.putCount, 0);
+  assertTrue('below-floor E2E: stdout names the small sample by its own n', r.stdout.includes('n=4 < MIN_SAMPLE_SIZE'));
+
+  await fake.close();
+  try { fs.rmSync(secretsDir, { recursive: true, force: true }); } catch (e) { /* best-effort */ }
+}
+
+e2eDefaultOutLogAndMinSampleSize()
+  .then(() => e2eBelowMinSampleSizeWritesNothing())
   .then(() => {
     if (failCount > 0) {
       process.stderr.write(failures.join('\n') + '\n');
       process.exit(1);
     }
-    process.stdout.write('OK: all apply-token-split-averages.cjs table-driven cases passed (pure functions + default --out/--log CLI E2E, Task #532)\n');
+    process.stdout.write(
+      'OK: all apply-token-split-averages.cjs table-driven cases passed (widened MIXED-report target shape, ' +
+        '(role, kind) grouping, MIN_SAMPLE_SIZE floor E2E, default --out/--log CLI E2E)\n',
+    );
   })
   .catch((e) => {
     process.stderr.write('FATAL: ' + (e && e.stack ? e.stack : String(e)) + '\n');
@@ -455,4 +479,4 @@ e2eDefaultOutLog()
   });
 EOF
 
-node "$WORK_DIR/run.cjs" "$SCRIPT"
+node "$WORK_DIR/run.cjs" "$SCRIPT" "$CORPUS_MODULE"

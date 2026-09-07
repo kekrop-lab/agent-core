@@ -403,7 +403,11 @@ const requests = [
     name: 'report_append_dispatch',
     arguments: {
       taskIid: 1,
-      entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'x', bogus: 1 } },
+      // agent_id/session_id (agent-core Task #551) are now REQUIRED by this
+      // tool's own inputSchema too -- supplied here, valid, so this case's
+      // own refusal still isolates entry.model's own unknown-key check
+      // rather than being masked behind a "missing agent_id" refusal.
+      entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'x', bogus: 1 }, agent_id: 'a', session_id: 's' },
     },
   } },
   // 4: work_item_create — "dependsOn[0]" carries an unrecognized key (#304
@@ -418,8 +422,31 @@ const requests = [
       summary: 's', summaryLanguage: 'en', english: 'e',
     },
   } },
-  // 5: a genuinely valid call must still reach its handler with the check on.
-  { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'health', arguments: { ok: true } } },
+  // 6 (agent-core Task #551 rework r1): report_append_dispatch — entry omits
+  //    BOTH "agent_id" and "session_id" AND carries the identical
+  //    "entry.model.bogus" shape case 3 above proves is caught end to end.
+  //    This is the ordering claim itself, proven rather than assumed:
+  //    "agent_id"/"session_id" are ALSO listed in this tool's own
+  //    inputSchema.entry.required, alongside role/kind/model — and
+  //    schema-validate.cjs checks a schema's own "required" array's
+  //    presence, key by key, BEFORE it ever descends into "properties" to
+  //    check any one field's shape. The refusal below must therefore name
+  //    the missing required field, never "entry.model.bogus" — the exact
+  //    empirical finding that corrected this file's own sibling claim in
+  //    tools/lib/report-schema.cjs's validateDispatchEntry ("REQUIRED AT TWO
+  //    LAYERS"). A regression that made the required-array check stop
+  //    short, or reordered it behind the property-shape walk, would flip
+  //    this case to a false pass (frame.error naming "model.bogus" instead)
+  //    — this is a mutation-proof case, not merely a happy-path one.
+  { jsonrpc: '2.0', id: 6, method: 'tools/call', params: {
+    name: 'report_append_dispatch',
+    arguments: {
+      taskIid: 1,
+      entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'x', bogus: 1 } },
+    },
+  } },
+  // 7: a genuinely valid call must still reach its handler with the check on.
+  { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'health', arguments: { ok: true } } },
 ];
 
 const input = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
@@ -467,7 +494,21 @@ checkRefused(2, 'mr-thread-create-position-unknown-key', ['mr_thread_create', 'p
 checkRefused(3, 'report-append-dispatch-model-unknown-key', ['report_append_dispatch', 'entry.model.bogus']);
 checkRefused(4, 'work-item-create-depends-on-entry-unknown-key', ['work_item_create', 'dependsOn[0].bogus']);
 
-const healthFrame = byId.get(5);
+// 6 (agent-core Task #551 rework r1): the required-field-presence check wins
+// over the nested model.bogus shape check — proving the corrected ordering
+// claim, not merely asserting "it refuses somehow".
+checkRefused(6, 'report-append-dispatch-missing-agent-id-beats-model-unknown-key', ['report_append_dispatch', 'entry.agent_id']);
+{
+  const frame6 = byId.get(6);
+  const msg6 = (frame6 && frame6.error && frame6.error.message) || '';
+  check(
+    'report-append-dispatch-missing-agent-id-beats-model-unknown-key-never-names-model-bogus',
+    msg6.indexOf('model.bogus') === -1,
+    msg6,
+  );
+}
+
+const healthFrame = byId.get(7);
 check('health-still-reaches-handler', Boolean(healthFrame && healthFrame.result && healthFrame.result.isError === false), JSON.stringify(healthFrame));
 
 if (failCount > 0) process.exit(1);
@@ -492,4 +533,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-schema-validate.test.sh cases passed (self-check sweep + unsupported-construct refusals + startup failure + runtime keyword-by-keyword mutation-catching cases + the four #304 production-schema gaps closed end to end + a valid call still reaches its handler)"
+echo "OK: all mcp-gitlab-schema-validate.test.sh cases passed (self-check sweep + unsupported-construct refusals + startup failure + runtime keyword-by-keyword mutation-catching cases + the four #304 production-schema gaps closed end to end + report_append_dispatch's own required-field-presence-before-property-shape ordering proven directly (agent-core Task #551 rework r1) + a valid call still reaches its handler)"

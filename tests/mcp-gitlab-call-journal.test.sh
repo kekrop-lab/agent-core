@@ -26,7 +26,12 @@
 #      documented taxonomy server.cjs's own header already uses); an
 #      unknown tool name, a schema-invalid call and a handler that throws
 #      all journal outcome:"error"; every record's own durationMs is a
-#      non-negative number.
+#      non-negative number. Since Task #553, this same run's subprocess
+#      also closes stdin at EOF (spawnSync's own `input` string is fully
+#      written before the process starts), so the journal ALSO carries one
+#      `tool: null, outcome: "disconnect"` entry from `main()`'s own
+#      stdin-close handler — filtered out by that shape before counting the
+#      six tool-call records, then asserted separately as its own case.
 #
 # Usage: sh tests/mcp-gitlab-call-journal.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -244,7 +249,24 @@ try {
 } catch (e) {
   check('journal-file-readable', false);
 }
-check('journal-has-one-record-per-call', lines.length === 6);
+// Task #553 — spawnSync's own `input` string is fully written and the pipe
+// closed before the subprocess is even started, so `main()`'s own
+// stdin-close handler ALWAYS fires here too, adding one more record beyond
+// the six "tools/call" ones: a `tool: null`, `outcome: 'disconnect'` line,
+// never one of the six this assertion is actually about. Filtered out here
+// by its own distinguishing shape (`tool === null`) rather than by
+// position, then asserted separately below — the SAME "match by content,
+// never by position" discipline this file's own next comment already
+// states for the six tool-call records.
+const toolCallLines = lines.filter((l) => l.tool !== null);
+check('journal-has-one-record-per-call', toolCallLines.length === 6);
+
+const disconnectRecord = findRecord((l) => l.tool === null && l.outcome === 'disconnect');
+check('journal-also-records-the-stdin-close-as-a-distinct-disconnect-entry', Boolean(disconnectRecord));
+check(
+  'disconnect-entry-reason-names-the-cause',
+  Boolean(disconnectRecord) && typeof disconnectRecord.reason === 'string' && disconnectRecord.reason.includes('stdin closed by client'),
+);
 
 // server.cjs dispatches every "tools/call" line WITHOUT awaiting the
 // previous one (handleMessage's own "tools/call" case, by design — see its

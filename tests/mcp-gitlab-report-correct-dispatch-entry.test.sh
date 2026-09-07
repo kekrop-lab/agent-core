@@ -284,6 +284,12 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // Task #540: point report_finalize's own token-split resolution at a
+  // directory that never exists, so it never scans this machine's real
+  // "~/.claude/projects" transcript history — this file's own fixtures
+  // never intend to exercise that (tools/lib/token-split-resolve.cjs's own
+  // MCP_GITLAB_CLAUDE_PROJECTS_DIR override).
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   let taskIid = 400;
   async function freshOpenTask() {
@@ -294,7 +300,12 @@ async function main() {
     return t;
   }
   async function appendDispatch(t, entry) {
-    const appended = await reportAppendDispatch.handler({ taskIid: t, entry });
+    // #551: agent_id/session_id are now REQUIRED at append time — this
+    // file's own scope is role/kind/model corrections, so a fixed,
+    // per-Task dummy pair (never asserted on) is merged in here, once, so
+    // every call site above stays unchanged.
+    const fullEntry = Object.assign({ agent_id: 'agent-' + t, session_id: 'session-' + t }, entry);
+    const appended = await reportAppendDispatch.handler({ taskIid: t, entry: fullEntry });
     assertTrue('setup-append-dispatch-' + t, appended.isError === false, JSON.stringify(appended));
     const report = JSON.parse((await reportGet.handler({ taskIid: t })).content[0].text).report;
     return report.dispatches[report.dispatches.length - 1].seq;
@@ -308,11 +319,10 @@ async function main() {
       fields: FIELDS_COMMITS_ZERO,
       // Every dispatches[] entry this file's own appendDispatch() builds
       // carries no token split at all (out of scope for this file — it
-      // targets role/kind/model corrections only) — #479's all-null-split
-      // refusal would otherwise fire on every one of these setup calls;
-      // this reason is a fixture fact about THIS FILE's own entries, never
-      // a claim about a real dispatch.
-      tokensUnavailable: 'test fixture: this file never measures a token split',
+      // targets role/kind/model corrections only) — Task #540: no argument
+      // to pass any more; report_finalize resolves (here, isolated by this
+      // file's own MCP_GITLAB_CLAUDE_PROJECTS_DIR override, "explains") the
+      // split itself and finalizes regardless.
     });
     assertTrue('setup-report-finalize-' + t, finalizeResult.isError === false, JSON.stringify(finalizeResult));
   }

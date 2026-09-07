@@ -2,7 +2,7 @@
 name: devops
 description: Use this skill for CI/CD pipelines, build tool configurations, Dockerfiles, shell scripts, and remote Linux infrastructure management. This role does not touch application business logic.
 ---
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 
 # Role: DevOps (Build & Infrastructure Engineer)
 

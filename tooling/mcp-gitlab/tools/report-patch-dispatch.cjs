@@ -19,6 +19,17 @@
  * token split is later measured), independent of when the Task itself
  * closes.
  *
+ * STAYS THE ORDINARY, PRIMARY CLOSING PATH (agent-core Task #558 — this
+ * module is UNCHANGED by that Task, stated here only so a reader does not
+ * go looking for one). #558 adds TWO safety nets that auto-close a window
+ * this tool never got called on — `tools/lib/report-schema.cjs`'s
+ * `autoCloseOpenWindowsForNewRound` (used by `report-append-dispatch.cjs`
+ * and `tools/lib/round-boundary.cjs`) when the NEXT round opens, and
+ * `sweepOpenDispatchWindows` (`report-finalize.cjs`) when none ever does —
+ * but neither replaces calling this tool explicitly the instant a dispatch
+ * returns; both exist precisely because that explicit call can be
+ * forgotten, not because it stopped being the intended primary path.
+ *
  * DELIBERATELY NARROW (#302's own "do not widen the tool family" instruction
  * — a patch operation must not become a general "edit any part of the
  * report" tool, mirroring why `comment_update` refuses to touch the report
@@ -28,13 +39,16 @@
  * `validateDispatchPatch`/`applyDispatchPatch`, the same validate/apply
  * split `report-append-dispatch.cjs` already uses for its own entry shape.
  * This inputSchema's own `additionalProperties: false` documents that
- * narrowness but does not ENFORCE it — `server.cjs` never validates a call's
- * arguments against a tool's `inputSchema` before invoking its handler (MR
- * !331 review round 1). `validateDispatchPatch` therefore refuses a
- * forbidden key (`role`/`kind`/`model`/`started`/`ended`/`seq`, or any other
- * stray property) itself, at the point that actually runs, naming the
- * offending key(s) — the same "reject unknown input keys" discipline
- * `report-finalize.cjs`'s own `fields`/`MINED_FIELDS` check already applies.
+ * narrowness, and `server.cjs` DOES enforce it — every "tools/call" request's
+ * arguments are validated against the target tool's own `inputSchema`,
+ * unconditionally, before its handler ever runs (#304 — see server.cjs's own
+ * header; MR !331 review round 1 predates that fix, back when this really
+ * was documentation only). `validateDispatchPatch` carries the identical
+ * forbidden-key check (`role`/`kind`/`model`/`started`/`ended`/`seq`, or any
+ * other stray property) as a SECOND line, reached only by a caller that
+ * invokes it directly, bypassing this server entirely — the same
+ * "reject unknown input keys" discipline `report-finalize.cjs`'s own
+ * `fields`/`MINED_FIELDS` check already applies.
  *
  * WHY "started" STAYS PERMANENTLY UNCORRECTABLE, AND WHY "ended" IS NEVER
  * CALLER INPUT AT ALL (#349, superseding #337's decision record — read

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/server.cjs — the stdio JSON-RPC skeleton for this repository's
  * own GitLab MCP server (#248, this Task: #250). Node, `.cjs`, standard
@@ -187,6 +187,17 @@
  * module MAY cache something scoped to its own process lifetime (e.g. a
  * work-item type id looked up once per run), but that is that module's own
  * decision, never this file's.
+ *
+ * THE CALL JOURNAL (#498). `handleToolsCall` below records one line per
+ * "tools/call" through `call-journal.cjs` — which tool, which role-scoped
+ * server, the outcome (ok/refusal/error), a redacted reason where there is
+ * one, and the duration — at every one of its own exit points. This file
+ * is launched, as of #498, through `supervisor.cjs` rather than directly:
+ * that wrapper captures this process's stderr and exit code/signal to a
+ * second, separate log, so a crash and an in-band refusal both leave
+ * evidence. See `docs/mcp-gitlab.md`'s "Diagnostics" section for the full
+ * picture (log locations, the rotation cap, and why neither log can ever
+ * carry a secret).
  */
 
 'use strict';
@@ -197,6 +208,7 @@ const readline = require('readline');
 const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.cjs');
 const policy = require('./policy.cjs');
 const ctxLib = require('./context.cjs');
+const callJournal = require('./call-journal.cjs');
 
 const SERVER_NAME = 'mcp-gitlab';
 const SERVER_VERSION = '0.1.0';
@@ -489,13 +501,67 @@ function normalizeToolResult(raw) {
   return { content: [{ type: 'text', text: String(raw) }], isError: false };
 }
 
+/**
+ * Pulls a short, human-readable reason out of a normalized tools/call
+ * result's own `content` — used only for the call journal's `reason` field
+ * on a "refusal" outcome (#498). Most refusal shapes in this family are a
+ * single `{type:'text', text: JSON.stringify({error, ...})}` entry
+ * (`permissionRefusedToolResult` above, and most tool handlers' own
+ * refusals) — when the text parses as JSON carrying a string `error`, that
+ * string alone is the reason; otherwise the raw joined text is used as-is.
+ * Never throws: any failure here just means a `null` reason, never a
+ * broken journal entry.
+ */
+function extractReasonText(normalizedResult) {
+  try {
+    if (!normalizedResult || !Array.isArray(normalizedResult.content)) return null;
+    const text = normalizedResult.content
+      .map((c) => (c && typeof c.text === 'string' ? c.text : ''))
+      .join(' ')
+      .trim();
+    if (!text) return null;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed.error === 'string') return parsed.error;
+    } catch {
+      // not JSON — fall through to the raw text below
+    }
+    return text;
+  } catch {
+    return null;
+  }
+}
+
 async function handleToolsCall(registry, id, params) {
+  // THE CALL JOURNAL (#498) — one record per "tools/call", written through
+  // `call-journal.cjs` at every exit point below, timed from here so the
+  // duration covers the permission gate, schema validation and the
+  // handler itself. `journalRole` is read directly from the env var rather
+  // than the (possibly still-unresolved) `role` local below, so a call
+  // that never even gets past role resolution is still journaled with
+  // whatever role name was actually configured (or none). Never throws —
+  // `call-journal.cjs`'s own `record()` swallows every failure internally
+  // (this Task's "a logging failure must never take the server down").
+  const journalStartedAt = Date.now();
+  const journalRole = typeof process.env.MCP_GITLAB_ROLE === 'string' ? process.env.MCP_GITLAB_ROLE : null;
+  function journal(toolName, outcome, reason) {
+    callJournal.record({
+      tool: toolName || null,
+      role: journalRole,
+      outcome,
+      reason: reason || null,
+      durationMs: Date.now() - journalStartedAt,
+    });
+  }
+
   if (!params || typeof params !== 'object' || typeof params.name !== 'string') {
+    journal(null, 'error', 'tools/call requires a string "name" param');
     writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, 'tools/call requires a string "name" param'));
     return;
   }
   const tool = registry.get(params.name);
   if (!tool) {
+    journal(params.name, 'error', `unknown tool "${params.name}"`);
     writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, `unknown tool "${params.name}"`));
     return;
   }
@@ -512,6 +578,7 @@ async function handleToolsCall(registry, id, params) {
   try {
     role = resolveCallerRole();
   } catch (err) {
+    journal(tool.name, 'error', err.message);
     writeFrame(errorFrame(id, RPC_ERROR.INTERNAL_ERROR, err.message));
     return;
   }
@@ -542,6 +609,7 @@ async function handleToolsCall(registry, id, params) {
   const context = tool.name === 'mr_thread_resolve' ? await resolveThreadAuthorRoleContext(role, args) : {};
   const permission = policy.checkToolPermission(role, tool.name, args, context);
   if (!permission.ok) {
+    journal(tool.name, 'refusal', permission.reason);
     writeFrame(resultFrame(id, permissionRefusedToolResult(permission)));
     return;
   }
@@ -561,6 +629,7 @@ async function handleToolsCall(registry, id, params) {
   // tools/lib/report-schema.cjs's own header.
   const validation = validateToolArgs(tool, args);
   if (!validation.ok) {
+    journal(tool.name, 'error', validation.message);
     writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, validation.message));
     return;
   }
@@ -572,10 +641,13 @@ async function handleToolsCall(registry, id, params) {
     // An exception escaping a handler is a bug in that handler, not a
     // deliberate refusal — it stays a transport-level JSON-RPC error, never
     // masqueraded as a normal tool result.
+    journal(tool.name, 'error', `tool "${params.name}" handler threw: ${err.message}`);
     writeFrame(errorFrame(id, RPC_ERROR.TOOL_HANDLER_ERROR, `tool "${params.name}" handler threw: ${err.message}`));
     return;
   }
-  writeFrame(resultFrame(id, normalizeToolResult(raw)));
+  const normalized = normalizeToolResult(raw);
+  journal(tool.name, normalized.isError ? 'refusal' : 'ok', normalized.isError ? extractReasonText(normalized) : null);
+  writeFrame(resultFrame(id, normalized));
 }
 
 function handleInitialize(id) {

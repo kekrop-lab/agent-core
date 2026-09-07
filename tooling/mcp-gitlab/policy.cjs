@@ -319,6 +319,37 @@ function graphFor(itemType) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Dispatchable Task statuses (agent-core Task #558)
+// ---------------------------------------------------------------------------
+
+/**
+ * The stages where an execution role is actually dispatched
+ * (core/workflow.md's own status table: "dispatched to an execution role" /
+ * "tests being written" / "in the Reviewer's hands, MR open" / "in QA's
+ * hands") — as opposed to `status::backlog`/`status::planning`/
+ * `status::ready` (Architect-only, nothing to dispatch yet) or the park
+ * state (nothing runs while parked). THE ONE authoritative list —
+ * `status-transition.cjs`, `handoff-accept.cjs` and
+ * `tools/lib/round-boundary.cjs` all consult `isDispatchableTaskStatus`
+ * below rather than each hand-copying this set; a future stage added to
+ * `TASK_TRANSITIONS` is dispatchable or not by being added here, once, not
+ * by every caller guessing consistently.
+ */
+const DISPATCHABLE_TASK_STATUSES = ['status::impl', 'status::tests', 'status::review', 'status::verify'];
+
+/**
+ * True when entering `status` (Task only — an Issue is never dispatched,
+ * ISSUE_GRAPH has no counterpart list) requires a round declaration
+ * (agent-core Task #558) before the transition is allowed to happen at
+ * all. `itemType !== 'task'` always returns false without inspecting
+ * `status` — never a hardcoded exemption a caller could forget to check.
+ */
+function isDispatchableTaskStatus(itemType, status) {
+  if (itemType !== 'task') return false;
+  return DISPATCHABLE_TASK_STATUSES.includes(status);
+}
+
 /**
  * Validates one proposed status transition against the named graph.
  *   from: a status:: or issue:: label currently on the item, or `null` for
@@ -2155,6 +2186,8 @@ module.exports = {
   PROJECT_CONFIG_SCHEMA,
   validateProjectConfig,
   loadProjectConfig,
+  DISPATCHABLE_TASK_STATUSES,
+  isDispatchableTaskStatus,
   ROLES,
   FULL_ACCESS_ROLES,
   READ_TOOLS,

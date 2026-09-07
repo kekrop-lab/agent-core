@@ -2,7 +2,7 @@
 name: tech-writer
 description: Use this skill for writing concise, contract-focused in-code documentation. This role explains the "Why" and does not modify executable code.
 ---
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 
 # Role: TechWriter (Technical Documentation Specialist)
 

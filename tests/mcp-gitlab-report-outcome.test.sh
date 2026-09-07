@@ -339,6 +339,12 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // Task #540: point report_finalize's own token-split resolution at a
+  // directory that never exists, so it never scans this machine's real
+  // "~/.claude/projects" transcript history — this file's own fixtures
+  // never intend to exercise that (tools/lib/token-split-resolve.cjs's own
+  // MCP_GITLAB_CLAUDE_PROJECTS_DIR override).
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   let taskIid = 100;
   async function freshTask() {

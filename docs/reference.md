@@ -462,7 +462,9 @@ the layer to the consumer, idempotently:
   PreToolUse `vendored-file-write-fence.cjs` on the `Write|Edit` matcher — denies hand edits to
   vendored files; PreToolUse `script-allowlist-guard.cjs` on the `Bash` matcher — denies running a
   `tooling/`/`.claude/tooling/` script whose header lacks a `Classified agent-facing`/`Classified
-  hybrid` marker; PreToolUse `push-credential-guard.cjs` (#449) on the `Bash` matcher — denies a `git
+  hybrid` marker, and (Task #547) conditionally permits a `Classified architect-only` script based on
+  the Bash call's own cwd rather than identity — denied from inside a linked worktree, permitted from
+  the main checkout; PreToolUse `push-credential-guard.cjs` (#449) on the `Bash` matcher — denies a `git
   push` whose command line does not carry both halves of the read-only credential-helper recipe (a
   leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry). It originally
   also denied a recipe naming a PAT file other than the resolved acting role's own; that second leg

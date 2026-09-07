@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -39,10 +39,12 @@
  *     mined fields never had that carve-out to begin with;
  *   - #344: `fields` is REQUIRED at `report_finalize` — an omitted argument
  *     is refused outright (`refuseFieldsRequired`), never silently accepted
- *     as "nothing to mine". The one honest way to say there is genuinely
- *     nothing to mine is the literal string `"none"`; an empty object `{}`
- *     is refused too, for the same reason omission is (see
- *     `validateMinedFieldsShape`'s own decision record below);
+ *     as "nothing to mine"; an empty object `{}` is refused too, for the
+ *     same reason omission is. #344 also introduced the literal sentinel
+ *     string `"none"` as the one honest way to say there is genuinely
+ *     nothing to mine — withdrawn by #478 once #477 made mining
+ *     unconditional (see `validateMinedFields`'s own decision record
+ *     below): `"none"` is refused too now, by name;
  *   - #344: an ALREADY-FINALIZED report's mined fields are correctable via
  *     `report_correct_mined_fields`, a distinct tool from `report_finalize`
  *     — never a silent overwrite. Every correction appends one entry to the
@@ -57,9 +59,13 @@
 'use strict';
 
 const { validateModel, ROLES } = require('../../policy.cjs');
+const { validateValue: schemaValidateValue } = require('../../schema-validate.cjs');
+const { BASE_SCHEMA, resolveRef } = require('./report-schema-store.cjs');
 
 const REPORT_SCHEMA = 'kekrop-task-report/1';
-const DISPATCH_KINDS = ['initial', 'rework'];
+// DERIVED from the shipped schema file (#486), never a second hand-written
+// mirror of it — see BASE_SCHEMA.properties.dispatches.items.properties.kind.
+const DISPATCH_KINDS = BASE_SCHEMA.properties.dispatches.items.properties.kind.enum;
 const TOKEN_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h', 'tokens'];
 
 // Same fenced-block shape as policy.cjs's own DEPENDS_ON_FENCE_RE, but the
@@ -103,20 +109,61 @@ function extractReport(text) {
 
 /**
  * Finds the report note among a Task's notes (as returned by
- * `tools/lib/notes.cjs`'s `listNotes`). Notes are searched newest-first so a
- * Task that somehow accumulated more than one report-shaped comment resolves
- * to the most recent one rather than a stale first match; there is exactly
- * one under this Task's own operations (`report_open` refuses to create a
- * second one — see `report-open.cjs`), so this ordering is defense in depth,
- * not the primary mechanism.
+ * `tools/lib/notes.cjs`'s `listNotes`). Returns `null` when no note carries a
+ * `kekrop-task-report/1` fence at all. `report_open` never mints a second
+ * note for the same Task under its OWN normal operation: an OPEN draft is
+ * REUSED, never duplicated, and a FINALIZED report still refuses a second
+ * `report_open` outright (see `report-open.cjs`, #513) — but that write-time
+ * invariant is a different guarantee from what THIS function does about a
+ * Task that somehow ends up with more than one anyway (a pre-#513/#512
+ * history, a direct GitLab edit, or any other path outside `report_open`'s
+ * own control) — see DUPLICATE REFUSAL below.
+ *
+ * DUPLICATE REFUSAL (#514). More than one report-shaped note on the same
+ * Task is now an ERROR, thrown outright and naming every matching note id —
+ * never a silent "most recent wins" pick the way this function used to
+ * behave (searching notes newest-first and returning the first match was
+ * only ever "defense in depth", never the primary mechanism, per this
+ * comment's own former wording). agent-core #512 (merged) removed every
+ * existing duplicate group-wide, so nothing is currently in that state, and
+ * landing the refusal now can never trip on a pre-existing one. Every OTHER
+ * caller of this function reaches the refusal automatically —
+ * `tools/lib/handler-utils.cjs`'s `withClient` turns any thrown `Error` into
+ * a refused tool result — except `item-close.cjs`'s own `checkTaskReportGate`,
+ * which does not go through `withClient` and instead catches this error
+ * itself, folding its message into that function's own refusal-string
+ * return contract (see that function's header).
+ *
+ * MISSING-`draft`-KEY NORMALIZATION (#514). A report fence that carries no
+ * `"draft"` key at all is normalized to `draft: false` (FINALIZED) here,
+ * once, for every caller. `report_open` has always written this key at
+ * creation, so its absence can only mean a note written before the field
+ * existed — never an in-progress draft masquerading as one. (Five such
+ * reports existed at the time of this decision: agent-core #76 and
+ * kekrop-framework/back/core #165/#186/#187/#188 — repaired in place by
+ * this same Task's one-off data-repair script, since deleted; this
+ * normalization is what makes them read back correctly regardless.)
  */
 function findReportNote(notes) {
   const list = Array.isArray(notes) ? notes.slice().reverse() : [];
+  const matches = [];
   for (const note of list) {
     const report = extractReport(note.body);
-    if (report) return { note, report };
+    if (report) matches.push({ note, report });
   }
-  return null;
+  if (matches.length === 0) return null;
+  if (matches.length > 1) {
+    const ids = matches.map((m) => m.note.id).join(', ');
+    throw new Error(
+      `report-note-duplicate: this Task carries ${matches.length} kekrop-task-report/1-shaped notes ` +
+        `(note ids: ${ids}) — refuses to silently pick one`,
+    );
+  }
+  const { note, report } = matches[0];
+  if (report.draft === undefined) {
+    report.draft = false;
+  }
+  return { note, report };
 }
 
 /**
@@ -321,16 +368,87 @@ function validateDispatchEntry(entry) {
  * `core/task-close.md`'s two-beat scheme (#302 gap 1). Deliberately narrow,
  * per #302's own "do not widen the tool family" instruction: the only
  * things a patch may ever touch are `close` (a boolean REQUEST to close the
- * window — never the timestamp itself, #349) and the six FLAT token-split
- * fields (the measured split, merged in later) — never `role`/`kind`/
- * `model`/`started`/`ended`/`seq`, which stay exactly as
- * `report_append_dispatch` first recorded them live, or (for `ended`) are
- * stamped by `report-patch-dispatch.cjs`'s own handler via `nowIso()`, never
- * by this validator. A patch that would touch neither is refused outright —
- * there is nothing for it to do, and an accidental no-op call must not read
- * as a successful edit.
+ * window — never the timestamp itself, #349), `closeDelayed` (#485, see
+ * below) and the six FLAT token-split fields (the measured split, merged in
+ * later) — never `role`/`kind`/`model`/`started`/`ended`/`seq`, which stay
+ * exactly as `report_append_dispatch` first recorded them live, or (for
+ * `ended`) are stamped by `report-patch-dispatch.cjs`'s own handler via
+ * `nowIso()`, never by this validator. A patch that would touch neither
+ * `close` nor a token split is refused outright — there is nothing for it to
+ * do, and an accidental no-op call must not read as a successful edit.
+ *
+ * `closeDelayed` (#485, superseding #484's narrower `outageDelayed` string —
+ * see `docs/decisions/task-close.md` for why the narrower spelling did not
+ * survive contact: the very Task that shipped it produced, on its OWN
+ * report, an inflated window with no outage at all behind it, only the
+ * Architect being busy on a sibling Task) is the marker the Architect's own
+ * decision on #485 settled on: `started`/`ended` stay permanently
+ * uncorrectable (#349's guarantee is PRESERVED, never reopened — this is NOT
+ * a caller-supplied timestamp), but a close that was itself delayed for ANY
+ * reason — so the honestly server-stamped `ended` measures the delay, not
+ * actual work — is made READABLE AS UNRELIABLE rather than editable, no
+ * matter which of the causes below actually produced it. Modeled on TWO
+ * existing shapes at once, deliberately, the same way #484's narrower
+ * version was: the marker is ADDITIVE and OPTIONAL on the dispatch entry,
+ * the same shape `sweepOpenDispatchWindows`'s own `autoClosed: true` already
+ * uses (a fact about HOW the window closed, never a duration itself, absent
+ * unless it actually applies); and it is CALLER-ASSERTED, never inferred by
+ * this server (which has no independent way to know why a close was late —
+ * see this file's own "no mechanical check" decision record in
+ * `docs/decisions/task-close.md`), the same shape
+ * `validateTokenSplitPresence`'s own `tokensUnavailable` escape already uses
+ * (#479) — never silent, and visible in the report as the caller's own
+ * stated account, not a bare boolean flag.
+ *
+ * Unlike #484's plain reason string, `closeDelayed` is an OBJECT naming the
+ * CAUSE from a closed set (`cause`, one of `CLOSE_DELAYED_CAUSES` below) plus
+ * a mandatory non-empty `reason` giving the specifics — the same
+ * `{value, ...}` shape `validateOutcome`'s own `outcome` argument already
+ * uses, reused rather than inventing a second style for "a small closed-enum
+ * fact plus supporting free text" on this same schema. A marker that only
+ * ever recorded ONE of the two known causes (the #484 shape) is worse than
+ * one that names the class, because a reader learns to treat its absence as
+ * "the duration is fine" — exactly the wrong inference once a second cause
+ * (the orchestrator itself running late, not a channel outage) is known to
+ * produce the identical corruption. Accepted ONLY together with `close:
+ * true` in the SAME call: the only time an operator actually learns a close
+ * was late is exactly when they can finally call this tool again to close
+ * the window, so there is no legitimate standalone use, and requiring it
+ * here rather than in a separate still-narrower tool avoids widening this
+ * already-narrow family further.
  */
-const DISPATCH_PATCH_FIELDS = ['close'].concat(TOKEN_FIELDS);
+// DERIVED from the shipped schema file (#486), never a second hand-written
+// mirror of it — see
+// BASE_SCHEMA.properties.dispatches.items.properties.closeDelayed.
+const CLOSE_DELAYED_SCHEMA = BASE_SCHEMA.properties.dispatches.items.properties.closeDelayed;
+const CLOSE_DELAYED_CAUSES = CLOSE_DELAYED_SCHEMA.properties.cause.enum;
+const CLOSE_DELAYED_KEYS = Object.keys(CLOSE_DELAYED_SCHEMA.properties);
+const DISPATCH_PATCH_FIELDS = ['close', 'closeDelayed'].concat(TOKEN_FIELDS);
+
+/**
+ * Validates an already-present `closeDelayed` object on a
+ * `report_patch_dispatch` patch. The STRUCTURAL half — object shape, the
+ * `cause`/`reason` key set, `cause` against `CLOSE_DELAYED_CAUSES`, `reason`'s
+ * own type/`minLength` — is validated generically against
+ * `CLOSE_DELAYED_SCHEMA` (#486: derived from the shipped schema file, never a
+ * second hand-written mirror of it). ONE THING the schema dialect genuinely
+ * cannot express stays hand-coded on top: `minLength: 1` only refuses a
+ * literal empty string, never a whitespace-only one — `reason` is the
+ * caller's own forensic account (mandatory even for `channel-outage`/
+ * `orchestrator-delay` so the marker stays useful, not merely a bucket
+ * label), so a bare `" "` must still refuse the same way an omitted reason
+ * would, exactly as `validateNonEmptyString` already treats every other
+ * required-answer field on this schema.
+ */
+function validateCloseDelayed(closeDelayed) {
+  const shapeErr = schemaValidateValue(closeDelayed, CLOSE_DELAYED_SCHEMA, 'closeDelayed', resolveRef);
+  if (shapeErr) {
+    return refuse('dispatch-patch-close-delayed', `"${shapeErr.path}" ${shapeErr.message}`, { closeDelayed });
+  }
+  const reasonCheck = validateNonEmptyString('dispatch-patch-close-delayed-reason', closeDelayed.reason, 'closeDelayed.reason');
+  if (!reasonCheck.ok) return reasonCheck;
+  return ok('dispatch-patch-close-delayed', { closeDelayed });
+}
 
 function validateDispatchPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
@@ -361,6 +479,26 @@ function validateDispatchPatch(patch) {
   const hasClose = patch.close === true;
   if (patch.close !== undefined && typeof patch.close !== 'boolean') {
     return refuse('dispatch-patch-close-type', '"close" must be a boolean when given', { patch });
+  }
+
+  // #485 (superseding #484's narrower "outageDelayed"): "closeDelayed" is a
+  // caller-asserted claim about CIRCUMSTANCE (why this close is late, and of
+  // what CAUSE), never a timestamp — it never touches "started"/"ended"
+  // themselves, which stay exactly as server-stamped. `null`/`undefined`
+  // both mean "not supplied", the same convention `report-finalize.cjs`'s
+  // own `tokensUnavailable` argument already uses.
+  const hasCloseDelayed = patch.closeDelayed !== undefined && patch.closeDelayed !== null;
+  if (hasCloseDelayed) {
+    if (!hasClose) {
+      return refuse(
+        'dispatch-patch-close-delayed-requires-close',
+        '"closeDelayed" may only be supplied together with "close: true" — it records why THIS close call was ' +
+          'delayed, never a standalone fact about an entry that is not being closed right now',
+        { patch },
+      );
+    }
+    const closeDelayedCheck = validateCloseDelayed(patch.closeDelayed);
+    if (!closeDelayedCheck.ok) return closeDelayedCheck;
   }
 
   const tokenResult = validateTokenSplit(patch);
@@ -394,11 +532,21 @@ function validateDispatchPatch(patch) {
  * never reads `patch.ended` (there is no such field any more) and never
  * computes the timestamp itself, so there is exactly one call site in the
  * whole module that ever reads the server clock for "ended".
+ *
+ * `closeDelayed` (#485, superseding #484's `outageDelayed`), when present on
+ * an ALREADY-VALIDATED patch (so `patch.close === true` is already
+ * guaranteed — see `validateDispatchPatch`), is copied onto the entry
+ * verbatim, alongside `ended`. It is never written when absent — like
+ * `autoClosed`, the field stays entirely off an entry it does not apply to,
+ * rather than persisting as an explicit `null`.
  */
 function applyDispatchPatch(entry, patch, endedValue) {
   const out = Object.assign({}, entry);
   if (patch.close === true) {
     out.ended = endedValue;
+    if (patch.closeDelayed !== undefined && patch.closeDelayed !== null) {
+      out.closeDelayed = patch.closeDelayed;
+    }
   }
   const tokenFieldsPresent = TOKEN_FIELDS.every((f) => patch[f] !== null && patch[f] !== undefined);
   if (tokenFieldsPresent) {
@@ -589,6 +737,78 @@ function sweepOpenDispatchWindows(report) {
 }
 
 /**
+ * Refuses a finalization whose `dispatches[]` is non-empty while EVERY entry
+ * carries an all-null token split (Task #479, `#476`'s third and last Task —
+ * the one case the tool cannot mine the data for itself: the split lives in a
+ * LOCAL Claude Code session transcript, and the MCP server has no session
+ * awareness at all, see `tooling/mine-dispatch-tokens.cjs`'s own header and
+ * `core/task-close.md`'s "the token fields are not part of that live
+ * capture" bullet). The remaining half of the "the tool doesn't let it close
+ * without the data" principle: it does not fetch the measurement, but it
+ * refuses to let a Task close as if it had been measured and simply came
+ * back empty.
+ *
+ * Modeled deliberately on `sweepOpenDispatchWindows` just above — the SAME
+ * "automatic, but never silent" shape, not merely a similar one: refusing
+ * here IS the "automatic" half (a genuinely unmeasured split cannot silently
+ * pass as though nothing were missing), and the one escape below is the
+ * "never silent" half, exactly the way that function's own `autoClosed: true`
+ * marker (rather than a bare, unmarked write) keeps its own auto-repair
+ * visible after the fact.
+ *
+ * The escape: a caller-supplied, non-empty `tokensUnavailable` reason string
+ * (report_finalize's own optional argument) is accepted in place of a
+ * measured split — genuinely unmeasurable data (a rotated-away transcript, a
+ * session that crashed before any token accounting was ever written) must
+ * still be closable — but the caller can only take that path by writing the
+ * reason down somewhere a later reader of the report can see (persisted on
+ * the report itself and readable back through `report_get`, wired by
+ * `report-finalize.cjs`, not here — this function only decides whether the
+ * escape was actually exercised, never persists anything itself). A caller
+ * can still lie about why the split is missing; they cannot lie SILENTLY —
+ * the same trade `sweepOpenDispatchWindows`'s own `autoClosed: true` marker
+ * already makes for an operator who forgot to close a window before
+ * finalizing.
+ *
+ * Deliberately reads the token fields directly off whichever `dispatches[]`
+ * array the caller passes in — `sweepOpenDispatchWindows` only ever writes
+ * `ended`/`autoClosed`, never any of the six token fields, so calling this
+ * before or after that sweep reads identical values either way; `report-
+ * finalize.cjs` calls it before, alongside its other pre-mutation checks.
+ * An EMPTY `dispatches[]` (a pure tracker chore, never dispatched to an
+ * execution role, that never grew a branch to diff) has nothing to demand a
+ * split for and is never refused here, `tokensUnavailable` or not.
+ */
+function validateTokenSplitPresence(dispatches, tokensUnavailable) {
+  const list = Array.isArray(dispatches) ? dispatches : [];
+  if (list.length === 0) {
+    return ok('token-split-presence', {});
+  }
+  const allUnmeasured = list.every((d) => TOKEN_FIELDS.every((f) => d[f] === null || d[f] === undefined));
+  if (!allUnmeasured) {
+    // At least one entry already carries a measured split — the ordinary,
+    // already-mined case.
+    return ok('token-split-presence', {});
+  }
+  if (tokensUnavailable !== undefined && tokensUnavailable !== null) {
+    // Type/emptiness of the reason itself is `report-finalize.cjs`'s own
+    // job (it reuses `validateNonEmptyString`, the same helper every other
+    // required-or-escaped answer on this tool already goes through) — this
+    // function only decides whether a *supplied* reason exempts the Task
+    // from the refusal below, never whether the reason itself is well-formed.
+    return ok('token-split-presence', {});
+  }
+  return refuse(
+    'token-split-unmeasured',
+    `dispatches[] carries ${list.length} entr${list.length === 1 ? 'y' : 'ies'} but every one has an all-null token ` +
+      'split — run tooling/mine-dispatch-tokens.cjs and merge the result in with report_patch_dispatch before ' +
+      'finalizing, or pass "tokensUnavailable": "<why>" (e.g. a rotated-away transcript, a crashed session) if the ' +
+      'split is genuinely unmeasurable now',
+    { dispatchCount: list.length },
+  );
+}
+
+/**
  * Mirrors `validateTokenSplit`'s own "all-null reads as null" rule when
  * BUILDING the persisted value (as opposed to validating it): reads only
  * the six known token fields, by name, directly off the caller's
@@ -652,265 +872,38 @@ function buildDispatchEntry(seq, entry) {
 
 /**
  * The six mined fields `report_finalize`'s own `fields` argument may ever
- * carry — computed elsewhere (the Architect's own tracker reads,
- * `tooling/mine-dispatch-tokens.cjs`), never guessed by this module. Kept
+ * carry. `report_finalize` MINES every one of these itself, directly from
+ * GitLab (`tooling/mcp-gitlab/tools/lib/report-mining.cjs`'s own
+ * `mineReportFields`) — a caller-supplied value for one of them is
+ * validated against this same shape and then discarded, never written
+ * (`review.cap`/`qa.cap` are the one exception: a project's own
+ * rework-cap policy constant is not a GitLab-side fact, so those two stay
+ * caller-supplied — see `report-mining.cjs`'s own header). This module
+ * itself stays agnostic to WHERE a value came from — mined, or, for a
+ * consumer that has not vendored the mining code, still computed by hand —
+ * it only ever validates the shape, never repairs or coerces it. Kept
  * here, not duplicated in `report-finalize.cjs`, so the tool's own
  * unknown-key check and this module's per-field validation read off one
  * list rather than two that can drift apart.
  */
 const MINED_FIELDS = ['route', 'timing', 'review', 'qa', 'pipelines', 'code'];
 
-const SEVERITY_KEYS = ['blocker', 'critical', 'major', 'minor'];
-
-function refuseMined(path, reason, extra) {
-  return refuse('mined-field-type', `"${path}" ${reason}`, Object.assign({ path }, extra || {}));
-}
-
-function refuseMinedUnknownKey(path, unknown, allowed) {
-  return refuse(
-    'mined-field-unknown-key',
-    `"${path}" carries unrecognized key(s) ${JSON.stringify(unknown)} — allowed: ${JSON.stringify(allowed)}`,
-    { path, unknown, allowed },
-  );
-}
-
-function refuseMinedNull(path) {
-  return refuse(
-    'mined-field-null',
-    `"${path}" is null — an unmeasured mined number is written as 0, never null (core/task-close.md, ` +
-      'the four dispatches[]/issue/mr carve-outs do not extend to the mined fields)',
-    { path },
-  );
-}
-
-/** A non-negative integer — `null` is refused BY NAME (`refuseMinedNull`), never silently accepted. */
-function checkMinedNonNegInt(value, path) {
-  if (value === null) return refuseMinedNull(path);
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    return refuseMined(path, `must be a non-negative integer, got ${JSON.stringify(value)}`, { value });
-  }
-  return ok('mined-field-type', {});
-}
-
-function checkMinedNonEmptyString(value, path) {
-  if (typeof value !== 'string' || value.trim() === '') {
-    return refuseMined(path, `must be a non-empty string, got ${JSON.stringify(value)}`, { value });
-  }
-  return ok('mined-field-type', {});
-}
-
-/** Refuses a non-plain-object `value`, or one carrying a key outside `allowed`. */
-function checkMinedObjectKeys(value, path, allowed) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return refuseMined(path, `must be an object, got ${JSON.stringify(value)}`, { value });
-  }
-  const unknown = Object.keys(value).filter((k) => !allowed.includes(k));
-  if (unknown.length > 0) return refuseMinedUnknownKey(path, unknown, allowed);
-  return ok('mined-field-type', {});
-}
-
 /**
- * `review.rounds[].by_severity` / `qa.rounds[].by_severity` — the same
- * shape both mined fields use (`core/task-close.md`'s Schema Core), read
- * here once rather than duplicated per field.
+ * #486 — every hand-written per-field shape check that used to live here
+ * (route/timing/review/qa/pipelines/code, each with its own object-key
+ * allowlist, non-negative-integer check, severity-bucket shape, ...) is GONE
+ * outright, not narrowed: `validateMinedFieldsShape` below now validates
+ * each present field generically, against that field's own sub-schema in the
+ * shipped `BASE_SCHEMA` (`report-schema-store.cjs`), via
+ * `schema-validate.cjs`'s own `validateValue` — the SAME dialect/engine that
+ * validates a tool's own `inputSchema` arguments (#304) and, since this
+ * Task, the assembled report document itself (`report-persist.cjs`'s
+ * `persistReport`). There is exactly one description of route/timing/
+ * review/qa/pipelines/code's shape left in this codebase: the schema file.
+ * A hand-rolled mirror here could drift from it silently; a derived check
+ * cannot, because there is nothing left to drift — it reads the same object
+ * `report-persist.cjs` reads.
  */
-function validateSeverityBucket(value, path) {
-  const keyCheck = checkMinedObjectKeys(value, path, SEVERITY_KEYS);
-  if (!keyCheck.ok) return keyCheck;
-  for (const k of SEVERITY_KEYS) {
-    if (value[k] === undefined) continue;
-    const r = checkMinedNonNegInt(value[k], `${path}.${k}`);
-    if (!r.ok) return r;
-  }
-  return ok('mined-field-type', {});
-}
-
-function validateRoute(value) {
-  if (value === null) return ok('mined-field-type', {});
-  if (!Array.isArray(value)) {
-    return refuseMined('route', `must be an array of stage strings or null, got ${JSON.stringify(value)}`, { value });
-  }
-  for (let i = 0; i < value.length; i++) {
-    const r = checkMinedNonEmptyString(value[i], `route[${i}]`);
-    if (!r.ok) return r;
-  }
-  return ok('mined-field-type', {});
-}
-
-const TIMING_KEYS = ['created', 'closed', 'stage_seconds', 'awaiting_answer'];
-
-function validateTiming(value) {
-  if (value === null) return ok('mined-field-type', {});
-  const keyCheck = checkMinedObjectKeys(value, 'timing', TIMING_KEYS);
-  if (!keyCheck.ok) return keyCheck;
-  if (value.created !== undefined) {
-    const r = checkMinedNonEmptyString(value.created, 'timing.created');
-    if (!r.ok) return r;
-  }
-  if (value.closed !== undefined) {
-    const r = checkMinedNonEmptyString(value.closed, 'timing.closed');
-    if (!r.ok) return r;
-  }
-  if (value.stage_seconds !== undefined) {
-    if (value.stage_seconds === null || typeof value.stage_seconds !== 'object' || Array.isArray(value.stage_seconds)) {
-      return refuseMined(
-        'timing.stage_seconds',
-        `must be an object mapping stage name to seconds, got ${JSON.stringify(value.stage_seconds)}`,
-        { value: value.stage_seconds },
-      );
-    }
-    for (const stage of Object.keys(value.stage_seconds)) {
-      const r = checkMinedNonNegInt(value.stage_seconds[stage], `timing.stage_seconds.${stage}`);
-      if (!r.ok) return r;
-    }
-  }
-  if (value.awaiting_answer !== undefined) {
-    const aaCheck = checkMinedObjectKeys(value.awaiting_answer, 'timing.awaiting_answer', ['parks', 'seconds']);
-    if (!aaCheck.ok) return aaCheck;
-    for (const k of ['parks', 'seconds']) {
-      if (value.awaiting_answer[k] === undefined) continue;
-      const r = checkMinedNonNegInt(value.awaiting_answer[k], `timing.awaiting_answer.${k}`);
-      if (!r.ok) return r;
-    }
-  }
-  return ok('mined-field-type', {});
-}
-
-function validateRoundEntry(round, path, keys, intKeys) {
-  const keyCheck = checkMinedObjectKeys(round, path, keys);
-  if (!keyCheck.ok) return keyCheck;
-  for (const k of intKeys) {
-    if (round[k] === undefined) continue;
-    const r = checkMinedNonNegInt(round[k], `${path}.${k}`);
-    if (!r.ok) return r;
-  }
-  if (round.by_severity !== undefined) {
-    const r = validateSeverityBucket(round.by_severity, `${path}.by_severity`);
-    if (!r.ok) return r;
-  }
-  return ok('mined-field-type', {});
-}
-
-function validateReview(value) {
-  if (value === null) return ok('mined-field-type', {});
-  const keyCheck = checkMinedObjectKeys(value, 'review', ['cap', 'rounds']);
-  if (!keyCheck.ok) return keyCheck;
-  if (value.cap !== undefined) {
-    const r = checkMinedNonNegInt(value.cap, 'review.cap');
-    if (!r.ok) return r;
-  }
-  if (value.rounds !== undefined) {
-    if (!Array.isArray(value.rounds)) {
-      return refuseMined('review.rounds', `must be an array, got ${JSON.stringify(value.rounds)}`, { value: value.rounds });
-    }
-    for (let i = 0; i < value.rounds.length; i++) {
-      const r = validateRoundEntry(value.rounds[i], `review.rounds[${i}]`, ['round', 'threads', 'rejected', 'by_severity'], [
-        'round',
-        'threads',
-        'rejected',
-      ]);
-      if (!r.ok) return r;
-    }
-  }
-  return ok('mined-field-type', {});
-}
-
-function validateQa(value) {
-  if (value === null) return ok('mined-field-type', {});
-  const keyCheck = checkMinedObjectKeys(value, 'qa', ['cap', 'rounds']);
-  if (!keyCheck.ok) return keyCheck;
-  if (value.cap !== undefined) {
-    const r = checkMinedNonNegInt(value.cap, 'qa.cap');
-    if (!r.ok) return r;
-  }
-  if (value.rounds !== undefined) {
-    if (!Array.isArray(value.rounds)) {
-      return refuseMined('qa.rounds', `must be an array, got ${JSON.stringify(value.rounds)}`, { value: value.rounds });
-    }
-    for (let i = 0; i < value.rounds.length; i++) {
-      const r = validateRoundEntry(
-        value.rounds[i],
-        `qa.rounds[${i}]`,
-        ['round', 'bugs', 'red_tests', 'rejected', 'by_severity'],
-        ['round', 'bugs', 'red_tests', 'rejected'],
-      );
-      if (!r.ok) return r;
-    }
-  }
-  return ok('mined-field-type', {});
-}
-
-const PIPELINE_KEYS = ['id', 'kind', 'status', 'seconds'];
-const PIPELINE_KINDS = ['branch', 'mr'];
-
-function validatePipelineEntry(entry, path) {
-  const keyCheck = checkMinedObjectKeys(entry, path, PIPELINE_KEYS);
-  if (!keyCheck.ok) return keyCheck;
-  if (entry.id !== undefined) {
-    const r = checkMinedNonNegInt(entry.id, `${path}.id`);
-    if (!r.ok) return r;
-  }
-  if (entry.kind !== undefined && !PIPELINE_KINDS.includes(entry.kind)) {
-    return refuseMined(`${path}.kind`, `must be one of ${JSON.stringify(PIPELINE_KINDS)}, got ${JSON.stringify(entry.kind)}`, {
-      value: entry.kind,
-    });
-  }
-  if (entry.status !== undefined) {
-    const r = checkMinedNonEmptyString(entry.status, `${path}.status`);
-    if (!r.ok) return r;
-  }
-  if (entry.seconds !== undefined) {
-    const r = checkMinedNonNegInt(entry.seconds, `${path}.seconds`);
-    if (!r.ok) return r;
-  }
-  return ok('mined-field-type', {});
-}
-
-function validatePipelines(value) {
-  if (value === null) return ok('mined-field-type', {});
-  if (!Array.isArray(value)) {
-    return refuseMined('pipelines', `must be an array or null, got ${JSON.stringify(value)}`, { value });
-  }
-  for (let i = 0; i < value.length; i++) {
-    const r = validatePipelineEntry(value[i], `pipelines[${i}]`);
-    if (!r.ok) return r;
-  }
-  return ok('mined-field-type', {});
-}
-
-const CODE_KEYS = ['commits', 'files_changed', 'loc_added', 'loc_removed', 'modules', 'tests_added'];
-const CODE_INT_KEYS = ['commits', 'files_changed', 'loc_added', 'loc_removed', 'tests_added'];
-
-function validateCode(value) {
-  if (value === null) return ok('mined-field-type', {});
-  const keyCheck = checkMinedObjectKeys(value, 'code', CODE_KEYS);
-  if (!keyCheck.ok) return keyCheck;
-  for (const k of CODE_INT_KEYS) {
-    if (value[k] === undefined) continue;
-    const r = checkMinedNonNegInt(value[k], `code.${k}`);
-    if (!r.ok) return r;
-  }
-  if (value.modules !== undefined) {
-    if (!Array.isArray(value.modules)) {
-      return refuseMined('code.modules', `must be an array of strings, got ${JSON.stringify(value.modules)}`, { value: value.modules });
-    }
-    for (let i = 0; i < value.modules.length; i++) {
-      if (typeof value.modules[i] !== 'string') {
-        return refuseMined(`code.modules[${i}]`, `must be a string, got ${JSON.stringify(value.modules[i])}`, { value: value.modules[i] });
-      }
-    }
-  }
-  return ok('mined-field-type', {});
-}
-
-const MINED_FIELD_VALIDATORS = {
-  route: validateRoute,
-  timing: validateTiming,
-  review: validateReview,
-  qa: validateQa,
-  pipelines: validatePipelines,
-  code: validateCode,
-};
 
 /**
  * #344 — decision record for making "nothing to mine" distinguishable from
@@ -952,15 +945,37 @@ const MINED_FIELD_VALIDATORS = {
  * before it can ever be persisted. This is why no new field is added to the
  * schema to record which of the two happened — the ambiguity is removed at
  * the API boundary, not papered over with a marker in the artifact.
+ *
+ * **#478 — THE `"none"` SENTINEL ITSELF IS WITHDRAWN, without discarding
+ * the reasoning above (`docs/decisions/task-close.md` carries the full
+ * record).** The paragraphs above are kept, not deleted, because they
+ * explain why `"none"` existed and were correct for their own moment — the
+ * premise this whole decision rested on was "the ONLY way to produce a
+ * finalized report with every mined field `null` was silence [...] the
+ * only way left to reach that same all-`null` shape is the caller writing
+ * the literal string `"none"`". Task #477 removed that premise entirely:
+ * `report_finalize` now mines route/timing/review/qa/pipelines/code
+ * UNCONDITIONALLY, from GitLab, on every call — there is no longer a code
+ * path in which finalizing without computing these fields is even
+ * possible, `fields` argument or not. A caller can therefore no longer
+ * honestly assert "this Task has nothing to mine" at all: `timing` in
+ * particular is minable from `resource_label_events`, which exist for
+ * every Task, including a pure tracker chore that never grew a branch —
+ * the exact case `"none"` used to name as its own motivating example.
+ * `validateMinedFields` now refuses `"none"` outright, by name, alongside
+ * an omitted or empty argument; `refuseFieldsRequired` below no longer
+ * offers it as an escape.
  */
 function refuseFieldsRequired() {
   return refuse(
     'mined-fields-required',
-    'fields is required — pass the mined-field object (any subset of route/timing/review/qa/pipelines/code, ' +
-      'computed elsewhere) or the literal string "none" when this Task genuinely has nothing to mine (e.g. a ' +
-      'pure tracker chore with no dispatched execution role and no branch ever created). An omitted fields ' +
-      'argument used to be silently accepted and produced a report indistinguishable from a deliberate "nothing ' +
-      'to mine" (agent-core Task #344) — it is refused outright now, never guessed at.',
+    'fields is required — pass the mined-field object (any subset of route/timing/review/qa/pipelines/code — ' +
+      'report_finalize mines these itself, from GitLab, unconditionally; only review.cap/qa.cap are actually ' +
+      'caller-supplied). An omitted fields argument used to be silently accepted and produced a report ' +
+      'indistinguishable from a deliberate "nothing to mine" (agent-core Task #344) — it is refused outright now, ' +
+      'never guessed at. The literal sentinel string "none" used to be the one honest way to declare a genuine ' +
+      '"nothing to mine" Task — withdrawn by Task #478 once mining became unconditional: there is no longer a ' +
+      'Task this argument can honestly declare has nothing to mine.',
     {},
   );
 }
@@ -968,14 +983,20 @@ function refuseFieldsRequired() {
 /**
  * The shared shape-check both `validateMinedFields` (report_finalize) and
  * `validateMinedFieldsCorrection` (report_correct_mined_fields) apply to an
- * ACTUAL fields object — never called with `undefined` or the `"none"`
- * sentinel, which each caller below handles itself before ever reaching
+ * ACTUAL fields object — never called with `undefined`, or (since Task
+ * #478 withdrew it as a shape either caller ever passes through to here —
+ * see `validateMinedFields`'s own header) the former `"none"` sentinel;
+ * each caller below refuses those two cases itself before ever reaching
  * here. Refuses a non-object, an EMPTY object (deliberately — see the
  * decision record above: `{}` is exactly as silent as an omitted argument,
  * so it is refused the same way rather than accepted as a no-op), any key
- * outside `MINED_FIELDS`, then validates each present field's VALUE against
- * the shape `tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`
- * declares for it (`MINED_FIELD_VALIDATORS` above).
+ * outside `MINED_FIELDS` (a business rule about which top-level keys this
+ * ARGUMENT accepts — `schema-validate.cjs`'s own header explains why that
+ * stays this tool's own domain rule rather than a shape fact the generic
+ * validator should own), then validates each present field's VALUE
+ * GENERICALLY against that field's own sub-schema in `BASE_SCHEMA`
+ * (`report-schema-store.cjs`) — see the decision-record comment just above
+ * this function for why the per-field hand-written mirrors are gone.
  *
  * Refuses, never repairs (`core/task-close.md`): a wrong-shaped value is
  * rejected outright, by field path, with what was found and (where useful)
@@ -989,8 +1010,10 @@ function validateMinedFieldsShape(fields) {
   if (keys.length === 0) {
     return refuse(
       'mined-fields-empty',
-      'fields is an empty object — that is exactly as silent as an omitted argument (#344); pass the literal ' +
-        'string "none" instead when there is genuinely nothing to mine, or name at least one real field',
+      'fields is an empty object — that is exactly as silent as an omitted argument (#344); name at least one ' +
+        'real field. Only review.cap/qa.cap are actually honoured by report_finalize any more — every other ' +
+        'value is validated then discarded, mining now runs unconditionally (Task #477/#478) — but the ' +
+        'argument itself still cannot be silently empty',
       { fields },
     );
   }
@@ -1004,8 +1027,10 @@ function validateMinedFieldsShape(fields) {
   }
   for (const key of MINED_FIELDS) {
     if (fields[key] === undefined) continue;
-    const r = MINED_FIELD_VALIDATORS[key](fields[key]);
-    if (!r.ok) return r;
+    const err = schemaValidateValue(fields[key], BASE_SCHEMA.properties[key], key, resolveRef);
+    if (err) {
+      return refuse('mined-field-type', `"${err.path}" ${err.message}`, { path: err.path });
+    }
   }
   return ok('mined-fields', {});
 }
@@ -1013,13 +1038,38 @@ function validateMinedFieldsShape(fields) {
 /**
  * Validates `report_finalize`'s own `fields` argument as a WHOLE (#344:
  * `fields` is now REQUIRED — an omitted argument is refused, see
- * `refuseFieldsRequired` and the decision record above). Accepts the literal
- * string `"none"` as the one honest way to say "nothing to mine"; any other
- * value is validated by `validateMinedFieldsShape`.
+ * `refuseFieldsRequired` and the decision record above).
+ *
+ * THE `"none"` SENTINEL IS WITHDRAWN — Task #478, `docs/decisions/
+ * task-close.md` carries the full record. #344 introduced it as the one
+ * honest way to say "this Task genuinely has nothing to mine", back when an
+ * omitted/empty `fields` argument was the only other way `report_finalize`
+ * could ever produce a report with every mined field left `null` — that
+ * reasoning was correct for its own moment, and is kept here, not deleted,
+ * because it explains why the sentinel existed at all. Task #477 then made
+ * `report_finalize` mine route/timing/review/qa/pipelines/code itself,
+ * UNCONDITIONALLY, on every call — there is no longer a code path in which
+ * finalizing without computing these fields is even possible, so "nothing
+ * to mine" stopped being a claim a caller could honestly make: `timing` in
+ * particular is minable from `resource_label_events`, which exist for
+ * every Task, including a pure tracker chore with no branch, no MR and no
+ * dispatch. `"none"` is refused outright now, by name, alongside an omitted
+ * or empty argument — any other value is validated by
+ * `validateMinedFieldsShape`.
  */
 function validateMinedFields(fields) {
   if (fields === undefined) return refuseFieldsRequired();
-  if (fields === 'none') return ok('mined-fields', {});
+  if (fields === 'none') {
+    return refuse(
+      'mined-fields-none-removed',
+      '"none" is no longer accepted (Task #478) — report_finalize mines route/timing/review/qa/pipelines/code ' +
+        'unconditionally now (Task #477), so "this Task has nothing to mine" is no longer a claim a caller is ' +
+        'in a position to make (timing in particular is minable from resource_label_events, which exist for ' +
+        'every Task). Pass the mined-field object instead — only review.cap/qa.cap are actually honoured; ' +
+        'every other value is validated then discarded',
+      { fields },
+    );
+  }
   return validateMinedFieldsShape(fields);
 }
 
@@ -1027,17 +1077,19 @@ function validateMinedFields(fields) {
  * Validates `report_correct_mined_fields`'s own `fields` argument (#344
  * scope item 2). Also required — a correction with nothing to correct is
  * refused, same as at finalize — but the `"none"` sentinel is NOT accepted
- * here: `"none"` means "nothing to mine" at close time, which is not a
- * meaningful thing to say when correcting an ALREADY-finalized report. A
- * correction call must name at least one field it is actually correcting.
+ * here either: even before Task #478 withdrew it from `report_finalize`
+ * too, `"none"` only ever meant "nothing to mine" at close time, which was
+ * never a meaningful thing to say when correcting an ALREADY-finalized
+ * report. A correction call must name at least one field it is actually
+ * correcting.
  */
 function validateMinedFieldsCorrection(fields) {
   if (fields === undefined) return refuseFieldsRequired();
   if (fields === 'none') {
     return refuse(
       'mined-fields-invalid',
-      '"none" is only meaningful at report_finalize (declaring nothing to mine) — a correction must name at ' +
-        'least one mined field actually being corrected',
+      '"none" is not accepted anywhere any more — Task #478 withdrew it from report_finalize too, and it was ' +
+        'never meaningful here: a correction must name at least one mined field actually being corrected',
       { fields },
     );
   }
@@ -1147,15 +1199,96 @@ function validateMinedFieldsCorrection(fields) {
  * grows" discipline — is the same audit machinery either way. Two tools,
  * one mechanism.
  */
+/**
+ * #528 — decision record for this function and for `CARRY_FORWARD_MERGE_KEYS`
+ * below, and for why the carry-forward Task #525 landed used to live ONLY in
+ * `tooling/remine-report-fields.cjs` (`preserveTestsAdded`, since removed).
+ * #525 fixed the `code.tests_added` drop for ITS OWN caller alone, by
+ * pre-merging the stored `tests_added` into a freshly mined `code` object
+ * before ever handing it to `applyMinedFieldsCorrection`. A DIRECT
+ * `report_correct_mined_fields` call — the ORDINARY way a role corrects a
+ * mined field, batch script or not — still went straight into
+ * `appendCorrectionEntry`'s whole-object `out[key] = changes[key]` replace
+ * below and dropped a stored `tests_added` the identical way #525's own
+ * first pass did (505 already-finalized reports, before that first pass
+ * repaired them). Moving the carry-forward HERE, into the one place every
+ * caller of `applyMinedFieldsCorrection` actually goes through, closes the
+ * gap for good — `tooling/remine-report-fields.cjs` now calls this exact
+ * function too (see its own header), never a second implementation that
+ * could drift from this one.
+ *
+ * WRITTEN GENERALLY — by key-diff, never by hardcoding the name
+ * `tests_added` — because `tests_added` merely happens to be the only key
+ * exhibiting this gap TODAY (confirmed under #525 against the shipped
+ * schema: `code` has exactly 7 properties, `additionalProperties: false`,
+ * see `report-schema-store.cjs`'s `BASE_SCHEMA`); a field added to `code`
+ * LATER must not silently reopen the identical drop this Task closes.
+ * `mergePreservingOmittedKeys(oldValue, newValue)` carries forward any key
+ * `oldValue` has that `newValue` omits (via `hasOwnProperty`, never a
+ * `!= null`-style check — a meaningful stored `0` is preserved exactly as
+ * faithfully as a `73`), for every key, not one name in particular.
+ *
+ * WHY THIS IS SAFE — the "honest opposite case" (a correction that
+ * legitimately means "this key is now absent"). This function is applied to
+ * `code` alone (`CARRY_FORWARD_MERGE_KEYS` below), never folded into this
+ * loop for every `changes[]` key generically, because the answer differs by
+ * field:
+ *   - Every OTHER sub-field `code` itself carries already has an explicit,
+ *     non-omitted way to say "no value", per `core/task-close.md`'s own Data
+ *     Principles (restated at the top of this file): a mined count is
+ *     written as `0`, never left out; `modules` clears to `[]`, never to an
+ *     absent key; `loc_unmeasured_reason` clears to explicit `null`, which
+ *     this schema names by type. Only `tests_added` — a DELIBERATELY
+ *     AUTHORED fact, never mined (`report-mining.cjs`'s own `mineCode` never
+ *     produces it at all) — has no such escape hatch, so for `code`
+ *     specifically, "the incoming object omits this key" can only ever mean
+ *     "not touched by this correction", never "clear it" — the honest
+ *     opposite case cannot arise here, by construction of the schema.
+ *   - `outcome` is the field where blindly generalizing this merge to every
+ *     `changes[]` key would be ACTIVELY WRONG, which is exactly why the
+ *     scope stays a named list rather than "every object-valued change":
+ *     `outcome`'s own schema makes `absorbedBy` FORBIDDEN when `value` is
+ *     `"no-change"` (`validateOutcome`'s own header) — a correction that
+ *     flips `value` from `"absorbed"` to `"no-change"` legitimately omits
+ *     `absorbedBy` on purpose, and carrying the old `absorbedBy` forward
+ *     would silently reintroduce a now-forbidden key, corrupting the very
+ *     correction the caller just asked for. This IS the honest-absence case
+ *     the general rule above cannot arise for `code` — it very much can for
+ *     `outcome`, so `outcome` is left on the plain whole-value replace.
+ *   - `route`/`timing`/`review`/`qa`/`pipelines` are left on the plain
+ *     whole-value replace too: each is always re-mined and supplied as one
+ *     complete object by `report_finalize`'s own mining path
+ *     (`report-mining.cjs`), never as a partial one this module is expected
+ *     to fill in, so there is no known gap for them to close the way
+ *     `code.tests_added` had one.
+ */
+function mergePreservingOmittedKeys(oldValue, newValue) {
+  if (!oldValue || typeof oldValue !== 'object' || Array.isArray(oldValue)) return newValue;
+  if (!newValue || typeof newValue !== 'object' || Array.isArray(newValue)) return newValue;
+  const merged = Object.assign({}, newValue);
+  for (const key of Object.keys(oldValue)) {
+    if (!Object.prototype.hasOwnProperty.call(newValue, key)) {
+      merged[key] = oldValue[key];
+    }
+  }
+  return merged;
+}
+
+// The one top-level report key that currently needs
+// `mergePreservingOmittedKeys` — see that function's own header for why this
+// is deliberately a scoped, named list rather than every `changes[]` key.
+const CARRY_FORWARD_MERGE_KEYS = ['code'];
+
 function appendCorrectionEntry(report, changes, reason) {
   const changed = {};
   const out = Object.assign({}, report);
   for (const key of Object.keys(changes)) {
+    const incoming = CARRY_FORWARD_MERGE_KEYS.includes(key) ? mergePreservingOmittedKeys(report[key], changes[key]) : changes[key];
     changed[key] = {
       from: Object.prototype.hasOwnProperty.call(report, key) ? report[key] : null,
-      to: changes[key],
+      to: incoming,
     };
-    out[key] = changes[key];
+    out[key] = incoming;
   }
   const entry = { at: new Date().toISOString(), reason, fields: changed };
   out.corrections = (Array.isArray(report.corrections) ? report.corrections : []).concat([entry]);
@@ -1249,6 +1382,147 @@ function validateAuthoredTextCorrection(fields) {
 
 function applyAuthoredTextCorrection(report, fields, reason) {
   return appendCorrectionEntry(report, fields, reason);
+}
+
+/**
+ * `branch` argument/correction validator (agent-core Task #517), shared by
+ * `report_open` (a fresh write) and `report_correct_branch` (a repair of an
+ * already-stored value) — the two places this project ever writes `branch`.
+ * Three defects on one path motivated this, all reproduced against this
+ * project's own already-persisted reports (agent-core Tasks #515/#516):
+ *
+ *   1. `report_open` used to accept `branch` only as a non-empty string —
+ *      there was no way to say a Task never grew one, even though the
+ *      stored document schema has admitted `branch: null` since #490 (a
+ *      decision-only Task, never dispatched to an execution role, has
+ *      nothing to diff). `null` is now a first-class, explicitly ACCEPTED
+ *      argument value here — not merely tolerated: it means exactly what
+ *      the schema's own field description already says, "this Task never
+ *      had one".
+ *   2. The literal string `"null"` (or `"none"`) used to be accepted
+ *      SILENTLY as if it were a real branch name — `report_open`'s sibling
+ *      `issue` argument was already coerced to a real `null` by its own
+ *      caller (the Architect resolves it before dispatch), but `branch`
+ *      itself never was. A stray `"null"` then mines as a real (bogus) ref
+ *      later, at `report_finalize` time, producing `code-diff-unreadable`
+ *      (`tools/lib/report-mining.cjs`) — a confusing failure far from its
+ *      actual cause. Refused HERE, loudly, by name, instead: an obviously
+ *      bogus branch name (case/whitespace-insensitive `"null"`/`"none"`, or
+ *      empty/all-whitespace) is never silently stored as if it were real.
+ *   3. Before this Task, nothing could ever repair a `branch` already
+ *      wrongly stored this way: `report_correct_mined_fields` reaches only
+ *      route/timing/review/qa/pipelines/code, `report_correct_authored_text`
+ *      only adoptionEntryText/followUpsText, and `report_open` itself
+ *      refuses outright once a report note already exists (finalized) or
+ *      simply persists the SAME already-open draft's `branch` again (an
+ *      open draft — #513's own reuse path — refreshes `branch` to whatever
+ *      the CALLER passes, but a caller that does not yet know the stored
+ *      value is wrong has nothing to pass that fixes it). `report_correct_
+ *      branch` (this module's own new correction tool) is the repair path;
+ *      it shares this exact validator so a "corrected" value can never
+ *      itself land back in one of the same three bogus shapes.
+ *
+ * Returns `{ok:true, value}` (the ORIGINAL string, untouched — trimmed only
+ * for the emptiness/bogus-name comparison, never for storage, the same
+ * discipline the pre-existing non-empty-string check already used) or a
+ * `{ok:false, rule, reason}` refusal naming exactly what was wrong.
+ */
+const BOGUS_BRANCH_NAMES = ['null', 'none'];
+
+function validateBranchArgument(branch) {
+  if (branch === null) {
+    return ok('branch-argument', { value: null });
+  }
+  if (typeof branch !== 'string') {
+    return refuse('branch-invalid-type', `branch must be a string or null, got ${JSON.stringify(branch)}`, { branch });
+  }
+  const trimmed = branch.trim();
+  if (trimmed === '') {
+    return refuse('branch-empty', 'branch is required and must be a non-empty string, or explicit null when this Task never had one', {
+      branch,
+    });
+  }
+  if (BOGUS_BRANCH_NAMES.includes(trimmed.toLowerCase())) {
+    return refuse(
+      'branch-bogus',
+      `branch is the literal string ${JSON.stringify(branch)} — that reads as a placeholder for "no branch", not a ` +
+        `real branch name; pass explicit null instead of a string spelling of ${JSON.stringify(BOGUS_BRANCH_NAMES)}`,
+      { branch },
+    );
+  }
+  return ok('branch-argument', { value: branch });
+}
+
+/**
+ * `report_correct_branch`'s own repair path (agent-core Task #517) — see
+ * `validateBranchArgument`'s own header for the full decision record.
+ * Shares `appendCorrectionEntry` with every other correction tool in this
+ * family: the superseded `branch` value is retained in `corrections[]`,
+ * never dropped.
+ *
+ * `remined` (Task #517 rework r1, a Reviewer-found Critical) is the SECOND
+ * half of this fix, without which correcting `branch` alone could produce a
+ * SELF-CONTRADICTORY finalized report: `pipelines`/`code` are a MEASUREMENT
+ * taken against whatever `branch` held at `report_finalize` time (a real
+ * diff, or the genuine zero a null branch mines — `tools/lib/
+ * report-mining.cjs`), so silently changing `branch` afterward without
+ * touching those two fields leaves a report claiming a diff against a
+ * branch that no longer matches it — a null branch carrying a non-zero
+ * diff, or the reverse, a real branch still carrying the zero its OLD null
+ * branch produced. Nothing else in this codebase could ever catch this:
+ * `persistReport` validates document SHAPE only, and
+ * `validateFinalizedCompleteness` (the one cross-field check that exists)
+ * has no rule tying `branch` to `code`/`pipelines` — both would happily
+ * persist the contradiction.
+ *
+ * THE INVARIANT THIS ENFORCES: a report's `branch` and its mined `code`/
+ * `pipelines` must always describe the SAME thing. On a DRAFT report this
+ * is trivially true by construction — `code`/`pipelines` have not been
+ * mined yet (still `null`, `report_open`'s own initial shape), so there is
+ * no contradiction a branch correction could ever create; `remined` is
+ * correctly omitted for that case (see `report-correct-branch.cjs`'s own
+ * handler — this is the same "no contradiction possible" reasoning that
+ * already justified letting this tool touch a draft report at all). On an
+ * ALREADY-FINALIZED report, `code`/`pipelines` already hold a real
+ * measurement against the OLD branch value, so the correction MUST replace
+ * them with a fresh measurement against the NEW one, in the SAME atomic
+ * write — never leave the old measurement standing next to a new `branch`.
+ *
+ * RE-MINE, NEVER REFUSE, ON A FINALIZED REPORT — the same "automatic,
+ * never merely blocking" choice `report_finalize`'s own open-dispatch-
+ * window sweep (#352) and this project's every other "wedge vs. repair"
+ * decision already make. Refusing a branch correction outright on a
+ * finalized report would recreate the EXACT wedge this whole Task exists to
+ * remove: the concrete #515/#516 case is a report that finalized (or tried
+ * to) with a WRONG branch already baked in — refusing to touch `code`/
+ * `pipelines` there would leave the correction only half done, silently
+ * reintroducing the contradiction this paragraph exists to prevent, one
+ * field later. `code`/`pipelines` ARE recomputable — the identical
+ * reasoning `report_correct_mined_fields` already rests on (a mined value
+ * is a COMPUTATION over already-immutable tracker history, re-runnable to
+ * the same answer at any later time, never an eyewitness fact like
+ * `dispatches[]`'s `started`/`ended`) — so re-mining them here is not a
+ * second guess, it is re-applying the SAME deterministic mining procedure
+ * `report_finalize` already used, against the corrected branch instead of
+ * the wrong one.
+ *
+ * `remined` is `{pipelines, code}` (both keys), computed by
+ * `report-correct-branch.cjs`'s own handler via the SAME
+ * `mineReportFields` orchestrator `report_finalize` calls — never a second
+ * mining implementation — or `undefined`/omitted for a still-draft report,
+ * where no re-mine is needed or attempted. When present, BOTH `pipelines`
+ * and `code` are folded into the SAME `corrections[]` entry as `branch`
+ * itself — one atomic record naming what happened to all three fields
+ * together, never two separate entries that could disagree about which
+ * `branch` a given `code`/`pipelines` pair was measured against.
+ */
+function applyBranchCorrection(report, branch, reason, remined) {
+  const changes = { branch };
+  if (remined) {
+    changes.pipelines = remined.pipelines;
+    changes.code = remined.code;
+  }
+  return appendCorrectionEntry(report, changes, reason);
 }
 
 function validateNonEmptyString(rule, value, label) {
@@ -1418,25 +1692,30 @@ function renderReportComment(report) {
  * the original scope reached.
  */
 
-/**
- * The two closed values `outcome.value` may ever carry (#347 — "a Task can
- * ship a decision instead of a diff", the concrete case: #339, a disproved
- * hypothesis, code.commits: 0, branch deleted, MR never merged).
- */
-const OUTCOME_VALUES = ['no-change', 'absorbed'];
-const OUTCOME_KEYS = ['value', 'absorbedBy'];
+// DERIVED from the shipped schema file (#486), never a second hand-written
+// mirror of it — see BASE_SCHEMA.properties.outcome. The two closed values
+// `outcome.value` may ever carry are #347's own "a Task can ship a decision
+// instead of a diff" (the concrete case: #339, a disproved hypothesis,
+// code.commits: 0, branch deleted, MR never merged).
+const OUTCOME_SCHEMA = BASE_SCHEMA.properties.outcome;
+const OUTCOME_VALUES = OUTCOME_SCHEMA.properties.value.enum;
+const OUTCOME_KEYS = Object.keys(OUTCOME_SCHEMA.properties);
 
 /**
  * Validates `report_finalize`'s own `outcome` argument (#347). `outcome`
  * itself is optional — `null`/`undefined` both mean "no outcome to record",
  * the ordinary case (`code.commits` above 0, the normal shipped-a-diff
  * path) — and pass unconditionally, `codeCommits` unchecked. When an actual
- * object is supplied:
- *   - it may carry only `value` (required, one of OUTCOME_VALUES) and
- *     `absorbedBy` (required exactly when `value` is "absorbed", a positive
- *     integer; forbidden — not merely optional — when `value` is
- *     "no-change", so a stray iid can never sit unexplained on a
- *     no-diff-but-not-absorbed record);
+ * value is supplied, its SHAPE (object, only `value`/`absorbedBy` keys,
+ * `value` one of `OUTCOME_VALUES`, `absorbedBy` a positive integer when
+ * present) is validated GENERICALLY against `OUTCOME_SCHEMA` (#486) — never
+ * a second hand-written mirror of it. TWO business rules the schema dialect
+ * genuinely cannot express (no conditional-required keyword, no cross-field
+ * arithmetic) stay hand-coded on top:
+ *   - `absorbedBy` is required exactly when `value` is "absorbed" (and
+ *     forbidden — not merely optional — when `value` is "no-change", so a
+ *     stray iid can never sit unexplained on a no-diff-but-not-absorbed
+ *     record) — its own TYPE, once present, is already schema-checked above;
  *   - it is refused outright unless `codeCommits` (the code.commits value
  *     THIS SAME report_finalize call is about to persist — never a stale
  *     figure from an earlier call, since a report is only ever finalized
@@ -1455,30 +1734,16 @@ function validateOutcome(outcome, codeCommits) {
   if (outcome === null || outcome === undefined) {
     return ok('outcome-type', {});
   }
-  if (typeof outcome !== 'object' || Array.isArray(outcome)) {
-    return refuse('outcome-type', `outcome must be an object or null, got ${JSON.stringify(outcome)}`, { outcome });
-  }
-  const unknown = Object.keys(outcome).filter((k) => !OUTCOME_KEYS.includes(k));
-  if (unknown.length > 0) {
-    return refuse(
-      'outcome-unknown-key',
-      `outcome carries unrecognized key(s) ${JSON.stringify(unknown)} — allowed: ${JSON.stringify(OUTCOME_KEYS)}`,
-      { unknown, allowed: OUTCOME_KEYS },
-    );
-  }
-  if (!OUTCOME_VALUES.includes(outcome.value)) {
-    return refuse(
-      'outcome-value',
-      `outcome.value must be one of ${JSON.stringify(OUTCOME_VALUES)}, got ${JSON.stringify(outcome.value)}`,
-      { value: outcome.value },
-    );
+  const shapeErr = schemaValidateValue(outcome, OUTCOME_SCHEMA, 'outcome', resolveRef);
+  if (shapeErr) {
+    return refuse('outcome-type', `"${shapeErr.path}" ${shapeErr.message}`, { outcome });
   }
   if (outcome.value === 'absorbed') {
-    if (!Number.isInteger(outcome.absorbedBy) || outcome.absorbedBy <= 0) {
+    if (outcome.absorbedBy === undefined) {
       return refuse(
         'outcome-absorbed-by',
-        `outcome.absorbedBy must be a positive integer when outcome.value is "absorbed", got ${JSON.stringify(outcome.absorbedBy)}`,
-        { absorbedBy: outcome.absorbedBy },
+        'outcome.absorbedBy is required when outcome.value is "absorbed" — the schema dialect has no conditional-required keyword',
+        {},
       );
     }
   } else if (outcome.absorbedBy !== undefined) {
@@ -1499,6 +1764,250 @@ function validateOutcome(outcome, codeCommits) {
   return ok('outcome-type', {});
 }
 
+/**
+ * The completeness rules a FINALIZED report must satisfy that the shipped
+ * JSON Schema genuinely CANNOT express (agent-core Task #486, "Completeness
+ * at close — user decision, 2026-09-04", item 4 of the pinned design
+ * decisions) — every one of them a CROSS-FIELD or dynamic-role rule, not a
+ * shape fact any keyword in `schema-validate.cjs`'s dialect (no
+ * "if"/"then"/"else", no "dependentRequired") can state. Called by
+ * `item-close.cjs`'s own Task-arm gate — see `report-persist.cjs`'s own
+ * header for why this is a CLOSE-time check, not a write-time one, for the
+ * last three rules below.
+ *
+ *   - EVERY ONE of `ASSERTABLE_FIELDS` (route/timing/pipelines/code — every
+ *     field genuinely minable from data every Task has) must never be
+ *     `null` on a finalized report — checked HERE independently of
+ *     `report_finalize`'s own `validateAssertableFieldsPresent` (same rule,
+ *     same field list, deliberately re-run at a SECOND point) precisely so
+ *     `report_correct_mined_fields` cannot silently reopen this gap for one
+ *     of these four fields after finalize: that tool's own
+ *     `validateMinedFieldsCorrection` has no completeness check of its own,
+ *     and closing a Task is the one place every write path funnels through
+ *     eventually. Unlike the three rules below, this one is intentionally
+ *     enforced at BOTH `report_finalize` time AND here — nothing about
+ *     correcting one of these four fields back to `null` is ever
+ *     legitimate, so there is no "interim, not yet complete" state for it to
+ *     protect the way the outcome-correction workflow needs for `mr` below.
+ *   - `review`/`qa` may be `null` ONLY when `dispatches[]` carries no
+ *     non-`autoClosed` entry for that role — the server verifies this
+ *     itself, mechanically, by reading the SAME `dispatches[]` array the
+ *     report already carries, rather than trusting a caller's claim that a
+ *     role was never actually dispatched.
+ *   - `mr` may be `null` ONLY when `outcome` is present — a report with no
+ *     merge request either shipped no diff and RECORDS why (`outcome`,
+ *     #347's "a Task can ship a decision instead of a diff"), or it is
+ *     simply missing data nobody supplied yet.
+ *   - the token-split presence rule stays exactly as `report_finalize.cjs`
+ *     already applies it via `validateTokenSplitPresence` above (#479) —
+ *     re-run here too so ANY path that persists an already-finalized report
+ *     (a correction, not only the original `report_finalize` call) is held
+ *     to the identical bar, not only the one call site that happened to
+ *     check it first.
+ *
+ * DELIBERATELY NOT EXTENDED to `branch`/`adoptionEntryText`/`followUpsText`
+ * (agent-core Task #490, which widened `branch`/`adoptionEntryText` to admit
+ * `null` in the base document schema; agent-core Task #496, which did the
+ * identical widening for `followUpsText` — `adoptionEntryText`'s twin,
+ * introduced by the same #350 change): none of the three needs a hand-coded
+ * completeness rule here, because — unlike `mr`/`review`/`qa` above — no
+ * currently-shipped write path can ever persist a NEW `null` for any of them
+ * in the first place, so there is no "shape-valid but incomplete" state for
+ * this close-time gate to catch. `report_open`'s own required non-empty-string
+ * `branch` argument, and `report_finalize`'s/`report_correct_authored_text`'s
+ * own required non-empty-string `adoptionEntryText`/`followUpsText` checks,
+ * already refuse one outright, independently of what the schema permits
+ * structurally — see the schema files' own comments on these three fields
+ * for the full reasoning.
+ */
+function validateFinalizedCompleteness(report) {
+  for (const key of ASSERTABLE_FIELDS) {
+    if (report[key] === null || report[key] === undefined) {
+      return refuse(
+        'finalized-field-missing',
+        `"${key}" is null on a finalized report, and no assertedFields.${key} was ever supplied to fill it — ` +
+          'a finalized report must never carry a silent null for a field every Task can genuinely mine ' +
+          '(route/timing/pipelines/code). Re-run report_finalize with an "assertedFields" entry for this field, ' +
+          'or report_correct_mined_fields with a real value, before this Task can close',
+        { key },
+      );
+    }
+  }
+
+  const dispatches = Array.isArray(report.dispatches) ? report.dispatches : [];
+  const hasLiveDispatchFor = (role) => dispatches.some((d) => d.role === role && d.autoClosed !== true);
+
+  if (report.review === null && hasLiveDispatchFor('reviewer')) {
+    return refuse(
+      'finalized-review-null',
+      '"review" is null but dispatches[] carries a non-autoClosed "reviewer" entry — a Task that was actually ' +
+        'reviewed must carry review data, never null (core/task-close.md)',
+      {},
+    );
+  }
+  if (report.qa === null && hasLiveDispatchFor('qa')) {
+    return refuse(
+      'finalized-qa-null',
+      '"qa" is null but dispatches[] carries a non-autoClosed "qa" entry — a Task that actually went through QA ' +
+        'must carry qa data, never null (core/task-close.md)',
+      {},
+    );
+  }
+  const hasOutcome = report.outcome !== null && report.outcome !== undefined;
+  if (report.mr === null && !hasOutcome) {
+    return refuse(
+      'finalized-mr-null',
+      '"mr" is null but "outcome" is absent — a finalized report with no merge request must record why via ' +
+        '"outcome" (a decision recorded with no shipped diff, #347), never leave "mr" null with no explanation',
+      {},
+    );
+  }
+  const tokenPresenceCheck = validateTokenSplitPresence(report.dispatches, report.tokensUnavailable);
+  if (!tokenPresenceCheck.ok) return tokenPresenceCheck;
+
+  return ok('finalized-completeness', {});
+}
+
+/**
+ * The fields `report_finalize`'s own `assertedFields` escalation argument
+ * may ever name — exactly the four MINED fields genuinely minable from data
+ * every Task has (agent-core Task #486, "Completeness at close" pinned
+ * decision 5). `review`/`qa`/`mr` each already have their own dedicated
+ * null-is-legitimate rule (`validateFinalizedCompleteness` above) — they are
+ * never escalated through this path, since a `null` there is either
+ * genuinely correct (no dispatch, no MR) or its own business-rule refusal,
+ * never a case of mining "producing nothing" the way route/timing/pipelines/
+ * code rarely can.
+ */
+const ASSERTABLE_FIELDS = ['route', 'timing', 'pipelines', 'code'];
+
+/**
+ * Validates `report_finalize`'s own `assertedFields` argument (#486, pinned
+ * decision 5: "when mining genuinely produces nothing for a field the
+ * finalized profile requires, report_finalize REFUSES, naming the field
+ * path ... The one way past that refusal is an explicit caller-supplied
+ * value for exactly that field"). `minedFields` is THIS SAME call's own
+ * already-mined `{route, timing, review, qa, pipelines, code}` object,
+ * computed by `report-mining.cjs` BEFORE this argument is ever consulted —
+ * an assertion is refused outright for any field mining already produced a
+ * real value for: this escape exists for the rare case mining genuinely
+ * could not compute a value, never as a way to override one it did.
+ */
+function validateAssertedFields(assertedFields, minedFields) {
+  if (assertedFields === undefined || assertedFields === null) {
+    return ok('asserted-fields', {});
+  }
+  if (typeof assertedFields !== 'object' || Array.isArray(assertedFields)) {
+    return refuse('asserted-fields-type', `assertedFields must be an object or null, got ${JSON.stringify(assertedFields)}`, { assertedFields });
+  }
+  const keys = Object.keys(assertedFields);
+  const unknown = keys.filter((k) => !ASSERTABLE_FIELDS.includes(k));
+  if (unknown.length > 0) {
+    return refuse(
+      'asserted-fields-unknown-key',
+      `assertedFields carries unrecognized key(s) ${JSON.stringify(unknown)} — allowed: ${JSON.stringify(ASSERTABLE_FIELDS)} ` +
+        '(review/qa/mr each have their own null-is-legitimate rule already and are never asserted through this path)',
+      { unknown, allowed: ASSERTABLE_FIELDS },
+    );
+  }
+  for (const key of keys) {
+    const entry = assertedFields[key];
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      return refuse('asserted-fields-entry-type', `assertedFields.${key} must be an object, got ${JSON.stringify(entry)}`, { key, entry });
+    }
+    if (!Object.prototype.hasOwnProperty.call(entry, 'value')) {
+      return refuse('asserted-fields-entry-missing-value', `assertedFields.${key}.value is required — the asserted value itself`, { key });
+    }
+    const reasonCheck = validateNonEmptyString('asserted-fields-entry-reason', entry.reason, `assertedFields.${key}.reason`);
+    if (!reasonCheck.ok) return reasonCheck;
+
+    if (minedFields[key] !== null && minedFields[key] !== undefined) {
+      return refuse(
+        'asserted-fields-not-needed',
+        `assertedFields.${key} was supplied but mining already produced a value for "${key}" — this escape exists only ` +
+          'for a field mining genuinely could not compute, never to override a real one',
+        { key },
+      );
+    }
+
+    // The asserted VALUE is shape-checked against the SAME sub-schema
+    // mining's own output is checked against (#486) — never a second,
+    // looser mirror of route/timing/pipelines/code's own shape.
+    const shapeErr = schemaValidateValue(entry.value, BASE_SCHEMA.properties[key], key, resolveRef);
+    if (shapeErr) {
+      return refuse('asserted-fields-entry-value-type', `"${shapeErr.path}" ${shapeErr.message}`, { path: shapeErr.path });
+    }
+  }
+  return ok('asserted-fields', {});
+}
+
+/**
+ * Applies an ALREADY-VALIDATED `assertedFields` argument onto the mined
+ * `fieldsToApply` object, returning a NEW object (never mutates its input)
+ * plus the additive `assertedFieldsRecord` to persist on the report itself
+ * (`{field: {reason}}` — never the value, which already lives in that
+ * field's own top-level slot exactly like a mined one). `null`/`undefined`
+ * is a no-op, returning `fieldsToApply` untouched and `null` for the
+ * record — the ordinary case, `report.assertedFields` staying
+ * absent-as-null exactly like every other additive field before its first
+ * real use.
+ */
+function applyAssertedFields(fieldsToApply, assertedFields) {
+  if (assertedFields === undefined || assertedFields === null) {
+    return { fieldsToApply, assertedFieldsRecord: null };
+  }
+  const out = Object.assign({}, fieldsToApply);
+  const record = {};
+  for (const key of Object.keys(assertedFields)) {
+    out[key] = assertedFields[key].value;
+    record[key] = { reason: assertedFields[key].reason };
+  }
+  return { fieldsToApply: out, assertedFieldsRecord: record };
+}
+
+/**
+ * The `report_finalize`-own half of pinned decision 5 — DELIBERATELY NOT
+ * folded into `validateFinalizedCompleteness` (which is a CLOSE-time gate,
+ * `report-persist.cjs`'s own header explains why): "report_finalize
+ * REFUSES, naming the field path" is this Task's own words for exactly this
+ * check, scoped to THIS tool's own mining/escalation flow, checked AFTER
+ * `applyAssertedFields` has already had its chance to fill a genuine gap —
+ * never a generic persist-time rule every other report write path would
+ * also have to satisfy. Called with the ALREADY-MERGED `fieldsToApply` (post
+ * mining, post assertedFields) — a field still `null` here means BOTH
+ * mining and the caller's own escalation argument came up empty for it.
+ */
+// Covers the FULL `ASSERTABLE_FIELDS` set — route/timing/pipelines/code,
+// every one of the finalized profile's own mined fields — never narrowed to
+// one of the four. An earlier version of this function scoped the refusal
+// to "code" alone, reasoning that `mineRoute`/`mineTiming` return `null`
+// whenever `resource_label_events` is empty (a condition common in this
+// repository's own SYNTHETIC test fixtures, rare for a real Task) and that
+// guarding the other three would mean rewriting the fixtures that rely on
+// it. An Architect-and-user audit overturned that narrowing: pinned
+// decision 5's own wording is unconditional over every field the finalized
+// profile requires, "a test fixture would need updating" is a cost to pay,
+// never a reason to narrow a product rule, and this repository's own
+// `tests/mcp-gitlab-report.test.sh` already had a "valid finalize succeeds"
+// case asserting `route`/`timing` stayed `null` after a real finalize call
+// — proof the gap was not merely theoretical. The fixtures were updated
+// (a minimal `resource_label_events` fixture per fake server) instead.
+function validateAssertableFieldsPresent(fieldsToApply) {
+  for (const key of ASSERTABLE_FIELDS) {
+    if (fieldsToApply[key] === null || fieldsToApply[key] === undefined) {
+      return refuse(
+        'finalized-field-missing',
+        `"${key}" is null after mining, and no assertedFields.${key} was supplied to fill it — a finalized report ` +
+          `must never carry a silent null for a field every Task can genuinely mine; pass "assertedFields": ` +
+          `{"${key}": {"value": ..., "reason": "..."}} with the user's own explicit value if mining genuinely ` +
+          'could not compute it',
+        { key },
+      );
+    }
+  }
+  return ok('finalized-fields-present', {});
+}
+
 module.exports = {
   REPORT_SCHEMA,
   DISPATCH_KINDS,
@@ -1510,6 +2019,7 @@ module.exports = {
   nowIso,
   validateEndedNotBeforeStarted,
   validateDispatchEntry,
+  CLOSE_DELAYED_CAUSES,
   validateDispatchPatch,
   applyDispatchPatch,
   DISPATCH_ENTRY_CORRECTION_FIELDS,
@@ -1517,15 +2027,26 @@ module.exports = {
   dispatchEntryCorrectionIsNoop,
   applyDispatchEntryCorrection,
   sweepOpenDispatchWindows,
+  validateTokenSplitPresence,
   buildDispatchEntry,
   validateMinedFields,
   validateMinedFieldsCorrection,
   applyMinedFieldsCorrection,
+  appendCorrectionEntry,
+  mergePreservingOmittedKeys,
+  CARRY_FORWARD_MERGE_KEYS,
   AUTHORED_TEXT_FIELDS,
   validateAuthoredTextCorrection,
   applyAuthoredTextCorrection,
+  validateBranchArgument,
+  applyBranchCorrection,
   validateOutcome,
   validateNonEmptyString,
+  validateFinalizedCompleteness,
+  ASSERTABLE_FIELDS,
+  validateAssertedFields,
+  applyAssertedFields,
+  validateAssertableFieldsPresent,
   renderSummaryTable,
   renderReportComment,
 };

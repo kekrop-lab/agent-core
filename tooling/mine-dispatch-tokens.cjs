@@ -304,6 +304,41 @@
  * token-measuring tool (task-close.md); pure local JSON processor, no
  * GitLab call and no token at all; not wired into any CI job. See
  * docs/decisions/tooling-execution-contexts.md.
+ *
+ * EXPORTS (Task #539, widened by Task #540): `mineUsage`, `LABEL_RE` and
+ * `REWORK_RE` are exported below, behind a `require.main === module` guard
+ * around the CLI's own `main()` call, so `tooling/dispatch-token-journal.cjs`
+ * (the SubagentStop journal hook's own shared format module) can reuse the
+ * IDENTICAL per-transcript mining and label-parsing logic this file already
+ * uses, rather than a second hand-rolled copy of either. This is purely
+ * additive — every existing CLI invocation (`node tooling/mine-dispatch-
+ * tokens.cjs ...`) still runs `main()` exactly as before, since
+ * `require.main === module` is true for a direct invocation and false only
+ * when this file is `require()`d as a library.
+ *
+ * Task #540 widens the export list with THREE more already-existing
+ * internal functions — `parseNotifications`, `subagentsDirFor`,
+ * `subagentFilePath` — for the identical reuse reason: `report_finalize`'s
+ * own transcript fallback (`tools/lib/token-split-resolve.cjs`) needs to
+ * find, for a given Task iid, which local session transcript(s) attribute a
+ * dispatch to it and where that dispatch's own sub-agent transcript file
+ * lives, and this file already computes exactly that for its own `--task`
+ * CLI mode. Exporting them is the same "reuse, never a second
+ * implementation" discipline as the original three — no new parsing logic,
+ * no second regex, no second directory-derivation rule.
+ *
+ * Task #554 widens the export list a fourth time, with `bucketAgentMessages`
+ * — the SAME per-message, per-window bucketing primitive `--all
+ * --windows-file` already uses above, now reused by `token-split-
+ * resolve.cjs`'s own transcript-fallback step to split ONE agent's
+ * transcript across several of a Task's own `dispatches[]` windows by real
+ * per-message TIMESTAMP, replacing that step's former whole-transcript
+ * positional match (which attributed one agent's entire cumulative total to
+ * whichever dispatches[] entry a role-only walk reached first — measured
+ * wrong directly on Task #551's own report, where a sub-session that
+ * stopped more often than it had rounds left that whole-transcript total
+ * sitting on round 1 alone). Same discipline as the three widenings above:
+ * no second bucketing implementation grown inside the resolver.
  */
 
 'use strict';
@@ -994,4 +1029,8 @@ function main() {
   );
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = { mineUsage, LABEL_RE, REWORK_RE, parseNotifications, subagentsDirFor, subagentFilePath, bucketAgentMessages };

@@ -197,6 +197,21 @@
  * evidence. See `docs/mcp-gitlab.md`'s "Diagnostics" section for the full
  * picture (log locations, the rotation cap, and why neither log can ever
  * carry a secret).
+ *
+ * THE STDIN "close" EVENT IS JOURNALED TOO (Task #553). The 2026-09-06
+ * outage this Task's own origin Task records left an ordinary client
+ * disconnect and a hard process kill indistinguishable in the logs — both
+ * are silence, because before this Task `main()`'s `rl.on('close', ...)`
+ * did nothing but exit. That event is worth capturing precisely BECAUSE it
+ * is the one client-side signal that reaches this process's own JS at all:
+ * readline's `close` fires the moment stdin's pipe is closed at the OS
+ * level, on every platform this project runs on, Windows included — unlike
+ * a POSIX signal, there is no `TerminateProcess`-shaped bypass for it,
+ * because it is not a signal handler in the first place, it is this
+ * process reading EOF off its own stdin. See the `rl.on('close', ...)`
+ * handler in `main()` below for what gets written and why a "disconnect"
+ * journal outcome is a deliberate, new addition to `call-journal.cjs`'s own
+ * outcome vocabulary rather than an overload of "ok"/"refusal"/"error".
  */
 
 'use strict';
@@ -208,6 +223,12 @@ const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.c
 const policy = require('./policy.cjs');
 const ctxLib = require('./context.cjs');
 const callJournal = require('./call-journal.cjs');
+
+// Task #553 — this process's own start time, so the stdin-close journal
+// entry (main()'s rl.on('close', ...) below) can report how long this
+// server actually ran before the client disconnected, without needing a
+// second timestamp source.
+const SERVER_STARTED_AT = Date.now();
 
 const SERVER_NAME = 'mcp-gitlab';
 const SERVER_VERSION = '0.1.0';
@@ -722,7 +743,33 @@ function main() {
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
   rl.on('line', (line) => handleLine(registry, line));
-  rl.on('close', () => process.exit(0));
+  // Task #553 — the one client-side teardown event this process can
+  // actually observe, on every platform: readline's own 'close' fires the
+  // moment stdin's pipe is closed (an orderly client disconnect, or the
+  // supervisor closing it on shutdown), never on a hard kill of this
+  // process itself (there is no JS left running to fire an event once the
+  // process is gone). A journal line here therefore means, unambiguously,
+  // "the client hung up" — and its ABSENCE at the moment of an outage means
+  // the opposite: this process never got the chance to run any JS at all.
+  // Journaled through the SAME per-role call-journal.cjs file/JSON shape
+  // every "tools/call" outcome already uses (ts/server/role/tool/outcome/
+  // reason/durationMs) — `outcome: 'disconnect'` is a new, distinct,
+  // greppable value in that vocabulary (see call-journal.cjs's own header),
+  // `tool: null` always, since this is not a tool call. Read the role
+  // straight from the env var, the same pattern handleToolsCall's own
+  // `journalRole` uses, rather than any per-call state (there is none left
+  // by the time stdin closes).
+  rl.on('close', () => {
+    const role = typeof process.env.MCP_GITLAB_ROLE === 'string' ? process.env.MCP_GITLAB_ROLE : null;
+    callJournal.record({
+      tool: null,
+      role,
+      outcome: 'disconnect',
+      reason: `stdin closed by client after ${Date.now() - SERVER_STARTED_AT}ms uptime`,
+      durationMs: null,
+    });
+    process.exit(0);
+  });
 }
 
 main();

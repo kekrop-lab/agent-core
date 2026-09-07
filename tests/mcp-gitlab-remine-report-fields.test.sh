@@ -125,6 +125,30 @@ checkEq(
 );
 checkEq('pipelinesNeedsRemining: empty array -> false (nothing to re-mine)', mod.pipelinesNeedsRemining([]), false);
 
+// -- timingNeedsRemining (Task #538: widened from "timing === null" alone) --
+checkEq('timingNeedsRemining: null -> true (class 25, the original check)', mod.timingNeedsRemining(null), true);
+checkEq('timingNeedsRemining: undefined -> true', mod.timingNeedsRemining(undefined), true);
+checkEq(
+  'timingNeedsRemining: fully complete object (created/closed/stage_seconds/awaiting_answer all present) -> false',
+  mod.timingNeedsRemining({ created: 'x', closed: 'y', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } }),
+  false,
+);
+checkEq(
+  'THE WIDENED CLASS: object missing ONLY "closed" (the exact shape of this project\'s own #312/#322/#323/#325/#329/#330) -> true',
+  mod.timingNeedsRemining({ created: 'x', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } }),
+  true,
+);
+checkEq(
+  'timingNeedsRemining: object missing "stage_seconds" instead -> true (the rule is general, not "closed" alone)',
+  mod.timingNeedsRemining({ created: 'x', closed: 'y', awaiting_answer: { parks: 0, seconds: 0 } }),
+  true,
+);
+checkEq(
+  'timingNeedsRemining: an array -> false (already schema-invalid in a way this script does not touch, mirrors pipelinesNeedsRemining)',
+  mod.timingNeedsRemining([]),
+  false,
+);
+
 checkEq('codeUnchanged: either side null/undefined -> false (never mistaken for "no change")', mod.codeUnchanged(null, { commits: 0 }), false);
 checkEq('codeUnchanged: either side null/undefined -> false (other direction)', mod.codeUnchanged({ commits: 0 }, undefined), false);
 checkEq(
@@ -481,7 +505,7 @@ async function main() {
     const r = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--task', '1', '--secrets-dir', secretsDir]);
     checkEq('credentials: coder.pat ONLY (no architect/agent) -> refuses outright', r.status, 1);
     checkOk('credentials: refusal names both roles it tried', /architect/.test(r.stderr) && /agent/.test(r.stderr), r.stderr);
-    checkOk('credentials: refusal cites the #491 reverted-widening reason', /#491/.test(r.stderr), r.stderr);
+    checkOk('credentials: refusal cites the reverted-widening reason', /reverted as a defect/.test(r.stderr), r.stderr);
     checkOk('credentials: the fake server was NEVER reached at all (no token seen)', fake.state.lastToken === null, String(fake.state.lastToken));
     fs.rmSync(secretsDir, { recursive: true, force: true });
     await fake.close();
@@ -546,7 +570,7 @@ async function main() {
     // GET /pipelines?ref=<placeholder> genuinely returns nothing -> an
     // honest EMPTY array, never a guess.
     const fake = await startFakeGitlab({ requiredToken: ARCHITECT_TOKEN });
-    const report = baseReport({ task: 11, branch: 'none — data repair, no code branch', route: ['backlog'], timing: { created: 'x', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } } });
+    const report = baseReport({ task: 11, branch: 'none — data repair, no code branch', route: ['backlog'], timing: { created: 'x', closed: 'y', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } } });
     fake.state.notesByTask.set(11, [{ id: 1, body: noteBody(report) }]);
     // No entry in pipelinesByRef for this placeholder ref at all -> the
     // fake server's own default (empty array) is exactly what a real
@@ -561,6 +585,37 @@ async function main() {
     await fake.close();
   }
 
+  {
+    // Task #538: the WIDENED timing detect, end to end — the exact shape
+    // this project's own #312/#322/#323/#325/#329/#330 carry: `timing` is
+    // non-null, `created`/`stage_seconds`/`awaiting_answer` all present,
+    // `closed` absent (finalized before Task #478 ever mined it). route
+    // and pipelines are already complete on this fixture, so a timing-only
+    // result here proves the widened check fires for THIS field alone,
+    // never accidentally re-mining a sibling field that was already fine.
+    const fake = await startFakeGitlab({ requiredToken: ARCHITECT_TOKEN });
+    const report = baseReport({
+      task: 16,
+      route: ['backlog', 'ready', 'impl'],
+      timing: { created: 'x', stage_seconds: { backlog: 1 }, awaiting_answer: { parks: 0, seconds: 0 } },
+      pipelines: [{ id: 1, kind: 'mr', status: 'success', seconds: 5 }],
+    });
+    fake.state.notesByTask.set(16, [{ id: 1, body: noteBody(report) }]);
+    fake.state.labelEventsByTask.set(16, LABEL_EVENTS_TWO_STAGES);
+    fake.state.issueByTask.set(16, { state: 'closed', closed_at: '2026-01-01T00:05:00.000Z' });
+
+    const outFile = path.join(WORK_DIR, 'out-16.json');
+    const r = await runCli(['--host', fake.baseUrl, '--project', PROJECT, '--task', '16', '--secrets-dir', secretsDir, '--out', outFile]);
+    checkEq('widened timing detect: clean run exits 0', r.status, 0);
+    const results = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    checkEq('widened timing detect: ONLY timing was re-mined — route left untouched', Object.keys(results[0].fields), ['timing']);
+    checkEq('widened timing detect: timing.created freshly mined from resource_label_events', results[0].fields.timing.created, '2026-01-01T00:00:00.000Z');
+    checkEq('widened timing detect: timing.closed recovered from the item\'s own closed_at (this is the actual repair)', results[0].fields.timing.closed, '2026-01-01T00:05:00.000Z');
+    checkEq('widened timing detect: nothing was skipped as unminable', results[0].skipped, []);
+    checkEq('widened timing detect: the re-mined candidate still validates against the finalized schema', results[0].valid, true);
+    await fake.close();
+  }
+
   // -----------------------------------------------------------------------
   // --remine-code (Task #525) — the #524 loc_added/loc_removed under-count
   // repair. Opt-in only: candidate route/timing/pipelines are already
@@ -568,7 +623,7 @@ async function main() {
   // provably the code path, never one of the others riding along.
   // -----------------------------------------------------------------------
   const COMPLETE_ROUTE = ['backlog', 'ready'];
-  const COMPLETE_TIMING = { created: 'x', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } };
+  const COMPLETE_TIMING = { created: 'x', closed: 'y', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } };
   const UNDER_COUNTED_CODE = {
     commits: 1,
     files_changed: 2,
@@ -707,8 +762,9 @@ async function main() {
 
   {
     // --write with --remine-code: the correction is actually persisted, and
-    // the log/corrections[] entry cites the #525 reason, distinct from the
-    // ordinary #493 one.
+    // the log/corrections[] entry cites the code-specific reason (the
+    // diffs[]/collapsed-too_large explanation), distinct from the ordinary
+    // mined-field reason.
     const fake = await startFakeGitlab({ requiredToken: ARCHITECT_TOKEN });
     const report = baseReport({ task: 34, route: COMPLETE_ROUTE, timing: COMPLETE_TIMING, pipelines: [], code: UNDER_COUNTED_CODE, mr: 42 });
     fake.state.notesByTask.set(34, [{ id: 9, body: noteBody(report) }]);
@@ -730,9 +786,22 @@ async function main() {
       persisted.code.tests_added,
       73,
     );
-    checkOk('remine-code --write: the correction entry cites the #525 reason', /#525/.test(persisted.corrections[persisted.corrections.length - 1].reason), persisted.corrections);
+    checkOk(
+      'remine-code --write: the correction entry cites the code-specific reason',
+      /loc_added.*loc_removed.*under-count/.test(persisted.corrections[persisted.corrections.length - 1].reason),
+      persisted.corrections,
+    );
+    checkOk(
+      'remine-code --write: the correction entry carries no project-specific iid',
+      !/#\d+/.test(persisted.corrections[persisted.corrections.length - 1].reason),
+      persisted.corrections,
+    );
     const log = JSON.parse(fs.readFileSync(logFile, 'utf8'));
-    checkOk('remine-code --write: the durable log also cites the #525 reason', /#525/.test(log[log.length - 1].reason), log);
+    checkOk(
+      'remine-code --write: the durable log also cites the code-specific reason',
+      /loc_added.*loc_removed.*under-count/.test(log[log.length - 1].reason),
+      log,
+    );
     await fake.close();
   }
 
@@ -743,7 +812,7 @@ async function main() {
     const report = baseReport({
       task: 12,
       route: ['backlog', 'ready'],
-      timing: { created: 'x', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } },
+      timing: { created: 'x', closed: 'y', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } },
       pipelines: [{ id: 1, kind: 'mr', status: 'success', seconds: 5 }],
     });
     fake.state.notesByTask.set(12, [{ id: 1, body: noteBody(report) }]);
@@ -765,7 +834,7 @@ async function main() {
     const report = baseReport({
       task: 13,
       route: null,
-      timing: { created: 'x', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } },
+      timing: { created: 'x', closed: 'y', stage_seconds: {}, awaiting_answer: { parks: 0, seconds: 0 } },
       pipelines: [{ id: 1, kind: 'mr', status: 'success', seconds: 5 }],
     });
     fake.state.notesByTask.set(13, [{ id: 1, body: noteBody(report) }]);

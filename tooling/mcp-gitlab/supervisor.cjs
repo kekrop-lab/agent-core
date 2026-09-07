@@ -123,6 +123,26 @@
  *      leaving a prior session's report unredacted on disk until the
  *      startup sweep of its NEXT launch catches it, no second crash
  *      required.
+ *
+ * TASK #553 — a periodic heartbeat, closing the other half of the gap #527
+ * left: even with timestamped, pid-paired "starting"/"child exited" lines,
+ * a supervisor that dies WITH its child (the exact bare-abort/host-kill
+ * shape #527's own "Known limit" describes, and on Windows specifically a
+ * whole-process-tree `TerminateProcess`, which no handler in this file or
+ * `server.cjs` can intercept — see the signal-forwarding loop below) writes
+ * NEITHER line: the log simply stops, and "it stopped" is indistinguishable
+ * from "nothing happened for a while" without some line that was ALREADY
+ * expected to keep appearing. `HEARTBEAT_INTERVAL_MS` below is that
+ * expectation — a single `[supervisor] heartbeat ...` line appended on a
+ * fixed timer for as long as the child is alive, deliberately unconditional
+ * on whether any MCP traffic is flowing (a long-idle session between
+ * dispatches is exactly the case a silent kill needs to be bounded in,
+ * not the case to skip). Its own last line before a gap therefore brackets
+ * an abrupt kill in time — proving the death was sudden rather than merely
+ * inferring it from the absence of anything else — which is this Task's own
+ * "Done when": "an abrupt kill is identifiable by a heartbeat that stops,
+ * rather than by the absence of any record". See HEARTBEAT_INTERVAL_MS's
+ * own comment, below, for why 5 minutes and not a shorter or longer period.
  */
 
 'use strict';
@@ -137,6 +157,42 @@ const reportGuard = require('./report-guard.cjs');
 
 const SUPERVISOR_MAX_BYTES = boundedLog.DEFAULT_MAX_BYTES_PER_FILE;
 const SUPERVISOR_MAX_FILES = boundedLog.DEFAULT_MAX_FILES;
+
+// Task #553 — five minutes. Deliberately coarse: this line exists only to
+// bracket an abrupt kill in time, never to describe activity (the call
+// journal already does that, per tool call). A chattier interval buys
+// nothing for that one job while making the log noisier to read after a
+// real incident — this project's own "Done when" warns explicitly against
+// exactly that trade ("a heartbeat that floods it makes the incident harder
+// to find, not easier"). Five minutes is coarse relative to how these
+// servers are actually used (a session's own tool calls are seconds to
+// minutes apart while dispatched work is running) yet still short enough
+// that the LAST heartbeat before a gap places the kill within a five-minute
+// window — far tighter than reconstructing it from process tables and file
+// mtimes, this Task's own origin incident. At this project's fixed 256
+// KiB/file, 5-file rotation cap (bounded-log.cjs), a heartbeat-only log
+// would need roughly nine days of continuous, otherwise-silent running to
+// fill even the ACTIVE file — negligible against the budget real stderr
+// output and start/exit lines already share it with.
+const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
+
+// TEST-ONLY, never set in production — the same shape as
+// MCP_GITLAB_SUPERVISOR_CHILD_PATH/MCP_GITLAB_SUPERVISOR_CHILD_EXTRA_ARGV
+// above: waiting out a real 5-minute interval is not a reasonable oracle
+// budget, so an override lets a test (or a one-off manual reproduction)
+// force a short interval and actually observe more than one heartbeat, and
+// observe it stop, in seconds rather than minutes. Left unset, production
+// always uses HEARTBEAT_INTERVAL_MS above. Falls back to the default on an
+// unparseable or non-positive value rather than silently disabling the
+// heartbeat outright.
+function resolveHeartbeatIntervalMs() {
+  const override = process.env.MCP_GITLAB_SUPERVISOR_HEARTBEAT_INTERVAL_MS;
+  if (typeof override === 'string' && override.trim() !== '') {
+    const parsed = Number(override);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return HEARTBEAT_INTERVAL_MS;
+}
 
 function supervisorLogPath(role) {
   const safeRole = typeof role === 'string' && role.trim() !== '' ? role.trim() : 'unknown-role';
@@ -238,11 +294,35 @@ const child = spawn(process.execPath, [...reportExecArgv, ...childExtraArgv, chi
 // Logged AFTER spawn() returns, deliberately (Task #527, gap 2): child.pid
 // is populated synchronously the instant spawn() returns, so this line can
 // name BOTH pids explicitly and pairably with the "child exited" line below.
+// `parent_pid=` (Task #553) is `process.ppid` — the process that launched
+// THIS supervisor (the session's own `claude.exe`/orchestrating process,
+// per `.mcp.json`'s own launch mechanics) — added so a "starting" line can
+// be correlated against which session spawned this child, without needing
+// to cross-reference a separate process table capture the way this Task's
+// own origin incident had to. Deliberately just the raw OS pid: this file
+// has no notion of a session id of its own to attach instead, and a raw
+// pid is already enough to match against an OS-level process listing taken
+// around the same time.
 appendTimestampedLine(
   logFile,
-  `[supervisor] starting supervisor_pid=${process.pid} child_pid=${child.pid} child=${childScript} ` +
-    `role=${role || '(unset)'} report_flags=${reportExecArgv.join(' ')}`,
+  `[supervisor] starting supervisor_pid=${process.pid} parent_pid=${process.ppid} child_pid=${child.pid} ` +
+    `child=${childScript} role=${role || '(unset)'} report_flags=${reportExecArgv.join(' ')}`,
 );
+
+// Task #553 — see HEARTBEAT_INTERVAL_MS's own comment, above, for the
+// interval choice. Started right after the "starting" line, stopped
+// wherever this process stops watching the child (both exit points below)
+// so a failed-spawn path never leaves a bare timer re-arming forever.
+let heartbeatTimer = setInterval(() => {
+  appendTimestampedLine(logFile, `[supervisor] heartbeat supervisor_pid=${process.pid} child_pid=${child.pid}`);
+}, resolveHeartbeatIntervalMs());
+
+function stopHeartbeat() {
+  if (heartbeatTimer !== null) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
 
 let leftover = '';
 child.stderr.on('data', (chunk) => {
@@ -267,11 +347,13 @@ function flushLeftover() {
 }
 
 child.on('error', (err) => {
+  stopHeartbeat();
   appendTimestampedLine(logFile, `[supervisor] failed to spawn child: ${err && err.message ? err.message : String(err)}`);
   process.exitCode = 1;
 });
 
 child.on('exit', (code, signal) => {
+  stopHeartbeat();
   flushLeftover();
   appendTimestampedLine(
     logFile,
@@ -308,6 +390,16 @@ child.on('exit', (code, signal) => {
 // so a supervised shutdown (e.g. the launching session itself being torn
 // down) reaches the child cleanly instead of orphaning it — the resulting
 // exit is still captured by the child.on('exit') handler above either way.
+//
+// STATED PLAINLY (Task #553, not implied): this handler covers a POSIX
+// signal delivered TO THIS PROCESS — it does NOT cover, and cannot be made
+// to cover, a whole-process-tree kill on Windows (`TerminateProcess`, the
+// mechanism behind an OS-level "end task"/a parent killing its child tree),
+// which terminates this process directly, with no signal and no handler
+// ever running, this one included. That gap is exactly why the heartbeat
+// above exists: for the platform this project actually runs on, the
+// heartbeat stopping — not this handler firing — is the observable evidence
+// of that kind of kill.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => {
     try {

@@ -835,13 +835,13 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     const result = repairCodeUnmeasuredFields({ commits: null, files_changed: 1, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
     checkEq('repairCodeUnmeasuredFields: commits:null is NEVER auto-zero-filled (Task #495 round 2, per Task #487)', result.changed, false);
     checkEq('repairCodeUnmeasuredFields: commits:null surfaces in unrepaired instead, with a reason', result.unrepaired.map((u) => u.field), ['commits']);
-    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for commits names #487', /#487/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
+    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for commits names the deliberate-exclusion reason', /deliberately excluded/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
   }
   {
     const result = repairCodeUnmeasuredFields({ commits: 1, files_changed: null, loc_added: 0, loc_removed: 0, modules: [], tests_added: 0 });
     checkEq('repairCodeUnmeasuredFields: files_changed:null is NEVER auto-zero-filled (Task #495 round 2, per Task #487)', result.changed, false);
     checkEq('repairCodeUnmeasuredFields: files_changed:null surfaces in unrepaired instead, with a reason', result.unrepaired.map((u) => u.field), ['files_changed']);
-    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for files_changed names #487', /#487/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
+    checkOk('repairCodeUnmeasuredFields: the unrepaired entry for files_changed names the deliberate-exclusion reason', /deliberately excluded/.test(result.unrepaired[0].reason), result.unrepaired[0].reason);
   }
   {
     // Real iid #183/#184 shape: loc_added AND loc_removed both null on the
@@ -1908,13 +1908,13 @@ async function main() {
         result.stdout,
       );
       checkOk(
-        'e2e --repair --write (code.commits/files_changed:null): commits named with a reason citing #487',
-        /UNREPAIRED task #54: code\.commits = null \(code\.commits is null.*#487/.test(result.stdout),
+        'e2e --repair --write (code.commits/files_changed:null): commits named with the deliberate-exclusion reason',
+        /UNREPAIRED task #54: code\.commits = null \(code\.commits is null.*deliberately excluded/.test(result.stdout),
         result.stdout,
       );
       checkOk(
-        'e2e --repair --write (code.commits/files_changed:null): files_changed named with a reason citing #487',
-        /UNREPAIRED task #54: code\.files_changed = null \(code\.files_changed is null.*#487/.test(result.stdout),
+        'e2e --repair --write (code.commits/files_changed:null): files_changed named with the deliberate-exclusion reason',
+        /UNREPAIRED task #54: code\.files_changed = null \(code\.files_changed is null.*deliberately excluded/.test(result.stdout),
         result.stdout,
       );
 

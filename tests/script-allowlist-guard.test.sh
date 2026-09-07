@@ -8,6 +8,34 @@
 # A script anywhere else (`tests/`, `scripts/`, a nested `tooling/hooks/`)
 # is not this guard's concern and always passes through untouched.
 #
+# Task #547 widened the guard with a SIXTH bucket, `architect-only` —
+# CONDITIONALLY permitted, gated on the Bash call's own `cwd` rather than on
+# identity (no environment variable or hook payload field distinguishes a
+# dispatched sub-session from the Architect's own interactive one — see the
+# guard's own header, "architect-only"): denied when `cwd` sits inside this
+# project's own linked-worktree tree (`.claude/worktrees/<name>/`), permitted
+# otherwise (the main-checkout root or a plain subdirectory of it alike).
+#
+# Round 1 shipped `architect-only` gated on cwd but left `governedRelativePath()`
+# recognizing ONLY a script sitting directly under `<projectDir>/tooling` —
+# a linked worktree is a FULL checkout with its own physical `tooling/` copy
+# nested one level deeper under `.claude/worktrees/<name>/`, so a RELATIVE
+# invocation from a cwd already inside a worktree (`node tooling/foo.cjs`,
+# the exact shape a dispatched role actually types) resolved against THAT
+# worktree's own copy and fell out of "governed" before any bucket was ever
+# consulted — the bucket denied exactly the invocation shape this made
+# unrecognizable, so the deny could never fire for the caller it exists to
+# stop. Rework round 1 widened `governedRelativePath()` to recognize the
+# SAME script under any worktree's own copy too (see the guard's own header,
+# "AT THE PROJECT ROOT MEANS EVERY CHECKOUT'S OWN ROOT"). The
+# "architect-only" case group below therefore covers BOTH an absolute
+# invocation (isolating the cwd-gate alone) AND a plain relative one from
+# inside a worktree (proving the composition: governed-recognition then
+# bucket-gate) — and a parallel set of cases proves the SAME
+# relative-from-worktree recognition for the older, unconditional buckets
+# (`human-only` now correctly denied, `agent-facing` still correctly
+# permitted), since this fix changes what "governed" means for them too.
+#
 # Every case runs the REAL hook script under Node, feeding it a
 # `{"tool_name":"Bash","tool_input":{"command":"..."}}` payload on stdin —
 # built with `JSON.stringify()` itself, the same convention every sibling in
@@ -106,6 +134,11 @@ write_fixture "tooling/hybrid-only.sh" \
 # Classified hybrid (ci + agent), Task #999 -- fixture, hybrid bucket
 echo hybrid-only"
 
+write_fixture "tooling/architect-only.sh" \
+  "#!/bin/sh
+# Classified architect-only, Task #999 -- fixture, architect-only bucket
+echo architect-only"
+
 write_fixture "tooling/human-only.sh" \
   "#!/bin/sh
 # Classified human-only, Task #999 -- fixture, human-only bucket
@@ -164,6 +197,37 @@ echo unrelated"
 write_fixture "tests/some.test.sh" \
   "#!/bin/sh
 echo some-test"
+
+# ---------------------------------------------------------------------------
+# Worktree-nested mirrors (Task #547 rework round 1) — a linked worktree is a
+# FULL checkout, so every one of the fixtures above ALSO physically exists,
+# byte-identical, one level deeper under a worktree's own directory. These
+# prove `governedRelativePath()`'s widened recognition, never invented shapes
+# a real `git worktree add` would not produce.
+# ---------------------------------------------------------------------------
+write_fixture ".claude/worktrees/fake-dispatch/tooling/architect-only.sh" \
+  "#!/bin/sh
+# Classified architect-only, Task #999 -- fixture, architect-only bucket
+echo architect-only"
+
+write_fixture ".claude/worktrees/fake-dispatch/tooling/human-only.sh" \
+  "#!/bin/sh
+# Classified human-only, Task #999 -- fixture, human-only bucket
+echo human-only"
+
+write_fixture ".claude/worktrees/fake-dispatch/tooling/agent-only.sh" \
+  "#!/bin/sh
+# Classified agent-facing, Task #999 -- fixture, agent-facing bucket
+echo agent-only"
+
+# The vendored-mirror shape ALSO nested under a worktree — proves the SECOND
+# `governedRelativePath()` alternative (`.claude/tooling/<file>`) is
+# recognized under a worktree too, not only the un-nested `tooling/<file>`
+# one.
+write_fixture ".claude/worktrees/fake-dispatch/.claude/tooling/agent-only.sh" \
+  "#!/bin/sh
+# Classified agent-facing, Task #999 -- fixture, vendored-path mirror
+echo agent-only-vendored"
 
 # ---------------------------------------------------------------------------
 # Case runner
@@ -285,6 +349,65 @@ run_case "agent-facing/direct-exec" "$FIXTURE_DIR" "./tooling/agent-only.sh" all
 run_case "agent-facing/direct-exec-no-dot-slash" "$FIXTURE_DIR" "tooling/agent-only.sh" allow
 run_case "agent-facing/vendored-path-mirror" "$FIXTURE_DIR" "sh .claude/tooling/agent-only.sh" allow
 run_case "hybrid/sh" "$FIXTURE_DIR" "sh tooling/hybrid-only.sh" allow
+
+# ---------------------------------------------------------------------------
+# Cases — architect-only (Task #547): CONDITIONALLY permitted, gated on cwd,
+# never on identity (see this file's own header, and the guard's own header,
+# "architect-only", for why an identity-based check was measured and
+# disproven first). Every case here invokes the fixture script by its
+# ABSOLUTE path so the one variable actually under test (cwd) is isolated
+# from the SEPARATE relative-candidate/cwd-tracking question the
+# "cwd-tracking" section below already covers for the unconditional buckets.
+# ---------------------------------------------------------------------------
+run_case_cwd "architect-only/main-checkout-root-allowed" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR" allow
+run_case "architect-only/no-cwd-in-payload-falls-back-to-project-root-allowed" "$FIXTURE_DIR" \
+  "sh tooling/architect-only.sh" allow
+run_case_cwd "architect-only/plain-subdirectory-of-main-checkout-still-allowed" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR/scripts" allow
+run_case_cwd "architect-only/dispatched-worktree-denied" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" deny
+run_case_cwd "architect-only/sibling-live-worktree-also-denied" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR/.claude/worktrees/some-other-live-session" deny
+
+# The dedicated deny message names the bucket and the stated limit (never a
+# silent generic "wrong bucket" message) — proving the message text this
+# bucket's own denial carries, not merely that SOME deny fired.
+run_case_cwd_message "architect-only/deny-message-names-bucket-and-stated-limit" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" \
+  "architect-only" ""
+run_case_cwd_message "architect-only/deny-message-names-the-resumed-dispatch-gap" "$FIXTURE_DIR" \
+  "sh $FIXTURE_DIR/tooling/architect-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" \
+  "byte-identical" ""
+
+# ---------------------------------------------------------------------------
+# Cases — the composition this rework round actually fixes: a PLAIN RELATIVE
+# invocation, cwd already inside the worktree, resolving against that
+# worktree's OWN physical copy of the script (never the absolute-path
+# isolation the group above deliberately uses). Before this round's
+# `governedRelativePath()` widening, EVERY one of these fell out of
+# "governed" entirely and passed through allowed, regardless of bucket — the
+# defect that made round 1's own `architect-only` deny unreachable for the
+# one caller it exists to stop.
+# ---------------------------------------------------------------------------
+run_case_cwd "architect-only/relative-from-worktree-denied" "$FIXTURE_DIR" \
+  "sh tooling/architect-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" deny
+run_case_cwd "architect-only/relative-from-worktree-cd-form-denied" "$FIXTURE_DIR" \
+  "cd .claude/worktrees/fake-dispatch/tooling && sh architect-only.sh" "$FIXTURE_DIR" deny
+
+# The SAME widening closes an identical, quiet pre-existing gap for the
+# UNCONDITIONAL buckets: a `human-only` script invoked relatively from a
+# worktree cwd used to be silently PERMITTED (never governed at all) and is
+# now correctly DENIED; an `agent-facing` script invoked the same way was
+# already correctly permitted and MUST STAY permitted now that it is finally
+# actually governed (never governed -> allow and governed-but-permitted ->
+# allow must be indistinguishable from the outside).
+run_case_cwd "human-only/relative-from-worktree-now-correctly-denied" "$FIXTURE_DIR" \
+  "sh tooling/human-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" deny
+run_case_cwd "agent-facing/relative-from-worktree-still-allowed" "$FIXTURE_DIR" \
+  "sh tooling/agent-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" allow
+run_case_cwd "agent-facing/vendored-mirror-relative-from-worktree-still-allowed" "$FIXTURE_DIR" \
+  "sh .claude/tooling/agent-only.sh" "$FIXTURE_DIR/.claude/worktrees/fake-dispatch" allow
 
 # ---------------------------------------------------------------------------
 # Cases — denied buckets: human-only, ci-only, vendoring-engine
@@ -442,9 +565,18 @@ run_case_cwd "live-tree/or-guarded-failed-cd-then-real-cd-ci-only-denied" "$REPO
 run_case_cwd "live-tree/pushd-then-relative-ci-only-denied" "$REPO_ROOT" \
   "pushd tooling && node check-hooks-wired.cjs" "$REPO_ROOT" deny
 
+# Live regression lock for the `architect-only` bucket (Task #547) — this
+# repository's own real, currently-shipped report-repair script. If this
+# script's own Classified marker is ever changed away from `architect-only`,
+# this is the sentinel that should go red, not a silent divergence.
+run_case "live-tree/architect-only-script-permitted-from-main-checkout" "$REPO_ROOT" \
+  "node tooling/remine-report-fields.cjs --help" allow
+run_case_cwd "live-tree/architect-only-script-denied-from-worktree" "$REPO_ROOT" \
+  "node $REPO_ROOT/tooling/remine-report-fields.cjs --help" "$REPO_ROOT/.claude/worktrees/fake-dispatch" deny
+
 if [ "$FAILED" -ne 0 ]; then
   echo "ERROR: one or more script-allowlist-guard.cjs cases failed" >&2
   exit 1
 fi
 
-echo "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, and is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes"
+echo "OK: script-allowlist-guard.cjs denies a governed tooling/.claude/tooling script (direct, sh-c-wrapped, env/timeout/nice/subshell/eval/heredoc/substitution-wrapped alike) unless its own header carries a Classified agent-facing/hybrid marker, denies an undeclared/unreadable/decoy-marker script the same way, leaves a nested tooling/hooks/ script and anything outside tooling/ (scripts/, tests/) untouched regardless of marker, never misreads a node -e/--eval inline-text invocation as a script-file invocation, resolves a relative candidate against the Bash call's own effective cwd (tracked across a cd/pushd segment, and read from the payload's own cwd with no cd at all, delivered genuinely POSIX-form via MSYS_NO_PATHCONV=1 rather than silently MSYS-converted) rather than unconditionally against the project root, does not carry a cd/pushd's own cwd mutation across an || boundary, gives a vendored-path deny message that never advises hand-editing a vendored file, is proven live against this repository's own real ci-only and hybrid scripts including the cwd-bypass, POSIX-cwd, ||-guarded and pushd shapes, (Task #547) conditionally permits the sixth architect-only bucket based on the Bash call's own cwd rather than identity -- denying it inside a linked worktree (a fresh dispatch and a sibling live worktree alike) and permitting it from the main-checkout root, a plain subdirectory of it, or a payload carrying no cwd at all, with a dedicated deny message naming the bucket and the stated resumed-dispatch-fallback gap, proven both against a fixture and against this repository's own real remine-report-fields.cjs, and (Task #547 rework round 1) recognizes the identical governed script under a linked worktree's own physical tooling/.claude/tooling copy (any worktree name, main checkout or vendored-mirror shape alike) so a PLAIN RELATIVE invocation from inside a worktree is correctly governed too -- denying architect-only and human-only alike from a worktree cwd where both were previously silently permitted, while agent-facing (direct and vendored-mirror) stays correctly permitted now that it is finally actually governed"

@@ -63,6 +63,34 @@
  * before this block ever runs. A project whose `communication_language`
  * resolves to English never pays for this at all: `isEnglish` short-circuits
  * before the description is even inspected for a block.
+ *
+ * ROUND-DECLARATION GATE INTO A DISPATCHABLE STAGE (agent-core Task #558):
+ * once the graph check above already allows the move, a Task entering one
+ * of `policy.cjs`'s `DISPATCHABLE_TASK_STATUSES` (the ONE authoritative
+ * list, via `isDispatchableTaskStatus`) additionally REQUIRES exactly one
+ * of two new arguments — "dispatch" (who is being dispatched: role/kind/
+ * model/agent_id/session_id, `report_append_dispatch`'s own required entry
+ * shape) or "notDispatching" (an explicit non-empty reason nobody is) —
+ * and requires the Task to already carry an OPEN `kekrop-task-report/1`
+ * report (naming `report_open` as the missing step otherwise: Task #544's
+ * own shape, 27 Tasks with real commits and an empty `dispatches[]`). The
+ * shared mechanic (declaration validation, auto-closing any dispatch window
+ * still open, persisting the round) lives in `tools/lib/round-boundary.cjs`
+ * — this file and `handoff-accept.cjs` both call it rather than
+ * duplicating it. The report write happens BEFORE the label PUT below
+ * (round-boundary.cjs's own header states why, once, for both callers) — a
+ * failure there refuses the WHOLE call, and the label is never touched.
+ * Never gates an Issue (ISSUE_GRAPH has no dispatchable-status counterpart)
+ * and never gates a Task move that is not entering a dispatchable stage
+ * (e.g. `status::backlog` -> `status::planning`, or any close/park move).
+ *
+ * THE RESIDUAL GAP THIS GATE DOES NOT CLOSE, STATED PLAINLY: an ADDITIONAL
+ * round of the SAME stage (a second Coder rework pass, with no status
+ * change to hang a declaration on) is not forced through this gate at all
+ * — `report_append_dispatch`, called directly, is still the only place
+ * that records it, and nothing forces that second call to happen. See
+ * `core/workflow.md` §11 and `tools/lib/round-boundary.cjs`'s own header
+ * for the identical statement.
  */
 
 'use strict';
@@ -71,6 +99,7 @@ const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const languageConfig = require('./lib/language-config.cjs');
+const roundBoundary = require('./lib/round-boundary.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
 
@@ -86,7 +115,9 @@ module.exports = {
     "additionally refused when this project's communication_language resolves to non-English and its " +
     'description still carries no language summary block — add one via work_item_update first. Resuming a Task ' +
     'out of status::awaiting-answer also removes handoff::answered in that SAME request, whether or not it was ' +
-    'actually present.',
+    'actually present. Entering a dispatchable status:: (agent-core Task #558) requires exactly one of ' +
+    '"dispatch"/"notDispatching", and requires the Task to already carry an open report (refuses naming ' +
+    'report_open otherwise) — see this module\'s own header.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -98,6 +129,8 @@ module.exports = {
           'Required only when resuming FROM the Task park state (status::awaiting-answer): the exact status:: ' +
           'label it was parked from. Ignored for every other transition, and for Issue (which has no park state).',
       },
+      dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
+      notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
     },
     required: ['iid', 'to'],
     additionalProperties: false,
@@ -156,6 +189,18 @@ module.exports = {
             return ctxLib.refusedResult(langCheck.reason, langCheck);
           }
         }
+      }
+
+      // ---- Round-declaration gate into a dispatchable stage (#558 — see
+      // file header). Runs AFTER graph legality (and the language gate)
+      // have already passed, BEFORE the coupled label PUT below — so a
+      // refusal here leaves the label untouched, exactly like every other
+      // refusal in this handler.
+      if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
+        const declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
+        if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
+        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
+        if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
       }
 
       // ---- the coupled action: ONE PUT, add_labels + remove_labels together

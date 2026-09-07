@@ -76,8 +76,9 @@
 #      mutates nothing.
 #  12. "closeDelayed: null" together with "close: true" is accepted exactly
 #      like case 4 (omitted) — null means "not supplied", never a value
-#      needing validation, mirroring report_finalize's own tokensUnavailable
-#      convention.
+#      needing validation, the same "explicit null is a no-op, not a value
+#      to check" convention report_finalize's own (now-removed, Task #540)
+#      "tokensUnavailable" argument used to follow.
 #  13. A genuinely unknown patch-level key is still refused
 #      ("dispatch-patch-unknown-field"), and the refusal names "closeDelayed"
 #      among the allowed keys — proving the renamed field was actually wired
@@ -257,6 +258,12 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // Task #540: point report_finalize's own token-split resolution at a
+  // directory that never exists, so it never scans this machine's real
+  // "~/.claude/projects" transcript history — this file's own fixtures
+  // never intend to exercise that (tools/lib/token-split-resolve.cjs's own
+  // MCP_GITLAB_CLAUDE_PROJECTS_DIR override).
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   let taskIid = 600;
   async function freshOpenTaskWithOneDispatch() {
@@ -264,7 +271,13 @@ async function main() {
     const t = taskIid;
     const open = await reportOpen.handler({ taskIid: t, issue: null, branch: 'task/' + t + '-x' });
     assertTrue('setup-report-open-' + t, open.isError === false, JSON.stringify(open));
-    const appended = await reportAppendDispatch.handler({ taskIid: t, entry: { role: 'coder', kind: 'initial', model: SONNET } });
+    // #551: agent_id/session_id are now REQUIRED at append time — a fixed
+    // dummy pair (never asserted on; out of this file's own scope) keeps
+    // this helper's single call site valid.
+    const appended = await reportAppendDispatch.handler({
+      taskIid: t,
+      entry: { role: 'coder', kind: 'initial', model: SONNET, agent_id: 'agent-' + t, session_id: 'session-' + t },
+    });
     assertTrue('setup-append-dispatch-' + t, appended.isError === false, JSON.stringify(appended));
     const report = JSON.parse((await reportGet.handler({ taskIid: t })).content[0].text).report;
     const seq = report.dispatches[0].seq;

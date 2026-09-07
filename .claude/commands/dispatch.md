@@ -1,9 +1,9 @@
 ---
 model: opus
-description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions, for a Task, a set of Tasks, or an Issue's open child Tasks. Nothing is dispatched, and no work starts, until this gate is opened.
-argument-hint: [task iid | task iid task iid ... | issue iid, optional]
+description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions, for a Task, a set of Tasks, an Issue's open child Tasks, several Issues, or any mix of Task/Issue iids. Nothing is dispatched, and no work starts, until this gate is opened.
+argument-hint: [iid | iid iid ... — any mix of task and issue iids, optional]
 ---
-<!-- VENDORED from agent-core@v2.0.14 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.15 — do not edit here; open a task in agent-core -->
 
 # /dispatch
 
@@ -34,9 +34,9 @@ here, and the cost of asking once is far below the cost of an unwanted dispatch.
 
 ## Argument forms
 
-`$ARGUMENTS`, when given, names the work this gate dispatches, in one of three forms — the scheduling
-semantics for all three (the frontier, the round loop, admissibility, parallelism) are
-`.claude/workflow.md` §11's; this file references them, it does not restate them:
+`$ARGUMENTS`, when given, names the work this gate dispatches — any mix of Task iids and Issue iids, in
+a single invocation. The scheduling semantics (the frontier, the round loop, admissibility,
+parallelism) are `.claude/workflow.md` §11's; this file references them, it does not restate them:
 
 * a single Task iid — e.g. `/dispatch 42`. Today's behaviour, unchanged.
 * several Task iids — e.g. `/dispatch 42 45 47` — executed as **one dependency graph**.
@@ -50,6 +50,18 @@ semantics for all three (the frontier, the round loop, admissibility, parallelis
   so nothing is mutated on the tracker) and surfaces the planning question in the opening report;
   nothing is dispatched. Where the Issue already has open children, each is walked individually and a
   child missing `status::ready` is parked without holding back its ready siblings.
+* several Issue iids — e.g. `/dispatch 30 33` — the union of their open child Tasks, resolved and
+  walked the same way, one dependency graph; a `depends-on` edge crossing from one named Issue's child
+  into another's is honoured exactly like any other cross-Task edge.
+* an arbitrary mix of Task and Issue iids in one invocation — e.g. `/dispatch 30 42` — resolves to the
+  union: the named Task(s), plus every named Issue's open child Tasks, run as one dependency graph. This
+  form used to **HALT** ("mixing an Issue iid with Task iids → HALT, one run, one shape"); that refusal
+  is removed — a mix is an ordinary, declared shape now, never an error.
+
+**Overlap is dedupe, not an error.** Naming an Issue and one of its own child Tasks — directly, or
+through a second named Issue — is saying the same true thing twice: the Task enters the run once, with
+at most one line in the opening report noting the collapse, worded as intended behaviour, never as a
+warning that reads like a defect.
 
 **Detection is by label, never by number.** Issues and Tasks share one iid sequence on this tracker, so
 the bare argument alone cannot say which was meant:
@@ -58,10 +70,16 @@ the bare argument alone cannot say which was meant:
 * the item carries a `status::*` label and a parent → **Task mode**;
 * neither, or both → **HALT** and ask.
 
-**Mixing an Issue iid with Task iids in one invocation → HALT.** One run, one shape.
+**The remaining HALT conditions, stated positively — the only ones left now that mixing is not one:**
+
+* a named iid whose labels do not identify its type (neither `issue::*` nor `status::*`, or both) — the
+  detection rule above is unchanged and remains the only detector, never inference from the number;
+* a named iid that does not exist, or is not in this project's tracker;
+* a cycle in the resulting dependency graph — already a `.claude/workflow.md` §11 HALT, unaffected by
+  the wider argument grammar.
 
 **`/dispatch` never merges or closes anything**, in any of these forms — that scope is unchanged by the
-argument form. In Issue mode in particular, this command never adds `issue::resolved` or closes the
+argument form. In Issue mode in particular, this command never adds `issue::resolved` or closes any
 Issue itself; only `/close` (via the coupled `/turnkey`) does, per `.claude/commands/turnkey.md`
 "Issue mode".
 
@@ -77,11 +95,12 @@ Issue itself; only `/close` (via the coupled `/turnkey`) does, per `.claude/comm
 2. **The role is Architect.** Dispatch is the Architect's act. If this session carries another role's
    `[Claude Log | <Role>]` banner, refuse per `manifesto.md` §8 and do not dispatch.
 3. **Every named Task exists in the tracker** (for an Issue argument: every one of its open child
-   Tasks), each with its branch and `status::*` set. Creating it was its own gated step
-   (`.claude/workflow.md` §7) — this command does not retroactively authorize creating work items.
-4. **`$ARGUMENTS`**, if given, narrows the dispatch to the named work — a Task, a set of Tasks, or an
-   Issue, in one of the forms above. If empty, dispatch the agreed plan as a whole, in its agreed
-   order.
+   Tasks — for several named Issues, every one of each), each with its branch and `status::*` set.
+   Creating it was its own gated step (`.claude/workflow.md` §7) — this command does not retroactively
+   authorize creating work items.
+4. **`$ARGUMENTS`**, if given, narrows the dispatch to the named work — a Task, a set of Tasks, an
+   Issue, several Issues, or any mix, in one of the forms above. If empty, dispatch the agreed plan as
+   a whole, in its agreed order.
 
 ## What the Architect does once the gate is open
 

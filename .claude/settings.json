@@ -134,6 +134,18 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/subagent-token-journal.cjs\"",
+            "statusMessage": "subagent-token-journal (append this dispatch's own token split to the local durable journal; never fails a dispatch)"
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
