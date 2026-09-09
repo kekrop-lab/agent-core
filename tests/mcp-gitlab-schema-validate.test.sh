@@ -94,6 +94,27 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-schema-validate-test.$
 [ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# agent-core Task #578: MCP_GITLAB_PROJECT_CONFIG is now mandatory for the
+# REAL server.cjs subprocess §1c below drives. This file is not about
+# project-config behaviour at all, so a single minimal, valid fixture is
+# exported here, once (§1a/1b are pure in-process schema-validate.cjs logic
+# and never spawn a server at all, so they are unaffected either way).
+PROJECT_CONFIG_FIXTURE="$WORK_DIR/project-config.json"
+cat > "$PROJECT_CONFIG_FIXTURE" <<'EOF'
+{
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://example.invalid",
+  "projectPath": "group/project",
+  "projectId": 1,
+  "defaultBranch": "main",
+  "labels": { "repo": "repo::example" },
+  "roles": {},
+  "naming": {}
+}
+EOF
+MCP_GITLAB_PROJECT_CONFIG="$PROJECT_CONFIG_FIXTURE"
+export MCP_GITLAB_PROJECT_CONFIG
+
 FAIL_COUNT=0
 FAILURES=""
 

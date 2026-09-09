@@ -4,7 +4,10 @@
 # `report.*.json` entry that ignores a Node.js diagnostic report at any
 # depth, so an ad-hoc `--report-directory` writing one into the working tree
 # cannot be swept into a commit by a routine `git add -A` the way it was in
-# the incident that prompted this Task.
+# the incident that prompted this Task. Also covers the dedicated
+# `report-gap-inventory.json` / `report-gap-inventory-group.json` entry
+# added by Task #581, once that pair's earlier "neighbouring legitimate
+# .json file, must NOT be caught" role in this same file no longer applied.
 #
 # Every case is proven against the REAL `.git/info/exclude`-equivalent — a
 # throwaway `git init`-ed scratch repo carrying an EXACT COPY of this
@@ -117,12 +120,17 @@ assert_ignored "a/b/c/report.20991231.235959.9.99.999.json"
 # A generic, unrelated JSON file at the root.
 assert_not_ignored "results.json"
 
-# This repository ALREADY ships two tracked root-level files shaped
-# "report-<word>...json" (report-gap-inventory.json,
-# report-gap-inventory-group.json) — hyphenated, not Node's dot-separated
-# report shape. Proves the new entry does not retroactively catch them.
-assert_not_ignored "report-gap-inventory.json"
-assert_not_ignored "report-gap-inventory-group.json"
+# report-gap-inventory.json / report-gap-inventory-group.json used to be
+# tracked root-level files here, cited as the neighbouring "hyphenated, not
+# Node's dot-separated report shape" case this entry must not catch. Task
+# #581 untracked both (one-shot `tooling/inventory-report-gaps.cjs` output,
+# not durable state — see the .gitignore's own comment) and gave them their
+# own dedicated ignore entry, so they are now expected IGNORED, not merely
+# left alone by the unrelated "report.*.json" entry this file otherwise
+# tests. This "report-*" case still checks a different entry than the
+# Node-diagnostic "report.*.json" cases above it.
+assert_ignored "report-gap-inventory.json"
+assert_ignored "report-gap-inventory-group.json"
 
 # "report.json" alone (no timestamp/pid/tid/seq segments at all) is too
 # short to match "report.*.json" (that requires content strictly between
@@ -140,7 +148,7 @@ assert_not_ignored "report.json"
 assert_not_ignored "custom-diagnostic.txt"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth, and leaves neighbouring legitimate .json files (including this repo's own report-gap-inventory*.json) alone"
+  echo "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth and leaves neighbouring legitimate .json files alone, and its dedicated report-gap-inventory*.json entry claims those two root files"
   exit 0
 fi
 

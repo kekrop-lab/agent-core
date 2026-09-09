@@ -41,6 +41,27 @@
 #   3. handoff_accept: single-request coupling — exactly ONE PUT, removing
 #      handoff::done AND the old status:: label while adding the new one,
 #      all in the SAME request.
+#  3a. agent-core Task #567: handoff_signal's widened "kind" argument —
+#      "question" adds handoff::question (one PUT, add_labels only,
+#      idempotent); an unrecognized kind is refused, no GitLab call made.
+# 3a2. agent-core Task #568: handoff_signal ALSO writes one add_spent_time
+#      timelog, attributed to the calling role, but ONLY on the "just added
+#      the label" branch (idempotent re-signal sends neither PUT nor POST).
+#      Three shapes: an open dispatches[] window for this role (one POST,
+#      duration carries an explicit "s" suffix); no open window for this
+#      role (spentTime.attempted:false, no POST, handoff still succeeds);
+#      the POST itself fails (spentTime.failed:true, label still lands).
+#  3b. #567: status_transition's coupled removal of handoff::question,
+#      UNCONDITIONAL on every Task move — proven on both of that label's
+#      legitimate next moves: into the park (status::awaiting-answer), and
+#      into the next dispatch (a legal rework edge).
+#  3c. #567: handoff_accept ALSO clears handoff::question, unconditionally,
+#      on its own coupled PUT — the composed case where a question was
+#      never cleared by an intervening status_transition call and the SAME
+#      round later signals handoff::done instead.
+#  3d. #567: a bare label_remove of handoff::question is still refused —
+#      both the structural-family guard (any caller) and the
+#      ARCHITECT_ONLY_TOOLS permission layer (a non-Architect role).
 #   4. item_unblock refused with an open internal dependency — nothing
 #      mutated (no PUT sent at all).
 #  4a. #423: the same open-internal refusal is NEVER bypassed by the
@@ -355,6 +376,41 @@ seed(
 // carries it (the quick-action-forgotten case still resumes cleanly).
 seed(105, 'Task', 'status_transition: resume from park removes handoff::answered, coupled', ['kind::chore', 'status::awaiting-answer', 'repo::agent-core', 'handoff::answered'], dependsOnDescription([]));
 seed(106, 'Task', 'status_transition: resume from park with handoff::answered absent — no-op removal, not a refusal', ['kind::chore', 'status::awaiting-answer', 'repo::agent-core'], dependsOnDescription([]));
+
+// handoff_signal "kind" fixtures (#567): the widened tool defaults to
+// "done" (fixture #31 above already proves that path unaffected) and now
+// also accepts "question" — the sub-session's escalation signal.
+seed(120, 'Task', 'handoff_signal kind:"question" happy path (#567)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
+// status_transition/handoff_accept coupled-removal-of-handoff::question
+// fixtures (#567, core/workflow.md §3/§11's scope item 3): BOTH of that
+// label's legitimate next moves — into the park, and into the next
+// dispatch — must clear it in the SAME PUT as whichever move actually
+// happens, plus the composed case where handoff_accept is the one that
+// eventually clears it instead (see status-transition.cjs/handoff-accept.cjs
+// headers).
+seed(121, 'Task', 'status_transition: park clears handoff::question, coupled (#567)', ['kind::chore', 'status::review', 'repo::agent-core', 'handoff::question'], dependsOnDescription([]));
+seed(122, 'Task', 'status_transition: dispatch-onward clears handoff::question, coupled (#567)', ['kind::chore', 'status::review', 'repo::agent-core', 'handoff::question'], dependsOnDescription([]));
+seed(123, 'Task', 'handoff_accept: composed case clears handoff::done AND handoff::question together (#567)', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done', 'handoff::question'], dependsOnDescription([]));
+
+// handoff_signal agent-attributed timelog fixtures (agent-core Task #568):
+// the signal itself already has coverage above (fixtures #31/#120) — these
+// three add the SEPARATE "did it also write a timelog" axis, on top of that
+// same "just added the label" path.
+//   #130: a report carrying an open dispatches[] window for THIS role (the
+//         stub's own ROLE, 'architect') — the ordinary case, one
+//         add_spent_time POST, duration carries an explicit "s" suffix.
+//   #131: a report whose only dispatches[] entry is for a DIFFERENT role —
+//         no open window for 'architect' at all — the handoff itself still
+//         succeeds, spentTime.attempted comes back false, no POST is sent.
+//   #132: same open window as #130, but the stub's own add_spent_time route
+//         is made to fail for this one iid — the label still lands,
+//         spentTime.failed comes back true, nothing is retried or rolled
+//         back (see handoff-signal.cjs's own header, sub-problem (b)).
+seed(130, 'Task', 'handoff_signal: writes a timelog for the open dispatches[] window (#568)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+seed(131, 'Task', 'handoff_signal: no open window for this role — spentTime.attempted false, handoff still succeeds (#568)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+seed(132, 'Task', 'handoff_signal: add_spent_time write itself fails — label lands, spentTime.failed true (#568)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
 seed(
   41,
   'Task',
@@ -579,6 +635,13 @@ function autoCompleteReportNoteFor(iid) {
   };
 }
 
+// #568: a set of iids whose own POST add_spent_time is made to fail —
+// fixture #132's own "the write itself fails" case, mirroring
+// poisonNextPutForIid's shape but scoped to a different endpoint/method
+// (never one-shot: the fixture makes exactly one add_spent_time call, so
+// there is no second call to leak into).
+const failAddSpentTimeForIid = new Set();
+
 // #423 rework r1: a one-shot switch letting the item_unblock FAILURE WINDOW
 // case (below) force the blocked-label PUT to fail AFTER the resolvedBy
 // note has already posted — the identical pattern
@@ -737,6 +800,20 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    // #568: handoff-signal.cjs's own recordSpentTime() POST.
+    const spentTimeMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/add_spent_time$'),
+    );
+    if (spentTimeMatch && req.method === 'POST') {
+      const iid = Number(spentTimeMatch[1]);
+      if (failAddSpentTimeForIid.has(iid)) {
+        send(500, { message: 'stub-simulated transient failure (#568, add_spent_time)' });
+        return;
+      }
+      send(201, { time_estimate: 0, total_time_spent: 99999, human_time_estimate: null, human_total_time_spent: '~' });
+      return;
+    }
+
     const mrMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/merge_requests\\/(\\d+)$'));
     if (mrMatch) {
       const mrIid = Number(mrMatch[1]);
@@ -783,6 +860,38 @@ async function main() {
   const NO_AGENT_CONFIG = path.join(workDir, 'agent-config-absent.md');
   process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
 
+  // #566: status_transition/handoff_accept now derive the assignee via
+  // tools/lib/assignee.cjs, which reads context.cjs's own cached project
+  // config — a real server.cjs loads it exactly once at startup (main()),
+  // before answering any "tools/call"; this test mirrors that ONE priming
+  // call. Since agent-core Task #578, an absent MCP_GITLAB_PROJECT_CONFIG is
+  // FATAL at that priming call, so this file — every scenario in which is
+  // about the status/handoff graph and its label coupling, not about
+  // assignee derivation (that has its own dedicated oracle,
+  // tests/mcp-gitlab-assignee.test.sh) — now points it at a minimal config
+  // with an EMPTY "roles" map: this still exercises the narrower,
+  // still-untouched "role missing from roles" degrade (no assignee is ever
+  // set, and no scenario below asserts on "assignee_ids" at all), while
+  // letting the mandatory-config load itself succeed.
+  const statusConfigPath = path.join(workDir, 'status-project-config.json');
+  fs.writeFileSync(
+    statusConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: FULL_PATH,
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = statusConfigPath;
+  const ctxLib = require(path.join(toolsDir, '..', 'context.cjs'));
+  ctxLib.loadAndCacheProjectConfig();
+
   // #558: seeds an OPEN (draft:true) kekrop-task-report/1 note on `iid`,
   // via the SAME notesByIssue store `autoCompleteReportNoteFor` falls back
   // to when nothing was explicitly seeded — every scenario below that
@@ -791,7 +900,10 @@ async function main() {
   // openRound), so a fixture reaching that gate needs its own OPEN report,
   // never the module-level autoComplete fallback (which is FINALIZED,
   // draft:false, and would itself refuse "report-open-report-already-finalized").
-  function seedOpenReport(iid) {
+  // `dispatches` defaults to [] (every pre-#568 call site) — #568's own
+  // handoff_signal-writes-a-timelog fixtures pass a populated array instead,
+  // so this one helper covers both shapes rather than growing a sibling.
+  function seedOpenReport(iid, dispatches) {
     const note = {
       id: nextNoteId,
       body: renderReportComment({
@@ -800,7 +912,7 @@ async function main() {
         issue: null,
         branch: 'task/' + iid + '-fixture',
         mr: null,
-        dispatches: [],
+        dispatches: dispatches || [],
         draft: true,
         adoptionEntryText: null,
         followUpsText: null,
@@ -812,6 +924,26 @@ async function main() {
   seedOpenReport(105);
   seedOpenReport(106);
   seedOpenReport(32);
+  // #567: both fixtures below enter a dispatchable status:: through the
+  // move being tested, so they need their own OPEN report too.
+  seedOpenReport(122);
+  seedOpenReport(123);
+
+  // #568: handoff_signal's own agent-attributed-timelog fixtures — see the
+  // seed(130/131/132, ...) comment block above for what each one proves.
+  const recentStarted = new Date(Date.now() - 5000).toISOString();
+  seedOpenReport(130, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: recentStarted, ended: null },
+  ]);
+  seedOpenReport(131, [
+    // Open, but for a DIFFERENT role than the stub's own ROLE — no window
+    // for 'architect' to find.
+    { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: recentStarted, ended: null },
+  ]);
+  seedOpenReport(132, [
+    { seq: 1, role: ROLE, kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' }, started: recentStarted, ended: null },
+  ]);
+  failAddSpentTimeForIid.add(132);
 
   // =====================================================================
   // 1. status_transition: legal + illegal, per item type.
@@ -874,7 +1006,14 @@ async function main() {
     const b = resumeWithAnsweredPuts[0].body;
     assertEq('resume-with-answered-add-labels', b.add_labels, 'status::impl');
     const removed = String(b.remove_labels || '').split(',').sort();
-    assertEq('resume-with-answered-remove-labels', removed.join(','), ['handoff::answered', 'status::awaiting-answer'].sort().join(','));
+    // #567: every Task move through status_transition also clears
+    // handoff::question, unconditionally — this fixture never carried it, so
+    // its presence in remove_labels here is the no-op-on-absence case.
+    assertEq(
+      'resume-with-answered-remove-labels',
+      removed.join(','),
+      ['handoff::answered', 'handoff::question', 'status::awaiting-answer'].sort().join(','),
+    );
   }
   assertTrue('resume-with-answered-handoff-gone', !items.get(105).labels.has('handoff::answered'), Array.from(items.get(105).labels).join(','));
   assertTrue('resume-with-answered-park-gone', !items.get(105).labels.has('status::awaiting-answer'), Array.from(items.get(105).labels).join(','));
@@ -897,7 +1036,11 @@ async function main() {
   assertEq('resume-without-answered-exactly-one-put', resumeWithoutAnsweredPuts.length, 1);
   if (resumeWithoutAnsweredPuts.length === 1) {
     const removed = String(resumeWithoutAnsweredPuts[0].body.remove_labels || '').split(',').sort();
-    assertEq('resume-without-answered-remove-labels', removed.join(','), ['handoff::answered', 'status::awaiting-answer'].sort().join(','));
+    assertEq(
+      'resume-without-answered-remove-labels',
+      removed.join(','),
+      ['handoff::answered', 'handoff::question', 'status::awaiting-answer'].sort().join(','),
+    );
   }
   assertTrue('resume-without-answered-now-impl', items.get(106).labels.has('status::impl'), Array.from(items.get(106).labels).join(','));
 
@@ -920,7 +1063,13 @@ async function main() {
     const b = acceptPuts[0].body;
     assertEq('handoff-accept-add-labels', b.add_labels, 'status::review');
     const removed = String(b.remove_labels || '').split(',').sort();
-    assertEq('handoff-accept-remove-labels', removed.join(','), ['handoff::done', 'status::impl'].sort().join(','));
+    // #567: handoff_accept also clears handoff::question, unconditionally —
+    // this fixture never carried it, the no-op-on-absence case.
+    assertEq(
+      'handoff-accept-remove-labels',
+      removed.join(','),
+      ['handoff::done', 'handoff::question', 'status::impl'].sort().join(','),
+    );
   }
   assertTrue('handoff-accept-task-now-review', items.get(32).labels.has('status::review'), Array.from(items.get(32).labels).join(','));
   assertTrue('handoff-accept-task-handoff-gone', !items.get(32).labels.has('handoff::done'), Array.from(items.get(32).labels).join(','));
@@ -938,6 +1087,185 @@ async function main() {
   const acceptNothing = await handoffAccept.handler({ iid: 34, to: 'status::review' });
   assertTrue('handoff-accept-nothing-to-accept-refused', acceptNothing.isError === true, JSON.stringify(acceptNothing));
   assertEq('handoff-accept-nothing-to-accept-no-put-sent', requestsMatching('PUT', /\/issues\/34$/).length, 0);
+
+  // =====================================================================
+  // 3a. #567: handoff_signal's widened "kind" argument — "question" adds
+  // handoff::question, one PUT, add_labels only; an unrecognized "kind" is
+  // refused before any GitLab call.
+  // =====================================================================
+  requestLog.length = 0;
+  const signalQuestion = await handoffSignal.handler({ taskIid: 120, kind: 'question' });
+  assertTrue('handoff-signal-question-ok', signalQuestion.isError === false, JSON.stringify(signalQuestion));
+  const signalQuestionPuts = requestsMatching('PUT', /\/issues\/120$/);
+  assertEq('handoff-signal-question-exactly-one-put', signalQuestionPuts.length, 1);
+  if (signalQuestionPuts.length === 1) {
+    assertEq('handoff-signal-question-add-labels-only', signalQuestionPuts[0].body.add_labels, 'handoff::question');
+    assertTrue('handoff-signal-question-no-remove', signalQuestionPuts[0].body.remove_labels === undefined, JSON.stringify(signalQuestionPuts[0].body));
+  }
+  assertTrue('handoff-signal-question-now-signalled', items.get(120).labels.has('handoff::question'), Array.from(items.get(120).labels).join(','));
+  assertTrue('handoff-signal-question-done-absent', !items.get(120).labels.has('handoff::done'), Array.from(items.get(120).labels).join(','));
+
+  // Re-signalling the SAME kind is idempotent — no redundant PUT.
+  requestLog.length = 0;
+  const signalQuestionAgain = await handoffSignal.handler({ taskIid: 120, kind: 'question' });
+  assertTrue('handoff-signal-question-idempotent-ok', signalQuestionAgain.isError === false, JSON.stringify(signalQuestionAgain));
+  assertEq('handoff-signal-question-idempotent-no-put', requestsMatching('PUT', /\/issues\/120$/).length, 0);
+
+  requestLog.length = 0;
+  const signalBadKind = await handoffSignal.handler({ taskIid: 120, kind: 'bogus' });
+  assertTrue('handoff-signal-bad-kind-refused', signalBadKind.isError === true, JSON.stringify(signalBadKind));
+  assertEq('handoff-signal-bad-kind-no-put-sent', requestsMatching('PUT', /\/issues\/120$/).length, 0);
+
+  // =====================================================================
+  // 3a2. agent-core Task #568: handoff_signal ALSO writes an
+  // agent-attributed timelog, on the "just added the label" branch only —
+  // numbered as a direct sibling of 3a (same tool, same call path), placed
+  // here rather than after 3d so it stays next to 3a's own fixtures/asserts
+  // instead of interleaving with the unrelated 3b/3c/3d status_transition/
+  // handoff_accept/label_remove scenarios that follow.
+  // =====================================================================
+
+  // #130: open dispatches[] window for this role — exactly one
+  // add_spent_time POST, duration carries an explicit "s" suffix, and the
+  // handoff itself still reports success even though it now did more work.
+  requestLog.length = 0;
+  const signalWritesTimelog = await handoffSignal.handler({ taskIid: 130 });
+  assertTrue('handoff-signal-timelog-ok', signalWritesTimelog.isError === false, JSON.stringify(signalWritesTimelog));
+  const timelogResult = jsonOf(signalWritesTimelog);
+  assertTrue('handoff-signal-timelog-attempted', timelogResult.spentTime && timelogResult.spentTime.attempted === true, JSON.stringify(timelogResult));
+  assertTrue('handoff-signal-timelog-not-failed', timelogResult.spentTime && timelogResult.spentTime.failed !== true, JSON.stringify(timelogResult));
+  const spentTimePosts130 = requestsMatching('POST', /\/issues\/130\/add_spent_time$/);
+  assertEq('handoff-signal-timelog-exactly-one-post', spentTimePosts130.length, 1);
+  if (spentTimePosts130.length === 1) {
+    assertTrue(
+      'handoff-signal-timelog-duration-has-s-suffix',
+      /^\d+s$/.test(String(spentTimePosts130[0].body.duration)),
+      JSON.stringify(spentTimePosts130[0].body),
+    );
+    assertTrue('handoff-signal-timelog-summary-names-role', String(spentTimePosts130[0].body.summary).indexOf(ROLE) !== -1, spentTimePosts130[0].body.summary);
+  }
+  assertTrue('handoff-signal-timelog-now-signalled', items.get(130).labels.has('handoff::done'), Array.from(items.get(130).labels).join(','));
+
+  // Re-signalling is idempotent — no second label PUT, and (per this file's
+  // own header/handoff-signal.cjs's own header) no second timelog POST
+  // either: the write hangs strictly off the "just added" branch.
+  requestLog.length = 0;
+  const signalWritesTimelogAgain = await handoffSignal.handler({ taskIid: 130 });
+  assertTrue('handoff-signal-timelog-idempotent-ok', signalWritesTimelogAgain.isError === false, JSON.stringify(signalWritesTimelogAgain));
+  assertEq('handoff-signal-timelog-idempotent-no-put', requestsMatching('PUT', /\/issues\/130$/).length, 0);
+  assertEq('handoff-signal-timelog-idempotent-no-post', requestsMatching('POST', /\/issues\/130\/add_spent_time$/).length, 0);
+
+  // #131: no open window for THIS role (the report's only entry is for
+  // 'coder') — the handoff itself still succeeds, no POST is ever sent.
+  requestLog.length = 0;
+  const signalNoWindow = await handoffSignal.handler({ taskIid: 131 });
+  assertTrue('handoff-signal-no-window-ok', signalNoWindow.isError === false, JSON.stringify(signalNoWindow));
+  const noWindowResult = jsonOf(signalNoWindow);
+  assertTrue('handoff-signal-no-window-not-attempted', noWindowResult.spentTime && noWindowResult.spentTime.attempted === false, JSON.stringify(noWindowResult));
+  assertTrue('handoff-signal-no-window-reason-names-role', String(noWindowResult.spentTime.reason).indexOf(ROLE) !== -1, noWindowResult.spentTime.reason);
+  assertEq('handoff-signal-no-window-no-post', requestsMatching('POST', /\/issues\/131\/add_spent_time$/).length, 0);
+  assertTrue('handoff-signal-no-window-still-signalled', items.get(131).labels.has('handoff::done'), Array.from(items.get(131).labels).join(','));
+
+  // #132: the add_spent_time write itself fails (stub-forced) — the label
+  // still landed, the failure is visible in spentTime, nothing rolled back.
+  requestLog.length = 0;
+  const signalSpendFails = await handoffSignal.handler({ taskIid: 132 });
+  assertTrue('handoff-signal-spend-fails-still-ok', signalSpendFails.isError === false, JSON.stringify(signalSpendFails));
+  const spendFailsResult = jsonOf(signalSpendFails);
+  assertTrue('handoff-signal-spend-fails-attempted', spendFailsResult.spentTime && spendFailsResult.spentTime.attempted === true, JSON.stringify(spendFailsResult));
+  assertTrue('handoff-signal-spend-fails-failed-true', spendFailsResult.spentTime && spendFailsResult.spentTime.failed === true, JSON.stringify(spendFailsResult));
+  assertTrue('handoff-signal-spend-fails-error-present', typeof spendFailsResult.spentTime.error === 'string' && spendFailsResult.spentTime.error.length > 0, JSON.stringify(spendFailsResult));
+  assertTrue('handoff-signal-spend-fails-label-still-landed', items.get(132).labels.has('handoff::done'), Array.from(items.get(132).labels).join(','));
+
+  // =====================================================================
+  // 3b. #567: status_transition's coupled removal of handoff::question, on
+  // BOTH of its legitimate next moves.
+  // =====================================================================
+
+  // Into the park (status::awaiting-answer) — not a dispatchable status, so
+  // no round-declaration argument is needed.
+  requestLog.length = 0;
+  const parkClearsQuestion = await statusTransition.handler({ iid: 121, to: 'status::awaiting-answer' });
+  assertTrue('park-clears-question-ok', parkClearsQuestion.isError === false, JSON.stringify(parkClearsQuestion));
+  const parkClearsQuestionPuts = requestsMatching('PUT', /\/issues\/121$/);
+  assertEq('park-clears-question-exactly-one-put', parkClearsQuestionPuts.length, 1);
+  if (parkClearsQuestionPuts.length === 1) {
+    const b = parkClearsQuestionPuts[0].body;
+    assertEq('park-clears-question-add-labels', b.add_labels, 'status::awaiting-answer');
+    const removed = String(b.remove_labels || '').split(',').sort();
+    assertEq('park-clears-question-remove-labels', removed.join(','), ['handoff::question', 'status::review'].sort().join(','));
+  }
+  assertTrue('park-clears-question-gone', !items.get(121).labels.has('handoff::question'), Array.from(items.get(121).labels).join(','));
+  assertTrue('park-clears-question-now-parked', items.get(121).labels.has('status::awaiting-answer'), Array.from(items.get(121).labels).join(','));
+
+  // Into the next dispatch (a legal rework edge, status::review ->
+  // status::impl — dispatchable, so a round declaration is required; this
+  // scenario is about the handoff::question coupling, not round-boundary
+  // itself, so "notDispatching" keeps it focused).
+  requestLog.length = 0;
+  const dispatchOnwardClearsQuestion = await statusTransition.handler({
+    iid: 122,
+    to: 'status::impl',
+    notDispatching: 'not a real ambiguity, dispatching onward, fixture only (#567)',
+  });
+  assertTrue('dispatch-onward-clears-question-ok', dispatchOnwardClearsQuestion.isError === false, JSON.stringify(dispatchOnwardClearsQuestion));
+  const dispatchOnwardClearsQuestionPuts = requestsMatching('PUT', /\/issues\/122$/);
+  assertEq('dispatch-onward-clears-question-exactly-one-put', dispatchOnwardClearsQuestionPuts.length, 1);
+  if (dispatchOnwardClearsQuestionPuts.length === 1) {
+    const b = dispatchOnwardClearsQuestionPuts[0].body;
+    assertEq('dispatch-onward-clears-question-add-labels', b.add_labels, 'status::impl');
+    const removed = String(b.remove_labels || '').split(',').sort();
+    assertEq('dispatch-onward-clears-question-remove-labels', removed.join(','), ['handoff::question', 'status::review'].sort().join(','));
+  }
+  assertTrue('dispatch-onward-clears-question-gone', !items.get(122).labels.has('handoff::question'), Array.from(items.get(122).labels).join(','));
+  assertTrue('dispatch-onward-clears-question-now-impl', items.get(122).labels.has('status::impl'), Array.from(items.get(122).labels).join(','));
+
+  // =====================================================================
+  // 3c. #567: handoff_accept's own unconditional clear of handoff::question,
+  // the composed case (a question never cleared by an intervening
+  // status_transition call, then the SAME round finishes and signals
+  // handoff::done instead) — the ONE place left to close it.
+  // =====================================================================
+  requestLog.length = 0;
+  const acceptClearsQuestionToo = await handoffAccept.handler({
+    iid: 123,
+    to: 'status::review',
+    notDispatching: 'reviewed manually, fixture only (#567)',
+  });
+  assertTrue('accept-clears-question-too-ok', acceptClearsQuestionToo.isError === false, JSON.stringify(acceptClearsQuestionToo));
+  const acceptClearsQuestionTooPuts = requestsMatching('PUT', /\/issues\/123$/);
+  assertEq('accept-clears-question-too-exactly-one-put', acceptClearsQuestionTooPuts.length, 1);
+  if (acceptClearsQuestionTooPuts.length === 1) {
+    const b = acceptClearsQuestionTooPuts[0].body;
+    assertEq('accept-clears-question-too-add-labels', b.add_labels, 'status::review');
+    const removed = String(b.remove_labels || '').split(',').sort();
+    assertEq(
+      'accept-clears-question-too-remove-labels',
+      removed.join(','),
+      ['handoff::done', 'handoff::question', 'status::impl'].sort().join(','),
+    );
+  }
+  assertTrue('accept-clears-question-too-done-gone', !items.get(123).labels.has('handoff::done'), Array.from(items.get(123).labels).join(','));
+  assertTrue('accept-clears-question-too-question-gone', !items.get(123).labels.has('handoff::question'), Array.from(items.get(123).labels).join(','));
+  assertTrue('accept-clears-question-too-now-review', items.get(123).labels.has('status::review'), Array.from(items.get(123).labels).join(','));
+
+  // =====================================================================
+  // 3d. #567: a bare label_remove of handoff::question is still refused for
+  // a non-Architect role — both legs: the structural-family guard (any
+  // caller) and the ARCHITECT_ONLY_TOOLS permission layer (a non-Architect
+  // role specifically), so there is no path around the coupled removal
+  // above.
+  // =====================================================================
+  const questionRemoveDeniedForCoder = policy.checkToolPermission('coder', 'label_remove', { iid: 41, label: 'handoff::question' });
+  assertTrue(
+    'label-remove-handoff-question-denied-non-architect',
+    questionRemoveDeniedForCoder.ok === false,
+    JSON.stringify(questionRemoveDeniedForCoder),
+  );
+  requestLog.length = 0;
+  const questionRemoveViaTool = await labelRemove.handler({ iid: 41, label: 'handoff::question' });
+  assertTrue('label-remove-handoff-question-structural-refused', questionRemoveViaTool.isError === true, JSON.stringify(questionRemoveViaTool));
+  assertEq('label-remove-handoff-question-no-put-sent', requestsMatching('PUT', /\/issues\/41$/).length, 0);
 
   // =====================================================================
   // 4. item_unblock refused with an open internal dependency.
@@ -1140,6 +1468,7 @@ async function main() {
     'repo::agent-core',
     'blocked',
     'handoff::done',
+    'handoff::question', // #567
     'review::approved',
     'qa::passed',
   ];
@@ -1742,7 +2071,17 @@ async function main() {
       'internal dependency closed removes blocked AND posts a durable resolvedBy note, depends-on left untouched; ' +
       'rework r1 (#423): the explicit-intent path\'s own documented FAILURE WINDOW — the resolvedBy note posts, ' +
       'the following blocked-label PUT is then forced to fail, and the refusal names the note that already ' +
-      'landed while blocked stays present)\n',
+      'landed while blocked stays present; agent-core Task #567: handoff_signal\'s widened "kind" argument ' +
+      '("question" adds handoff::question, one PUT, idempotent, an unrecognized kind refused before any GitLab ' +
+      'call), status_transition\'s unconditional coupled removal of handoff::question on BOTH of its legitimate ' +
+      'next moves (into the park, into the next dispatch), handoff_accept\'s own unconditional clear of the same ' +
+      'label closing the composed case status_transition cannot reach on its own, and a bare label_remove of ' +
+      'handoff::question still refused both structurally and for a non-Architect role via the permission layer; ' +
+      'agent-core Task #568: handoff_signal ALSO writes one add_spent_time timelog, attributed to the calling ' +
+      'role, on the "just added the label" branch only (idempotent re-signal sends neither PUT nor POST) — an ' +
+      'open dispatches[] window for this role (one POST, duration carries an explicit "s" suffix), no open ' +
+      'window for this role (spentTime.attempted:false, no POST, handoff still succeeds), and the POST itself ' +
+      'failing (spentTime.failed:true, label still lands, nothing retried or rolled back))\n',
   );
 }
 

@@ -170,20 +170,31 @@
  * never a stack trace, never a silent partial registry. This is
  * deliberately the ONLY configuration this skeleton itself understands FOR
  * TOOL DISCOVERY; a GitLab-specific settings file (credentials, project id,
- * label vocabulary) is out of this Task's scope by its own "Out of scope"
- * section and belongs to the tool modules that will need it, not to the
- * transport skeleton — narrowed by #335's own exception, immediately below:
+ * label vocabulary) belongs to the tool modules that need it, not to the
+ * transport skeleton — narrowed by TWO exceptions, both immediately below:
  * this file DOES build one real GitLab client of its own, via `context.cjs`,
  * but only for `mr_thread_resolve`'s own-thread-authorship check
  * (`resolveThreadAuthorRoleContext`), never for tool discovery or startup
- * itself. That is a permission-gate concern (like `policy.cjs`, required
- * here since #334), not a second competing tool-connectivity convention.
+ * itself — that is a permission-gate concern (like `policy.cjs`, required
+ * here since #334), not a second competing tool-connectivity convention. AND
+ * (Task #565, made mandatory by Task #578) `main()` below ALSO calls
+ * `context.cjs`'s own `loadAndCacheProjectConfig()` once, at startup, so a
+ * missing OR present-but-invalid project config file fails the process the
+ * same way a bad tools directory does — see that function's own header for
+ * the two decisions it implements (absent fatal, invalid fatal) and
+ * MCP_GITLAB_PROJECT_CONFIG's own meaning.
  *
- * STATELESS BY DESIGN. Nothing is cached between calls in this file —
- * every "tools/call" is handled independently, with no session state
- * carried over from the previous one. Restarting this process is always a
- * valid recovery from any wedged state; a future GitLab-specific tool
- * module MAY cache something scoped to its own process lifetime (e.g. a
+ * STATELESS BY DESIGN, WITH ONE PROCESS-LIFETIME EXCEPTION (#565). Nothing
+ * is cached between "tools/call" REQUESTS in this file — every call is
+ * handled independently, with no per-call session state carried over from
+ * the previous one. Restarting this process is always a valid recovery from
+ * any wedged state. The one deliberate exception is the STARTUP-TIME project
+ * config load above: `context.cjs` caches it for this process's whole
+ * lifetime (never re-read mid-run), by design — it is bootstrap
+ * configuration, not call state, exactly like the tool registry `loadTools()`
+ * builds once in this same function and never rebuilds. A future
+ * GitLab-specific tool module MAY cache something scoped to its own process
+ * lifetime (e.g. a
  * work-item type id looked up once per run), but that is that module's own
  * decision, never this file's.
  *
@@ -740,6 +751,22 @@ function main() {
     : path.join(__dirname, 'tools');
 
   const registry = loadTools(toolsDir);
+
+  // Task #565, made mandatory by Task #578 — this project's own
+  // machine-readable config file (MCP_GITLAB_PROJECT_CONFIG) is loaded and
+  // validated exactly ONCE here, before the server ever answers a
+  // "tools/call" — never per-call, and never lazily on a tool's own first
+  // use. Absent is now FATAL, exactly like present-but-invalid: both are the
+  // SAME "missing or invalid configuration" fail-stop `loadTools()` above
+  // already applies — one stderr line naming exactly what is wrong, non-zero
+  // exit, never a partially-configured server left running. See
+  // context.cjs's own file header for the two decisions this call
+  // implements.
+  try {
+    ctxLib.loadAndCacheProjectConfig();
+  } catch (err) {
+    failStartup(err.message);
+  }
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
   rl.on('line', (line) => handleLine(registry, line));

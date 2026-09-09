@@ -490,6 +490,35 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = 'architect';
   process.env.MCP_GITLAB_PROJECT_ID = '1';
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // #577: branch_create's own name check now reads this project's own
+  // config (context.cjs's getProjectConfig()) for naming["extra-branches"].
+  // getProjectConfig() throws unless loadAndCacheProjectConfig() ran first
+  // — normally server.cjs's own main() does this before any "tools/call" is
+  // ever answered; this harness calls tool handlers directly (never through
+  // server.cjs), so it must do the same startup step itself. Since
+  // agent-core Task #578, an absent MCP_GITLAB_PROJECT_CONFIG is FATAL at
+  // that priming call, so this file — which is not about naming/config at
+  // all — now points it at a minimal config with "naming: {}" (no
+  // extra-branches key): behaviour for every case below stays exactly what
+  // it already was, since a config carrying no extra-branches key is the
+  // same no-widening baseline the absent-config path used to exercise.
+  const miscConfigPath = path.join(workDir, 'misc-project-config.json');
+  fs.writeFileSync(
+    miscConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'group/project',
+      projectId: 1,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = miscConfigPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
 
   async function callOk(label, fileName, args) {
     const tool = loadTool(fileName);

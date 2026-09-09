@@ -55,7 +55,8 @@ rule-naming override (`manifesto.md` §9). A bare "do it" is not one.
   group-level label. The Architect backfills a missing marker at the next tracker pass. **A Task's parent
   may only be an Issue** (never another Task, never a bare project), when there is one; most Tasks run
   standalone. No parent is set when the Task is independent work: a bug found outside a dispatch run, a
-  follow-up, a direct fix not nested in a larger effort.
+  direct fix not nested in a larger effort, or a §7 loose end that took the `follow-up` shape — never the
+  child-Task shape §7's own fork also allows, which is parented to its Issue like any other child.
 * **Label vocabulary is fixed and mechanical** — roles depend on the exact spellings.
   `tooling/provision-tracker.sh` creates it:
   * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`. A consumer MAY add its
@@ -188,10 +189,19 @@ against the table above and the handoff coupling below, without mutating anythin
 comment for exactly what it flags, including its treatment of an anonymized label event
 (`field-notes.md` §1).
 
-**Handoff (`handoff::done`).** An execution role signals a finished step by **ADDING** `handoff::done` to
-its own Task — never removing it, never touching any other label. The set of Tasks carrying it is the
-Architect's inbox. Acting on a handoff is a **single coupled action**: verify the work, then remove
-`handoff::done` AND advance `status::*` together. **`handoff::answered` is the same mechanic in reverse
+**Handoff (`handoff::done` and `handoff::question`).** An execution role signals
+the end of a dispatch in exactly one of two ways, both by **ADDING** a label to its own Task via the
+widened `handoff_signal` tool (`kind`, default `"done"`) — never removing either one, never touching
+any other label: `handoff::done` (`kind: "done"`) when the step finished, or `handoff::question`
+(`kind: "question"`) when it hit an ambiguity and is escalating instead (§11's own Escalation bullet —
+this is the sub-session's one tracker act there, replacing an earlier "stops, mutates nothing" text).
+The set of Tasks carrying either label is the Architect's inbox. Acting on either is a **single coupled
+action**: for `handoff::done`, verify the work, then remove it AND advance `status::*` together
+(`handoff_accept`). For `handoff::question`, the Architect's next move on the Task removes it in the
+SAME request, whichever move that turns out to be — into the park (`status::awaiting-answer`, if the
+ambiguity is real) or straight into the next dispatch (if it decides otherwise) — `status_transition`'s
+own coupled PUT clears it unconditionally either way, never a bare `label_remove` (structurally refused
+for the whole `handoff::` family regardless). **`handoff::answered` is the same mechanic in reverse
 for the park state** — set on an answer, read against `status::awaiting-answer`, removed only coupled
 with the resume (§11's comment-channel section has the full mechanic).
 
@@ -503,10 +513,35 @@ there.
 * `temp_md/`, `.claude/agent_config.md` and `.claude/secrets/` stay git-ignored; nothing under them is
   ever committed — verify before the first `git add .claude`. `temp_md/`'s surviving use is §11's durable
   run state, not a required staging step for creating work items.
-* **Follow-ups — a named case of direct creation.** A loose end surfaced mid-run (an out-of-scope
-  review/QA finding, something a Coder notices, a parked answer that turns out to be new scope, a
-  rework-cap breach whose fix belongs in a separate Task) is created immediately, no staged draft, under
-  four constraints:
+* **Loose ends — a fork of three shapes, decided at the moment one is found, never one shape by
+  default.** A loose end surfaced mid-run (an out-of-scope review/QA finding, something a Coder notices,
+  a parked answer that turns out to be new scope, a rework-cap breach whose fix belongs in a separate
+  Task) is created immediately, no staged draft — but *which* of three shapes it takes is answered by two
+  questions, in this order, not assumed:
+
+  **Q1 — would the closed parent Issue read as dishonestly closed if this stayed open?** Only reachable
+  when the source Task actually carries a parent Issue — a standalone Task has no Issue whose closure is
+  at stake, so it answers this "no" by construction and moves straight to Q2. Where a parent Issue
+  exists, the sharp line is **defect vs. not**: the answer is **yes** exactly when the loose end is a
+  defect the source Task's own run produced — an out-of-scope review/QA finding, a rework-cap breach —
+  because an Issue resolving while a defect it caused stays untracked against it is a false "resolved"
+  state, not merely an incomplete one. The answer is **no** for anything that is not such a defect — new
+  scope a parked answer turned out to be, an improvement a Coder merely noticed. A resolved Issue with
+  unstarted new scope sitting beside it is not dishonest; it correctly means the boxed step it named is
+  done.
+  * **Yes → an ordinary child Task of that Issue** — parented, milestoned, `status::backlog` like any
+    other Task, no marker label: it is not a `follow-up` at all. Nothing new is needed to keep the parent
+    open around it — the existing Parent-Issue Closure Sweep already holds an Issue open for as long as
+    any child, this one included, stays open.
+  * **No → Q2.**
+
+  **Q2 — does it fit in one Task?**
+  * **Yes → a `follow-up` Task**, under the four constraints below.
+  * **No → a new Issue** (`issue::backlog`, under the ordinary Issue creation authority above). Filing a
+    Task for work that does not fit one would misstate its own size the moment it is created; the new
+    Issue's own mechanics are a separate concern from this fork.
+
+  **`follow-up` Task constraints** (Q2's yes branch only):
   * a **marker label** (project's own spelling, `project_params.md`) so the set is filterable in one
     query;
   * **no milestone** — unscheduled by definition;
@@ -522,14 +557,23 @@ there.
   * **no invented label** — a follow-up needing a new `module::*`/`kind::*` is described in prose
     instead.
 
-  Its origin is named in its description as a plain `#N` reference, never a closing keyword (§6).
+  A `follow-up` Task and a new Issue (Q2's two branches) both name their origin in the description as a
+  plain `#N` reference, never a closing keyword (§6). A child Task (Q1's yes branch) needs no separate
+  origin marker — its `parent` field already records where it came from.
+  * **Worked example, one of each.** A Reviewer thread on a Task parented to an in-progress Issue finds a
+    genuine defect in a file the diff never touched, unrelated to the review round in front of it — Q1
+    is yes, so it becomes a child Task of that same Issue. A Coder on a standalone Task notices a small
+    naming inconsistency in a neighboring, untouched file — Q1 is no (no parent Issue in play), Q2 is
+    yes (a one-line rename) — a `follow-up` Task. A parked answer on a Task turns out to require a whole
+    new authentication flow spanning several Tasks of its own — Q1 is no (new scope, not a defect), Q2
+    is no (does not fit one Task) — a new Issue.
 * **Who creates one.** The execution role that found the loose end returns the finding in its final
-  message, exactly as it returns a question (§11), rather than creating the item itself; its own tracker
-  carve-out is `handoff::done` and nothing else (§3). "Created immediately" describes *when*, never *by
-  whom*.
+  message, exactly as it returns a question (§11), rather than creating the item itself, whichever of the
+  three shapes above it turns out to be; its own tracker carve-out is `handoff::done` and nothing else
+  (§3). "Created immediately" describes *when*, never *by whom*, and never *which shape*.
 * **Recorded at the source, collected later.** The originating Task's closing report (`task-close.md`)
-  records the follow-ups it produced — iids, or an explicit "none" — the same mechanic used for the
-  adoption-entry answer, so the knowledge is never re-derived afterward.
+  records the loose ends it produced — iids, which of the three shapes each took, or an explicit "none" —
+  the same mechanic used for the adoption-entry answer, so the knowledge is never re-derived afterward.
 * **A second named case of direct creation: bugs — two channels, by where found, not severity:**
   * **Found outside an active Task run** (after close, in production, or reported from a sibling
     project) is filed as an ordinary `kind::bug` Task (§2) under the ordinary creation authority above —
@@ -842,9 +886,17 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
 * **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA, the red-MR-pipeline fix loop §6 — each
   attempt counts as one round). Beyond that: park and escalate. A different cap is recorded in
   `workflow_overrides.md` §11.
-* **Escalation.** A sub-session hitting ambiguity STOPS, mutates nothing, and returns its question. The
-  Architect parks the Task and records the question via `park_ask` as a comment (below) — writing it is
-  the Architect's act; the execution role's own carve-out stays `handoff::done` and nothing else (§3).
+* **Escalation.** A sub-session hitting ambiguity STOPS, adds `handoff::question`
+  to its own Task via `handoff_signal` (`kind: "question"`) — its ONE tracker act for a STOP, mirroring
+  `handoff::done` for a finished step — and returns its question in its final message; it mutates nothing
+  else. The Architect parks the Task and records the question via `park_ask` as a comment (below),
+  removing `handoff::question` in the SAME request as the transition into `status::awaiting-answer`
+  (§3's coupled-removal rule) — writing the comment is the Architect's own act either way. If the
+  Architect instead decides the question does not name a genuine ambiguity, it dispatches onward without
+  parking at all — `status_transition`'s own coupled PUT clears `handoff::question` on that move too, so
+  the label never survives past whichever transition follows it. The execution role's own carve-out is
+  now `handoff::done` **or** `handoff::question` (§3) — never both in the same call, and never any other
+  label.
 * **The comment channel.** A parked Task's question and its answer are both durable comments on the
   Task — written by every park this section names (a sub-session escalation, a rework-cap breach, the
   readiness pre-pass's "not ready" case). One shape covers both directions, modelled on
@@ -931,8 +983,9 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   resumes the run from the parked stage automatically, with no re-invocation of the gate — the same for
   a rework-cap park.
 * **What ends a run:** the authorized work reaches its close; the user's reply is new scope or a changed
-  plan — the run ends, planning mode resumes, and the Architect first creates a follow-up (§7) naming
-  the scope so it is not lost; the user aborts explicitly; or the surfaced question is itself about
+  plan — the run ends, planning mode resumes, and the Architect first creates whichever of §7's shapes
+  the new scope calls for, naming it so it is not lost; the user aborts explicitly; or the surfaced
+  question is itself about
   scope, so any answer necessarily re-plans — the run ends the moment the question is asked, and says
   so. Ambiguity about which applies is resolved by asking (`manifesto.md` §3).
 * **Dispatch prompt language.** Agent-to-agent plumbing, not a `communication_language` surface
@@ -1176,8 +1229,8 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   it, `architect/SKILL.md` §1); the run continues.
 * **Nothing is silently dropped.** A Task whose dependencies never close within the run is reported as
   *not run*, by iid, with the dependency that held it.
-* **Follow-ups are reported once, at run end** — by iid and one-line subject, in the run's closing
-  report.
+* **Loose ends are reported once, at run end** — by iid, one-line subject, and which of §7's three
+  shapes each took, in the run's closing report.
 * **Channel loss is a defined stop, not an error to route around.** When a pre-dispatch or
   round-boundary `health` call (above) fails, or a live MCP call itself errors and does not recover on
   retry, the run halts (`field-notes.md` §6, §11). **Parking itself needs the very channel
@@ -1203,7 +1256,8 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
 * **Driving the checklist.** Run by hand, or end-to-end by **`/release-turnkey vX.Y.Z`** — the fourth
   human gate (§11) — which runs the named milestone's still-open work to completion first (phase 1, a
   milestone-wide run per §11), then this checklist unabbreviated as phase 2, but only when phase 1
-  finishes with nothing parked, nothing not-run, and no unresolved follow-up; otherwise it stops before
+  finishes with nothing parked, nothing not-run, and no unresolved loose end (any of §7's three shapes);
+  otherwise it stops before
   the checklist starts, cutting nothing. Its argument names an **open** milestone by shape (a version
   string, never a bare iid) — nonexistent or already-closed is a HALT; it never creates, reopens, or
   guesses a milestone.

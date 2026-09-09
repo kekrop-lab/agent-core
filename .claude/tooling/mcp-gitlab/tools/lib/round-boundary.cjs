@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
 /*
  * tools/lib/round-boundary.cjs — the shared "opening a round is a status
  * transition" mechanic (agent-core Task #558), wired into `status-

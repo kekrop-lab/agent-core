@@ -34,7 +34,21 @@
 #   repository's OWN rehearsal against a scratch copy of its own .mcp.json,
 #   never by an earlier, narrower case that always fed already-multi-line
 #   input. Fixed by comparing parsed VALUES (deepEqual) instead of
-#   serialized text.
+#   serialized text. The merge_js heredoc ITSELF stays agnostic about
+#   MCP_GITLAB_PROJECT_CONFIG's own default — it merely sets the key when its
+#   own "projectConfig" argument is non-empty, exactly like
+#   MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR — so Part C's own cases below
+#   test that pass-through directly, by argument, the same way #565's
+#   original oracle did.
+#
+#   Part D — the ONE-LINE default computation
+#   (`MCP_PROJECT_CONFIG="${MCP_PROJECT_CONFIG_ARG:-.claude/mcp-gitlab-config.json}"`,
+#   agent-core Task #578, decision 2) that sits BETWEEN the CLI flag parsing
+#   and Part C's own merge_js call in the real script: --mcp-project-config
+#   omitted resolves to the default path; given, it wins verbatim. This is
+#   the piece that actually makes MCP_GITLAB_PROJECT_CONFIG unconditional on
+#   every generated/refreshed entry — Part C alone, by construction, could
+#   never prove that, since it only ever sees whatever value it is handed.
 #
 # Deliberately does NOT invoke bootstrap.sh end-to-end (that is what a real
 # rehearsal on a throwaway consumer is for, not a fast per-commit oracle) —
@@ -227,6 +241,30 @@ node --check "$MERGE_JS_FILE" || {
   exit 1
 }
 
+# === Part D — the ONE-LINE MCP_PROJECT_CONFIG default computation
+# (agent-core Task #578, decision 2) =========================================
+PROJECT_CONFIG_DEFAULT_LINE_NO="$(grep -n -F 'MCP_PROJECT_CONFIG="${MCP_PROJECT_CONFIG_ARG:-.claude/mcp-gitlab-config.json}"' "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
+[ -n "$PROJECT_CONFIG_DEFAULT_LINE_NO" ] || {
+  echo "ERROR: could not locate the MCP_PROJECT_CONFIG default-computation line in $BOOTSTRAP_SH — has it been reshaped or the default value changed?" >&2
+  exit 1
+}
+PART_D_FILE="$WORK_DIR/part-d.sh"
+sed -n "${PROJECT_CONFIG_DEFAULT_LINE_NO}p" "$BOOTSTRAP_SH" > "$PART_D_FILE"
+
+# resolve_project_config <mcp-project-config-arg>
+# Runs the REAL extracted default-computation line and prints the resulting
+# MCP_PROJECT_CONFIG value — "" for the ARG models an omitted --mcp-project-config
+# flag (MCP_PROJECT_CONFIG_ARG's own shell default, set near bootstrap.sh's
+# own argument-parsing block).
+resolve_project_config() {
+  local arg="$1"
+  MCP_PROJECT_CONFIG_ARG="$arg" bash -c '
+    set -eu
+    . "'"$PART_D_FILE"'"
+    printf "%s" "$MCP_PROJECT_CONFIG"
+  '
+}
+
 # make_target <name> [mcp-json-content]
 # Builds a scratch target directory carrying the REAL, current policy.cjs at
 # .claude/tooling/mcp-gitlab/policy.cjs (so this oracle always tests against
@@ -248,17 +286,21 @@ make_target() {
   printf '%s' "$dir"
 }
 
-# run_merge <target-dir> <host> <project-id> <repo-label> <secrets-dir> <server-path> <coord-source>
+# run_merge <target-dir> <host> <project-id> <repo-label> <secrets-dir> <project-config> <server-path> <coord-source>
 # Runs the real extracted script against <target-dir>/.mcp.json. Prints
 # stdout+stderr; the run's exit code is left in $LAST_MERGE_EXIT_FILE (a
 # file, not a shell variable — every call site below captures this
 # function's own stdout via $(...), a subshell boundary a plain variable
 # assignment inside it would not survive, same reasoning as
 # tests/bootstrap-target-resolution.test.sh's run_arming_check()).
+# <project-config> (Task #565) sits between <secrets-dir> and <server-path>,
+# the exact positional slot wire_mcp_json's own invocation line in
+# bootstrap.sh passes $MCP_PROJECT_CONFIG_ARG at — every call site below was
+# updated in the SAME commit that inserted it there, never left stale.
 LAST_MERGE_EXIT_FILE="$WORK_DIR/last-merge-exit"
 run_merge() {
-  local dir="$1" host="$2" pid="$3" label="$4" secrets="$5" server_path="$6" coord="$7" out rc
-  out="$(node "$MERGE_JS_FILE" "$dir/.mcp.json" "$dir" "$host" "$pid" "$label" "$secrets" "$server_path" "$coord" 2>&1)" && rc=0 || rc=$?
+  local dir="$1" host="$2" pid="$3" label="$4" secrets="$5" project_config="$6" server_path="$7" coord="$8" out rc
+  out="$(node "$MERGE_JS_FILE" "$dir/.mcp.json" "$dir" "$host" "$pid" "$label" "$secrets" "$project_config" "$server_path" "$coord" 2>&1)" && rc=0 || rc=$?
   printf '%s' "$rc" > "$LAST_MERGE_EXIT_FILE"
   printf '%s' "$out"
 }
@@ -274,7 +316,7 @@ roles_in() {
 
 # --- Case: no determinable host/project id — SKIPPED, no file written -----
 T1="$(make_target no-coords)"
-OUT1="$(run_merge "$T1" "" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "none")"
+OUT1="$(run_merge "$T1" "" "" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "none")"
 assert_contains "no coords: reports SKIPPED" "SKIPPED" "$OUT1"
 assert_eq "no coords: exits 0 (a legitimate non-fatal outcome)" "0" "$(last_merge_exit)"
 if [ -f "$T1/.mcp.json" ]; then
@@ -284,7 +326,7 @@ fi
 # --- Case: policy.cjs missing entirely — SKIPPED, exits 0 ------------------
 T2="$WORK_DIR/target-no-policy"
 mkdir -p "$T2/.claude/tooling/mcp-gitlab"
-OUT2="$(run_merge "$T2" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT2="$(run_merge "$T2" "http://x" "1" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "policy.cjs missing: reports SKIPPED naming the load failure" "SKIPPED" "$OUT2"
 assert_eq "policy.cjs missing: exits 0 (not adopted yet is not a failure)" "0" "$(last_merge_exit)"
 
@@ -292,13 +334,13 @@ assert_eq "policy.cjs missing: exits 0 (not adopted yet is not a failure)" "0" "
 T3="$WORK_DIR/target-empty-roles"
 mkdir -p "$T3/.claude/tooling/mcp-gitlab"
 echo 'module.exports = { ROLES: [] };' > "$T3/.claude/tooling/mcp-gitlab/policy.cjs"
-OUT3="$(run_merge "$T3" "http://x" "1" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT3="$(run_merge "$T3" "http://x" "1" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "empty ROLES: reports SKIPPED" "SKIPPED" "$OUT3"
 assert_eq "empty ROLES: exits 0" "0" "$(last_merge_exit)"
 
 # --- Case: fresh creation — one entry per role, correct env, default path --
 T4="$(make_target fresh)"
-OUT4="$(run_merge "$T4" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT4="$(run_merge "$T4" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "fresh: reports created" "created with 7 role entries" "$OUT4"
 assert_contains "fresh: prints the two-pass NOT-yet-armed reminder" "NOT yet armed" "$OUT4"
 assert_eq "fresh: exits 0" "0" "$(last_merge_exit)"
@@ -315,7 +357,7 @@ assert_not_contains "fresh: no secrets dir set when none was given" "MCP_GITLAB_
 
 # --- Case: --mcp-server-path is honoured on a NEWLY created entry ----------
 T5="$(make_target fresh-custom-path)"
-run_merge "$T5" "http://localhost:8929" "3" "" "" "custom/path/server.cjs" "flags" >/dev/null
+run_merge "$T5" "http://localhost:8929" "3" "" "" "" "custom/path/server.cjs" "flags" >/dev/null
 CODER_ENTRY_5="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T5/.mcp.json")"
 assert_contains "custom server path: honoured on a fresh entry" '"custom/path/server.cjs"' "$CODER_ENTRY_5"
 
@@ -329,7 +371,7 @@ EXISTING_MCP='{
 }'
 T6="$(make_target merge)"
 printf '%s' "$EXISTING_MCP" > "$T6/.mcp.json"
-OUT6="$(run_merge "$T6" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT6="$(run_merge "$T6" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "merge: 6 created (coder already existed), 1 refreshed" "6 entries created, 1 existing entries refreshed" "$OUT6"
 OTHER_ENTRY_6="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["my-other-server"]))' "$T6/.mcp.json")"
 assert_eq "merge: unrelated entry survives byte-for-byte (as parsed values)" \
@@ -340,25 +382,59 @@ assert_contains "merge: existing entry's own args survive" '"custom/path/server.
 assert_contains "merge: existing entry's env IS refreshed to the new host" '"MCP_GITLAB_HOST":"http://localhost:8929"' "$CODER_ENTRY_6"
 assert_contains "merge: existing entry's env IS refreshed to the new project id" '"MCP_GITLAB_PROJECT_ID":"3"' "$CODER_ENTRY_6"
 
-# --- Case: --mcp-repo-label / --mcp-secrets-dir are set only when given,
-# and an unset override never DELETES a value already sitting there.
+# --- Case: --mcp-repo-label / --mcp-secrets-dir are set only when given, and
+# an unset override never DELETES a value already sitting there.
+# MCP_GITLAB_PROJECT_CONFIG is passed here by ARGUMENT (never through the
+# real CLI default), proving merge_js's own pass-through in isolation — see
+# Part D below for the real, unconditional default the bash wrapper supplies
+# when --mcp-project-config is genuinely omitted.
 T7="$(make_target repo-label)"
-run_merge "$T7" "http://localhost:8929" "3" "repo::demo" "custom-secrets-dir" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
+run_merge "$T7" "http://localhost:8929" "3" "repo::demo" "custom-secrets-dir" ".claude/mcp-gitlab-config.json" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CODER_ENTRY_7="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7/.mcp.json")"
 assert_contains "repo label: set on a fresh entry when given" '"MCP_GITLAB_REPO_LABEL":"repo::demo"' "$CODER_ENTRY_7"
 assert_contains "secrets dir: set on a fresh entry when given" '"MCP_GITLAB_SECRETS_DIR":"custom-secrets-dir"' "$CODER_ENTRY_7"
-# Re-run with BOTH overrides omitted — must not delete what run 1 just set.
-run_merge "$T7" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
+assert_contains "project config: set on a fresh entry when given by argument" '"MCP_GITLAB_PROJECT_CONFIG":".claude/mcp-gitlab-config.json"' "$CODER_ENTRY_7"
+# Re-run with repo-label/secrets-dir omitted — must not delete what run 1 just
+# set. project-config is passed again here (a real run always computes SOME
+# value via Part D, never an empty one — see Part D's own cases below for the
+# "omitted flag" shape) so this stays a same-value refresh, not a deletion
+# probe for this key.
+run_merge "$T7" "http://localhost:8929" "3" "" "" ".claude/mcp-gitlab-config.json" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CODER_ENTRY_7B="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7/.mcp.json")"
 assert_contains "repo label: an omitted override never deletes a value set earlier" '"MCP_GITLAB_REPO_LABEL":"repo::demo"' "$CODER_ENTRY_7B"
 assert_contains "secrets dir: an omitted override never deletes a value set earlier" '"MCP_GITLAB_SECRETS_DIR":"custom-secrets-dir"' "$CODER_ENTRY_7B"
+assert_contains "project config: stays set across a re-run" '"MCP_GITLAB_PROJECT_CONFIG":".claude/mcp-gitlab-config.json"' "$CODER_ENTRY_7B"
+# Fresh entry, merge_js itself handed an EMPTY project-config argument (never
+# reachable through the real CLI, which always computes a default via Part D
+# — this proves merge_js's own pass-through stays agnostic, the precondition
+# Part D's unconditional default relies on).
+T7C="$(make_target no-project-config)"
+run_merge "$T7C" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
+CODER_ENTRY_7C="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7C/.mcp.json")"
+assert_not_contains "project config: merge_js itself sets no key when handed an empty argument" "MCP_GITLAB_PROJECT_CONFIG" "$CODER_ENTRY_7C"
+
+# --- Part D's own cases: the default-computation line, standalone ----------
+assert_eq "project config default: --mcp-project-config omitted resolves to the seeded default path" \
+  ".claude/mcp-gitlab-config.json" "$(resolve_project_config "")"
+assert_eq "project config default: --mcp-project-config given wins verbatim" \
+  "custom/path/config.json" "$(resolve_project_config "custom/path/config.json")"
+
+# --- Composed proof: Part D's default feeds straight into Part C (merge_js)
+# — the actual, real shape a genuine bootstrap.sh run with NO
+# --mcp-project-config flag produces: MCP_GITLAB_PROJECT_CONFIG DOES appear,
+# defaulting to .claude/mcp-gitlab-config.json, on a FRESH entry.
+T7D="$(make_target project-config-real-default)"
+run_merge "$T7D" "http://localhost:8929" "3" "" "" "$(resolve_project_config "")" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
+CODER_ENTRY_7D="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).mcpServers["mcp-gitlab-coder"]))' "$T7D/.mcp.json")"
+assert_contains "project config: unconditional in a real run with no flag (agent-core Task #578)" \
+  '"MCP_GITLAB_PROJECT_CONFIG":".claude/mcp-gitlab-config.json"' "$CODER_ENTRY_7D"
 
 # --- Case: idempotent re-run — identical coordinates, second call reports
 # "already up to date (unchanged)" and does not touch the file again.
 T8="$(make_target idempotent)"
-run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
+run_merge "$T8" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags" >/dev/null
 CONTENT_AFTER_RUN1="$(cat "$T8/.mcp.json")"
-OUT8="$(run_merge "$T8" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT8="$(run_merge "$T8" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "idempotent: second identical run reports unchanged" "already up to date (unchanged)" "$OUT8"
 assert_not_contains "idempotent: second run's report does not repeat the two-pass reminder" "NOT yet armed" "$OUT8"
 if [ "$(cat "$T8/.mcp.json")" != "$CONTENT_AFTER_RUN1" ]; then
@@ -392,7 +468,7 @@ echo 'module.exports = { ROLES: ["coder"] };' > "$T9/.claude/tooling/mcp-gitlab/
 cp "$DEEP_EQUAL_SRC" "$T9/.claude/tooling/deep-equal.cjs"
 printf '%s' "$HAND_FORMATTED_MCP" > "$T9/.mcp.json"
 ORIGINAL_BYTES_T9="$(cat "$T9/.mcp.json")"
-OUT9="$(run_merge "$T9" "http://localhost:8929" "3" "" "" "tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT9="$(run_merge "$T9" "http://localhost:8929" "3" "" "" "" "tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "self-shaped .mcp.json: reports unchanged, not reformatted-as-updated" "already up to date (unchanged)" "$OUT9"
 assert_not_contains "self-shaped .mcp.json: must not claim entries were created/refreshed" "entries created" "$OUT9"
 if [ "$(cat "$T9/.mcp.json")" != "$ORIGINAL_BYTES_T9" ]; then
@@ -405,7 +481,7 @@ fi
 T10="$(make_target invalid-json)"
 printf '%s' '{not valid json' > "$T10/.mcp.json"
 ORIGINAL_T10="$(cat "$T10/.mcp.json")"
-OUT10="$(run_merge "$T10" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT10="$(run_merge "$T10" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "invalid JSON: refuses rather than overwriting" "refusing to overwrite" "$OUT10"
 assert_eq "invalid JSON: exits non-zero" "1" "$(last_merge_exit)"
 assert_eq "invalid JSON: file on disk is untouched" "$ORIGINAL_T10" "$(cat "$T10/.mcp.json")"
@@ -413,7 +489,7 @@ assert_eq "invalid JSON: file on disk is untouched" "$ORIGINAL_T10" "$(cat "$T10
 # --- Case: an existing .mcp.json that parses but is not a JSON object -------
 T11="$(make_target not-an-object)"
 printf '%s' '[1,2,3]' > "$T11/.mcp.json"
-OUT11="$(run_merge "$T11" "http://localhost:8929" "3" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
+OUT11="$(run_merge "$T11" "http://localhost:8929" "3" "" "" "" ".claude/tooling/mcp-gitlab/supervisor.cjs" "flags")"
 assert_contains "not an object: refuses rather than overwriting" "refusing to overwrite" "$OUT11"
 assert_eq "not an object: exits non-zero" "1" "$(last_merge_exit)"
 
@@ -424,4 +500,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused)"
+echo "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused + agent-core Task #578: the MCP_PROJECT_CONFIG default-computation line standalone (omitted -> .claude/mcp-gitlab-config.json, given -> wins verbatim) and composed with the real merge_js, proving MCP_GITLAB_PROJECT_CONFIG lands unconditionally on a fresh entry even with no --mcp-project-config flag at all)"

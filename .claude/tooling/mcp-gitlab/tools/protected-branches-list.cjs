@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branches-list.cjs — `protected_branches_list` (#430, child
  * of the #426 audit). Lists this project's protected-branch rules

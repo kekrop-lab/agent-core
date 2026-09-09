@@ -17,6 +17,16 @@ Desktop.ini
 /.claude/agent_config.md
 /.claude/settings.local.json
 /temp_md/
+### This repository's own filled project config (agent-core Task #578) —
+### TEMPORARY: MCP_GITLAB_PROJECT_CONFIG is now wired unconditionally into
+### every .mcp.json entry (bootstrap.sh, decision 2), but this specific file
+### cannot be TRACKED yet: the vendored, v2.0.17-pinned
+### tooling/instructions-drift.sh would report it as an orphan file under
+### .claude/ (the source-side fix, is_project_owned(), lands only at the
+### next deliberate self-re-vendor to v2.1.0). Remove this entry at that
+### self-re-vendor, once the fixed drift guard has landed here — from then
+### on this file is committed like it is in any other consumer.
+/.claude/mcp-gitlab-config.json
 
 ### Per-agent GitLab role tokens (PATs) — NEVER commit ###
 /.claude/secrets/
@@ -56,3 +66,14 @@ report.*.json
 ### a bypass of it. Git-ignored on purpose — it must never reach a consumer
 ### or the vendored tree, exactly like the transcripts these scripts read ###
 /custom_scripts/
+
+### One-shot report-gap inventory output (Task #581) — the default `--out`
+### of `tooling/inventory-report-gaps.cjs`, a repeatable sweep, not durable
+### state; its consumers (the repair runs recorded in
+### docs/dispatch-windows-token-split-repair-run.md and
+### docs/group-unrepairable-reports-deletion-run.md) have already finished,
+### and keeping raw run output committed in the working tree is exactly what
+### field-notes.md §13 forbids. Regenerate on demand with
+### `node tooling/inventory-report-gaps.cjs` ###
+/report-gap-inventory.json
+/report-gap-inventory-group.json

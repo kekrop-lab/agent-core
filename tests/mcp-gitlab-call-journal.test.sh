@@ -58,6 +58,28 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-call-journal-test.$$)"
 [ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# agent-core Task #578: MCP_GITLAB_PROJECT_CONFIG is now mandatory for the
+# REAL server.cjs subprocess §2 below drives. This file is not about
+# project-config behaviour at all, so a single minimal, valid fixture is
+# exported here, once, for the whole file (§1 is pure in-process
+# call-journal.cjs logic and never spawns a server at all, so it is
+# unaffected either way).
+PROJECT_CONFIG_FIXTURE="$WORK_DIR/project-config.json"
+cat > "$PROJECT_CONFIG_FIXTURE" <<'EOF'
+{
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://example.invalid",
+  "projectPath": "group/project",
+  "projectId": 1,
+  "defaultBranch": "main",
+  "labels": { "repo": "repo::example" },
+  "roles": {},
+  "naming": {}
+}
+EOF
+MCP_GITLAB_PROJECT_CONFIG="$PROJECT_CONFIG_FIXTURE"
+export MCP_GITLAB_PROJECT_CONFIG
+
 # =====================================================================
 # 1. Unit level — call-journal.cjs directly.
 # =====================================================================

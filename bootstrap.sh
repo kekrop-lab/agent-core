@@ -199,9 +199,12 @@
 #      own, unrelated MCP server) survives untouched, and for an entry that
 #      already exists under one of OUR names, only its env's
 #      MCP_GITLAB_HOST/MCP_GITLAB_PROJECT_ID/MCP_GITLAB_ROLE keys (plus
-#      MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR when a --mcp-repo-label/
-#      --mcp-secrets-dir override is given) are refreshed to the coordinates
-#      just resolved — its own `command`/`args` are left exactly as they
+#      MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR when a
+#      --mcp-repo-label/--mcp-secrets-dir override is given, and
+#      MCP_GITLAB_PROJECT_CONFIG ALWAYS — defaulting to
+#      .claude/mcp-gitlab-config.json when --mcp-project-config is not given,
+#      agent-core Task #578's "no opt-out" decision) are refreshed to the
+#      coordinates just resolved — its own `command`/`args` are left exactly as they
 #      already are, never rewritten on a later run. This is deliberate, not an
 #      oversight: it is what lets THIS repository's OWN .mcp.json (source-tree
 #      path, no `.claude/` prefix — the one deliberate case a consumer never
@@ -233,7 +236,7 @@
 #                [--source <agent-core-repo-path>] [--source-url <url>] \
 #                [--mcp-host <url> --mcp-project-id <n>] \
 #                [--mcp-repo-label <repo::name>] [--mcp-secrets-dir <path>] \
-#                [--mcp-server-path <path>]
+#                [--mcp-project-config <path>] [--mcp-server-path <path>]
 #
 #   --target   Path to the consumer repository's working copy (its .claude/
 #              directory is created/updated in place; the root CLAUDE.md is
@@ -300,6 +303,22 @@
 #              never set or touched at all; the default already resolves
 #              correctly for the ordinary layout, in the main checkout and in
 #              a worktree alike (project_params.md §3).
+#   --mcp-project-config  OPTIONAL, and only for a NON-DEFAULT path. Sets
+#              MCP_GITLAB_PROJECT_CONFIG on every generated entry — the path
+#              to this project's own machine-readable config file
+#              (policy.cjs's PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired
+#              at server startup by context.cjs's loadAndCacheProjectConfig(),
+#              agent-core Task #565). Since Task #578, this variable is set
+#              UNCONDITIONALLY on every generated/refreshed entry, flag or no
+#              flag: omitted, it defaults to `.claude/mcp-gitlab-config.json`
+#              (the same path step 5 below seeds from its own template) —
+#              never left unset the way an omitted --mcp-repo-label/
+#              --mcp-secrets-dir is. Absent OR present-but-still-`<...>`-form
+#              is FATAL at every server's own startup (context.cjs's own file
+#              header) — this flag exists only to point at a path other than
+#              the default, never to opt back OUT of wiring the variable at
+#              all; there is no opt-out (this Task's own "Decided by the
+#              Architect" list).
 #   --mcp-server-path  OPTIONAL. The `args[0]` path baked into a NEWLY CREATED
 #              .mcp.json entry only — never rewritten on an entry that already
 #              exists (see step 6 above). Defaults to
@@ -346,6 +365,7 @@ MCP_HOST_ARG=""
 MCP_PROJECT_ID_ARG=""
 MCP_REPO_LABEL_ARG=""
 MCP_SECRETS_DIR_ARG=""
+MCP_PROJECT_CONFIG_ARG=""
 MCP_SERVER_PATH_ARG=""
 
 while [ $# -gt 0 ]; do
@@ -359,6 +379,7 @@ while [ $# -gt 0 ]; do
     --mcp-project-id) MCP_PROJECT_ID_ARG="$2"; shift 2 ;;
     --mcp-repo-label) MCP_REPO_LABEL_ARG="$2"; shift 2 ;;
     --mcp-secrets-dir) MCP_SECRETS_DIR_ARG="$2"; shift 2 ;;
+    --mcp-project-config) MCP_PROJECT_CONFIG_ARG="$2"; shift 2 ;;
     --mcp-server-path) MCP_SERVER_PATH_ARG="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -2787,6 +2808,23 @@ seed_project_file ".claude/templates/project_params.md" ".claude/project_params.
   'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
 seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
   'ships filled for a project WITH modules — if this one has none, say so in its one-line §0 override'
+# .claude/mcp-gitlab-config.json (Task #565, mandatory since Task #578) —
+# policy.cjs's own PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired at server
+# startup by context.cjs's loadAndCacheProjectConfig(). Ships blank (every
+# value in `<...>` placeholder form); seed_project_file()'s own header-strip
+# logic already handles a `.json` template correctly — header_for()'s
+# DEFAULT case stamps every vendored file it does not special-case (JSON
+# included, same as the two `schemas/*.json` files this repository already
+# vendors) with the `<!-- VENDORED ... -->` HTML-comment line, which this
+# function strips on seeding — leaving a clean, parseable JSON file behind.
+# Since Task #578, step 6 below wires MCP_GITLAB_PROJECT_CONFIG onto every
+# `.mcp.json` server entry UNCONDITIONALLY, defaulting to this exact path —
+# so a still-blank, unfilled seed is no longer inert: the very next server
+# startup fails loudly at the first `<...>` placeholder it reads
+# (policy.cjs's validateProjectConfig, a type/shape mismatch), naming the
+# offending field. Fill it in BEFORE that next startup, never after.
+seed_project_file ".claude/templates/mcp-gitlab-config.json" ".claude/mcp-gitlab-config.json" \
+  'ships blank (every value in <...> placeholder form) — FILL IT IN NOW: bootstrap.sh wires MCP_GITLAB_PROJECT_CONFIG onto every .mcp.json entry unconditionally (agent-core Task #578), so a server started against this still-blank file refuses to start until every placeholder is replaced'
 # .worktreeinclude (root, not under .claude/ — Task #400): a worktree gets no
 # git-ignored files from `git worktree add` (tracked content only), so a role
 # dispatched into one silently loses .claude/agent_config.md and falls back to
@@ -3032,6 +3070,15 @@ elif [ -f "$TARGET/.claude/project_params.md" ]; then
 fi
 
 MCP_SERVER_PATH="${MCP_SERVER_PATH_ARG:-.claude/tooling/mcp-gitlab/supervisor.cjs}"
+# agent-core Task #578, decision 2: MCP_GITLAB_PROJECT_CONFIG is set on
+# every generated/refreshed .mcp.json entry UNCONDITIONALLY, defaulting to
+# .claude/mcp-gitlab-config.json (the same path step 5 above seeds from its
+# own template) when --mcp-project-config was not given — never left unset
+# the way an omitted --mcp-repo-label/--mcp-secrets-dir still is. This is
+# what makes context.cjs's own "absent is fatal" fail-stop actually fire
+# with the precise placeholder-field message after a re-vendor, instead of
+# the vaguer "variable not set" one.
+MCP_PROJECT_CONFIG="${MCP_PROJECT_CONFIG_ARG:-.claude/mcp-gitlab-config.json}"
 
 wire_mcp_json() {
   local mcp_abs="$TARGET/.mcp.json"
@@ -3048,8 +3095,9 @@ const host = process.argv[4] || '';
 const projectId = process.argv[5] || '';
 const repoLabel = process.argv[6] || '';
 const secretsDir = process.argv[7] || '';
-const serverPath = process.argv[8];
-const coordSource = process.argv[9];
+const projectConfig = process.argv[8] || '';
+const serverPath = process.argv[9];
+const coordSource = process.argv[10];
 
 if (!host || !projectId) {
   console.log(
@@ -3111,10 +3159,13 @@ if (!data.mcpServers || typeof data.mcpServers !== 'object' || Array.isArray(dat
 // server path, no .claude/ prefix) survive its own self-re-vendor
 // unweakened, with no special case. The env coordinate keys are the part
 // that IS always kept current: MCP_GITLAB_HOST/MCP_GITLAB_PROJECT_ID/
-// MCP_GITLAB_ROLE on every run (new or existing entry alike), plus
-// MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR only when this run was given a
-// value for them — an unset override never deletes a value already sitting
-// there from an earlier run or a consumer's own edit.
+// MCP_GITLAB_ROLE/MCP_GITLAB_PROJECT_CONFIG on every run (new or existing
+// entry alike — MCP_GITLAB_PROJECT_CONFIG unconditionally since agent-core
+// Task #578, the bash caller having already defaulted it to
+// .claude/mcp-gitlab-config.json when --mcp-project-config was not given),
+// plus MCP_GITLAB_REPO_LABEL/MCP_GITLAB_SECRETS_DIR only when this run was
+// given a value for them — an unset override never deletes a value already
+// sitting there from an earlier run or a consumer's own edit.
 let created = 0;
 let refreshed = 0;
 for (const role of ROLES) {
@@ -3133,6 +3184,7 @@ for (const role of ROLES) {
   entry.env.MCP_GITLAB_ROLE = role;
   if (repoLabel) entry.env.MCP_GITLAB_REPO_LABEL = repoLabel;
   if (secretsDir) entry.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  if (projectConfig) entry.env.MCP_GITLAB_PROJECT_CONFIG = projectConfig;
   if (!isNew && JSON.stringify(entry.env) !== envBefore) refreshed++;
 }
 
@@ -3204,7 +3256,7 @@ console.log(
     '/sync-instructions) so gitlab-fence.cjs reads it from git HEAD. See docs/mcp-gitlab.md.',
 );
 MCP_NODE_EOF
-  node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE"
+  node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_PROJECT_CONFIG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE"
   rm -f "$mcp_merge_js"
 }
 

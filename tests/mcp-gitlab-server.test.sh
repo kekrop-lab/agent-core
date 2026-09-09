@@ -113,6 +113,31 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-server-test.$$)"
 [ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# agent-core Task #578: MCP_GITLAB_PROJECT_CONFIG is now mandatory — a real
+# server.cjs subprocess refuses to start without one. This file is not
+# about project-config behaviour at all (that is
+# tests/mcp-gitlab-project-config.test.sh's own job), so a single minimal,
+# valid fixture is exported here, once, for every scenario in this file that
+# expects the server to actually start (Scenarios 2/3 below, which test a
+# missing/invalid TOOLS directory, fail in loadTools() before server.cjs's
+# main() ever reaches the project-config check — see that function's own
+# ordering — so they are unaffected either way).
+PROJECT_CONFIG_FIXTURE="$WORK_DIR/project-config.json"
+cat > "$PROJECT_CONFIG_FIXTURE" <<'EOF'
+{
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://example.invalid",
+  "projectPath": "group/project",
+  "projectId": 1,
+  "defaultBranch": "main",
+  "labels": { "repo": "repo::example" },
+  "roles": {},
+  "naming": {}
+}
+EOF
+MCP_GITLAB_PROJECT_CONFIG="$PROJECT_CONFIG_FIXTURE"
+export MCP_GITLAB_PROJECT_CONFIG
+
 FAIL_COUNT=0
 FAILURES=""
 

@@ -98,9 +98,16 @@ function composeMrDescription({ why, refs } = {}) {
 // see policy.cjs's own header comment for the full list and ordering.
 // ---------------------------------------------------------------------------
 
-/** ok() when `branch` matches any pattern policy.cjs's validateBranchName accepts. */
-function validateSourceBranchName(branch) {
-  const result = policy.validateBranchName(branch);
+/**
+ * ok() when `branch` matches any pattern policy.cjs's validateBranchName
+ * accepts. `naming` (optional) is this project's own config `naming` object
+ * (context.cjs's getProjectConfig().naming) — passed straight through to
+ * validateBranchName, never re-derived here: this file stays pure/no-I-O
+ * (see file header), so the caller (mr-create.cjs) reads the project config
+ * and hands the resulting `naming` value in.
+ */
+function validateSourceBranchName(branch, naming) {
+  const result = policy.validateBranchName(branch, naming);
   if (result.ok) return ok('source-branch', { branch, matched: result.matched });
   return refuse('source-branch', result.reason, { branch });
 }

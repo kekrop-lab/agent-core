@@ -799,6 +799,23 @@ function applyDispatchEntryCorrection(report, seq, index, fields, reason) {
  * push the problem back onto an operator who may not be able to act on it
  * at all (a crashed session leaves nothing to re-dispatch and re-close).
  *
+ * DIAGNOSTIC, NOT ROUTINE, GOING FORWARD (agent-core Task #569). Before
+ * Task #569, a Task simply moving through its ordinary review/QA rounds
+ * could still reach `report_finalize` with an entry this function has to
+ * sweep — round-boundary auto-close only ever fired on the NEXT round's own
+ * opening, never on the LAST one, so a Task's own final dispatch window was
+ * routinely left for this sweep to bound. Since Task #569, `handoff-
+ * accept.cjs` itself resolves the real `handoff::done` signal instant and
+ * hands it to `autoCloseOpenWindowsForNewRound` at accept time — see that
+ * file's own header — so an entry STILL reaching this sweep, on a report
+ * finalized after this Task, means the ordinary accept path never ran for
+ * it at all (a Task closed via `outcome`/absorbed with no execution round,
+ * a crashed session, or a genuinely unreadable label-events feed) rather
+ * than the routine "nothing left to bound against" case this function was
+ * originally written for. `tools/lib/window-usability.cjs`'s own header
+ * carries the full re-derived account of what a mining consumer must still
+ * treat as unusable.
+ *
  * UPPER BOUND, NOT ZERO-LENGTH (agent-core Task #558, absorbing #556 —
  * superseding this function's OWN former "ended = entry.started" answer).
  * Under #558's design, a round's boundary is normally either the NEXT
@@ -863,25 +880,45 @@ function sweepOpenDispatchWindows(report) {
  * #555). Under this design a round's boundary is either a status
  * transition (`tools/lib/round-boundary.cjs`) or another
  * `report_append_dispatch` call for the SAME stage — whichever one opens
- * the next round closes whatever the previous one left open, honestly,
- * from THIS SERVER's own clock (#349's doctrine — `nowIso()` is the one
- * call site here, exactly as everywhere else in this module; never a
- * caller-supplied timestamp).
+ * the next round closes whatever the previous one left open, honestly.
+ *
+ * `endedOverride` (agent-core Task #569, optional — every existing caller
+ * before this Task, and `report-append-dispatch.cjs`'s own call site, still
+ * omit it and get EXACTLY the prior behaviour) — a caller-supplied `ended`
+ * value used INSTEAD of this function's own `nowIso()`, when it parses as an
+ * ISO8601 timestamp not earlier than the entry's own `started`. **This does
+ * NOT reopen #349's guarantee that `ended` is never caller input**: the one
+ * caller that ever actually passes a real value here is
+ * `tools/lib/round-boundary.cjs`'s `openRound`, fed in turn by
+ * `handoff-accept.cjs`'s own read of the Task's `resource_label_events`
+ * feed — GitLab's OWN immutable record of the instant the `handoff::done`
+ * signal actually landed, never a value any caller of THIS tool family
+ * composes or types in (see `handoff-accept.cjs`'s own header for the full
+ * account and why that read happens there, not scattered across every
+ * call site that can close a window). An override that fails to parse, or
+ * that would land before the entry's own `started`, is silently ignored
+ * for THAT entry and this function falls back to `nowIso()` for it exactly
+ * as before Task #569 — the genuinely-missing-signal case (no matching
+ * label event was ever found, or the read itself failed) stays honestly
+ * approximate rather than fabricating a value that cannot be trusted.
  *
  * A REAL MEASUREMENT, DELIBERATELY UNLIKE `sweepOpenDispatchWindows` ABOVE:
- * the previous round genuinely ended the instant the next one began, so
- * `ended` is stamped as NOW, never backdated to `started` (that would be a
- * false zero-length window) and never left for `finalizeUpperBound` to
- * mark as a guess (there is nothing guessed here — the next round's own
- * start IS this round's own end). The marker is `autoClosed: true` alone
- * (the same boolean `sweepOpenDispatchWindows` already uses — "closed
- * automatically, not via an explicit `report_patch_dispatch` call", never a
- * duration itself), WITHOUT `finalizeUpperBound`: a reader distinguishes
- * the two auto-close shapes exactly that way —
- * `autoClosed && !finalizeUpperBound` is a real, measured close (this
- * function, or an ordinary `report_patch_dispatch close:true`);
- * `autoClosed && finalizeUpperBound` is a guess made because there was no
- * next round left to measure against (`sweepOpenDispatchWindows`).
+ * the previous round genuinely ended at the stamped `ended` (the signal
+ * instant when `endedOverride` supplied it, the instant this call itself
+ * ran otherwise), never backdated to `started` (that would be a false
+ * zero-length window) and never left for `finalizeUpperBound` to mark as a
+ * guess (there is nothing guessed here in the ordinary, `endedOverride`
+ * case — see the module header's own restatement of `autoClosed`/
+ * `finalizeUpperBound` as diagnostic, post-#569, rather than routine). The
+ * marker is `autoClosed: true` alone (the same boolean
+ * `sweepOpenDispatchWindows` already uses — "closed automatically, not via
+ * an explicit `report_patch_dispatch` call", never a duration itself),
+ * WITHOUT `finalizeUpperBound`: a reader distinguishes the two auto-close
+ * shapes exactly that way — `autoClosed && !finalizeUpperBound` is a real,
+ * measured close (this function, or an ordinary `report_patch_dispatch
+ * close:true`); `autoClosed && finalizeUpperBound` is a guess made because
+ * there was no next round left to measure against
+ * (`sweepOpenDispatchWindows`).
  *
  * Returns a NEW `{dispatches, closedSeqs}` pair — never mutates the
  * caller's array/entries in place, same discipline as every sibling
@@ -891,13 +928,17 @@ function sweepOpenDispatchWindows(report) {
  * is a safety net, not the primary closing mechanism, which stays
  * `report_patch_dispatch`'s own job unchanged.
  */
-function autoCloseOpenWindowsForNewRound(dispatches) {
+function autoCloseOpenWindowsForNewRound(dispatches, endedOverride) {
   const list = Array.isArray(dispatches) ? dispatches : [];
   const closedSeqs = [];
+  const overrideMs = typeof endedOverride === 'string' ? Date.parse(endedOverride) : NaN;
+  const overrideUsable = typeof endedOverride === 'string' && endedOverride.trim() !== '' && !Number.isNaN(overrideMs);
   const closed = list.map((d) => {
     if (d.ended !== undefined && d.ended !== null) return d;
     closedSeqs.push(d.seq);
-    return Object.assign({}, d, { ended: nowIso(), autoClosed: true });
+    const startedMs = Date.parse(d.started);
+    const canUseOverride = overrideUsable && !Number.isNaN(startedMs) && overrideMs >= startedMs;
+    return Object.assign({}, d, { ended: canUseOverride ? endedOverride : nowIso(), autoClosed: true });
   });
   return { dispatches: closed, closedSeqs };
 }
@@ -1650,14 +1691,76 @@ function applyMinedFieldsCorrection(report, fields, reason, outcomeCorrection) {
  * growing — is shared via `appendCorrectionEntry` above, never duplicated.
  *
  * `fields` here is validated by `validateAuthoredTextCorrection` — an
- * object naming at least one of `adoptionEntryText`/`followUpsText`, each
- * present value a non-empty string (the identical shape `report_finalize`
- * already requires of both at close time). There is no `outcome`-shaped
- * second argument here: `outcome` is a mined-adjacent decision field
- * (`validateOutcome`'s own header), not authored prose, and stays exactly
- * where it already lives, in `applyMinedFieldsCorrection`.
+ * object naming at least one of `adoptionEntryText`/`followUpsText`/
+ * `followUps`, each present value checked against ITS OWN shape (a
+ * non-empty string for the first two — the identical requirement
+ * `report_finalize` already applies at close time — an array of
+ * `{iid, shape}` for `followUps`, via `validateFollowUpsValue`). There is no
+ * `outcome`-shaped second argument here: `outcome` is a mined-adjacent
+ * decision field (`validateOutcome`'s own header), not authored prose, and
+ * stays exactly where it already lives, in `applyMinedFieldsCorrection`.
+ *
+ * `followUps` (agent-core Task #575) joins THIS tool rather than growing a
+ * dedicated one of its own — a deliberate answer to that Task's own "same
+ * correction tool or its own?" question. The AUTHORED/MINED split this
+ * file's own header already draws is about WHO writes a field and WHY, not
+ * about whether the value happens to be a string: `followUps` is exactly as
+ * authored as `followUpsText` is (the Architect decides both, once, at close
+ * time, from knowledge that exists afterwards) — it is that field's
+ * structured sibling, answering WHICH tails exist where `followUpsText`
+ * answers WHY. Splitting it into a third tool over a type difference alone
+ * (array vs. string) would multiply tools for a distinction this
+ * architecture does not otherwise care about; the per-field validator
+ * dispatch below (`validateFollowUpsValue` for `followUps`,
+ * `validateNonEmptyString` for its two string siblings) is the one place
+ * that type difference is actually handled, and the append-only correction
+ * MECHANISM (`appendCorrectionEntry`) stays shared unchanged.
  */
-const AUTHORED_TEXT_FIELDS = ['adoptionEntryText', 'followUpsText'];
+const FOLLOW_UP_SHAPES = ['task', 'issue'];
+
+/**
+ * `followUps` value validator (agent-core Task #575) — an array of
+ * `{iid, shape}`, `shape` one of `FOLLOW_UP_SHAPES`. Shared by
+ * `report-finalize.cjs` (a fresh write) and `validateAuthoredTextCorrection`
+ * below (a post-finalize repair) so the shape is checked in exactly one
+ * place either way. Refuses, never coerces — the same "reject a wrong shape
+ * outright" discipline every other validator in this file already follows.
+ */
+function validateFollowUpsValue(value, label) {
+  const fieldLabel = label || 'followUps';
+  if (!Array.isArray(value)) {
+    return refuse('authored-follow-ups-value', `${fieldLabel} must be an array of {iid, shape} objects — got ${JSON.stringify(value)}`, { value });
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const entry = value[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return refuse('authored-follow-ups-entry', `${fieldLabel}[${i}] must be an object {iid, shape} — got ${JSON.stringify(entry)}`, { index: i, entry });
+    }
+    const unknown = Object.keys(entry).filter((k) => k !== 'iid' && k !== 'shape');
+    if (unknown.length > 0) {
+      return refuse(
+        'authored-follow-ups-entry-unknown-key',
+        `${fieldLabel}[${i}] carries unrecognized key(s) ${JSON.stringify(unknown)} — allowed: ["iid", "shape"]`,
+        { index: i, unknown },
+      );
+    }
+    if (!Number.isInteger(entry.iid) || entry.iid < 1) {
+      return refuse('authored-follow-ups-entry-iid', `${fieldLabel}[${i}].iid must be a positive integer — got ${JSON.stringify(entry.iid)}`, {
+        index: i,
+        iid: entry.iid,
+      });
+    }
+    if (!FOLLOW_UP_SHAPES.includes(entry.shape)) {
+      return refuse(
+        'authored-follow-ups-entry-shape',
+        `${fieldLabel}[${i}].shape must be one of ${JSON.stringify(FOLLOW_UP_SHAPES)} — got ${JSON.stringify(entry.shape)}`,
+        { index: i, shape: entry.shape },
+      );
+    }
+  }
+  return ok('authored-follow-ups-value', { value });
+}
+const AUTHORED_TEXT_FIELDS = ['adoptionEntryText', 'followUpsText', 'followUps'];
 
 function validateAuthoredTextCorrection(fields) {
   if (fields === undefined || fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
@@ -1685,7 +1788,10 @@ function validateAuthoredTextCorrection(fields) {
   }
   for (const key of AUTHORED_TEXT_FIELDS) {
     if (fields[key] === undefined) continue;
-    const r = validateNonEmptyString('authored-text-value', fields[key], key);
+    // Task #575: `followUps` is the one field in this set whose shape is not
+    // a non-empty string — dispatched to its own validator; its two string
+    // siblings keep the original check unchanged.
+    const r = key === 'followUps' ? validateFollowUpsValue(fields[key], key) : validateNonEmptyString('authored-text-value', fields[key], key);
     if (!r.ok) return r;
   }
   return ok('authored-text-fields', {});
@@ -2421,6 +2527,8 @@ module.exports = {
   AUTHORED_TEXT_FIELDS,
   validateAuthoredTextCorrection,
   applyAuthoredTextCorrection,
+  FOLLOW_UP_SHAPES,
+  validateFollowUpsValue,
   validateBranchArgument,
   applyBranchCorrection,
   validateOutcome,

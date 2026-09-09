@@ -13,7 +13,8 @@ looks. (For an unpaused authorization of both dispatch and close together, use `
 
 Invoking it means, exactly: **"the Task reported ready is approved — close it."** It authorizes
 nothing else: not new work, not a release cut (that is its own decision, `architect/SKILL.md` §7). A
-follow-up Task the closing report names (`.claude/task-close.md`, "Follow-Ups Recording") is not an
+loose end the closing report names (`.claude/task-close.md`, "Follow-Ups Recording" — whichever of
+`.claude/workflow.md` §7's three shapes it took) is not an
 exception to that — it needed no authorization from this gate in the first place, because it was
 already created, immediately and under the Architect's ordinary creation authority
 (`.claude/workflow.md` §7), the moment the loose end surfaced during the run. This gate only covers the

@@ -159,6 +159,28 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-supervisor-test.$$)"
 [ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# agent-core Task #578: MCP_GITLAB_PROJECT_CONFIG is now mandatory for the
+# REAL server.cjs this file's own Scenario 1 drives through the supervisor
+# wrapper. This file is not about project-config behaviour at all, so a
+# single minimal, valid fixture is exported here, once — every crash/
+# heartbeat/logging scenario below drives a throwaway fixture-child.cjs
+# stand-in instead of the real server, so it is unaffected either way.
+PROJECT_CONFIG_FIXTURE="$WORK_DIR/project-config.json"
+cat > "$PROJECT_CONFIG_FIXTURE" <<'EOF'
+{
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://example.invalid",
+  "projectPath": "group/project",
+  "projectId": 1,
+  "defaultBranch": "main",
+  "labels": { "repo": "repo::example" },
+  "roles": {},
+  "naming": {}
+}
+EOF
+MCP_GITLAB_PROJECT_CONFIG="$PROJECT_CONFIG_FIXTURE"
+export MCP_GITLAB_PROJECT_CONFIG
+
 FAIL_COUNT=0
 
 # Node's own signal emulation on Windows does not deliver a real POSIX

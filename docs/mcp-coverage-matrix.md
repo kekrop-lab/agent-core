@@ -732,4 +732,5 @@ re-vendor, costs ~3.3-3.8% more than it did at the pre-epic baseline" describe t
 different, both legitimate, framings — isolated-cause vs. as-it-actually-ships. A release-notes line that
 reported only the first framing would read as an advertisement; this Task's own instructions asked for
 the second to be named plainly rather than left implied away, and it is: see the v2.0.0 release notes
-line this Task adds (`RELEASE_NOTES_v2.0.0.md`).
+line this Task added — recorded at the time in the since-retired `RELEASE_NOTES_v2.0.0.md` root file;
+release notes now live only in the GitLab Release object (Task #581).

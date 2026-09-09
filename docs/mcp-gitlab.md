@@ -44,12 +44,17 @@ git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/ins
 ```
 
 (`--mcp-host`/`--mcp-project-id` take no trailing `/api` on the host, matching `project_params.md` §1's
-own "GitLab host" row.) Two optional flags round out an entry's `env`: `--mcp-repo-label repo::<name>`
-(`project_params.md` §2/§7's `repo::*` marker) and `--mcp-secrets-dir <path>` (only needed to override
+own "GitLab host" row.) Three further flags round out an entry's `env`: `--mcp-repo-label repo::<name>`
+(`project_params.md` §2/§7's `repo::*` marker), `--mcp-secrets-dir <path>` (only needed to override
 the default `.claude/secrets/gitlab`, relative to the launching session's own project root — see "Where
-the server reads its PAT from" below). `--mcp-host` and `--mcp-project-id` are a pair: passing exactly
-one without the other is a usage error, since a host from one source paired with a project id from
-another is precisely the mismatched-coordinate guess this step exists to rule out.
+the server reads its PAT from" below), and `--mcp-project-config <path>` (the path to this project's own
+machine-readable config file — see "Project config file" below). Unlike the other two, `--mcp-project-config`
+is **not optional in what it wires**: since agent-core Task #578, `MCP_GITLAB_PROJECT_CONFIG` is set on
+every generated/refreshed entry UNCONDITIONALLY, defaulting to `.claude/mcp-gitlab-config.json` when the
+flag is omitted — the flag exists only to point at a different path, never to opt out of wiring the
+variable at all. `--mcp-host` and `--mcp-project-id` are
+a pair: passing exactly one without the other is a usage error, since a host from one source paired with
+a project id from another is precisely the mismatched-coordinate guess this step exists to rule out.
 
 **The flags are optional, not merely convenient.** Once a consumer's own `.claude/project_params.md` §1
 already has its "GitLab host" and "Numeric project id" rows filled past their `<...>` placeholder form,
@@ -84,9 +89,11 @@ check at the working tree instead reopens exactly the bypass just described.
 **An existing `.mcp.json` is MERGED, never clobbered — the same discipline `bootstrap.sh` already applies
 to a consumer's `.claude/settings.json`.** Any `mcpServers` entry NOT named `mcp-gitlab-<role>` — a
 consumer's own, unrelated MCP server — survives every re-run untouched. For an entry that already exists
-under one of these names, only its `env`'s `MCP_GITLAB_HOST`/`MCP_GITLAB_PROJECT_ID`/`MCP_GITLAB_ROLE`
-keys (plus `MCP_GITLAB_REPO_LABEL`/`MCP_GITLAB_SECRETS_DIR` when a `--mcp-repo-label`/`--mcp-secrets-dir`
-value was actually given on that run) are refreshed to the coordinates just resolved — its own
+under one of these names, only its `env`'s `MCP_GITLAB_HOST`/`MCP_GITLAB_PROJECT_ID`/`MCP_GITLAB_ROLE`/
+`MCP_GITLAB_PROJECT_CONFIG` keys (plus `MCP_GITLAB_REPO_LABEL`/`MCP_GITLAB_SECRETS_DIR` when a
+`--mcp-repo-label`/`--mcp-secrets-dir` value was actually given on that run) are refreshed to the
+coordinates just resolved — `MCP_GITLAB_PROJECT_CONFIG` unconditionally, since agent-core Task #578,
+defaulting to `.claude/mcp-gitlab-config.json` when `--mcp-project-config` was not given. Its own
 `command`/`args` are read once, at the moment the entry is first created, and never rewritten on any
 later run. This is what lets a consumer point a role's entry at a customized launch command and have it
 survive indefinitely, and it is also what lets THIS repository's OWN `.mcp.json` (source-tree path, no
@@ -170,6 +177,70 @@ accepts a role, or any other connection fact, as a parameter at all. Concretely:
   the exact file path — never a silent fall-through to a different role's credential that happens to sit
   in the same secrets directory. Physical presence of a stronger role's PAT file next to the declared
   role's own (missing) one changes nothing: only the declared role's own filename is ever read.
+
+## Project config file — `MCP_GITLAB_PROJECT_CONFIG` (Task #565, MANDATORY since Task #578)
+
+**Mandatory, no opt-out.** Alongside the connection facts above, a `.mcp.json` server entry carries a
+fifth env var, `MCP_GITLAB_PROJECT_CONFIG` — the path to this project's own machine-readable config file,
+read and validated by `policy.cjs`'s `loadProjectConfig()` against its own schema tag,
+`kekrop-mcp-gitlab-config/1` (`PROJECT_CONFIG_SCHEMA`/`validateProjectConfig`). `tooling/mcp-gitlab/
+context.cjs`'s `loadAndCacheProjectConfig()` loads and validates it exactly ONCE per process, called from
+`server.cjs`'s own `main()` before the server ever answers a `"tools/call"` — never per call, and never
+lazily on a tool's own first use; every later reader gets the same cached, validated value back through
+that same module's `getProjectConfig()`, never a fresh re-read.
+
+**agent-core Task #578 reversed Task #565's original doctrine.** That original decision — "absent is
+tolerated, never fatal" — was right when it was made: every consumer at the time ran with no config file
+at all, and a hard failure would have broken all of them on upgrade to buy nothing. It stopped being right
+the moment v2.1.0 gave the config its first real consumers (`#566`'s assignee derivation, `#577`'s
+`naming["extra-branches"]`): a consumer that upgrades past that release with no config wired gets a
+feature that looks installed and silently does nothing — worse than a server that simply refuses to
+start until the config is filled in. The two decisions now in force:
+
+1. **Absent is FATAL, exactly like invalid.** `MCP_GITLAB_PROJECT_CONFIG` unset (or blank), or naming a
+   file that does not exist, and `loadAndCacheProjectConfig()` throws — naming the env var, and (for the
+   genuinely-unset case) the default path (`.claude/mcp-gitlab-config.json`) a project's own `bootstrap.sh`
+   wiring uses. `server.cjs`'s `main()` turns that into the identical one-stderr-line-then-exit-1 startup
+   failure `loadTools()`'s own `failStartup` already uses for every other bootstrap precondition. **No
+   opt-out, no grace period, no warning-only mode** — the whole point is that a consumer cannot re-vendor
+   past this without noticing.
+2. **Present-but-invalid is fatal.** A config file that fails `loadProjectConfig`'s own
+   `validateProjectConfig` (unreadable, unparsable, or schema-invalid — a required string/number field
+   missing or the wrong shape, `roles`/`labels`/`naming` not objects, a malformed
+   `naming["extra-branches"]` regex source) means someone wrote one and got it wrong: the server fails
+   startup the same way, naming the offending field. **A freshly-seeded, still-blank template (every
+   field in `<...>` placeholder form) is exactly this case, not the absent one above** — since
+   `bootstrap.sh` now wires the env var onto every generated/refreshed entry unconditionally (below), a
+   consumer that has not yet filled the seeded template in gets this precise, field-level failure the
+   moment the next server starts, rather than staying silently unwired the way it used to.
+
+**What the file actually carries** (`policy.cjs`'s own `validateProjectConfig`): `schema` (must equal the
+tag above), `host`/`projectPath`/`defaultBranch` (non-empty strings), `projectId` (a positive integer),
+`labels` (an object), `roles` (an object — `role -> {username, patFile}`, the mapping the assignee work
+`#566`/`#577` needs), and `naming` (an object; its only currently-checked key is the OPTIONAL
+`naming["extra-branches"]` array `validateBranchName` already consults, #312). Nothing beyond shape is
+enforced — this loader is not itself a second copy of the label/identity vocabulary, only a
+machine-readable statement of it.
+
+**`bootstrap.sh` wires `MCP_GITLAB_PROJECT_CONFIG` UNCONDITIONALLY, on every generated/refreshed entry, no
+flag required.** Omitted, `--mcp-project-config` defaults to `.claude/mcp-gitlab-config.json` — the same
+path `seed_project_file()` seeds the blank template to — so after a re-vendor the variable ALWAYS points
+at the seeded file, whatever state it is in: filled, it loads cleanly; still blank, the "invalid" fail-stop
+above fires with the precise placeholder-field message instead of a vaguer "no variable set" one. The flag
+still exists, for a non-default path, exactly like `--mcp-repo-label`/`--mcp-secrets-dir` — but omitting it
+no longer means "don't wire this at all" the way it used to.
+
+**This repository's own state, honestly, right now:** `.mcp.json` carries `MCP_GITLAB_PROJECT_CONFIG:
+".claude/mcp-gitlab-config.json"` on all seven role entries (wired directly in the same MR that reversed
+the doctrine — this repository runs its own MCP servers from `tooling/`, the source tree, so it could not
+merge this Task without also wiring itself, `AGENTS.md` Part 2 §1). The FILE itself
+(`.claude/mcp-gitlab-config.json`) is deliberately git-ignored for now and does **not** travel through
+that MR: a newly TRACKED file under `.claude/` would be reported as an orphan vendored file by the
+vendored, v2.0.17-pinned `instructions-drift.sh` (the source-side `is_project_owned()` exemption reaches
+CI only at the next deliberate self-re-vendor to v2.1.0) — so filling it in and restarting the top-level
+session is a **manual, post-merge step**, recorded in the `.gitignore` entry itself (which names this Task
+and the exact removal condition: the v2.1.0 self-re-vendor, at which point the file becomes tracked like
+it is in any other consumer).
 
 ## Where the server reads its PAT from, and what a worktree needs
 
@@ -501,13 +572,19 @@ and requires the Task to already carry an OPEN `kekrop-task-report/1` report (re
 before opening the new one (absorbing #555). The report write happens BEFORE the label PUT — a failure
 leaves the label untouched.
 
-**Handoff operations:** `handoff_signal` (execution role's only tracker act — add `handoff::done` to own
-Task); `handoff_accept` (Architect's coupled removal and status advance — the SAME round-declaration gate
+**Handoff operations:** `handoff_signal` (execution role's ONE tracker act per dispatch — add
+`handoff::done` ("kind": "done", the default) or `handoff::question` ("kind": "question", agent-core Task
+#567 — a sub-session escalating an ambiguity per `workflow.md` §11) to its own Task, never both in one
+call); `handoff_accept` (Architect's coupled removal and status advance — the SAME round-declaration gate
 above applies when the `to` status is dispatchable, since accepting a handoff usually advances straight
-from one dispatchable stage into the next); `park_answer`/`status_transition`'s
-own `handoff::answered` add/remove pair is this family's mirror for the opposite direction, but only the
-REMOVE side (`status_transition`'s resume-from-park, above) is a genuine single-request coupling —
-`park_answer`'s ADD side is two sequential calls, honestly weaker, see below.
+from one dispatchable stage into the next; also clears `handoff::question` unconditionally on the same
+PUT, closing the composed case where a question was never cleared by an intervening `status_transition`
+call); `status_transition` clears `handoff::question` unconditionally on EVERY Task move (#567) — the
+coupled removal for both of that label's legitimate next moves, into the park or into the next dispatch;
+`park_answer`/`status_transition`'s own `handoff::answered` add/remove pair is this family's mirror for
+the opposite direction, but only the REMOVE side (`status_transition`'s resume-from-park, above) is a
+genuine single-request coupling — `park_answer`'s ADD side is two sequential calls, honestly weaker, see
+below.
 
 **Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`;
 `mr_close` (closes an MR that must never be merged — superseded, abandoned, opened by mistake — in one
@@ -695,13 +772,15 @@ that process starts, can move it); `report_correct_mined_fields` (#344 — the o
 ALREADY-finalized report: appends one entry to the report's own `corrections` array recording `at`
 (server-stamped), the caller's `reason`, and both the superseded `from` and new `to` value for every
 field touched — never a silent overwrite; refuses against a report still in draft); `report_correct_authored_text`
-(#447 — a DISTINCT tool from `report_correct_mined_fields` immediately above, for `adoptionEntryText`/
-`followUpsText` specifically: those two are authored prose, not a mined computation over tracker history,
-so they get their own tool rather than stretching the "mined fields" one to cover them — see
-`core/task-close.md`'s Data Principles for the reasoning. Appends to the SAME `corrections` array, the
+(#447, joined by `followUps` under #575 — a DISTINCT tool from `report_correct_mined_fields` immediately
+above, for `adoptionEntryText`/`followUpsText`/`followUps` specifically: `adoptionEntryText`/`followUpsText`
+are authored prose and `followUps` is their structured sibling (a list, not prose) — none of the three is
+a mined computation over tracker history, so they get their own tool rather than stretching the "mined
+fields" one to cover them — see `core/task-close.md`'s Data Principles, and its own `followUps` decision
+record, for the reasoning. Appends to the SAME `corrections` array, the
 same `{at, reason, fields: {from, to}}` shape, via the same shared write mechanism; refuses against a
 report still in draft, a missing/empty `reason`, or a `fields` object that is missing, empty, or names a
-key other than `adoptionEntryText`/`followUpsText`); `report_correct_dispatch_entry` (#470 — a THIRD tool
+key other than `adoptionEntryText`/`followUpsText`/`followUps`); `report_correct_dispatch_entry` (#470 — a THIRD tool
 sharing the same `corrections` array, for a `dispatches[]` entry's `role`/`kind`/`model`, identified by
 its own `seq`: the only three fields a human types by hand at every dispatch, and the only ones with no
 correction path before this tool — `started`/`ended` stay permanently uncorrectable eyewitness facts,

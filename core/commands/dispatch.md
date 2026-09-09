@@ -66,7 +66,7 @@ warning that reads like a defect.
 the bare argument alone cannot say which was meant:
 
 * the item carries an `issue::*` label → **Issue mode**;
-* the item carries a `status::*` label and a parent → **Task mode**;
+* the item carries a `status::*` label → **Task mode** (a parent, when present, may only be an Issue);
 * neither, or both → **HALT** and ask.
 
 **The remaining HALT conditions, stated positively — the only ones left now that mixing is not one:**

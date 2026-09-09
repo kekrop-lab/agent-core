@@ -147,6 +147,49 @@
 #           alone cannot distinguish a correct no-op from a regression that
 #           blindly clears the label, since 16c's remove_labels is already a
 #           no-op either way; see the mutation this case catches below).
+#  17. #570: work_item_create's optional "estimateSeconds" — a SECOND,
+#      physically separate request (GitLab's time_estimate is not a PUT
+#      field) made only after the item already exists:
+#      17a. a positive value sets it via the dedicated endpoint with the
+#           REQUIRED "s" duration suffix (a bare unitless duration is HOURS
+#           on real GitLab, not seconds — measured empirically; the stub
+#           server refuses any other shape, so a regression that dropped the
+#           suffix fails loudly here).
+#      17b. 0 clears it via the DEDICATED reset endpoint, never "duration=0s".
+#      17c. omitted entirely sends no second request at all, and the
+#           returned object carries no "estimate" field.
+#      17d/17e. a negative or fractional value is refused BEFORE anything is
+#           created — nothing gets created half-formed.
+#      17f. the estimate call itself fails AFTER the item already exists:
+#           the whole call still succeeds (the item is real, its iid is
+#           returned) and the failure is named explicitly in an "estimate"
+#           field — never swallowed, never rolled back.
+#  18. #570: work_item_update's own "estimateSeconds" — the same
+#      dedicated-endpoint contract, run AFTER every other requested change
+#      on an item that ALREADY exists (same ordering as Case 17):
+#      18a. a positive value sets it alongside an ordinary title change in
+#           the SAME call, proving the estimate write runs in addition to,
+#           not instead of, the ordinary patchIssue path.
+#      18b. 0 clears it via the dedicated reset endpoint.
+#      18c. an invalid value is refused before any write — the item's title
+#           (requested in the same call) stays untouched, no PUT is sent.
+#      18d. the estimate call fails after the title change already applied:
+#           the whole call still succeeds, the title change is real, and the
+#           estimate failure is named explicitly.
+#  19. #574: "follow-up" is TASK-ONLY (workflow.md §7's loose-end fork scopes
+#      the marker to the Task branch; the Issue branch is an ordinary Issue,
+#      never carrying it) — requesting it alongside "type": "Issue" is
+#      refused, before either of the marker's own milestone/origin-reference
+#      checks ever run, and nothing is created. An Issue-shaped loose end
+#      (issue::backlog, no parent, no marker, a plain "#N" origin reference
+#      in its own "english") still creates cleanly through the exact same
+#      entry-status/label-set machinery every other Issue already uses.
+#  20. #582: work_item_get surfaces the current assignee — {username, id}
+#      for a genuinely assigned item, explicit null (never an absent key,
+#      never a raw array) for one that has none. The actual mutation of the
+#      assignee (status_transition/handoff_accept's own derivation) is
+#      tests/mcp-gitlab-assignee.test.sh's own surface; this file only
+#      proves the READ side against a directly-seeded fixture.
 #
 # Usage: sh tests/mcp-gitlab-work-items.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -245,7 +288,7 @@ function iidFromGidWI(gid) {
 }
 
 const items = new Map();
-function seed(iid, type, title, labels, parentIid) {
+function seed(iid, type, title, labels, parentIid, assignee) {
   items.set(iid, {
     iid,
     gid: gidWI(iid),
@@ -256,6 +299,18 @@ function seed(iid, type, title, labels, parentIid) {
     labels: new Set(labels),
     milestoneId: null,
     parentIid: parentIid || null,
+    // #570: GitLab's own time_estimate fields — 0/null are its own "unset"
+    // shape, matched here for the same reason the milestone fixture matches
+    // GitLab's own null-vs-absent shape.
+    timeEstimate: 0,
+    humanTimeEstimate: null,
+    // agent-core Task #582: {id, username} or null — this file's own tools
+    // never SET this (that is status-transition.cjs/handoff-accept.cjs's
+    // own surface, covered by tests/mcp-gitlab-assignee.test.sh); it exists
+    // here only so work_item_get's own READ side has a genuinely assigned
+    // fixture to prove against, alongside every other item's default
+    // (unassigned) null.
+    assignee: assignee || null,
   });
 }
 seed(10, 'Issue', 'Parent Issue', ['kind::chore', 'issue::backlog', REPO_LABEL]);
@@ -271,6 +326,14 @@ seed(22, 'Task', 'Dependency A (closed)', ['kind::chore', 'status::impl', REPO_L
 items.get(22).state = 'closed';
 seed(23, 'Issue', 'Dependency B (closed)', ['kind::chore', 'issue::resolved', REPO_LABEL]);
 items.get(23).state = 'closed';
+// agent-core Task #582: a genuinely assigned fixture — work_item_get's own
+// dedicated read-side case (Case 20 below) proves it comes back as
+// {username, id}, never a raw array, alongside 10/11/12/20/21/22/23 above
+// each proving the unassigned "explicit null" default the same case checks.
+seed(24, 'Task', 'Assigned to a project member (#582 read side)', ['kind::chore', 'status::impl', REPO_LABEL], null, {
+  id: 502,
+  username: 'stub-coder',
+});
 let nextIid = 100;
 
 function childrenOf(parentIid) {
@@ -314,6 +377,10 @@ function shapeNode(item) {
       { labels: { nodes: Array.from(item.labels).map((t) => ({ title: t })) } },
       { milestone },
       { parent: item.parentIid ? shapeParentRef(item.parentIid) : null, children: { nodes: childrenOf(item.iid).map(shapeChildRef) } },
+      // agent-core Task #582: WorkItemWidgetAssignees — empty when
+      // unassigned (every item's own default), one entry when seeded with
+      // one (item 24).
+      { assignees: { nodes: item.assignee ? [{ id: 'gid://gitlab/User/' + item.assignee.id, username: item.assignee.username }] : [] } },
     ],
   };
 }
@@ -332,6 +399,16 @@ const issuePutRequests = [];
 // #282: patchIssue's own description post-write verify — one-shot mangle
 // toggle, same idiom as tests/mcp-gitlab-client.test.sh's own mangleNextEcho.
 let mangleNextIssueDescriptionRefetch = false;
+
+// #570: every time_estimate/reset_time_estimate request this stub receives,
+// in order — proves setTimeEstimate's own request shape (the "s" suffix,
+// the dedicated reset endpoint for 0) without inferring it back from the
+// item's own stored fields alone. A one-shot toggle, same idiom as
+// mangleNextIssueDescriptionRefetch above, forces the NEXT estimate request
+// (either endpoint) to fail with a 500 — the case that forces the estimate
+// call to fail after a successful create/update, per #570's own "Done when".
+const estimateRequests = [];
+let forceNextEstimateFailure = false;
 
 function handleGraphQL(body) {
   const q = String(body.query || '');
@@ -441,6 +518,68 @@ const server = http.createServer((req, res) => {
     if (req.method === 'POST' && linksMatch) {
       linkRequests.push({ sourceIid: Number(linksMatch[1]), body: parsedBody });
       send(201, { link_type: parsedBody.link_type });
+      return;
+    }
+
+    // #570: GitLab's own DEDICATED time-tracking endpoints — never a PUT
+    // field (see work-items.cjs's own setTimeEstimate header for why). The
+    // stub deliberately answers with a REALISTIC shape (time_estimate,
+    // human_time_estimate) rather than an echo, and REJECTS a unitless
+    // duration exactly like real GitLab's own duration parser does not
+    // treat as seconds — this test only ever sends the "<n>s"-suffixed form
+    // (setTimeEstimate's own contract), so a regression that dropped the
+    // suffix would show up as a wrong stored value here, not a silent pass.
+    const timeEstimateMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/time_estimate$'),
+    );
+    if (req.method === 'POST' && timeEstimateMatch) {
+      const iid = Number(timeEstimateMatch[1]);
+      const item = items.get(iid);
+      const duration = url.searchParams.get('duration');
+      estimateRequests.push({ iid, endpoint: 'time_estimate', duration });
+      if (forceNextEstimateFailure) {
+        forceNextEstimateFailure = false;
+        send(500, { message: 'stub: forced time_estimate failure (#570)' });
+        return;
+      }
+      if (!item) {
+        send(404, { message: '404 Issue Not Found' });
+        return;
+      }
+      const secondsMatch = /^([0-9]+)s$/.exec(String(duration || ''));
+      if (!secondsMatch) {
+        // Real GitLab treats a unitless number as HOURS, not seconds
+        // (#570's own live-instance measurement) — the stub refuses outright
+        // instead of silently reproducing that footgun, since every real
+        // caller of setTimeEstimate always sends the "s"-suffixed form.
+        send(400, { message: 'stub: duration "' + duration + '" is not in the "<n>s" shape this test ever sends' });
+        return;
+      }
+      item.timeEstimate = Number(secondsMatch[1]);
+      item.humanTimeEstimate = item.timeEstimate + 's';
+      send(200, { time_estimate: item.timeEstimate, total_time_spent: 0, human_time_estimate: item.humanTimeEstimate, human_total_time_spent: null });
+      return;
+    }
+
+    const resetTimeEstimateMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/reset_time_estimate$'),
+    );
+    if (req.method === 'POST' && resetTimeEstimateMatch) {
+      const iid = Number(resetTimeEstimateMatch[1]);
+      const item = items.get(iid);
+      estimateRequests.push({ iid, endpoint: 'reset_time_estimate', duration: null });
+      if (forceNextEstimateFailure) {
+        forceNextEstimateFailure = false;
+        send(500, { message: 'stub: forced reset_time_estimate failure (#570)' });
+        return;
+      }
+      if (!item) {
+        send(404, { message: '404 Issue Not Found' });
+        return;
+      }
+      item.timeEstimate = 0;
+      item.humanTimeEstimate = null;
+      send(200, { time_estimate: 0, total_time_spent: 0, human_time_estimate: null, human_total_time_spent: null });
       return;
     }
 
@@ -652,6 +791,61 @@ async function main() {
       structuralRes.isError === true,
       'expected work_item_create to refuse label "' + structuralLabel + '" — got: ' + JSON.stringify(structuralRes),
     );
+  }
+
+  // ===== Case 19 (#574): "follow-up" is TASK-ONLY — refused outright on an
+  // Issue, checked BEFORE the milestone/origin-reference invariants below
+  // (an Issue with a milestone AND the marker would otherwise report the
+  // wrong reason). Nothing is created.
+  const followUpOnIssueBeforeCount = items.size;
+  const followUpOnIssueBody = 'Loose end too big for one Task. #42 is the origin.';
+  const followUpOnIssue = await workItemCreate.handler(
+    validCreateArgs({
+      type: 'Issue',
+      status: 'issue::backlog',
+      title: 'Not a follow-up, an Issue',
+      labels: ['follow-up'],
+      summary: followUpOnIssueBody,
+      english: followUpOnIssueBody,
+    }),
+  );
+  assertTrue(
+    'create-follow-up-on-issue-refused',
+    followUpOnIssue.isError === true && /only marks a Task/.test(textOf(followUpOnIssue)),
+    JSON.stringify(followUpOnIssue),
+  );
+  assertTrue(
+    'create-follow-up-on-issue-nothing-created',
+    items.size === followUpOnIssueBeforeCount,
+    'an item was created despite the refusal',
+  );
+
+  // ===== Case 19 (#574): an Issue-shaped loose end (no marker, just
+  // issue::backlog plus a plain "#N" origin reference) creates cleanly ====
+  const issueLooseEndBody = 'Found while working #42, does not fit in one Task.';
+  const issueLooseEndRes = await workItemCreate.handler(
+    validCreateArgs({
+      type: 'Issue',
+      status: 'issue::backlog',
+      title: 'A loose end too big for one Task',
+      summary: issueLooseEndBody,
+      english: issueLooseEndBody,
+    }),
+  );
+  assertTrue('create-issue-loose-end-ok', issueLooseEndRes.isError === false, JSON.stringify(issueLooseEndRes));
+  if (issueLooseEndRes.isError === false) {
+    const issueLooseEnd = jsonOf(issueLooseEndRes);
+    assertTrue(
+      'create-issue-loose-end-status',
+      issueLooseEnd.labels.status === 'issue::backlog',
+      JSON.stringify(issueLooseEnd.labels),
+    );
+    assertTrue(
+      'create-issue-loose-end-no-marker',
+      !(issueLooseEnd.labels.others || []).includes('follow-up'),
+      JSON.stringify(issueLooseEnd.labels),
+    );
+    assertTrue('create-issue-loose-end-no-parent', issueLooseEnd.parent === null, JSON.stringify(issueLooseEnd));
   }
 
   // ===== Case 5b: "follow-up" (#269) — a PROVENANCE marker, refused when it
@@ -1504,6 +1698,168 @@ async function main() {
     );
   }
 
+  // ===== Case 17 (#570): work_item_create "estimateSeconds" — the optional
+  // time_estimate field, set via a SECOND, physically separate request
+  // (never a PUT field) made ONLY after the item already exists.
+
+  // 17a: a positive value sets time_estimate via the dedicated endpoint,
+  // with the REQUIRED "s" suffix (#570's own live-instance measurement: a
+  // bare unitless duration is HOURS, not seconds, on real GitLab — the stub
+  // above refuses anything else, so a regression dropping the suffix would
+  // fail loudly here rather than silently storing the wrong value).
+  const create17a = jsonOf(await workItemCreate.handler(validCreateArgs({ title: 'Case 17a (#570)', estimateSeconds: 90 })));
+  assertTrue('case17a-estimate-ok', create17a.estimate && create17a.estimate.ok === true, JSON.stringify(create17a));
+  assertTrue('case17a-estimate-seconds', create17a.estimate && create17a.estimate.seconds === 90, JSON.stringify(create17a));
+  const lastReq17a = estimateRequests[estimateRequests.length - 1];
+  assertTrue(
+    'case17a-request-shape',
+    lastReq17a.iid === create17a.iid && lastReq17a.endpoint === 'time_estimate' && lastReq17a.duration === '90s',
+    JSON.stringify(lastReq17a),
+  );
+
+  // 17b: 0 clears via the DEDICATED reset endpoint, never "duration=0s".
+  const create17b = jsonOf(await workItemCreate.handler(validCreateArgs({ title: 'Case 17b (#570)', estimateSeconds: 0 })));
+  assertTrue('case17b-estimate-ok', create17b.estimate && create17b.estimate.ok === true, JSON.stringify(create17b));
+  assertTrue('case17b-estimate-seconds-zero', create17b.estimate && create17b.estimate.seconds === 0, JSON.stringify(create17b));
+  const lastReq17b = estimateRequests[estimateRequests.length - 1];
+  assertTrue(
+    'case17b-reset-endpoint',
+    lastReq17b.iid === create17b.iid && lastReq17b.endpoint === 'reset_time_estimate',
+    JSON.stringify(lastReq17b),
+  );
+
+  // 17c: omitted entirely — no second request at all, and no "estimate"
+  // field on the returned object (never a bare "estimate: null" claiming a
+  // measurement that was never taken).
+  const requestCountBefore17c = estimateRequests.length;
+  const create17c = jsonOf(await workItemCreate.handler(validCreateArgs({ title: 'Case 17c (#570)' })));
+  assertTrue('case17c-no-estimate-field', !Object.prototype.hasOwnProperty.call(create17c, 'estimate'), JSON.stringify(create17c));
+  assertTrue(
+    'case17c-no-request-sent',
+    estimateRequests.length === requestCountBefore17c,
+    'expected no time_estimate request for an omitted estimateSeconds',
+  );
+
+  // 17d/17e: an invalid estimateSeconds is refused BEFORE anything is
+  // created — same "nothing gets created half-formed" contract as every
+  // other required-field/range check in this tool.
+  const itemCountBefore17d = items.size;
+  const create17d = await workItemCreate.handler(validCreateArgs({ title: 'Case 17d (#570)', estimateSeconds: -5 }));
+  assertTrue('case17d-negative-refused', create17d.isError === true, JSON.stringify(create17d));
+  assertTrue('case17d-nothing-created', items.size === itemCountBefore17d, 'expected no item created for a refused estimateSeconds');
+  const create17e = await workItemCreate.handler(validCreateArgs({ title: 'Case 17e (#570)', estimateSeconds: 1.5 }));
+  assertTrue('case17e-fractional-refused', create17e.isError === true, JSON.stringify(create17e));
+
+  // 17f: the estimate call fails AFTER the item already exists — the
+  // partial-failure policy this Task exists to pin down. The whole call
+  // still SUCCEEDS (the item is real and usable), and the failure is named
+  // explicitly rather than swallowed or rolled back.
+  forceNextEstimateFailure = true;
+  const create17f = await workItemCreate.handler(validCreateArgs({ title: 'Case 17f (#570)', estimateSeconds: 42 }));
+  assertTrue('case17f-call-still-succeeds', create17f.isError === false, JSON.stringify(create17f));
+  const create17fJson = jsonOf(create17f);
+  assertTrue('case17f-item-exists', Number.isInteger(create17fJson.iid) && items.has(create17fJson.iid), JSON.stringify(create17fJson));
+  assertTrue('case17f-estimate-failed', create17fJson.estimate && create17fJson.estimate.ok === false, JSON.stringify(create17fJson));
+  assertTrue(
+    'case17f-estimate-requested-seconds',
+    create17fJson.estimate && create17fJson.estimate.requestedSeconds === 42,
+    JSON.stringify(create17fJson),
+  );
+  assertTrue(
+    'case17f-estimate-error-present',
+    !!(create17fJson.estimate && typeof create17fJson.estimate.error === 'string' && create17fJson.estimate.error.length > 0),
+    JSON.stringify(create17fJson),
+  );
+
+  // ===== Case 18 (#570): work_item_update "estimateSeconds" — same
+  // dedicated-endpoint contract, run AFTER every other requested change, on
+  // an item that ALREADY exists (consistent ordering with Case 17 above).
+  const base18 = jsonOf(await workItemCreate.handler(validCreateArgs({ title: 'Case 18 base (#570)' })));
+
+  // 18a: a positive value sets it, alongside an ordinary title change in the
+  // SAME call — proves the estimate write runs IN ADDITION TO, not instead
+  // of, the ordinary patchIssue path.
+  const update18a = jsonOf(
+    await workItemUpdate.handler({ iid: base18.iid, title: 'Case 18a retitled (#570)', estimateSeconds: 150 }),
+  );
+  assertTrue('case18a-title-applied', update18a.title === 'Case 18a retitled (#570)', JSON.stringify(update18a));
+  assertTrue(
+    'case18a-estimate-ok',
+    update18a.estimate && update18a.estimate.ok === true && update18a.estimate.seconds === 150,
+    JSON.stringify(update18a),
+  );
+  const lastReq18a = estimateRequests[estimateRequests.length - 1];
+  assertTrue(
+    'case18a-request-shape',
+    lastReq18a.iid === base18.iid && lastReq18a.endpoint === 'time_estimate' && lastReq18a.duration === '150s',
+    JSON.stringify(lastReq18a),
+  );
+
+  // 18b: 0 clears via the dedicated reset endpoint on update too.
+  const update18b = jsonOf(await workItemUpdate.handler({ iid: base18.iid, estimateSeconds: 0 }));
+  assertTrue(
+    'case18b-estimate-ok-zero',
+    update18b.estimate && update18b.estimate.ok === true && update18b.estimate.seconds === 0,
+    JSON.stringify(update18b),
+  );
+  const lastReq18b = estimateRequests[estimateRequests.length - 1];
+  assertTrue(
+    'case18b-reset-endpoint',
+    lastReq18b.iid === base18.iid && lastReq18b.endpoint === 'reset_time_estimate',
+    JSON.stringify(lastReq18b),
+  );
+
+  // 18c: an invalid value is refused — and, since it is validated BEFORE any
+  // write in this call, the item's title (also requested in the same call)
+  // is left untouched, and no PUT is ever sent.
+  const beforePutCount18c = issuePutRequests.length;
+  const update18c = await workItemUpdate.handler({ iid: base18.iid, title: 'should never land (#570)', estimateSeconds: -1 });
+  assertTrue('case18c-refused', update18c.isError === true, JSON.stringify(update18c));
+  assertTrue('case18c-no-put-sent', issuePutRequests.length === beforePutCount18c, 'expected no PUT for a refused estimateSeconds');
+  assertTrue(
+    'case18c-title-unchanged',
+    items.get(base18.iid).title !== 'should never land (#570)',
+    'title must stay unchanged after a refused update',
+  );
+
+  // 18d: the estimate call fails AFTER the title change already applied —
+  // the whole call still succeeds, the applied change is real, and the
+  // estimate failure is named explicitly rather than swallowed.
+  forceNextEstimateFailure = true;
+  const update18d = await workItemUpdate.handler({ iid: base18.iid, title: 'Case 18d retitled (#570)', estimateSeconds: 7 });
+  assertTrue('case18d-call-still-succeeds', update18d.isError === false, JSON.stringify(update18d));
+  const update18dJson = jsonOf(update18d);
+  assertTrue('case18d-title-applied', update18dJson.title === 'Case 18d retitled (#570)', JSON.stringify(update18dJson));
+  assertTrue('case18d-estimate-failed', update18dJson.estimate && update18dJson.estimate.ok === false, JSON.stringify(update18dJson));
+  assertTrue(
+    'case18d-estimate-requested-seconds',
+    update18dJson.estimate && update18dJson.estimate.requestedSeconds === 7,
+    JSON.stringify(update18dJson),
+  );
+
+  // ===== Case 20 (#582): work_item_get surfaces the current assignee =====
+  // — {username, id} when assigned, explicit null (never an absent key)
+  // when not. GitLab CE carries at most one; this proves the single-value
+  // shape, never a raw array, and that "unassigned" and "not read" stay
+  // distinguishable.
+  const get24 = jsonOf(await workItemGet.handler({ iid: 24 }));
+  assertTrue(
+    'case20-assigned-has-assignee',
+    !!get24.assignee,
+    JSON.stringify(get24.assignee),
+  );
+  if (get24.assignee) {
+    assertTrue('case20-assigned-username', get24.assignee.username === 'stub-coder', JSON.stringify(get24.assignee));
+    assertTrue('case20-assigned-id', get24.assignee.id === 502, JSON.stringify(get24.assignee));
+  }
+  const get10 = jsonOf(await workItemGet.handler({ iid: 10 }));
+  assertTrue(
+    'case20-unassigned-has-assignee-key',
+    Object.prototype.hasOwnProperty.call(get10, 'assignee'),
+    JSON.stringify(get10),
+  );
+  assertTrue('case20-unassigned-null', get10.assignee === null, JSON.stringify(get10.assignee));
+
   server.close();
 
   if (failCount > 0) {
@@ -1526,7 +1882,13 @@ async function main() {
       'invalid-kind refused, item_block idempotent against an already-derived-blocked item (#324), ' +
       'work_item_update recomputes blocked in the same call when dependsOn is given (#369): adding a ' +
       'dependency after the fact sets it, dropping the last one clears it, and a hand-cleared label on an ' +
-      'item naming an external/opaque reference is never restored by an unrelated update)\n',
+      'item naming an external/opaque reference is never restored by an unrelated update, and #570\'s ' +
+      'optional "estimateSeconds" on both create and update: the required "s" duration suffix, the ' +
+      'dedicated reset endpoint for 0, an omitted value sending no second request at all, a negative/' +
+      'fractional value refused before anything is created/written, and the estimate call itself failing ' +
+      'after the item already exists/changed leaving the whole call successful with the failure named ' +
+      'explicitly rather than swallowed or rolled back, and #582: work_item_get surfaces the current ' +
+      'assignee as {username, id} when assigned and an explicit null (never an absent key) when not)\n',
   );
 }
 

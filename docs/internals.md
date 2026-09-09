@@ -219,3 +219,42 @@ exactly this, same refuse-rather-than-guess posture, for a fragment-vs-fragment 
 cannot see (it only ever reads the consumer's own `.gitlab-ci.yml`, never a fragment's content). The
 only presence check that applies to a hook name against the *consumer's* file is the "already seeded?"
 one inside `seed_ci_project_hooks()` itself, described above.
+
+## `report-schema-normalize.baseline.json` — committed, and at the root, on purpose (Task #581)
+
+This repository's own root carries a committed data file, `report-schema-normalize.baseline.json`, that
+looks at first glance like exactly the kind of run-output leftover Task #581 removed two of
+(`report-gap-inventory.json`/`report-gap-inventory-group.json`, see the root `.gitignore`'s own comment
+next to their entry). It is not: the two facts below used to live only inside
+`tooling/report-schema-normalize.cjs`'s own `--baseline` flag documentation, which is not where a
+maintainer auditing the repository root looks for a layout rule, so they are recorded here instead —
+nothing about the script or its default changed by writing this section down.
+
+**Why it is committed at all.** `tooling/report-schema-normalize.cjs --check` mines every finalized
+`kekrop-task-report/1` report on this project for schema drift it did not introduce and has already
+accepted as legacy. Without a durable record of what was already accepted, every `--check` run would
+re-report the identical, already-known drift as if it were new, forever — the baseline is that memory:
+a plain JSON file mapping each Task to the drift signature already forgiven for it, loaded by `--check`
+(filtered out unless `--full` is given) and produced only by an explicit, reviewable `--dump-baseline`
+run, never invented or silently grown by any other code path in the script (see the script's own "THE
+BASELINE" section for the mechanism). A baseline that lived only in memory, or that regenerated itself on
+every run, would silently re-certify whatever the tree happened to look like that day instead of
+recording what a maintainer actually reviewed and accepted — committing the file is what makes "already
+accepted" a durable, git-blamable fact rather than a re-derived guess.
+
+**Why it lives at the repository root, specifically, rather than beside the script.** `--baseline`'s own
+default resolves the path relative to the current working directory, root-relative, the identical
+convention `--log` already uses — **deliberately not** `__dirname`-relative (next to
+`report-schema-normalize.cjs` itself), the way the schema file it validates against is resolved.
+`tooling/` is a **vendored** layer: every file in it ships byte-for-byte into every consumer's own
+checkout at the next `bootstrap.sh` re-run (this repository's own `.claude/tooling/` included). A
+baseline is not portable tooling — it is one project's own accepted-legacy DATA, specific to the reports
+that project's own tracker actually holds. A default that put it beside the script would ship this
+project's own baseline into every consumer's checkout the next time they vendor `tooling`, and would
+just as wrongly overwrite a consumer's own baseline with agent-core's the next time agent-core re-vendors
+itself. The repository root has no such problem: it is the one location that exists, unambiguously, in
+every consumer's checkout and in agent-core's own — never vendored, never pruned by a re-vendor, and
+already host to the same kind of project-owned, per-consumer data (`.claude/project_params.md`, this
+very file's own root-level `Dockerfile.ci`). Moving the file anywhere under `tooling/` was considered and
+rejected for exactly this reason (Task #581) — the root is not an oversight to correct, it is the only
+placement that survives the vendoring boundary at all.

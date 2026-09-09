@@ -102,6 +102,26 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-labels-provision-test.
 [ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
+# agent-core Task #578: MCP_GITLAB_PROJECT_CONFIG is now mandatory for the
+# REAL server.cjs subprocess this file drives (line ~452). This file is not
+# about project-config behaviour at all, so a single minimal, valid fixture
+# is exported here, once.
+PROJECT_CONFIG_FIXTURE="$WORK_DIR/project-config.json"
+cat > "$PROJECT_CONFIG_FIXTURE" <<'EOF'
+{
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://example.invalid",
+  "projectPath": "group/project",
+  "projectId": 1,
+  "defaultBranch": "main",
+  "labels": { "repo": "repo::example" },
+  "roles": {},
+  "naming": {}
+}
+EOF
+MCP_GITLAB_PROJECT_CONFIG="$PROJECT_CONFIG_FIXTURE"
+export MCP_GITLAB_PROJECT_CONFIG
+
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
@@ -285,6 +305,7 @@ async function main() {
     'repo::other-project',
     'handoff::done',
     'handoff::answered',
+    'handoff::question', // #567
     'qa::passed',
     'review::approved',
     'review::not-applicable',

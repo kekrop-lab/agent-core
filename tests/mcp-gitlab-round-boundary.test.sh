@@ -61,6 +61,15 @@
 #      auto-closes a still-open first entry, and reports the closed seq(s)
 #      via the call's own "closedSeqs" result field ([] the ordinary case,
 #      proven separately by mcp-gitlab-report.test.sh already).
+#  11. handoff_accept stamps "ended" from the Task's own resource_label_events
+#      feed, not this server's clock (agent-core Task #569): a Task carrying
+#      a "handoff::done" add event at a known past instant closes its still-
+#      open window with "ended" EQUAL to that event's own created_at, never
+#      "now" — proven against a wall-clock window this test's own "now"
+#      would otherwise fall inside. A sibling Task with NO matching label
+#      event (the genuinely-missing-signal case) still closes, falling back
+#      to this server's own clock exactly as before Task #569 — the fallback
+#      this Task's own "Done when" requires stays intact.
 #
 # Usage: sh tests/mcp-gitlab-round-boundary.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -184,6 +193,10 @@ seed(207, 'Task', 'handoff_accept: dispatch declared -> succeeds, report written
 seed(208, 'Task', 'non-dispatchable transition needs no declaration', ['kind::chore', 'status::backlog', 'repo::agent-core']);
 // 10: report_append_dispatch's own auto-close, independent of any transition.
 seed(209, 'Task', 'report_append_dispatch auto-close (#555)', ['kind::chore', 'status::impl', 'repo::agent-core']);
+// 11: handoff_accept ended-from-label-event (#569) — one Task WITH a matching
+// handoff::done label event at a known past instant, one WITHOUT (fallback).
+seed(210, 'Task', 'handoff_accept: ended stamped from handoff::done label event', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done']);
+seed(211, 'Task', 'handoff_accept: no matching label event -> falls back to server clock', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done']);
 
 function shapeNode(item) {
   return {
@@ -217,6 +230,31 @@ function handleGraphQL(body) {
 
   return { errors: [{ message: 'stub: unrecognized GraphQL query' }] };
 }
+
+// ---- Label events store, keyed by issue iid (#569) — GET-only, the raw
+// GitLab resource_label_events shape (id/action/label/created_at/user).
+// A Task with no entry here answers with an empty list — the
+// genuinely-missing-signal fallback path, exercised by 211 below.
+const SIGNAL_ENDED_AT = '2026-01-01T00:05:00.000Z';
+const labelEventsByIssue = new Map();
+let nextLabelEventId = 1;
+function seedLabelEvent(iid, action, labelName, createdAt) {
+  if (!labelEventsByIssue.has(iid)) labelEventsByIssue.set(iid, []);
+  labelEventsByIssue.get(iid).push({
+    id: nextLabelEventId,
+    action,
+    label: { name: labelName },
+    created_at: createdAt,
+    user: { id: 99 },
+  });
+  nextLabelEventId += 1;
+}
+// 210: a real "handoff::done" add event at SIGNAL_ENDED_AT, well before this
+// test's own wall-clock "now" — the exact instant handoff_accept must stamp.
+seedLabelEvent(210, 'add', 'handoff::done', SIGNAL_ENDED_AT);
+// 211: deliberately NO label event seeded at all — the genuinely-missing-
+// signal case; labelEventsByIssue.get(211) stays undefined, answering the
+// stub GET with an empty list.
 
 // ---- Notes store, keyed by issue iid — same shape every sibling oracle in
 // this family already uses (GET collection/GET item/POST/PUT, byte-verified
@@ -263,6 +301,42 @@ seedOpenReport(205, [
   },
 ]);
 seedOpenReport(207, []);
+seedOpenReport(210, [
+  {
+    seq: 1,
+    role: 'coder',
+    kind: 'initial',
+    model: { family: 'sonnet', id: 'sonnet-5' },
+    agent_id: 'agent-signal-210',
+    session_id: 'session-round-boundary',
+    started: '2026-01-01T00:00:00.000Z',
+    ended: null,
+    input: null,
+    output: null,
+    cache_read: null,
+    cache_write: null,
+    cache_write_1h: null,
+    tokens: null,
+  },
+]);
+seedOpenReport(211, [
+  {
+    seq: 1,
+    role: 'coder',
+    kind: 'initial',
+    model: { family: 'sonnet', id: 'sonnet-5' },
+    agent_id: 'agent-signal-211',
+    session_id: 'session-round-boundary',
+    started: '2026-01-01T00:00:00.000Z',
+    ended: null,
+    input: null,
+    output: null,
+    cache_read: null,
+    cache_write: null,
+    cache_write_1h: null,
+    tokens: null,
+  },
+]);
 seedOpenReport(209, [
   {
     seq: 1,
@@ -356,6 +430,16 @@ const server = http.createServer((req, res) => {
       }
     }
 
+    const labelEventsMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/resource_label_events$'),
+    );
+    if (labelEventsMatch && req.method === 'GET') {
+      const iid = Number(labelEventsMatch[1]);
+      const list = labelEventsByIssue.get(iid) || [];
+      send(200, list, { 'X-Next-Page': '' });
+      return;
+    }
+
     const notesCollectionMatch = pathname.match(
       new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/notes$'),
     );
@@ -442,6 +526,36 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+
+  // #566: status_transition/handoff_accept now derive the assignee via
+  // tools/lib/assignee.cjs, which reads context.cjs's own cached project
+  // config — a real server.cjs loads it exactly once at startup (main()),
+  // before answering any "tools/call"; this test mirrors that ONE priming
+  // call. Since agent-core Task #578, an absent MCP_GITLAB_PROJECT_CONFIG is
+  // FATAL at that priming call, so this file — which is about the
+  // round-declaration gate, not assignee derivation (its own dedicated
+  // oracle, tests/mcp-gitlab-assignee.test.sh) — now points it at a minimal
+  // config with an EMPTY "roles" map: this still exercises the narrower,
+  // still-untouched "role missing from roles" degrade (no assignee is ever
+  // set), while letting the mandatory-config load itself succeed.
+  const roundBoundaryConfigPath = path.join(workDir, 'round-boundary-project-config.json');
+  fs.writeFileSync(
+    roundBoundaryConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: FULL_PATH,
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = roundBoundaryConfigPath;
+  const ctxLib = require(path.join(toolsDir, '..', 'context.cjs'));
+  ctxLib.loadAndCacheProjectConfig();
 
   // =====================================================================
   // 1. policy.isDispatchableTaskStatus.
@@ -658,6 +772,64 @@ async function main() {
   const appendNew = appendParsed.report.dispatches.find((d) => d.seq === 2);
   assertTrue('append-auto-close-new-entry-open', !!appendNew && appendNew.ended === null, JSON.stringify(appendNew));
 
+  // =====================================================================
+  // 11. handoff_accept stamps "ended" from resource_label_events (#569).
+  // 210: a real handoff::done add event at SIGNAL_ENDED_AT (well in the
+  // past relative to this test's own wall clock) -> the closed entry's
+  // "ended" equals that event's own created_at exactly, never "now".
+  // =====================================================================
+  requestLog.length = 0;
+  const beforeSignalAccept = Date.now();
+  const signalOk = await handoffAccept.handler({
+    iid: 210,
+    to: 'status::review',
+    dispatch: { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-210-round-2', session_id: 'session-round-boundary' },
+  });
+  assertTrue('signal-ended-ok', signalOk.isError === false, JSON.stringify(signalOk));
+  assertEq('signal-ended-exactly-one-label-events-get', requestsMatching('GET', /\/issues\/210\/resource_label_events$/).length, 1);
+  const report210 = reportOf(210);
+  const closedEntry210 = (report210.dispatches || []).find((d) => d.seq === 1);
+  assertTrue('signal-ended-old-entry-closed', !!closedEntry210, JSON.stringify(report210));
+  if (closedEntry210) {
+    assertEq('signal-ended-equals-label-event-created-at', closedEntry210.ended, SIGNAL_ENDED_AT);
+    assertTrue(
+      'signal-ended-not-wall-clock-now',
+      Date.parse(closedEntry210.ended) < beforeSignalAccept,
+      JSON.stringify(closedEntry210),
+    );
+    assertTrue('signal-ended-old-entry-marked', closedEntry210.autoClosed === true, JSON.stringify(closedEntry210));
+    assertTrue(
+      'signal-ended-old-entry-not-finalize-upper-bound',
+      closedEntry210.finalizeUpperBound === undefined,
+      JSON.stringify(closedEntry210),
+    );
+  }
+
+  // 211: NO matching label event seeded at all — the genuinely-missing-
+  // signal case still closes the window, falling back to this server's own
+  // clock exactly as before Task #569 (the "Done when" fallback guarantee).
+  requestLog.length = 0;
+  const beforeFallbackAccept = Date.now();
+  const fallbackOk = await handoffAccept.handler({
+    iid: 211,
+    to: 'status::review',
+    dispatch: { role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-211-round-2', session_id: 'session-round-boundary' },
+  });
+  const afterFallbackAccept = Date.now();
+  assertTrue('fallback-ended-ok', fallbackOk.isError === false, JSON.stringify(fallbackOk));
+  const report211 = reportOf(211);
+  const closedEntry211 = (report211.dispatches || []).find((d) => d.seq === 1);
+  assertTrue('fallback-ended-old-entry-closed', !!closedEntry211, JSON.stringify(report211));
+  if (closedEntry211) {
+    const closedMs211 = Date.parse(closedEntry211.ended);
+    assertTrue(
+      'fallback-ended-real-recent-timestamp',
+      closedMs211 >= beforeFallbackAccept && closedMs211 <= afterFallbackAccept,
+      JSON.stringify(closedEntry211),
+    );
+    assertTrue('fallback-ended-old-entry-marked', closedEntry211.autoClosed === true, JSON.stringify(closedEntry211));
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -674,8 +846,10 @@ async function main() {
       'report.notDispatched[]) or "dispatch" (recorded into dispatches[], started stamped, ended null); ' +
       'round-open auto-closes a still-open previous entry (#555 absorption) with a REAL, non-guessed ' +
       '"ended" and no finalizeUpperBound marker; a non-dispatchable transition needs neither declaration ' +
-      'nor report; and report_append_dispatch performs the identical auto-close on its own, reporting the ' +
-      'closed seq(s) via its own "closedSeqs" result field)\n',
+      'nor report; report_append_dispatch performs the identical auto-close on its own, reporting the ' +
+      'closed seq(s) via its own "closedSeqs" result field; and handoff_accept stamps "ended" from the ' +
+      'Task\'s own resource_label_events feed (agent-core Task #569) when a matching handoff::done add ' +
+      'event exists, falling back to this server\'s own clock exactly as before when none does)\n',
   );
 }
 

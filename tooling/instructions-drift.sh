@@ -342,6 +342,20 @@ is_project_owned() {
     # above, so it belongs in this category even though bootstrap.sh's own
     # comments call it wiring rather than seeding.
     .claude/settings.json) return 0 ;;
+    # This project's own machine-readable config file (policy.cjs's
+    # PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired at server startup by
+    # context.cjs's loadAndCacheProjectConfig() — agent-core Task #565).
+    # Seeded ONCE by bootstrap.sh (Step 5, seed_project_file(), from
+    # core/templates/mcp-gitlab-config.json) and then owned by the consumer,
+    # exactly like the seam files at the top of this category — never listed
+    # in instructions.yml, never re-seeded once it exists. NOTE (Task #565's
+    # own rework r1): this entry lands here at the SOURCE only. It reaches a
+    # consumer's committed `.claude/tooling/instructions-drift.sh` — the copy
+    # this project's own CI pipeline actually runs — only through the next
+    # deliberate bootstrap.sh re-vendor at a new pinned tag (AGENTS.md Part 2
+    # §1); a hand-edit of that vendored copy is prohibited and would itself
+    # fail this same check's own hash comparison against instructions.yml.
+    .claude/mcp-gitlab-config.json) return 0 ;;
 
     # --- 2. Git-ignored local configuration --------------------------------
     # Not seeded by bootstrap.sh at all — a consumer creates these by hand,

@@ -917,3 +917,53 @@ shows it as unaccepted for that whole span, which is accurate: it IS unaccepted 
 lives, never off the Task's status or handoff state. Every non-terminal handoff (`review -> verify`,
 `review -> impl` rework, `verify -> impl`, and parking to `status::awaiting-answer`) is unaffected and
 keeps using `handoff_accept` exactly as before.
+
+## Structured tail list (`followUps`) — decision record (agent-core Task #575)
+
+**The problem `followUpsText` alone could not answer.** Walking an Issue's own tails already works with
+no new machinery — `work_item_children` on the Issue, then `report_get` on each closed child. What comes
+back for "which tails did this Task produce" was `followUpsText`, free prose: it reads fine and collects
+into nothing a caller can iterate. `followUps` — `[{iid, shape}]`, additive and optional exactly like
+`adoptionEntryText`/`followUpsText` were — is the machine-checkable sibling; `followUpsText` remains the
+prose answering WHY, unchanged.
+
+**Which loose-end shape gets a `followUps` entry, and why the third does not (`core/workflow.md` §7's
+own three-way fork).** `shape` is restricted to `"task"` (a `follow-up` Task, §7's Q2-yes branch) and
+`"issue"` (a new Issue, §7's Q2-no branch) — deliberately EXCLUDING an ordinary child Task (§7's Q1-yes
+branch). That edge is already live and structurally discoverable through the hierarchy widget (the
+child's own `parent` field) the moment it is created, and stays correct automatically as the child is
+re-parented or closed; a flat list recorded once, at THIS Task's own close time, would need to be kept in
+step with that by hand and would go stale the moment it drifted. `followUps` exists only for the two
+shapes that have no other structural link back to their origin beyond a plain `#N` reference inside their
+own description.
+
+**Same correction tool as `followUpsText`, not a dedicated one.** The AUTHORED/MINED split this file's own
+Data Principles section draws is about WHO writes a field and WHY (an Architect's own decision at close
+time vs. a computation re-runnable over immutable tracker history), never about whether the value happens
+to be a string. `followUps` is exactly as authored as `followUpsText` — decided once, at the same moment,
+by the same role. `report_correct_authored_text` (Task #447) therefore grew a third named field rather
+than a fourth tool: `tools/lib/report-schema.cjs`'s `AUTHORED_TEXT_FIELDS` now dispatches per-field
+(`validateFollowUpsValue` for `followUps`, the unchanged `validateNonEmptyString` for its two string
+siblings) while the append-only correction mechanism (`appendCorrectionEntry`) stays exactly as shared as
+it already was.
+
+**No agreement check between `followUps` and `followUpsText`, deliberately.** They answer different
+questions — a free-text explanation vs. a machine-checkable identifier list — and mechanically
+cross-checking prose against a list would mean parsing prose to enforce agreement, the exact guessing this
+file's own Data Principles reject everywhere else. Silently letting them diverge is still a real risk, but
+it is a human-review concern (the Architect reads both at close time), not one this schema layer can close
+without inventing prose-parsing it does not otherwise do.
+
+**Empty is not absent, mechanically, not just by convention.** `report_finalize`'s own `followUps`
+argument is OPTIONAL and checked via `hasOwnProperty`, never `!== undefined`: an omitted call leaves the
+key genuinely absent on the persisted document (the same shape a report predating this field already has,
+so no existing report ever needs rewriting); an explicit `[]` is written as a real, present, empty array —
+the honest "this Task produced no tails" answer, distinguishable from "nobody ever checked", the identical
+three-state discipline `adoptionEntryText`/`followUpsText` already established for their own null-vs-absent
+split (Task #490/#496 above). Proven round-tripped, both ways, by
+`tests/mcp-gitlab-report-follow-up-list.test.sh`.
+
+**The walk's own inherent limit, stated rather than papered over.** Only a CLOSED child carries a
+FINALIZED report, so walking an open Issue's own tails necessarily shows only the tails of whatever part
+of the work has already finished — a Task that has not closed has not finished producing tails. Nothing in
+this Task tries to work around that; the field's own schema description says so directly.

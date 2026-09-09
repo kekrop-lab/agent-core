@@ -43,7 +43,11 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
   `review::not-applicable` (#516) — the Architect-only carve-out `mr_merge` accepts in place of
   `review::approved` for a measurement-only MR — **is now created on the live tracker**: that same
   #522 `labels_ensure` run's `created` result. It is likewise provisioned-but-so-far-unused on this
-  project (no measurement-only MR has used it yet).
+  project (no measurement-only MR has used it yet). `handoff::question` (agent-core Task #567) — the
+  widened `handoff_signal` tool's other end-of-dispatch signal (`kind: "question"`), for a sub-session
+  escalating an ambiguity per `workflow.md` §11 — **not yet created on the live tracker as of this
+  Task**; the next `labels_ensure` run (Architect-only) brings it into existence, same path
+  `handoff::answered`/`review::not-applicable` took above.
 * `module::` — none, and none may be invented (`workflow_overrides.md` §2).
 * `repo::` — group-level, shared across `kekrop-lab`. This project's marker: `repo::agent-core`.
   **Not** provisioned by `provision-tracker.sh` (a project-level copy would shadow the shared group
@@ -412,6 +416,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-status-transitions.cjs table-driven cases passed"
   },
   {
+    "job": "mode-detector-parentless-task-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/mode-detector-parentless-task.test.sh"
+    ],
+    "successSignature": "OK: dispatch.md and turnkey.md detect a parentless status::ready Task as Task mode, never HALT (5 scenario(s) x 2 file(s), plus cross-file consistency)"
+  },
+  {
     "job": "inventory-report-gaps-classify-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -607,7 +622,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "bash tests/bootstrap-mcp-json.test.sh"
     ],
-    "successSignature": "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused)"
+    "successSignature": "OK: all bootstrap-mcp-json.test.sh table-driven cases passed (--mcp-host/--mcp-project-id pairing preflight + coordinate resolution: flags / project_params.md §1 / placeholder-as-absent / missing-file + merge_js: SKIPPED outcomes + fresh creation + custom server path + merge preserves unrelated entries and existing command/args + repo-label/secrets-dir optionality + idempotent re-run + hand-formatted .mcp.json survives a no-op self-re-vendor byte-identical + invalid/non-object .mcp.json refused + agent-core Task #578: the MCP_PROJECT_CONFIG default-computation line standalone (omitted -> .claude/mcp-gitlab-config.json, given -> wins verbatim) and composed with the real merge_js, proving MCP_GITLAB_PROJECT_CONFIG lands unconditionally on a fresh entry even with no --mcp-project-config flag at all)"
   },
   {
     "job": "bootstrap-gitattributes-block-test",
@@ -641,6 +656,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "bash tests/bootstrap-worktreeinclude-seed.test.sh"
     ],
     "successSignature": "OK: all bootstrap-worktreeinclude-seed.test.sh table-driven cases passed (core/templates/.worktreeinclude carries the .claude/secrets/ warning and the .claude/agent_config.md default entry, never a VENDORED header at the source + header_for() stamps a '#'-comment header for .worktreeinclude, never HTML-comment, while an unrelated extension is unaffected + seed_project_file()'s header-strip recognizes the '#'-comment form + the REAL .worktreeinclude call: no file present -> seeded byte-for-byte / file present with unrelated content -> left untouched / consumer deliberately emptied the file -> left untouched, never re-seeded / no template vendored -> silent no-op)"
+  },
+  {
+    "job": "bootstrap-mcp-gitlab-config-seed-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-mcp-gitlab-config-seed.test.sh"
+    ],
+    "successSignature": "OK: all bootstrap-mcp-gitlab-config-seed.test.sh table-driven cases passed (core/templates/mcp-gitlab-config.json carries the schema tag and ships every field as a <...> placeholder, is valid JSON once header-stripped, never a VENDORED header at the source + header_for() stamps the default HTML-comment header for .json, same precedent as the shipped schemas/*.json files + seed_project_file() + the REAL mcp-gitlab-config.json call: no file present -> seeded byte-for-byte and valid JSON / file present and filled in -> left untouched / no template vendored -> silent no-op)"
   },
   {
     "job": "bootstrap-header-stamp-nul-safe-test",
@@ -898,7 +924,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/gitignore-diagnostic-reports.test.sh"
     ],
-    "successSignature": "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth, and leaves neighbouring legitimate .json files (including this repo's own report-gap-inventory*.json) alone"
+    "successSignature": "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth and leaves neighbouring legitimate .json files alone, and its dedicated report-gap-inventory*.json entry claims those two root files"
   },
   {
     "job": "instructions-drift-test",
@@ -1272,7 +1298,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

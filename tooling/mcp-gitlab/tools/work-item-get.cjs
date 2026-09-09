@@ -15,6 +15,12 @@
  * `'legacy-none'`'s genuine `entries: []` and `'absent'`'s `entries: null`
  * are never conflated (absent and empty are different facts). See
  * `work-items.cjs`'s own `shapeWorkItem` header for the full shape.
+ *
+ * `assignee` (agent-core Task #582) is the current assignee — `{username,
+ * id}`, or explicit `null` when the item genuinely has none, never omitted —
+ * the read side of the automatic derivation `tools/lib/assignee.cjs`
+ * performs at PUT time (#566); GitLab CE carries at most one, modelled here
+ * as a single value rather than a raw array.
  */
 
 'use strict';
@@ -29,7 +35,8 @@ module.exports = {
     'english) plus legacy/language-block flags, depends-on reported as {format, entries, raw} — permanently ' +
     'tolerant of the pre-#263 legacy item format, never fabricating a value where none exists (absent vs. an ' +
     'explicit "none" are distinct formats) — labels split by family (kind/status/repo/blocked/others), parent, ' +
-    'milestone, children — never a raw markdown description or an unparsed label array.',
+    'milestone, children, and the current assignee ({username, id}, or explicit null when unassigned — GitLab ' +
+    'CE carries at most one, never a raw array) — never a raw markdown description or an unparsed label array.',
   inputSchema: {
     type: 'object',
     properties: { iid: { type: 'integer' } },

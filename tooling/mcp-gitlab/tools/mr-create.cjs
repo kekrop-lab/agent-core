@@ -110,7 +110,21 @@ module.exports = {
     if (typeof a.targetBranch !== 'string' || a.targetBranch.trim() === '') return refusal('"targetBranch" is required.');
     if (typeof a.title !== 'string' || a.title.trim() === '') return refusal('"title" is required.');
 
-    const branchResult = validateSourceBranchName(a.sourceBranch);
+    // #577: naming["extra-branches"] (this project's own config,
+    // context.cjs's getProjectConfig()) is passed through here so a
+    // project-declared extra pattern is actually reachable on the MR path
+    // too, not only branch_create's — see mr-support.cjs's own
+    // validateSourceBranchName header for why the config read lives here
+    // rather than in that (deliberately pure/no-I-O) file. #578 made an
+    // absent/invalid project config fatal at server startup, so
+    // getProjectConfig() always returns a valid config object by the time
+    // this handler runs; when that config declares no "naming" block at
+    // all, validateBranchName tolerates the missing/null/empty value and
+    // falls back to its own "nothing extra" default, byte-identical to
+    // before this Task.
+    const projectConfig = ctxLib.getProjectConfig();
+    const naming = projectConfig.naming;
+    const branchResult = validateSourceBranchName(a.sourceBranch, naming);
     if (!branchResult.ok) return refusal(`(${branchResult.rule}) ${branchResult.reason}`);
 
     const descResult = composeMrDescription(a.description || {});

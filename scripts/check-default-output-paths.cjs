@@ -824,6 +824,12 @@ const KNOWN_EXEMPTIONS = [
     reason:
       'The declared, git-ignored MCP server log directory (.claude/logs/mcp-gitlab/, project_params.md §10, Task #498) — inside the tree by design, not a scratch dump (Task #534).',
   },
+  {
+    file: 'tooling/mcp-gitlab/context.cjs',
+    constant: 'DEFAULT_PROJECT_CONFIG_PATH',
+    reason:
+      'Not a write-target default at all — it is never passed to any fs write/read call in this module; its only use is to label the expected config path inside a startup error message when MCP_GITLAB_PROJECT_CONFIG is unset (agent-core Task #578).',
+  },
 ];
 
 function isExempt(file, constant) {

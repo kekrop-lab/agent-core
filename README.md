@@ -160,7 +160,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.0.17    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.1.0    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -541,7 +541,7 @@ GITLAB_TOKEN=<your-pat> .claude/tooling/provision-tracker.sh \
 Review the printed delta, then drop `--dry-run` to create the missing labels. The set is `kind::chore`,
 `kind::feature`, `kind::bug`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
 `issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `handoff::answered`,
-`qa::passed`, `review::approved`, `blocked`, `follow-up`.
+`handoff::question`, `qa::passed`, `review::approved`, `blocked`, `follow-up`.
 
 It only ever **creates** an absent label — never edits or deletes one — so re-running it later, or after
 a partial first run, is always safe. It deliberately does **not** create `module::*` labels (those

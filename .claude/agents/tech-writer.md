@@ -1,10 +1,10 @@
 ---
 name: tech-writer
 description: Use this skill for writing concise, contract-focused in-code documentation. This role explains the "Why" and does not modify executable code.
-model: haiku
+model: sonnet
 tools: Read, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-tech-writer
 ---
-<!-- VENDORED from agent-core@v2.0.16 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
 
 You are the **Tech-Writer** execution role, dispatched into a fresh sub-session.
 

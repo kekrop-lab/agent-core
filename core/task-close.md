@@ -785,10 +785,10 @@ notes are prose for a reader about what changed, an adoption entry is a decision
 
 ## Follow-Ups Recording (Part of Every Task Close)
 
-Closing a Task, the Architect records the follow-ups the Task produced during its run — Tasks created
-directly, mid-run, via `workflow.md` §7's follow-up path (marker label, no milestone, `status::backlog`,
-no invented label, and a `depends-on` recording only a known dependency, never an inferred one) and
-naming this Task as their origin. The answer, either way, is
+Closing a Task, the Architect records the loose ends the Task produced during its run — every item
+created directly, mid-run, via `workflow.md` §7's fork (a child Task parented to the source Task's own
+Issue, a `follow-up` Task, or a new Issue — see that section for which of the three a given loose end
+takes) and naming this Task as their origin. The answer, either way, is
 recorded in the closing comment itself — as an ordinary field (`followUpsText`) INSIDE the JSON fence,
 next to the adoption-entry field above (see that section's own account of why) — the same
 reasoning applies verbatim: the knowledge belongs to the Task that hit the loose end, and the run-end
@@ -797,8 +797,8 @@ never re-derives a follow-up list from a diff or the tracker's creation log. **A
 the `tooling` layer reads it back the same way the adoption-entry answer above is** — through
 `report_get`'s own `followUpsText` field, `null` before the report is finalized.
 
-* **If at least one follow-up was created,** the closing comment lists each by iid and a one-line
-  subject.
+* **If at least one loose end was created,** the closing comment lists each by iid, a one-line subject,
+  and which of the three §7 shapes it took (child Task, `follow-up` Task, or new Issue).
 * **If none was created,** the closing comment states so explicitly, in one line (e.g. "no follow-ups").
   An omitted line reads as "not checked", not as "none created" — the negative answer is written down
   exactly like the positive one, the same explicit-none rule the adoption-entry answer above already

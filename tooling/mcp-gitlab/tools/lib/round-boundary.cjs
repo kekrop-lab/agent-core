@@ -64,6 +64,17 @@
  * and `ended`, with a measured real-world example; not repeated in full
  * here. Capturing the harness's own reported duration instead is a
  * DIFFERENT, larger Task, out of this module's own scope.
+ *
+ * `openRound`'s OPTIONAL FIFTH ARGUMENT, `endedOverride` (agent-core Task
+ * #569): threaded straight through to `autoCloseOpenWindowsForNewRound`
+ * unexamined — this module never reads `resource_label_events` itself and
+ * never will; `handoff-accept.cjs` is the ONE caller that ever resolves a
+ * real value here, from GitLab's own record of when the `handoff::done`
+ * signal actually landed, precisely so the window this call auto-closes
+ * carries that instant rather than whatever moment the Architect happened
+ * to call this tool. `status-transition.cjs` never supplies one — see
+ * `handoff-accept.cjs`'s own header for why the read lives at exactly one
+ * call site rather than being re-derived at every caller of this function.
  */
 
 'use strict';
@@ -185,8 +196,17 @@ function validateRoundDeclaration({ dispatch, notDispatching } = {}) {
  * opening the new one, unconditionally — a round's boundary closes the
  * previous one regardless of whether the round now opening turns out to be
  * a real dispatch or a "notDispatching" declaration.
+ *
+ * `endedOverride` (agent-core Task #569, optional) — passed straight
+ * through to `report-schema.cjs`'s `autoCloseOpenWindowsForNewRound`,
+ * unexamined: this module trusts its own caller (`handoff-accept.cjs`) to
+ * have already resolved it from GitLab's own `resource_label_events` feed,
+ * never composes or validates the value itself. `status-transition.cjs`
+ * never supplies one — see that omission's own rationale in
+ * `handoff-accept.cjs`'s header (the read happens at handoff acceptance,
+ * not scattered across every caller of this function).
  */
-async function openRound(client, projectId, taskIid, to, declaration) {
+async function openRound(client, projectId, taskIid, to, declaration, endedOverride) {
   const notes = await listNotes(client, projectId, taskIid);
   const found = findReportNote(notes);
   if (!found) {
@@ -205,7 +225,7 @@ async function openRound(client, projectId, taskIid, to, declaration) {
   }
 
   const report = found.report;
-  const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches);
+  const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches, endedOverride);
 
   const updatedReport = Object.assign({}, report, { dispatches: closedDispatches });
 

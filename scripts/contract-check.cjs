@@ -1478,6 +1478,29 @@ function violationsForWorkItemsResponse(body) {
         out.push(...violationsForWorkItemTypeName(p && p.workItemType && p.workItemType.name, 'workItems: hierarchy parent'));
       }
     }
+    // WorkItemWidgetAssignees (agent-core Task #582) — parsed by
+    // parseWidgets()/shapeWorkItem() into the single `assignee` field
+    // work_item_get now returns (GitLab CE carries at most one, never a raw
+    // array — tools/lib/assignee.cjs's own "CE HAS EXACTLY ONE ASSIGNEE"
+    // note). An empty `nodes` array is a legitimate, common value (item
+    // genuinely unassigned) — only a non-empty list gets its own node shape
+    // checked.
+    const assigneesWidget = widgets.find((w) => w && Object.prototype.hasOwnProperty.call(w, 'assignees'));
+    if (!assigneesWidget) {
+      out.push('workItems: no widget carries an "assignees" key (WorkItemWidgetAssignees)');
+    } else {
+      const assigneeNodes = assigneesWidget.assignees && Array.isArray(assigneesWidget.assignees.nodes) ? assigneesWidget.assignees.nodes : null;
+      if (!assigneeNodes) {
+        out.push('workItems: assignees widget missing .assignees.nodes array');
+      } else {
+        for (const u of assigneeNodes) {
+          if (!u || typeof u.id !== 'string' || !/^gid:\/\/gitlab\/User\/\d+$/.test(u.id)) {
+            out.push(`workItems: assignee node bad id shape: ${JSON.stringify(u && u.id)}`);
+          }
+          if (!u || typeof u.username !== 'string') out.push('workItems: assignee node without string username');
+        }
+      }
+    }
   }
   return out;
 }
@@ -2301,6 +2324,67 @@ function violationsForRestWhoami(obj) {
 }
 
 /**
+ * REST GET /projects/:id/users?search=<username> — agent-core Task #566:
+ * `tooling/mcp-gitlab/tools/lib/assignee.cjs`'s own `resolveUserId()` reads
+ * exactly two fields off each element of this response before ever trusting
+ * a result — the numeric `id` (used, unresolved, as the eventual
+ * `assignee_ids` array entry) and `username` (matched EXACTLY against the
+ * configured role's own username, `u.username === username`, never GitLab's
+ * own fuzzy `search` semantics: `assignee.cjs` re-filters the array itself,
+ * `candidates.find((u) => u && u.username === username)`, rather than
+ * trusting the first hit `search` happens to return). PROJECT-SCOPED (never
+ * the instance-wide `/users` listing) and genuinely a response-reading
+ * call — `assignee.cjs` parses the array to find its exact match, exactly
+ * the "you parse the returned users to match a username" case this file's
+ * own "no mutation, ever" boundary still requires checking live (a GET,
+ * read-only, no create-then-clean-up litter).
+ *
+ * Takes ONE evidence object (`{searchedUsername, list}` — CONTRACT_POINTS'
+ * own `run` below builds it), the same shape `violationsForRestPaginationPage`
+ * already uses, rather than two positional arguments: `runSelfTest()` calls
+ * every assertion function with a single `c.input`.
+ *
+ * `list` must be a non-empty array (GitLab's `?search=` filter finding
+ * NOTHING for a username this contract point's own discovery step just
+ * confirmed is real would itself be the live divergence this file exists to
+ * catch), every element must carry a well-shaped `id`/`username`, and — the
+ * check `assignee.cjs`'s own exact-match logic actually depends on —
+ * at least one element's `username` must equal `searchedUsername` exactly,
+ * never merely CONTAIN it (GitLab's `search` parameter is itself a
+ * substring match, so a response containing only near-miss usernames would
+ * still pass a weaker "search returned something" check while silently
+ * breaking `assignee.cjs`'s own `===` comparison).
+ */
+function violationsForRestProjectUsers(evidence) {
+  const { searchedUsername, list } = evidence || {};
+  const out = [];
+  if (!Array.isArray(list)) {
+    out.push('project-users: response is not an array');
+    return out;
+  }
+  if (list.length === 0) {
+    out.push(
+      `project-users: search for "${searchedUsername}" returned zero results — expected at least the exact ` +
+        'match assignee.cjs itself relies on (this contract point only searches for a username its own ' +
+        'discovery step just confirmed is a real project member)',
+    );
+    return out;
+  }
+  for (const u of list) {
+    if (!u || typeof u.id !== 'number') out.push(`project-users: an entry is missing/invalid numeric "id": ${JSON.stringify(u)}`);
+    if (!u || !isNonEmptyString(u.username)) out.push(`project-users: an entry is missing/invalid "username": ${JSON.stringify(u)}`);
+  }
+  const exact = list.some((u) => u && u.username === searchedUsername);
+  if (!exact) {
+    out.push(
+      `project-users: no entry's own "username" exactly equals "${searchedUsername}" — assignee.cjs's own ` +
+        'exact-match read (never GitLab\'s own fuzzy "search") would find nothing usable in this response',
+    );
+  }
+  return out;
+}
+
+/**
  * REST GET /projects/:id/issues/:iid/notes — `tools/lib/notes.cjs`'s own
  * `listNotes()` (restPaginated over this endpoint) is the ONE shared reader
  * every report/park/comment tool in the notes family is built on. Checks
@@ -2625,6 +2709,11 @@ const GOOD_WORK_ITEM_NODE = {
     { parent: { id: 'gid://gitlab/WorkItem/20', iid: '20', title: 'Parent issue', workItemType: { name: 'Issue' } }, children: { nodes: [] } },
     { labels: { nodes: [{ title: 'kind::chore' }] } },
     { milestone: { id: 'gid://gitlab/Milestone/136', iid: '45', title: 'v2.0.0', state: 'active' } },
+    // agent-core Task #582: WorkItemWidgetAssignees — an empty nodes array
+    // is the legitimate, common "unassigned" shape; the assigned case is
+    // its own separate fixture below (GOOD_WORK_ITEM_NODE_ASSIGNED), built
+    // once `withWidget` exists.
+    { assignees: { nodes: [] } },
     {},
   ],
 };
@@ -2672,6 +2761,26 @@ const BAD_WORK_ITEM_NODE_CHILDREN_NULL = withWidget(GOOD_WORK_ITEM_NODE, 'childr
 // rework #289 r1's own new divergence experiment #4: description widget
 // present but its value is a number, not a string or null.
 const BAD_WORK_ITEM_NODE_DESCRIPTION_WRONG_TYPE = withWidget(GOOD_WORK_ITEM_NODE, 'description', { description: 12345 });
+// agent-core Task #582: the same good node, but genuinely assigned — proves
+// the assignees widget's own node-shape checks (id/username) actually run
+// against a non-empty list, not only the empty-array "unassigned" case
+// GOOD_WORK_ITEM_NODE itself carries.
+const GOOD_WORK_ITEM_NODE_ASSIGNED = withWidget(GOOD_WORK_ITEM_NODE, 'assignees', {
+  assignees: { nodes: [{ id: 'gid://gitlab/User/501', username: 'stub-architect' }] },
+});
+// Assignees widget missing entirely (not merely an empty nodes array, which
+// is legitimate) — the same defect class as the milestone/hierarchy
+// "widget itself absent" cases above, one widget over.
+const BAD_WORK_ITEM_NODE_NO_ASSIGNEES_WIDGET = {
+  ...GOOD_WORK_ITEM_NODE,
+  widgets: GOOD_WORK_ITEM_NODE.widgets.filter((w) => !(w && Object.prototype.hasOwnProperty.call(w, 'assignees'))),
+};
+// Assignees widget present and non-empty, but its node's own "id" is not a
+// GraphQL User gid (the #582 defect class this check exists to catch: a
+// caller could otherwise treat this string as already a numeric id).
+const BAD_WORK_ITEM_NODE_ASSIGNEE_BAD_ID = withWidget(GOOD_WORK_ITEM_NODE, 'assignees', {
+  assignees: { nodes: [{ id: '501', username: 'stub-architect' }] },
+});
 
 const SELF_TEST_CASES = [
   {
@@ -2733,6 +2842,24 @@ const SELF_TEST_CASES = [
     name: 'workItems-bad-r1-description-value-wrong-type',
     fn: violationsForWorkItemsResponse,
     input: { data: { project: { workItems: { nodes: [BAD_WORK_ITEM_NODE_DESCRIPTION_WRONG_TYPE] } } } },
+    expectClean: false,
+  },
+  {
+    name: 'workItems-good-assigned',
+    fn: violationsForWorkItemsResponse,
+    input: { data: { project: { workItems: { nodes: [GOOD_WORK_ITEM_NODE_ASSIGNED] } } } },
+    expectClean: true,
+  },
+  {
+    name: 'workItems-bad-582-missing-assignees-widget',
+    fn: violationsForWorkItemsResponse,
+    input: { data: { project: { workItems: { nodes: [BAD_WORK_ITEM_NODE_NO_ASSIGNEES_WIDGET] } } } },
+    expectClean: false,
+  },
+  {
+    name: 'workItems-bad-582-assignee-id-not-a-gid',
+    fn: violationsForWorkItemsResponse,
+    input: { data: { project: { workItems: { nodes: [BAD_WORK_ITEM_NODE_ASSIGNEE_BAD_ID] } } } },
     expectClean: false,
   },
   {
@@ -3615,6 +3742,45 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    // agent-core Task #566 — the exact shape assignee.cjs's resolveUserId()
+    // relies on: an exact-match entry present among the search results.
+    name: 'restProjectUsers-good',
+    fn: violationsForRestProjectUsers,
+    input: { searchedUsername: 'kekrop-coder', list: [{ id: 501, username: 'kekrop-coder' }] },
+    expectClean: true,
+  },
+  {
+    // agent-core Task #566 — GitLab's `search` is a SUBSTRING match:
+    // a response containing only a near-miss username (never equal to the
+    // one actually searched for) is exactly the shape assignee.cjs's own
+    // `===` comparison would find nothing usable in, even though the
+    // response is non-empty and each entry is individually well-shaped.
+    name: 'restProjectUsers-bad-566-no-exact-match',
+    fn: violationsForRestProjectUsers,
+    input: { searchedUsername: 'kekrop-coder', list: [{ id: 909, username: 'kekrop-coder2' }] },
+    mustMention: 'exactly equals',
+    expectClean: false,
+  },
+  {
+    // agent-core Task #566 — a malformed entry (missing numeric id) would
+    // silently break assignee.cjs's own `exact.id` read one level up.
+    name: 'restProjectUsers-bad-566-missing-id',
+    fn: violationsForRestProjectUsers,
+    input: { searchedUsername: 'kekrop-coder', list: [{ username: 'kekrop-coder' }] },
+    mustMention: 'id',
+    expectClean: false,
+  },
+  {
+    // agent-core Task #566 — GitLab's own search returning zero results for
+    // a username this contract point's discovery step just confirmed is
+    // real is exactly the live divergence this file exists to catch.
+    name: 'restProjectUsers-bad-566-empty-result',
+    fn: violationsForRestProjectUsers,
+    input: { searchedUsername: 'kekrop-coder', list: [] },
+    mustMention: 'zero results',
+    expectClean: false,
+  },
+  {
     // TASK #338, REWORK R1 — the exact shape tests/mcp-gitlab-report.test.sh's
     // own stub POST handler returns for a created note.
     name: 'restNote-good',
@@ -4236,6 +4402,36 @@ function buildContractPoints(workItemsSource) {
       run: async (host, token, project) => {
         const body = await restGet(host, token, '/user');
         return { evidence: body, violations: violationsForRestWhoami(body) };
+      },
+    },
+    {
+      // agent-core Task #566 — tools/lib/assignee.cjs's own resolveUserId()
+      // (status_transition/handoff_accept's automatic assignee derivation)
+      // is the one production reader of this endpoint; see
+      // violationsForRestProjectUsers's own doc comment for exactly which
+      // fields it reads and why an exact-username match is checked, not
+      // merely a non-empty result.
+      name: 'rest-project-users',
+      standsFor:
+        'No tests/mcp-gitlab-*.test.sh fake needs correcting here for this Task — assignee.cjs is new, and its ' +
+        'own dedicated oracle (tests/mcp-gitlab-assignee.test.sh) already builds a purpose-built GET ' +
+        '/projects/:id/users?search=... stub matching this exact shape ({id, username}, filtered by ' +
+        "assignee.cjs's own `username === search` predicate). This contract point is what proves that fake " +
+        'still agrees with the LIVE instance (this file\'s whole "WHY THIS EXISTS", #286) — never mutates, ' +
+        'never invents a throwaway member: discovers one REAL project member via an UNFILTERED ' +
+        '`?per_page=1` list, then re-issues the SAME search-filtered query assignee.cjs itself sends, against ' +
+        "that member's own real username.",
+      run: async (host, token, project) => {
+        const anyMember = await restGet(host, token, `/projects/${encodeURIComponent(project)}/users?per_page=1`);
+        if (!Array.isArray(anyMember) || anyMember.length === 0 || !anyMember[0] || !isNonEmptyString(anyMember[0].username)) {
+          return { evidence: null, violations: ['rest-project-users: SKIPPED — project has no members to discover a username from'] };
+        }
+        const searchedUsername = anyMember[0].username;
+        const list = await restGet(
+          host, token, `/projects/${encodeURIComponent(project)}/users?search=${encodeURIComponent(searchedUsername)}`,
+        );
+        const evidence = { searchedUsername, list };
+        return { evidence, violations: violationsForRestProjectUsers(evidence) };
       },
     },
     {

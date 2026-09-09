@@ -361,6 +361,11 @@ const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
 // never written by report_finalize/report_correct_mined_fields at all —
 // only tools/lib/round-boundary.cjs's openRound ever appends to it, at
 // round-open time — so it can never be a "fields"-argument key either.
+// "followUps" (agent-core Task #575) is the same shape yet again: it is
+// authored, not mined (report_finalize's own OPTIONAL, separately-named
+// "followUps" argument, validated by validateFollowUpsValue, never
+// MINED_FIELDS/validateMinedFields), so it can never be a "fields"-argument
+// key either — followUpsText's structured sibling, not one more mined field.
 const CORE_REPORT_KEYS = [
   'schema',
   'task',
@@ -373,6 +378,7 @@ const CORE_REPORT_KEYS = [
   'outcome',
   'adoptionEntryText',
   'followUpsText',
+  'followUps',
   'legacyAnswersUnrecoverable',
   'tokensUnavailable',
   'assertedFields',

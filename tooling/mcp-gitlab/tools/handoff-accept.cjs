@@ -40,6 +40,95 @@
  * own header states why. This is the common case in practice: accepting a
  * handoff usually advances straight from one dispatchable stage into the
  * next (e.g. status::impl -> status::review).
+ *
+ * ALSO CLEARS `handoff::question`, UNCONDITIONALLY, ON THE SAME COUPLED PUT
+ * (#567): the ordinary path for that label's own coupled removal is
+ * `status_transition` (see that file's header) — but a round that escalated
+ * a question, was resumed without an intervening status move (the
+ * documented residual gap both files' headers name), and then finished
+ * normally leaves the Task carrying BOTH `handoff::question` (never cleared,
+ * no status_transition call happened in between) and a freshly-added
+ * `handoff::done` — this tool is the ONLY coupled action that ever fires
+ * for that Task next, so it is the one place left to close that composed
+ * case; a bare `label_remove` can never reach `handoff::question` at all
+ * (it refuses the whole `handoff::` family, tools/lib/user-label-guard.cjs).
+ * Same no-op-on-absence discipline as `handoff::done` itself: removing a
+ * label the Task never carried is silently harmless, never a refusal.
+ *
+ * STAMPS A CLOSED DISPATCH WINDOW'S `ended` FROM THE `handoff::done` LABEL
+ * EVENT'S OWN `created_at`, NOT THIS SERVER'S CLOCK (agent-core Task #569).
+ * Before Task #569, a window round-boundary auto-closed on round-open was
+ * stamped `nowIso()` — the instant the ARCHITECT got around to calling this
+ * tool, which can trail the actual signal by however long the Task sat in
+ * the Architect's inbox. `resource_label_events` already carries the exact
+ * instant `handoff_signal` added the label — GitLab's OWN immutable record
+ * of that event, read here (never composed, never caller input) and handed
+ * to `roundBoundary.openRound` as an `endedOverride` it trusts without
+ * re-validating (`round-boundary.cjs`'s own header). **This does NOT reopen
+ * Task #349's guarantee** ("`ended` is never caller input"): #349 was about
+ * a VALUE A CALLER TYPES IN, and nothing here accepts one — `fetchHandoff
+ * SignalTimestamp` below reads a fact GitLab already recorded on its own,
+ * the identical distinction `report-schema.cjs`'s own `autoCloseOpenWindows
+ * ForNewRound` header now states explicitly so a later reader does not
+ * mistake this for a #349 rollback.
+ *
+ * WHY THE READ HAPPENS HERE, AND ONLY HERE (Task #569's own "Ordering"
+ * constraint: decide once, don't scatter it across call sites). This
+ * handler already fetches the Task itself (`fetchWorkItemNodeByIid` above)
+ * and already knows the label event can only exist AFTER the role actually
+ * called `handoff_signal` — it is the Architect's structurally-guaranteed
+ * FIRST act on a Task carrying `handoff::done` (workflow.md §3: "the set of
+ * Tasks carrying either label is the Architect's inbox"). Reading the same
+ * feed a second time from `report_patch_dispatch.cjs` (a tool that never
+ * fetches the Task itself, and whose own `close: true` request carries no
+ * `taskIid`-shaped read of `resource_label_events` today) or from `round-
+ * boundary.cjs` generically (which also serves `status-transition.cjs`,
+ * whose own callers never accept `handoff::done` at all — see that file's
+ * own header) would duplicate this same lookup at more than one place for
+ * no added accuracy. `handoff::question` is deliberately NOT read the same
+ * way here: escalating a question does not end a dispatch window (the round
+ * is paused for an answer, not finished — `status_transition`'s own header),
+ * so there is nothing for this tool to stamp from it.
+ *
+ * GRACEFUL ON A MISSING OR UNREADABLE EVENT (the genuinely-missing-signal
+ * case, Task #569's own "Done when" bullet): `fetchHandoffSignalTimestamp`
+ * below never throws and never blocks the coupled acceptance action — a
+ * feed read failure, or a Task whose `handoff::done` was added by some path
+ * other than `handoff_signal` (so no matching event exists), falls back to
+ * `report-schema.cjs`'s own `nowIso()` inside `autoCloseOpenWindowsForNewRound`,
+ * exactly the pre-#569 behaviour. Going forward this makes `autoClosed`
+ * (without `finalizeUpperBound`) and `finalizeUpperBound` themselves rare
+ * and diagnostic rather than routine, since the ordinary path through this
+ * tool now closes with the real signal instant — see
+ * `tools/lib/window-usability.cjs`'s own header for the re-derived account
+ * of what a mining consumer must still treat as unusable, and why.
+ *
+ * ASSIGNEE DERIVED AUTOMATICALLY, ON THE SAME COUPLED PUT (agent-core Task
+ * #566): IDENTICAL mechanic to status-transition.cjs's own — see
+ * tools/lib/assignee.cjs's own header for the full "who holds the ball"
+ * table and the absent-config degrade. `validateStatusTransition`'s own
+ * park branch is not restricted per-tool, so a "to" naming the park label
+ * is handled here too, the same as in status-transition.cjs, even though
+ * parking is ordinarily reached the other way. ORDERING WITH #569's OWN
+ * `fetchHandoffSignalTimestamp` READ ABOVE: the two are independent and
+ * neither may swallow the other. #566's `resolveAssigneeIds` call THROWS,
+ * before the coupled PUT, on an unresolvable configured username — that
+ * throw is untouched by this merge and still propagates straight through
+ * `asToolResult` exactly as #566 wrote it. #569's own read never throws (see
+ * its own paragraph above) and so can never be the thing swallowing that
+ * throw, or being swallowed by it; the two calls do not share a try/catch
+ * and do not depend on each other's success. `fetchHandoffSignalTimestamp`
+ * happens strictly BEFORE assignee derivation only because it lives inside
+ * the round-declaration gate's own `if` block (entering a dispatchable
+ * stage), while assignee derivation runs unconditionally afterward for
+ * every `to` — not because either one gates the other.
+ *
+ * MADE OBSERVABLE (agent-core Task #582): the result this handler returns
+ * now names the assignee outcome this same derivation just computed
+ * (`assigneeLib.assigneeEcho`), the IDENTICAL shape status-transition.cjs's
+ * own result carries — never a second call, never a changed derivation,
+ * purely a read of the `resolveAssigneeIds` result already in hand before
+ * the coupled PUT below.
  */
 
 'use strict';
@@ -47,9 +136,47 @@
 const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
+const gitlab = require('../gitlab.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
+const assigneeLib = require('./lib/assignee.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
+const HANDOFF_QUESTION = 'handoff::question';
+
+/**
+ * Reads the Task's `resource_label_events` feed (the identical endpoint
+ * `tools/label-events.cjs` exposes and `tools/lib/report-mining.cjs` already
+ * mines — #569's own Scope line: "no new endpoint, no new client") and
+ * returns the `created_at` of the event that most recently ADDED `labelName`
+ * and is still in effect (no LATER `remove` of that same name) — the exact
+ * instant the signal actually landed, GitLab's own record, never a value
+ * this function computes. Returns `null` on ANY failure to determine one:
+ * the feed read itself throwing (network, permission, an environment with no
+ * such endpoint), or no matching `add` event found at all — the caller
+ * (`autoCloseOpenWindowsForNewRound`, via `roundBoundary.openRound`) falls
+ * back to its own clock in either case, exactly as it did before Task #569.
+ * This function never throws — a failure to read history that MIGHT exist
+ * is never grounds to refuse the coupled handoff-acceptance action itself.
+ */
+async function fetchHandoffSignalTimestamp(client, projectId, iid, labelName) {
+  let events;
+  try {
+    events = await gitlab.restPaginated(client, ctxLib.projectPath(projectId, `/issues/${iid}/resource_label_events`));
+  } catch (_ignored) {
+    return null;
+  }
+  const matches = (Array.isArray(events) ? events : [])
+    .filter((e) => e && e.label && e.label.name === labelName)
+    .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  if (matches.length === 0) return null;
+  // The label is currently present on the Task (checked by this file's own
+  // caller before this function ever runs), so the LAST such event,
+  // chronologically, can only be an "add" — a "remove" as the last event
+  // would mean the label is NOT currently present, contradicting that
+  // precondition. Guarded anyway rather than assumed.
+  const last = matches[matches.length - 1];
+  return last.action === 'add' ? last.created_at : null;
+}
 
 module.exports = {
   name: 'handoff_accept',
@@ -58,9 +185,16 @@ module.exports = {
     'status::* in ONE request — refuses to do either half alone, so no window exists where the Task carries ' +
     'both labels or neither. Refuses when the Task does not carry handoff::done at all (nothing to accept), or ' +
     "when the requested transition is not legal from its current status (policy.cjs's TASK_GRAPH). Task only — " +
-    'an Issue carries no handoff::done. Advancing INTO a dispatchable status:: (agent-core Task #558) requires ' +
-    'exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an open report ' +
-    '(refuses naming report_open otherwise) — see this module\'s own header.',
+    'an Issue carries no handoff::done. Also clears handoff::question on the SAME PUT, unconditionally, whether ' +
+    'or not it was actually present (#567 — closes the composed case status_transition\'s own coupled removal ' +
+    'cannot reach on its own; see this module\'s own header). Advancing INTO a dispatchable status:: (agent-core ' +
+    'Task #558) requires exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an ' +
+    'open report (refuses naming report_open otherwise) — see this module\'s own header. The assignee is DERIVED ' +
+    'automatically (agent-core Task #566) from that same declaration — there is no assignee argument to pass; ' +
+    'see tools/lib/assignee.cjs. The result names the assignee this same call just derived (agent-core Task ' +
+    '#582): {outcome, role, username, id} — outcome is "set" (resolved and applied), "untouched" (no role ' +
+    'derived: a non-dispatchable, non-park move), or "role-not-configured" (a role was derived but the project ' +
+    'config names no username for it) — never collapsed into one indistinguishable null.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -119,16 +253,24 @@ module.exports = {
       // ---- Round-declaration gate into a dispatchable stage (#558 — see
       // file header, and status-transition.cjs's own for the full
       // reasoning). Runs AFTER both checks above already passed, BEFORE
-      // the coupled label PUT below.
+      // the coupled label PUT below. `declCheck` is hoisted (rather than
+      // scoped to this `if`) so the assignee derivation below can reuse it.
+      let declCheck = null;
       if (policy.isDispatchableTaskStatus('task', a.to)) {
-        const declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
+        declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) {
           return ctxLib.refusedResult(
             `${declCheck.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
             declCheck,
           );
         }
-        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
+        // #569: the exact instant the handoff::done signal itself landed —
+        // GitLab's own resource_label_events record, read once, here, and
+        // handed to openRound as an ended-override for whatever window it
+        // auto-closes. Never blocks this call on a read failure — see this
+        // file's own header and fetchHandoffSignalTimestamp's own comment.
+        const endedFromSignal = await fetchHandoffSignalTimestamp(client, projectId, a.iid, HANDOFF_LABEL);
+        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, endedFromSignal);
         if (!openResult.ok) {
           return ctxLib.refusedResult(
             `${openResult.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
@@ -137,15 +279,35 @@ module.exports = {
         }
       }
 
+      // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
+      // header for the full "who holds the ball" table). An unresolvable
+      // configured username THROWS here, before the coupled PUT below, so
+      // the whole call refuses rather than leaving handoff::done cleared
+      // with no assignee set. `assigneeResult` also carries the `outcome`
+      // #582 echoes back below — a read layered on the same derivation,
+      // never a second one.
+      const assigneeRole = assigneeLib.deriveAssigneeRole({ itemType: 'task', to: a.to, declCheck });
+      const assigneeResult = await assigneeLib.resolveAssigneeIds(client, projectId, assigneeRole);
+
       // ---- the coupled action: ONE PUT, remove handoff::done + old status,
       // add the new one, all together (workflow.md §3's own worked example).
-      const removeLabels = currentStatus ? [HANDOFF_LABEL, currentStatus] : [HANDOFF_LABEL];
+      // handoff::question is cleared here too, unconditionally (#567, see
+      // file header) — the composed-round case status_transition's own
+      // unconditional clear cannot reach on its own.
+      const removeLabels = currentStatus ? [HANDOFF_LABEL, currentStatus, HANDOFF_QUESTION] : [HANDOFF_LABEL, HANDOFF_QUESTION];
       await wi.patchIssue(client, projectId, a.iid, {
         addLabels: [a.to],
         removeLabels,
+        assigneeIds: assigneeResult.assigneeIds,
       });
 
-      return ctxLib.textResult({ iid: a.iid, from: currentStatus, to: a.to, handoffAccepted: true });
+      return ctxLib.textResult({
+        iid: a.iid,
+        from: currentStatus,
+        to: a.to,
+        handoffAccepted: true,
+        assignee: assigneeLib.assigneeEcho(assigneeResult),
+      });
     });
   },
 };
