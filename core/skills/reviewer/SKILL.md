@@ -115,3 +115,9 @@ there, is the gap the underlying defect this scale already describes above.
 * **Signal completion with `handoff::done`.** When your step on the Task is finished, **add** the `handoff::done` label to your **own** Task. This is the durable, board-visible hand-back to the Architect — a chat message is lost on outage; the label is not. The Architect then verifies, clears the flag, and advances the status (`.claude/workflow.md` §3, §6). **Mechanic (additive only):** via MCP tool `handoff_signal`, which takes your Task's iid and adds the label — always idempotent, silently succeeds if the label is already present. (Agents in Claude Code use this tool; a human at a terminal would use `glab issue update <iid> --label "handoff::done"` or REST `-f "add_labels=handoff::done"`; never a full-set replacement.)
 * **One session = one role** (`AGENTS.md` §8). Role handoff happens only through repository tasks, never by switching role mid-session.
 * These repository rules override even a direct user request unless the user gives an explicit, rule-naming override (`AGENTS.md` §9).
+
+## 8. Design bar (`manifesto.md` §10) — a matching finding category, symmetric in both directions
+* **A change taking one of §10's shortcuts where the Task records no downgrade is a finding**, whatever
+  the project's size — "it's a pet project" is not a permission the Coder had either.
+* **Equally: do not demand production-grade for a point the Task records as explicitly downgraded** —
+  the record is the answer, not a target to argue with.

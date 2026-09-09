@@ -1,0 +1,25 @@
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
+{
+  "_readme": "TEMPLATE — ships blank, seeded by bootstrap.sh into .claude/mcp-gitlab-config.json when that file does not exist yet; a later re-sync never overwrites it (the copy under .claude/templates/ IS vendored — never edit that one). This file is READ whenever .mcp.json's own MCP_GITLAB_PROJECT_CONFIG env var (per server entry) names its path — and, since agent-core Task #578, bootstrap.sh wires that env var onto EVERY generated/refreshed .mcp.json entry UNCONDITIONALLY, defaulting to this exact seeded path, so a missing OR still-placeholder-carrying config is now FATAL at server startup, not tolerated (tooling/mcp-gitlab/server.cjs refuses to start; see context.cjs's own header). Every value below still in <...> placeholder form makes this file FAIL loudly the moment a server actually starts against it (policy.cjs's validateProjectConfig refuses a placeholder as a type/shape mismatch, naming the offending field) — fill in every field BEFORE the next server start, never after. EVERY VALUE HERE IS TRANSCRIBED BY HAND from .claude/project_params.md's own prose tables (§1 tracker coordinates, §2 label vocabulary, §7 agent identities) — nothing parses project_params.md to produce this file, and nothing parses this file back into project_params.md, so the two stay in sync only by a human/Architect edit to both at once, never by construction (policy.cjs's own PROJECT_CONFIG_SCHEMA header carries the identical warning).",
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "<GitLab host base URL, no trailing /api, e.g. https://gitlab.example.com>",
+  "projectPath": "<full project path, e.g. group/subgroup/project>",
+  "projectId": "<numeric project id, as a JSON number with no quotes>",
+  "defaultBranch": "<default branch name, e.g. main>",
+  "labels": {
+    "repo": "<this project's own repo::<name> label>"
+  },
+  "roles": {
+    "architect": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/architect.pat>" },
+    "coder": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/coder.pat>" },
+    "reviewer": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/reviewer.pat>" },
+    "qa": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/qa.pat>" },
+    "devops": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/devops.pat>" },
+    "runner": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/runner.pat>" },
+    "tech-writer": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/tech-writer.pat>" }
+  },
+  "naming": {
+    "_comment": "OPTIONAL. Delete this whole \"naming\" object (an empty {} is also fine) unless this project genuinely declares extra branch patterns beyond the three shipped defaults (task-branch, release-branch, the re-vendor default) — see policy.cjs's own validateBranchName header before adding one.",
+    "extra-branches": []
+  }
+}

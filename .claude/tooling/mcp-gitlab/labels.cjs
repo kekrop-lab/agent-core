@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/labels.cjs — the mandatory-label-family provisioner behind the
  * `labels_ensure` and `label_create` tools (#261, child of the mcp-gitlab
@@ -27,6 +27,12 @@
  * this module and that script must keep listing the identical set, by hand,
  * on both sides.
  *
+ * `handoff::question` (#567) joins the same set, for the identical reason:
+ * an execution role's OTHER end-of-dispatch signal, alongside
+ * `handoff::done` — added by the widened `handoff_signal` tool
+ * (`kind: "question"`) when a sub-session escalates an ambiguity per
+ * workflow.md §11, in place of the earlier "stop and mutate nothing" text.
+ *
  * NEVER DESTROY A LABEL — the hard rule this whole module is graded on
  * (field-notes.md §1, restated here because it is this file's own
  * governing constraint, not merely a cross-reference): deleting a project
@@ -50,21 +56,25 @@
  * `require`, exactly the same precedent policy.cjs itself already uses for
  * `check-status-transitions.cjs`'s `ALLOWED_TRANSITIONS` — never a second,
  * hand-typed copy of "the label vocabulary" (#261's own dispatch
- * instruction). Only SIX pure signalling labels have no equivalent
+ * instruction). Only SEVEN pure signalling labels have no equivalent
  * anywhere in policy.cjs at all (`handoff::done`, `handoff::answered`,
- * `qa::passed`, `review::approved`, `review::not-applicable`, `follow-up`) —
- * those are the one legitimate hand-typed name set in this module, because
- * there is nothing to derive them from. `handoff::answered` (#341) joined
- * this set for the identical reason the other four are here: it is a
- * signalling label read relative to `status::awaiting-answer`, never a
- * `status::` value of its own (workflow.md §3's own distinction between the
- * two families), so policy.cjs's status graphs have nothing to derive it
- * from either. `review::not-applicable` (#516) joined it the same way: it
- * sits on an MR, alongside `review::approved`, not on a status graph — the
- * merge gate's review leg accepts either one, and `mr_merge` additionally
- * checks the MR's own changed paths before honouring it (see
- * tools/mr-merge.cjs's own header) — a checked carve-out, never a
- * self-signed waiver.
+ * `handoff::question`, `qa::passed`, `review::approved`,
+ * `review::not-applicable`, `follow-up`) — those are the one legitimate
+ * hand-typed name set in this module, because there is nothing to derive
+ * them from. `handoff::answered` (#341) joined this set for the identical
+ * reason the other four are here: it is a signalling label read relative to
+ * `status::awaiting-answer`, never a `status::` value of its own
+ * (workflow.md §3's own distinction between the two families), so
+ * policy.cjs's status graphs have nothing to derive it from either.
+ * `review::not-applicable` (#516) joined it the same way: it sits on an MR,
+ * alongside `review::approved`, not on a status graph — the merge gate's
+ * review leg accepts either one, and `mr_merge` additionally checks the
+ * MR's own changed paths before honouring it (see tools/mr-merge.cjs's own
+ * header) — a checked carve-out, never a self-signed waiver. `handoff::question`
+ * (#567) joined it for the same reason as `handoff::answered`: a signalling
+ * label read relative to whatever status the Task is currently at, never a
+ * `status::` value of its own, so there is nothing in policy.cjs's status
+ * graphs to derive it from either.
  *
  * COLOURS/DESCRIPTIONS ARE TRANSCRIBED BY HAND from
  * `tooling/provision-tracker.sh`'s own `LABELS` table — that script is
@@ -140,10 +150,11 @@ const ISSUE_STATUS_LABEL_NAMES = Array.from(
 const BLOCKED_LABEL_NAME = policy.BLOCKED_LABEL;
 
 // The one hand-typed set — see header comment: nothing in policy.cjs governs
-// these five, so there is nothing to derive them from.
+// these seven, so there is nothing to derive them from.
 const SIGNALLING_LABEL_NAMES = [
   'handoff::done',
   'handoff::answered',
+  'handoff::question',
   'qa::passed',
   'review::approved',
   'review::not-applicable',
@@ -206,6 +217,14 @@ const LABEL_METADATA = {
     color: '#5cb85c',
     description:
       'The user answered a park question (kekrop-task-park/1): ball back in Architect\'s court. Removed coupled with the resume out of status::awaiting-answer, same discipline as handoff::done. status::awaiting-answer without it means still waiting on the user.',
+  },
+  'handoff::question': {
+    color: '#E67E22',
+    description:
+      "An execution role's other end-of-dispatch signal, alongside handoff::done: set on its own Task when a " +
+      'sub-session escalates an ambiguity per workflow.md §11, its one tracker act for a STOP. Ball in ' +
+      "Architect's court, same as handoff::done. Removed coupled with the Architect's next move on the Task — " +
+      'into the park (status::awaiting-answer) or into the next dispatch — never a bare label_remove.',
   },
   'qa::passed': {
     color: '#5cb85c',

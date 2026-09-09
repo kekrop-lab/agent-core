@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/work-items.cjs — the GraphQL/REST plumbing shared by the five
  * work-item tools (#252, child of the mcp-gitlab server Issue #248):
@@ -179,6 +179,7 @@ query WorkItemByIid($fullPath: ID!, $iids: [String!]) {
             parent { id iid title workItemType { name } }
             children { nodes { id iid title state workItemType { name } } }
           }
+          ... on WorkItemWidgetAssignees { assignees { nodes { id username } } }
         }
       }
     }
@@ -195,7 +196,7 @@ async function fetchWorkItemNodeByIid(client, fullPath, iid) {
 // New field read here? scripts/contract-check.cjs's violationsForRest* /
 // violationsForWorkItems* must be re-derived (see that file's own header) —
 // #289 rework r3, line 181.
-/** Pulls description/labels/milestone/hierarchy out of a raw node's flat `widgets` array (see query comment above). */
+/** Pulls description/labels/milestone/hierarchy/assignees out of a raw node's flat `widgets` array (see query comment above). */
 function parseWidgets(node) {
   const widgets = Array.isArray(node.widgets) ? node.widgets : [];
   let description = null;
@@ -203,6 +204,7 @@ function parseWidgets(node) {
   let milestone = null;
   let parent = null;
   let children = null;
+  let assignees = null;
   for (const w of widgets) {
     if (!w || typeof w !== 'object') continue;
     if (Object.prototype.hasOwnProperty.call(w, 'description')) description = w.description;
@@ -212,8 +214,11 @@ function parseWidgets(node) {
       parent = w.parent || null;
       children = w.children && Array.isArray(w.children.nodes) ? w.children.nodes : [];
     }
+    if (Object.prototype.hasOwnProperty.call(w, 'assignees')) {
+      assignees = w.assignees && Array.isArray(w.assignees.nodes) ? w.assignees.nodes : [];
+    }
   }
-  return { description, labelTitles, milestone, parent, children };
+  return { description, labelTitles, milestone, parent, children, assignees };
 }
 
 const REPO_LABEL_RE = /^repo::/;
@@ -265,10 +270,18 @@ function idFromGid(gid) {
  * empty are different facts", this Task's own spine). `description` is
  * `null` only when GitLab's own description field was not a string at all
  * (defensive — not observed on a real item).
+ *
+ * `assignee` (agent-core Task #582) is the current assignee, or explicit
+ * `null` when the item genuinely has none — never omitted, so "unassigned"
+ * and "not read" are never conflated. GitLab CE carries at most one
+ * assignee (`tools/lib/assignee.cjs`'s own "CE HAS EXACTLY ONE ASSIGNEE"
+ * note); this reads the first entry of the widget's own `assignees` list
+ * rather than exposing a raw array, mirroring that same modelling choice on
+ * the read side.
  */
 function shapeWorkItem(node) {
   const type = node.workItemType && node.workItemType.name;
-  const { description, labelTitles, milestone, parent, children } = parseWidgets(node);
+  const { description, labelTitles, milestone, parent, children, assignees } = parseWidgets(node);
   const descParts = typeof description === 'string' ? policy.parseDescriptionLegacyTolerant(description) : null;
   return {
     iid: Number(node.iid),
@@ -302,6 +315,10 @@ function shapeWorkItem(node) {
           type: c.workItemType && c.workItemType.name,
         }))
       : [],
+    assignee:
+      Array.isArray(assignees) && assignees.length > 0
+        ? { username: assignees[0].username, id: idFromGid(assignees[0].id) }
+        : null,
   };
 }
 
@@ -411,6 +428,59 @@ async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList)
 }
 
 // ---------------------------------------------------------------------------
+// Time estimate — a SECOND REQUEST, deliberately (#570). `time_estimate` is
+// NOT a field on `PUT /projects/:id/issues/:iid` (patchIssue's own REST
+// resource above) — it is GitLab's own dedicated
+// `POST /projects/:id/issues/:iid/time_estimate?duration=...` (and
+// `.../reset_time_estimate` to clear), so the single-request coupling every
+// other write in this family relies on is physically unavailable here.
+// work-item-create.cjs/work-item-update.cjs each call this AFTER their own
+// primary mutation has already succeeded, and each catches a failure from it
+// locally rather than letting it propagate: the work item (or its other
+// fields) already exists/changed by that point, and this repository's own
+// doctrine is "never roll back a created work item to make the pair look
+// atomic" (#570's own Task text) — a half-applied write is honest, a faked
+// rollback is not. See those two files' own call sites for the exact result
+// shape a partial failure comes back as.
+// ---------------------------------------------------------------------------
+
+/**
+ * Sets (`seconds > 0`) or clears (`seconds === 0`) one issue/Task's time
+ * estimate via GitLab's own DEDICATED endpoints. `seconds` must already be a
+ * validated non-negative integer (`policy.validateEstimateSeconds`) — this
+ * function does no bounds-checking of its own.
+ *
+ * `seconds === 0` clears via `reset_time_estimate` rather than
+ * `time_estimate?duration=0s` — measured empirically to produce the
+ * IDENTICAL stored result either way (`time_estimate: 0`,
+ * `human_time_estimate: null`) — chosen for the self-documenting dedicated
+ * "clear" endpoint instead of relying on an incidental zero value the
+ * duration parser happens to accept the same way.
+ *
+ * A positive value is sent as `duration=<seconds>s` — the trailing "s" IS
+ * REQUIRED, not decorative. Measured empirically against the live instance
+ * (#570): GitLab's own duration parser (`Gitlab::TimeTrackingFormatter`)
+ * treats a BARE, unitless number as HOURS, not seconds —
+ * `duration=125` stored `time_estimate: 450000` (125 HOURS = 450000
+ * seconds), not 125 seconds as a caller who assumed "bare number = seconds"
+ * would expect; `duration=125s` stored exactly `time_estimate: 125`. Every
+ * caller of this function goes through the "s"-suffixed form, so that
+ * defect class can never reach a caller of the MCP tools themselves.
+ */
+async function setTimeEstimate(client, projectId, iid, seconds) {
+  if (seconds === 0) {
+    const res = await client.rest({ method: 'POST', path: `/projects/${projectId}/issues/${iid}/reset_time_estimate` });
+    return res.json;
+  }
+  const res = await client.rest({
+    method: 'POST',
+    path: `/projects/${projectId}/issues/${iid}/time_estimate`,
+    query: { duration: `${seconds}s` },
+  });
+  return res.json;
+}
+
+// ---------------------------------------------------------------------------
 // Mutations — the two operations REST cannot do.
 // ---------------------------------------------------------------------------
 
@@ -495,8 +565,19 @@ async function setWorkItemParent(client, { gid, parentGid }) {
  * (`predictStoredValue` in gitlab.cjs — CR stripped, all trailing newlines
  * stripped) is exactly what a live re-fetch showed an Issue/Task description
  * actually undergoes, so no custom `transform` is needed here.
+ *
+ * `assigneeIds` (#566, derived automatically by `tools/lib/assignee.cjs` —
+ * never a caller-supplied argument on any tool's own inputSchema) rides the
+ * SAME PUT as the label change, exactly like `stateEvent` above: a second
+ * request would reopen the window this whole coupled-request family exists
+ * to close (status already moved, assignee not yet set). Omitted (not an
+ * array) means "leave the assignee field completely untouched" — the
+ * absent-config and non-dispatchable-move degrade cases assignee.cjs's own
+ * file header names — never an implicit clear. GitLab CE has exactly one
+ * assignee; every caller of this function already sends a single-element
+ * array or omits the field entirely, never pretends otherwise here either.
  */
-async function patchIssue(client, projectId, iid, { title, description, addLabels, removeLabels, milestoneId, stateEvent } = {}) {
+async function patchIssue(client, projectId, iid, { title, description, addLabels, removeLabels, milestoneId, stateEvent, assigneeIds } = {}) {
   const body = {};
   if (typeof title === 'string') body.title = title;
   if (typeof description === 'string') body.description = description;
@@ -504,6 +585,7 @@ async function patchIssue(client, projectId, iid, { title, description, addLabel
   if (Array.isArray(removeLabels) && removeLabels.length > 0) body.remove_labels = removeLabels.join(',');
   if (typeof milestoneId === 'number') body.milestone_id = milestoneId;
   if (typeof stateEvent === 'string' && stateEvent.trim() !== '') body.state_event = stateEvent;
+  if (Array.isArray(assigneeIds)) body.assignee_ids = assigneeIds;
 
   const issuePath = `/projects/${projectId}/issues/${iid}`;
   const verify =
@@ -582,6 +664,7 @@ module.exports = {
   createRelatesToLinks,
   createWorkItem,
   setWorkItemParent,
+  setTimeEstimate,
   patchIssue,
   listIssues,
   shapeListEntry,

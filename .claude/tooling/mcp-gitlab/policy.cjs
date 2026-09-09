@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -26,6 +26,11 @@
  * Usage (CLI form — see USAGE below, kept in sync by hand):
  *   node tooling/mcp-gitlab/policy.cjs work-item-type <value>
  *   node tooling/mcp-gitlab/policy.cjs kind <value>
+ *   node tooling/mcp-gitlab/policy.cjs estimate-seconds <value>
+ *       Bounds work_item_create/work_item_update's optional "estimateSeconds"
+ *       field (#570) to a non-negative integer — <value> is parsed with
+ *       Number() first, so a non-numeric string is rejected the same way a
+ *       negative or fractional one is.
  *   node tooling/mcp-gitlab/policy.cjs model <family> <id>
  *   node tooling/mcp-gitlab/policy.cjs status-transition <task|issue> <from> <to> [parkedFrom]
  *       <from> is a status:: or issue:: label, or the literal "none" for
@@ -243,6 +248,36 @@ function validateKind(value) {
     value,
     allowed: KIND_VALUES,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Time estimate — the optional "estimateSeconds" field on work_item_create/
+// work_item_update (#570). This validator only bounds TYPE/RANGE (a
+// non-negative integer number of seconds); the value is a human-set milestone
+// input with no honest source to derive it from (that Task's own "Explicitly
+// not done" section), so nothing here judges whether a given number is
+// plausible. `0` is a legitimate value — it means "clear the estimate", not
+// "refused" — the CALLER (work-item-create.cjs/work-item-update.cjs) decides
+// what to DO with 0 vs. a positive value; this function only says whether the
+// number itself is well-formed.
+//
+// The UNIT-SUFFIX defect this value later has to be protected from (GitLab's
+// own duration parser treats a bare unitless number as HOURS, not seconds —
+// measured empirically, #570) is NOT this validator's concern either: it is
+// fixed once, at the one call site that ever builds a "duration" string
+// (work-items.cjs's own setTimeEstimate), never by asking every caller to
+// remember an "s" suffix by hand.
+// ---------------------------------------------------------------------------
+
+function validateEstimateSeconds(value) {
+  if (!Number.isInteger(value) || value < 0) {
+    return refuse(
+      'estimate-seconds',
+      `"estimateSeconds" must be a non-negative integer number of seconds, got ${JSON.stringify(value)}`,
+      { value },
+    );
+  }
+  return ok('estimate-seconds', { value });
 }
 
 // Model FAMILY is a closed enum; the exact model id is carried separately as
@@ -1092,35 +1127,44 @@ function validateProjectConfig(config) {
   if (!config.roles || typeof config.roles !== 'object') {
     return refuse('project-config', '"roles" is required and must be an object (role -> {username, patFile})', {});
   }
-  if (!config.naming || typeof config.naming !== 'object') {
-    return refuse('project-config', '"naming" is required and must be an object (tag/task-branch/release-branch patterns)', {});
-  }
-  // #312: "naming[\"extra-branches\"]" is OPTIONAL — a project that declares
-  // nothing here behaves identically to before #312 (validateBranchName's
-  // own contract). When present, it must actually be usable: an array of
-  // non-empty regex-source strings, checked the same way
-  // validateBranchName's own runtime guard checks it, so a malformed config
-  // is refused here rather than only surfacing later as a confusing
-  // "matches none of the patterns" refusal on the first branch it should
-  // have accepted.
-  if (config.naming['extra-branches'] !== undefined && config.naming['extra-branches'] !== null) {
-    const extra = config.naming['extra-branches'];
-    if (!Array.isArray(extra)) {
-      return refuse('project-config', '"naming[\\"extra-branches\\"]", when present, must be an array of pattern strings', {});
+  // #579: "naming" itself is OPTIONAL, not merely its "extra-branches" key —
+  // the template (core/templates/mcp-gitlab-config.json) and
+  // validateBranchName's own runtime tolerance both already promised this;
+  // this validator was the one strict holdout. Absent, null and an empty
+  // `{}` are all legitimate and mean "this project declares no extra branch
+  // patterns", identical to before #312. A present-but-non-object value
+  // (a string, a number, ...) is still malformed and refused.
+  if (config.naming !== undefined && config.naming !== null) {
+    if (typeof config.naming !== 'object') {
+      return refuse('project-config', '"naming", when present, must be an object (tag/task-branch/release-branch patterns)', {});
     }
-    for (let i = 0; i < extra.length; i += 1) {
-      const source = extra[i];
-      if (typeof source !== 'string' || source.trim() === '') {
-        return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" must be a non-empty string`, { index: i, value: source });
+    // #312: "naming[\"extra-branches\"]" is OPTIONAL — a project that declares
+    // nothing here behaves identically to before #312 (validateBranchName's
+    // own contract). When present, it must actually be usable: an array of
+    // non-empty regex-source strings, checked the same way
+    // validateBranchName's own runtime guard checks it, so a malformed config
+    // is refused here rather than only surfacing later as a confusing
+    // "matches none of the patterns" refusal on the first branch it should
+    // have accepted.
+    if (config.naming['extra-branches'] !== undefined && config.naming['extra-branches'] !== null) {
+      const extra = config.naming['extra-branches'];
+      if (!Array.isArray(extra)) {
+        return refuse('project-config', '"naming[\\"extra-branches\\"]", when present, must be an array of pattern strings', {});
       }
-      try {
-        // eslint-disable-next-line no-new -- validity check only, the RegExp itself is discarded
-        new RegExp(source);
-      } catch (e) {
-        return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" is not a valid regex source: ${e.message}`, {
-          index: i,
-          value: source,
-        });
+      for (let i = 0; i < extra.length; i += 1) {
+        const source = extra[i];
+        if (typeof source !== 'string' || source.trim() === '') {
+          return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" must be a non-empty string`, { index: i, value: source });
+        }
+        try {
+          // eslint-disable-next-line no-new -- validity check only, the RegExp itself is discarded
+          new RegExp(source);
+        } catch (e) {
+          return refuse('project-config', `"naming[\\"extra-branches\\"][${i}]" is not a valid regex source: ${e.message}`, {
+            index: i,
+            value: source,
+          });
+        }
       }
     }
   }
@@ -1275,11 +1319,13 @@ const ARCHITECT_ONLY_TOOLS = [
   // #254's seven execution-report/park/comment WRITE tools: core/task-close.md
   // is explicit that the `dispatches` list is "recorded live ... known only
   // to the orchestrating Architect", and workflow.md §11 is explicit that an
-  // execution role hitting an ambiguity stops and returns its question — the
-  // Architect writes the park comment, because an execution role's only
-  // tracker mutation is `handoff::done` (workflow.md §3). report_get and
-  // comments_list — the two READ operations #254 also adds — are routed the
-  // opposite way, into READ_TOOLS above, not here.
+  // execution role hitting an ambiguity stops, signals `handoff::question`
+  // (agent-core Task #567) and returns its question — the Architect still
+  // writes the park comment itself, because an execution role's only tracker
+  // mutation is `handoff::done` OR `handoff::question` (workflow.md §3), never
+  // the park comment. report_get and comments_list — the two READ operations
+  // #254 also adds — are routed the opposite way, into READ_TOOLS above, not
+  // here.
   'report_open',
   'report_append_dispatch',
   // #302's report_patch_dispatch: the two-beat scheme's second beat, closing
@@ -2010,6 +2056,8 @@ function main() {
       return printJson(validateWorkItemType(rest[0]));
     case 'kind':
       return printJson(validateKind(rest[0]));
+    case 'estimate-seconds':
+      return printJson(validateEstimateSeconds(Number(rest[0])));
     case 'model':
       return printJson(validateModel({ family: rest[0], id: rest[1] }));
     case 'status-transition': {
@@ -2153,6 +2201,7 @@ module.exports = {
   validateWorkItemType,
   KIND_VALUES,
   validateKind,
+  validateEstimateSeconds,
   MODEL_FAMILIES,
   validateModel,
   STATUS_PARK_LABEL,

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-thread-list.cjs — the "mr_thread_list" tool (#287, child of the
  * mcp-gitlab server Issue #248). Reads EVERY discussion thread on one MR:

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -88,7 +88,12 @@ module.exports = {
     'Updates a Task or Issue: title, kind::, description (all four description fields together, or none), ' +
     'milestone, parent (Task only — an Issue takes no parent), and extra user labels — every field optional, ' +
     'an absent one left untouched. repo::*, blocked and status are not accepted as input (structurally owned, ' +
-    'or their own separate operation). Returns the same parsed structure work_item_get returns.',
+    'or their own separate operation). Optional "estimateSeconds" (#570) sets GitLab\'s own time_estimate via ' +
+    'a SECOND, best-effort request made AFTER every other requested change already succeeded (time_estimate ' +
+    'is not a PUT field) — 0 clears it, a positive value sets it; a failure of that second request never ' +
+    'fails this call or undoes the other changes: the returned object carries an "estimate" field — ' +
+    '{ok:true, seconds, human} on success, {ok:false, requestedSeconds, error} when the estimate did not ' +
+    'land. Returns the same parsed structure work_item_get returns, with that one addition.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -116,6 +121,15 @@ module.exports = {
       english: { type: 'string' },
       parent: { type: ['integer', 'null'], description: 'Optional new parent Issue iid (Task only), or null to clear it.' },
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
+      estimateSeconds: {
+        type: 'integer',
+        description:
+          'Optional non-negative integer number of seconds — sets GitLab\'s own time_estimate via a second, ' +
+          'best-effort request made after every other requested change (never a PUT field). 0 clears the ' +
+          'estimate (via reset_time_estimate); a positive value sets it. Omit entirely to leave it untouched. ' +
+          'A failure of this second request never fails the whole call — see the tool\'s own description for ' +
+          'the returned "estimate" field shape on success vs. failure.',
+      },
       labels: {
         type: 'array',
         description:
@@ -166,6 +180,15 @@ module.exports = {
         dependsOn: a.dependsOn,
       });
       if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
+    }
+
+    // #570: bounded up front like every other input — the GitLab call it
+    // drives runs LAST, after every other requested change (see the call
+    // site below for why, and for the partial-failure result shape).
+    let estimateCheck = null;
+    if (a.estimateSeconds !== undefined && a.estimateSeconds !== null) {
+      estimateCheck = policy.validateEstimateSeconds(a.estimateSeconds);
+      if (!estimateCheck.ok) return ctxLib.refusedResult(estimateCheck.reason, estimateCheck);
     }
 
     let kindCheck = null;
@@ -302,7 +325,38 @@ module.exports = {
       }
 
       const node = await wi.fetchWorkItemNodeByIid(client, fullPath, a.iid);
-      return ctxLib.textResult(wi.shapeWorkItem(node));
+      const shaped = wi.shapeWorkItem(node);
+
+      // #570: the estimate write is a SECOND, physically separate request
+      // (time_estimate is not a PUT field — see work-items.cjs's own header
+      // for why), made LAST, after every other requested change above already
+      // ran — the SAME order work-item-create.cjs uses (its own primary
+      // mutation first, estimate second), kept consistent across both tools
+      // rather than picked independently per file. A failure here is
+      // deliberately NOT a refusal of this whole call: every other change
+      // already succeeded by this point, and there is nothing to roll back
+      // even if there were (this Task's own partial-failure policy) — the
+      // caller gets the item's real, already-applied state either way, plus
+      // an honest "estimate" field recording which of the two outcomes
+      // happened.
+      if (estimateCheck) {
+        try {
+          const estimateJson = await wi.setTimeEstimate(client, projectId, a.iid, a.estimateSeconds);
+          shaped.estimate = {
+            ok: true,
+            seconds: estimateJson && estimateJson.time_estimate,
+            human: estimateJson && estimateJson.human_time_estimate,
+          };
+        } catch (e) {
+          shaped.estimate = {
+            ok: false,
+            requestedSeconds: a.estimateSeconds,
+            error: e instanceof Error ? e.message : String(e),
+          };
+        }
+      }
+
+      return ctxLib.textResult(shaped);
     });
   },
 };

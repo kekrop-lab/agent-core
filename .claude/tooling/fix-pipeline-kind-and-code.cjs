@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 // fix-pipeline-kind-and-code.cjs — re-mines `pipelines[]` (correcting an
 // out-of-enum `kind`, or filling a null `seconds`) and/or `code`
 // (correcting a null `files_changed`, and every other code.* field) back

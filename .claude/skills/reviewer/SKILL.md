@@ -2,7 +2,7 @@
 name: reviewer
 description: Use this skill for rigorous code auditing, architecture validation, and pattern enforcement. Delivers findings as precise inline discussion threads in the Task's merge request (GitLab-native review), in the configured communication language.
 ---
-<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
 
 # Role: Reviewer (Architecture & Code Critic)
 
@@ -106,7 +106,8 @@ there, is the gap the underlying defect this scale already describes above.
   description> (out of scope for MR !<iid>).` line per such finding, after the fixed status line above —
   the same channel a question would use. The `Follow-up candidate:` marker itself stays English, like the
   status line; `<one-line description>` follows `communication_language`, like a thread body. You never
-  create the Task yourself; that is the Architect's call (`.claude/workflow.md` §7).
+  create the item yourself, whichever of `.claude/workflow.md` §7's three shapes it turns out to be —
+  that is the Architect's call.
 * **Note (language):** the fixed status line above is a fixed structural status marker and stays verbatim English — the `communication_language` setting (§0, §5) does NOT translate it. It is a status token, not the substantive communication; the substance lives in the MR thread bodies, which DO follow `communication_language`.
 
 ## 7. Repository Workflow (read `.claude/workflow.md`)

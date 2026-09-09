@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/context.cjs — small shared helper the branches/tags/pipelines/
  * milestones/label-events tool modules (#257, child of the mcp-gitlab
@@ -23,11 +23,50 @@
  * the length of one process run): MCP_GITLAB_HOST, MCP_GITLAB_ROLE,
  * MCP_GITLAB_PROJECT_ID, and the optional MCP_GITLAB_SECRETS_DIR (defaults
  * to gitlab.cjs's own default, .claude/secrets/gitlab). None of these is a
- * per-call "tools/call" argument — this project's own machine-readable
- * config file (policy.cjs's PROJECT_CONFIG_SCHEMA / loadProjectConfig) is
- * explicitly out of scope for creation by this Task too (policy.cjs's own
- * file header); wiring THAT file as the source of these values is a later
- * Task's concern, not invented here.
+ * per-call "tools/call" argument.
+ *
+ * THIS PROJECT'S OWN MACHINE-READABLE CONFIG FILE (policy.cjs's
+ * PROJECT_CONFIG_SCHEMA/validateProjectConfig/loadProjectConfig) IS WIRED
+ * HERE (agent-core Task #565), one process-lifetime load-and-cache pair:
+ * `loadAndCacheProjectConfig()`/`getProjectConfig()` below. The file's own
+ * path arrives via the MCP_GITLAB_PROJECT_CONFIG env var, the same
+ * `.mcp.json`-carried convention MCP_GITLAB_PROJECT_ID/MCP_GITLAB_REPO_LABEL
+ * already use (`bootstrap.sh`'s own step 6). Two decisions, recorded here
+ * rather than only in the originating Task text:
+ *   1. Absent is FATAL, exactly like invalid (agent-core Task #578,
+ *      reversing Task #565's original "absent is tolerated" doctrine —
+ *      that decision was right when it was made, and stopped being right
+ *      the moment v2.1.0 gave this config its first real consumers, #566's
+ *      assignee derivation and #577's naming["extra-branches"]: a feature
+ *      that silently degrades to "does nothing" because nobody noticed the
+ *      config was never wired is worse than a server that refuses to start
+ *      until it is). MCP_GITLAB_PROJECT_CONFIG unset (or blank), or naming
+ *      a file that is not there, and `loadAndCacheProjectConfig()` throws,
+ *      naming the env var and (when it was never set at all) the default
+ *      path a project's own `bootstrap.sh` wiring uses. No opt-out, no
+ *      grace period — see this Task's own "Decided by the Architect" list
+ *      for why that is deliberate, not an oversight.
+ *   2. Present-but-invalid is fatal — a config file that fails
+ *      `loadProjectConfig`'s own `validateProjectConfig` (unreadable,
+ *      unparsable, or schema-invalid) means someone wrote one and got it
+ *      wrong: `loadAndCacheProjectConfig()` throws, and `server.cjs`'s own
+ *      `main()` turns that into the identical one-stderr-line-then-exit-1
+ *      startup failure `loadTools()`'s own `failStartup` already uses for
+ *      every other bootstrap precondition — never a silent partial start.
+ *      A freshly-seeded, still-blank template (every value in `<...>`
+ *      placeholder form) is exactly this case, not the absent one above —
+ *      it fails here the moment `bootstrap.sh` wires the env var onto it by
+ *      default, with the precise field-level reason, rather than staying
+ *      silently unwired the way it used to.
+ * `server.cjs`'s `main()` calls `loadAndCacheProjectConfig()` exactly ONCE,
+ * before the server ever answers a "tools/call" — never per call, and never
+ * lazily on first use, so a bad (or absent) config fails the process before
+ * a single request could see a half-configured server. Every tool handler
+ * that later needs a value reads it back through `getProjectConfig()`,
+ * which returns the SAME cached, validated config object every time this
+ * module never re-reads the file mid-process, and — now that absent is
+ * fatal too — never has to return `null` for "none configured" either: by
+ * the time any tool handler runs, a valid config is guaranteed to exist.
  *
  * The optional MCP_GITLAB_REPO_LABEL env var (#252, the work-item tools)
  * names this project's own "repo::<name>" label — the one label
@@ -61,7 +100,7 @@
 'use strict';
 
 const gitlab = require('./gitlab.cjs');
-const { ROLES } = require('./policy.cjs');
+const { ROLES, loadProjectConfig } = require('./policy.cjs');
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -113,6 +152,77 @@ function getClient() {
   const ctx = resolveContext();
   const client = gitlab.createClient({ host: ctx.host, role: ctx.role, secretsDir: ctx.secretsDir });
   return { client, projectId: ctx.projectId, repoLabel: ctx.repoLabel };
+}
+
+// The path a project's own bootstrap.sh wiring defaults MCP_GITLAB_PROJECT_CONFIG
+// to on every generated .mcp.json entry (agent-core Task #578, decision 2) —
+// named here purely so the "unset entirely" error message below can point at
+// it; this module never reads that path itself when the env var is unset,
+// it only reports it as the expected convention.
+const DEFAULT_PROJECT_CONFIG_PATH = '.claude/mcp-gitlab-config.json';
+
+// Process-lifetime cache for this project's own machine-readable config
+// file — see the file header for the two decisions (absent fatal, invalid
+// fatal) this pair implements. `projectConfigLoaded` is set true only on a
+// SUCCESSFUL load — a throw (absent or invalid) leaves it false, so a
+// caller that somehow survives the throw (this module's own test harness,
+// never `server.cjs`'s own `main()`, which exits the process on it) sees a
+// consistent "never loaded" state rather than a half-cached one.
+let projectConfigLoaded = false;
+let cachedProjectConfig = null;
+
+/**
+ * Loads and validates MCP_GITLAB_PROJECT_CONFIG exactly ONCE per process —
+ * a second call just returns the already-cached result without touching the
+ * filesystem again. Called from `server.cjs`'s own `main()`, before the
+ * server starts answering "tools/call" requests. Returns the validated
+ * config object. THROWS — never returns a refusal shape, never returns
+ * `null` — when the env var is unset/blank, or when it names a file that
+ * fails to load/validate (agent-core Task #578: absent is fatal, exactly
+ * like invalid): a deployment misconfiguration this server cannot proceed
+ * past, the same shape every other required-env-var check in this file
+ * already uses, so `server.cjs`'s caller can `failStartup` on it exactly
+ * like `loadTools()`'s own precondition failures.
+ */
+function loadAndCacheProjectConfig() {
+  if (projectConfigLoaded) return cachedProjectConfig;
+  const filePath = process.env.MCP_GITLAB_PROJECT_CONFIG;
+  if (typeof filePath !== 'string' || filePath.trim() === '') {
+    throw new Error(
+      'mcp-gitlab misconfiguration: environment variable MCP_GITLAB_PROJECT_CONFIG is required and not set ' +
+        `(expected a path such as "${DEFAULT_PROJECT_CONFIG_PATH}") — this project's own machine-readable ` +
+        'config file is mandatory (agent-core Task #578); fill it in, then wire the env var (bootstrap.sh sets ' +
+        'it on every server entry unconditionally, defaulting to that same path, unless --mcp-project-config ' +
+        'names a different one)',
+    );
+  }
+  const result = loadProjectConfig(filePath);
+  if (!result.ok) {
+    throw new Error(
+      `mcp-gitlab misconfiguration: MCP_GITLAB_PROJECT_CONFIG=${JSON.stringify(filePath)} failed to load: ${result.reason}`,
+    );
+  }
+  projectConfigLoaded = true;
+  cachedProjectConfig = result.config;
+  return cachedProjectConfig;
+}
+
+/**
+ * Returns the cached project config — the SAME object
+ * `loadAndCacheProjectConfig()` already validated and cached, never a fresh
+ * re-read. Since absent is now fatal too (agent-core Task #578), this never
+ * legitimately returns `null` for "none configured" the way it once did —
+ * by the time any tool handler runs, `server.cjs`'s own `main()` has always
+ * already loaded a genuinely valid config, or the process never started at
+ * all. Throws if called before `main()` ever ran `loadAndCacheProjectConfig()`
+ * at startup (a bug in this server, not a deployment fact) — never silently
+ * answers with a stale or empty value for a load nobody actually attempted.
+ */
+function getProjectConfig() {
+  if (!projectConfigLoaded) {
+    throw new Error('mcp-gitlab internal error: getProjectConfig() called before loadAndCacheProjectConfig() ran at startup');
+  }
+  return cachedProjectConfig;
 }
 
 /** Builds "/projects/<id><suffix>" — suffix may be empty/omitted for the project resource itself. */
@@ -210,4 +320,6 @@ module.exports = {
   refusedResult,
   asToolResult,
   withPermissionFloorHint,
+  loadAndCacheProjectConfig,
+  getProjectConfig,
 };

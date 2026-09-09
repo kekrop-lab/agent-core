@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/window-usability.cjs — the ONE shared definition of whether a
  * `dispatches[]` entry's own `started`/`ended` window is a legitimate
@@ -88,6 +88,45 @@
  * for the identical reason `isUsableWindow` already gives `backfill-
  * dispatch-tokens.cjs`/`apply-measured-token-splits.cjs`: one place to
  * look, so the three readers can never drift apart on this question again.
+ *
+ * RE-DERIVED FOR agent-core Task #569 — WHAT STILL MUST BE EXCLUDED, AND
+ * WHY THE POPULATION SHRINKS RATHER THAN THE RULE. `handoff-accept.cjs` now
+ * reads the exact instant a Task's `handoff::done` signal landed (GitLab's
+ * own `resource_label_events` record) and hands it to
+ * `autoCloseOpenWindowsForNewRound` as the `ended` it stamps, in place of
+ * this server's own clock at whatever moment the Architect got around to
+ * calling this tool. This does NOT change what `isGuessedBoundEntry` must
+ * exclude — an `autoClosed: true` window WITHOUT `finalizeUpperBound` was
+ * already treated as usable here (the paragraph above, unchanged since
+ * Task #558: "the next round genuinely started at that instant"), and
+ * still is; Task #569 only makes that window's own `ended` MORE accurate
+ * than before, not differently shaped. Exactly two shapes remain excluded,
+ * and neither one shrinks in DEFINITION, only in how often either should
+ * now be FOUND on a report finalized after this Task:
+ *   - `finalizeUpperBound: true` — genuinely no accurate close was ever
+ *     available: no next round opened to auto-close the window, AND (going
+ *     forward) `handoff-accept.cjs`'s own read either found no matching
+ *     `handoff::done` event or could not reach the feed at all. Before
+ *     Task #569 this shape could also result from an ordinary, undelayed
+ *     Task simply never getting a next round; after it, seeing this shape
+ *     on a NEW report is closer to a genuine signal-loss finding than
+ *     routine housekeeping — see `report-schema.cjs`'s own
+ *     `sweepOpenDispatchWindows` header for the unchanged mechanics.
+ *   - The LEGACY `autoClosed: true` + `ended === started` shape — frozen
+ *     historical data from before `finalizeUpperBound` existed at all
+ *     (this file's own header, "THIS ARM CAN NEVER BE DROPPED"). Task #569
+ *     writes no new entry in this shape (`sweepOpenDispatchWindows` has not
+ *     produced it since Task #558) — its own population is fixed, not
+ *     growing, and this predicate keeps excluding it for exactly the
+ *     already-stated reason: an already-finalized report's stored history
+ *     is never reinterpreted.
+ * The exclusion RULE therefore stays exactly `isGuessedBoundEntry` as
+ * already written; what Task #569 narrows is the real-world POPULATION
+ * this predicate is expected to exclude going forward — a `finalizeUpperBound`
+ * (or, on a NEW report, the round-boundary auto-close ever falling back to
+ * this server's own clock at all) becomes rare and diagnostic rather than
+ * the routine outcome of an Architect who simply had not gotten to the Task
+ * yet.
  */
 
 'use strict';

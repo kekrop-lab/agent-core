@@ -1,0 +1,21 @@
+{
+  "_readme": "Project-owned and tracked, exactly as in every other consumer. EVERY VALUE BELOW IS TRANSCRIBED BY HAND from .claude/project_params.md (§1 tracker coordinates, §2 label vocabulary, §7 agent identities): nothing parses that document to produce this file, and nothing parses this file back into it, so the two stay in sync only by editing both at once.",
+  "schema": "kekrop-mcp-gitlab-config/1",
+  "host": "http://localhost:8929",
+  "projectPath": "kekrop-lab/agent-core/instructions",
+  "projectId": 3,
+  "defaultBranch": "master",
+  "labels": {
+    "repo": "repo::agent-core"
+  },
+  "roles": {
+    "architect": { "username": "kekrop-architect", "patFile": ".claude/secrets/gitlab/architect.pat" },
+    "coder": { "username": "kekrop-coder", "patFile": ".claude/secrets/gitlab/coder.pat" },
+    "reviewer": { "username": "kekrop-reviewer", "patFile": ".claude/secrets/gitlab/reviewer.pat" },
+    "qa": { "username": "kekrop-qa", "patFile": ".claude/secrets/gitlab/qa.pat" },
+    "devops": { "username": "kekrop-devops", "patFile": ".claude/secrets/gitlab/devops.pat" },
+    "runner": { "username": "kekrop-runner", "patFile": ".claude/secrets/gitlab/runner.pat" },
+    "tech-writer": { "username": "kekrop-techwriter", "patFile": ".claude/secrets/gitlab/tech-writer.pat" }
+  },
+  "naming": {}
+}

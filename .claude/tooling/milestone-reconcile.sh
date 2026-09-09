@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
 # release checklist's step 7 (core/workflow.md §12): the version milestone's

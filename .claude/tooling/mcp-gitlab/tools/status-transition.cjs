@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/status-transition.cjs — `status_transition` (#253, one of the
  * "three owned operations" alongside item_block/item_unblock and
@@ -43,6 +43,44 @@
  * field, never a refusal). Task-only, mirroring `handoff::answered` itself —
  * an Issue never carries the park label, so `itemType === 'task'` is
  * checked before this ever applies.
+ *
+ * EVERY TASK TRANSITION ALSO CLEARS `handoff::question`, COUPLED (#567,
+ * core/workflow.md §3/§11): a sub-session escalating an ambiguity signals it
+ * with `handoff_signal({kind: "question"})` on its own Task, without
+ * advancing status — the SAME shape `handoff::done` already has before
+ * `handoff_accept` clears it. This tool is the coupled-removal half for
+ * BOTH of that label's two legitimate next moves — into the park
+ * (`to: status::awaiting-answer`, the Architect agreeing the ambiguity is
+ * real) or into the next dispatch (any other legal `to`, the Architect
+ * deciding it is not one) — so the clear is UNCONDITIONAL on every Task
+ * move this handler performs, not conditioned on `to` the way the park-only
+ * `handoff::answered` clear above is: `handoff::question` is never tied to
+ * one particular "from" or "to" status the way the park label is, so there
+ * is no narrower condition to key it on. Same no-op-on-absence discipline as
+ * `handoff::answered`: removing a label the Task never carried is silently
+ * harmless, never a refusal. `handoff_accept.cjs` carries the identical
+ * unconditional clear on its own coupled PUT, for the composed case where a
+ * question is still standing when the SAME round later signals
+ * `handoff::done` instead (see that file's own header) — this tool and that
+ * one are the only two places `handoff::question` is ever removed; there is
+ * no dedicated third "accept the question" tool (#567's own decision: reuse
+ * this coupling rather than write a second one).
+ *
+ * ASSIGNEE DERIVED AUTOMATICALLY, ON THE SAME COUPLED PUT (agent-core Task
+ * #566): no new argument — `tools/lib/assignee.cjs` derives WHO should be
+ * assigned from the round-declaration gate's own result below (or from
+ * `to === STATUS_PARK_LABEL` for the park case, which needs no declaration
+ * at all) and resolves that role's configured username to a numeric user
+ * id, and `assigneeIds` rides the SAME `patchIssue` PUT that already
+ * carries `add_labels`/`remove_labels` — never a second request. See that
+ * module's own header for the full "who holds the ball" table, the absent-
+ * config degrade, and why an unresolvable configured username refuses the
+ * whole call instead of silently proceeding with the label change alone.
+ * MADE OBSERVABLE (agent-core Task #582): the result this handler returns
+ * now names the assignee outcome this same derivation just computed
+ * (`assigneeLib.assigneeEcho`) — never a second call, never a changed
+ * derivation, purely a read of the `resolveAssigneeIds` result already in
+ * hand before the PUT below.
  *
  * ISSUE-INTAKE LANGUAGE-BLOCK GATE (#323, workflow.md §2's exception /
  * §7's intake obligation): once the graph check above already allows the
@@ -101,8 +139,10 @@ const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
+const assigneeLib = require('./lib/assignee.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
+const HANDOFF_QUESTION = 'handoff::question';
 
 module.exports = {
   name: 'status_transition',
@@ -116,9 +156,17 @@ module.exports = {
     "additionally refused when this project's communication_language resolves to non-English and its " +
     'description still carries no language summary block — add one via work_item_update first. Resuming a Task ' +
     'out of status::awaiting-answer also removes handoff::answered in that SAME request, whether or not it was ' +
-    'actually present. Entering a dispatchable status:: (agent-core Task #558) requires exactly one of ' +
-    '"dispatch"/"notDispatching", and requires the Task to already carry an open report (refuses naming ' +
-    'report_open otherwise) — see this module\'s own header.',
+    'actually present. Every Task move through this tool also removes handoff::question in that SAME request ' +
+    '(#567), whether or not it was actually present — the coupled removal for both of that label\'s legitimate ' +
+    'next moves (into the park, or into the next dispatch). Entering a dispatchable status:: (agent-core Task ' +
+    '#558) requires exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an open ' +
+    'report (refuses naming report_open otherwise) — see this module\'s own header. The assignee is DERIVED ' +
+    'automatically (agent-core Task #566) from that same declaration, or set to the Architect for a park move — ' +
+    'there is no assignee argument to pass; see tools/lib/assignee.cjs. The result names the assignee this same ' +
+    'call just derived (agent-core Task #582): {outcome, role, username, id} — outcome is "set" (resolved and ' +
+    'applied), "untouched" (no role derived: a non-dispatchable, non-park move), or "role-not-configured" (a role ' +
+    'was derived but the project config names no username for it) — never collapsed into one indistinguishable ' +
+    'null.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -196,13 +244,26 @@ module.exports = {
       // file header). Runs AFTER graph legality (and the language gate)
       // have already passed, BEFORE the coupled label PUT below — so a
       // refusal here leaves the label untouched, exactly like every other
-      // refusal in this handler.
+      // refusal in this handler. `declCheck` is hoisted (rather than scoped
+      // to this `if`) so the assignee derivation below — which needs the
+      // SAME declaration, whether it fired or not — never recomputes it.
+      let declCheck = null;
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
-        const declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
+        declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
         const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
       }
+
+      // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
+      // header for the full "who holds the ball" table). An unresolvable
+      // configured username THROWS here, before the coupled PUT below, so
+      // the whole call refuses rather than leaving the label changed with
+      // no assignee set. `assigneeResult` also carries the `outcome` #582
+      // echoes back below — a read layered on the same derivation, never a
+      // second one.
+      const assigneeRole = assigneeLib.deriveAssigneeRole({ itemType, to: a.to, declCheck });
+      const assigneeResult = await assigneeLib.resolveAssigneeIds(client, projectId, assigneeRole);
 
       // ---- the coupled action: ONE PUT, add_labels + remove_labels together
       const removeLabels = currentStatus ? [currentStatus] : [];
@@ -212,12 +273,30 @@ module.exports = {
       if (itemType === 'task' && currentStatus === policy.STATUS_PARK_LABEL) {
         removeLabels.push(HANDOFF_ANSWERED);
       }
+      // Every Task move clears handoff::question in the SAME request (#567,
+      // see file header) — unconditional, exactly like handoff::answered
+      // above: removing a label the Task never carried is a no-op, not a
+      // refusal. Not conditioned on `to`/`currentStatus` the way the park-only
+      // clear above is, because handoff::question is not tied to one
+      // particular "from" or "to" status — it must be cleared whether this
+      // move is into the park or into the next dispatch (both named as
+      // legitimate next moves, #567's own scope).
+      if (itemType === 'task') {
+        removeLabels.push(HANDOFF_QUESTION);
+      }
       await wi.patchIssue(client, projectId, a.iid, {
         addLabels: [a.to],
         removeLabels,
+        assigneeIds: assigneeResult.assigneeIds,
       });
 
-      return ctxLib.textResult({ iid: a.iid, itemType, from: currentStatus, to: a.to });
+      return ctxLib.textResult({
+        iid: a.iid,
+        itemType,
+        from: currentStatus,
+        to: a.to,
+        assignee: assigneeLib.assigneeEcho(assigneeResult),
+      });
     });
   },
 };

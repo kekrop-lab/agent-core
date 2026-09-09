@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -12,7 +12,7 @@
 # spellings), it needs an API token at onboarding time anyway, and a script is
 # reviewable and re-runnable — an instructed agent step is neither.
 #
-# WHAT IS PROVISIONED (21 project-level labels; colors/descriptions baked in
+# WHAT IS PROVISIONED (22 project-level labels; colors/descriptions baked in
 # from the reference project):
 #   kind::chore, kind::feature, kind::bug — the minimal, mandatory kind::
 #           vocabulary. It is not closed: a consumer MAY add its own kind::*
@@ -26,8 +26,8 @@
 #            and provisioning them would legitimise statuses the lifecycle
 #            contract does not define)
 #   issue::backlog|planned|resolved
-#   handoff::done, handoff::answered, qa::passed, review::approved,
-#           review::not-applicable, blocked, follow-up
+#   handoff::done, handoff::answered, handoff::question, qa::passed,
+#           review::approved, review::not-applicable, blocked, follow-up
 #
 # `review::approved` is provisioned here (an Architect decision) because it is
 # a PROJECT-level label on the reference project, not the group-level one it
@@ -43,6 +43,13 @@
 # `review::approved` only after confirming the MR's own changed paths touch
 # no executable logic — see `tooling/mcp-gitlab/tools/mr-merge.cjs`'s own
 # header for the check; this label is never taken on trust.
+#
+# `handoff::question` (agent-core Task #567) sits next to `handoff::done`: an
+# execution role's OTHER end-of-dispatch signal — added by the widened
+# `handoff_signal` tool (`kind: "question"`) when a sub-session escalates an
+# ambiguity per `workflow.md` §11, in place of the earlier "stop and mutate
+# nothing" text. Removed only coupled with the Architect's next move on the
+# Task (`status_transition`/`handoff_accept`), never a bare `label_remove`.
 #
 # `follow-up` marks a Task created directly, mid-run, as a loose end
 # (`workflow.md` §7): a marker label, never a milestone, always
@@ -150,6 +157,7 @@ issue::planned|#2E86C1|Issue sliced into Tasks; authoritative lifecycle is on it
 issue::resolved|#1E8449|All child Tasks closed; Architect sets this on closing the last one
 handoff::done|#5cb85c|Completion flag set by the finishing execution role on its own Task: step done, ball in Architect's court. Orthogonal to status::*; read relative to it. A claim, not an oracle.
 handoff::answered|#5cb85c|The user answered a park question (kekrop-task-park/1): ball back in Architect's court. Removed coupled with the resume out of status::awaiting-answer, same discipline as handoff::done. status::awaiting-answer without it means still waiting on the user.
+handoff::question|#E67E22|An execution role's other end-of-dispatch signal, alongside handoff::done: set on its own Task when a sub-session escalates an ambiguity per workflow.md §11, its one tracker act for a STOP. Ball in Architect's court, same as handoff::done. Removed coupled with the Architect's next move on the Task — into the park (status::awaiting-answer) or into the next dispatch — never a bare label_remove.
 qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
 review::not-applicable|#8E44AD|Review is skipped for this MR because its entire value is a measurement no independent re-run could add anything to (workflow_overrides.md §6/§11). Architect-only; mr_merge accepts it in place of review::approved ONLY after confirming the MR's own changed paths touch no executable logic.

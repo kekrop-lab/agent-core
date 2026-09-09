@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-create.cjs — `work_item_create` (#252). Nothing gets
  * created half-formed: every required field is required at the INPUT layer
@@ -68,6 +68,27 @@
  * creates one") names WHO is calling, not a fact this tool can read from
  * its own arguments — it is not enforced here, and this comment says so
  * rather than silently claiming a coverage this tool does not have.
+ *
+ * `follow-up` IS TASK-ONLY (agent-core Task #574, deciding a question §7
+ * itself left open): workflow.md §7's loose-end fork routes a mid-run find
+ * to one of three shapes — a parented child Task, a `follow-up` Task, or a
+ * new Issue — and its own "`follow-up` Task constraints" bullet list is
+ * explicitly scoped "(Q2's yes branch only)"; the Issue branch is described
+ * only as "a new Issue (`issue::backlog`, under the ordinary Issue creation
+ * authority above)", never as carrying this marker. `labels.cjs`'s own
+ * `LABEL_METADATA['follow-up']` description ("no milestone, status::backlog
+ * ...") is itself written in Task-only vocabulary — there is no
+ * "issue::backlog" analogue anywhere in that sentence. Both of §7's own
+ * loose-end shapes (the follow-up Task and the new Issue) still name their
+ * origin as a plain `#N` reference — that half of provenance is common to
+ * both — but only the Task shape is additionally marked `follow-up`; an
+ * Issue-shaped loose end is created exactly like any other Issue (kind::,
+ * issue::backlog, repo::, the `#N` reference in its own English body) and
+ * carries no marker label at all. Enforced below: requesting `follow-up`
+ * together with `type: "Issue"` is refused outright, before any of the
+ * marker's other two invariants (no milestone; the origin reference) are
+ * even checked, since neither of those questions can be reached at all once
+ * the item type itself already disqualifies the request.
  *
  * A sixth invariant — §7's "four constraints" bullet "no invented label"
  * (a `module::*`, or a `kind::*` the project does not already carry, stays
@@ -182,6 +203,20 @@
  *     was enforced but UNTESTED at both the policy layer and this tool's
  *     own boundary before #324; closed by #324's own
  *     "create-invalid-kind-refused" case.
+ *   - §7 `follow-up` is Task-only (agent-core Task #574) — refused outright
+ *     when requested together with `type: "Issue"`, before the marker's own
+ *     milestone/origin-reference invariants are even reached — a dedicated
+ *     case in tests/mcp-gitlab-work-items.test.sh. An Issue-shaped loose end
+ *     (`issue::backlog`, no parent, a plain `#N` origin reference in its own
+ *     `english`, no marker label) creates cleanly through the SAME entry-
+ *     status/label-set machinery every other Issue already goes through —
+ *     proven by a dedicated happy-path case, the closest this test harness
+ *     (a local fake GitLab fixture, never the live instance — this tool is
+ *     Architect-only, see policy.cjs's `ARCHITECT_ONLY_TOOLS`, so no Coder
+ *     dispatch can exercise it against the real project) comes to the
+ *     Task's own "proven against the live instance" done-when; the first
+ *     Architect-authored Issue-shaped loose end this tool actually creates
+ *     is the real proof.
  *
  * EXPLICITLY UNENFORCEABLE HERE (named, not silently absent):
  *   - §3/§7 "who is calling" (creation authority is the Architect's
@@ -365,8 +400,17 @@ module.exports = {
     'Creates a Task or Issue with every required field validated up front: type, kind::, the entry status ' +
     'of that type\'s own graph, depends-on (array, possibly empty — never omitted), and a two-part ' +
     'description (English body + communication-language summary). repo::* is set by the server, never ' +
-    'accepted as input. A Task\'s parent may only be an Issue; an Issue takes no parent. A milestone must ' +
-    'exist and be open. Returns the same parsed structure work_item_get returns.',
+    'accepted as input. A Task\'s parent may only be an Issue; an Issue takes NO parent at all — the ' +
+    'hierarchy is Epic -> Issue -> Task and Epic is a Premium feature this project does not have, so an ' +
+    'Issue-shaped item (a loose end filed as an Issue included, workflow.md §7) carries no hierarchy edge ' +
+    'back to wherever it came from, ever; its only provenance is a plain "#N" reference named in its own ' +
+    'description. A milestone must exist and be open. Optional "estimateSeconds" (#570) sets GitLab\'s own ' +
+    'time_estimate via a SECOND, best-effort request made AFTER the item already exists (time_estimate is ' +
+    'not a PUT field) — 0 clears it, a positive value sets it; a failure of that second request never rolls ' +
+    'back the item and never fails this call: the returned object still carries the new item\'s iid, plus an ' +
+    '"estimate" field — {ok:true, seconds, human} on success, {ok:false, requestedSeconds, error} when the ' +
+    'estimate did not land — so the caller is never left unsure whether the item exists. Returns the same ' +
+    'parsed structure work_item_get returns, with that one addition.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -403,13 +447,26 @@ module.exports = {
       english: { type: 'string', description: 'The English body.' },
       parent: { type: 'integer', description: 'Optional parent Issue iid (Task only — an Issue takes no parent).' },
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
+      estimateSeconds: {
+        type: 'integer',
+        description:
+          'Optional non-negative integer number of seconds — sets GitLab\'s own time_estimate via a second, ' +
+          'best-effort request made after the item already exists (never a PUT field). 0 clears the estimate ' +
+          '(via reset_time_estimate); a positive value sets it. Omit entirely to leave no estimate at all — ' +
+          'never invent one; there is no honest source to derive it from. A failure of this second request ' +
+          'never fails the whole call or rolls back the item — see the tool\'s own description for the ' +
+          'returned "estimate" field shape on success vs. failure.',
+      },
       labels: {
         type: 'array',
         description:
           'Optional extra user labels. Never a repo::/status::/issue::/kind::/handoff::/review::/qa:: name or ' +
           '"blocked" — those are structurally owned. ' +
-          '"follow-up" is accepted here only (workflow.md §7 provenance marker) and requires no "milestoneId", an ' +
-          'empty "dependsOn", and a plain "#N" origin reference (never a closing keyword) somewhere in "english".',
+          '"follow-up" is accepted here only (workflow.md §7 provenance marker) and ONLY together with ' +
+          '"type": "Task" — refused outright on an Issue, whose own loose-end shape carries no marker at all ' +
+          '(§7 scopes the marker to the Task branch of its loose-end fork). On a Task it requires no ' +
+          '"milestoneId" and a plain "#N" origin reference (never a closing keyword) somewhere in "english"; ' +
+          '"dependsOn" is validated exactly like on any other item, not required empty.',
         items: { type: 'string' },
       },
     },
@@ -442,6 +499,16 @@ module.exports = {
     }
     const dependsOnCheck = policy.validateDependsOnList(a.dependsOn);
     if (!dependsOnCheck.ok) return ctxLib.refusedResult(dependsOnCheck.reason, dependsOnCheck);
+
+    // #570: bounded up front, exactly like every other input — but the GitLab
+    // call it drives happens LAST, after the item already exists (see the
+    // dedicated block at the call site below for why, and for the
+    // partial-failure result shape).
+    let estimateCheck = null;
+    if (a.estimateSeconds !== undefined && a.estimateSeconds !== null) {
+      estimateCheck = policy.validateEstimateSeconds(a.estimateSeconds);
+      if (!estimateCheck.ok) return ctxLib.refusedResult(estimateCheck.reason, estimateCheck);
+    }
 
     const renderCheck = policy.renderDescription({
       summary: a.summary,
@@ -497,7 +564,20 @@ module.exports = {
     // non-empty dependsOn on a follow-up is validated exactly like on any
     // other item (below: it must resolve to existing items) and no longer
     // refused outright.
+    //
+    // Task-only (#574, this file's own header has the full reasoning):
+    // checked FIRST, before either of the two invariants below, because
+    // neither question ("does it carry a milestone", "does it name its
+    // origin") is even reachable once the item type already disqualifies
+    // the request — an Issue-shaped loose end never gets this marker at all.
     if (extraLabels.includes(FOLLOW_UP_LABEL)) {
+      if (itemType !== 'Task') {
+        return ctxLib.refusedResult(
+          `"${FOLLOW_UP_LABEL}" only marks a Task (workflow.md §7 scopes its "follow-up Task constraints" to the ` +
+            'Task branch of the loose-end fork) — an Issue-shaped loose end is an ordinary Issue at ' +
+            '"issue::backlog" with a plain "#N" origin reference in "english", never this marker',
+        );
+      }
       if (a.milestoneId !== undefined && a.milestoneId !== null) {
         return ctxLib.refusedResult(
           `"${FOLLOW_UP_LABEL}" is a provenance marker for an unplanned, mid-run addition (workflow.md §7) — a ` +
@@ -595,7 +675,34 @@ module.exports = {
       }
 
       const node = await wi.fetchWorkItemNodeByIid(client, fullPath, createResult.iid);
-      return ctxLib.textResult(wi.shapeWorkItem(node));
+      const shaped = wi.shapeWorkItem(node);
+
+      // #570: the estimate write is a SECOND, physically separate request
+      // (time_estimate is not a PUT field — see work-items.cjs's own header
+      // for why) made LAST, only once the item above already exists. A
+      // failure here is deliberately NOT a refusal of this whole call, and
+      // the item is deliberately NEVER rolled back to fake atomicity (this
+      // Task's own "Explicitly not done" / partial-failure policy) — the
+      // caller gets the item's real iid either way, plus an honest
+      // "estimate" field recording which of the two outcomes happened.
+      if (estimateCheck) {
+        try {
+          const estimateJson = await wi.setTimeEstimate(client, projectId, createResult.iid, a.estimateSeconds);
+          shaped.estimate = {
+            ok: true,
+            seconds: estimateJson && estimateJson.time_estimate,
+            human: estimateJson && estimateJson.human_time_estimate,
+          };
+        } catch (e) {
+          shaped.estimate = {
+            ok: false,
+            requestedSeconds: a.estimateSeconds,
+            error: e instanceof Error ? e.message : String(e),
+          };
+        }
+      }
+
+      return ctxLib.textResult(shaped);
     });
   },
 };

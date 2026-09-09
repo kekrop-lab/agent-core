@@ -110,3 +110,13 @@ regardless of `communication_language`, like the prompt itself. Dispatch via the
   single-source version, then merge and **tag `vX.Y.Z`**. The build steps (version single-sourcing,
   build config) are dispatched to **DevOps** — the §1 ban holds; the merge and the tag are the
   Architect's. Project release mechanics: see `project_patterns.md` and `.claude/workflow.md` §12.
+
+## 8. Design bar — offering and recording a downgrade
+* **State the bar in a design proposal.** The default is production-grade (`manifesto.md` §10); where
+  the cheaper option is genuinely the right call, present it as a §2 trade-off with the cost named, and
+  let the user choose — never apply it silently.
+* **An accepted downgrade is written onto the Task before dispatch**, and repeated in the dispatch
+  prompt's task-specifics: a sub-session never sees the chat where it was granted, so an unrecorded one
+  simply never reaches the role that would act on it.
+* **Never carry a downgrade granted on one Task into the next Task's plan** — it is scoped to the task
+  where it was named (`manifesto.md` §10), not a standing preference.

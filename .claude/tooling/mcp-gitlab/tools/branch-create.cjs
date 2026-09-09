@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/branch-create.cjs — creates a branch (#257, "branch_create (from the
  * default branch, or a named ref for workflow.md §4's release-branch
@@ -48,7 +48,20 @@ module.exports = {
     if (typeof name !== 'string' || name.trim() === '') {
       return ctxLib.refusedResult('branch_create requires a non-empty "name"');
     }
-    const branchCheck = policy.validateBranchName(name);
+    // #577: naming["extra-branches"] (this project's own config,
+    // context.cjs's getProjectConfig()) is passed through here so a
+    // project-declared extra pattern is actually reachable — the
+    // description above has promised this since #312's own validator
+    // already accepted a "naming" argument, but nothing supplied it until
+    // now. #578 made an absent/invalid project config fatal at server
+    // startup, so getProjectConfig() always returns a valid config object
+    // by the time this handler runs; when that config declares no "naming"
+    // block at all, validateBranchName tolerates the missing/null/empty
+    // value and falls back to its own "nothing extra" default,
+    // byte-identical to before this Task.
+    const projectConfig = ctxLib.getProjectConfig();
+    const naming = projectConfig.naming;
+    const branchCheck = policy.validateBranchName(name, naming);
     if (!branchCheck.ok) {
       return ctxLib.refusedResult(branchCheck.reason, { branchCheck });
     }

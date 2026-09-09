@@ -1,8 +1,9 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-authored-text.cjs — `report_correct_authored_text`
- * (agent-core Task #447): the ONLY way to change `adoptionEntryText` or
- * `followUpsText` on a Task's report AFTER it has already been finalized.
+ * (agent-core Task #447, joined by `followUps` under agent-core Task #575):
+ * the ONLY way to change `adoptionEntryText`, `followUpsText` or
+ * `followUps` on a Task's report AFTER it has already been finalized.
  * Before this tool, a single bad `report_finalize` call made an authored
  * answer permanently wrong in the one place the release checklist actually
  * reads it from — a second `report_finalize` call is refused outright once
@@ -41,10 +42,14 @@
  *
  * `fields` is validated by `validateAuthoredTextCorrection`
  * (`tools/lib/report-schema.cjs`) — required, an object naming at least one
- * of `adoptionEntryText`/`followUpsText`, each present value a non-empty
- * string (the identical shape `report_finalize` already requires of both).
- * No `"none"` sentinel here — unlike `report_finalize`'s `fields`, there is
- * no "genuinely nothing to correct" case to name: a caller with nothing to
+ * of `adoptionEntryText`/`followUpsText`/`followUps`, each present value
+ * checked against its own shape: a non-empty string for the first two (the
+ * identical requirement `report_finalize` already applies), an array of
+ * `{iid, shape}` for `followUps` (Task #575 — see that field's own decision
+ * record in `tools/lib/report-schema.cjs`, right above `validateFollowUpsValue`,
+ * for why it joins THIS tool rather than a dedicated one). No `"none"`
+ * sentinel here — unlike `report_finalize`'s `fields`, there is no
+ * "genuinely nothing to correct" case to name: a caller with nothing to
  * correct simply does not call this tool.
  *
  * Architect-only — same family, same reasoning, as
@@ -67,30 +72,36 @@ const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs')
 module.exports = {
   name: 'report_correct_authored_text',
   description:
-    'Corrects "adoptionEntryText" and/or "followUpsText" on a Task\'s ALREADY-FINALIZED report — the ' +
-    'only tool that may ever change either one after report_finalize has run. A DISTINCT tool from ' +
-    'report_correct_mined_fields, deliberately: those are mined COMPUTATIONS over immutable tracker ' +
-    'history, these two are AUTHORED PROSE the Architect writes at close time, a different kind of fact ' +
-    'correctable for a different reason (a sentence can be rewritten, not "recomputed"). Never a silent ' +
-    'overwrite: every call appends one entry to the SAME "corrections" array report_correct_mined_fields ' +
-    'writes to, recording "at" (server-stamped), the caller\'s own "reason", and — for every field ' +
-    'touched — both the superseded "from" value and the new "to" value; the superseded value is retained, ' +
-    'never dropped. Refuses if the report is not open, if it is still a draft (use report_finalize ' +
-    'instead), if "reason" is missing/empty, if "fields" is missing/empty or carries an unrecognized key, ' +
-    'or if a present field value is not a non-empty string.',
+    'Corrects "adoptionEntryText", "followUpsText" and/or "followUps" on a Task\'s ALREADY-FINALIZED ' +
+    'report — the only tool that may ever change any of the three after report_finalize has run. A ' +
+    'DISTINCT tool from report_correct_mined_fields, deliberately: those are mined COMPUTATIONS over ' +
+    'immutable tracker history, these three are AUTHORED facts the Architect records at close time, a ' +
+    'different kind of fact correctable for a different reason (a sentence can be rewritten, a list ' +
+    're-listed, neither "recomputed"). "followUps" (Task #575) is the structured sibling of ' +
+    '"followUpsText" — which tails this Task itself directly produced, as [{iid, shape}] — joining this ' +
+    'same tool rather than a dedicated one because it is exactly as authored as its prose sibling; the ' +
+    'server never checks the two agree with each other. Never a silent overwrite: every call appends one ' +
+    'entry to the SAME "corrections" array report_correct_mined_fields writes to, recording "at" ' +
+    '(server-stamped), the caller\'s own "reason", and — for every field touched — both the superseded ' +
+    '"from" value and the new "to" value; the superseded value is retained, never dropped. Refuses if the ' +
+    'report is not open, if it is still a draft (use report_finalize instead), if "reason" is ' +
+    'missing/empty, if "fields" is missing/empty or carries an unrecognized key, if a present ' +
+    '"adoptionEntryText"/"followUpsText" value is not a non-empty string, or if a present "followUps" ' +
+    'value is not an array of {iid: positive integer, shape: "task"|"issue"}.',
   inputSchema: {
     type: 'object',
     properties: {
       taskIid: { type: 'integer' },
       reason: {
         type: 'string',
-        description: 'Required — why this correction is being made, e.g. what was wrong and how the new text was recovered.',
+        description: 'Required — why this correction is being made, e.g. what was wrong and how the new value was recovered.',
       },
       fields: {
         type: 'object',
         description:
-          'Required — an object naming at least one of adoptionEntryText/followUpsText, the corrected text. ' +
-          'Never an empty object, never a key other than those two.',
+          'Required — an object naming at least one of adoptionEntryText/followUpsText/followUps, the ' +
+          'corrected value (a non-empty string for the first two, an array of {iid, shape} for followUps). ' +
+          'Never an empty object, never a key other than those three.',
       },
     },
     required: ['taskIid', 'reason', 'fields'],

@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the final close of a Task (merge the MR, finalize the execution report, close the item). The Architect never self-closes; it reports "ready" and waits for this gate.
 argument-hint: [task iid, optional]
 ---
-<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
 
 # /close
 
@@ -14,7 +14,8 @@ looks. (For an unpaused authorization of both dispatch and close together, use `
 
 Invoking it means, exactly: **"the Task reported ready is approved — close it."** It authorizes
 nothing else: not new work, not a release cut (that is its own decision, `architect/SKILL.md` §7). A
-follow-up Task the closing report names (`.claude/task-close.md`, "Follow-Ups Recording") is not an
+loose end the closing report names (`.claude/task-close.md`, "Follow-Ups Recording" — whichever of
+`.claude/workflow.md` §7's three shapes it took) is not an
 exception to that — it needed no authorization from this gate in the first place, because it was
 already created, immediately and under the Architect's ordinary creation authority
 (`.claude/workflow.md` §7), the moment the loose end surfaced during the run. This gate only covers the

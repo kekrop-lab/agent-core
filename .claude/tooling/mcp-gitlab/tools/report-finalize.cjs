@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-finalize.cjs — `report_finalize`: fills a Task's open report
  * with the mined fields, records the adoption-entry and follow-ups answers,
@@ -136,6 +136,7 @@ const {
   validateAssertedFields,
   applyAssertedFields,
   validateAssertableFieldsPresent,
+  validateFollowUpsValue,
 } = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
@@ -184,7 +185,14 @@ module.exports = {
     'genuinely produced nothing for route/timing/pipelines/code is the optional "assertedFields" ' +
     'argument: an explicit caller-supplied value plus a reason for exactly that field, refused if mining ' +
     'already produced a real value for it (never a way to override one), persisted alongside an ' +
-    'additive record of which fields were asserted and why.',
+    'additive record of which fields were asserted and why. Optional "followUps" (Task #575) records the ' +
+    'structured sibling of followUpsText: which tails (a follow-up Task, "task", or a new Issue, "issue") ' +
+    'this Task itself directly produced, as [{iid, shape}] — omit it to leave the field absent (the same ' +
+    'shape a report predating it already has), or pass an explicit [] to record "no tails", distinguishably ' +
+    'from never having answered the question at all. An ordinary child Task is deliberately never listed ' +
+    'here — it is already discoverable through the hierarchy widget\'s own "parent" field on the child\'s ' +
+    'side, and this argument never checks that followUps and followUpsText agree with each other (see ' +
+    'tools/lib/report-schema.cjs\'s own decision record on validateFollowUpsValue for the full reasoning).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -192,6 +200,17 @@ module.exports = {
       mr: { type: ['integer', 'null'] },
       adoptionEntryText: { type: 'string', description: 'Required either way — the entry text, or "no adoption entry: <reason>".' },
       followUpsText: { type: 'string', description: 'Required either way — the follow-up list, or "no follow-ups".' },
+      followUps: {
+        type: 'array',
+        description:
+          'Optional (Task #575) — the structured sibling of followUpsText: the tails THIS Task itself ' +
+          'directly produced, as [{iid, shape}] where shape is "task" (a follow-up Task) or "issue" (a new ' +
+          'Issue) — never an ordinary child Task, which is already visible through the hierarchy widget. ' +
+          'Omit this argument entirely to leave the field genuinely absent on the persisted report (never ' +
+          'coerced to an empty array); pass an explicit [] to record the honest, distinguishable answer ' +
+          '"this Task produced no tails". Never checked against followUpsText for agreement — see this ' +
+          'field\'s own schema description in schemas/kekrop-task-report-1.schema.json for why.',
+      },
       fields: {
         type: 'object',
         description:
@@ -240,7 +259,7 @@ module.exports = {
     additionalProperties: false,
   },
   handler: withClient(async (client, ctx, args) => {
-    const { taskIid, mr, adoptionEntryText, followUpsText, fields, outcome, assertedFields } = args;
+    const { taskIid, mr, adoptionEntryText, followUpsText, fields, outcome, assertedFields, followUps } = args;
     if (!Number.isInteger(taskIid) || taskIid <= 0) {
       return errorResult('taskIid is required and must be a positive integer');
     }
@@ -268,6 +287,17 @@ module.exports = {
     if (!adoptionCheck.ok) return errorResult(`${adoptionCheck.rule}: ${adoptionCheck.reason}`);
     const followUpsCheck = validateNonEmptyString('follow-ups', followUpsText, 'followUpsText');
     if (!followUpsCheck.ok) return errorResult(`${followUpsCheck.rule}: ${followUpsCheck.reason}`);
+
+    // Task #575: `followUps` (the structured tail list) is OPTIONAL, unlike
+    // its prose sibling above — checked via hasOwnProperty so an explicitly
+    // omitted argument stays genuinely absent on the persisted report,
+    // never coerced into an empty array or a stray `undefined` key. Only
+    // validated when actually supplied.
+    const followUpsSupplied = Object.prototype.hasOwnProperty.call(args, 'followUps');
+    if (followUpsSupplied) {
+      const followUpsValueCheck = validateFollowUpsValue(followUps, 'followUps');
+      if (!followUpsValueCheck.ok) return errorResult(`${followUpsValueCheck.rule}: ${followUpsValueCheck.reason}`);
+    }
 
     // Validates the WHOLE `fields` argument — its own shape, every key
     // against MINED_FIELDS, and every present value against the schema
@@ -460,7 +490,12 @@ module.exports = {
       // back out later.
       adoptionEntryText,
       followUpsText,
-    });
+      // Task #575: added ONLY when the caller actually supplied it — an
+      // omitted argument must leave "followUps" genuinely absent on the
+      // persisted report (predates-the-field shape), never present-as-
+      // undefined or coerced to an empty array; an explicit [] is a real,
+      // distinguishable answer and IS written.
+    }, followUpsSupplied ? { followUps } : {});
 
     // #486: the single validate-then-persist chokepoint — validates against
     // BOTH the base document schema AND (since draft is now false) the

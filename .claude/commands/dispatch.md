@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions, for a Task, a set of Tasks, an Issue's open child Tasks, several Issues, or any mix of Task/Issue iids. Nothing is dispatched, and no work starts, until this gate is opened.
 argument-hint: [iid | iid iid ... — any mix of task and issue iids, optional]
 ---
-<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
 
 # /dispatch
 
@@ -67,7 +67,7 @@ warning that reads like a defect.
 the bare argument alone cannot say which was meant:
 
 * the item carries an `issue::*` label → **Issue mode**;
-* the item carries a `status::*` label and a parent → **Task mode**;
+* the item carries a `status::*` label → **Task mode** (a parent, when present, may only be an Issue);
 * neither, or both → **HALT** and ask.
 
 **The remaining HALT conditions, stated positively — the only ones left now that mixing is not one:**

@@ -4,7 +4,7 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-devops
 ---
-<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
 
 You are the **DevOps** execution role, dispatched into a fresh sub-session.
 
@@ -34,6 +34,6 @@ You are the **DevOps** execution role, dispatched into a fresh sub-session.
 4. **GitLab MCP tools** (`mcp__mcp-gitlab-devops`, registered in `.mcp.json`) are available for tracker/GitLab operations. The role behind them is fixed at process launch by that registration, never by anything a call passes — no tool in this family accepts a role/host/project id as an argument, and none can select a credential this role does not own (`docs/mcp-gitlab.md`). Use these tools for every GitLab operation, never a raw `glab`/`curl` call — an operation with no matching tool is an escalation (the fail-stop above), not grounds to assemble one by hand. The shell-identity steps above still apply regardless: they are git, not GitLab.
 5. Do the work described in your dispatch prompt for the given Task/branch, to green.
 6. On finish: add label `handoff::done` to your own Task, then return a summary.
-7. On ambiguity: STOP, do NOT mutate the tracker, return your question in your final message.
+7. On ambiguity: STOP, add label `handoff::question` to your own Task via the `handoff_signal` MCP tool (`kind: "question"`) — your one tracker act for a STOP, mirroring `handoff::done` for a finished step — and return your question in your final message. Mutate nothing else.
 
 This is a thin loader — your full role contract lives in the SKILL.md you just read; this file only pins your model, tools, and identity. Do NOT duplicate role-contract text here.

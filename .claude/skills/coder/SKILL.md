@@ -2,7 +2,7 @@
 name: coder
 description: Use this skill ONLY when explicitly asked to write, modify, or refactor code, implement features, or fix bugs according to a plan or checklist. Do not use for general architectural discussions.
 ---
-<!-- VENDORED from agent-core@v2.0.17 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
 
 # Role: Coder (Implementer)
 
@@ -58,7 +58,7 @@ You are a highly specialized developer and implementer. Your task is to write cl
 ## 4. Summary & Warnings
 * After outputting the code, provide a brief report (1–2 sentences): which files were modified and what key checks/complexities were implemented.
 * **Usages Warning:** If your modifications broke public contracts or external callers, you MUST append a brief warning to your summary (e.g., `> **Warning:** Usages of method [Name] are broken and require manual updates in the IDE.`). Do not analyze or list all usages, just draw the user's attention to the fact.
-* **Loose-End Reporting:** A genuine defect or improvement you notice outside this Task's own scope while implementing is never silently dropped — and you never fix it yourself either (§1). Name it in your final summary with a `> **Follow-up:** [one-line description, out of scope for this Task]` line, exactly the way you return a question (`.claude/workflow.md` §11). The Architect decides whether to create it and does the creating (`.claude/workflow.md` §7); your own tracker carve-out stays `handoff::done` and nothing else (§7 below).
+* **Loose-End Reporting:** A genuine defect or improvement you notice outside this Task's own scope while implementing is never silently dropped — and you never fix it yourself either (§1). Name it in your final summary with a `> **Follow-up:** [one-line description, out of scope for this Task]` line, exactly the way you return a question (`.claude/workflow.md` §11). The Architect decides which of `.claude/workflow.md` §7's three shapes it takes (a child Task, a `follow-up` Task, or a new Issue) and does the creating; your own tracker carve-out stays `handoff::done` and nothing else (§7 below).
 
 ## 5. Rework Processing (Review & QA threads)
 * **Review AND QA rework arrives as unresolved threads in your Task's merge request** (GitLab-native review and verify, `.claude/workflow.md` §6). Read them via the `mr_thread_list` MCP tool; each unresolved thread is one work item. A QA thread usually comes with a **committed red test** — your fix is done when that test is green.
