@@ -132,6 +132,17 @@
             "statusMessage": "push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)"
           }
         ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/dispatch-guard.cjs\"",
+            "statusMessage": "dispatch-guard (deny a role dispatch whose label misses the §11 grammar, role/subagent_type mismatch, or non-worktree isolation)"
+          }
+        ]
       }
     ],
     "SubagentStop": [

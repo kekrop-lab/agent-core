@@ -2001,6 +2001,18 @@ const PUSH_CREDENTIAL_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/push-credential-guard.cjs"',
   statusMessage: 'push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)',
 };
+// dispatch-guard.cjs (#586) — wired UNCONDITIONALLY, same reasoning as
+// WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE above:
+// it has nothing to do with MCP adoption either way (it reads only the
+// Agent tool's own tool_input, never a glab/curl/secrets-path concern), so
+// there is no "adopted the replacement" condition to gate on. Matcher
+// `Agent`, not `Bash` — a separate matcher group from every guard above.
+const DISPATCH_GUARD = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/dispatch-guard.cjs"',
+  statusMessage: 'dispatch-guard (deny a role dispatch whose label misses the §11 grammar, role/subagent_type mismatch, or non-worktree isolation)',
+};
 const GITLAB_FENCE = {
   type: 'command',
   shell: 'bash',
@@ -2308,6 +2320,7 @@ upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'B
 upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
 upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'push-credential-guard.cjs', PUSH_CREDENTIAL_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'dispatch-guard.cjs', DISPATCH_GUARD, 'Agent');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized

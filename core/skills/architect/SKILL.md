@@ -81,10 +81,16 @@ branch (both already created together, per §5/§6 above, before this prompt is 
 the MR iid the same act just opened — the task-specifics, and the handoff/escalation reminder. The appended task-specifics follow the
 same dispatch-prompt language rule as the rest of the prompt (`.claude/workflow.md` §11 — English, except
 a verbatim quote of the user's own wording). The sub-session's short human-facing label follows the
-same convention pinned in `.claude/workflow.md` §11 ("Dispatch label"): `role · #iid · subject` — e.g.
-`coder · #<iid> · CI hook seeding`, or `reviewer · #<iid> · rework r1` for a rework pass — English
-regardless of `communication_language`, like the prompt itself. Dispatch via the `Agent` tool with
-`subagent_type` set to the role. A model override (per the escalation rule in §6) may only be passed when the user has explicitly authorized it. Substitute `<iid>` /
+same convention pinned in `.claude/workflow.md` §11 ("Dispatch label") — mechanically enforced on every
+fresh spawn by `dispatch-guard.cjs` (`.claude/workflow.md` §10), which denies a role dispatch whose label
+matches none of the three admissible forms: `role · #iid · subject` (a Task dispatch, e.g.
+`coder · #<iid> · CI hook seeding`, or `reviewer · #<iid> · rework r1` for a rework pass), `role · !mr ·
+subject` (an MR-keyed dispatch), or `role · release vX.Y.Z · subject` (a §12 release-checklist step) —
+English regardless of `communication_language`, like the prompt itself. Dispatch via the `Agent` tool with
+`subagent_type` set to the role — the role named in the label must equal `subagent_type` exactly, and
+`isolation` must be exactly `"worktree"` on every fresh spawn, both also enforced by that same hook. A
+model override (per the escalation rule in §6) may only be passed when the user has explicitly authorized
+it. Substitute `<iid>` /
 `<branch>`:
 
 * **Coder** (`subagent_type:"coder"`) — `Task #<iid>, branch <branch>, MR !<mr> (branch and Draft MR already opened by the Architect at dispatch). Implement to green per the Task description. On finish: push, verify the Draft MR still exists (create it only if genuinely absent; never open a second one), add label handoff::done to your own Task, then return a summary. On ambiguity: STOP, add label handoff::question to your own Task via handoff_signal (kind: "question"), then return your question.` *(Rework round: append `Rework round N: work the unresolved reviewer threads in MR !<mr>; reply in each thread, never resolve them.`)*

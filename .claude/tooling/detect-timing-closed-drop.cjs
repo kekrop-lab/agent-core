@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core
 /*
  * detect-timing-closed-drop.cjs — Task #531 (Issue raised by the Reviewer
  * during #528's own audit, outside that MR's diff): #528 scoped

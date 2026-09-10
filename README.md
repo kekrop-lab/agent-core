@@ -160,7 +160,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.2.0    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.2.1    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -324,7 +324,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — fourteen hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — fifteen hook entries pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.1.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core -->
 # AGENTS.md — the always-loaded contract (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this template's body (everything
@@ -93,6 +93,8 @@ records. `<Say plainly which stack layers do NOT apply, if the choice could surp
 * **Invariants that bind every role:** `<the handful of rules true repository-wide. A pointer to the
   document of record beats a restatement — a copy drifts silently. "None beyond Part 1" is a
   legitimate answer.>`
+* **Default engineering bar:** production-grade by default (`manifesto.md` §10); its absence means the
+  default bar holds. `<Record any project-wide downgrade here — or delete this line if there is none.>`
 
 **2. Tracker & the workflow contract**
 * The workflow contract is **three files, read as one**: `.claude/workflow.md` (the vendored
