@@ -63,6 +63,11 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
     ordinary `core/*` prefix-strip mapping, the same one every other `core/` file uses — no separate
     carve-out is needed for these, unlike `tooling/commands/sync-instructions.md` and
     `tooling/commands/sync-instructions-turnkey.md` below.
+  * `core/commands/onboard.md` — the fifth `core` command, and the odd one out of the five: not a
+    dispatch/close gate at all, but a one-time interview (README chapter 2, Steps 5-6) that infers and
+    fills `project_params.md`, the seven `project_patterns.md` files and `AGENTS.md` Part 2 §1. It ships
+    with `core` for the identical reason the four gates do — portable prose about a behavior, run by the
+    Architect, never machinery — and lands at `.claude/commands/onboard.md` the same ordinary way.
 * **`tooling/`** — the executable layer, vendored unconditionally alongside `core/`: the machinery a
   consumer needs to *keep* its vendored instructions honest and in sync, plus the hooks that enforce the
   contract `core/` states. Unlike `core/` and `stack/<name>/` it ships scripts, not prose, but it
@@ -75,6 +80,8 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   bump-MR and returns the working copy to the default branch — same destination-mapping carve-out,
   composes the sync command by pointer rather than duplicating its script),
   `tooling/provision-tracker.sh` (one-shot tracker label provisioning),
+  `tooling/provision-identities.sh` (its symmetric counterpart: one-shot GitLab user/membership/PAT
+  provisioning for the per-role identity table, admin-token-gated — README Step 7),
   `tooling/milestone-reconcile.sh` (the release checklist's milestone-reconciliation step — diffs a
   version milestone's Task-type items against git truth in both directions, see `workflow.md` §12),
   `tooling/closing-keyword-guard.sh` (the merge gate's mechanical pre-merge scan — reads every commit
@@ -671,6 +678,21 @@ It only ever creates absent labels (never edits or deletes), so re-running it is
 prints the exact delta without a single write call. `module::*` labels are **not** provisioned — agents
 record them during real work, as modules actually appear — and neither are the group-level `repo::*`
 labels shared across the group.
+
+**Identity provisioning.** `tooling/provision-identities.sh` reads the per-role table from
+`project_params.md` §7 and creates whatever is missing — a GitLab user, its project membership, a
+personal access token written to `.claude/secrets/gitlab/<role>.pat` (README Step 7):
+
+```sh
+GITLAB_ADMIN_TOKEN=<admin-pat> tooling/provision-identities.sh --project <id-or-encoded-path> --host <base-url> [--dry-run]
+```
+
+Creating another GitLab user and minting a token for them are both admin-only operations, on any
+edition — without a genuine instance-administrator token this prints the identical per-identity recipe
+by hand instead of failing partway through. It is idempotent per USER, never per token (a personal access
+token is shown once and can never be read back): a user whose `.pat` file is missing gets a fresh token
+minted, a user whose `.pat` file already exists is left untouched. Before writing the first token it
+refuses outright unless `/.claude/secrets/` is already git-ignored.
 
 **Milestone reconciliation.** `tooling/milestone-reconcile.sh` is the mechanical confirmation of the
 release checklist's milestone-reconciliation step (`workflow.md` §12): it diffs a version

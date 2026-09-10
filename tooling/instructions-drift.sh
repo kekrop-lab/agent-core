@@ -113,9 +113,9 @@
 #      does NOT cover: it is a SHARED namespace — Claude Code discovers slash
 #      commands at the fixed path `.claude/commands/*.md`, so a consumer's own
 #      hand-written command lives at exactly the same path shape as a vendored
-#      one (`dispatch.md`, `close.md`, `turnkey.md`, `release-turnkey.md`
-#      from `core/commands/`, landing there via the ordinary `core/*`
-#      prefix-strip mapping; `sync-instructions.md` and
+#      one (`dispatch.md`, `close.md`, `turnkey.md`, `release-turnkey.md`,
+#      `onboard.md` from `core/commands/`, landing there via the ordinary
+#      `core/*` prefix-strip mapping; `sync-instructions.md` and
 #      `sync-instructions-turnkey.md` from `tooling/commands/`, the one
 #      `tooling/` subpath that also drops its layer prefix — see
 #      bootstrap.sh's destination mapping). Excluding the whole directory
@@ -123,13 +123,13 @@
 #      disk; including it wholesale would misreport a consumer's own
 #      hand-written command as an orphan. Neither inversion direction is
 #      safe here, so `.claude/commands/` keeps the INCLUSION shape the whole
-#      check used to have everywhere: six currently-shipped vendored command
-#      files are enumerated by name in the code below, PLUS one retired
-#      legacy entry (`create.md`, see the `[ -f ... ]` line and its own
-#      comment below for why it stays) — seven lines total — and every other
-#      file under `.claude/commands/` is left alone (excluded from the sweep,
-#      not reported either way). This is the one place left in this script
-#      where a new vendored command file — `core/commands/` or
+#      check used to have everywhere: seven currently-shipped vendored
+#      command files are enumerated by name in the code below, PLUS one
+#      retired legacy entry (`create.md`, see the `[ -f ... ]` line and its
+#      own comment below for why it stays) — eight lines total — and every
+#      other file under `.claude/commands/` is left alone (excluded from the
+#      sweep, not reported either way). This is the one place left in this
+#      script where a new vendored command file — `core/commands/` or
 #      `tooling/commands/` gaining a file — must still be added by hand.
 #
 # Check 1's own false-positive problem, and how it is told apart from the
@@ -398,7 +398,7 @@ is_project_owned() {
     # slash commands at the fixed path .claude/commands/*.md, so a
     # consumer's own hand-written command lives at exactly the same path
     # shape as a vendored one (see the header comment above for the full
-    # reasoning). Excluded here wholesale; the six currently-shipped
+    # reasoning). Excluded here wholesale; the seven currently-shipped
     # vendored command files, plus the one retired legacy entry kept
     # deliberately (see its own comment below), are added back explicitly
     # below, by name, same as the old enumeration always did. Audited for the
@@ -463,6 +463,11 @@ is_project_owned() {
   [ -f .claude/commands/create.md ] && echo .claude/commands/create.md
   [ -f .claude/commands/sync-instructions.md ] && echo .claude/commands/sync-instructions.md
   [ -f .claude/commands/sync-instructions-turnkey.md ] && echo .claude/commands/sync-instructions-turnkey.md
+  # /onboard, the fifth core/commands/ file: a one-time interview (not a
+  # dispatch/close gate) that fills project_params.md, the seven
+  # project_patterns.md files and AGENTS.md Part 2 §1. Added per this
+  # enumeration's own maintenance rule stated above.
+  [ -f .claude/commands/onboard.md ] && echo .claude/commands/onboard.md
   true
 } | sort > /tmp/instructions-drift-actual.txt
 

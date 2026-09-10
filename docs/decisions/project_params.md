@@ -92,6 +92,12 @@ every read/compute-only job at all.
   `check-script-api-facts-drift.cjs`'s own header for the sweep/comparison model and its documented
   detection limits, and "Script → GitLab-API declaration (Task #439)" below for the per-entry history.
 * `check-script-api-facts-drift-test` (#439) — oracle for `check-script-api-facts-drift.cjs`.
+* `check-mcp-coverage-matrix-drift` (#591) — the mechanical check behind `docs/mcp-coverage-matrix.md`
+  §11's own `mcp-coverage-facts` block, replacing that file's own hand-counted "53 registered tools"
+  with a set comparison; see `check-mcp-coverage-matrix-drift.cjs`'s own header for the model (same
+  DECLARED FIELDS ONLY shape as `check-ci-params-drift`/`check-script-api-facts-drift`, and deliberate
+  reuse of the latter's own script-reach sweep rather than a third heuristic).
+* `check-mcp-coverage-matrix-drift-test` (#591) — oracle for `check-mcp-coverage-matrix-drift.cjs`.
 * `instructions-drift` (`bootstrap.sh`-managed) — runs the vendored drift guard; see
   `project_params.md` §4's "Known noise" bullet.
 * `sync-instructions` (`bootstrap.sh`-managed, `when: manual`) — the sync button: clones agent-core at a

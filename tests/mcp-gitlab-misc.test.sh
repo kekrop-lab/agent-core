@@ -30,7 +30,8 @@
 #   One ALLOWED case per tool (all 15 new tools this Task adds: branch_create,
 #   branch_delete, branch_get, branch_compare, tag_create, pipeline_list,
 #   pipeline_get, job_log, milestone_list, milestone_get, milestone_items,
-#   milestone_create, milestone_rename, milestone_close, label_events), plus:
+#   milestone_create, milestone_rename [replaced by milestone_update, #593 —
+#   see "Plus milestone_update" below], milestone_close, label_events), plus:
 #     - tag_create refused on a bad name (vX.Y.Z pattern), no network call at
 #       all (the stub records no request for this case).
 #     - tag_create refused on an EXISTING tag name, never moving it (the stub
@@ -94,6 +95,21 @@
 # already use, on a different axis). Both tools are READ_TOOLS, not
 # Architect-only (Task #430's own Scope line) — no create/update/delete for
 # protected refs exists anywhere in this tool family.
+#
+# Plus milestone_update (#593, tools/milestone-update.cjs — REPLACES
+# milestone_rename, removed the same change, since it duplicated a strict
+# subset of this tool's own capability): title-only, description-only and
+# title+description ALLOWED cases (each verified off the one re-fetch, same
+# #282 shape as release_update above); a nothing-to-update refusal (neither
+# field given, no network call at all); a milestone-does-not-exist refusal
+# (PUT to a dynamic milestone id nothing ever created 404s, surfaced
+# verbatim, the same precheck-absent shape release_update's own
+# no-Release-for-this-tag case uses); and a closed-milestone case — closing
+# a freshly created dynamic milestone through the real milestone_close tool
+# first, then asserting milestone_update on it both succeeds and reports
+# `state: "closed"` unchanged, since this tool's own PUT body never carries
+# `state_event` (#593's own "state and assignments untouched" requirement,
+# proved rather than merely asserted in the tool's header comment).
 #
 # Usage: sh tests/mcp-gitlab-misc.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -182,8 +198,9 @@ let nextReleaseTagLightweight = false;
 let lastReleaseCreatePostBody = null;
 
 // ---- #282: post-write verify state --------------------------------------
-// milestone_create/milestone_rename now verify the title (gitlab.cjs's
-// performVerification, added #282). Ids >= 30 are handled dynamically here
+// milestone_create/milestone_update now verify the fields they actually
+// write (gitlab.cjs's performVerification, added #282). Ids >= 30 are
+// handled dynamically here
 // (a registry, not a single hardcoded id 30) so BOTH the pre-existing
 // happy-path cases below AND the new mismatch-detection cases each get
 // their own milestone to verify against, without contaminating one
@@ -432,29 +449,48 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === 'POST' && p === '/api/v4/projects/1/milestones') {
       const id = nextDynamicMilestoneId++;
-      const rec = { id, iid: id - 27, title: body.title, state: 'active' };
+      const rec = { id, iid: id - 27, title: body.title, description: typeof body.description === 'string' ? body.description : null, state: 'active' };
       dynamicMilestones.set(id, rec);
-      return send(201, { id: rec.id, iid: rec.iid, title: rec.title, state: rec.state });
+      return send(201, { id: rec.id, iid: rec.iid, title: rec.title, description: rec.description, state: rec.state });
     }
-    // milestone_create/milestone_rename both PUT/GET a dynamic-id milestone
+    // milestone_create/milestone_update both PUT/GET a dynamic-id milestone
     // (>= 30) — the create path's post-write verify re-fetch (#282) lands
-    // here too, since it is a plain GET on the same resource.
+    // here too, since it is a plain GET on the same resource. #593:
+    // milestone_update's own PUT no longer auto-vivifies a missing record —
+    // a real GitLab PUT to a milestone id that was never created 404s, and
+    // that is exactly the "milestone does not exist" refusal case this file
+    // now tests; the PUT also learned "description" and a synthetic
+    // `state_event: close` (mirroring milestone-close.cjs's own real write)
+    // so a test can close a dynamic milestone first, then prove
+    // milestone_update on it leaves that state alone.
     const dynamicMilestoneMatch = p.match(/^\/api\/v4\/projects\/1\/milestones\/(\d+)$/);
     if (dynamicMilestoneMatch && Number(dynamicMilestoneMatch[1]) >= 30) {
       const id = Number(dynamicMilestoneMatch[1]);
       if (req.method === 'PUT') {
-        const rec = dynamicMilestones.get(id) || { id, iid: id - 27, title: null, state: 'active' };
-        rec.title = body.title;
+        const rec = dynamicMilestones.get(id);
+        if (!rec) return send(404, { message: '404 Milestone Not Found' });
+        if (typeof body.title === 'string') rec.title = body.title;
+        if (typeof body.description === 'string') rec.description = body.description;
+        if (body.state_event === 'close') rec.state = 'closed';
         dynamicMilestones.set(id, rec);
-        return send(200, { id: rec.id, iid: rec.iid, title: rec.title, state: rec.state });
+        return send(200, { id: rec.id, iid: rec.iid, title: rec.title, description: rec.description, state: rec.state });
       }
       if (req.method === 'GET') {
         const rec = dynamicMilestones.get(id);
         if (!rec) return send(404, { message: '404 Milestone Not Found' });
         const title = mangleNextMilestoneTitleRefetch ? rec.title + ' MANGLED-ON-ECHO' : rec.title;
         mangleNextMilestoneTitleRefetch = false;
-        return send(200, { id: rec.id, iid: rec.iid, title, state: rec.state });
+        return send(200, { id: rec.id, iid: rec.iid, title, description: rec.description, state: rec.state });
       }
+    }
+    // milestone_close's own precondition GET, for a dynamic-id milestone —
+    // #593's "closed milestone" milestone_update case closes a freshly
+    // created dynamic milestone first (via the real milestone_close tool,
+    // not a shortcut), which needs this route: no items ever assigned, so
+    // the open-item refusal never fires and the close PUT above is reached.
+    const dynamicMilestoneIssuesMatch = p.match(/^\/api\/v4\/projects\/1\/milestones\/(\d+)\/issues$/);
+    if (req.method === 'GET' && dynamicMilestoneIssuesMatch && Number(dynamicMilestoneIssuesMatch[1]) >= 30) {
+      return sendLastPage([]);
     }
 
     // ---- label events ------------------------------------------------------
@@ -685,7 +721,22 @@ async function main() {
     assertTrue('milestone_items-full-list', parsed.items.length === 2, 'milestone_items did not return the full membership: ' + itemsRes.content[0].text);
   }
   await callOk('milestone_create', 'milestone-create.cjs', { title: 'v2.1.0' });
-  await callOk('milestone_rename', 'milestone-rename.cjs', { milestoneId: 30, newTitle: 'v2.1.0-renamed' });
+  // milestone_update (#593) — the one-ALLOWED-case-per-tool slot: title and
+  // description together, off the milestone milestone_create just created
+  // (dynamic id 30, the first one handed out — see nextDynamicMilestoneId).
+  const milestoneUpdateRes = await callOk('milestone_update', 'milestone-update.cjs', {
+    milestoneId: 30,
+    title: 'v2.1.0-renamed',
+    description: 'Updated description text.',
+  });
+  if (milestoneUpdateRes) {
+    const parsed = JSON.parse(milestoneUpdateRes.content[0].text);
+    assertTrue(
+      'milestone_update-shape',
+      parsed.title === 'v2.1.0-renamed' && parsed.description === 'Updated description text.',
+      'milestone_update did not report the updated title/description: ' + milestoneUpdateRes.content[0].text,
+    );
+  }
 
   await callOk('label_events', 'label-events.cjs', { iid: 7 });
 
@@ -1070,31 +1121,80 @@ async function main() {
     'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
   );
 
-  // milestone_rename: a clean fixture milestone first (unmangled create),
-  // then the mangle toggle armed only for the rename's own re-fetch — proves
-  // the case is the rename's verify catching it, not a leftover from create.
-  const renameFixtureRes = await callOk('milestone_create-for-rename-mismatch-fixture', 'milestone-create.cjs', {
-    title: 'zz-rename-mismatch-fixture',
+  // milestone_update: a clean fixture milestone first (unmangled create),
+  // then the mangle toggle armed only for the update's own re-fetch — proves
+  // the case is milestone_update's own verify catching it, not a leftover
+  // from create.
+  const updateFixtureRes = await callOk('milestone_create-for-update-mismatch-fixture', 'milestone-create.cjs', {
+    title: 'zz-update-mismatch-fixture',
   });
-  const renameFixtureId = renameFixtureRes ? JSON.parse(renameFixtureRes.content[0].text).id : null;
-  assertTrue('milestone_rename-mismatch-fixture-created', typeof renameFixtureId === 'number', 'could not read back the fixture milestone id');
+  const updateFixtureId = updateFixtureRes ? JSON.parse(updateFixtureRes.content[0].text).id : null;
+  assertTrue('milestone_update-mismatch-fixture-created', typeof updateFixtureId === 'number', 'could not read back the fixture milestone id');
   mangleNextMilestoneTitleRefetch = true;
-  const milestoneRenameMismatchRes = await callRefused('milestone_rename-verify-catches-mismatch', 'milestone-rename.cjs', {
-    milestoneId: renameFixtureId,
-    newTitle: 'zz-verify-mismatch-renamed',
+  const milestoneUpdateMismatchRes = await callRefused('milestone_update-verify-catches-mismatch', 'milestone-update.cjs', {
+    milestoneId: updateFixtureId,
+    title: 'zz-verify-mismatch-updated',
   });
-  if (milestoneRenameMismatchRes) {
+  if (milestoneUpdateMismatchRes) {
     assertTrue(
-      'milestone_rename-verify-catches-mismatch-message',
-      milestoneRenameMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
-      'milestone_rename did not report a post-write verification failure: ' + milestoneRenameMismatchRes.content[0].text,
+      'milestone_update-verify-catches-mismatch-message',
+      milestoneUpdateMismatchRes.content[0].text.indexOf('post-write verification failed') !== -1,
+      'milestone_update did not report a post-write verification failure: ' + milestoneUpdateMismatchRes.content[0].text,
     );
   }
   assertTrue(
-    'milestone_rename-verify-mangle-toggle-consumed',
+    'milestone_update-verify-mangle-toggle-consumed',
     mangleNextMilestoneTitleRefetch === false,
     'the one-shot mangle toggle was armed but the stub never received the expected re-fetch GET',
   );
+
+  // milestone_update refusals (#593's own "Done when": no field given; a
+  // milestone that does not exist; a closed milestone — decided ALLOWED,
+  // proved by asserting the returned state stays "closed").
+  const milestoneUpdateNoFieldRes = await callRefused('milestone_update-no-field', 'milestone-update.cjs', { milestoneId: updateFixtureId });
+  if (milestoneUpdateNoFieldRes) {
+    assertTrue(
+      'milestone_update-no-field-message',
+      milestoneUpdateNoFieldRes.content[0].text.indexOf('at least one') !== -1,
+      'refusal did not explain that at least one of title/description is required: ' + milestoneUpdateNoFieldRes.content[0].text,
+    );
+  }
+  const milestoneUpdateNotFoundBefore = requestLog.length;
+  const milestoneUpdateNotFoundRes = await callRefused('milestone_update-not-found', 'milestone-update.cjs', { milestoneId: 999, title: 'irrelevant' });
+  const milestoneUpdateNotFoundPut = requestLog.slice(milestoneUpdateNotFoundBefore).some((r) => r.method === 'PUT' && r.path === '/api/v4/projects/1/milestones/999');
+  assertTrue('milestone_update-not-found-put-attempted', milestoneUpdateNotFoundPut, 'milestone_update never attempted the PUT for a milestone id nothing created');
+  if (milestoneUpdateNotFoundRes) {
+    assertTrue(
+      'milestone_update-not-found-message',
+      milestoneUpdateNotFoundRes.content[0].text.indexOf('404') !== -1 || milestoneUpdateNotFoundRes.content[0].text.toLowerCase().indexOf('not found') !== -1,
+      'refusal did not surface the 404 for a nonexistent milestone: ' + milestoneUpdateNotFoundRes.content[0].text,
+    );
+  }
+
+  // Closed milestone: milestone_update is ALLOWED — closes a freshly
+  // created dynamic milestone through the real milestone_close tool first
+  // (no items ever assigned to it, so its own open-item precondition
+  // passes), then proves milestone_update both succeeds on it AND reports
+  // "state": "closed" unchanged — this tool's PUT body never carries
+  // state_event, so the fixture itself cannot reopen it either.
+  const closedFixtureRes = await callOk('milestone_create-for-update-closed-fixture', 'milestone-create.cjs', {
+    title: 'zz-closed-fixture',
+  });
+  const closedFixtureId = closedFixtureRes ? JSON.parse(closedFixtureRes.content[0].text).id : null;
+  assertTrue('milestone_update-closed-fixture-created', typeof closedFixtureId === 'number', 'could not read back the fixture milestone id');
+  await callOk('milestone_close-for-update-closed-fixture', 'milestone-close.cjs', { milestoneId: closedFixtureId });
+  const milestoneUpdateOnClosedRes = await callOk('milestone_update-on-closed-milestone', 'milestone-update.cjs', {
+    milestoneId: closedFixtureId,
+    description: 'Fixed a typo in the SemVer rationale after the cut.',
+  });
+  if (milestoneUpdateOnClosedRes) {
+    const parsed = JSON.parse(milestoneUpdateOnClosedRes.content[0].text);
+    assertTrue(
+      'milestone_update-closed-state-untouched',
+      parsed.state === 'closed' && parsed.description === 'Fixed a typo in the SemVer rationale after the cut.',
+      'milestone_update on a closed milestone either reopened it or did not persist the description: ' + milestoneUpdateOnClosedRes.content[0].text,
+    );
+  }
 
   server.close();
 
@@ -1106,7 +1206,7 @@ async function main() {
   }
   process.stdout.write(
     'OK: all mcp-gitlab-misc.test.sh cases passed (one case per tool: branch_create/delete/get/compare, ' +
-      'tag_create, pipeline_list/get, job_log, milestone_list/get/items/create/rename/close, label_events, ' +
+      'tag_create, pipeline_list/get, job_log, milestone_list/get/items/create/update/close, label_events, ' +
       'release_create, release_update, protected_branches_list, protected_tags_list, plus bad-tag-name ' +
       'refusal, existing-tag refusal, milestone_close refused-while-open, release_create ' +
       'bad-tag-name/existing-tag refusals, release_update no-Release-for-tag/nothing-to-update refusals, ' +
@@ -1116,9 +1216,11 @@ async function main() {
       'attachToExistingTag repair mode (ref/tagMessage refused together with it, tag-must-already-exist ' +
       'refusal, lightweight-tag succeeds with the no-ref/no-tag_message wire body and the full ' +
       'not-an-unqualified-success warning, and GitLab\'s own release-already-exists refusal surfaced ' +
-      'verbatim), and #282 ' +
+      'verbatim), #593\'s milestone_update (replacing milestone_rename: title/description update, ' +
+      'nothing-to-update refusal, not-found refusal, and update-on-a-closed-milestone leaving state ' +
+      'untouched), and #282 ' +
       'post-write verify catching a mangled re-fetch for release_create/release_update/milestone_create/' +
-      'milestone_rename)\n',
+      'milestone_update)\n',
   );
 }
 

@@ -65,9 +65,12 @@
 #      for a runtime error. labels_ensure and label_create are both
 #      present. A DENYLIST is checked against EVERY advertised tool name
 #      (fails CLOSED by default), exempting only the known-legitimate
-#      delete/remove/rename-shaped names on record (branch_delete,
-#      milestone_rename), each with a one-line reason at the exemption
-#      site. This replaced an inclusion scan over "tool modules that
+#      delete/remove/rename-shaped names on record (branch_delete), each
+#      with a one-line reason at the exemption site (#593: milestone_rename
+#      was removed from this exemption set the same change it was removed
+#      from the server — its replacement, milestone_update, does not match
+#      the dangerous-name pattern at all, so it needs no exemption). This
+#      replaced an inclusion scan over "tool modules that
 #      require labels.cjs", which failed OPEN against a future
 #      label-destroying tool that does not reuse labels.cjs (MR !282 round
 #      3, proven with a throwaway tools/label-purge.cjs exporting
@@ -498,7 +501,6 @@ async function main() {
   // must feel like a decision, not a formality.
   const exemptDangerousNames = new Set([
     'branch_delete', // branch cleanup after merge — correct, unrelated to labels
-    'milestone_rename', // best-guess-milestone rename at the release cut — correct, unrelated to labels
     'label_remove', // #253: unassigns a USER label from one item (add_labels/remove_labels), never deletes or
     // renames the label object itself — the label keeps existing and keeps its history; refuses every
     // structural family up front (tools/lib/user-label-guard.cjs), so it can never touch what labels_ensure

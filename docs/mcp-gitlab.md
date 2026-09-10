@@ -645,7 +645,8 @@ Release this project holds, paginating to the complete set by default like every
 reader in this server).
 
 **Milestone operations:** `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`,
-`milestone_rename`, `milestone_close`.
+`milestone_update` (#593 — title and/or description, at least one required; never touches state or
+item assignments; replaces `milestone_rename`, removed the same change), `milestone_close`.
 
 **Pipeline and job operations:** `pipeline_get`, `pipeline_list`, `pipeline_retry`; `pipeline_jobs` (#326 —
 one pipeline's own jobs: id, name, stage, status, duration, web URL; the enumeration step that makes

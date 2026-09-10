@@ -144,8 +144,10 @@ require_tool sha256sum "the vendored checksum manifest and the drift guard are b
 require_tool node "bootstrap.sh wires the always-vendored 'tooling' layer's hooks into .claude/settings.json — a JSON read-merge-write, never sed"
 
 if ! command -v curl >/dev/null 2>&1; then
-  echo "WARNING: curl not found — this install does not use it, but the tracker-label provisioner" >&2
-  echo "         (.claude/tooling/provision-tracker.sh, README chapter 2 Step 8) does." >&2
+  echo "WARNING: curl not found — needed by the tracker-label and agent-identity provisioners" >&2
+  echo "         (.claude/tooling/provision-tracker.sh and provision-identities.sh, README chapter 2" >&2
+  echo "         Steps 7-8), which this install attempts automatically at the end of its own run —" >&2
+  echo "         see that section below. Without curl, both stay manual only." >&2
 fi
 
 if [ -z "$TARGET" ]; then
@@ -319,6 +321,66 @@ else
   done
 fi
 
+# --- Steps 7-8: agent identities + tracker labels, best-effort at the end of this same run -------
+# Both provisioners are safe to call unconditionally: provision-tracker.sh only ever creates an
+# absent label, and provision-identities.sh (own header, "THE REAL AXIS IS ADMIN") only ever
+# creates a missing user/membership/token and otherwise prints a manual recipe and exits 0 — neither
+# can turn this install into a half-finished state. This is what actually lets Steps 7-8 stop being
+# two separate manual commands (the Task that added this behaviour, #590): fill in
+# .claude/project_params.md (Steps 5-6), export GITLAB_TOKEN / GITLAB_ADMIN_TOKEN, and RE-RUN
+# install.sh — the same command that vendored the project now also provisions it.
+#
+# Coordinate resolution mirrors bootstrap.sh's own --mcp-host/--mcp-project-id fallback: read
+# project_params.md §1's "GitLab host" / "Numeric project id" table rows back, a value still in
+# `<...>` placeholder form counting as absent. On a FIRST-time bootstrap those rows are still the
+# template's own placeholders, so this section always no-ops there and Steps 5-6 stay mandatory,
+# in order, before either credential can do anything.
+extract_param_row() {
+  # Same extraction shape as bootstrap.sh's own mcp_extract_param_row(): the greedy `.*` backtracks
+  # onto the LAST backtick-quoted span on the matching table row, which is always the value cell.
+  local file="$1" label="$2"
+  grep -F "| $label" "$file" 2>/dev/null | tail -1 | \
+    sed -E 's/^.*`([^`]*)`[[:space:]]*\|[[:space:]]*$/\1/'
+}
+
+PROJECT_PARAMS_ABS="${TARGET_ABS}/.claude/project_params.md"
+PROV_HOST=""
+PROV_PROJECT_ID=""
+if [ -f "$PROJECT_PARAMS_ABS" ]; then
+  PROV_HOST="$(extract_param_row "$PROJECT_PARAMS_ABS" 'GitLab host')"
+  PROV_PROJECT_ID="$(extract_param_row "$PROJECT_PARAMS_ABS" 'Numeric project id')"
+  case "$PROV_HOST" in \<*\>|'') PROV_HOST="" ;; esac
+  case "$PROV_PROJECT_ID" in \<*\>|'') PROV_PROJECT_ID="" ;; esac
+fi
+
+echo ""
+if [ -n "$PROV_HOST" ] && [ -n "$PROV_PROJECT_ID" ]; then
+  echo "install.sh: project_params.md §1 is filled in (${PROV_HOST}, project ${PROV_PROJECT_ID}) —"
+  echo "            attempting Steps 7-8 provisioning."
+  if [ -f "${TARGET_ABS}/.claude/tooling/provision-tracker.sh" ]; then
+    if [ -n "${GITLAB_TOKEN:-}" ]; then
+      bash "${TARGET_ABS}/.claude/tooling/provision-tracker.sh" --project "$PROV_PROJECT_ID" --host "$PROV_HOST" \
+        || echo "WARNING: label provisioning (Step 8) reported a problem above; it stays available by hand." >&2
+    else
+      echo "install.sh: GITLAB_TOKEN not set — Step 8 stays manual (see below)."
+    fi
+  fi
+  if [ -f "${TARGET_ABS}/.claude/tooling/provision-identities.sh" ]; then
+    # No GITLAB_ADMIN_TOKEN precheck needed here — the script's own "no working admin token" branch
+    # already prints its manual recipe and exits 0, exactly the outcome wanted when it is unset.
+    # --repo-root is REQUIRED here, not merely convenient: this call's own cwd is whatever directory
+    # the OPERATOR ran install.sh from, which is NOT necessarily $TARGET_ABS (install.sh supports
+    # --target <dir> distinct from cwd) — without an explicit --repo-root the script's own git-ignore
+    # refusal and its PAT-file writes would silently anchor to the wrong repository, or none at all
+    # (Task #590 rework round 1).
+    bash "${TARGET_ABS}/.claude/tooling/provision-identities.sh" --project "$PROV_PROJECT_ID" --host "$PROV_HOST" \
+      --params-file "$PROJECT_PARAMS_ABS" --repo-root "$TARGET_ABS" \
+      || echo "WARNING: identity provisioning (Step 7) reported a problem above; it stays available by hand." >&2
+  fi
+else
+  echo "install.sh: project_params.md §1 not filled in yet — Steps 7-8 stay manual (see below)."
+fi
+
 # --- what happened, and what is left to do by hand ----------------------------------------------
 README_URL="${AGENT_CORE_WEB_URL}/-/blob/${AGENT_CORE_TAG}/README.md#2-getting-to-a-working-setup"
 
@@ -348,7 +410,22 @@ echo "  Step 4  review and commit the vendored diff: .claude/, CLAUDE.md, .gitla
 echo "  Step 5  fill in .claude/project_params.md — every <...> left in it is a hard fail-stop for the"
 echo "          role that needs it."
 echo "  Step 6  answer .claude/AGENTS.md Part 2 §1, and the seven .claude/skills/<role>/project_patterns.md."
-echo "  Step 7  provision the agent identities into .claude/secrets/gitlab/ (solo or per-role)."
-echo "  Step 8  provision the tracker labels:"
-echo "            GITLAB_TOKEN=<pat> .claude/tooling/provision-tracker.sh \\"
-echo "              --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run"
+if [ -n "$PROV_HOST" ] && [ -n "$PROV_PROJECT_ID" ]; then
+  echo "  Step 7  agent identities — attempted above; re-check its output. To (re-)run by hand:"
+  echo "            GITLAB_ADMIN_TOKEN=<admin-pat> .claude/tooling/provision-identities.sh \\"
+  echo "              --project ${PROV_PROJECT_ID} --host ${PROV_HOST} --dry-run"
+  echo "  Step 8  tracker labels — attempted above; re-check its output. To (re-)run by hand:"
+  echo "            GITLAB_TOKEN=<pat> .claude/tooling/provision-tracker.sh \\"
+  echo "              --project ${PROV_PROJECT_ID} --host ${PROV_HOST} --dry-run"
+else
+  echo "  Step 7  provision the agent identities into .claude/secrets/gitlab/ (solo or per-role):"
+  echo "            GITLAB_ADMIN_TOKEN=<admin-pat> .claude/tooling/provision-identities.sh \\"
+  echo "              --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run"
+  echo "  Step 8  provision the tracker labels:"
+  echo "            GITLAB_TOKEN=<pat> .claude/tooling/provision-tracker.sh \\"
+  echo "              --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run"
+  echo "          Once Steps 5-6 are done, re-running this same install.sh command (with"
+  echo "          GITLAB_TOKEN / GITLAB_ADMIN_TOKEN exported) attempts both Steps 7-8 automatically —"
+  echo "          see 'THE REAL AXIS IS ADMIN' in provision-identities.sh's own header for what an"
+  echo "          admin-less instance (e.g. gitlab.com) does instead."
+fi

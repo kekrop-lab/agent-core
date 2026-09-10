@@ -117,7 +117,7 @@ module.exports = {
       // "transform" at all and falls back to gitlab.cjs's own internal
       // default note-body prediction (predictStoredValue, applied
       // automatically by performVerification when a check omits its own
-      // transform) — the same default milestone_rename's own title check
+      // transform) — the same default milestone_update's own title check
       // already relies on for a comparably short title-shaped field.
       const checks = [];
       if (wantsDescription) {

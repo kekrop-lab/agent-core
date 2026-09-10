@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core
 /*
  * tools/label-remove.cjs — `label_remove` (#253). Removes ONE user label
  * from a Task/Issue — the removal-side twin of `label_add`, sharing the

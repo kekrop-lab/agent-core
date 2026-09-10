@@ -1697,6 +1697,17 @@ function violationsForRestIssueMilestoneRef(m) {
  * whenever `state` is `"closed"` — never a stricter round-trip claim about
  * an OPENED issue's own `closed_at` (null/absent), which no production
  * reader here depends on either way.
+ *
+ * TASK #592 — the `milestone` field's own "absent" half now checked too,
+ * not only its "present" shape (already checked below via
+ * `violationsForRestIssueMilestoneRef`). `item-unschedule.cjs`'s own
+ * `assertMilestoneCleared()` reads this IDENTICAL field off the PUT
+ * response `wi.patchIssue` returns (same shape as this GET) after sending
+ * `milestone_id: 0`, and strict-compares it against `null` — never a
+ * missing key, never some other falsy sentinel. This script never sends
+ * that PUT itself ("No mutation, ever", file header), so the closest live
+ * check available is the identical field's "absent" vocabulary on whichever
+ * issue this contract point happens to discover.
  */
 function violationsForRestIssue(obj) {
   const out = [];
@@ -1730,8 +1741,32 @@ function violationsForRestIssue(obj) {
         `${JSON.stringify(REST_ISSUE_TYPE_VOCAB)}`,
     );
   }
-  if (obj && obj.milestone !== null && obj.milestone !== undefined) {
+  // TASK #592 — item-unschedule.cjs's own assertMilestoneCleared() reads
+  // this SAME PUT-response `milestone` field (patchIssue's own res.json,
+  // identical shape to this GET) after sending `milestone_id: 0`, and
+  // depends on "no milestone" being represented as exactly `null` — never a
+  // missing key, never some other falsy sentinel. Checked here against
+  // whichever milestone value the LIVE-discovered issue actually carries
+  // (present or absent), never a mutation: the "present" shape was already
+  // checked above; this closes the "absent" half of the SAME field's own
+  // value vocabulary, the one the documented "milestone_id: 0 clears it"
+  // mechanic is judged against without this script ever sending that PUT
+  // itself (file header, "No mutation, ever").
+  if (!obj || !Object.prototype.hasOwnProperty.call(obj, 'milestone')) {
+    out.push(
+      'issue: missing milestone key entirely — work_item_list\'s shapeListEntry() and item-unschedule.cjs\'s own ' +
+        'assertMilestoneCleared() both read `issue.milestone` directly off THIS response and require it present, ' +
+        'null when absent, never an absent key',
+    );
+  } else if (obj.milestone === null) {
+    // Absent, correctly represented — nothing to flag.
+  } else if (typeof obj.milestone === 'object') {
     out.push(...violationsForRestIssueMilestoneRef(obj.milestone));
+  } else {
+    out.push(
+      `issue: milestone present but neither null nor an object: ${JSON.stringify(obj.milestone)} ` +
+        '(item-unschedule.cjs\'s own assertMilestoneCleared() strict-compares "absent" against exactly null)',
+    );
   }
   return out;
 }
@@ -2113,14 +2148,17 @@ function violationsForRestJob(obj) {
  * elsewhere in this file), so no discover-then-fetch-single restructuring
  * was needed here, only the missing field checks.
  *
- * TASK #338 — also stands for `milestone-create.cjs`/`milestone-rename.cjs`:
- * both read `id`/`iid`/`title`/`state` back off gitlab.cjs's own generic
- * write-verify refetch (a GET against this identical milestone resource),
- * all four already checked below — the refetch call itself lives in
- * gitlab.cjs, but the EXTRACT function that reads `title` off it, and the
- * final `{id,iid,title,state}` shape each tool returns to its own caller,
- * are these two tools' own code, so they are genuine readers of this
- * shape, not a mutation echo with nothing to check.
+ * TASK #338 — also stands for `milestone-create.cjs`/`milestone-update.cjs`
+ * (#593 — `milestone-update.cjs` replaces `milestone-rename.cjs`, removed
+ * the same change; this pointer moved with it, since the replacement calls
+ * the identical write-verify shape): both read `id`/`iid`/`title`/`state`
+ * (`milestone-update.cjs` also `description`) back off gitlab.cjs's own
+ * generic write-verify refetch (a GET against this identical milestone
+ * resource), all fields already checked below — the refetch call itself
+ * lives in gitlab.cjs, but the EXTRACT function that reads each field off
+ * it, and the final shape each tool returns to its own caller, are these
+ * two tools' own code, so they are genuine readers of this shape, not a
+ * mutation echo with nothing to check.
  */
 function violationsForRestMilestone(obj) {
   const out = [];
@@ -3079,6 +3117,29 @@ const SELF_TEST_CASES = [
     name: 'restIssue-not-covered-put-shape-would-fail-if-ever-checked',
     fn: violationsForRestIssue,
     input: { iid: 30, title: 'x', description: 'y' },
+    expectClean: false,
+  },
+  {
+    // TASK #592 — the field this Task added a check for: the "absent
+    // milestone" vocabulary, not only the "present milestone" shape
+    // (already covered above). A response carrying no `milestone` key at
+    // all — as opposed to `milestone: null` — is exactly the shape
+    // item-unschedule.cjs's own assertMilestoneCleared() would otherwise
+    // silently misread.
+    name: 'restIssue-bad-592-milestone-key-missing',
+    fn: violationsForRestIssue,
+    input: { iid: 30, title: 'x', web_url: 'http://localhost:8929/x', state: 'opened', labels: [], issue_type: 'task', type: 'TASK' },
+    mustMention: 'milestone',
+    expectClean: false,
+  },
+  {
+    // TASK #592 — "absent" represented as some OTHER falsy value (here:
+    // `false`) rather than exactly `null`. assertMilestoneCleared()
+    // strict-compares against `null`, so this shape must be flagged too.
+    name: 'restIssue-bad-592-milestone-absent-not-null',
+    fn: violationsForRestIssue,
+    input: { iid: 30, title: 'x', web_url: 'http://localhost:8929/x', state: 'opened', labels: [], issue_type: 'task', type: 'TASK', milestone: false },
+    mustMention: 'milestone',
     expectClean: false,
   },
   {
@@ -4092,7 +4153,12 @@ function buildContractPoints(workItemsSource) {
         'NOT_COVERED. This script never issues a PUT (no mutation, ever — file header), so no PUT response shape ' +
         'is ever actually checked live by any contract point, in this project or in any other. TASK #478: also ' +
         'stands for tools/lib/report-mining.cjs\'s own read of the SAME single-GET-by-iid endpoint (`closed_at`) ' +
-        '— the closing-instant source for report_finalize\'s own timing.closed stamp.',
+        '— the closing-instant source for report_finalize\'s own timing.closed stamp. TASK #592: also stands for ' +
+        'item-unschedule.cjs\'s own read of the IDENTICAL `milestone` field on the PUT response wi.patchIssue ' +
+        'returns after sending `milestone_id: 0` — this contract point\'s own violationsForRestIssue now checks ' +
+        'the field\'s "absent" vocabulary (exactly null, never a missing key or another falsy sentinel), the ' +
+        'value item-unschedule.cjs\'s assertMilestoneCleared() strict-compares against; ' +
+        'tests/mcp-gitlab-item-unschedule.test.sh is the tool\'s own binding fake.',
       run: async (host, token, project) => {
         const issues = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues?per_page=1`);
         if (!Array.isArray(issues) || issues.length === 0) {

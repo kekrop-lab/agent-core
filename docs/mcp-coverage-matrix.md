@@ -49,6 +49,13 @@ exactly one tool (53 modules, 53 names). Routing: 18 in `READ_TOOLS` (every role
 **#280's own description says "46 registered tools" — that number is stale; it is 53.** Recorded here
 rather than corrected silently, because a count is how the reverse pass claims completeness.
 
+**Since #593 (recorded here, not folded into the 2026-08-24 measurement above, same discipline as the
+line just above):** `milestone_rename` was removed and replaced by `milestone_update` (title and/or
+description, at least one required — never touches state or item assignments). The two counts above
+are unaffected (one `ARCHITECT_ONLY_TOOLS` name swapped for another, same class, same total); this file
+itself is not yet the checked artifact that would catch a future drift like this mechanically — that is
+Task #591's own scope.
+
 **The two structural sweeps `policy.cjs` already ships were reused, not re-implemented**, as #280 asks:
 `architect-only-consistency` and `tool-modules-consistency`. **Where they do not reach:** invoked bare
 they are vacuous — `{"ok":true,"checkedToolNames":0}` and `{"ok":true,"skipped":true}` respectively.
@@ -204,21 +211,18 @@ stronger sentence.
 
 **A second, narrower gap in the same property, named in the hook's own header (~line 421) and nowhere
 an agent reads:** the fence resolves `sh -c '...'` but **cannot see inside a script file**
-(`bash foo.sh`). Six vendored scripts are live instances of that shape — `closing-keyword-guard.sh`,
-`merge-gate-legs.sh`, `milestone-reconcile.sh`, `post-mr-note.sh`, `provision-tracker.sh`,
-`sync-instructions.sh` — every one of which reaches the project's own GitLab host with `curl`. Five do
-it through a single authenticated `curl -K -` wrapper each, which keeps the token off the command line
-by feeding the header through stdin. **`sync-instructions.sh` is the exception in both respects**: it
-has no wrapper and no `-K` at all, and its two calls (`:683`, `:783`) pass the credential as a
-`--header "PRIVATE-TOKEN: $AGENT_CORE_SYNC_TOKEN"` **argument** — the practice `field-notes.md` §7 bans
-outright for `git push`, because an argument lands in the machine's process list. It runs only in CI,
-where the token comes from a masked CI variable and the threat model is not a shared workstation, so
-this is an inconsistency to record rather than a live leak; #282 should decide whether the ban is
-`git`-specific or general, since right now the repository's own tooling answers that question two
-different ways. **None of the six invokes `glab`** — the only `glab` string among them is inside a
-comment (`provision-tracker.sh:216`). The count is not the point, and an earlier draft of this row got
-it wrong by counting grep line-hits as invocations; the shape is the point, and all six have it. Whether that is a bypass or an intended carve-out for vetted tooling **is written down
-nowhere**.
+(`bash foo.sh`). **Nine vendored scripts are live instances of that shape as of §11's own mechanically-
+checked inventory (Task #591; six at this row's original writing, 2026-08-24)** — `closing-keyword-
+guard.sh`, `merge-gate-legs.sh`, `milestone-reconcile.sh`, `milestone-reconcile-adoption.sh`,
+`pipeline-wait.sh`, `post-mr-note.sh`, `provision-identities.sh`, `provision-tracker.sh`,
+`sync-instructions.sh` — every one of which reaches the project's own GitLab host with `curl`, every one
+through a single authenticated `curl -K -` wrapper each, which keeps the token off the command line by
+feeding the header through stdin (`sync-instructions.sh` no longer carries the `--header
+"PRIVATE-TOKEN: ..."` command-line-argument exception this row originally recorded — a since-closed
+inconsistency, not a live one). **None of the nine invokes `glab`** — the only `glab` string among them
+sits inside a comment in `provision-tracker.sh`. The count is not the point — §11 exists precisely so
+this row never needs a hand re-count again — the shape is the point, and all nine have it. Whether that
+is a bypass or an intended carve-out for vetted tooling **is written down nowhere**.
 `not-closed`, and squarely #281's question: the fence is a boundary against a direct call and a
 non-boundary one level down.
 
@@ -734,3 +738,132 @@ reported only the first framing would read as an advertisement; this Task's own 
 the second to be named plainly rather than left implied away, and it is: see the v2.0.0 release notes
 line this Task added — recorded at the time in the since-retired `RELEASE_NOTES_v2.0.0.md` root file;
 release notes now live only in the GitLab Release object (Task #581).
+
+---
+
+## 11. Coverage inventory — mechanically checked (Task #591)
+
+**§1's own "53 registered tools" is exactly the failure shape this file exists to end** ("that number is
+stale; it is 53" was itself already stale the moment a 54th tool shipped) — a hand-counted fact with no
+standing check behind it. This section replaces the count with a set, checked by
+`scripts/check-mcp-coverage-matrix-drift.cjs` on every merge-request pipeline: every tool this server
+currently registers (`tooling/mcp-gitlab/tools/*.cjs`) and every script that reaches this project's own
+GitLab API directly (the same real set `.claude/project_params.md`'s own `script-api-facts` block is
+already mechanically checked against, `scripts/check-script-api-facts-drift.cjs`) must appear below, or
+the pipeline goes red. **Adding a 79th tool, or a 26th GitLab-reaching script, without adding its own row
+here is the intended failure mode, not a defect** — see that checker's own header for the full model
+(DECLARED FIELDS ONLY, no prose fallback, the same discipline `ci-job-facts`/`script-api-facts` already
+established).
+
+This block answers only "does a row exist for this name" — it carries no opinion on whether the rules
+elsewhere in this file (§2-§6) are actually applied by that tool, or whether a script's own declared
+reason still holds; those stay the human, judgement-driven audits §6 and `script-api-facts` already are.
+
+```mcp-coverage-facts
+[
+  {"kind": "tool", "name": "branch_compare"},
+  {"kind": "tool", "name": "branch_create"},
+  {"kind": "tool", "name": "branch_delete"},
+  {"kind": "tool", "name": "branch_get"},
+  {"kind": "tool", "name": "comment_post"},
+  {"kind": "tool", "name": "comment_update"},
+  {"kind": "tool", "name": "comments_list"},
+  {"kind": "tool", "name": "handoff_accept"},
+  {"kind": "tool", "name": "handoff_signal"},
+  {"kind": "tool", "name": "health"},
+  {"kind": "tool", "name": "item_block"},
+  {"kind": "tool", "name": "item_close"},
+  {"kind": "tool", "name": "item_reopen"},
+  {"kind": "tool", "name": "item_unblock"},
+  {"kind": "tool", "name": "item_unschedule"},
+  {"kind": "tool", "name": "job_cancel"},
+  {"kind": "tool", "name": "job_log"},
+  {"kind": "tool", "name": "job_play"},
+  {"kind": "tool", "name": "job_retry"},
+  {"kind": "tool", "name": "label_add"},
+  {"kind": "tool", "name": "label_create"},
+  {"kind": "tool", "name": "label_events"},
+  {"kind": "tool", "name": "label_remove"},
+  {"kind": "tool", "name": "labels_ensure"},
+  {"kind": "tool", "name": "milestone_close"},
+  {"kind": "tool", "name": "milestone_create"},
+  {"kind": "tool", "name": "milestone_get"},
+  {"kind": "tool", "name": "milestone_items"},
+  {"kind": "tool", "name": "milestone_list"},
+  {"kind": "tool", "name": "milestone_update"},
+  {"kind": "tool", "name": "mr_close"},
+  {"kind": "tool", "name": "mr_create"},
+  {"kind": "tool", "name": "mr_discussions"},
+  {"kind": "tool", "name": "mr_get"},
+  {"kind": "tool", "name": "mr_label_verify"},
+  {"kind": "tool", "name": "mr_list"},
+  {"kind": "tool", "name": "mr_merge"},
+  {"kind": "tool", "name": "mr_thread_create"},
+  {"kind": "tool", "name": "mr_thread_list"},
+  {"kind": "tool", "name": "mr_thread_reply"},
+  {"kind": "tool", "name": "mr_thread_resolve"},
+  {"kind": "tool", "name": "mr_update"},
+  {"kind": "tool", "name": "park_answer"},
+  {"kind": "tool", "name": "park_ask"},
+  {"kind": "tool", "name": "pipeline_cancel"},
+  {"kind": "tool", "name": "pipeline_get"},
+  {"kind": "tool", "name": "pipeline_jobs"},
+  {"kind": "tool", "name": "pipeline_list"},
+  {"kind": "tool", "name": "pipeline_retry"},
+  {"kind": "tool", "name": "project_settings_get"},
+  {"kind": "tool", "name": "protected_branches_list"},
+  {"kind": "tool", "name": "protected_tags_list"},
+  {"kind": "tool", "name": "release_create"},
+  {"kind": "tool", "name": "release_delete"},
+  {"kind": "tool", "name": "release_get"},
+  {"kind": "tool", "name": "release_list"},
+  {"kind": "tool", "name": "release_update"},
+  {"kind": "tool", "name": "report_append_dispatch"},
+  {"kind": "tool", "name": "report_correct_authored_text"},
+  {"kind": "tool", "name": "report_correct_branch"},
+  {"kind": "tool", "name": "report_correct_dispatch_entry"},
+  {"kind": "tool", "name": "report_correct_mined_fields"},
+  {"kind": "tool", "name": "report_finalize"},
+  {"kind": "tool", "name": "report_get"},
+  {"kind": "tool", "name": "report_open"},
+  {"kind": "tool", "name": "report_patch_dispatch"},
+  {"kind": "tool", "name": "sibling_issue_create"},
+  {"kind": "tool", "name": "status_transition"},
+  {"kind": "tool", "name": "tag_create"},
+  {"kind": "tool", "name": "tag_delete"},
+  {"kind": "tool", "name": "variable_get"},
+  {"kind": "tool", "name": "variable_list"},
+  {"kind": "tool", "name": "variable_set"},
+  {"kind": "tool", "name": "work_item_children"},
+  {"kind": "tool", "name": "work_item_create"},
+  {"kind": "tool", "name": "work_item_get"},
+  {"kind": "tool", "name": "work_item_list"},
+  {"kind": "tool", "name": "work_item_migrate_legacy"},
+  {"kind": "tool", "name": "work_item_update"},
+  {"kind": "script", "path": "scripts/check-mcp-coverage-matrix-drift.cjs"},
+  {"kind": "script", "path": "scripts/check-merge-gate-legs.cjs"},
+  {"kind": "script", "path": "scripts/contract-check.cjs"},
+  {"kind": "script", "path": "scripts/publish-release.sh"},
+  {"kind": "script", "path": "tooling/apply-legacy-scalar-token-split.cjs"},
+  {"kind": "script", "path": "tooling/apply-measured-token-splits.cjs"},
+  {"kind": "script", "path": "tooling/apply-token-split-averages.cjs"},
+  {"kind": "script", "path": "tooling/backfill-dispatch-tokens.cjs"},
+  {"kind": "script", "path": "tooling/closing-keyword-guard.sh"},
+  {"kind": "script", "path": "tooling/detect-timing-closed-drop.cjs"},
+  {"kind": "script", "path": "tooling/fix-pipeline-kind-and-code.cjs"},
+  {"kind": "script", "path": "tooling/inventory-report-gaps.cjs"},
+  {"kind": "script", "path": "tooling/measure-shadowed-report-notes.cjs"},
+  {"kind": "script", "path": "tooling/merge-gate-legs.sh"},
+  {"kind": "script", "path": "tooling/milestone-reconcile-adoption.sh"},
+  {"kind": "script", "path": "tooling/milestone-reconcile.sh"},
+  {"kind": "script", "path": "tooling/pipeline-wait.sh"},
+  {"kind": "script", "path": "tooling/post-mr-note.sh"},
+  {"kind": "script", "path": "tooling/provision-identities.sh"},
+  {"kind": "script", "path": "tooling/provision-tracker.sh"},
+  {"kind": "script", "path": "tooling/remine-report-fields.cjs"},
+  {"kind": "script", "path": "tooling/report-completeness-oracle.cjs"},
+  {"kind": "script", "path": "tooling/report-schema-normalize.cjs"},
+  {"kind": "script", "path": "tooling/restore-missing-dispatches.cjs"},
+  {"kind": "script", "path": "tooling/sync-instructions.sh"}
+]
+```

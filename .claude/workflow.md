@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -763,7 +763,14 @@ session.
   session, the Architect's own included — unlike `worktree-isolation-guard.cjs`'s own narrower scope, an
   Architect pushing bare has the identical defect. Wired unconditionally. Mechanics: the hook's own
   header comment.
-* These fourteen are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
+* **`dispatch-guard.cjs`** (PreToolUse, `Agent`) denies a role dispatch (`subagent_type` one of the six
+  execution roles) whose label does not match the "Dispatch label" grammar above, whose label names a
+  role other than the `subagent_type` actually passed, or whose `isolation` is not exactly
+  `"worktree"` — the mechanical backstop for both §11 disciplines the Architect's attention alone used
+  to carry unassisted. Every other `subagent_type` is allowed untouched; no escape hatch for a
+  deliberately non-isolated spawn (a temporary unwiring of this hook is the only route). Fails open on
+  any unexpected payload. Mechanics: the hook's own header comment.
+* These fifteen are wired into `.claude/settings.json` by `bootstrap.sh` when the `tooling` layer is
   selected. Any project-specific hook beyond them is recorded in `project_params.md` ("Project-specific
   hooks"), including what it blocks.
 
@@ -991,8 +998,20 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   so. Ambiguity about which applies is resolved by asking (`manifesto.md` §3).
 * **Dispatch prompt language.** Agent-to-agent plumbing, not a `communication_language` surface
   (`manifesto.md` §0) — English, except a verbatim quote of the user's own wording.
-* **Dispatch label.** `role · #iid · subject`, English regardless of `communication_language`; a rework
-  pass names its round: `reviewer · #<iid> · rework r1`.
+* **Dispatch label.** Exactly three admissible forms, English regardless of `communication_language`,
+  the separator a single U+00B7 MIDDLE DOT with exactly one space either side — nothing else is
+  admissible (mechanically enforced on every fresh spawn by `dispatch-guard.cjs`, §10):
+  * `<role> · #<iid> · <subject>` — a Task dispatch, the ordinary case (unchanged):
+    `coder · #<iid> · engineering bar`.
+  * `<role> · !<mr> · <subject>` — a dispatch keyed to a merge request rather than a Task (a release
+    MR's review pass): `reviewer · !<mr> · release review`.
+  * `<role> · release vX.Y.Z · <subject>` — a §12 release-checklist step, which has no Task iid by
+    construction: `tech-writer · release vX.Y.Z · assemble release notes`.
+  `<role>` is one of `coder | qa | reviewer | devops | runner | tech-writer`; `<subject>` is non-empty
+  and does not begin with whitespace. A rework pass still names its round inside `<subject>`, never a
+  fourth key: `reviewer · #<iid> · rework r1`. **The role named in the label always equals the
+  `subagent_type` actually passed** — this is checked, not merely conventional (`dispatch-guard.cjs`
+  below).
 * **Routing.** Every one of the six execution roles is dispatchable by default. A project not
   dispatching a role, or binding one to a `stack/<name>/` layer, records that in `workflow_overrides.md`
   §11 — a role not dispatched still needs an explicit `project_patterns.md` stub or its fail-stop halts
@@ -1174,10 +1193,12 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     item being dispatched (the always-isolate default), or for every item about to run concurrently (the
     concurrent-only opt-out). An item this cannot be confirmed for does not enter the batch — under the
     always-isolate default, that is the harness-unsupported escalation immediately above, never a silent
-    fallback to an unisolated dispatch. This precondition has no mechanical backstop of its own any more —
-    `worktree-isolation-guard.cjs` (§10), which used to be one, is withdrawn — so checking it here is not a
-    belt-and-suspenders duplication, it is the whole belt. **"Confirmed" describes one spawn call, never
-    a Task's whole run.** It lapses the instant that Task's own sub-session is resumed for a
+    fallback to an unisolated dispatch. `worktree-isolation-guard.cjs` (§10), which used to back this
+    precondition, is withdrawn — but **`dispatch-guard.cjs` (§10) now backs it again, for exactly the
+    fresh-spawn case this bullet covers:** it denies the `Agent` call itself when a role dispatch's own
+    `isolation` is not exactly `"worktree"`, with no escape hatch. So checking it here is no longer the
+    whole belt on its own — it is a detector in front of that hook's own boundary. **"Confirmed" describes
+    one spawn call, never a Task's whole run.** It lapses the instant that Task's own sub-session is resumed for a
     later round — a rework round, or a further stage the same role's sub-session is asked to continue —
     because the resume call carries no `isolation` argument to confirm in the first place ("Mechanic"
     point 2, "Isolation defaults..." above). Treat a Task past its first round of a given role's

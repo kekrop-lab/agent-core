@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-rename.cjs — renames a milestone (#257's own Scope line).
  * A rename is a `PUT .../milestones/:id` with a new `title` — GitLab has no

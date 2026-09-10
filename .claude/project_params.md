@@ -828,6 +828,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing + indirect_undeclared_transitive + indirect_declared_pass + unresolvable_require_target)"
   },
   {
+    "job": "check-mcp-coverage-matrix-drift",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-mcp-coverage-matrix-drift.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-mcp-coverage-matrix-drift-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-mcp-coverage-matrix-drift.test.sh"
+    ],
+    "successSignature": "OK: all check-mcp-coverage-matrix-drift.cjs table-driven cases passed (clean_pass + tool_no_entry + entry_no_tool + script_no_entry + entry_no_script + duplicate_entry + malformed_entry (unrecognized kind + stray key) + fatal block-missing/block-duplicated/invalid-json/tools-dir-missing + a non-API-reaching script correctly ignored)"
+  },
+  {
     "job": "check-default-output-paths",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -1074,6 +1096,22 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "trackedBy": null
   },
   {
+    "script": "tooling/provision-identities.sh",
+    "executionContext": "human-only",
+    "endpoints": [
+      "GET /user (admin-check, before anything else)",
+      "GET /users (?username=, existence lookup)",
+      "POST /users (create, admin-only)",
+      "GET /projects/:id/members/:user_id (membership lookup)",
+      "POST /projects/:id/members (add member)",
+      "POST /users/:id/personal_access_tokens (mint token, admin-only)"
+    ],
+    "credential": "GITLAB_ADMIN_TOKEN, required for a real run — read from the environment only, no architect.pat/agent.pat fallback (no execution role's own PAT is ever admin-scoped); --dry-run without a working admin token skips every endpoint above and prints the manual recipe instead.",
+    "reasonKind": "no-tool-possible",
+    "reason": "One-shot, per-consumer onboarding, symmetric with provision-tracker.sh above — run BEFORE any project MCP server or per-role secrets exist for that consumer, so there is no session to call a tool from. Independently of that timing: creating ANOTHER GitLab user and minting a personal access token FOR that user are both admin-only GitLab operations on any edition, permanently out of scope for a project-scoped MCP server whose own credential is never an instance administrator's — no tool could cover this even inside an established session.",
+    "trackedBy": null
+  },
+  {
     "script": "tooling/provision-tracker.sh",
     "executionContext": "human-only",
     "endpoints": [
@@ -1298,6 +1336,17 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
     "reasonKind": "no-tool-possible",
     "reason": "Same bulk-sweep reasoning as tooling/inventory-report-gaps.cjs's/tooling/measure-shadowed-report-notes.cjs's own declared entries: report_get/comments_list cover ONE Task at a time for an in-session caller, but this Task's own completeness oracle needs every FINALIZED report-shaped note on every Task-type work item across a whole GitLab group, classified per dispatches[] entry rather than per report, in one pass — no MCP tool batches that, and reusing the existing gate's own per-report validateTokenSplitPresence would defeat the independence this Task exists to provide (Issue #537's own measured finding: the gate's per-report shortcut is the defect this oracle checks for, not a dependency it can safely take).",
     "trackedBy": null
+  },
+  {
+    "script": "scripts/check-mcp-coverage-matrix-drift.cjs",
+    "executionContext": "ci-only-by-directory",
+    "endpoints": [
+      "SEE_OWN_HEADER: NOT A LIVE GITLAB CALL"
+    ],
+    "credential": "None — this script issues no GitLab API request of its own. It require()s check-script-api-facts-drift.cjs to reuse its listCandidateFiles()/detectApiReaching() helpers (Task #591, deliberate reuse rather than a second heuristic); that sibling's own header text literally quotes the API_SIGNAL_RE strings it documents (\"api/v4\", \"PRIVATE-TOKEN\"), which its own require()-graph walk (Task #506) cannot tell apart from a genuine call site (its own documented blind spot #2, code vs. comment) — so this transitive require trips the sweep, the exact cost that sweep's own header names, as a hypothetical, for scripts/install.sh.in.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Not a GitLab-reaching script at all — a declared, accepted false positive of the require()-graph walk's own stated, permanent limit (blind spot #2). There is no GitLab operation here to route through an MCP tool.",
+    "trackedBy": null
   }
 ]
 ```
@@ -1309,7 +1358,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

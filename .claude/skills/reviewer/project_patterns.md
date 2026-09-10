@@ -50,6 +50,30 @@ file only on reuse — `SKILL.md` stays untouched.
 * This repo's own `README.md` plus each vendored file's internal consistency (no project-specific
   facts leaking into `core/`). There is no JLS/JVMS-equivalent normative spec here.
 
+## Instruction-text changes — the no-tool-can-do check (this project's own duty, not vendored)
+* **A consumer vendors instruction text rather than authoring it** — the drift guard turns any hand edit
+  of a vendored file red — so this duty stays out of the portable `SKILL.md` entirely: it would almost
+  never fire in a consumer's own session, while still costing every consumer's Reviewer a rule to carry.
+  That is exactly the unmeasurable-gate trap `workflow.md` §5 warns against. The defect class this check
+  exists for only arises where instruction text is actually **authored** — which is this repository, not
+  a consumer. A consumer that genuinely hits an unreachable obligation in its own overrides has its own
+  remedy already: the contribution rule (file it upstream, `README.md`), the same route a sibling Task
+  (`#592`) already used to land here.
+* **When an MR under review changes GitLab/MCP-operation-facing instruction text** — `core/field-notes.md`,
+  `core/workflow.md`'s GitLab-operation passages, an agent-def's step 3, or a `SKILL.md` — ask one extra
+  question before approving: **does the new or changed text oblige a role to do something no tool
+  available to it can actually do?** A step phrased as achievable with no tool-backed path behind it, a
+  claim that a rule is checked or enforced when nothing performs that check, and an instruction that
+  assumes a capability the role's own toolset does not grant are all the same failure shape — a gap
+  closed in prose and left open in practice.
+* **Check the new or changed obligation against `docs/mcp-coverage-matrix.md`** — this repo's own
+  standing record of which GitLab operations a tool covers and applies the rule for, which a script
+  covers on its own instead, and which are deliberately out of scope (its own §11 `mcp-coverage-facts`
+  block keeps the tool/script inventory half of that record mechanically current; the rule-application
+  verdicts beside it stay a human judgement call, same as always). A claim that reads as tool-backed but
+  has no row there, or a row reading `not-closed`, is exactly this check's own finding — open it (§4/§5),
+  naming the exact obligation and why no tool available to the role covers it.
+
 ## Where the workflow contract lives (SKILL §7 pointer)
 * Three files, read as one: `.claude/workflow.md` (the vendored methodology),
   `.claude/workflow_overrides.md` (this repo's deviations, which always win) and

@@ -12,7 +12,7 @@ copy**, never a hand-edited fork.
 | [2. Getting to a working setup](#2-getting-to-a-working-setup) | Someone installing it. **Everything mandatory, in mandatory order** — Step 1 to Step 8, then an explicit "this works now". Read only this chapter to install. |
 | [3. The CI sync button](#3-the-ci-sync-button) | Someone who wants re-vendoring to happen from a button in GitLab instead of a local command. One optional capability; skippable in full. |
 | [4. What now happens by itself](#4-what-now-happens-by-itself) | Someone who has installed it and wants to know what the machinery will do unprompted — the red pipeline that is a feature, the stale-pin warning, the refused second role. Nothing to set up here. |
-| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the six vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
+| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the seven vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
 | [6. Contribution rule](#6-contribution-rule) | Anyone who found a broken or ambiguous instruction while working in a consumer project. |
 | [7. License](#7-license) | — |
 
@@ -22,6 +22,20 @@ by number; new material is appended inside a chapter, never inserted as a new ch
 ---
 
 ## 1. What this is and whether you need it
+
+**GitLab and Claude Code are part of this methodology, not a pluggable layer you can swap out.** The
+tracker (self-hosted GitLab, via the MCP tools under `tooling/mcp-gitlab/`) is the memory bus between the
+stateless agent sessions this project dispatches — handoff signalling, the status lifecycle, merge-request
+review threads and the execution report are exactly the state that has to survive a session ending, and
+nothing about them is optional set-dressing on top of a tracker-agnostic core. Claude Code is the same
+kind of dependency one layer down: its hooks are what makes a prohibition mechanically enforced rather than
+prose a session might skip, its dispatch mechanic is what makes "fresh, memory-less session per round"
+true rather than aspirational, and its one-role-per-session guard is what keeps a role's own authority
+boundary from being unenforced self-discipline. If either is a non-starter for you — no GitLab instance
+you control, no Claude Code — this is not the tool for you, and it is worth knowing that now rather than
+partway through [chapter 2](#2-getting-to-a-working-setup)'s install steps. The full argument, and the two
+alternatives considered and rejected (a GitLab-less trial mode, a pluggable-tracker abstraction), are in
+[`docs/decisions/gitlab-and-claude-code-are-the-methodology.md`](docs/decisions/gitlab-and-claude-code-are-the-methodology.md).
 
 ### The problem
 
@@ -121,7 +135,8 @@ not in the clone are the ones nobody commits (`.claude/secrets/`, Step 7, and th
 * `node` — **required, unconditionally**. The `tooling` layer is always vendored, and `node` both wires
   its hooks into `.claude/settings.json` (a JSON merge, never `sed`) and runs them afterwards — the
   session-hygiene hook is the mechanical enforcement of "one session = one role".
-* `curl` — **required** by `tooling/provision-tracker.sh` (Step 8).
+* `curl` — **required** by `tooling/provision-tracker.sh` (Step 8) and `tooling/provision-identities.sh`
+  (Step 7).
 * Claude Code itself, obviously — this whole repository is instructions for it.
 * `glab`, authenticated against your GitLab host — not used by Steps 1-8 themselves, and not what a
   dispatched agent runs on once the `tooling/mcp-gitlab/` server is adopted: agents use its MCP tools
@@ -160,7 +175,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.2.1    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.3.0    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -353,6 +368,15 @@ it in.
 > * **~15 min** · prerequisite: Step 2 seeded the file
 > * **You get:** the coordinates every role reads — without them, roles HALT instead of working
 
+**Shortcut: `/onboard`.** Steps 5 and 6 together are the bulk of this chapter's manual effort — mostly
+transcription of facts already visible in the repository and its git remote. Open a Claude Code session
+and run `/onboard` (an Architect command, vendored with `core`) before doing either step by hand: it
+reads the repository, infers what it safely can, asks only the handful of questions no repository can
+answer on its own (domain, identity mode, communication language, release convention), and writes the
+rest — never inventing a value it cannot infer or ask. It ends with an honest list of whatever is still
+`<...>`; the rest of Steps 5 and 6 below is that fallback list, and the reference for what each field
+means. Skip it entirely and answer every file by hand if you prefer — nothing below assumes you ran it.
+
 This is the one file that ships as questions. Every `<...>` is an unanswered one, and an unanswered one
 is a hard fail-stop: a role that needs a value still in `<...>` form halts with
 `project parameters not configured: <which value>` rather than guess. A guessed host or project id
@@ -400,6 +424,10 @@ deviation without a reason is indistinguishable from a mistake, and the next rea
 > * **~30 min** · prerequisite: Step 2 seeded `.claude/AGENTS.md`, the root `CLAUDE.md` and the seven
 >   role files
 > * **You get:** a loadable always-on contract, and seven roles that will actually start work
+
+**Ran `/onboard` in Step 5 already?** It filled this chapter's inferable facts too (stack, and every
+role's build/test/gate commands, kept consistent across files) and asked its one open question here
+(domain). What follows is the field-by-field reference, and the fallback for whatever it left `<...>`.
 
 **`.claude/AGENTS.md`, the root `CLAUDE.md` and the seven `.claude/skills/<role>/project_patterns.md`
 files are all already in place — there is nothing to copy or write for any of them.** Step 2's seeding
@@ -484,7 +512,8 @@ branch names stay English whatever this says.
 
 > * **Mandatory**
 > * **Scope:** once per consumer project (per GitLab instance in practice)
-> * **~10 min** (solo) to ~30 min (per-role) · prerequisites: Step 3's `.gitignore` line, Step 5's §7 table
+> * **~2 min** (`provision-identities.sh`, admin token) to ~30 min (fully by hand) ·
+>   prerequisites: Step 3's `.gitignore` line, Step 5's §7 table, `curl`
 > * **You get:** dispatched roles that authenticate as themselves instead of halting
 
 Each vendored `.claude/agents/<role>.md` reads `.claude/secrets/gitlab/<role>.pat` as its very first
@@ -511,6 +540,26 @@ Either way, provisioning is yours:
   `devops.pat`, `runner.pat`, `tech-writer.pat` — the file name is the *role* name, and it is the one
   piece of this the loaders hardcode), with a trailing newline and nothing else;
 * the project role each user needs (and any token expiry policy) recorded in `project_params.md` §7.
+
+**The real fork here is admin, not solo-vs-per-role.** Creating another GitLab user and minting a
+personal access token *for* that user are both admin-only GitLab operations, on any edition — nothing
+weaker than instance-admin can do either one. On a self-hosted instance where you hold (or can obtain) an
+administrator token, `tooling/provision-identities.sh` does the whole per-role table above for you,
+end to end, once Step 5's §7 table is filled in:
+
+```sh
+GITLAB_ADMIN_TOKEN=<admin-pat> .claude/tooling/provision-identities.sh \
+  --project <id-or-encoded-path> --host <your-gitlab-base-url> --dry-run
+```
+
+Review the printed plan, then drop `--dry-run` to create for real. It is idempotent **per user, not per
+token** — a personal access token is shown by the API exactly once and can never be read back, so a user
+whose `.pat` file is missing gets a fresh token minted (never a failure), while a user whose `.pat` file
+already exists is left untouched. Before writing the first token it verifies `/.claude/secrets/` is
+actually git-ignored and refuses outright if not (a warning would not be enough — the next `git add
+.claude` is what leaks a live token). On an instance where you have no admin rights at all — the common
+case on gitlab.com — the script proves that up front and prints the identical per-identity recipe by
+hand instead of failing partway through; see its own header for the full account.
 
 **Seats are the practical argument for starting solo.** On a hosted GitLab.com free-tier group every
 member counts against the plan's seat limit, so six per-role bot users spend six seats before a line of
@@ -542,6 +591,14 @@ Review the printed delta, then drop `--dry-run` to create the missing labels. Th
 `kind::feature`, `kind::bug`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
 `issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `handoff::answered`,
 `handoff::question`, `qa::passed`, `review::approved`, `blocked`, `follow-up`.
+
+**Steps 7 and 8 stop being two separate commands once Steps 5-6 are done.** `install.sh` calls both
+provisioners itself, best-effort, at the end of its own run — harmless on a first-time bootstrap (nothing
+in `project_params.md` §1/§7 is filled in yet, so it no-ops there and these two steps stay manual, above),
+but on a RE-RUN, against a target whose `project_params.md` §1 is already filled in, it reads the host and
+project id back from there and calls both scripts automatically: export `GITLAB_TOKEN` /
+`GITLAB_ADMIN_TOKEN` first and re-run the same `install.sh` command from Step 1/2 — the installer that
+vendored the project now also provisions it.
 
 It only ever **creates** an absent label — never edits or deletes one — so re-running it later, or after
 a partial first run, is always safe. It deliberately does **not** create `module::*` labels (those
@@ -812,8 +869,13 @@ worth reporting.
 
 ### Command index
 
-The six vendored slash commands you can run. Four gates come from the always-selected `core` layer; the two sync commands come from the optional `tooling` layer (a consumer that did not select `tooling` has only the four):
+The seven vendored slash commands you can run. Five come from the always-selected `core` layer (four
+dispatch/close gates plus the onboarding interview); the two sync commands come from the optional
+`tooling` layer (a consumer that did not select `tooling` has only the five):
 
+* **`/onboard`** — interview a freshly-bootstrapped consumer and fill `project_params.md`, the seven
+  `project_patterns.md` files and `AGENTS.md` Part 2 §1 (README chapter 2, Steps 5-6): infers what it
+  safely can, asks only what no repository can answer on its own, never invents a value.
 * **`/dispatch`** — authorize a dispatch round over already-agreed work.
 * **`/close`** — authorize closing a Task after it is complete.
 * **`/turnkey`** — combine dispatch and close into one round, removing the human pause between dispatch and close.
@@ -821,7 +883,9 @@ The six vendored slash commands you can run. Four gates come from the always-sel
 * **`/sync-instructions`** — re-vendor this project's agent-core instructions at a newer tag, opening a bump merge request.
 * **`/sync-instructions-turnkey`** — sync instructions and merge the bump MR automatically, returning the working copy to the default branch.
 
-Each command is a written gate — its file states what it authorizes. Details on usage and preconditions live in each command file itself.
+Each of the four dispatch/close commands is a written gate — its file states what it authorizes.
+`/onboard` is not a gate in that sense (nothing is dispatched or closed); it is a one-time interview.
+Details on usage and preconditions live in each command file itself.
 
 ---
 

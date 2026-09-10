@@ -1307,7 +1307,7 @@ const ARCHITECT_ONLY_TOOLS = [
   'branch_delete',
   'tag_create',
   'milestone_create',
-  'milestone_rename',
+  'milestone_update', // #593 — replaces milestone_rename (removed): title and/or description, one tool
   'milestone_close',
   // label_create / labels_ensure (#261) landed on master after this list
   // was first written on #257's own branch and were merged in afterwards
@@ -1495,6 +1495,14 @@ const ARCHITECT_ONLY_TOOLS = [
   // fence exists to close (#248/#259's own doctrine: a missing operation is
   // a missing TOOL, never grounds to open a general channel).
   'project_settings_get',
+  // #592's item_unschedule: the one coupled route out of a milestone
+  // (clearing milestone_id AND, for an Issue leaving issue::planned,
+  // de-planning its classifier back to issue::backlog, in one request) —
+  // the same Architect-exclusive authority as work_item_update's own
+  // milestoneId field and status_transition's own issue::* moves, over the
+  // same two facts. No non-Architect role's ROLE_TOOL_MATRIX entry names
+  // it, and it is absent from READ_TOOLS (it is a write).
+  'item_unschedule',
 ];
 
 /**

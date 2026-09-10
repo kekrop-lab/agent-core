@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.2.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core
 /*
  * tools/mr-list.cjs — the "mr_list" tool (#255, child of the mcp-gitlab
  * server Issue #248). Lists merge requests on a project, optionally
