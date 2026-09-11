@@ -25,15 +25,15 @@
  * keeps every call site written before #567 working unchanged — this is
  * the widened tool, not a new one.
  *
- * AGENT-ATTRIBUTED TIMELOG (#568): the ONLY branch this ever writes a
- * timelog on is "just added the label" (`alreadySignalled: false` below) —
- * a repeated signal against a Task that already carries the requested
- * label sends neither the label PUT nor the spend POST, so a re-run of
- * this call (a retried dispatch, an idempotent double-call) can never
- * double-count. The write runs under THIS PROCESS's own PAT (`ctxLib.
- * getClient()`, resolved from `MCP_GITLAB_ROLE`) — GitLab attributes a
- * timelog to the authenticated caller, so this is what makes the
- * per-person breakdown real, without an admin token or `sudo` (see this
+ * AGENT-ATTRIBUTED TIMELOG (#568, widened by agent-core Task #603): the ONLY
+ * branch this ever writes a timelog on is "just added the label"
+ * (`alreadySignalled: false` below) — a repeated signal against a Task that
+ * already carries the requested label sends neither the label PUT nor any
+ * spend POST, so a re-run of this call (a retried dispatch, an idempotent
+ * double-call) can never double-count. The write runs under THIS PROCESS's
+ * own PAT (`ctxLib.getClient()`, resolved from `MCP_GITLAB_ROLE`) — GitLab
+ * attributes a timelog to the authenticated caller, so this is what makes
+ * the per-person breakdown real, without an admin token or `sudo` (see this
  * Task's own English body for the full "why this identity" record). Gating
  * facts measured live against this GitLab CE instance before this code was
  * written, under the Coder role's own Developer(30) PAT, on this Task's own
@@ -46,25 +46,97 @@
  * here too; (3) the resulting system note's own `author` is the calling
  * role (`kekrop-coder` under this measurement), never the project owner.
  *
- * Mechanism: read the Task's own execution report (`report_get`'s own
- * plumbing — `listNotes` + `findReportNote`, not the tool itself, to avoid
- * a tool-calling-a-tool indirection for a value this handler already needs
- * unpacked), find THIS ROLE's own still-open `dispatches[]` window (`role`
- * matches `ctxLib`'s own resolved role, `ended` is absent/null), take its
- * `started`, and POST the delta against THIS SERVER's own clock. More than
- * one open window for the same role (should not happen — `report_append_
- * dispatch`/`round-boundary.cjs` auto-close the previous one before a new
- * one opens) picks the highest `seq`, defensively, rather than refusing.
+ * #603 WIDENS THIS FROM "one window" TO "every unmarked window of this
+ * role" — the hole #568 left open: a dispatch that died never signals, so
+ * its window is later closed by the next `report_append_dispatch`/
+ * `round-boundary.cjs` with nobody ever coming back to time it. Mechanism:
+ * read the Task's own execution report (`report_get`'s own plumbing —
+ * `listNotes` + `findReportNote`, not the tool itself, to avoid a
+ * tool-calling-a-tool indirection for a value this handler already needs
+ * unpacked), collect every `dispatches[]` entry belonging to THIS ROLE
+ * (`ctxLib`'s own resolved role — never another role's entry, GitLab would
+ * attribute the timelog to the wrong identity otherwise) that carries no
+ * `timeLogged` marker (`report-schema.cjs`'s `isDispatchEntryTimeLogged`) —
+ * this covers BOTH the current still-open window (`ended` absent/null) AND
+ * every earlier CLOSED window this role's own past signal never reached
+ * (a coder round that died at round 2, re-dispatched, gets recorded at
+ * round 3's handoff) — and processes them oldest-`seq`-first.
+ *
+ * ORDERING BETWEEN THE POST AND THE MARKER — TWO-PHASE, NOT ONE (#603 rework
+ * r2, superseding this Task's own original single-write design after review
+ * proved it could still double-count): a bare "is this entry marked yet"
+ * predicate cannot tell "never POSTed" apart from "POSTed, only the marker
+ * write failed" — both read as unmarked to a later signal, which would then
+ * unconditionally re-POST, billing the SAME window twice against GitLab's
+ * own additive `add_spent_time`. The fix is to persist TWO independent
+ * facts, never one:
+ *   1. BEFORE ever calling `add_spent_time`, this module durably writes a
+ *      `timeLoggedPending` LOCK (`report-schema.cjs`'s own
+ *      `lockDispatchEntryTimeLogPending`) — a reservation, not proof of a
+ *      completed POST. Because nothing external has happened yet, THIS
+ *      write's own failure is fully safe: the entry is untouched, and a
+ *      later signal retries it exactly as if this call never ran.
+ *   2. Once the lock is durably persisted, the POST is made. On success, the
+ *      lock is PROMOTED to the final `timeLogged` marker
+ *      (`markDispatchEntryTimeLogged`) in a SEPARATE, later persist call. If
+ *      THIS one fails, the entry is left "locked, not yet marked" —
+ *      recognizable (`isDispatchEntryTimeLogPending`) — and a LATER signal
+ *      skips the POST entirely, retrying ONLY the promotion, using the
+ *      lock's own already-known `seconds`. No second `add_spent_time` call
+ *      is ever made for an already-locked window, by construction.
+ * On a POST that itself throws, this module makes a best-effort attempt to
+ * REVERT the lock (`clearDispatchEntryTimeLogPending`) so the window returns
+ * to being a clean, safe-to-retry candidate rather than staying stuck.
+ *
+ * THE ONE CRASH INSTANT THIS CANNOT RESOLVE, STATED PLAINLY (Task #603's own
+ * "every ordering has one" requirement): the lock is written, the POST
+ * throws, and the best-effort REVERT of that lock ALSO fails — two
+ * independent failures back to back. A later signal, seeing the lock with no
+ * final marker, cannot tell this apart from "POSTed, marker-promotion
+ * failed" (the case step 2 above exists to recover), so it does the only
+ * thing that can never double-bill GitLab: it promotes the lock, recording
+ * `seconds` as logged WITHOUT issuing another POST. In this narrow,
+ * double-failure case ONLY, that promotion is a false positive — the
+ * report's own record claims a window as timed that GitLab was never
+ * actually billed for. This is the deliberate, accepted direction: it NEVER
+ * inflates GitLab's own real `total_time_spent` (no second POST is ever sent
+ * for a locked window), it only risks this report's own bookkeeping reading
+ * slightly ahead of GitLab's real ledger, in a case requiring two
+ * independent write failures to reach — under-counting GitLab's real total
+ * over ever silently over-counting it, exactly as Task #603 requires.
+ *
+ * `windows[]`'s own per-entry shape reflects every state a signal can leave
+ * a window in: `marked: true` (fully done, this call or a prior one),
+ * `recoveredFromLock: true` (this call skipped the POST — the window was
+ * already locked from an earlier, incomplete signal — and only retried the
+ * promotion), `markerWriteFailed: true` (the promotion/lock write itself
+ * failed this call — see step 1/2 above for what each means), and `failed:
+ * true` (the POST itself failed, caught here, label unaffected). Processing
+ * STOPS for the remainder of a call the instant either a lock-write or a
+ * promotion-write fails while a POST may already have landed for it — never
+ * for a lock-write failure with no POST attempted (fully safe, the loop
+ * simply continues past it) — so at most one window per signal is ever left
+ * in an unresolved state, exactly mirroring this Task's own original
+ * "bounded blast radius" intent, now backed by data that actually prevents
+ * the double-count rather than merely hoping a crash does not land there.
+ *
+ * ADDITIVITY IS CORRECT AND UNTOUCHED (#603, restating #568's own stance):
+ * `add_spent_time` summing across calls is exactly what lets several rounds
+ * of one role accumulate honestly — this tool never works around it. What
+ * the `timeLogged` marker forbids is calling it TWICE for the SAME window,
+ * never calling it once per DISTINCT window.
  *
  * SUB-PROBLEMS, decided on the Task and not re-litigated here: (a) no
- * report at all, or no open window for this role — the handoff still
+ * report at all, or no unmarked window for this role — the handoff still
  * succeeds, `spentTime.attempted` comes back `false` naming why, and NO
- * spend call is ever made; (b) a `add_spent_time` call that itself fails —
+ * spend call is ever made; (b) an `add_spent_time` call that itself fails —
  * caught HERE, never allowed to propagate through `asToolResult`'s own
  * GitlabRequestError handling, which would turn the WHOLE call (label
  * already added) into a refused result — the label stays, the loss is
- * named in `spentTime.error` instead of silently dropped, and nothing is
- * retried or rolled back.
+ * named in that window's own `spentTime.windows[].error` instead of
+ * silently dropped, nothing is retried or rolled back, and processing
+ * continues to the NEXT candidate window (a failed POST leaves nothing
+ * persisted, so retrying that same window on a later signal is safe).
  *
  * FINAL STATE, #335 (this paragraph used to claim, then correct itself
  * twice — first at #334 rework r1, now here — a claim about
@@ -90,7 +162,26 @@
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const { listNotes } = require('./lib/notes.cjs');
-const { findReportNote } = require('./lib/report-schema.cjs');
+const {
+  findReportNote,
+  isDispatchEntryTimeLogged,
+  isDispatchEntryTimeLogPending,
+  lockDispatchEntryTimeLogPending,
+  clearDispatchEntryTimeLogPending,
+  markDispatchEntryTimeLogged,
+} = require('./lib/report-schema.cjs');
+const { persistReport } = require('./lib/report-persist.cjs');
+// agent-core Task #602: every report-touching call also sweeps dispatches[]'s
+// own all-null entries — see tools/lib/token-split-resolve.cjs's own header
+// for the full design record, and `sweepAndPersistTokenSplit()`'s own doc
+// comment for why THIS tool (unlike the other four sweep call sites) needs
+// the read-then-persist wrapper rather than calling `resolveTokenSplit`
+// directly: it has no report object in hand for any other reason. Runs
+// AFTER recordSpentTime() below (this file's own handler) — the two are
+// independent concerns (timelog markers vs. token-split fields) that never
+// touch the same report field, sequenced rather than interleaved, each
+// doing its own fresh read so neither ever operates on stale data.
+const { sweepAndPersistTokenSplit } = require('./lib/token-split-resolve.cjs');
 
 // The two signals this tool can add, keyed by "kind" (#567). No entry here
 // is ever a target of `removeLabels` anywhere in this file — see header.
@@ -105,14 +196,17 @@ const HANDOFF_LABEL_BY_KIND = {
 const FALLBACK_KIND = 'done';
 
 /**
- * #568: attempts to write ONE `add_spent_time` timelog entry, attributed to
- * `role` (this process's own PAT), covering this role's own still-open
- * `dispatches[]` window on Task `taskIid` — see this file's own header for
- * the full design record. NEVER THROWS: every failure mode (no report, no
- * open window, an unparseable `started`, or the GitLab write itself
- * failing) is caught and reported back as a plain object, so a metric this
- * role could not measure never turns an otherwise-successful handoff
- * signal into a refused call.
+ * #568, widened by agent-core Task #603: attempts to write one
+ * `add_spent_time` timelog PER UNMARKED `dispatches[]` window belonging to
+ * `role` (this process's own PAT) on Task `taskIid` — the still-open window
+ * plus every earlier CLOSED window this role's own past signal never
+ * reached — see this file's own header for the full design record (ordering
+ * between the POST and the marker, the crash-window resolution, additivity).
+ * NEVER THROWS: every failure mode (no report, no unmarked window, an
+ * unparseable timestamp, the GitLab spend write itself failing, or the
+ * marker persist itself failing) is caught and reported back as a plain
+ * object, so a metric this role could not measure never turns an otherwise-
+ * successful handoff signal into a refused call.
  */
 async function recordSpentTime(client, projectId, taskIid, role) {
   let notes;
@@ -132,48 +226,203 @@ async function recordSpentTime(client, projectId, taskIid, role) {
     return { attempted: false, reason: `Task #${taskIid} carries no kekrop-task-report/1 report — nothing to time` };
   }
 
+  // The marker is the idempotency lock, checked BEFORE every spend call,
+  // never after (#603) — an entry already carrying one is never a
+  // candidate, whether it is the still-open window or an earlier closed
+  // one. Only THIS role's own entries: another role's window is never a
+  // candidate here, GitLab would attribute the timelog to the wrong
+  // identity (this file's own header).
   const dispatches = Array.isArray(found.report.dispatches) ? found.report.dispatches : [];
-  const openForRole = dispatches.filter((d) => d && d.role === role && (d.ended === null || d.ended === undefined));
-  if (openForRole.length === 0) {
-    return { attempted: false, reason: `no open dispatches[] window for role "${role}" on Task #${taskIid}` };
-  }
-  // Defensive, not the expected shape: report-append-dispatch.cjs/
-  // round-boundary.cjs auto-close any OTHER open window before opening a
-  // new one, so exactly one match is the ordinary case. Pick the most
-  // recently opened one if more than one somehow survives.
-  const entry = openForRole.reduce((newest, candidate) => (candidate.seq > newest.seq ? candidate : newest));
-
-  const startedMs = Date.parse(entry.started);
-  if (Number.isNaN(startedMs)) {
+  const candidates = dispatches
+    .filter((d) => d && d.role === role && !isDispatchEntryTimeLogged(d))
+    .slice()
+    .sort((a, b) => a.seq - b.seq);
+  if (candidates.length === 0) {
     return {
       attempted: false,
-      reason: `dispatches[seq=${entry.seq}] "started" (${JSON.stringify(entry.started)}) is not a parseable timestamp`,
+      reason: `no unmarked dispatches[] window for role "${role}" on Task #${taskIid} — every window is either already time-logged or belongs to another role`,
     };
   }
-  // Whole seconds, floored at 1 — GitLab's own duration parser reads a bare
-  // unitless number as HOURS, never seconds (measured by a sibling Task;
-  // this file's own header records the re-confirmation), so the "s" suffix
-  // below is never optional.
-  const seconds = Math.max(1, Math.round((Date.now() - startedMs) / 1000));
-  const summary = `${role} ${entry.kind} round (dispatches[seq=${entry.seq}]), Task #${taskIid}`;
 
-  try {
-    const res = await client.rest({
-      method: 'POST',
-      path: `/projects/${projectId}/issues/${taskIid}/add_spent_time`,
-      body: { duration: `${seconds}s`, summary },
-    });
-    return {
-      attempted: true,
-      seconds,
-      seq: entry.seq,
-      totalTimeSpent: res.json && res.json.total_time_spent,
-    };
-  } catch (e) {
-    // Sub-problem (b), this file's own header: the label already landed —
-    // never roll it back, never retry, just make the loss visible.
-    return { attempted: true, seconds, seq: entry.seq, failed: true, error: e.message };
+  let report = found.report;
+  const noteId = found.note.id;
+  const windows = [];
+  // Small local helper: persists `updatedEntry` in place of `entry` on the
+  // CURRENT in-memory `report`, keeping every earlier iteration's own
+  // already-durable write intact (the whole report is re-sent each time,
+  // never a partial patch). Never throws.
+  async function persistEntry(updatedEntry) {
+    const dispatches = report.dispatches.map((d) => (d.seq === updatedEntry.seq ? updatedEntry : d));
+    const candidateReport = Object.assign({}, report, { dispatches });
+    try {
+      const persisted = await persistReport(client, projectId, taskIid, noteId, candidateReport);
+      if (persisted.ok) report = candidateReport;
+      return persisted;
+    } catch (e) {
+      return { ok: false, reason: e.message };
+    }
   }
+
+  for (const entry of candidates) {
+    const isOpen = entry.ended === null || entry.ended === undefined;
+
+    // RECOVERY PATH (#603 rework r2): this window was already LOCKED by an
+    // earlier, incomplete signal — the POST for it may already have landed
+    // (this file's own header, step 1/2). Never re-POST; only retry
+    // persisting the final marker, using the lock's own already-known
+    // "seconds" — the one fact that survived the earlier failure.
+    if (isDispatchEntryTimeLogPending(entry)) {
+      const seconds = entry.timeLoggedPending.seconds;
+      const promoted = markDispatchEntryTimeLogged(entry, seconds);
+      const persisted = await persistEntry(promoted);
+      if (!persisted.ok) {
+        windows.push({
+          seq: entry.seq,
+          backfilled: !isOpen,
+          attempted: true,
+          recoveredFromLock: true,
+          seconds,
+          marked: false,
+          markerWriteFailed: true,
+          error:
+            `this window was already locked (timeLoggedPending) by an earlier signal, proving its add_spent_time ` +
+            `already landed — retrying ONLY the marker persist (never a new POST): ${persisted.reason || 'unknown error'}. ` +
+            'It stays locked for a later signal to retry the same way; no further window is attempted this call.',
+        });
+        // Leaves this window (and any remaining candidates) exactly where
+        // the previous failed signal left them — never widen the at-risk
+        // set by touching more windows once one is still unresolved.
+        break;
+      }
+      windows.push({ seq: entry.seq, backfilled: !isOpen, attempted: true, recoveredFromLock: true, seconds, marked: true });
+      continue;
+    }
+
+    // FRESH PATH.
+    const startedMs = Date.parse(entry.started);
+    if (Number.isNaN(startedMs)) {
+      windows.push({
+        seq: entry.seq,
+        backfilled: !isOpen,
+        attempted: false,
+        reason: `"started" (${JSON.stringify(entry.started)}) is not a parseable timestamp`,
+      });
+      continue;
+    }
+    // A still-open window is measured started..now, exactly as #568 always
+    // did; an earlier CLOSED window (#603's own backfill case) is measured
+    // by its own real started..ended span, never "now" — the window already
+    // has an honest end, and re-measuring it against the current clock would
+    // overcount by however long it has sat unmarked.
+    let endMs = Date.now();
+    if (!isOpen) {
+      endMs = Date.parse(entry.ended);
+      if (Number.isNaN(endMs)) {
+        windows.push({
+          seq: entry.seq,
+          backfilled: true,
+          attempted: false,
+          reason: `"ended" (${JSON.stringify(entry.ended)}) is not a parseable timestamp`,
+        });
+        continue;
+      }
+    }
+    // Whole seconds, floored at 1 — GitLab's own duration parser reads a
+    // bare unitless number as HOURS, never seconds (measured by a sibling
+    // Task; this file's own header records the re-confirmation), so the "s"
+    // suffix below is never optional.
+    const seconds = Math.max(1, Math.round((endMs - startedMs) / 1000));
+    const summary = `${role} ${entry.kind} round (dispatches[seq=${entry.seq}]), Task #${taskIid}${isOpen ? '' : ' (backfilled)'}`;
+
+    // Step 1: durably write the RESERVATION before ever POSTing (this
+    // file's own header). Its own failure is fully safe — nothing external
+    // has happened — so this window is simply left exactly as it was for a
+    // later signal to retry from scratch; other candidates are unaffected.
+    const locked = lockDispatchEntryTimeLogPending(entry, seconds);
+    const lockPersisted = await persistEntry(locked);
+    if (!lockPersisted.ok) {
+      windows.push({
+        seq: entry.seq,
+        backfilled: !isOpen,
+        attempted: false,
+        reason: `could not persist the pre-POST lock: ${lockPersisted.reason || 'unknown error'} — no add_spent_time call was made; safe to retry`,
+      });
+      continue;
+    }
+
+    let totalTimeSpent;
+    try {
+      // The irreversible side effect — only ever reached once the lock
+      // above is already durably recorded.
+      const res = await client.rest({
+        method: 'POST',
+        path: `/projects/${projectId}/issues/${taskIid}/add_spent_time`,
+        body: { duration: `${seconds}s`, summary },
+      });
+      totalTimeSpent = res.json && res.json.total_time_spent;
+    } catch (e) {
+      // Sub-problem (b): nothing landed for THIS window. Best-effort revert
+      // the lock so it goes back to being a clean, safe-to-retry candidate
+      // rather than staying stuck — see this file's own header for the one
+      // case (the revert ALSO failing) this cannot resolve.
+      const reverted = await persistEntry(clearDispatchEntryTimeLogPending(locked));
+      windows.push({
+        seq: entry.seq,
+        backfilled: !isOpen,
+        attempted: true,
+        seconds,
+        failed: true,
+        error: e.message,
+        lockReverted: reverted.ok === true,
+      });
+      if (!reverted.ok) {
+        // The one genuinely unresolvable instant (this file's own header):
+        // stop here rather than leave a second window also at risk.
+        break;
+      }
+      continue;
+    }
+
+    // Step 2: the POST landed — promote the lock to the final marker, in a
+    // SEPARATE persist call from step 1 above.
+    const promoted = markDispatchEntryTimeLogged(locked, seconds);
+    const promotePersisted = await persistEntry(promoted);
+    if (!promotePersisted.ok) {
+      windows.push({
+        seq: entry.seq,
+        backfilled: !isOpen,
+        attempted: true,
+        seconds,
+        totalTimeSpent,
+        marked: false,
+        markerWriteFailed: true,
+        error:
+          `add_spent_time landed (totalTimeSpent=${JSON.stringify(totalTimeSpent)}) and the pre-POST lock is durably ` +
+          `recorded, but promoting it to the final marker failed: ${promotePersisted.reason || 'unknown error'} — a ` +
+          'later signal will see this window still locked and retry ONLY the promotion, never a second add_spent_time ' +
+          'call; no further window is attempted this call.',
+      });
+      break;
+    }
+    windows.push({ seq: entry.seq, backfilled: !isOpen, attempted: true, seconds, totalTimeSpent, marked: true });
+  }
+
+  // "attempted" reflects whether a spend POST was genuinely TRIED for at
+  // least one window — a candidate skipped for an unparseable timestamp
+  // never reaches the POST, so a call whose only candidate(s) are all
+  // unparseable must not read as "a spend call was made" (mirrors #568's
+  // own single-window "attempted:false, reason: ..." shape for that case).
+  const anyAttempted = windows.some((w) => w.attempted === true);
+  if (!anyAttempted) {
+    return {
+      attempted: false,
+      windows,
+      reason: windows.map((w) => `seq=${w.seq}: ${w.reason}`).join('; '),
+    };
+  }
+  const anyFailed = windows.some((w) => w.failed || w.markerWriteFailed);
+  const errors = windows.map((w) => w.error).filter(Boolean);
+  return Object.assign({ attempted: true, windows, failed: anyFailed }, errors.length > 0 ? { error: errors.join('; ') } : {});
 }
 
 module.exports = {
@@ -187,11 +436,24 @@ module.exports = {
     'no timelog either. (The "own Task only" rule is NOT enforced by this server — neither this handler nor the ' +
     'permission layer in front of it — because the required session-Task-identity fact cannot be supplied in a ' +
     "single shared MCP process; it is the caller's own discipline to target only its own Task.) #568: on the " +
-    'branch where the label is genuinely just added, this call ALSO writes one add_spent_time timelog, ' +
-    "attributed to THIS PROCESS's own PAT (never an admin token), covering this role's own still-open " +
-    "dispatches[] window on the Task — the result's own \"spentTime\" names whether that write was attempted, " +
-    'and, if attempted, whether it succeeded; a Task with no report or no open window for this role is never ' +
-    'refused over it, and a write that itself fails never rolls back the label already added.',
+    'branch where the label is genuinely just added, this call ALSO writes one add_spent_time timelog per ' +
+    "UNMARKED dispatches[] window of THIS ROLE — attributed to THIS PROCESS's own PAT (never an admin token) — " +
+    "covering not only this role's own still-open window but every earlier CLOSED window of its own role its " +
+    'past signals never reached (agent-core Task #603: a dispatch that died never signals, so its window would ' +
+    'otherwise never be timed at all). Never another role\'s window: GitLab attributes a timelog to the ' +
+    'authenticated caller, and only this role\'s own entries are ever candidates. A window is NEVER billed twice: ' +
+    'a TWO-PHASE lock (a "timeLoggedPending" reservation persisted BEFORE the POST, promoted to a final ' +
+    '"timeLogged" marker in a separate persist call after it) means a later signal that finds a window already ' +
+    'locked never re-POSTs it — it only retries persisting the marker, using the lock\'s own already-known ' +
+    'duration (rework r2: a single-marker design could not tell "never POSTed" apart from "POSTed, only the ' +
+    'marker write failed", and would re-POST the latter). The result\'s own "spentTime.windows[]" names, per ' +
+    'window, whether that write was attempted, whether it was a fresh POST or a lock-recovery, and whether it ' +
+    '(and its marker) landed; a Task with no report or no unmarked window for this role is never refused over ' +
+    'it, and a write that itself fails never rolls back the label already added. Agent-core Task #602: the SAME ' +
+    'branch also sweeps every all-null dispatches[] entry on this Task\'s report that has since become ' +
+    'resolvable, AFTER the timelog write above — the result\'s own "tokenSplitSweep" names whether a report was ' +
+    'found ("attempted"), which seq(s) it resolved ("resolvedSeqs", [] when none), and, symmetrically with ' +
+    'spentTime, never fails or blocks this call even when the report write itself fails ("persistFailed").',
   inputSchema: {
     type: 'object',
     properties: {
@@ -253,7 +515,12 @@ module.exports = {
       // #568: only on THIS branch — see this file's own header for why a
       // repeated signal (the branch above) can never double-count.
       const spentTime = await recordSpentTime(client, projectId, a.taskIid, role);
-      return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: false, spentTime });
+      // agent-core Task #602: same "just added the label" branch only — a
+      // repeated/idempotent signal makes no extra report read/write either,
+      // mirroring #568's own doctrine immediately above. Never blocks or
+      // fails this call — see sweepAndPersistTokenSplit()'s own doc comment.
+      const tokenSplitSweep = await sweepAndPersistTokenSplit(client, projectId, a.taskIid);
+      return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: false, spentTime, tokenSplitSweep });
     });
   },
 };

@@ -245,6 +245,65 @@
  * promised (sorted by each dispatch's own `started`, across every session
  * scanned) holds across directories the same way, for the identical reason.
  *
+ * CROSS-PROJECT SAFETY — RECORDED SAFE, ANSWERING THE POINTED QUESTION
+ * agent-core Task #601 (Issue #595) asks of this file specifically: does
+ * taking `--transcripts-dir` as an explicit CLI argument actually make this
+ * tool safe against the bare-Task-iid cross-project collision agent-core
+ * Task #600 measured and fixed in `tools/lib/token-split-resolve.cjs` (a
+ * Task iid is unique only WITHIN one GitLab project; #600 measured
+ * agent-core's own Task #320 and kekrop-framework-back's own Task #320
+ * coexisting on the SAME machine, at once), or does it only make the human
+ * operator responsible for a rule this file never used to state?
+ *
+ * ANSWER: yes, genuinely — but because of what the OLD `token-split-
+ * resolve.cjs` did that this file has never done, not because "a CLI
+ * argument" is by itself a fix. Before #600, that module discovered its own
+ * candidate directories AUTOMATICALLY and UNCONDITIONALLY — every
+ * subdirectory `~/.claude/projects` happened to hold, on every LIVE
+ * `report_finalize` call, with NO human ever choosing or reviewing which
+ * directories were searched, and the mined result was persisted straight to
+ * GitLab with no review step of any kind. This file has never worked that
+ * way and cannot: `os.homedir()` appears nowhere in this file, there is no
+ * default and no fallback, `--transcripts-dir` is REQUIRED, and this file is
+ * classified `human-only` (see this file's own "Classified" line below) —
+ * `tooling/hooks/script-allowlist-guard.cjs` denies it OUTRIGHT to every
+ * Claude Code session, dispatched or interactive, Architect included; the
+ * only entity that can ever choose which directories get scanned, or ever
+ * run `--write`, is a human typing the command at a terminal. Combined with
+ * DRY-RUN BY DEFAULT (a human reads the proposed diff before `--write` ever
+ * runs), the coincidental-count-match shape #600 measured is, at minimum,
+ * reviewable before it is ever persisted — a materially different,
+ * human-mediated risk from an automatic server call nobody reviews at all.
+ *
+ * WHY THE FIX #600 APPLIED TO `token-split-resolve.cjs` (refuse a pool
+ * spanning more than one project directory, even at the cost of an
+ * occasional legitimate merge going unresolved) is DELIBERATELY NOT applied
+ * here. `mergeWindowed()` above exists SPECIFICALLY to fold one project's
+ * own transcripts together across MORE THAN ONE directory — the
+ * checkout-path-change scenario this section's own opening paragraph
+ * measures directly. An unconditional "refuse whenever candidates span more
+ * than one directory" guard would silently break this tool's own central,
+ * tested, documented purpose for the ordinary case it exists to handle, not
+ * merely the adversarial one #600 was filed over.
+ *
+ * THE RESIDUAL RISK NAMED ABOVE, NOW CLOSED (agent-core Task #605, Issue
+ * #595) — LIVE mode only, since OFFLINE mode (`--reports-file`) names no
+ * `--project` at all and has nothing to verify a directory against. Before
+ * any mining happens, `main()` reads `--project`'s own canonical `web_url`
+ * live (`GET /projects/:id`) and verifies every `--transcripts-dir` against
+ * it via `tools/lib/transcripts-dir-project-check.cjs` — cross-checking
+ * each directory's own genuine GitLab MCP tool-result content (never a bare
+ * textual mention of the project's own path, which proves nothing — see
+ * that module's own header) against `--project`'s own identity, refusing
+ * outright, naming the offending directory, when one traces back to a
+ * DIFFERENT project instead. This is deliberately NOT the "refuse whenever
+ * candidates span more than one directory" shape #600 applied to
+ * `token-split-resolve.cjs` — see "WHY THE FIX #600 APPLIED ... IS
+ * DELIBERATELY NOT applied here" above, which still holds: the legitimate
+ * multi-directory merge (REPEATABLE --transcripts-dir, this section's own
+ * opening paragraph) is untouched, since each directory is checked
+ * independently against `--project`, never against each other.
+ *
  * Two source/sink modes, chosen by which flags are given — never both:
  *
  *   LIVE mode (--host + --project): reads Task-type work items and their
@@ -379,6 +438,9 @@ const http = require('http');
 const https = require('https');
 const { isUsableWindow } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'window-usability.cjs'));
 const { isCompleteSplit } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'token-split-completeness.cjs'));
+const { verifyTranscriptsDirsBelongToProject, describeTranscriptsDirEvidence } = require(
+  path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'transcripts-dir-project-check.cjs'),
+);
 
 const MINE_SCRIPT = path.join(__dirname, 'mine-dispatch-tokens.cjs');
 const REPORT_SCHEMA = 'kekrop-task-report/1';
@@ -1274,6 +1336,42 @@ async function main() {
       process.stderr.write('ERROR: GITLAB_TOKEN is required (and not set) for LIVE mode\n');
       process.exit(1);
     }
+  }
+
+  // PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue #595) --
+  // LIVE mode only; OFFLINE mode names no --project at all, so there is
+  // nothing to verify a directory against (and this file's own section-11
+  // test, which never exercises LIVE mode, is therefore untouched by this
+  // check -- see this file's own header, "THE RESIDUAL RISK NAMED ABOVE,
+  // NOW CLOSED"). Verify every --transcripts-dir against --project's own
+  // live web_url BEFORE any mining happens.
+  if (liveMode) {
+    const encodedProject = encodeURIComponent(args.project);
+    let projectRes;
+    try {
+      projectRes = await apiCall('GET', args.host, `/projects/${encodedProject}`, token);
+    } catch (e) {
+      process.stderr.write(`ERROR: could not resolve --project's own canonical web_url: ${e.message}\n`);
+      process.exit(1);
+    }
+    const expectedProjectWebUrl = projectRes.json && projectRes.json.web_url;
+    if (!expectedProjectWebUrl) {
+      process.stderr.write('ERROR: GET /projects/:id returned no web_url for --project\n');
+      process.exit(1);
+    }
+    const dirCheck = verifyTranscriptsDirsBelongToProject(args.transcriptsDirs, expectedProjectWebUrl);
+    if (!dirCheck.ok) {
+      process.stderr.write(
+        `ERROR: --transcripts-dir ${dirCheck.dir} carries GitLab MCP tool-result evidence of a DIFFERENT ` +
+          `project (${dirCheck.foreignPrefix}), not --project's own (${dirCheck.expectedPrefix}) -- refusing ` +
+          `to scan it. Evidence found: ${dirCheck.foreignUrl}\n`,
+      );
+      process.exit(1);
+    }
+    // Blocker 1, reviewer round 1 (MR !647): a zero-evidence directory must
+    // never be indistinguishable, in this tool's own output, from one
+    // genuinely cross-checked against live GitLab evidence.
+    for (const line of describeTranscriptsDirEvidence(dirCheck.evidenceByDir)) process.stderr.write(line + '\n');
   }
 
   // --- source phase — reports are loaded and PARSED FIRST (#469): the

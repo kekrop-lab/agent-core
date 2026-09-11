@@ -177,6 +177,19 @@
  * measures itself against afterward. Not wired into any CI job — occasional,
  * decision-gated tooling exactly like inventory-report-gaps.cjs/measure-
  * shadowed-report-notes.cjs. See docs/decisions/tooling-execution-contexts.md.
+ *
+ * CROSS-PROJECT SAFETY — RECORDED SAFE (agent-core Task #601, Issue #595,
+ * auditing the SAME bare-Task-iid cross-project join agent-core Task #600
+ * fixed in `tools/lib/token-split-resolve.cjs`: a Task iid is unique only
+ * WITHIN one GitLab project, and this machine's local `~/.claude/projects`
+ * routinely holds transcripts for several projects whose numbering
+ * overlaps). This script never touches a local Claude Code transcript,
+ * journal, or `~/.claude/projects` at all — every verdict here is computed
+ * from GitLab's own report notes, read via `--project`/`--group`, a
+ * GitLab-side identifier the operator supplies and this script's own client
+ * (`createClient()`) is pinned to for the whole run. There is no local join
+ * on a bare Task iid anywhere in this file for a second project's own
+ * numbering to collide with.
  */
 
 'use strict';

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
 // restore-missing-dispatches.cjs — repairs an ALREADY-FINALIZED
 // `kekrop-task-report/1` report whose `dispatches[]` is EMPTY despite a
 // real shipped diff (`code.commits > 0`): either RESTORES the missing

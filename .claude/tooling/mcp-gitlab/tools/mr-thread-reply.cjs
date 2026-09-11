@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.2.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-thread-reply.cjs — the "mr_thread_reply" tool (#255, child of the
  * mcp-gitlab server Issue #248). Replies into an EXISTING discussion,

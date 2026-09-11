@@ -967,3 +967,139 @@ split (Task #490/#496 above). Proven round-tripped, both ways, by
 FINALIZED report, so walking an open Issue's own tails necessarily shows only the tails of whatever part
 of the work has already finished — a Task that has not closed has not finished producing tails. Nothing in
 this Task tries to work around that; the field's own schema description says so directly.
+
+## The all-null sweep moves from "once, at close" to "every report-touching call" — decision record
+## (agent-core Task #602, depends-on Task #600)
+
+**The problem this closes.** Before this Task, `resolveTokenSplit` (Task #540) had exactly one caller —
+`report_finalize` — meaning a `dispatches[]` entry's token split got exactly one chance, ever, to resolve,
+at the very end of a Task's whole life. That is the worst possible moment: Claude Code prunes local
+transcripts on a rolling cycle, so the single attempt is the one most likely to find the file already
+gone. `report_append_dispatch`, `report_patch_dispatch`, `status_transition`/`handoff_accept`'s own
+round-open, and `handoff_signal` now all sweep the same report's `dispatches[]` as a side effect of their
+own ordinary write — the measurement happens as data becomes available, not only once at the end.
+
+**Why a side effect, never a new tool or argument.** The owner's own restated acceptance criterion: "an
+implementation that is correct but requires anyone to remember to invoke it does not pass." Every one of
+the five call sites already writes the report for its own unrelated reason; the sweep rides that same
+write, so there is nothing for an execution role, or the Architect, to remember.
+
+**Why `handoff_signal` needed a dedicated read-then-persist helper
+(`sweepAndPersistTokenSplit`) while the other four did not.** `report_append_dispatch`/`report_patch_
+dispatch`/`round-boundary.cjs`'s own `openRound` (shared by `status_transition` and `handoff_accept`) each
+already fetch and persist a report as their OWN primary job — calling `resolveTokenSplit` on the same
+in-hand `dispatches[]` before the existing persist call costs nothing extra. `handoff_signal` does
+neither; it only reads the report today to compute a timelog (`recordSpentTime`). The alternative —
+folding the sweep into `recordSpentTime` itself — was rejected: that function's own contract (never fails
+the handoff, reports failure inline) is already exercised and tested; a second, unrelated concern sharing
+its one read would make a future change to either harder to reason about for no real savings (a second
+GitLab read is a REST call, not the expensive local-file read this Task exists to make affordable).
+
+**Scoped to the "label genuinely just added" branch, mirroring `#568`'s own doctrine, not the Task's own
+literal text.** `handoff_signal` is idempotent — a duplicate/repeated call against an already-signalled
+Task makes no redundant label write and no redundant timelog. The sweep follows the identical rule: it
+never re-reads or re-writes the report on a duplicate call either. This is a narrower scope than "every
+`handoff_signal` call" read literally, but it is the same scope `#568`'s own timelog write already
+established as correct for this exact tool, for the exact same reason (a duplicate call carries no new
+information to sweep).
+
+**Why the incremental cache stores DEDUPED PER-MESSAGE DATA, never pre-bucketed PER-WINDOW totals** —
+stated plainly because the Task's own text describes "per-window totals" and a reader comparing the two
+should not conclude one was forgotten. A dispatches[] window's own boundary set changes on almost every
+call that would trigger a sweep in the first place — `report_append_dispatch` appends a fresh window,
+`status_transition`'s round-open does too. Caching a bucketing result KEYED to one window configuration
+would invalidate on nearly every sweep call, forcing a full re-read anyway and defeating the entire point.
+Per-message data is bucketing-INDEPENDENT: re-bucketing an in-memory Map of a few hundred-to-few-thousand
+already-deduped messages against a freshly-changed window list is a cheap, purely in-process computation
+(`bucketMessages()`, extracted from `mine-dispatch-tokens.cjs`'s own `bucketAgentMessages()` for exactly
+this reuse), never a file read. This is what actually delivers the accumulated per-window totals the
+Task's own text asks for — computed fresh, correctly, from a cache that never goes stale when the ONE
+thing that changes between sweeps (dispatches[]'s own window set) changes. See
+`tooling/transcript-message-cache.cjs`'s own header for the full mechanic (the offset/size invariant, why
+it always sits immediately after a complete line, the atomicity of the cache write, and why the message.id
+dedupe set makes a re-read of the same tail idempotent).
+
+**Residual nulls: widening `TRANSCRIPT_GONE`'s own classification, not inventing a fifth closed-set
+value.** The Task's own "Residual nulls" requirement asks that an all-null entry, after this change, means
+one honest thing — no transcript for that dispatch exists on this machine any more — and that this reason
+stay distinct from `DISPATCH_INTERRUPTED_UNREADABLE`. `token-split-reason.cjs`'s closed set already drew
+that exact distinction (`TRANSCRIPT_GONE` vs. `DISPATCH_INTERRUPTED_UNREADABLE`) at Task #540 — what was
+missing was correctness of CLASSIFICATION, not a missing category. `resolveTokenSplit`'s own Step 3 used
+to check only `transcriptMatchesForTask`'s notification-derived candidates for "found but gone"; a
+transcript this call knew about ONLY through the journal's own `agent_transcript_path` (Step 0.5's/Step
+2's journal-derived candidates) was invisible to that check, so a since-deleted, journal-only-discovered
+transcript was misclassified as `DISPATCH_INTERRUPTED_UNREADABLE` — the "nothing was ever found here at
+all" story, which is false for that entry. `resolveTokenSplit` now tracks `missingTranscriptSeqs`
+(Step 0.5, agent-scoped) and `missingTranscriptRoles` (Step 2, role-scoped) — every seq/role for which at
+least one candidate transcript was discovered but none survive — and Step 3's classification consults all
+three sources together. A brand-new closed-set value was rejected: the distinction this Task needs already
+exists in `token-split-reason.cjs`'s own vocabulary (`TRANSCRIPT_GONE`'s own doc comment already reads "a
+legitimate, PERMANENT end state — the data once existed and is now gone"); the defect was that the check
+computing it was too narrow to reach every source of that same fact, not that the fact needed a fifth
+name. This is distinct from Task #600's own already-merged fix (the cross-project `agent_id` keying,
+listed as this Task's `depends-on`) — #600 closed a DANGEROUS misattribution (silently folding a foreign
+project's numbers onto this report); this widening closes a MISCLASSIFICATION (an honest null, labelled
+with the wrong of two already-existing honest reasons).
+
+**Alternative rejected: caching a whole-transcript `mineUsage()`-style total instead of per-message
+data.** Would have been simpler to write, but the ONLY caller `tooling/transcript-message-cache.cjs`
+needs to serve (`tools/lib/token-split-resolve.cjs`'s Step 0.5/Step 2) needs a per-MESSAGE, per-window
+bucketing, not a whole-transcript sum — a cached scalar total cannot be re-bucketed against a changed
+window list at all, forcing the exact re-read-on-every-window-change failure mode the per-window-totals
+alternative above already rules out, just one level further removed.
+
+### Rework round 1 (Reviewer, MR !645): a still-open window was never excluded from bucketing
+
+**The gap.** The first round of this Task built Step 0.5's and Step 2's own `windows` argument to
+`bucketAgentMessagesCached()` straight from a dispatches[] entry's `{seq, role, kind, started, ended}` —
+including a window whose own `ended` was still `null`. `mine-dispatch-tokens.cjs`'s own partition rule
+keys purely on `started` (`ended` is carried for display, never an upper cut), so a still-open window
+sitting chronologically last in its own (agent_id) or (role) group would silently absorb every message
+from its own `started` onward, including real usage a genuinely still-running dispatch had already
+written. The most direct path: `report_append_dispatch` itself appends an entry with `ended: null` by
+construction and sweeps the SAME report in the SAME call. Because a measured entry is NEVER re-measured,
+a wrong number here would freeze PERMANENTLY.
+
+**The fix: reuse `tools/lib/window-usability.cjs`'s `isUsableWindow`, never a local `ended !== null`
+check.** Both steps now mark a window `excluded: true` (`bucketMessages()`'s own EXCLUDED WINDOWS
+mechanism, already shipped for a different unusable-window shape — see this file's own "Mined-field
+validation gap" section's sibling reasoning) whenever `isUsableWindow` says the window is not usable:
+either `ended` is still `null`, OR it is a GUESSED bound (`finalizeUpperBound: true`, or the legacy
+`autoClosed` + `ended === started` shape). An excluded window still fully participates in the partition
+walk as a BOUNDARY — a still-running round's own real-time messages can never bleed backward into an
+earlier, already-closed round either — it is simply never a bucketing TARGET. "Has an `ended`" and "is
+genuinely measurable" are deliberately not the same predicate (the same distinction Task #604's own
+review made from the other direction, about its close-time backfill trusting a `finalizeUpperBound`
+window as genuinely closed) — reusing `isUsableWindow` gets both exclusions for free, from the one place
+that already owns the rule, rather than a third hand-rolled copy that would inevitably drift from it.
+
+**The accepted consequence: a round NEVER explicitly closed stays unmeasurable, even at
+`report_finalize` time.** Before this fix, `resolveTokenSplit` ran BEFORE `report_finalize`'s own
+`sweepOpenDispatchWindows`, so an entry that nobody ever patch-closed (the crashed-session case Task #540
+was originally built around) still had `ended: null` at resolution time — and the OLD code, never
+checking `ended` at all, measured it anyway from the live transcript, trusting that "the Task is closing,
+so the dispatch must be done." That assumption is now BUILT OUT structurally rather than merely
+documented for the four new sweep call sites, and `resolveTokenSplit` is one shared function — so the
+identical exclusion now also applies at `report_finalize` time, for the identical reason: a genuinely
+still-open window at THAT moment is not distinguishable, by this function, from a window mid-dispatch at
+an intermediate sweep. Re-ordering `report_finalize.cjs` to close via `sweepOpenDispatchWindows` BEFORE
+calling `resolveTokenSplit` does not recover the old behaviour either — that closes with
+`finalizeUpperBound: true`, itself one of `isUsableWindow`'s two excluded shapes. The window's own
+`ended` timestamp still gets written honestly (`sweepOpenDispatchWindows` is untouched by this fix — it
+never read the token fields to begin with); only the TOKEN SPLIT for a round nobody ever verifiably
+closed now stays a recorded reason instead of a number nobody can stand behind. Three existing fixtures
+(`tests/mcp-gitlab-report-token-split-refusal.test.sh` cases 2 and 13's own round 3;
+`tests/mcp-gitlab-report-token-split-cross-project.test.sh` case 1) were exploiting exactly the old,
+now-closed assumption — each now explicitly closes its round via `report_patch_dispatch({close: true})`
+before finalizing, the disciplined shape production always should use, rather than relying on
+`report_finalize`'s own former, structurally-unsafe leniency.
+
+**The new test proving this directly.**
+`tests/mcp-gitlab-report-token-split-open-window-guard.test.sh` builds a real synthetic sub-agent
+transcript straddling a still-open window's own `started`, with real, non-trivial usage numbers written
+past it, and calls `resolveTokenSplit` directly — proving the open window stays all-null while its closed
+sibling in the same agent group still resolves from only its own bounded slice, and the open window's own
+real usage never bleeds into either entry. The `MCP_GITLAB_CLAUDE_PROJECTS_DIR` isolation overrides added
+elsewhere in this Task's own first round only prove no candidate is found on the real machine those files
+run on — they never exercised this specific exclusion rule, which needs a transcript that genuinely
+exists and genuinely carries data.

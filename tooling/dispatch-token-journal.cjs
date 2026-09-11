@@ -211,6 +211,22 @@
  * functions directly (via `node -e`/a small script) to inspect or repair
  * the local journal the same way it already uses `mine-dispatch-tokens.cjs`;
  * see docs/decisions/tooling-execution-contexts.md.
+ *
+ * CROSS-PROJECT SAFETY — RECORDED SAFE (agent-core Task #601, Issue #595,
+ * auditing the SAME bare-Task-iid cross-project join agent-core Task #600
+ * fixed in `tools/lib/token-split-resolve.cjs` for every other tool that
+ * touches a local dispatch journal). Every function this file exports —
+ * `journalPathForTranscript`, `appendJournalLine`, `readJournalEntries` —
+ * takes an explicit single path (a transcript path or a journal path)
+ * supplied by its own caller; this module never enumerates
+ * `~/.claude/projects`, or any directory at all, on its own (no
+ * `readdirSync` over a projects root anywhere here). And per DEFECT 1 above,
+ * a real journal line's own `task`/`role`/`kind` are `null` on essentially
+ * every line this file itself ever writes — this module performs NO
+ * Task-iid join of any kind, so there is nothing here for a second GitLab
+ * project's own overlapping numbering to collide with; that attribution
+ * happens entirely downstream, in `token-split-resolve.cjs`, which is where
+ * #600's own guard lives.
  */
 
 'use strict';

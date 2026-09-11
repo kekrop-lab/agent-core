@@ -526,6 +526,12 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // agent-core Task #602: report_append_dispatch and status_transition's own
+  // round-open (this file's own subject) now ALSO sweep dispatches[]'s
+  // all-null entries via tools/lib/token-split-resolve.cjs — see
+  // tests/mcp-gitlab-report.test.sh's own identical override for why this
+  // must never scan this machine's real "~/.claude/projects" history.
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   // #566: status_transition/handoff_accept now derive the assignee via
   // tools/lib/assignee.cjs, which reads context.cjs's own cached project

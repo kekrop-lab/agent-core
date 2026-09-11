@@ -502,6 +502,11 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
   process.env.MCP_GITLAB_PROJECT_CONFIG = path.join(workDir, 'project-config.json');
+  // agent-core Task #602: status_transition's own round-open now ALSO sweeps
+  // dispatches[]'s all-null entries via tools/lib/token-split-resolve.cjs —
+  // see tests/mcp-gitlab-report.test.sh's own identical override for why
+  // this must never scan this machine's real "~/.claude/projects" history.
+  process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
 
   // Mirrors server.cjs's own main(): load the project config exactly ONCE,
   // before any "tools/call" — context.cjs's getProjectConfig() throws if

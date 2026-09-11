@@ -217,12 +217,30 @@
 #                        itself creates does).
 #   --previous-tag      The release tag the previous release was cut at,
 #                        e.g. v1.9.0. Any git ref works; a tag is the normal
-#                        case.
+#                        case. MUST resolve to an ancestor of --release-ref —
+#                        checked locally (`git merge-base --is-ancestor`)
+#                        immediately after both refs resolve, and BEFORE the
+#                        first network call (#598, fix proposed in #594): a
+#                        stale local tag that does not actually point on the
+#                        release line silently widens the whole
+#                        reconciliation range to the tag's own true position
+#                        in history instead of refusing outright — measured
+#                        on the live v2.3.0 step-8 run, a stale local v2.2.1
+#                        turned a 23-commit range into 1973 commits and
+#                        produced ~470 false "merged but unmilestoned"
+#                        entries. On failure this refusal prints both
+#                        resolved SHAs (so the divergence is visible, not
+#                        merely asserted) and names the remedy verbatim:
+#                        `git fetch --tags --force` — a plain
+#                        `git fetch --prune` never updates an
+#                        already-existing local tag, so it is not a fix here.
 #   --release-ref       The upper end of the git range. Defaults to
 #                        --milestone's value, since a milestone's title always
 #                        matches its release tag (workflow.md §12) — pass this
 #                        explicitly only when reconciling before the tag
-#                        exists (e.g. against a release-branch tip).
+#                        exists (e.g. against a release-branch tip). See
+#                        --previous-tag above: this ref is the ancestry
+#                        preflight's other endpoint.
 #   --repo              Path to the git working copy to scan. Default: ".".
 #                        Every merged MR's landing commit must be present in
 #                        this repo's object database (fetch first if it is a
@@ -535,6 +553,24 @@ git -C "$REPO" rev-parse --verify --quiet "$PREV_TAG" >/dev/null \
   || { echo "ERROR: git ref '$PREV_TAG' (--previous-tag) not found in $REPO" >&2; exit 1; }
 git -C "$REPO" rev-parse --verify --quiet "$RELEASE_REF" >/dev/null \
   || { echo "ERROR: git ref '$RELEASE_REF' (--release-ref, defaults to --milestone) not found in $REPO" >&2; exit 1; }
+
+# Ancestry preflight (#598, fix proposed in #594) — deliberately placed here,
+# after both refs are confirmed to resolve and BEFORE the mktemp -d/
+# curl_auth() machinery below, so this refusal costs one local git call and
+# makes ZERO network calls. Range membership everywhere below this point is
+# derived by commit ancestry against $PREV_TAG (see enumerate_merged_mrs'
+# `merge-base --is-ancestor ... "$PREV_TAG"` calls); a $PREV_TAG that is not
+# actually on the release line does not fail those calls, it just answers
+# them against the wrong history, silently widening the whole range to
+# wherever the stale tag happens to sit — the live incident this preflight
+# closes (see --previous-tag's own Usage entry above for the measured
+# numbers).
+if ! git -C "$REPO" merge-base --is-ancestor "$PREV_TAG" "$RELEASE_REF" 2>/dev/null; then
+  PREV_TAG_SHA="$(git -C "$REPO" rev-parse "$PREV_TAG")"
+  RELEASE_REF_SHA="$(git -C "$REPO" rev-parse "$RELEASE_REF")"
+  echo "ERROR: --previous-tag '$PREV_TAG' ($PREV_TAG_SHA) is not an ancestor of --release-ref '$RELEASE_REF' ($RELEASE_REF_SHA) — this local '$PREV_TAG' tag is stale or points elsewhere, and reconciling against it would silently widen the whole range to wherever it actually sits in history; run 'git fetch --tags --force' and retry (a plain 'git fetch --prune' never updates an already-existing local tag, so it will not fix this)" >&2
+  exit 1
+fi
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT

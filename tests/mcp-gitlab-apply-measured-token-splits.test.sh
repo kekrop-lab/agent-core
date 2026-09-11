@@ -665,6 +665,15 @@ function startFakeGitlab(state) {
       }
       const rest = url.pathname.slice(prefix.length);
 
+      // GET /projects/:id -- agent-core Task #605's own PROJECT-DIRECTORY
+      // MEMBERSHIP CHECK reads this project's own canonical web_url before
+      // any mining happens; every e2e case below needs this route answered
+      // truthfully or the CLI refuses before it ever reaches its own logic.
+      if (rest === '' && req.method === 'GET') {
+        send(200, { id: 3, path_with_namespace: 'kekrop-lab/fake-project', web_url: `http://${req.headers.host}/kekrop-lab/fake-project` });
+        return;
+      }
+
       let m;
       if ((m = /^\/issues\/(\d+)\/notes$/.exec(rest)) && req.method === 'GET') {
         const iid = Number(m[1]);

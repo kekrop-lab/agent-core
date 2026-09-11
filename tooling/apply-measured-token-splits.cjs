@@ -310,6 +310,38 @@
 // as report-schema-normalize.cjs/remine-report-fields.cjs/
 // apply-token-split-averages.cjs; not wired into any CI job or role's
 // routine duties.
+//
+// PROJECT-DIRECTORY SPAN GUARD (agent-core Task #601, Issue #595 — auditing
+// the SAME bare-Task-iid cross-project join agent-core Task #600 fixed in
+// tools/lib/token-split-resolve.cjs, for every other tool that walks local
+// Claude Code session transcripts). PHASE 1's own `windowedByTaskSeq` match
+// (mergeWindowedContribution/classifyByWindow above) is keyed by bare Task
+// iid+seq, via mine-dispatch-tokens.cjs's own `--windows-file` -- unique
+// only WITHIN one GitLab project, exactly the premise #600 measured false
+// (agent-core Task #320 and kekrop-framework-back Task #320 both existing
+// on the SAME machine, at once, with overlapping numbering). This tool's
+// own REQUIRED, REPEATABLE --transcripts-dir already differs from
+// token-split-resolve.cjs's own PRE-#600 defect in one load-bearing way --
+// there is no default/automatic discovery of ~/.claude/projects anywhere in
+// this file (no os.homedir() call exists here), every directory scanned is
+// one an Architect explicitly named -- but an explicit argument alone does
+// not by itself rule out an operator naming a directory that genuinely
+// belongs to a DIFFERENT GitLab project than --project. distinctProject
+// DirsForWindowed() therefore reuses #600's own rule verbatim: a (task,
+// seq) match whose contributions trace back to more than one distinct
+// --transcripts-dir is never finalized from PHASE 1 -- it falls through to
+// PHASE 2 instead, deferring rather than pooling a pair of directories this
+// tool cannot tell "one project split across directories" apart from "two
+// different projects colliding on this iid".
+//
+// PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue #595) --
+// the residual gap the paragraph above admits and this Task closes: a
+// SINGLE --transcripts-dir belonging wholly to a DIFFERENT GitLab project
+// has span 1, so the guard above never compares it against anything and
+// never fires. main() now verifies every --transcripts-dir against
+// --project's own live web_url before any mining happens -- see
+// tools/lib/transcripts-dir-project-check.cjs's own header for the
+// verification mechanism and, just as important, what it does NOT prove.
 
 'use strict';
 
@@ -320,6 +352,9 @@ const { spawnSync } = require('child_process');
 
 const { createClient, GitlabTokenError } = require(path.join(__dirname, 'mcp-gitlab', 'gitlab.cjs'));
 const { listNotes } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'notes.cjs'));
+const { verifyTranscriptsDirsBelongToProject, describeTranscriptsDirEvidence } = require(
+  path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'transcripts-dir-project-check.cjs'),
+);
 const {
   findReportNote,
   TOKEN_FIELDS,
@@ -477,8 +512,18 @@ function buildWindowsFileObject(reportsByIid) {
  * across two sessions after a compaction). `tokens` is left uncomputed here
  * — see `finalizeWindowedMap` below, called once after every contribution
  * has been folded in, so a sum-in-progress is never read as a final value.
+ *
+ * Each provenance entry also carries its own `transcriptsDir` (agent-core
+ * Task #601, reusing Task #600's own rule verbatim). This match is keyed by
+ * bare Task iid (`w.task`, via `windowsFile`'s own `--windows-file` keying
+ * in `mine-dispatch-tokens.cjs`) — unique only WITHIN one GitLab project,
+ * exactly the premise #600 found false for `token-split-resolve.cjs`'s own
+ * pre-fix journal/transcript joins. `distinctProjectDirsForWindowed()` below
+ * is the caller's own hook to refuse a `(task, seq)` whose contributions
+ * trace back to more than one distinct `--transcripts-dir`, the identical
+ * "PROJECT-DIRECTORY SPAN" guard #600 added to that module's own steps 1/2.
  */
-function mergeWindowedContribution(map, w, sessionId) {
+function mergeWindowedContribution(map, w, sessionId, transcriptsDir) {
   const key = `${w.task}|${w.seq}`;
   if (!map.has(key)) {
     map.set(key, { values: { input: 0, output: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 0 }, provenance: [] });
@@ -489,7 +534,26 @@ function mergeWindowedContribution(map, w, sessionId) {
   acc.values.cache_read += w.cache_read;
   acc.values.cache_write += w.cache_write;
   acc.values.cache_write_1h += w.cache_write_1h;
-  acc.provenance.push({ sessionId, agentId: w.agentId });
+  acc.provenance.push({ sessionId, agentId: w.agentId, transcriptsDir });
+}
+
+/**
+ * PROJECT-DIRECTORY SPAN GUARD (agent-core Task #601/#600) — the Set of
+ * distinct `transcriptsDir` values a `windowedByTaskSeq` accumulator's own
+ * `provenance` traces back to. A `size` greater than 1 means this
+ * `(task, seq)`'s own bare-iid match cannot be trusted: exactly the shape
+ * two different GitLab projects' own transcripts coincidentally sharing a
+ * Task iid+seq would produce, indistinguishable from a single project's own
+ * transcripts legitimately split across directories (its own checkout path
+ * changed — see `backfill-dispatch-tokens.cjs`'s own "REPEATABLE
+ * --transcripts-dir" header section) without a stronger signal than the
+ * bare match itself. `classifyByWindow()` below refuses to finalize a
+ * decision from an accumulator whose `size` here is greater than 1 — the
+ * entry falls through to PHASE 2 (the unattributed-candidate joint match)
+ * instead, never silently pooled.
+ */
+function distinctProjectDirsForWindowed(acc) {
+  return new Set((acc && Array.isArray(acc.provenance) ? acc.provenance : []).map((p) => p.transcriptsDir));
 }
 
 /** Recomputes `tokens` as the sum of the four stored fields for every entry of `map`, in place. */
@@ -599,6 +663,17 @@ function classifyByWindow(report, iid, windowedByTaskSeq, allowOverwrite) {
     const key = `${iid}|${entry.seq}`;
     const windowed = windowedByTaskSeq.get(key);
     if (!windowed) {
+      pending.push({ iid, seq: entry.seq, entry, allowOverwrite: Boolean(allowOverwrite) });
+      continue;
+    }
+    // PROJECT-DIRECTORY SPAN GUARD (agent-core Task #601/#600) — see
+    // distinctProjectDirsForWindowed()'s own header. A windowed match whose
+    // own contributions trace back to more than one --transcripts-dir is
+    // never finalized here: it falls through to PHASE 2 instead, exactly
+    // like an entry with no windowed match at all, rather than trusting a
+    // bare Task-iid+seq join pooled across directories that may belong to
+    // different GitLab projects.
+    if (distinctProjectDirsForWindowed(windowed).size > 1) {
       pending.push({ iid, seq: entry.seq, entry, allowOverwrite: Boolean(allowOverwrite) });
       continue;
     }
@@ -1142,7 +1217,7 @@ function scanTranscripts(transcriptsDirs, windowsFilePath) {
       const sessionId = path.basename(sessionPath, '.jsonl');
       sessionsScanned += 1;
       const mined = mineSessionAll(sessionPath, windowsFilePath);
-      for (const w of mined.windowed || []) mergeWindowedContribution(windowedByTaskSeq, w, sessionId);
+      for (const w of mined.windowed || []) mergeWindowedContribution(windowedByTaskSeq, w, sessionId, transcriptsDir);
       unbucketedTotal += mined.unbucketed || 0;
       for (const o of mined.overlaps || []) overlaps.push({ ...o, session: sessionId });
 
@@ -1306,6 +1381,37 @@ async function main() {
     process.exit(1);
   }
 
+  // PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue #595 —
+  // the residual gap this file's own "CROSS-PROJECT SAFETY" header section
+  // named but left open: a SINGLE --transcripts-dir belonging wholly to a
+  // DIFFERENT GitLab project has span 1, so the PROJECT-DIRECTORY SPAN GUARD
+  // above never fires against it). Read the project's OWN canonical
+  // web_url live, then verify every --transcripts-dir against it BEFORE any
+  // mining happens — see tools/lib/transcripts-dir-project-check.cjs's own
+  // header for what this can and cannot prove.
+  let expectedProjectWebUrl;
+  try {
+    const projectRes = await client.rest({ method: 'GET', path: `/projects/${args.project}` });
+    expectedProjectWebUrl = projectRes && projectRes.json && projectRes.json.web_url;
+    if (!expectedProjectWebUrl) throw new Error('GET /projects/:id returned no web_url');
+  } catch (e) {
+    process.stderr.write(`ERROR: could not resolve --project's own canonical web_url: ${e.message}\n`);
+    process.exit(1);
+  }
+  const dirCheck = verifyTranscriptsDirsBelongToProject(args.transcriptsDirs, expectedProjectWebUrl);
+  if (!dirCheck.ok) {
+    process.stderr.write(
+      `ERROR: --transcripts-dir ${dirCheck.dir} carries GitLab MCP tool-result evidence of a DIFFERENT ` +
+        `project (${dirCheck.foreignPrefix}), not --project's own (${dirCheck.expectedPrefix}) — refusing ` +
+        `to mine it. Evidence found: ${dirCheck.foreignUrl}\n`,
+    );
+    process.exit(1);
+  }
+  // Blocker 1, reviewer round 1 (MR !647): a zero-evidence directory must
+  // never be indistinguishable, in this tool's own output, from one
+  // genuinely cross-checked against live GitLab evidence.
+  for (const line of describeTranscriptsDirEvidence(dirCheck.evidenceByDir)) process.stderr.write(line + '\n');
+
   const reportsByIid = new Map();
   const results = [];
 
@@ -1437,6 +1543,7 @@ if (require.main === module) {
     buildWindowsForReport,
     buildWindowsFileObject,
     mergeWindowedContribution,
+    distinctProjectDirsForWindowed,
     finalizeWindowedMap,
     intervalsOverlap,
     candidateKey,

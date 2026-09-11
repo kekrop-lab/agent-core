@@ -669,6 +669,31 @@ milestone-reconcile-adoption-state-test:
   script:
     - sh tests/milestone-reconcile-adoption-state.test.sh
 
+# milestone-reconcile-ancestry-test (#598, fix proposed in #594) — runs the
+# regression oracle for tooling/milestone-reconcile.sh's own local ancestry
+# preflight (a stale --previous-tag silently widening the whole
+# reconciliation range, and doing so BEFORE the first network call —
+# tests/milestone-reconcile-ancestry.test.sh). Modeled directly on
+# milestone-reconcile-adoption-state-test just above: same real script under
+# a real `sh` subprocess, same stub-curl-on-PATH technique, same reasons (no
+# token, no network, no real GitLab call). UNLIKE that sibling job, this
+# test's own fixture is a real scratch git repository (`git init` under
+# `mktemp -d`), since the assertion under test IS commit ancestry — `git` is
+# already present on `agent-core-ci:1` (Dockerfile.ci) alongside
+# `bash`/`nodejs`, so no image rebuild is needed.
+milestone-reconcile-ancestry-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/milestone-reconcile-ancestry.test.sh
+
 # check-status-transitions-test (#240) — runs the table-driven oracle for
 # tooling/check-status-transitions.cjs (tests/check-status-transitions.test.sh,
 # added by #233, the mechanical checker that reads a Task's
@@ -856,6 +881,37 @@ dispatch-token-journal-test:
   script:
     - sh tests/dispatch-token-journal.test.sh
 
+# transcript-message-cache-test (agent-core Task #602) — runs the
+# table-driven oracle for tooling/transcript-message-cache.cjs (tests/
+# transcript-message-cache.test.sh, added by #602, the incremental,
+# append-only sub-agent-transcript reader behind the all-null dispatches[]
+# sweep) on every merge-request pipeline, so the oracle actually burns
+# rather than sitting unexecuted — same rationale as mine-dispatch-
+# tokens-test above, modeled on it directly. This is the repository's OWN
+# test file, at the repository root, not a vendored artifact — every
+# transcript/cache file it exercises lives under its own scratch WORK_DIR,
+# never tests/fixtures/ and never this machine's own real
+# ~/.claude/projects. It cross-checks bucketAgentMessagesCached() against a
+# REAL, uncached bucketAgentMessages() call from tooling/mine-dispatch-
+# tokens.cjs over the identical fixture, and dedupMessages() against the
+# module's own incremental reader. Needs Node — already present on
+# `agent-core-ci:1`, the same image mine-dispatch-tokens-test also runs on,
+# no per-job `apk add` needed. Self-contained: no token, no network, no
+# GitLab API call. `git` is NOT installed: like its siblings above, this
+# oracle makes no scratch git repository of its own.
+transcript-message-cache-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/transcript-message-cache.test.sh
+
 # subagent-token-journal-hook-test (#539) — runs the oracle for
 # tooling/hooks/subagent-token-journal.cjs (tests/
 # subagent-token-journal-hook.test.sh, added by #539, the `SubagentStop`
@@ -922,6 +978,32 @@ backfill-dispatch-tokens-test:
       - tests/.markers/
   script:
     - sh tests/backfill-dispatch-tokens.test.sh
+
+# backfill-dispatch-tokens-live-project-check-test (agent-core Task #605,
+# Issue #595) — runs tests/backfill-dispatch-tokens-live-project-check.test.sh,
+# the LIVE-mode-only counterpart to backfill-dispatch-tokens-test above:
+# proves backfill-dispatch-tokens.cjs's own PROJECT-DIRECTORY MEMBERSHIP
+# CHECK actually gates its real CLI entry point when --host/--project are
+# given, using a fake local HTTP server (no real network, no real token).
+# Split into its own file and job rather than folded into
+# backfill-dispatch-tokens-test on purpose: that file's own header states,
+# and its own suite proves, that every case there runs OFFLINE mode only —
+# an invariant this Task must not disturb. Same image as
+# backfill-dispatch-tokens-test (Node already present, no per-job `apk add`
+# needed); `git` is NOT installed and not needed — like its sibling, this
+# oracle makes no scratch git repository of its own.
+backfill-dispatch-tokens-live-project-check-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/backfill-dispatch-tokens-live-project-check.test.sh
 
 # report-schema-normalize-test (#416) — runs the table-driven oracle for
 # tooling/report-schema-normalize.cjs (tests/report-schema-normalize.test.sh,
@@ -2112,7 +2194,7 @@ push-credential-guard-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.2.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.3.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

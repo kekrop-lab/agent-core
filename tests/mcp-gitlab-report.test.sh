@@ -433,6 +433,18 @@ function labelsFor(taskIid) {
 // to false the moment it fires, so it never leaks into a later case.
 let failNextLabelPatch = false;
 
+// Task #604: report_finalize's own close-time backfill now issues
+// add_spent_time POSTs too (tools/lib/close-time-backfill.cjs) — this stub
+// must answer that endpoint the same way tests/mcp-gitlab-status.test.sh's
+// own stub already does for handoff_signal's #568 write. spentTimeCalls
+// logs every POST this stub actually received ({iid, duration, summary}),
+// so a case can assert on the summary text (role + attribution wording),
+// never only on the resulting dispatches[] shape. failAddSpentTimeForIid
+// lets one case force the POST itself to fail, to exercise the "failed,
+// label/finalize unaffected" path without a real network blip.
+const spentTimeCalls = [];
+const failAddSpentTimeForIid = new Set();
+
 // Task #477: report_finalize now mines route/timing/review/qa/pipelines/code
 // itself, directly from GitLab -- this stub must therefore also answer
 // resource_label_events, MR discussions, the pipelines list + per-id
@@ -561,6 +573,21 @@ const server = http.createServer((req, res) => {
       const to = url.searchParams.get('to');
       const cmp = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
       send(200, cmp);
+      return;
+    }
+
+    // Task #604: close-time backfill's own add_spent_time POST — matched
+    // BEFORE issueMatch below so its own end-anchored `$` regex never
+    // swallows this longer path.
+    const spentTimeMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)/add_spent_time$'));
+    if (spentTimeMatch && req.method === 'POST') {
+      const iid = Number(spentTimeMatch[1]);
+      spentTimeCalls.push({ iid, duration: parsedBody.duration, summary: parsedBody.summary });
+      if (failAddSpentTimeForIid.has(iid)) {
+        send(500, { message: 'stub-simulated transient failure (Task #604, add_spent_time)' });
+        return;
+      }
+      send(201, { time_estimate: 0, total_time_spent: 99999, human_time_estimate: null, human_total_time_spent: '~' });
       return;
     }
 
@@ -2522,6 +2549,22 @@ async function main() {
   // draft must actually have flipped — the sweep proceeds TO finalization,
   // it does not merely close the window and stop.
   assertTrue('sweep-one-draft-false', sweepOneParsed.report.draft === false, JSON.stringify(sweepOneParsed.report));
+  // Reviewer-caught (MR !646 round 1): a window the sweep ITSELF just closed
+  // carries a GUESSED upper bound (finalizeUpperBound: true), never a
+  // confirmed handoff — close-time backfill (Task #604) must NEVER treat it
+  // as a candidate, no matter that it now carries a real "ended" value.
+  assertTrue('sweep-one-not-time-logged', sweepOneEntry.timeLogged === undefined, JSON.stringify(sweepOneEntry));
+  assertTrue(
+    'sweep-one-close-time-backfill-not-attempted',
+    sweepOneParsed.closeTimeBackfill.attempted === false && sweepOneParsed.closeTimeBackfill.backfilledSeqs.length === 0,
+    JSON.stringify(sweepOneParsed.closeTimeBackfill),
+  );
+  assertTrue(
+    'sweep-one-close-time-backfill-names-guessed-bound',
+    sweepOneParsed.closeTimeBackfill.windows.some((w) => w.seq === 1 && w.guessedBound === true && w.attempted === false),
+    JSON.stringify(sweepOneParsed.closeTimeBackfill),
+  );
+  assertEq('sweep-one-no-add-spent-time-post', spentTimeCalls.filter((c) => c.iid === SWEEP_ONE_TASK_IID).length, 0);
 
   // ---- Case 22b: several open windows -> all bounded; an ALREADY-closed
   // entry in the SAME report is left completely untouched (no autoClosed,
@@ -2590,6 +2633,26 @@ async function main() {
     sweepManySeq2.finalizeUpperBound === undefined,
     JSON.stringify(sweepManySeq2),
   );
+  // Reviewer-caught (MR !646 round 1), same shape as Case 22a above but
+  // mixed with a GENUINELY measurable window in the SAME report: seq1/seq3
+  // are both GUESSED bounds from the sweep — never close-time-backfill
+  // candidates — while seq2 was already a REAL, non-guessed close (no
+  // autoClosed/finalizeUpperBound at all) and IS a genuine candidate.
+  assertTrue('sweep-many-seq1-not-time-logged', sweepManySeq1.timeLogged === undefined, JSON.stringify(sweepManySeq1));
+  assertTrue('sweep-many-seq3-not-time-logged', sweepManySeq3.timeLogged === undefined, JSON.stringify(sweepManySeq3));
+  assertEq('sweep-many-seq2-time-logged-seconds', sweepManySeq2.timeLogged && sweepManySeq2.timeLogged.seconds, 300);
+  assertEq(
+    'sweep-many-close-time-backfill-only-seq2',
+    JSON.stringify(sweepManyParsed.closeTimeBackfill.backfilledSeqs),
+    JSON.stringify([2]),
+  );
+  assertTrue(
+    'sweep-many-close-time-backfill-names-both-guessed-bounds',
+    sweepManyParsed.closeTimeBackfill.windows.some((w) => w.seq === 1 && w.guessedBound === true) &&
+      sweepManyParsed.closeTimeBackfill.windows.some((w) => w.seq === 3 && w.guessedBound === true),
+    JSON.stringify(sweepManyParsed.closeTimeBackfill),
+  );
+  assertEq('sweep-many-exactly-one-add-spent-time-post', spentTimeCalls.filter((c) => c.iid === SWEEP_MANY_TASK_IID).length, 1);
 
   // ---- Case 22c (addendum, agent-core Task #75's own draft report shape):
   // a genuinely LEGACY-shaped entry — "model" a bare string rather than
@@ -2909,6 +2972,208 @@ async function main() {
   const orphanNotesAtEnd = notesFor(ORPHAN_TASK_IID).filter((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
   assertEq('orphan-exactly-one-note-at-end', orphanNotesAtEnd.length, 1);
 
+  // ===== Case 23 (agent-core Task #604): report_finalize's own close-time
+  // backfill of every CLOSED dispatches[] window (any role) still carrying
+  // no "timeLogged" marker, written under the calling identity (this test's
+  // own stub-architect PAT) — the case #603's own handoff_signal backfill
+  // can never reach (a role's LAST dispatch, with no later signal ever
+  // coming). Driven against synthetic injected reports, same technique as
+  // Case 22/22c above, since a pre-marked or pre-locked entry cannot be
+  // produced through report_append_dispatch's own validation.
+
+  // ---- 23a: two fresh, unmarked, CLOSED windows (different roles) -> both
+  // backfilled, each its own add_spent_time POST, each marked.
+  const BACKFILL_FRESH_TASK_IID = 80;
+  injectDraftReport(BACKFILL_FRESH_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T01:00:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+    {
+      seq: 2, role: 'reviewer', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T02:00:00.000Z', ended: '2026-02-01T02:00:10.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+  ]);
+  const backfillFreshRes = await reportFinalize.handler({
+    taskIid: BACKFILL_FRESH_TASK_IID,
+    mr: 90080,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue('backfill-fresh-finalize-ok', backfillFreshRes.isError === false, JSON.stringify(backfillFreshRes));
+  const backfillFreshParsed = JSON.parse(backfillFreshRes.content[0].text);
+  assertEq(
+    'backfill-fresh-backfilled-seqs',
+    JSON.stringify(backfillFreshParsed.closeTimeBackfill.backfilledSeqs.slice().sort()),
+    JSON.stringify([1, 2]),
+  );
+  const backfillFreshSeq1 = backfillFreshParsed.report.dispatches.find((d) => d.seq === 1);
+  const backfillFreshSeq2 = backfillFreshParsed.report.dispatches.find((d) => d.seq === 2);
+  assertEq('backfill-fresh-seq1-seconds', backfillFreshSeq1.timeLogged && backfillFreshSeq1.timeLogged.seconds, 3600);
+  assertEq('backfill-fresh-seq2-seconds', backfillFreshSeq2.timeLogged && backfillFreshSeq2.timeLogged.seconds, 10);
+  assertTrue('backfill-fresh-seq1-no-pending', backfillFreshSeq1.timeLoggedPending === undefined, JSON.stringify(backfillFreshSeq1));
+  const backfillFreshPosts = spentTimeCalls.filter((c) => c.iid === BACKFILL_FRESH_TASK_IID);
+  assertEq('backfill-fresh-post-count', backfillFreshPosts.length, 2);
+  const backfillFreshCoderPost = backfillFreshPosts.find((c) => c.duration === '3600s');
+  assertTrue(
+    'backfill-fresh-summary-names-real-role-and-architect-attribution',
+    Boolean(backfillFreshCoderPost) &&
+      /coder/.test(backfillFreshCoderPost.summary) &&
+      /Architect/.test(backfillFreshCoderPost.summary),
+    JSON.stringify(backfillFreshPosts),
+  );
+  // The closing report itself restates what the figure means (Task #604's
+  // own "restated in the closing report" requirement) — a fixed, automatic
+  // paragraph, never something the caller had to ask for.
+  const backfillFreshNote = notesFor(String(BACKFILL_FRESH_TASK_IID)).find((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertTrue(
+    'backfill-fresh-note-restates-time-spent-meaning',
+    Boolean(backfillFreshNote) && /Time spent:/.test(backfillFreshNote.body) && /wall clock/i.test(backfillFreshNote.body),
+    JSON.stringify(backfillFreshNote),
+  );
+
+  // ---- 23b: every window already carries "timeLogged" -> no candidate, no
+  // add_spent_time call at all.
+  const BACKFILL_ALL_MARKED_TASK_IID = 81;
+  injectDraftReport(BACKFILL_ALL_MARKED_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+      timeLogged: { seconds: 300, at: '2026-02-01T00:05:01.000Z' },
+    },
+  ]);
+  const backfillAllMarkedRes = await reportFinalize.handler({
+    taskIid: BACKFILL_ALL_MARKED_TASK_IID,
+    mr: 90081,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue('backfill-all-marked-finalize-ok', backfillAllMarkedRes.isError === false, JSON.stringify(backfillAllMarkedRes));
+  const backfillAllMarkedParsed = JSON.parse(backfillAllMarkedRes.content[0].text);
+  assertTrue(
+    'backfill-all-marked-not-attempted',
+    backfillAllMarkedParsed.closeTimeBackfill.attempted === false &&
+      backfillAllMarkedParsed.closeTimeBackfill.backfilledSeqs.length === 0,
+    JSON.stringify(backfillAllMarkedParsed.closeTimeBackfill),
+  );
+  assertEq(
+    'backfill-all-marked-no-post',
+    spentTimeCalls.filter((c) => c.iid === BACKFILL_ALL_MARKED_TASK_IID).length,
+    0,
+  );
+  const backfillAllMarkedSeq1 = backfillAllMarkedParsed.report.dispatches.find((d) => d.seq === 1);
+  assertEq('backfill-all-marked-untouched-at', backfillAllMarkedSeq1.timeLogged.at, '2026-02-01T00:05:01.000Z');
+
+  // ---- 23c: a window already LOCKED (timeLoggedPending, no timeLogged) —
+  // the exact state an earlier, INTERRUPTED close attempt leaves behind
+  // (this Task's own crash-recovery requirement). Recovered by promoting
+  // the existing lock's own already-known "seconds", never by a new POST.
+  const BACKFILL_PENDING_TASK_IID = 82;
+  injectDraftReport(BACKFILL_PENDING_TASK_IID, [
+    {
+      seq: 1, role: 'qa', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:00:42.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+      timeLoggedPending: { seconds: 42, at: '2026-02-01T00:00:43.000Z' },
+    },
+  ]);
+  const backfillPendingRes = await reportFinalize.handler({
+    taskIid: BACKFILL_PENDING_TASK_IID,
+    mr: 90082,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue('backfill-pending-finalize-ok', backfillPendingRes.isError === false, JSON.stringify(backfillPendingRes));
+  const backfillPendingParsed = JSON.parse(backfillPendingRes.content[0].text);
+  assertEq(
+    'backfill-pending-recovered-no-new-post',
+    spentTimeCalls.filter((c) => c.iid === BACKFILL_PENDING_TASK_IID).length,
+    0,
+  );
+  const backfillPendingSeq1 = backfillPendingParsed.report.dispatches.find((d) => d.seq === 1);
+  assertTrue(
+    'backfill-pending-promoted-using-locked-seconds',
+    backfillPendingSeq1.timeLogged && backfillPendingSeq1.timeLogged.seconds === 42 && backfillPendingSeq1.timeLoggedPending === undefined,
+    JSON.stringify(backfillPendingSeq1),
+  );
+  assertEq('backfill-pending-backfilled-seqs', JSON.stringify(backfillPendingParsed.closeTimeBackfill.backfilledSeqs), JSON.stringify([1]));
+
+  // ---- 23d: a mix — one already-marked, one fresh unmarked — only the
+  // fresh one is a candidate; the marked one is left completely untouched.
+  const BACKFILL_MIXED_TASK_IID = 83;
+  injectDraftReport(BACKFILL_MIXED_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+      timeLogged: { seconds: 300, at: '2026-02-01T00:05:01.000Z' },
+    },
+    {
+      seq: 2, role: 'coder', kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T01:00:00.000Z', ended: '2026-02-01T01:00:20.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+  ]);
+  const backfillMixedRes = await reportFinalize.handler({
+    taskIid: BACKFILL_MIXED_TASK_IID,
+    mr: 90083,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue('backfill-mixed-finalize-ok', backfillMixedRes.isError === false, JSON.stringify(backfillMixedRes));
+  const backfillMixedParsed = JSON.parse(backfillMixedRes.content[0].text);
+  assertEq('backfill-mixed-backfilled-seqs', JSON.stringify(backfillMixedParsed.closeTimeBackfill.backfilledSeqs), JSON.stringify([2]));
+  assertEq('backfill-mixed-post-count', spentTimeCalls.filter((c) => c.iid === BACKFILL_MIXED_TASK_IID).length, 1);
+  const backfillMixedSeq1 = backfillMixedParsed.report.dispatches.find((d) => d.seq === 1);
+  assertEq('backfill-mixed-seq1-untouched-at', backfillMixedSeq1.timeLogged.at, '2026-02-01T00:05:01.000Z');
+
+  // ---- 23e: the add_spent_time POST itself fails — finalize still
+  // succeeds (never turned into a refused call over a metric it could not
+  // write), the window stays unmarked (safe to retry at a later close
+  // attempt), and the failure is named in closeTimeBackfill's own "windows".
+  const BACKFILL_FAILED_POST_TASK_IID = 84;
+  failAddSpentTimeForIid.add(BACKFILL_FAILED_POST_TASK_IID);
+  injectDraftReport(BACKFILL_FAILED_POST_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:10:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+  ]);
+  const backfillFailedRes = await reportFinalize.handler({
+    taskIid: BACKFILL_FAILED_POST_TASK_IID,
+    mr: 90084,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'] },
+  });
+  assertTrue('backfill-failed-post-finalize-still-ok', backfillFailedRes.isError === false, JSON.stringify(backfillFailedRes));
+  const backfillFailedParsed = JSON.parse(backfillFailedRes.content[0].text);
+  assertTrue(
+    'backfill-failed-post-draft-false',
+    backfillFailedParsed.report.draft === false,
+    JSON.stringify(backfillFailedParsed.report),
+  );
+  const backfillFailedSeq1 = backfillFailedParsed.report.dispatches.find((d) => d.seq === 1);
+  assertTrue(
+    'backfill-failed-post-entry-left-unmarked',
+    backfillFailedSeq1.timeLogged === undefined && backfillFailedSeq1.timeLoggedPending === undefined,
+    JSON.stringify(backfillFailedSeq1),
+  );
+  assertTrue(
+    'backfill-failed-post-window-reports-failure',
+    backfillFailedParsed.closeTimeBackfill.windows.some((w) => w.seq === 1 && w.failed === true),
+    JSON.stringify(backfillFailedParsed.closeTimeBackfill),
+  );
+  failAddSpentTimeForIid.delete(BACKFILL_FAILED_POST_TASK_IID);
+
   server.close();
 
   if (failCount > 0) {
@@ -2944,7 +3209,18 @@ async function main() {
       'draft rather than refusing — same note id, dispatches[] preserved, branch/issue refreshed to the ' +
       'redo\'s own values, observably marked "reused": true — while still refusing outright once a report is ' +
       'genuinely FINALIZED, proven end-to-end against the exact orphan-creating sequence #510 measured 24 ' +
-      'times group-wide (open, dispatch, "crash", redo, finish, finalize — exactly one note throughout)\n',
+      'times group-wide (open, dispatch, "crash", redo, finish, finalize — exactly one note throughout), and ' +
+      'report_finalize\'s own close-time backfill (agent-core Task #604) of every genuinely MEASURABLE ' +
+      'dispatches[] window (any role) still carrying no "timeLogged" marker — a fresh window POSTed and marked with the real role ' +
+      'and an Architect-attribution reason named in its own add_spent_time summary, a Task with every window ' +
+      'already marked making no call at all, a timeLoggedPending lock from an interrupted earlier close ' +
+      'attempt recovered by promotion alone (never a new POST), a marked/unmarked mix leaving the marked ' +
+      'entry untouched, a failed POST leaving finalize itself unaffected and the window safely unmarked, and ' +
+      'the closing report itself automatically restating what the time figure means; plus (MR !646 round 1, ' +
+      'Reviewer-caught) close-time backfill NEVER treats a window the open-window sweep itself just closed as ' +
+      'a candidate, whether it is the sole window on the report or sits alongside a genuinely closed sibling in ' +
+      'the same one — a GUESSED upper bound (finalizeUpperBound) is never a confirmed handoff, and is named, ' +
+      'never silently dropped, in closeTimeBackfill\'s own "windows" as "guessedBound": true\n',
   );
 }
 

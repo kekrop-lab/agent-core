@@ -416,6 +416,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: milestone-reconcile-adoption.sh state-parsing cases passed (live lowercase vocabulary classifies correctly [#403 regression], iid/state parity mismatch refuses loudly, a genuinely empty milestone reports OK honestly, a multi-paragraph adoptionEntryText counts as one entry not several [#403 rework r1 regression], an embedded '#NNN: ' cross-reference inside adoptionEntryText never falsely trips the internal consistency assert [#403 rework r2 regression], equal counts over unequal heading-anchor sets is caught and blocks [#404 regression])"
   },
   {
+    "job": "milestone-reconcile-ancestry-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/milestone-reconcile-ancestry.test.sh"
+    ],
+    "successSignature": "OK: milestone-reconcile.sh's local ancestry preflight refuses a non-ancestor --previous-tag before any network call, naming both resolved SHAs and the 'git fetch --tags --force' remedy [#594], and an ordinary ancestor tag still reaches the first network call [#598]"
+  },
+  {
     "job": "check-status-transitions-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -493,6 +504,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all backfill-dispatch-tokens.cjs table-driven cases passed"
   },
   {
+    "job": "backfill-dispatch-tokens-live-project-check-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/backfill-dispatch-tokens-live-project-check.test.sh"
+    ],
+    "successSignature": "OK: backfill-dispatch-tokens.cjs LIVE mode refuses a wholly-foreign --transcripts-dir before ever listing a single Task from GitLab (agent-core Task #605)"
+  },
+  {
     "job": "dispatch-token-journal-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -502,6 +524,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/dispatch-token-journal.test.sh"
     ],
     "successSignature": "OK: tooling/dispatch-token-journal.cjs — journalPathForTranscript, parseDispatchLabel, mineTranscriptUsage (cross-checked against mine-dispatch-tokens.cjs), buildJournalEntry, appendJournalLine/readJournalEntries round-trip and malformed-line tolerance, deriveRoundUsage (first-stop passthrough, second-stop delta, a real measured five-stop sequence summing back to its own last cumulative total, and a decrease clamped at zero), and every documented error case all verified"
+  },
+  {
+    "job": "transcript-message-cache-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/transcript-message-cache.test.sh"
+    ],
+    "successSignature": "OK: tooling/transcript-message-cache.cjs — cold read (one real open) vs. warm read (zero opens, identical answer), ten consecutive sweeps byte-identical to one, appends interleaved with reads matching one cold full read at the end (including a checkpoint-then-final message.id overwrite, never a sum), a partial trailing line withheld until it grows a real newline, a shrunk/truncated file forcing a full re-read rather than a stale offset, a deleted sidecar cache costing a real re-open but never changing the answer, bucketAgentMessagesCached() agreeing byte-for-byte with mine-dispatch-tokens.cjs's own uncached bucketAgentMessages(), and a genuinely missing transcript throwing rather than guessing"
   },
   {
     "job": "subagent-token-journal-hook-test",
@@ -1358,7 +1391,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing
@@ -1704,3 +1737,40 @@ coordinate values themselves are recorded here, per this file's own "no process 
   unit level (`tests/mcp-gitlab-report-guard.test.sh`) and, together with the pid-paired timestamped
   supervisor-log lines gap 1/2 above prove, at the process level
   (`tests/mcp-gitlab-supervisor.test.sh`).
+
+## 11. Time tracking — what GitLab's own `timeSpent` means here (agent-core Task #604)
+
+Not a `workflow.md`-mapped section — a project-side definition, not vendored process. Recorded here so a
+reader looking at this project's own `timeSpent`/timelog figures on a Task (`glab`/the GitLab UI, or
+`report_get`'s own mined `timing`) finds the definition where they meet the number, not only in
+`core/task-close.md`'s own `dispatches[]` entry documentation or in `tooling/mcp-gitlab/`'s source.
+
+* **The figure is wall clock, never execution time.** Every second GitLab's own time tracking records for
+  a Task on this project comes from one or more `dispatches[]` window spans — a role's own `started` to
+  its `ended` (the moment of its handoff, or, for the one exception below, the moment the Task was
+  closed). That span is measured start-to-finish: **queue time and any parked interval
+  (`status::awaiting-answer`) are included**, never subtracted out. A round that sat queued for an hour
+  before a sub-session actually started working reads as an hour of "time spent" the same as an hour of
+  genuine work — this is a measurement of elapsed wall clock, not of effort, and the two can differ by a
+  lot on a real Task here.
+* **Who writes it, and under which identity.** Ordinarily, the executing role's own `handoff_signal` call
+  writes the timelog for its own window(s), under that role's own GitLab identity (§7's "Agent
+  identities") — every `add_spent_time` POST is attributed to whichever PAT actually made the call. **One
+  confirmed, deliberate exception:** a role whose LAST dispatch on a Task died, with no later round ever
+  opened to backfill it, is caught at Task close instead — `report_finalize`'s own close-time backfill
+  writes that window under the ARCHITECT's own identity (the calling MCP process's own PAT — this tool is
+  Architect-only, so no other identity is ever involved), because GitLab attributes a timelog to the
+  authenticated caller and no other identity is available to make that call at close time. The real
+  executing role is never lost — it stays on the `dispatches[]` entry itself and is restated, in plain
+  words, in that one timelog's own `summary` — but GitLab's own per-person time breakdown is wrong for
+  that one entry as a direct, accepted consequence: the Task's TOTAL `timeSpent` becomes correct at the
+  cost of one mislabeled contributor line. This trade is stated here rather than hidden.
+* **The Architect's own time is the one named, accepted gap.** No tool on this project writes a timelog
+  for the Architect's own working time, and none is derived from status-transition wall clock as a stand-in
+  for it — that gap is tracked on this project's own parent Issue for this Task family, not invented a
+  number here.
+* **Idempotency, so re-closing (or a retried close) never double-counts.** Every window this project ever
+  logs — by its own role's signal or by the close-time backfill above — carries a `timeLogged` marker
+  (`core/task-close.md`'s own documentation of the two-phase `timeLoggedPending`/`timeLogged` lock) the
+  instant its `add_spent_time` POST is known to have landed. A Task whose every window is already marked
+  makes no further spend call at all, at any later close attempt.

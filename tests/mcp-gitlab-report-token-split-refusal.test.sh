@@ -187,6 +187,7 @@ function loadTool(fileName) {
 
 const reportOpen = loadTool('report-open.cjs');
 const reportAppendDispatch = loadTool('report-append-dispatch.cjs');
+const reportPatchDispatch = loadTool('report-patch-dispatch.cjs');
 const reportFinalize = loadTool('report-finalize.cjs');
 const reportGet = loadTool('report-get.cjs');
 const { renderReportComment } = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
@@ -530,6 +531,16 @@ async function main() {
   const t2AgentId = 'agentt2';
   writeSession(t2SessionName, t2AgentId, t2, 'coder', 'do the thing');
   const t2Files = writeSubagentTranscript(t2SessionName, t2AgentId, t2Usage);
+  // MR !645 rework round 1 (Reviewer-caught): the disciplined shape closes
+  // a round explicitly the instant its dispatch returns — an entry still
+  // carrying "ended: null" is a genuinely IN-PROGRESS window and is no
+  // longer a usable bucketing target at all (tools/lib/window-usability.cjs's
+  // own isUsableWindow, now applied inside token-split-resolve.cjs's own
+  // Step 0.5/Step 2). This case is about the JOURNAL/TRANSCRIPT resolution
+  // itself, not about that guard, so it closes the round first, the same as
+  // production always should.
+  const t2Close = await reportPatchDispatch.handler({ taskIid: t2, seq: 1, patch: { close: true } });
+  assertTrue('setup-close-' + t2, t2Close.isError === false, JSON.stringify(t2Close));
   const r2 = await reportFinalize.handler(finalizeArgs(t2));
   assertTrue('case2-finalize-ok', r2.isError === false, JSON.stringify(r2));
   const t2After = JSON.parse((await reportGet.handler({ taskIid: t2 })).content[0].text).report;
@@ -964,6 +975,17 @@ async function main() {
       agent_transcript_path: path.join(projDir, 'session-t13', 'subagents', 'agent-' + t13AgentId + '.jsonl'),
     });
   }
+  // MR !645 rework round 1 (Reviewer-caught): rounds 1/2 were already closed
+  // by round-2/round-3's own auto-close (report_append_dispatch's own
+  // "AUTO-CLOSES ANY DISPATCH WINDOW STILL OPEN" — see that file's header);
+  // round 3 is the LAST one appended and nothing ever closes it. An entry
+  // still carrying "ended: null" is a genuinely IN-PROGRESS window and is no
+  // longer a usable bucketing target (tools/lib/window-usability.cjs's own
+  // isUsableWindow, now applied inside Step 0.5/Step 2) — this case is about
+  // per-round TIME-windowed attribution, not that guard, so it closes round
+  // 3 explicitly, the same as production always should.
+  const t13Close = await reportPatchDispatch.handler({ taskIid: t13, seq: 3, patch: { close: true } });
+  assertTrue('setup-close-' + t13, t13Close.isError === false, JSON.stringify(t13Close));
   const r13 = await reportFinalize.handler(finalizeArgs(t13));
   assertTrue('case13-finalize-ok', r13.isError === false, JSON.stringify(r13));
   const t13After = JSON.parse((await reportGet.handler({ taskIid: t13 })).content[0].text).report;

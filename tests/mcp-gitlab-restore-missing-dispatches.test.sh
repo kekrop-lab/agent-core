@@ -76,6 +76,25 @@ cat > "$MINING_FAILURE_DIR/session-fail.jsonl" <<'EOS'
 EOS
 mkdir -p "$MINING_FAILURE_DIR/session-fail/subagents/agent-zzz1.jsonl"
 
+# A wholly-foreign local project directory (agent-core Task #605, Issue
+# #595): its own session carries a genuine, plausible attributed dispatch
+# for a Task iid this test's own e2e restores below (so a run that skipped
+# the new PROJECT-DIRECTORY MEMBERSHIP CHECK would silently accept it), PLUS
+# a genuine GitLab MCP tool_result carrying a DIFFERENT project's own
+# web_url -- exactly the evidence tools/lib/transcripts-dir-project-check.cjs
+# looks for. Proves the new check is the thing rejecting it, not a
+# coincidental absence of any candidate.
+FOREIGN_DIR="$WORK_DIR/transcripts-foreign"
+mkdir -p "$FOREIGN_DIR/session-foreign/subagents"
+cat > "$FOREIGN_DIR/session-foreign.jsonl" <<'EOS'
+{"parentUuid":"p1","isSidechain":false,"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>foreign007</task-id>\n<tool-use-id>toolu_x</tool-use-id>\n<status>completed</status>\n<summary>Agent \"coder · #7000 · foreign dispatch, would-be plausible\" finished</summary>\n<note>fixture note</note>\n</task-notification>"},"uuid":"u1","timestamp":"2026-09-11T09:00:00.000Z","sessionId":"session-foreign"}
+{"parentUuid":"u1","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_y","name":"mcp__mcp-gitlab-coder__mr_get","input":{}}]},"uuid":"u1b","timestamp":"2026-09-11T09:00:00.700Z","sessionId":"session-foreign"}
+{"parentUuid":"u1b","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_y","type":"tool_result","content":[{"type":"text","text":"{\"id\":999,\"iid\":999,\"web_url\":\"http://127.0.0.1:1/kekrop-lab/other-project/-/merge_requests/999\"}"}]}]},"uuid":"u2","timestamp":"2026-09-11T09:00:01.000Z","sessionId":"session-foreign"}
+EOS
+cat > "$FOREIGN_DIR/session-foreign/subagents/agent-foreign007.jsonl" <<'EOS'
+{"parentUuid":"x","isSidechain":true,"agentId":"foreign007","message":{"model":"claude-sonnet-5","id":"m-foreign-1","type":"message","role":"assistant","content":[],"usage":{"input_tokens":3,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":6,"cache_creation":{"ephemeral_1h_input_tokens":0}}},"timestamp":"2026-09-11T09:00:00.500Z"}
+EOS
+
 cat > "$WORK_DIR/run.cjs" <<'EOF'
 const path = require('path');
 const fs = require('fs');
@@ -86,6 +105,7 @@ const script = process.argv[2];
 const transcriptsDir = process.argv[3];
 const noSubagentsDir = process.argv[4];
 const miningFailureDir = process.argv[5];
+const foreignDir = process.argv[6];
 const REPO_ROOT = path.resolve(path.dirname(script), '..');
 const mod = require(script);
 
@@ -275,6 +295,16 @@ function startFakeGitlab(state) {
       }
       const rest = url.pathname.slice(prefix.length);
 
+      // GET /projects/:id -- agent-core Task #605's own PROJECT-DIRECTORY
+      // MEMBERSHIP CHECK reads this project's own canonical web_url before
+      // any --restore scan happens; every e2e case below needs this route
+      // answered truthfully or the CLI refuses before it ever reaches its
+      // own logic.
+      if (rest === '' && req.method === 'GET') {
+        send(200, { id: 3, path_with_namespace: 'kekrop-lab/fake-project', web_url: `http://${req.headers.host}/kekrop-lab/fake-project` });
+        return;
+      }
+
       let m;
       if ((m = /^\/issues\/(\d+)\/notes$/.exec(rest)) && req.method === 'GET') {
         const iid = Number(m[1]);
@@ -364,6 +394,11 @@ async function e2e() {
       // value's own MARK-UNAVAILABLE target (Task #544: a transcript that
       // survives but was never attributed to this Task).
       [6001, [{ id: 600100, body: noteBody(baseReport({ task: 6001, branch: 'task/6001-lost' })) }]],
+      // Task 7000: zero dispatches[], real diff -- the PROJECT-DIRECTORY
+      // MEMBERSHIP CHECK target (agent-core Task #605): --restore against
+      // ONLY the wholly-foreign transcripts dir, which carries a plausible
+      // attributed dispatch for this exact iid.
+      [7000, [{ id: 700000, body: noteBody(baseReport({ task: 7000, branch: 'task/7000-foreign-dir', mr: 700 })) }]],
     ]),
   };
   const fake = await startFakeGitlab(state);
@@ -388,6 +423,13 @@ async function e2e() {
     assertEq('e2e/restore-42: exactly one corrections[] entry', written.corrections.length, 1);
     assertTrue('e2e/restore-42: reason names the mining mechanism', written.corrections[0].reason.includes('tooling/mine-dispatch-tokens.cjs'));
     assertTrue('e2e/restore-42: reason carries no project-specific iid', !/#\d+/.test(written.corrections[0].reason));
+    // Blocker 1 (reviewer round 1, MR !647): the shared fixture transcript
+    // carries no genuine mcp-gitlab tool-result evidence at all -- the
+    // PROJECT-DIRECTORY MEMBERSHIP CHECK must say so explicitly (UNVERIFIED,
+    // never silently indistinguishable from a genuine pass), even though
+    // the run still proceeds and writes.
+    assertTrue('e2e/restore-42: stderr names the transcripts dir as UNVERIFIED (no mcp-gitlab evidence in this fixture)', r.stderr.includes('UNVERIFIED'));
+    assertTrue('e2e/restore-42: UNVERIFIED note names the actual directory', r.stderr.includes(transcriptsDir));
   }
 
   // --- RESTORE finds nothing: dry-run, no write, names the escape hatch ---
@@ -480,6 +522,29 @@ async function e2e() {
     assertTrue('e2e/mark-unavailable-unknown-reason: stderr names the closed set', r.stderr.includes('closed set'));
   }
 
+  // --- PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue
+  // #595): --restore against a SINGLE wholly-foreign --transcripts-dir,
+  // whose own contents would otherwise produce a plausible bare-iid match
+  // for Task 7000 (its own genuine <task-notification> + a real,
+  // measurable subagent transcript) -- proving this is not merely "no
+  // candidate found", but a directory this run actually caught red-handed
+  // via its own genuine GitLab MCP tool_result evidence of a DIFFERENT
+  // project, and refused BEFORE ever reaching the scan. ---
+  {
+    state.putCount = 0;
+    const r = await runCli(
+      ['--host', fake.baseUrl, '--project', 'kekrop-lab/fake-project', '--restore', '7000', '--transcripts-dir', foreignDir, '--secrets-dir', secretsDir, '--write'],
+      REPO_ROOT,
+    );
+    assertEq('e2e/foreign-dir-refused: CLI exits non-zero', r.status !== 0, true);
+    assertEq('e2e/foreign-dir-refused: no PUT -- refused before any scan', state.putCount, 0);
+    assertTrue('e2e/foreign-dir-refused: stderr names the foreign directory', r.stderr.includes(foreignDir));
+    assertTrue('e2e/foreign-dir-refused: stderr names the DIFFERENT project it found', r.stderr.includes('other-project'));
+    assertTrue('e2e/foreign-dir-refused: stderr names --project\'s own identity', r.stderr.includes('fake-project'));
+    const notes7000 = state.notesByTask.get(7000);
+    assertEq('e2e/foreign-dir-refused: report note left completely untouched', notes7000[0].body, noteBody(baseReport({ task: 7000, branch: 'task/7000-foreign-dir', mr: 700 })));
+  }
+
   // --- argument validation: --restore without --transcripts-dir ---
   {
     const r = await runCli(['--host', fake.baseUrl, '--project', 'kekrop-lab/fake-project', '--restore', '42'], REPO_ROOT);
@@ -510,4 +575,4 @@ e2e()
   });
 EOF
 
-node "$WORK_DIR/run.cjs" "$SCRIPT" "$TRANSCRIPTS_DIR" "$NO_SUBAGENTS_DIR" "$MINING_FAILURE_DIR"
+node "$WORK_DIR/run.cjs" "$SCRIPT" "$TRANSCRIPTS_DIR" "$NO_SUBAGENTS_DIR" "$MINING_FAILURE_DIR" "$FOREIGN_DIR"

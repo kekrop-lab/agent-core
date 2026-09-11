@@ -165,7 +165,9 @@ module.exports = {
     'call just derived (agent-core Task #582): {outcome, role, username, id} — outcome is "set" (resolved and ' +
     'applied), "untouched" (no role derived: a non-dispatchable, non-park move), or "role-not-configured" (a role ' +
     'was derived but the project config names no username for it) — never collapsed into one indistinguishable ' +
-    'null.',
+    'null. Entering a dispatchable status also SWEEPS every all-null dispatches[] entry on this report that has ' +
+    'since become resolvable (agent-core Task #602) — the resolved seq(s), if any, come back as ' +
+    '"tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -247,11 +249,16 @@ module.exports = {
       // to this `if`) so the assignee derivation below — which needs the
       // SAME declaration, whether it fired or not — never recomputes it.
       let declCheck = null;
+      // agent-core Task #602: hoisted alongside declCheck so the final
+      // result below can echo back what the round-open's own sweep
+      // resolved, whether or not this move actually opened a round.
+      let tokenSplitResolvedSeqs = [];
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
         const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
+        tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
       }
 
       // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
@@ -295,6 +302,7 @@ module.exports = {
         from: currentStatus,
         to: a.to,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
+        tokenSplitResolvedSeqs,
       });
     });
   },

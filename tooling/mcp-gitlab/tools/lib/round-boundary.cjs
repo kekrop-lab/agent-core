@@ -89,6 +89,13 @@ const {
   nowIso,
 } = require('./report-schema.cjs');
 const { persistReport } = require('./report-persist.cjs');
+// agent-core Task #602: every report-touching call also sweeps dispatches[]'s
+// own all-null entries — see tools/lib/token-split-resolve.cjs's own header.
+// Wiring it HERE (shared by status-transition.cjs AND handoff-accept.cjs,
+// both of which open a round only through this function) covers "status_
+// transition carrying a dispatch declaration" AND handoff_accept's own
+// identical round-open, without a second wiring in either caller.
+const { resolveTokenSplit } = require('./token-split-resolve.cjs');
 
 function refuse(rule, reason, extra) {
   return Object.assign({ ok: false, rule, reason }, extra || {});
@@ -237,10 +244,17 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
     updatedReport.notDispatched = (Array.isArray(report.notDispatched) ? report.notDispatched : []).concat([notDispatchedEntry]);
   }
 
+  // agent-core Task #602: sweep every all-null dispatches[] entry that has
+  // since become resolvable — most usefully the round(s) `autoCloseOpenWindowsForNewRound`
+  // just closed above, whose own window only just became attributable. See
+  // tools/lib/token-split-resolve.cjs's own header.
+  const tokenSplitSweep = resolveTokenSplit({ dispatches: updatedReport.dispatches, taskIid });
+  updatedReport.dispatches = tokenSplitSweep.dispatches;
+
   const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
   if (!persisted.ok) return persisted;
 
-  return { ok: true, rule: 'round-open', report: updatedReport, closedSeqs };
+  return { ok: true, rule: 'round-open', report: updatedReport, closedSeqs, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs };
 }
 
 module.exports = { validateRoundDeclaration, openRound, DISPATCH_DECLARATION_SCHEMA, NOT_DISPATCHING_SCHEMA };

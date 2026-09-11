@@ -104,6 +104,26 @@
               "reason": { "type": "string", "minLength": 1 }
             }
           },
+          "timeLoggedPending": {
+            "type": "object",
+            "description": "Additive, optional — absent on every entry whose window has never been considered for a timelog write. Present ONLY as a LOCK, written BEFORE the add_spent_time POST is ever attempted for this window — its presence means 'do not send another add_spent_time for this window', regardless of whether the POST that may have followed actually landed. Present WITHOUT 'timeLogged' means the window's outcome is not yet durably known: a later signal never re-POSTs in this state, it only retries PERSISTING the completed 'timeLogged' marker using this same field's own 'seconds' value — never a fresh add_spent_time call. Cleared (removed) once 'timeLogged' is written (promoted), or on a best-effort basis if the POST itself is caught failing. 'seconds'/'at' have the same meaning as on 'timeLogged' below.",
+            "required": ["seconds", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "seconds": { "type": "integer", "minimum": 0 },
+              "at": { "type": "string" }
+            }
+          },
+          "timeLogged": {
+            "type": "object",
+            "description": "Additive, optional — absent on every entry whose window's time has never actually been written to GitLab. Present ONLY once a timelog-writing tool has POSTed an add_spent_time entry covering this entry's window AND durably persisted that fact — the idempotency lock a signal checks BEFORE every spend call, never after, so the same window is never double-counted against GitLab's own additive add_spent_time. 'seconds' is the duration actually POSTed (the entry's own started..ended span for a closed window, or started..now for the window that was still open when the lock — 'timeLoggedPending' above — was first written); 'at' is the server-stamped instant THIS marker itself was written — never a caller-supplied timestamp (the same #349 doctrine every other timestamp on this schema follows). A window is never billed twice: see 'timeLoggedPending' above for the two-phase lock-then-promote write that makes this true even across a crash between the POST landing and this marker being durably recorded.",
+            "required": ["seconds", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "seconds": { "type": "integer", "minimum": 0 },
+              "at": { "type": "string" }
+            }
+          },
           "input": { "type": ["number", "null"] },
           "output": { "type": ["number", "null"] },
           "cache_read": { "type": ["number", "null"] },
