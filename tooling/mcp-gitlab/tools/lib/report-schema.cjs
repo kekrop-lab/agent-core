@@ -61,6 +61,10 @@ const { validateModel, ROLES } = require('../../policy.cjs');
 const { validateValue: schemaValidateValue } = require('../../schema-validate.cjs');
 const { BASE_SCHEMA, resolveRef } = require('./report-schema-store.cjs');
 const { isKnownTokenSplitUnmeasurableReason } = require('./token-split-reason.cjs');
+// agent-core Task #613: session_id is no longer caller input — buildDispatchEntry
+// derives it from this server's own process environment instead of trusting a
+// value a caller typed by hand. See session-id.cjs's own header for why.
+const { deriveSessionId } = require('./session-id.cjs');
 // TOKEN_FIELDS's canonical source is token-split-completeness.cjs, NOT a
 // local literal here (agent-core Task #550 rework r1, reviewer-found: the
 // original fix declared its OWN copy of this six-name list to sidestep a
@@ -235,12 +239,22 @@ function validateTokenSplit(entry) {
  * header for why the ability to pass either by hand was removed outright
  * rather than kept as an option.
  *
- * `agent_id`/`session_id` (agent-core Task #551, Issue #537's own
- * "record it, don't reconstruct it" half). The Architect already knows both
- * at dispatch time — the sub-session spawn/resume call returns `agent_id`,
- * and `session_id` is the orchestrating session's own id, fixed for the
- * whole dispatch — so recording them costs nothing beyond passing values
- * already in hand. See `validateDispatchEntry`'s own header for why BOTH are
+ * `session_id` STAYS on this list (agent-core Task #613, superseding #551's
+ * "the caller supplies both" design) purely so a caller that still passes
+ * one — including every consumer whose own vendored instructions have not
+ * caught up yet — is never refused for an unrecognized key. The value
+ * itself is IGNORED: `buildDispatchEntry` below derives the persisted
+ * `session_id` from this server's own process environment
+ * (`session-id.cjs`), never from `entry.session_id`. See that function's
+ * own header, and `session-id.cjs`'s header, for the full decision record
+ * (#612's measured defect: a harness-shaped value the Architect typed by
+ * hand silently broke the close-time token-split resolver's agent-scoped
+ * steps).
+ *
+ * `agent_id` (agent-core Task #551, Issue #537's own "record it, don't
+ * reconstruct it" half) stays genuine caller input — the sub-session
+ * spawn/resume call returns it, and this server has no way to derive it
+ * itself. See `validateDispatchEntry`'s own header for why it is
  * REQUIRED at append time, never merely accepted.
  */
 const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model', 'agent_id', 'session_id'].concat(TOKEN_FIELDS);
@@ -329,67 +343,71 @@ function validateEndedNotBeforeStarted(started, ended) {
 
 /**
  * Validates one `dispatches[]` entry's CALLER-SUPPLIED input, as
- * `report_append_dispatch` receives it: `role`/`kind`/`model`/`agent_id`/
- * `session_id` (all required) plus the six FLAT token-split fields
- * (`input`/`output`/`cache_read`/`cache_write`/`cache_write_1h`/`tokens`,
- * sitting directly on `entry` — never nested). `started`/`ended` are NOT
- * part of this input at all (#349, see `nowIso()`'s own decision record
- * above) — `seq` never was either. A caller supplying either is refused the
- * same way any other stray key is, below.
+ * `report_append_dispatch` receives it: `role`/`kind`/`model`/`agent_id`
+ * (all required) plus the six FLAT token-split fields (`input`/`output`/
+ * `cache_read`/`cache_write`/`cache_write_1h`/`tokens`, sitting directly on
+ * `entry` — never nested). `started`/`ended` are NOT part of this input at
+ * all (#349, see `nowIso()`'s own decision record above) — `seq` never was
+ * either. A caller supplying either is refused the same way any other stray
+ * key is, below.
  *
- * `agent_id`/`session_id` (agent-core Task #551) are REQUIRED, not merely
- * accepted — the Task's own explicit demand: "an optional field is one
- * forgetful session away from reproducing exactly the state Issue #537
- * exists to remove, and it would fail silently the same way". Both are
- * ADDITIVE and OPTIONAL on the DOCUMENT (a report finalized before this
- * field existed, or any report read back via `report_get`, legitimately
- * carries neither at all — see the shipped JSON Schema, which does not add
- * either to `dispatches[].items.required`) while being MANDATORY on this
- * WRITE PATH going forward — the same two-facts-stated-together shape
- * `core/task-close.md` already documents for `closeDelayed`/
- * `dispatchesUnavailable`/`loc_unmeasured_reason`.
+ * `session_id` is DELIBERATELY ABSENT from this function's own required/
+ * validated set (agent-core Task #613, superseding #551's "the caller
+ * supplies both" design — see `session-id.cjs`'s own header for the full
+ * decision record, and `DISPATCH_ENTRY_INPUT_FIELDS`'s own comment above for
+ * why the key still passes the unknown-key check below without being
+ * checked for presence or non-emptiness here). A caller that still supplies
+ * one — omitted, empty, or a genuine value — is never refused over it; the
+ * value itself is simply never read by this function, and is ignored later
+ * at `buildDispatchEntry` time in favor of this server's own
+ * `CLAUDE_CODE_SESSION_ID`.
+ *
+ * `agent_id` (agent-core Task #551) is REQUIRED, not merely accepted — the
+ * Task's own explicit demand: "an optional field is one forgetful session
+ * away from reproducing exactly the state Issue #537 exists to remove, and
+ * it would fail silently the same way". It is ADDITIVE and OPTIONAL on the
+ * DOCUMENT (a report finalized before this field existed, or any report
+ * read back via `report_get`, legitimately carries none at all — see the
+ * shipped JSON Schema, which does not add it to `dispatches[].items.
+ * required`) while being MANDATORY on this WRITE PATH going forward — the
+ * same two-facts-stated-together shape `core/task-close.md` already
+ * documents for `closeDelayed`/`dispatchesUnavailable`/
+ * `loc_unmeasured_reason`.
  *
  * **REQUIRED AT TWO LAYERS, WITH DIFFERENT PRECEDENCE — stated precisely
  * because the two do not agree with each other, and a reader must not
- * assume they do.** `agent_id`/`session_id` are ALSO listed in
- * `report_append_dispatch`'s own `inputSchema.entry.required` array,
- * alongside `role`/`kind`/`model`, which were already required there before
- * this Task. For any call made through the real "tools/call" transport
- * (`server.cjs`), `schema-validate.cjs` checks a schema's own `required`
- * array's PRESENCE for every listed key, in one pass, BEFORE it ever
- * descends into `properties` to check one field's SHAPE — so a call
- * omitting `agent_id` is refused "is required but missing" at that
- * transport layer, before `entry.model`'s own shape (a bogus nested key or
- * not) is ever inspected, exactly as an omitted `role`/`kind`/`model`
- * already was, before this Task existed. This function's OWN hand-coded
- * check below (see its own inline comment) is checked LAST relative to the
- * OTHER hand-coded rules in this same function — but that ordering only
- * governs what actually REACHES this function: a value present but an
- * EMPTY STRING (JSON Schema's `required` keyword tests key presence only,
- * never non-emptiness, so an empty string passes it) and a call that
- * invokes this function directly, bypassing the transport's own schema
- * check entirely (every table-driven test in this project's own `tests/`
- * does exactly that). An entirely OMITTED `agent_id`/`session_id` on a call
+ * assume they do.** `agent_id` is ALSO listed in `report_append_dispatch`'s
+ * own `inputSchema.entry.required` array, alongside `role`/`kind`/`model`,
+ * which were already required there before Task #551. For any call made
+ * through the real "tools/call" transport (`server.cjs`), `schema-
+ * validate.cjs` checks a schema's own `required` array's PRESENCE for every
+ * listed key, in one pass, BEFORE it ever descends into `properties` to
+ * check one field's SHAPE — so a call omitting `agent_id` is refused "is
+ * required but missing" at that transport layer, before `entry.model`'s own
+ * shape (a bogus nested key or not) is ever inspected, exactly as an
+ * omitted `role`/`kind`/`model` already was, before Task #551 existed. This
+ * function's OWN hand-coded check below (see its own inline comment) is
+ * checked LAST relative to the OTHER hand-coded rules in this same function
+ * — but that ordering only governs what actually REACHES this function: a
+ * value present but an EMPTY STRING (JSON Schema's `required` keyword tests
+ * key presence only, never non-emptiness, so an empty string passes it) and
+ * a call that invokes this function directly, bypassing the transport's own
+ * schema check entirely (every table-driven test in this project's own
+ * `tests/` does exactly that). An entirely OMITTED `agent_id` on a call
  * that actually goes through the transport never reaches this function's
  * own ordering at all — it is refused earlier, the same way an omitted
- * `role` always was. `session_id` is recorded
- * ALONGSIDE `agent_id`, not merely `agent_id` alone, because the Claude Code
- * harness itself shards a sub-agent's own transcript by BOTH
- * (`<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl`,
- * `tools/lib/token-split-resolve.cjs`'s own header) — nothing in that
- * contract guarantees `agent_id` is unique OUTSIDE one session's own
- * `subagents/` directory, and the resolver searches EVERY local project
- * directory and session at once. Recording the pair makes the join key
- * exactly as unique as the path the harness itself already uses to keep
- * sub-agent transcripts apart, so two different orchestrating sessions can
- * never collide on a same-looking `agent_id`. **The honest limit, stated
- * here rather than left for a reader to assume away:** one `agent_id`
- * serves EVERY round of a resumed sub-session, so the id alone can never
- * separate this entry's own `seq` from a sibling round sharing the same
- * `agent_id` — what identifies a round is the pair (`agent_id`,
- * chronological order), which the resolver reconstructs from `dispatches[]`'s
- * own append order (`tools/lib/token-split-resolve.cjs`'s own "Step 0"), not
- * from this field alone.
+ * `role` always was. **The honest limit, stated here rather than left for a
+ * reader to assume away:** one `agent_id` serves EVERY round of a resumed
+ * sub-session, so the id alone can never separate this entry's own `seq`
+ * from a sibling round sharing the same `agent_id` — what identifies a
+ * round is the pair (`agent_id`, chronological order), which the resolver
+ * reconstructs from `dispatches[]`'s own append order (`tools/lib/token-
+ * split-resolve.cjs`'s own "Step 0"), not from this field alone; the server-
+ * derived `session_id` (persisted alongside it) is what the harness itself
+ * shards a sub-agent's own transcript by, together with `agent_id`
+ * (`<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl`) — see
+ * `token-split-resolve.cjs`'s own header for the full join-key reasoning,
+ * unaffected by who supplies the value.
  *
  * Refuses an unknown/forbidden key on `entry` outright (#302 fold-in, MR
  * !331 round 2, unchanged by #349 other than the shrunk allow-list) — this
@@ -439,15 +457,20 @@ function validateDispatchEntry(entry) {
   // function's own hand-coded rules, so an entry that reaches this point
   // and is ALSO wrong one of the ways above (bad model, partial split, a
   // stray key) is still refused for THAT more specific reason first. This
-  // does NOT mean an entirely OMITTED agent_id/session_id ever reaches this
-  // point on a real call — report_append_dispatch's own inputSchema already
-  // requires both, and that transport-level presence check runs BEFORE this
-  // function at all; what actually reaches here and is checked last is an
+  // does NOT mean an entirely OMITTED agent_id ever reaches this point on a
+  // real call — report_append_dispatch's own inputSchema already requires
+  // it, and that transport-level presence check runs BEFORE this function
+  // at all; what actually reaches here and is checked last is an
   // EMPTY-STRING value, or any caller invoking this function directly.
+  //
+  // #613: `session_id` is DELIBERATELY NOT checked here at all any more —
+  // it is no longer caller input to validate. A caller-supplied value
+  // (present, empty, or absent) passes through untouched; `buildDispatchEntry`
+  // below is the only place `session_id` is ever produced for persistence,
+  // and it ignores `entry.session_id` entirely in favor of this server's own
+  // derived value (`session-id.cjs`).
   const agentIdResult = validateNonEmptyString('dispatch-entry-agent-id', entry.agent_id, 'entry.agent_id');
   if (!agentIdResult.ok) return agentIdResult;
-  const sessionIdResult = validateNonEmptyString('dispatch-entry-session-id', entry.session_id, 'entry.session_id');
-  if (!sessionIdResult.ok) return sessionIdResult;
 
   return ok('dispatch-entry', { entry });
 }
@@ -1328,9 +1351,22 @@ function normalizeTokenFields(entry) {
  * Schema both put the token fields directly on the dispatch entry, never
  * nested under a `tokens` sub-object.
  *
- * `agent_id`/`session_id` (#551) are copied straight across, already known
- * to be non-empty strings by the time this function runs (`validateDispatchEntry`
- * already required both) — never defaulted or guessed here.
+ * `agent_id` (#551) is copied straight across, already known to be a
+ * non-empty string by the time this function runs (`validateDispatchEntry`
+ * already required it) — never defaulted or guessed here.
+ *
+ * `session_id` (#551, redesigned by agent-core Task #613) is NEVER read off
+ * `entry` any more, regardless of what the caller supplied — `entry.session_id`
+ * is IGNORED outright. This function derives it itself, from this server's
+ * own process environment (`session-id.cjs`'s `deriveSessionId()`), the
+ * ONLY place `session_id` is ever produced for persistence. `deriveSessionId()`
+ * never throws: an absent/empty `CLAUDE_CODE_SESSION_ID` persists
+ * `session_id: null`, honestly, rather than falling back to whatever a
+ * caller happened to type — see `session-id.cjs`'s own header for why a
+ * caller-supplied value can never be trusted (#612's measured defect) and
+ * why this must never be a hard refusal in THIS repository (the server runs
+ * from `tooling/`, one tag ahead of the vendored `.claude/` instructions a
+ * role still reads).
  *
  * `started` (#349) is NEVER read off `entry` — there is no such input field
  * any more — it is stamped HERE, via `nowIso()`, at the moment this
@@ -1339,16 +1375,32 @@ function normalizeTokenFields(entry) {
  * persisted as `null` (window open): the #337 "manual/backfilled entry"
  * case that used to let a caller supply both together is retired by the
  * same decision — see `nowIso()`'s own header.
+ *
+ * `session_id_unavailable` (agent-core Task #613 rework round 1,
+ * Reviewer-caught) is written ONLY when `deriveSessionId()` just returned
+ * `null` — additive, present-and-`true` or absent entirely, the identical
+ * "never `false`" shape `autoClosed` already uses, NEVER written on an
+ * entry that got a real derived value. This is what lets
+ * `tools/lib/token-split-resolve.cjs`'s Step 0/0.5 tell THIS entry's own
+ * `session_id: null` (server attempted, genuinely unavailable — must defer,
+ * never widen the search) apart from a pre-#551 entry that never carried
+ * `session_id`/`agent_id` at all (the legitimate, unrelated permissive
+ * case) — see that file's own header, "A SESSION_ID THIS SERVER COULD NOT
+ * DERIVE MUST NEVER WIDEN STEP 0/0.5's OWN SEARCH", for the full account of
+ * why the two must never be conflated.
  */
 function buildDispatchEntry(seq, entry) {
   const tokenFields = normalizeTokenFields(entry);
-  return {
+  const derivedSession = deriveSessionId();
+  const out = {
     seq,
     role: entry.role,
     kind: entry.kind,
     model: { family: entry.model.family, id: entry.model.id },
     agent_id: entry.agent_id,
-    session_id: entry.session_id,
+    // #613: server-derived, never entry.session_id — see this function's
+    // own header above.
+    session_id: derivedSession.sessionId,
     started: nowIso(),
     // Always open at append time (#349) — closed later by
     // report_patch_dispatch's own server-stamped "close" request.
@@ -1360,6 +1412,10 @@ function buildDispatchEntry(seq, entry) {
     cache_write_1h: tokenFields.cache_write_1h,
     tokens: tokenFields.tokens,
   };
+  // #613 rework round 1: see this function's own header, "session_id_unavailable" —
+  // present ONLY when this call's own derivation genuinely found nothing.
+  if (derivedSession.sessionId === null) out.session_id_unavailable = true;
+  return out;
 }
 
 /**

@@ -956,16 +956,15 @@ async function main() {
     JSON.stringify(appendEndedForbidden),
   );
 
-  // ===== New (agent-core Task #551): "agent_id"/"session_id" are REQUIRED
-  // at append time — an otherwise fully valid entry omitting either, or
-  // supplying an empty string for either, is refused outright, naming which
-  // one. Checked LAST in validateDispatchEntry (report-schema.cjs), so an
-  // entry that is ALSO wrong some other way is refused for that more
-  // specific reason first — the three cases below are each valid in every
-  // other respect, isolating this one check.
+  // ===== New (agent-core Task #551): "agent_id" is REQUIRED at append time
+  // — an otherwise fully valid entry omitting it, or supplying an empty
+  // string for it, is refused outright. Checked LAST in validateDispatchEntry
+  // (report-schema.cjs), so an entry that is ALSO wrong some other way is
+  // refused for that more specific reason first — the two cases below are
+  // each valid in every other respect, isolating this one check.
   const appendMissingAgentId = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, session_id: 'session-x' },
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' } },
   });
   assertTrue(
     'append-dispatch-missing-agent-id-refused',
@@ -973,25 +972,91 @@ async function main() {
     JSON.stringify(appendMissingAgentId),
   );
 
-  const appendMissingSessionId = await reportAppendDispatch.handler({
-    taskIid: TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-x' },
-  });
-  assertTrue(
-    'append-dispatch-missing-session-id-refused',
-    appendMissingSessionId.isError === true && /dispatch-entry-session-id/.test(appendMissingSessionId.content[0].text),
-    JSON.stringify(appendMissingSessionId),
-  );
-
   const appendEmptyAgentId = await reportAppendDispatch.handler({
     taskIid: TASK_IID,
-    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: '', session_id: 'session-x' },
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: '' },
   });
   assertTrue(
     'append-dispatch-empty-agent-id-refused',
     appendEmptyAgentId.isError === true && /dispatch-entry-agent-id/.test(appendEmptyAgentId.content[0].text),
     JSON.stringify(appendEmptyAgentId),
   );
+
+  // ===== New (agent-core Task #613): "session_id" is NO LONGER caller
+  // input at all — omitting it never refuses the append (superseding #551's
+  // "both required" design; the dedicated environment-controlled coverage
+  // for what the server actually PERSISTS in "session_id" lives in
+  // tests/mcp-gitlab-dispatch-session-id.test.sh, which controls
+  // CLAUDE_CODE_SESSION_ID directly — this in-process run inherits whatever
+  // this test process's own environment happens to carry, which is not a
+  // fact this file controls or asserts on). A harness-shaped literal is
+  // accepted too, never refused, for the identical reason.
+  // Both appends below are closed explicitly (report_patch_dispatch,
+  // close: true) right after, the same discipline the "validDispatch" case
+  // below already follows — never left open, so neither trips the LATER
+  // "none open, nothing auto-closed" assertion (Case 22) by picking up an
+  // "autoClosed": true marker from a subsequent append's own auto-close
+  // sweep instead.
+  const appendNoSessionId = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: { role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-no-session-id' },
+  });
+  assertTrue(
+    'append-dispatch-missing-session-id-no-longer-refused',
+    appendNoSessionId.isError === false,
+    JSON.stringify(appendNoSessionId),
+  );
+  if (appendNoSessionId.isError === false) {
+    const noSessionReport = JSON.parse(appendNoSessionId.content[0].text).report;
+    const noSessionEntry = noSessionReport.dispatches[noSessionReport.dispatches.length - 1];
+    // The persisted value is whatever THIS test process's own environment
+    // happens to carry for CLAUDE_CODE_SESSION_ID (a string) or null when it
+    // carries none — either is honest; what this call never does any more is
+    // REFUSE for the field's absence. The environment-controlled proof of
+    // exactly which value gets derived lives in
+    // tests/mcp-gitlab-dispatch-session-id.test.sh, not here.
+    assertTrue(
+      'append-dispatch-no-session-id-persisted-string-or-null',
+      noSessionEntry.session_id === null || typeof noSessionEntry.session_id === 'string',
+      JSON.stringify(noSessionEntry),
+    );
+    const closeNoSession = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: noSessionEntry.seq, patch: { close: true } });
+    assertTrue('close-no-session-id-dispatch-ok', closeNoSession.isError === false, JSON.stringify(closeNoSession));
+  }
+
+  const appendHarnessSessionId = await reportAppendDispatch.handler({
+    taskIid: TASK_IID,
+    entry: {
+      role: 'coder',
+      kind: 'initial',
+      model: { family: 'sonnet', id: 'sonnet-5' },
+      agent_id: 'agent-harness-session-id',
+      session_id: 'session_01TWXnE6dPxp94PNcyh4Pegt',
+    },
+  });
+  assertTrue(
+    'append-dispatch-harness-shaped-session-id-accepted-not-refused',
+    appendHarnessSessionId.isError === false,
+    JSON.stringify(appendHarnessSessionId),
+  );
+  if (appendHarnessSessionId.isError === false) {
+    const harnessReport = JSON.parse(appendHarnessSessionId.content[0].text).report;
+    const harnessPersistedEntry = harnessReport.dispatches[harnessReport.dispatches.length - 1];
+    // The caller's own harness-shaped literal must NEVER survive into the
+    // persisted entry — this is the whole point of #612/#613: it is IGNORED,
+    // not merely accepted.
+    assertTrue(
+      'append-dispatch-harness-shaped-session-id-not-persisted-verbatim',
+      harnessPersistedEntry.session_id !== 'session_01TWXnE6dPxp94PNcyh4Pegt',
+      JSON.stringify(harnessPersistedEntry),
+    );
+    const closeHarnessSession = await reportPatchDispatch.handler({
+      taskIid: TASK_IID,
+      seq: harnessPersistedEntry.seq,
+      patch: { close: true },
+    });
+    assertTrue('close-harness-session-id-dispatch-ok', closeHarnessSession.isError === false, JSON.stringify(closeHarnessSession));
+  }
 
   // ===== Case 1 (cont'd): a fully valid dispatch entry is accepted, and
   // "started" is stamped by THIS SERVER's own clock (#349) — never the
@@ -1039,10 +1104,18 @@ async function main() {
     );
     assertTrue('append-dispatch-valid-ended-null', validDispatchEntry.ended === null, JSON.stringify(validDispatchEntry));
     // agent-core Task #551: the persisted entry carries the caller's own
-    // agent_id/session_id back, verbatim — a round-trip proof, not merely
-    // that the append call itself did not refuse.
+    // agent_id back, verbatim — a round-trip proof, not merely that the
+    // append call itself did not refuse.
     assertEq('append-dispatch-valid-agent-id-persisted', validDispatchEntry.agent_id, 'agent-valid-dispatch');
-    assertEq('append-dispatch-valid-session-id-persisted', validDispatchEntry.session_id, 'session-valid-dispatch');
+    // agent-core Task #613: "session_id" is NEVER the caller's own literal
+    // any more — this entry's own append call above supplied
+    // "session-valid-dispatch" and it must NOT survive into the persisted
+    // entry (superseding the #551 round-trip assertion this replaces).
+    assertTrue(
+      'append-dispatch-valid-session-id-not-callers-literal',
+      validDispatchEntry.session_id !== 'session-valid-dispatch',
+      JSON.stringify(validDispatchEntry),
+    );
     // Close this entry too (#349: same reasoning as newVersionEntry above)
     // so it does not block the finalize flow later in this file.
     const closeValidDispatch = await reportPatchDispatch.handler({ taskIid: TASK_IID, seq: validDispatchEntry.seq, patch: { close: true } });

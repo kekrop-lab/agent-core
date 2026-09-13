@@ -780,9 +780,26 @@ async function main() {
   await appendEntry(t11, 'coder', 'initial', NULL_SPLIT);
   const t11Report = JSON.parse((await reportGet.handler({ taskIid: t11 })).content[0].text).report;
   const t11Entry = t11Report.dispatches[0];
+  // agent-core Task #613: "session_id" is no longer caller-supplied input at
+  // append time -- the MCP server derives it itself from its own
+  // CLAUDE_CODE_SESSION_ID process environment variable. agent-core Task
+  // #614: that variable is forced absent for THIS RUNNER PROCESS, explicitly,
+  // by the `env -u CLAUDE_CODE_SESSION_ID` this file's own final `node`
+  // invocation is launched under (the same spelling every sibling in this
+  // family already uses) -- never merely assumed absent from whatever
+  // ambient environment happens to run this test, which broke the moment a
+  // dispatched Claude Code session (itself carrying the variable) ran it. So
+  // the entry's own persisted "session_id" is deterministically null, together
+  // with "session_id_unavailable: true" (the server's own honest "tried and
+  // could not derive one" marker, report-schema.cjs's buildDispatchEntry) --
+  // never the old "always a caller-supplied non-empty string" shape this
+  // assertion used to check, a rule Task #613 deliberately abolishes.
+  // "agent_id" stays genuine caller input, unaffected, still a non-empty
+  // string.
   assertTrue(
     'case11-entry-has-recorded-key',
-    typeof t11Entry.agent_id === 'string' && t11Entry.agent_id !== '' && typeof t11Entry.session_id === 'string',
+    typeof t11Entry.agent_id === 'string' && t11Entry.agent_id !== '' &&
+      t11Entry.session_id === null && t11Entry.session_id_unavailable === true,
     JSON.stringify(t11Entry),
   );
   // The DECOY: a real <task-notification> + journal line for a DIFFERENT
@@ -1082,4 +1099,4 @@ main().catch((e) => {
 });
 NODE_EOF
 
-TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" MINE_SCRIPT="$MINE_SCRIPT" node "$RUNNER"
+env -u CLAUDE_CODE_SESSION_ID TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" MINE_SCRIPT="$MINE_SCRIPT" node "$RUNNER"

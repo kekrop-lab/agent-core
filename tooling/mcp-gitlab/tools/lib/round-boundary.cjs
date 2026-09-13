@@ -6,7 +6,8 @@
  * entering a dispatchable Task status (`policy.cjs`'s
  * `isDispatchableTaskStatus`, the ONE authoritative list — this module never
  * hand-copies it) now REQUIRES the caller to declare, in the SAME call,
- * either who is being dispatched (role/kind/model/agent_id/session_id —
+ * either who is being dispatched (role/kind/model/agent_id — `session_id`
+ * is server-derived, agent-core Task #613, never caller input any more —
  * `report_append_dispatch`'s own required entry shape, reused verbatim via
  * `validateDispatchEntry`) or an explicit non-empty reason nobody is
  * (`notDispatching`). Forgetting becomes impossible rather than merely
@@ -96,6 +97,13 @@ const { persistReport } = require('./report-persist.cjs');
 // transition carrying a dispatch declaration" AND handoff_accept's own
 // identical round-open, without a second wiring in either caller.
 const { resolveTokenSplit } = require('./token-split-resolve.cjs');
+// agent-core Task #613: session_id is server-derived, never caller input —
+// buildDispatchEntry (report-schema.cjs) already ignores declaration.
+// session_id when building the persisted entry; this module surfaces the
+// SAME derivation's own warning in openRound's own result, the identical
+// "echo the warning, never re-decide it" shape report-append-dispatch.cjs
+// uses.
+const { deriveSessionId } = require('./session-id.cjs');
 
 function refuse(rule, reason, extra) {
   return Object.assign({ ok: false, rule, reason }, extra || {});
@@ -116,7 +124,10 @@ const DISPATCH_DECLARATION_SCHEMA = {
     'Declares WHO is being dispatched as this round opens (agent-core Task #558) — required, together with ' +
     'entering a dispatchable status::, unless "notDispatching" is given instead. Exactly the shape ' +
     'report_append_dispatch\'s own "entry" requires at append time; never the six token-split fields, which are ' +
-    'unmeasured at this point. Mutually exclusive with "notDispatching".',
+    'unmeasured at this point. Mutually exclusive with "notDispatching". "session_id" (agent-core Task #613) is ' +
+    'no longer required here either — this SERVER derives the persisted value itself, from its own ' +
+    '`CLAUDE_CODE_SESSION_ID`, and IGNORES whatever a caller supplies for this key (never refused, kept as an ' +
+    'accepted property purely so an old caller is not refused for an unrecognized key).',
   properties: {
     role: { type: 'string' },
     kind: { type: 'string', enum: ['initial', 'rework'] },
@@ -129,7 +140,9 @@ const DISPATCH_DECLARATION_SCHEMA = {
     agent_id: { type: 'string' },
     session_id: { type: 'string' },
   },
-  required: ['role', 'kind', 'model', 'agent_id', 'session_id'],
+  // #613: "session_id" deliberately NOT in this list — see this schema's
+  // own description above.
+  required: ['role', 'kind', 'model', 'agent_id'],
   additionalProperties: false,
 };
 
@@ -165,19 +178,21 @@ function validateRoundDeclaration({ dispatch, notDispatching } = {}) {
   if (!hasDispatch && !hasReason) {
     return refuse(
       'round-declaration-required',
-      'entering a dispatchable stage requires a round declaration: "dispatch" (role/kind/model/agent_id/' +
-        'session_id — report_append_dispatch\'s own required entry shape) or "notDispatching" (a non-empty ' +
-        'reason nobody is being dispatched this round)',
+      'entering a dispatchable stage requires a round declaration: "dispatch" (role/kind/model/agent_id ' +
+        '— report_append_dispatch\'s own required entry shape; "session_id" is server-derived, agent-core Task ' +
+        '#613, never required here) or "notDispatching" (a non-empty reason nobody is being dispatched this round)',
       {},
     );
   }
 
   if (hasDispatch) {
     // Reused verbatim from report-append-dispatch.cjs's own entry shape
-    // (report-schema.cjs's validateDispatchEntry): role/kind/model/
-    // agent_id/session_id required, the six token-split fields optional and
-    // simply left absent here (unmeasured — the dispatch has not happened
-    // yet), any other key refused as unknown.
+    // (report-schema.cjs's validateDispatchEntry): role/kind/model/agent_id
+    // required, the six token-split fields optional and simply left absent
+    // here (unmeasured — the dispatch has not happened yet), any other key
+    // refused as unknown. "session_id" (agent-core Task #613) is neither
+    // required nor read here — it stays a merely accepted key, ignored
+    // later when this same `dispatch` object reaches buildDispatchEntry.
     const check = validateDispatchEntry(dispatch);
     if (!check.ok) return check;
     return { ok: true, rule: 'round-declaration', dispatch };
@@ -236,9 +251,14 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
 
   const updatedReport = Object.assign({}, report, { dispatches: closedDispatches });
 
+  // agent-core Task #613: null unless this call actually opens a dispatch
+  // (a "notDispatching" declaration never produces a dispatches[] entry, so
+  // there is no session_id to derive or warn about).
+  let sessionIdWarning = null;
   if (declaration.dispatch) {
     const nextSeq = (closedDispatches || []).length + 1;
     updatedReport.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, declaration.dispatch)]);
+    sessionIdWarning = deriveSessionId().warning;
   } else {
     const notDispatchedEntry = { stage: to, reason: declaration.notDispatching, at: nowIso() };
     updatedReport.notDispatched = (Array.isArray(report.notDispatched) ? report.notDispatched : []).concat([notDispatchedEntry]);
@@ -254,7 +274,14 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
   const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
   if (!persisted.ok) return persisted;
 
-  return { ok: true, rule: 'round-open', report: updatedReport, closedSeqs, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs };
+  return {
+    ok: true,
+    rule: 'round-open',
+    report: updatedReport,
+    closedSeqs,
+    tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
+    sessionIdWarning,
+  };
 }
 
 module.exports = { validateRoundDeclaration, openRound, DISPATCH_DECLARATION_SCHEMA, NOT_DISPATCHING_SCHEMA };

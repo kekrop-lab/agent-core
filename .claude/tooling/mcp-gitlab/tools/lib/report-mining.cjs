@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-mining.cjs — `report_finalize`'s own in-process mining of
  * the GitLab-side fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`),

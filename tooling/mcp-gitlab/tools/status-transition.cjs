@@ -107,8 +107,9 @@
  * of `policy.cjs`'s `DISPATCHABLE_TASK_STATUSES` (the ONE authoritative
  * list, via `isDispatchableTaskStatus`) additionally REQUIRES exactly one
  * of two new arguments — "dispatch" (who is being dispatched: role/kind/
- * model/agent_id/session_id, `report_append_dispatch`'s own required entry
- * shape) or "notDispatching" (an explicit non-empty reason nobody is) —
+ * model/agent_id, `report_append_dispatch`'s own required entry shape —
+ * "session_id" is server-derived, agent-core Task #613, never required
+ * here) or "notDispatching" (an explicit non-empty reason nobody is) —
  * and requires the Task to already carry an OPEN `kekrop-task-report/1`
  * report (naming `report_open` as the missing step otherwise: Task #544's
  * own shape, 27 Tasks with real commits and an empty `dispatches[]`). The
@@ -253,12 +254,18 @@ module.exports = {
       // result below can echo back what the round-open's own sweep
       // resolved, whether or not this move actually opened a round.
       let tokenSplitResolvedSeqs = [];
+      // agent-core Task #613: null unless this move actually opens a real
+      // dispatch AND this server's own CLAUDE_CODE_SESSION_ID was
+      // unavailable — echoed back the same "automatic but never silent"
+      // way as tokenSplitResolvedSeqs.
+      let sessionIdWarning = null;
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
         const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
+        sessionIdWarning = openResult.sessionIdWarning || null;
       }
 
       // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
@@ -303,6 +310,7 @@ module.exports = {
         to: a.to,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
+        sessionIdWarning,
       });
     });
   },

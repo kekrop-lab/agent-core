@@ -564,8 +564,10 @@ exists, both would corrupt or rewrite label history); `labels_ensure` (project-l
 Task out of `status::awaiting-answer` also removes `handoff::answered` in that SAME request, #341, below).
 **Round-declaration gate (agent-core Task #558):** entering one of `policy.cjs`'s
 `DISPATCHABLE_TASK_STATUSES` (`status::impl`/`status::tests`/`status::review`/`status::verify`) now
-additionally requires exactly one of `dispatch` (role/kind/model/agent_id/session_id —
-`report_append_dispatch`'s own required entry shape) or `notDispatching` (a non-empty reason nobody is),
+additionally requires exactly one of `dispatch` (role/kind/model/agent_id —
+`report_append_dispatch`'s own required entry shape; `session_id` is derived by the MCP server itself
+from `CLAUDE_CODE_SESSION_ID`, never caller input, agent-core Task #613) or `notDispatching` (a non-empty
+reason nobody is),
 and requires the Task to already carry an OPEN `kekrop-task-report/1` report (refuses naming
 `report_open` otherwise) — the shared mechanic lives in `tools/lib/round-boundary.cjs`, consulted by both
 `status_transition` and `handoff_accept` alike. Auto-closes any dispatch window still open on the report

@@ -385,6 +385,17 @@ async function main() {
   const t1 = await freshTask();
   const t1AgentId = 'realagent-t1';
   const t1SessionName = 'session-t1-real';
+  // agent-core Task #613: "session_id" is server-derived now, never caller
+  // input — report_append_dispatch below ignores whatever this call's own
+  // "entry.session_id" says and stamps CLAUDE_CODE_SESSION_ID instead. This
+  // case is about Step 0.5's cross-project agent_id-scoped resolution, not
+  // about #613 at all, so the fixture sets the ACTUAL env var this process
+  // will be read from to the SAME name the on-disk fixture below uses —
+  // exactly modeling a real dispatch whose orchestrating session really is
+  // "session-t1-real" — rather than leaving the persisted value to whatever
+  // this test runner process's own inherited environment happens to carry.
+  const previousSessionIdEnv = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = t1SessionName;
   const appendReal = await reportAppendDispatch.handler({
     taskIid: t1,
     entry: Object.assign(
@@ -393,6 +404,14 @@ async function main() {
     ),
   });
   assertTrue('case1-setup-append', appendReal.isError === false, JSON.stringify(appendReal));
+  // Restore immediately — never leave this test's own fixture value sitting
+  // in the environment for anything that runs afterward in this same
+  // process (case 2's own dispatches[] entries below are injected as a raw
+  // report note, never through report_append_dispatch, so nothing else in
+  // this file actually reads this variable again, but restoring it is the
+  // honest thing to do regardless).
+  if (previousSessionIdEnv === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+  else process.env.CLAUDE_CODE_SESSION_ID = previousSessionIdEnv;
   const t1Report = JSON.parse((await reportGet.handler({ taskIid: t1 })).content[0].text).report;
   const t1Started = t1Report.dispatches[0].started;
 

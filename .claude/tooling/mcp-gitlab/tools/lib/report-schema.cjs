@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -745,6 +745,50 @@ function markDispatchEntryTimeLogged(entry, seconds) {
 }
 
 /**
+ * `timeLogAttemptFailed` — a THIRD, independent per-entry marker (agent-core
+ * Task #610 rework round 3), orthogonal to `timeLogged`/`timeLoggedPending`
+ * above. It records a measured fact the Architect learned from the
+ * signalling role's own `handoff_signal` result: this window's own label
+ * landed, but the `add_spent_time` POST that call ALSO attempted for it
+ * failed — the "shortfall" case closed by reverting `handoff-signal.cjs`'s
+ * own call order back to label-first (see that file's own header). Written
+ * ONLY by `handoff_accept`, via `tools/lib/logged-windows.cjs`'s own
+ * `failedWindows` argument, from the same role-reported result the
+ * "logged" marker already comes from — never by the role itself, which
+ * owns no write to this note at all.
+ *
+ * WHY THIS EXISTS: without it, `close-time-backfill.cjs`'s own
+ * `resource_label_events` reconciliation (and `handoff-signal.cjs`'s
+ * identical check over its own backfill candidates) cannot tell "a label
+ * event landed here because the round billed itself successfully" apart
+ * from "a label event landed here, but its own billing attempt failed" —
+ * both leave an unmarked window with a real label-add event inside its own
+ * `[started, ended]` span. Left unresolved, that ambiguity would make the
+ * conservative "assume already billed, leave unconfirmed" heuristic those
+ * two callers already apply PERMANENTLY skip a window GitLab was never
+ * actually billed for — a real, silent loss, not merely an under-count
+ * this design otherwise accepts on purpose. This marker breaks the tie: a
+ * candidate carrying it is proof, not a guess, that no bill ever landed for
+ * it, so both callers bypass their own label-event check for it and treat
+ * it as a genuine, fresh backfill candidate instead.
+ *
+ * NEVER exclusionary: unlike `timeLogged`/`timeLoggedPending`, a candidate
+ * filter never drops an entry for carrying only this marker — it still
+ * needs billing. Not expected to coexist with `timeLogged` in practice (a
+ * window that is later genuinely billed has no further reason to carry
+ * this), but nothing in the schema forbids it, and no code path treats the
+ * combination as an error.
+ */
+function isDispatchEntryTimeLogAttemptFailed(entry) {
+  return Boolean(entry && entry.timeLogAttemptFailed && typeof entry.timeLogAttemptFailed === 'object');
+}
+
+/** Writes the marker described just above — see that block for the full design record. */
+function markDispatchEntryTimeLogAttemptFailed(entry, reason) {
+  return Object.assign({}, entry, { timeLogAttemptFailed: { at: nowIso(), reason: String(reason || '') } });
+}
+
+/**
  * `report_correct_dispatch_entry` (agent-core Task #470) — the field set a
  * correction may ever touch on an already-appended `dispatches[]` entry:
  * `role`/`kind`/`model`, the SAME three fields `validateDispatchEntry` above
@@ -1324,18 +1368,94 @@ function buildDispatchEntry(seq, entry) {
  * carry. `report_finalize` MINES every one of these itself, directly from
  * GitLab (`tooling/mcp-gitlab/tools/lib/report-mining.cjs`'s own
  * `mineReportFields`) — a caller-supplied value for one of them is
- * validated against this same shape and then discarded, never written
- * (`review.cap`/`qa.cap` are the one exception: a project's own
- * rework-cap policy constant is not a GitLab-side fact, so those two stay
- * caller-supplied — see `report-mining.cjs`'s own header). This module
- * itself stays agnostic to WHERE a value came from — mined, or, for a
- * consumer that has not vendored the mining code, still computed by hand —
- * it only ever validates the shape, never repairs or coerces it. Kept
- * here, not duplicated in `report-finalize.cjs`, so the tool's own
+ * validated against this same shape and then discarded, never written,
+ * EXCEPT for the sub-fields `AUTHORED_SUBFIELDS` below declares. This
+ * module itself stays agnostic to WHERE a value came from — mined, or, for
+ * a consumer that has not vendored the mining code, still computed by
+ * hand — it only ever validates the shape, never repairs or coerces it.
+ * Kept here, not duplicated in `report-finalize.cjs`, so the tool's own
  * unknown-key check and this module's per-field validation read off one
  * list rather than two that can drift apart.
  */
 const MINED_FIELDS = ['route', 'timing', 'review', 'qa', 'pipelines', 'code'];
+
+/**
+ * agent-core Issue #606 / Task #607 — the declared list of CALLER-AUTHORED
+ * sub-fields: for each mined top-level field, the sub-key(s) a caller
+ * writes at `report_finalize` and mining never overwrites. Before this
+ * Task the set was `review.cap`/`qa.cap` alone, expressed nowhere as
+ * data — only as `report-finalize.cjs`'s own bespoke `withCap()` helper,
+ * applied by name to `review`/`qa` in that file's own `fieldsToApply`
+ * assembly. `code.tests_added` joins the two here: `report-mining.cjs`'s
+ * own `mineCode` never computes it at all (no portable, mechanical "test
+ * method" definition exists across every stack this schema serves — see
+ * that module's own header), so the caller is the ONLY source for it, yet
+ * `report_finalize` used to rebuild the whole `code` object from mining and
+ * discard whatever the caller had supplied for it, `tests_added` included
+ * (the contradiction Issue #606 reported: the one field designated for the
+ * caller to author was the one field the caller could not write). A fourth
+ * such field, later, is a line added HERE, never a new special case in
+ * handler code — see `mergeAuthoredSubfields`/`applyAuthoredSubfields`
+ * below, and `report-finalize.cjs`'s own call site.
+ *
+ * Deliberately DISTINCT from `CARRY_FORWARD_MERGE_KEYS`/
+ * `mergePreservingOmittedKeys` above (#528), which this module already had
+ * before this Task: those two exist for `report_correct_mined_fields`
+ * alone — a POST-finalize REPAIR path that must not silently drop
+ * `code.tests_added` when a correction supplies a partial `code` object.
+ * This declaration is for `report_finalize` itself — the AUTHORING path, at
+ * first-write time. The two answer different questions and are kept apart
+ * on purpose: fixing one was never a fix for the other, which is the whole
+ * premise of Issue #606 (a correction path existed; an authoring path did
+ * not).
+ */
+const AUTHORED_SUBFIELDS = {
+  review: ['cap'],
+  qa: ['cap'],
+  code: ['tests_added'],
+};
+
+/**
+ * Merges the caller-authored sub-fields `AUTHORED_SUBFIELDS` declares for
+ * `sectionKey` onto a freshly-mined section, leaving every other mined
+ * sub-field untouched and discarding every OTHER caller-supplied sub-key —
+ * `report_finalize`'s own documented behaviour, unchanged by this Task.
+ * `minedSection` passes through UNCHANGED when it is falsy: a role never
+ * dispatched (`review`/`qa` staying `null`) is not a section to merge
+ * anything onto, the same "null stays null" rule the old `withCap()`
+ * enforced.
+ */
+function mergeAuthoredSubfields(sectionKey, minedSection, callerSection) {
+  if (!minedSection) return minedSection;
+  const names = AUTHORED_SUBFIELDS[sectionKey];
+  if (!names || names.length === 0) return minedSection;
+  const merged = Object.assign({}, minedSection);
+  for (const name of names) {
+    if (callerSection && typeof callerSection === 'object' && Object.prototype.hasOwnProperty.call(callerSection, name)) {
+      merged[name] = callerSection[name];
+    }
+  }
+  return merged;
+}
+
+/**
+ * Applies `mergeAuthoredSubfields` across every one of `MINED_FIELDS` at
+ * once — the whole-`fieldsToApply` replacement for `report-finalize.cjs`'s
+ * old per-field `withCap()` calls (one for `review`, one for `qa`, `code`
+ * left on a bare mined-value assignment with no merge at all). `mined` is
+ * the freshly-mined `{route, timing, review, qa, pipelines, code}` object;
+ * `callerFields` is the caller's own (already schema-validated) `fields`
+ * argument. A key with no entry in `AUTHORED_SUBFIELDS` (`route`/`timing`/
+ * `pipelines`) passes the mined value through completely unchanged, exactly
+ * as it always did.
+ */
+function applyAuthoredSubfields(mined, callerFields) {
+  const out = {};
+  for (const key of MINED_FIELDS) {
+    out[key] = mergeAuthoredSubfields(key, mined[key], callerFields && callerFields[key]);
+  }
+  return out;
+}
 
 /**
  * #486 — every hand-written per-field shape check that used to live here
@@ -1419,8 +1539,9 @@ function refuseFieldsRequired() {
   return refuse(
     'mined-fields-required',
     'fields is required — pass the mined-field object (any subset of route/timing/review/qa/pipelines/code — ' +
-      'report_finalize mines these itself, from GitLab, unconditionally; only review.cap/qa.cap are actually ' +
-      'caller-supplied). An omitted fields argument used to be silently accepted and produced a report ' +
+      'report_finalize mines these itself, from GitLab, unconditionally; only the sub-fields ' +
+      'AUTHORED_SUBFIELDS declares — review.cap/qa.cap/code.tests_added — are actually caller-supplied). ' +
+      'An omitted fields argument used to be silently accepted and produced a report ' +
       'indistinguishable from a deliberate "nothing to mine" (agent-core Task #344) — it is refused outright now, ' +
       'never guessed at. The literal sentinel string "none" used to be the one honest way to declare a genuine ' +
       '"nothing to mine" Task — withdrawn by Task #478 once mining became unconditional: there is no longer a ' +
@@ -1460,9 +1581,10 @@ function validateMinedFieldsShape(fields) {
     return refuse(
       'mined-fields-empty',
       'fields is an empty object — that is exactly as silent as an omitted argument (#344); name at least one ' +
-        'real field. Only review.cap/qa.cap are actually honoured by report_finalize any more — every other ' +
-        'value is validated then discarded, mining now runs unconditionally (Task #477/#478) — but the ' +
-        'argument itself still cannot be silently empty',
+        'real field. Only the sub-fields AUTHORED_SUBFIELDS declares (review.cap/qa.cap/code.tests_added) are ' +
+        'actually honoured by report_finalize any more — every other value is validated then discarded, ' +
+        'mining now runs unconditionally (Task #477/#478) — but the argument itself still cannot be silently ' +
+        'empty',
       { fields },
     );
   }
@@ -1514,8 +1636,9 @@ function validateMinedFields(fields) {
       '"none" is no longer accepted (Task #478) — report_finalize mines route/timing/review/qa/pipelines/code ' +
         'unconditionally now (Task #477), so "this Task has nothing to mine" is no longer a claim a caller is ' +
         'in a position to make (timing in particular is minable from resource_label_events, which exist for ' +
-        'every Task). Pass the mined-field object instead — only review.cap/qa.cap are actually honoured; ' +
-        'every other value is validated then discarded',
+        'every Task). Pass the mined-field object instead — only the sub-fields AUTHORED_SUBFIELDS declares ' +
+        '(review.cap/qa.cap/code.tests_added) are actually honoured; every other value is validated then ' +
+        'discarded',
       { fields },
     );
   }
@@ -2620,11 +2743,57 @@ function validateAssertableFieldsPresent(fieldsToApply) {
   return ok('finalized-fields-present', {});
 }
 
+/**
+ * agent-core Issue #606 / Task #607 — `code.tests_added` is REQUIRED at
+ * `report_finalize` once `code` itself is known to be a real object.
+ * Mining never produces this sub-field at all (`report-mining.cjs`'s own
+ * `mineCode` header) — it is the ONE sub-field of `code` whose only source
+ * is ever the caller, so "the caller genuinely never supplied a number" is
+ * now a NAMED refusal, never a silently missing key (the #606 intake
+ * decision, taken with the user: "nobody counted" stops being a
+ * representable state, so the absent-vs-0 question the consumer's own
+ * filing raised never needs answering — a project with no discrete test
+ * methods passes 0, a project that has them counts them). Called with the
+ * ALREADY-MERGED `fieldsToApply` (post `applyAuthoredSubfields`, post
+ * `applyAssertedFields`), AFTER `validateAssertableFieldsPresent` has
+ * already had its chance to refuse a still-null `code` outright — through
+ * `report_finalize`'s own actual call order, `code` is therefore always a
+ * real object by the time this function runs (that earlier check already
+ * refused the call otherwise). The `code === null || undefined` branch below
+ * is DEFENSIVE, not a documented path this call order can reach: it exists
+ * so this function stays correct if it is ever called directly, or from a
+ * different order, without a `code`-presence check already having run —
+ * never a caller-facing behaviour report_finalize itself relies on. Kept
+ * anyway, and exercised directly (never only through report_finalize) by
+ * this file's own test coverage, so the defensive branch does not silently
+ * rot into dead, unverified code.
+ */
+function validateTestsAddedRequired(fieldsToApply) {
+  const code = fieldsToApply.code;
+  if (code === null || code === undefined) return ok('code-tests-added-required', {});
+  if (typeof code.tests_added !== 'number') {
+    return refuse(
+      'code-tests-added-required',
+      'fields.code.tests_added is required at report_finalize (agent-core Issue #606 / Task #607) — count the ' +
+        "test methods this Task's own diff adds and pass that number; pass 0 when the project has no discrete " +
+        'test methods to count (record the project\'s own counting rule in that project\'s coder/architect ' +
+        'project_patterns.md — this repository\'s own rule is always 0, since its tests are hand-rolled ' +
+        '`tests/*.test.sh` scripts with no discrete test methods). "Nobody counted" is no longer a ' +
+        'representable state.',
+      { path: 'code.tests_added' },
+    );
+  }
+  return ok('code-tests-added-required', {});
+}
+
 module.exports = {
   REPORT_SCHEMA,
   DISPATCH_KINDS,
   TOKEN_FIELDS,
   MINED_FIELDS,
+  AUTHORED_SUBFIELDS,
+  mergeAuthoredSubfields,
+  applyAuthoredSubfields,
   extractReport,
   findReportNote,
   validateTokenSplit,
@@ -2639,6 +2808,8 @@ module.exports = {
   lockDispatchEntryTimeLogPending,
   clearDispatchEntryTimeLogPending,
   markDispatchEntryTimeLogged,
+  isDispatchEntryTimeLogAttemptFailed,
+  markDispatchEntryTimeLogAttemptFailed,
   DISPATCH_ENTRY_CORRECTION_FIELDS,
   validateDispatchEntryCorrectionFields,
   dispatchEntryCorrectionIsNoop,
@@ -2669,6 +2840,7 @@ module.exports = {
   validateAssertedFields,
   applyAssertedFields,
   validateAssertableFieldsPresent,
+  validateTestsAddedRequired,
   renderSummaryTable,
   renderReportComment,
 };

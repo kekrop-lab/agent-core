@@ -1,0 +1,19 @@
+{
+  "_comment": "Reduced reference capture for agent-core Issue #611 / Task #612 -- the kekrop-framework-back Task #351 dispatch that measured report_patch_dispatch(close:true) copying seq 1's own six-field token split onto seq 2 and seq 3 instead of resolving each dispatches[] entry from its own data. Session aeb83567-27af-4a86-8956-3dc608ecf571 was the ONLY known local reproduction (Claude Code prunes transcripts on a rolling cycle); this file, plus the sibling transcripts/ directory and journal.jsonl, are the reduced, committed capture -- message id/timestamp/usage only, no prompt text, no tool output, no other project's file paths.",
+  "sessionIdMismatchComment": "The 'session_id' below on every dispatches[] entry is the REAL value the orchestrating session actually passed to status_transition/report_append_dispatch's own 'dispatch' argument for Task #351 (read straight off the real tool_use blocks in aeb83567-27af-4a86-8956-3dc608ecf571.jsonl, still on disk at rework-round-1 time) -- 'session_01TWXnE6dPxp94PNcyh4Pegt', the SAME literal string on every one of the four entries regardless of agent_id, and NOT the parent orchestrator session's own local transcript id. The real dispatch-token-journal.jsonl lines for these same three agent_ids (journal.jsonl, sibling to this file) carry session_id 'aeb83567-27af-4a86-8956-3dc608ecf571' instead -- the REAL local session id. This mismatch is real production data, not a test fabrication: it is exactly what makes journalEntriesForAgent()/transcriptPathsForAgent() (Step 0/Step 0.5, both session_id-scoped) find ZERO candidates for every one of these four entries, forcing every one of them through Step 1/Step 2 (both role-and-task scoped, session_id-blind) in the real run -- established in agent-core Task #612 rework round 1, per the Reviewer's own request to tie the Step 1 fix to the actual measured #351 case rather than merely to a hypothetical legacy shape. Why the recorded value differs from the real session id at all is a distinct, unconfirmed fact about whatever orchestrated Task #351 -- out of this Task's own scope to explain, let alone fix; Step 0/0.5 deferring on a genuine session_id mismatch is correct, conservative behaviour, not a second defect.",
+  "taskIid": 351,
+  "dispatches": [
+    { "seq": 1, "role": "coder", "kind": "initial", "agent_id": "a332a88933b5e2b42", "session_id": "session_01TWXnE6dPxp94PNcyh4Pegt", "started": "2026-09-13T12:41:37.707Z", "ended": "2026-09-13T12:48:36.679Z" },
+    { "seq": 2, "role": "coder", "kind": "rework", "agent_id": "a332a88933b5e2b42", "session_id": "session_01TWXnE6dPxp94PNcyh4Pegt", "started": "2026-09-13T12:48:36.679Z", "ended": "2026-09-13T12:52:49.313Z" },
+    { "seq": 3, "role": "coder", "kind": "rework", "agent_id": "a4aa53dba0f74c3dd", "session_id": "session_01TWXnE6dPxp94PNcyh4Pegt", "started": "2026-09-13T12:53:24.845Z", "ended": "2026-09-13T12:56:01.325Z" },
+    { "seq": 4, "role": "reviewer", "kind": "initial", "agent_id": "ae66c876cf7fc774c", "session_id": "session_01TWXnE6dPxp94PNcyh4Pegt", "started": "2026-09-13T12:56:32.109Z", "ended": "2026-09-13T13:00:16.265Z" }
+  ],
+  "measuredGroundTruthComment": "Issue #611's own measured table -- independently re-derived by tests/mcp-gitlab-report-token-split-cross-entry-copy.test.sh's own Case 0 by summing this fixture's own journal.jsonl entries (input+output+cache_read+cache_write per line), which conserve exactly against the reduced per-agent transcript lines in transcripts/.",
+  "measuredGroundTruth": {
+    "1": 12050647,
+    "2": 4068025,
+    "3": 4172670,
+    "4": 4324551
+  },
+  "reportedDefect": "report_patch_dispatch(close:true) wrote seq 1's own measured split (12050647, all six fields) onto seq 2 and seq 3 verbatim, instead of 4068025 and 4172670 respectively; seq 4 (a distinct role) resolved correctly."
+}
