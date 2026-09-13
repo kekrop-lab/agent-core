@@ -129,6 +129,51 @@
  * own result carries — never a second call, never a changed derivation,
  * purely a read of the `resolveAssigneeIds` result already in hand before
  * the coupled PUT below.
+ *
+ * PLACES THE "ALREADY LOGGED" TIME MARKER (agent-core Task #610). The role
+ * being accepted here no longer writes anything to the report note itself
+ * (`handoff-signal.cjs`'s own `recordSpentTime` only calls `add_spent_time`
+ * now — see that file's own header for why the old lock-by-note-edit design
+ * was an unconditional 403 under any execution role's identity) — it
+ * reports which `dispatches[]` window(s) it billed, as `{seq, seconds}`
+ * pairs, in its OWN tool result. The orchestrating Architect session reads
+ * that result directly (it made the call) and passes the SAME pairs here,
+ * as the optional `loggedWindows` argument, when it next accepts this
+ * Task's handoff — this handler (which DOES own the report note, being
+ * Architect-only) writes the `timeLogged` marker for each one via
+ * `tools/lib/logged-windows.cjs`'s `markLoggedWindowsAndPersist`, AFTER the
+ * coupled label PUT below. Never blocks or rolls back the coupled
+ * acceptance itself on a marker-write failure — see that module's own
+ * header for the full "never blocks" doctrine already established for
+ * every other side-effecting sweep in this tool family. Omit entirely (or
+ * pass `[]`) when the role's own result reported logging nothing this
+ * round (`spentTime.attempted: false`).
+ *
+ * THE RESIDUAL GAP THIS DOES NOT CLOSE, ON ITS OWN, IS CLOSED IN
+ * `close-time-backfill.cjs` INSTEAD (agent-core Task #610's own "known
+ * hole"): if THIS call never happens for a given round at all (the
+ * orchestrating session died before ever accepting it, or the Task's own
+ * terminal round is accepted by `item_close` rather than this tool — see
+ * that tool's own header), the window stays unmarked despite the role
+ * having genuinely billed it already. `close-time-backfill.cjs` reconciles
+ * against GitLab's own `resource_label_events` feed for exactly this case
+ * before ever re-billing an unmarked window — see that module's own header
+ * for the measured reasoning.
+ *
+ * ALSO PLACES THE "ATTEMPT FAILED" MARKER (agent-core Task #610 rework
+ * round 3). `handoff-signal.cjs` reverted to adding its label BEFORE
+ * attempting to bill (see that file's own header for why) — so a window
+ * whose own `add_spent_time` POST fails still carries a genuine label-add
+ * event by the time this call runs. Passed the SAME way as `loggedWindows`
+ * above, straight off the role's own result ("spentTime.failedWindows"),
+ * the optional `failedWindows` argument writes `timeLogAttemptFailed`
+ * (`report-schema.cjs`) for each one, in the SAME persist call as
+ * `loggedWindows` — so `close-time-backfill.cjs`'s own reconciliation can
+ * tell "this label event proves a bill landed" apart from "this label
+ * event landed, but its own bill attempt failed", and bills the latter
+ * anyway rather than leaving it "unconfirmed" forever. See that marker's
+ * own header (`report-schema.cjs`) for the full account of the ambiguity
+ * this closes.
  */
 
 'use strict';
@@ -139,6 +184,58 @@ const wi = require('../work-items.cjs');
 const gitlab = require('../gitlab.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
+const { markLoggedWindowsAndPersist } = require('./lib/logged-windows.cjs');
+
+// agent-core Task #610: the shape `handoff-signal.cjs`'s own result already
+// carries as "spentTime.loggedWindows" — reused verbatim as this tool's own
+// "loggedWindows" argument shape rather than re-declared, so the two stay
+// impossible to drift apart on what a "window" object even means.
+const LOGGED_WINDOWS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      seq: { type: 'integer' },
+      seconds: { type: 'integer' },
+    },
+    required: ['seq', 'seconds'],
+    additionalProperties: false,
+  },
+  description:
+    'Optional (agent-core Task #610) — the dispatches[] seq(s), with the exact seconds billed, that the ' +
+    'just-signalling role reported logging ITSELF, in its own handoff_signal result ("spentTime.loggedWindows"). ' +
+    'Pass that array straight through, unmodified — never re-derived, never guessed. Marks each named seq\'s ' +
+    '"timeLogged" on the report note, which only the Architect can write (it owns that note, unlike the role ' +
+    'being accepted); a seq already carrying a marker, or naming no existing dispatches[] entry, is skipped, ' +
+    'never overwritten or refused. Omit entirely (or pass []) when the role\'s own result reported logging ' +
+    'nothing this round.',
+};
+
+// agent-core Task #610 rework round 3: the shape `handoff-signal.cjs`'s own
+// result carries as "spentTime.failedWindows" — a window whose label landed
+// but whose own add_spent_time POST failed. See report-schema.cjs's own
+// "timeLogAttemptFailed" header for the full design record this closes.
+const FAILED_WINDOWS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      seq: { type: 'integer' },
+      reason: { type: 'string' },
+    },
+    required: ['seq'],
+    additionalProperties: false,
+  },
+  description:
+    'Optional (agent-core Task #610 rework round 3) — the dispatches[] seq(s) the just-signalling role reported ' +
+    'ATTEMPTING to bill but failing, in its own handoff_signal result ("spentTime.failedWindows"). Pass that ' +
+    'array straight through, unmodified. Marks each named seq\'s "timeLogAttemptFailed" on the report note — ' +
+    'never "timeLogged", since nothing was actually billed — so close-time-backfill.cjs\'s own ' +
+    'resource_label_events reconciliation knows this window\'s own label-add event does NOT prove a bill landed, ' +
+    'and bills it as its own marked fallback rather than leaving it unconfirmed forever. A seq already carrying ' +
+    'a marker, or naming no existing dispatches[] entry, is skipped, never overwritten or refused. Omit entirely ' +
+    '(or pass []) when the role\'s own result reported no failed attempt this round.',
+};
 
 const HANDOFF_LABEL = 'handoff::done';
 const HANDOFF_QUESTION = 'handoff::question';
@@ -197,7 +294,17 @@ module.exports = {
     'config names no username for it) — never collapsed into one indistinguishable null. Advancing into a ' +
     'dispatchable status also SWEEPS every all-null dispatches[] entry on this report that has since become ' +
     'resolvable (agent-core Task #602, via the same round-open write) — the resolved seq(s), if any, come back ' +
-    'as "tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable).',
+    'as "tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable). ' +
+    'Optional "loggedWindows" (agent-core Task #610) — {seq, seconds} pairs straight off the just-signalling ' +
+    'role\'s own handoff_signal result ("spentTime.loggedWindows") — places the "timeLogged" marker for each on ' +
+    "the report note this call already owns, since the role itself no longer writes to that note at all (the " +
+    'whole reason its own add_spent_time write used to 403 unconditionally). Optional "failedWindows" ' +
+    '(agent-core Task #610 rework round 3) — {seq, reason} pairs straight off the same result\'s own ' +
+    '"spentTime.failedWindows" (a window whose label landed but whose own add_spent_time POST failed) — places ' +
+    'the DISTINCT "timeLogAttemptFailed" marker for each, in the SAME persist call, so close-time-backfill.cjs\'s ' +
+    'own resource_label_events reconciliation does not mistake that window\'s genuine label event for proof a ' +
+    'bill landed. Reported back as "timeLogMarking" ({attempted, marked, skipped, markedFailed, skippedFailed}); ' +
+    'never blocks or rolls back the coupled acceptance on a marker-write failure.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -211,6 +318,8 @@ module.exports = {
       },
       dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
       notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
+      loggedWindows: LOGGED_WINDOWS_SCHEMA,
+      failedWindows: FAILED_WINDOWS_SCHEMA,
     },
     required: ['iid', 'to'],
     additionalProperties: false,
@@ -312,6 +421,20 @@ module.exports = {
         assigneeIds: assigneeResult.assigneeIds,
       });
 
+      // agent-core Task #610: places the "already logged" marker for every
+      // window the role's own handoff_signal result reported billing — see
+      // this file's own header. Runs AFTER the coupled PUT above (the
+      // acceptance itself never depends on this succeeding) and NEVER
+      // blocks or fails this call — logged-windows.cjs's own header states
+      // the full "never blocks" doctrine.
+      const timeLogMarking = await markLoggedWindowsAndPersist(
+        client,
+        projectId,
+        a.iid,
+        a.loggedWindows || [],
+        a.failedWindows || [],
+      );
+
       return ctxLib.textResult({
         iid: a.iid,
         from: currentStatus,
@@ -319,6 +442,7 @@ module.exports = {
         handoffAccepted: true,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
+        timeLogMarking,
       });
     });
   },

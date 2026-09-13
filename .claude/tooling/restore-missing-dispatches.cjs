@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 // restore-missing-dispatches.cjs — repairs an ALREADY-FINALIZED
 // `kekrop-task-report/1` report whose `dispatches[]` is EMPTY despite a
 // real shipped diff (`code.commits > 0`): either RESTORES the missing
@@ -253,6 +253,9 @@ const { spawnSync } = require('child_process');
 const { createClient, GitlabTokenError } = require(path.join(__dirname, 'mcp-gitlab', 'gitlab.cjs'));
 const { MODEL_FAMILIES, validateModel } = require(path.join(__dirname, 'mcp-gitlab', 'policy.cjs'));
 const { listNotes } = require(path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'notes.cjs'));
+const { verifyTranscriptsDirsBelongToProject, describeTranscriptsDirEvidence } = require(
+  path.join(__dirname, 'mcp-gitlab', 'tools', 'lib', 'transcripts-dir-project-check.cjs'),
+);
 const {
   findReportNote,
   nowIso,
@@ -408,6 +411,18 @@ function runMineScript(args) {
  * `mine-dispatch-tokens.cjs` exiting non-zero for any other reason — still
  * propagates as a thrown error and aborts the whole run; this is not a
  * blanket try/catch.
+ *
+ * Each candidate also carries its own `transcriptsDir` (agent-core Task
+ * #601, auditing the SAME bare-Task-iid cross-project join agent-core Task
+ * #600 fixed in `tools/lib/token-split-resolve.cjs`: a Task iid is unique
+ * only WITHIN one GitLab project, and this machine routinely holds
+ * transcripts for several projects whose numbering overlaps). This tool's
+ * own match here is `d.task === <restore target>` — a bare-iid join,
+ * exactly the shape #600 found unsafe once it is trusted across MORE THAN
+ * ONE local directory — so the caller (the main loop below) can refuse to
+ * pool two directories' own candidates for the same target together,
+ * reusing #600's own "never trust a pool spanning more than one project
+ * directory" rule verbatim rather than inventing a second one.
  */
 function scanForMissingDispatches(transcriptsDirs, targetIids) {
   const byIid = new Map();
@@ -434,6 +449,7 @@ function scanForMissingDispatches(transcriptsDirs, targetIids) {
         if (!byIid.has(d.task)) byIid.set(d.task, []);
         byIid.get(d.task).push({
           sessionPath,
+          transcriptsDir,
           agentId: d.agentId,
           role: d.role,
           kind: d.kind,
@@ -452,6 +468,34 @@ function scanForMissingDispatches(transcriptsDirs, targetIids) {
   }
 
   return { byIid, sessionsScanned, sessionsSkippedNoSubagents };
+}
+
+/**
+ * PROJECT-DIRECTORY SPAN GUARD (agent-core Task #601), reusing agent-core
+ * Task #600's own rule verbatim: a bare Task-iid join (`scanForMissing
+ * Dispatches()`'s own `d.task === <target>` match, above) is unique only
+ * WITHIN one GitLab project, so a candidate pool for one `--restore` target
+ * that traces back to MORE THAN ONE distinct `--transcripts-dir` is exactly
+ * as untrustworthy as the cross-project collision #600 measured live (two
+ * different local project directories, agent-core Task #320 and
+ * kekrop-framework-back Task #320, both existing on the SAME machine at
+ * once) — never resolved by picking one directory over the other, or by
+ * pooling both, the same "never a guess" discipline every sibling script in
+ * this family already applies to an unattributed candidate. Returns the
+ * `Set` of distinct `transcriptsDir` values the candidates trace back to;
+ * the caller refuses the target outright when this set's own `size` is
+ * greater than 1.
+ *
+ * RESIDUAL GAP, CLOSED SEPARATELY (agent-core Task #605): this guard has
+ * nothing to compare when an operator names a SINGLE --transcripts-dir that
+ * belongs, in its entirety, to a DIFFERENT GitLab project -- the span set
+ * has size 1. main() closes that gap on its own, before any scan happens,
+ * via tools/lib/transcripts-dir-project-check.cjs's own live web_url
+ * verification against --project -- see that module's own header for the
+ * mechanism and its limits.
+ */
+function candidateProjectDirs(candidates) {
+  return new Set(candidates.map((c) => c.transcriptsDir));
 }
 
 /**
@@ -643,6 +687,40 @@ async function main() {
     process.exit(1);
   }
 
+  // PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue #595 --
+  // the residual gap candidateProjectDirs()'s own header admits: a SINGLE
+  // --transcripts-dir belonging wholly to a DIFFERENT GitLab project has
+  // span 1, so that guard never fires against it). Only meaningful when
+  // --restore is actually in play -- --mark-unavailable needs no
+  // --transcripts-dir at all. Verify every named directory against
+  // --project's own live web_url BEFORE any scan happens -- see
+  // tools/lib/transcripts-dir-project-check.cjs's own header for the
+  // verification mechanism and, just as important, what it does NOT prove.
+  if (args.transcriptsDirs.length > 0) {
+    let expectedProjectWebUrl;
+    try {
+      const projectRes = await client.rest({ method: 'GET', path: `/projects/${projectEncoded}` });
+      expectedProjectWebUrl = projectRes && projectRes.json && projectRes.json.web_url;
+      if (!expectedProjectWebUrl) throw new Error('GET /projects/:id returned no web_url');
+    } catch (e) {
+      process.stderr.write(`ERROR: could not resolve --project's own canonical web_url: ${e.message}\n`);
+      process.exit(1);
+    }
+    const dirCheck = verifyTranscriptsDirsBelongToProject(args.transcriptsDirs, expectedProjectWebUrl);
+    if (!dirCheck.ok) {
+      process.stderr.write(
+        `ERROR: --transcripts-dir ${dirCheck.dir} carries GitLab MCP tool-result evidence of a DIFFERENT ` +
+          `project (${dirCheck.foreignPrefix}), not --project's own (${dirCheck.expectedPrefix}) -- refusing ` +
+          `to scan it. Evidence found: ${dirCheck.foreignUrl}\n`,
+      );
+      process.exit(1);
+    }
+    // Blocker 1, reviewer round 1 (MR !647): a zero-evidence directory must
+    // never be indistinguishable, in this tool's own output, from one
+    // genuinely cross-checked against live GitLab evidence.
+    for (const line of describeTranscriptsDirEvidence(dirCheck.evidenceByDir)) process.stderr.write(line + '\n');
+  }
+
   async function fetchFinalized(iid) {
     let notes;
     try {
@@ -725,6 +803,30 @@ async function main() {
               'no attributed dispatch found across the given --transcripts-dir(s) for this Task — if this ' +
               'is genuinely unrecoverable, use --mark-unavailable <iid>=<reason> instead; this tool never ' +
               'auto-converts a failed restore into a permanent marker',
+          });
+          if (hadError) break;
+          continue;
+        }
+
+        // PROJECT-DIRECTORY SPAN GUARD (agent-core Task #601/#600) — see
+        // candidateProjectDirs()'s own header. Refuse rather than pool
+        // candidates that trace back to more than one distinct
+        // --transcripts-dir for the SAME Task iid: a bare-iid match spanning
+        // two directories can never be told apart, from this data alone,
+        // from two different GitLab projects' own dispatches coincidentally
+        // sharing the same iid.
+        const spanningDirs = candidateProjectDirs(candidates);
+        if (spanningDirs.size > 1) {
+          results.push({
+            iid,
+            ok: false,
+            reason:
+              `candidates for this Task span ${spanningDirs.size} distinct --transcripts-dir directories ` +
+              `(${[...spanningDirs].join(', ')}) — refusing to pool them: a bare Task-iid match cannot tell ` +
+              'a single GitLab project legitimately split across directories apart from two different ' +
+              'GitLab projects coincidentally sharing this iid (agent-core Task #600/#601). Re-run with ' +
+              '--transcripts-dir limited to directories that genuinely belong to --project, one at a time ' +
+              'if needed, and inspect each result before combining them by hand.',
           });
           if (hadError) break;
           continue;
@@ -853,5 +955,6 @@ if (require.main === module) {
     subagentTranscriptPath,
     buildRestoredDispatches,
     scanForMissingDispatches,
+    candidateProjectDirs,
   };
 }

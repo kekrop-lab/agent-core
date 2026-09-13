@@ -15,9 +15,11 @@
  * `docs/decisions/task-close.md` for the full decision record. The actual
  * mining lives in `tools/lib/report-mining.cjs` (`mineReportFields` and its
  * pure per-field helpers) — this file only calls it and merges the result in
- * (see the call site below for exactly what "merges" means for
- * `review.cap`/`qa.cap`, the two sub-fields mining deliberately never
- * touches).
+ * (see the call site below for exactly what "merges" means for the
+ * CALLER-AUTHORED sub-fields `tools/lib/report-schema.cjs`'s
+ * `AUTHORED_SUBFIELDS` declares — `review.cap`/`qa.cap`, joined by
+ * `code.tests_added` under agent-core Issue #606 / Task #607 — the
+ * sub-fields mining deliberately never touches).
  *
  * `fields` STAYS ACCEPTED (still required — an omitted or empty argument is
  * still refused), but the `"none"` SENTINEL IS GONE — Task #478, the Task
@@ -34,12 +36,19 @@
  * `qa.rounds` specifically within the other two), a caller-supplied value is
  * validated exactly as before — `fieldsCheck` below is unchanged — but then
  * DISCARDED, never written; the freshly-mined value is written instead.
- * `review.cap`/`qa.cap` are the one deliberate exception — see
- * `tools/lib/report-mining.cjs`'s own header for why they cannot be mined at
- * all (a project's own rework-cap policy constant is prose in that
- * project's docs, not a GitLab-side fact this server can read) — a
- * caller-supplied `fields.review.cap`/`fields.qa.cap` still passes through
- * to the stored report unchanged.
+ * `review.cap`/`qa.cap`/`code.tests_added` — `tools/lib/report-schema.cjs`'s
+ * `AUTHORED_SUBFIELDS` declaration (agent-core Issue #606 / Task #607) —
+ * are the deliberate exceptions: `review.cap`/`qa.cap` cannot be mined at
+ * all (see `tools/lib/report-mining.cjs`'s own header — a project's
+ * rework-cap policy constant is prose in that project's docs, not a
+ * GitLab-side fact this server can read), and `code.tests_added` cannot
+ * either (no portable, mechanical "test method" definition exists across
+ * every stack this schema serves) — a caller-supplied
+ * `fields.review.cap`/`fields.qa.cap`/`fields.code.tests_added` still
+ * passes through to the stored report unchanged. `code.tests_added` is
+ * additionally now REQUIRED (see the refusal below) — the one authored
+ * sub-field with no mined fallback at all, so an absent value can only ever
+ * mean the caller forgot.
  *
  * Both the adoption-entry answer and the follow-ups answer are REQUIRED,
  * either way (a "no adoption entry: ..." / "no follow-ups" line is a valid,
@@ -196,7 +205,9 @@ const {
   validateAssertedFields,
   applyAssertedFields,
   validateAssertableFieldsPresent,
+  validateTestsAddedRequired,
   validateFollowUpsValue,
+  applyAuthoredSubfields,
 } = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
@@ -214,9 +225,15 @@ module.exports = {
     'Task\'s open report, records the (required) adoption-entry and follow-ups answers, sets mr, and ' +
     'flips draft to false. `fields` is still accepted and still validated exactly as before, but a ' +
     'caller-supplied value for a field this call mines is discarded, never written — the freshly-mined ' +
-    'value is written instead — EXCEPT review.cap/qa.cap, which this call cannot mine (a project\'s own ' +
-    'rework-cap policy constant lives in that project\'s docs, not in GitLab) and which pass through ' +
-    'unchanged. Refuses if either answer is missing/empty, if fields is omitted entirely, an empty object, ' +
+    'value is written instead — EXCEPT the sub-fields tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS ' +
+    'declares (agent-core Issue #606 / Task #607): review.cap/qa.cap, which this call cannot mine (a ' +
+    'project\'s own rework-cap policy constant lives in that project\'s docs, not in GitLab), and ' +
+    'code.tests_added, which this call cannot mine either (no portable, mechanical "test method" ' +
+    'definition exists across every stack this schema serves) — all three pass through from the caller ' +
+    'unchanged. code.tests_added is additionally REQUIRED whenever this call\'s own code section is ' +
+    'non-null: an absent value is refused by name (code-tests-added-required), naming what the caller ' +
+    'must do (count the test methods the diff adds, pass 0 when the project has none) — "nobody counted" ' +
+    'is no longer a representable state. Refuses if either answer is missing/empty, if fields is omitted entirely, an empty object, ' +
     'or the literal string "none" (#344 — fields is REQUIRED: pass the mined-field object; "none" was ' +
     'withdrawn by Task #478 once mining became unconditional — "this Task has nothing to mine" is no ' +
     'longer a claim a caller is in a position to make, timing in particular is minable from ' +
@@ -261,13 +278,18 @@ module.exports = {
     'window-usability.cjs\'s own isUsableWindow: a window the open-window sweep just closed with a GUESSED ' +
     'upper bound (finalizeUpperBound) is NEVER a candidate here — only a real round-boundary close counts as ' +
     'a confirmed dead end; a guessed one stays honestly unwritten, named in this call\'s own ' +
-    '"closeTimeBackfill.windows[]" (guessedBound: true) rather than silently skipped or billed. Written ' +
-    'under THIS PROCESS\'s own identity (the Architect\'s — report_finalize is Architect-only), naming the ' +
-    'real executing role in the timelog\'s own "summary" and stating why it is attributed here instead; ' +
-    'reuses #603\'s own timeLoggedPending/timeLogged two-phase lock verbatim, so a Task with nothing ' +
-    'unmarked-and-measurable makes no call at all and closing twice never re-writes ' +
-    'the same window. Reported back, per-window, as this call\'s own "closeTimeBackfill" result field — ' +
-    'never a refusal over a write it could not make.',
+    '"closeTimeBackfill.windows[]" (guessedBound: true) rather than silently skipped or billed. Agent-core ' +
+    'Task #610: a further candidate is skipped the same "honestly unwritten" way (unconfirmed: true) when ' +
+    'this Task\'s own resource_label_events feed shows a handoff::done signal landed inside that window\'s ' +
+    'own span — direct, measured evidence its own role already had its one chance to bill it via ' +
+    'handoff_signal, even though the Architect never got to place a "timeLogged" marker for it (see ' +
+    'tools/lib/close-time-backfill.cjs\'s own header for the full reconciliation design and why the summary ' +
+    'text alone could never answer this). Written under THIS PROCESS\'s own identity (the Architect\'s — ' +
+    'report_finalize is Architect-only), naming the real executing role in the timelog\'s own "summary" and ' +
+    'stating why it is attributed here instead; reuses #603\'s own timeLoggedPending/timeLogged two-phase ' +
+    'lock verbatim, so a Task with nothing unmarked-and-measurable makes no call at all and closing twice ' +
+    'never re-writes the same window. Reported back, per-window, as this call\'s own "closeTimeBackfill" ' +
+    'result field — never a refusal over a write it could not make.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -290,9 +312,13 @@ module.exports = {
         type: 'object',
         description:
           'Required (#344) — the mined-field object (any subset of route/timing/review/qa/pipelines/code). ' +
-          'Only review.cap/qa.cap are actually honoured — every other value is validated then discarded, since ' +
-          'this call mines route/timing/review.rounds/qa.rounds/pipelines/code from GitLab itself, ' +
-          'unconditionally (Task #477/#478). Omitting this argument, passing an empty object, or the literal ' +
+          'Only the sub-fields tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS declares — review.cap/qa.cap/ ' +
+          'code.tests_added (agent-core Issue #606 / Task #607) — are actually honoured; every other value is ' +
+          'validated then discarded, since this call mines route/timing/review.rounds/qa.rounds/pipelines/code ' +
+          'from GitLab itself, unconditionally (Task #477/#478). code.tests_added is additionally REQUIRED ' +
+          'whenever the mined code section is non-null: an absent value is refused by name ' +
+          '(code-tests-added-required), naming what to do (count the test methods the diff adds, pass 0 when ' +
+          'the project has none). Omitting this argument, passing an empty object, or the literal ' +
           'string "none" (withdrawn by Task #478 — mining no longer has an "off" switch, so there is no Task ' +
           'this argument can honestly declare has nothing to mine) is refused: a record produced without an ' +
           'explicit choice here is indistinguishable from one where the mined values were silently lost.',
@@ -449,25 +475,17 @@ module.exports = {
     // Merge: a mined field WHOLESALE REPLACES whatever the caller supplied
     // for the same key — a caller-supplied value for a field this tool now
     // mines must never reach the stored report (Task #477's own Scope
-    // line) — except `review.cap`/`qa.cap`, which mining never computes
-    // (`tools/lib/report-mining.cjs`'s own header: a project's rework-cap
-    // policy constant is not a GitLab-side fact) and which therefore pass
-    // through from the caller's own `fields.review.cap`/`fields.qa.cap`
-    // unchanged, merged onto the freshly-mined `rounds`.
-    function withCap(minedSection, callerSection) {
-      if (!minedSection) return minedSection; // role never dispatched — null stays null
-      const cap = callerSection && typeof callerSection === 'object' ? callerSection.cap : undefined;
-      return cap === undefined ? minedSection : Object.assign({ cap }, minedSection);
-    }
-
-    const fieldsToApply = {
-      route: mined.route,
-      timing: mined.timing,
-      review: withCap(mined.review, callerFields.review),
-      qa: withCap(mined.qa, callerFields.qa),
-      pipelines: mined.pipelines,
-      code: mined.code,
-    };
+    // line) — EXCEPT the sub-fields `AUTHORED_SUBFIELDS` declares
+    // (`tools/lib/report-schema.cjs`, agent-core Issue #606 / Task #607):
+    // `review.cap`/`qa.cap` (mining never computes a project's own
+    // rework-cap policy constant — not a GitLab-side fact) and
+    // `code.tests_added` (mining never computes a "test method" count
+    // either — no portable, mechanical definition exists — see
+    // `report-mining.cjs`'s own header). `applyAuthoredSubfields` merges
+    // every one of those onto the freshly-mined section it belongs to;
+    // every other caller-supplied sub-key is still discarded exactly as
+    // before this Task.
+    const fieldsToApply = applyAuthoredSubfields(mined, callerFields);
 
     // Safety net: THIS TOOL'S OWN mined output goes through the identical
     // schema check a caller-supplied `fields` argument already passed
@@ -505,6 +523,19 @@ module.exports = {
     const assertablePresenceCheck = validateAssertableFieldsPresent(mergedFieldsToApply);
     if (!assertablePresenceCheck.ok) {
       return errorResult(`${assertablePresenceCheck.rule}: ${assertablePresenceCheck.reason}`);
+    }
+
+    // agent-core Issue #606 / Task #607: `code.tests_added` is REQUIRED —
+    // the one `code` sub-field mining never produces at all, so the caller
+    // is its only source. Checked AFTER the presence check just above, which
+    // already refuses a still-null `code` outright — through THIS call's own
+    // order, `code` is therefore always a real object by this point.
+    // validateTestsAddedRequired's own null-skip branch is defensive against
+    // being called from a different order or directly, never a path this
+    // call itself can reach — see that function's own header.
+    const testsAddedCheck = validateTestsAddedRequired(mergedFieldsToApply);
+    if (!testsAddedCheck.ok) {
+      return errorResult(`${testsAddedCheck.rule}: ${testsAddedCheck.reason}`);
     }
 
     const codeCommitsThisCall =

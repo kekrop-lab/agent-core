@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
@@ -645,6 +645,102 @@ function applyDispatchPatch(entry, patch, endedValue) {
   if (tokenFieldsPresent) {
     for (const f of TOKEN_FIELDS) out[f] = patch[f];
   }
+  return out;
+}
+
+/**
+ * `timeLogged`/`timeLoggedPending` — the per-entry, TWO-PHASE idempotency
+ * lock agent-core Task #603 (rework r2) adds so `handoff-signal.cjs`'s own
+ * `add_spent_time` POST is never sent twice for the SAME `dispatches[]`
+ * window, even across a crash. A single "did we already write the marker"
+ * check is not enough on its own: it cannot tell "this window was never
+ * POSTed" apart from "the POST landed and only the marker write failed" —
+ * both look identical (unmarked) to a later signal, which would then
+ * unconditionally re-POST, double-billing the window the marker exists to
+ * protect (the exact defect rework r2 found in the single-phase design).
+ *
+ * THE FIX: candidacy is decided by TWO independent facts, not one.
+ *   1. `lockDispatchEntryTimeLogPending` writes `timeLoggedPending`
+ *      (`{seconds, at}`) BEFORE `handoff-signal.cjs` ever calls
+ *      `add_spent_time` — a RESERVATION, not evidence of a completed POST.
+ *      Because this write happens strictly before the POST, ITS OWN failure
+ *      is always safe: nothing external has happened yet, so the entry is
+ *      untouched and a later signal retries it exactly as if this call
+ *      never ran.
+ *   2. Once the lock is durably persisted, `handoff-signal.cjs` POSTs.
+ *      `markDispatchEntryTimeLogged` then PROMOTES the lock to the final
+ *      `timeLogged` marker (same `{seconds, at}` shape, `timeLoggedPending`
+ *      removed) — a SEPARATE, later persist call. If THIS one fails, the
+ *      entry is left carrying `timeLoggedPending` with no `timeLogged`:
+ *      `isDispatchEntryTimeLogPending` lets a later signal recognize this
+ *      exact state and skip straight to retrying the PROMOTION alone
+ *      (`markDispatchEntryTimeLogged` again, with the pending record's own
+ *      already-known `seconds`) — never a second `add_spent_time` call.
+ *
+ * THE ONE CRASH INSTANT THIS CANNOT RESOLVE (stated plainly, per Task #603's
+ * own "every ordering has one" requirement): the lock is written, then the
+ * POST is attempted and THROWS — `handoff-signal.cjs` knows, in that same
+ * call, that nothing landed, and its own best-effort `clearDispatchEntryTime
+ * LogPending` immediately tries to revert the lock so the window is cleanly
+ * retryable again. If THAT revert ALSO fails (a second, independent
+ * failure), the entry is left "locked" with no proof either way. A LATER
+ * signal, seeing `timeLoggedPending` with no `timeLogged`, does the only
+ * thing it can safely do: promote it, recording `seconds` as logged WITHOUT
+ * ever POSTing again. In this narrow, double-failure case that promotion is
+ * a false positive — the report's own bookkeeping claims a window as timed
+ * that GitLab was never actually billed for. This is a DELIBERATE, ACCEPTED
+ * trade-off: it never inflates GitLab's own real `total_time_spent` (no
+ * second POST is EVER sent for an already-locked window, by construction —
+ * the hard constraint Task #603 names), it only risks the report's own
+ * local record reading slightly ahead of GitLab's real ledger, in a case
+ * that requires two independent write failures back to back to reach.
+ * Failing toward this direction — never toward a silent double real charge
+ * — is the explicit choice Task #603's own rework r2 requires.
+ *
+ * Neither function ever calls GitLab itself — TWO callers sequence lock /
+ * POST / promote (or revert) and persist each step via `report-persist.cjs`'s
+ * `persistReport`: `handoff-signal.cjs` (the original, #568/#603, one
+ * role's own signal backfilling its own past windows) and, since agent-core
+ * Task #604, `tools/lib/close-time-backfill.cjs` (report_finalize's own
+ * close-time backfill, any role, under the Architect's identity). Both
+ * reuse these exact functions rather than each keeping its own copy — see
+ * `close-time-backfill.cjs`'s own header for why a second mechanism was
+ * deliberately not invented.
+ */
+function isDispatchEntryTimeLogged(entry) {
+  return Boolean(entry && entry.timeLogged && typeof entry.timeLogged === 'object');
+}
+
+function isDispatchEntryTimeLogPending(entry) {
+  return Boolean(entry && entry.timeLoggedPending && typeof entry.timeLoggedPending === 'object');
+}
+
+/** Writes the pre-POST reservation — see this block's own header, step 1. */
+function lockDispatchEntryTimeLogPending(entry, seconds) {
+  return Object.assign({}, entry, { timeLoggedPending: { seconds, at: nowIso() } });
+}
+
+/**
+ * Best-effort revert of the reservation, called ONLY when `handoff-signal.cjs`
+ * itself just caught the `add_spent_time` POST failing — see this block's
+ * own header for why this is the one place a genuinely unresolvable crash
+ * instant remains when this revert ALSO fails.
+ */
+function clearDispatchEntryTimeLogPending(entry) {
+  const out = Object.assign({}, entry);
+  delete out.timeLoggedPending;
+  return out;
+}
+
+/**
+ * Promotes a locked entry to the final marker — see this block's own header,
+ * step 2. Always removes `timeLoggedPending`, whether or not it was present
+ * (a fresh entry that skipped the lock phase entirely is never produced by
+ * `handoff-signal.cjs`, but this stays correct either way).
+ */
+function markDispatchEntryTimeLogged(entry, seconds) {
+  const out = Object.assign({}, entry, { timeLogged: { seconds, at: nowIso() } });
+  delete out.timeLoggedPending;
   return out;
 }
 
@@ -1993,6 +2089,23 @@ const LEGACY_ANSWERS_UNRECOVERABLE_NOTE =
   '`legacyAnswersUnrecoverable: true` in the JSON fence below, never left silently indistinguishable from ' +
   '"no answer was ever recorded".';
 
+// Task #604 — a fixed, server-written paragraph restating what this Task's
+// own GitLab time-tracking figures actually measure, written where a
+// TRACKER reader meets the number (this comment), never only where a
+// reader of this module's own source would. Rendered automatically by
+// renderReportComment below, once the report is finalized and it actually
+// carries a dispatch window to explain — never something a caller has to
+// remember to ask for. Carries no tracker-specific fact of its own (no
+// project name, no internal issue number): this string ships verbatim to
+// every consumer of this file, the same portability bar every other
+// user-facing string in this module already meets.
+const TIME_SPENT_NOTE =
+  "**Time spent:** this Task's own GitLab time-tracking figures (`timeSpent`, and any `add_spent_time` " +
+  'entries attached to it) measure WALL CLOCK per dispatch window — its own `started` to the moment of its ' +
+  'handoff (or, for one named exception, the moment the Task was closed) — including any time it spent ' +
+  "queued or parked, never only the time actually spent working. See this project's own time-tracking " +
+  'documentation for the full definition and any recorded exceptions.';
+
 /**
  * Renders the full note body: the human summary table, an optional
  * adoption-entry / follow-ups paragraph pair for skimming (present once
@@ -2017,6 +2130,14 @@ const LEGACY_ANSWERS_UNRECOVERABLE_NOTE =
  * this state through `report.legacyAnswersUnrecoverable` itself (or
  * `report_get`'s own normalized field), this paragraph is only for a human
  * skimming the raw comment.
+ *
+ * `TIME_SPENT_NOTE` (Task #604) renders automatically once `report.draft`
+ * is `false` AND the report actually carries at least one `dispatches[]`
+ * entry — a pure tracker chore with an empty `dispatches[]` has no time
+ * figure to explain. Unlike the two answer paragraphs above, this one is
+ * never a caller-supplied value at all: it is a FIXED string, so every
+ * finalized report on this project restates the same definition, whether
+ * or not the closing caller remembered to say anything about it.
  */
 function renderReportComment(report) {
   const parts = [renderSummaryTable(report)];
@@ -2028,6 +2149,9 @@ function renderReportComment(report) {
   }
   if (report.legacyAnswersUnrecoverable === true) {
     parts.push(LEGACY_ANSWERS_UNRECOVERABLE_NOTE);
+  }
+  if (report.draft === false && Array.isArray(report.dispatches) && report.dispatches.length > 0) {
+    parts.push(TIME_SPENT_NOTE);
   }
   parts.push(JSON_FENCE_OPEN + JSON.stringify(report) + '\n```');
   return parts.join(PARAGRAPH_SEPARATOR);
@@ -2510,6 +2634,11 @@ module.exports = {
   CLOSE_DELAYED_CAUSES,
   validateDispatchPatch,
   applyDispatchPatch,
+  isDispatchEntryTimeLogged,
+  isDispatchEntryTimeLogPending,
+  lockDispatchEntryTimeLogPending,
+  clearDispatchEntryTimeLogPending,
+  markDispatchEntryTimeLogged,
   DISPATCH_ENTRY_CORRECTION_FIELDS,
   validateDispatchEntryCorrectionFields,
   dispatchEntryCorrectionIsNoop,

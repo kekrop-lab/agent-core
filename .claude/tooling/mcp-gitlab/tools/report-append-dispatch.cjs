@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
@@ -62,6 +62,12 @@ const {
 } = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
+// agent-core Task #602: every report-touching call also sweeps dispatches[]'s
+// own all-null entries — see tools/lib/token-split-resolve.cjs's own header
+// for the full design record. NEVER a new dispatches[] entry, never a second
+// report comment — resolveTokenSplit only ever fills an already-null entry's
+// token fields in place.
+const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 
 module.exports = {
   name: 'report_append_dispatch',
@@ -87,7 +93,10 @@ module.exports = {
     'is still open (agent-core Task #558, absorbing #555) — from this server\'s own clock, marked ' +
     '"autoClosed": true, never a caller-supplied timestamp; the closed seq(s), if any, come back as this ' +
     'call\'s own "closedSeqs" (usually empty — this is a safety net for a forgotten close, not the ordinary ' +
-    'path, which stays an explicit report_patch_dispatch close:true call).',
+    'path, which stays an explicit report_patch_dispatch close:true call). Also SWEEPS every other all-null ' +
+    'dispatches[] entry on this report that has since become resolvable (agent-core Task #602) — never the ' +
+    'entry this call itself just appended, which is unmeasured by construction. Resolved entries come back ' +
+    'as "tokenSplitResolvedSeqs" ([] when none).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -188,6 +197,27 @@ module.exports = {
     // auto-assigned last-writer-wins in this function's own hands.
     report.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, entry)]);
 
+    // agent-core Task #602: sweep every all-null dispatches[] entry that
+    // has since become resolvable (a new local journal line or transcript
+    // this call's own dispatch declaration did not itself produce) — see
+    // tools/lib/token-split-resolve.cjs's own header. The entry this call
+    // just appended above is unmeasured too, by construction, with its own
+    // "ended" still null — resolveTokenSplit is handed the WHOLE dispatches[]
+    // array, this brand-new open entry included, on the same call that
+    // opened it. It is never guessed at from here: `tools/lib/window-
+    // usability.cjs`'s own `isUsableWindow` (rework round 1, Reviewer-caught
+    // — see token-split-resolve.cjs's own Step 0.5/Step 2 comments) marks
+    // any window whose "ended" is still null as `excluded` from bucketing
+    // BEFORE it is ever handed to the per-message partition walk, so a
+    // still-open window can never become a bucketing target no matter how
+    // much real usage its own transcript already carries — it can still act
+    // as a partition BOUNDARY (so a running round's own messages never bleed
+    // backward into an earlier, already-closed one either), but its own
+    // entry is guaranteed to stay unmeasured until a LATER sweep call sees
+    // it with a real "ended".
+    const tokenSplitSweep = resolveTokenSplit({ dispatches: report.dispatches, taskIid });
+    report.dispatches = tokenSplitSweep.dispatches;
+
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
     if (!persisted.ok) {
@@ -198,6 +228,9 @@ module.exports = {
     // header), always present so a caller never has to guess whether an
     // empty list means "nothing was open" or "the field was omitted", the
     // same transparency report_finalize's own "zeroedSeqs" already gives.
-    return okResult({ noteId: found.note.id, report, closedSeqs });
+    // tokenSplitResolvedSeqs (agent-core Task #602): the seq(s) the sweep
+    // above just filled in, [] when none — the same "automatic but never
+    // silent" transparency.
+    return okResult({ noteId: found.note.id, report, closedSeqs, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs });
   }),
 };

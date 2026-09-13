@@ -345,7 +345,7 @@ async function endToEndChecks() {
       mr: null,
       adoptionEntryText: 'no adoption entry: test fixture',
       followUpsText: 'test fixture follow-ups text',
-      fields: { route: ['status::backlog'] },
+      fields: { route: ['status::backlog'], code: { tests_added: 0 } },
     };
     if (Object.prototype.hasOwnProperty.call(followUpsArg, 'value')) {
       finalizeArgs.followUps = followUpsArg.value;

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -309,6 +309,54 @@ flags an anomalously long window carrying no `closeDelayed` as a candidate for a
 Whether such a detector is worth building, and what signal would actually discriminate a genuine late
 close from a genuinely long dispatch, is undecided; see `docs/decisions/task-close.md` for the reasoning
 behind leaving it open rather than folding it into the impossibility claim above.
+
+**`dispatches[]` entry `timeLogged`/`timeLoggedPending`.** Additive and optional — absent on every entry
+whose window's time has never actually been written to GitLab. `timeLogged` is present ONLY once a
+timelog-writing tool has POSTed an `add_spent_time` entry covering this entry's window, attributed to
+whichever identity actually made that call (ordinarily the entry's own role, signalling its own handoff —
+see the close-time exception below for the one case this is not true), AND durably recorded that fact.
+This is the per-window **idempotency lock**:
+that tool checks it BEFORE every spend call, never after, so a window is never billed twice against
+GitLab's own additive `add_spent_time` (additivity itself is correct and untouched — several rounds of one
+role legitimately sum; what the marker forbids is two POSTs for the SAME window). Shape: `{seconds, at}` —
+`seconds` is the duration actually POSTed (a still-open window's `started`..now, or an earlier closed
+window's own real `started`..`ended` span), `at` is the tool's own clock, stamped the instant this marker
+itself is written — never a caller-supplied timestamp, the same guarantee `started`/`ended` already carry.
+
+A single write after the POST is not enough to guarantee that lock, because it cannot tell "never POSTed"
+apart from "POSTed, only the marker write failed" — both read as unmarked to a later signal, which would
+then re-POST and double-bill. The lock is therefore TWO-PHASE: `timeLoggedPending` (same `{seconds, at}`
+shape) is written BEFORE the POST is ever attempted — a reservation, not proof of a completed POST, whose
+own write failure is fully safe (nothing external has happened yet). Only once that lock durably lands
+does the tool POST, then PROMOTE the lock to `timeLogged` in a SEPARATE, later write. An entry carrying
+`timeLoggedPending` with no `timeLogged` is never re-POSTed by a later signal — it retries ONLY the
+promotion, using the lock's own already-known `seconds`. The one crash instant this cannot resolve: the
+lock lands, the POST itself fails, and the tool's own best-effort revert of that lock ALSO fails — two
+independent failures back to back. A later signal then promotes the lock without ever POSTing again,
+which in this narrow case can record a window as timed that GitLab was never actually billed for. This is
+the deliberate, accepted direction: GitLab's own real total is never inflated by a second POST, only this
+report's own bookkeeping risks reading slightly ahead of it, in a case that needs two failures to reach —
+under-counting GitLab's real total, never silently over-counting it.
+
+A signal covers not only a role's current open window but every earlier CLOSED window of that same role
+carrying no `timeLogged` marker yet: a dispatch that died mid-round, re-dispatched later, is timed
+retroactively at a LATER signal instead of being left permanently untimed, and only that role's own
+entries are ever candidates — GitLab attributes a timelog to the authenticated caller, so a marker is
+never written for another role's window this way.
+
+**The one case a role's own later signal can never reach: its LAST dispatch on the Task, with no later
+round ever opened.** There is no later signal to backfill it, ever. Closing the Task is where this is
+finally, mechanically settled: as a side effect of the close itself — never a separate step anyone has to
+remember — every CLOSED window (any role) still carrying no `timeLogged` marker is written and locked the
+same two-phase way, under the closing identity's own PAT rather than the window's own role. GitLab's own
+per-person breakdown is wrong for that one entry as a result — this is a stated, accepted trade, not an
+oversight — while the Task's own TOTAL `timeSpent` becomes correct; the real executing role is never lost,
+it stays on the entry itself and is restated in that timelog's own human-readable summary. **What "time
+spent" measures either way is wall-clock, not effort:** every figure this marker ever records is a
+dispatch window's own `started`..`ended` span — queue time and any parked interval included, never only
+the time actually spent working — so a project reading GitLab's own time-tracking totals off a Task
+should record that definition somewhere a tracker reader meets it, not only where a reader of this code
+would.
 
 ## Data Principles
 

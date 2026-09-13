@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * mine-dispatch-tokens — measures the per-dispatch token split (input,
  * output, cache_read, cache_write, cache_write_1h) from LOCAL Claude Code
@@ -340,6 +340,26 @@
  * stopped more often than it had rounds left that whole-transcript total
  * sitting on round 1 alone). Same discipline as the three widenings above:
  * no second bucketing implementation grown inside the resolver.
+ *
+ * CROSS-PROJECT SAFETY — RECORDED SAFE (agent-core Task #601, Issue #595,
+ * auditing the SAME bare-Task-iid cross-project join agent-core Task #600
+ * measured and fixed in `tools/lib/token-split-resolve.cjs`: a Task iid is
+ * unique only WITHIN one GitLab project, and `~/.claude/projects` routinely
+ * holds transcripts for several projects whose numbering overlaps — Task
+ * #600 measured agent-core Task #320 and kekrop-framework-back Task #320
+ * both existing on the same machine, at once). This file is structurally
+ * immune to that defect class: every mode (`--agent-id`, `--task`,
+ * `--all`[`--windows-file`]) operates on exactly ONE explicit `--session
+ * <path>` per invocation, and this file never enumerates `~/.claude/projects`
+ * or any other directory root on its own (no `os.homedir()` call exists
+ * anywhere here). A `--task <iid>` match, or a `--windows-file` entry keyed
+ * by iid, is matched only WITHIN that single caller-named session — one
+ * transcript belongs to exactly one local Claude Code project directory by
+ * construction, so there is nothing here for a second project's own
+ * numbering to collide with. The caller (`dispatch-token-journal.cjs`'s own
+ * hook, `token-split-resolve.cjs`, and every batch script in this family)
+ * decides which session(s) to mine; this file never discovers one for
+ * itself.
  */
 
 'use strict';
@@ -563,20 +583,35 @@ function mineUsage(subagentPath) {
  * to dedup it against) — not a behaviour change, the same existing rule
  * restated for this second reader of the same transcripts.
  */
+/**
+ * Parses ONE raw transcript line into `{msgId, usage, ts}`, or `null` when
+ * the line is not valid JSON, carries no `message.usage` at all, or carries
+ * no `message.id` (dedup has no key to dedup it against) — the single
+ * per-line extraction `dedupMessages()` below already applied inline;
+ * pulled out (agent-core Task #602) so `tooling/transcript-message-cache.cjs`'s
+ * own INCREMENTAL reader can parse a freshly-appended tail line with the
+ * identical rule, never a second hand-rolled copy of it.
+ */
+function parseUsageLine(rawLine) {
+  let obj;
+  try {
+    obj = JSON.parse(rawLine);
+  } catch {
+    return null;
+  }
+  const usage = obj.message && obj.message.usage;
+  if (!usage) return null;
+  const msgId = obj.message.id;
+  if (!msgId) return null;
+  return { msgId, usage, ts: obj.timestamp || null };
+}
+
 function dedupMessages(subagentPath) {
   const lastByMsgId = new Map(); // msgId -> {usage, ts}
   for (const raw of readLines(subagentPath)) {
-    let obj;
-    try {
-      obj = JSON.parse(raw);
-    } catch {
-      continue;
-    }
-    const usage = obj.message && obj.message.usage;
-    if (!usage) continue;
-    const msgId = obj.message.id;
-    if (!msgId) continue;
-    lastByMsgId.set(msgId, { usage, ts: obj.timestamp || null });
+    const parsed = parseUsageLine(raw);
+    if (!parsed) continue;
+    lastByMsgId.set(parsed.msgId, { usage: parsed.usage, ts: parsed.ts });
   }
   return lastByMsgId;
 }
@@ -622,9 +657,30 @@ function usageTokens(usage) {
  * so the caller can tell "no data" from "measured zero" (there is no such
  * thing as a genuinely zero-token assistant turn in these transcripts, but
  * the distinction is kept principled rather than assumed away).
+ *
+ * SPLIT INTO `bucketMessages(messages, windows)` (the pure bucketing walk,
+ * below) PLUS this thin `dedupMessages()`-calling wrapper (agent-core Task
+ * #602) — so `tooling/transcript-message-cache.cjs`'s own INCREMENTAL reader
+ * can hand this function an already-deduped messages Map it built itself
+ * (stat-first, tail-only) instead of forcing a full re-read of the whole
+ * transcript on every call, without a second bucketing implementation.
  */
 function bucketAgentMessages(subagentPath, windows) {
-  const messages = dedupMessages(subagentPath);
+  return bucketMessages(dedupMessages(subagentPath), windows);
+}
+
+/**
+ * The pure bucketing walk `bucketAgentMessages()` used to perform inline
+ * against its own freshly-`dedupMessages()`-produced Map — extracted
+ * verbatim (agent-core Task #602) so a caller already holding a messages Map
+ * (e.g. one assembled incrementally, never re-reading the whole transcript
+ * file) can bucket it directly. `messages` is the SAME shape
+ * `dedupMessages()` returns: `Map(msgId -> {usage, ts})`. See
+ * `bucketAgentMessages()`'s own doc comment above for the full bucketing
+ * contract (BOUNDARY RULE, EXCLUDED WINDOWS, overlaps, return shape) — none
+ * of it changed by this extraction.
+ */
+function bucketMessages(messages, windows) {
   const byWindow = new Map();
   const unbucketed = [];
   const overlaps = [];
@@ -1034,4 +1090,19 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { mineUsage, LABEL_RE, REWORK_RE, parseNotifications, subagentsDirFor, subagentFilePath, bucketAgentMessages };
+module.exports = {
+  mineUsage,
+  LABEL_RE,
+  REWORK_RE,
+  parseNotifications,
+  subagentsDirFor,
+  subagentFilePath,
+  bucketAgentMessages,
+  // agent-core Task #602: widened for tooling/transcript-message-cache.cjs's
+  // own incremental reader — see each export's own doc comment for why it
+  // is reused rather than re-implemented.
+  parseUsageLine,
+  dedupMessages,
+  bucketMessages,
+  usageTokens,
+};

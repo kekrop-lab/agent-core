@@ -438,8 +438,10 @@ let failNextLabelPatch = false;
 // must answer that endpoint the same way tests/mcp-gitlab-status.test.sh's
 // own stub already does for handoff_signal's #568 write. spentTimeCalls
 // logs every POST this stub actually received ({iid, duration, summary}),
-// so a case can assert on the summary text (role + attribution wording),
-// never only on the resulting dispatches[] shape. failAddSpentTimeForIid
+// so a case can assert on the summary text (agent-core Task #609: SHORT —
+// role/kind/seq/Task-iid/backfilled marker, never the Architect-attribution
+// wording, which lives only in the module's own header comment and in the
+// report itself), never only on the resulting dispatches[] shape. failAddSpentTimeForIid
 // lets one case force the POST itself to fail, to exercise the "failed,
 // label/finalize unaffected" path without a real network blip.
 const spentTimeCalls = [];
@@ -487,6 +489,16 @@ const DEFAULT_BRANCH = 'master';
 // without changing what any of those cases actually set out to test.
 const DEFAULT_LABEL_EVENTS = [{ action: 'add', label: { name: 'status::backlog' }, created_at: '2026-01-01T00:00:00.000Z' }];
 
+// agent-core Task #610: close-time-backfill.cjs's own reconciliation reads
+// this SAME resource_label_events feed a SECOND time per finalize call (the
+// first read is mineReportFields's own route/timing mining, which must
+// succeed for finalize to proceed at all) — this lets one case force ONLY
+// that second, later read to fail, exercising the "feed unreadable ->
+// unconfirmed" branch without breaking mining itself. Count-based, per iid,
+// consumed (deleted) the instant it fires.
+const labelEventsCallCountForIid = new Map();
+const failLabelEventsAtCountForIid = new Map();
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -514,7 +526,16 @@ const server = http.createServer((req, res) => {
     // empty/zero-default rationale).
     const labelEventsMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/issues/(\\d+)/resource_label_events$'));
     if (labelEventsMatch && req.method === 'GET') {
-      send(200, labelEventsByTask[labelEventsMatch[1]] || DEFAULT_LABEL_EVENTS, { 'X-Next-Page': '' });
+      const leIid = labelEventsMatch[1];
+      const seenCount = (labelEventsCallCountForIid.get(leIid) || 0) + 1;
+      labelEventsCallCountForIid.set(leIid, seenCount);
+      const failAtCount = failLabelEventsAtCountForIid.get(leIid);
+      if (failAtCount !== undefined && seenCount === failAtCount) {
+        failLabelEventsAtCountForIid.delete(leIid);
+        send(500, { message: 'stub-simulated transient failure (agent-core Task #610, resource_label_events reconciliation read)' });
+        return;
+      }
+      send(200, labelEventsByTask[leIid] || DEFAULT_LABEL_EVENTS, { 'X-Next-Page': '' });
       return;
     }
     if (pathname === '/api/v4/projects/' + PROJECT_ID + '/pipelines' && req.method === 'GET') {
@@ -1414,7 +1435,7 @@ async function main() {
     mr: 7,
     adoptionEntryText: 'no adoption entry: internal refactor, no consumer-facing knob introduced',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('finalize-ok', finalizeOk.isError === false, JSON.stringify(finalizeOk));
 
@@ -1490,7 +1511,10 @@ async function main() {
   assertEq(
     'report-get-after-finalize-code-mined',
     JSON.stringify(parsedAfterFinalize.report.code),
-    JSON.stringify({ commits: 0, files_changed: 0, loc_added: 0, loc_removed: 0, modules: [], loc_unmeasured_reason: null }),
+    // tests_added: 0 -- the AUTHORED value this call's own "fields.code"
+    // supplied (agent-core Issue #606 / Task #607), merged onto the
+    // freshly-mined all-zero object rather than discarded with the rest.
+    JSON.stringify({ commits: 0, files_changed: 0, loc_added: 0, loc_removed: 0, modules: [], loc_unmeasured_reason: null, tests_added: 0 }),
   );
 
   // ===== Case 5: append_dispatch refuses once already finalized ==========
@@ -2002,10 +2026,12 @@ async function main() {
   ];
 
   // `validFields` states the MINED result the fixture data above produces.
-  // `review.cap`/`qa.cap` are the one exception -- never mined (see
+  // `review.cap`/`qa.cap`/`code.tests_added` are the AUTHORED_SUBFIELDS
+  // exception (agent-core Issue #606 / Task #607) -- never mined (see
   // tools/lib/report-mining.cjs's own header) -- passed through from the
-  // caller's own `fields.review.cap`/`fields.qa.cap` here, exactly as a real
-  // caller still supplies the project's own rework-cap constant.
+  // caller's own `fields.review.cap`/`fields.qa.cap`/`fields.code.tests_added`
+  // here, exactly as a real caller still supplies the project's own
+  // rework-cap constant and its own counted test-method total.
   // "validFields" states the MINED result the fixture data above produces
   // -- the truth this Task's own case must assert against.
   const validFields = {
@@ -2016,30 +2042,42 @@ async function main() {
       stage_seconds: { backlog: 300, ready: 300, impl: 1200, review: 600 },
       awaiting_answer: { parks: 0, seconds: 0 },
     },
+    // key order: "rounds" before "cap" -- applyAuthoredSubfields (agent-core
+    // Issue #606 / Task #607) merges the authored "cap" ONTO the freshly-
+    // mined section (Object.assign({}, minedSection) first, then overwrite),
+    // so "cap" lands AFTER mined's own keys, unlike the withdrawn withCap()
+    // helper's "Object.assign({cap}, minedSection)" which put it first.
     review: {
-      cap: 3,
       rounds: [{ round: 1, threads: 2, by_severity: { blocker: 0, critical: 0, major: 1, minor: 1 } }],
+      cap: 3,
     },
     qa: {
-      cap: 3,
       rounds: [{ round: 1, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }],
+      cap: 3,
     },
     pipelines: [{ id: 501, kind: 'branch', status: 'success', seconds: 45 }],
-    code: { commits: 3, files_changed: 2, loc_added: 3, loc_removed: 2, modules: ['tooling'], loc_unmeasured_reason: null },
+    // tests_added: 999 -- the AUTHORED value wrongCallerFields.code.tests_added
+    // below supplies -- must survive exactly like review.cap/qa.cap, proving
+    // applyAuthoredSubfields merges it onto the freshly-mined code object
+    // rather than discarding it with every other (wrong, on purpose) code
+    // sub-key wrongCallerFields carries.
+    code: { commits: 3, files_changed: 2, loc_added: 3, loc_removed: 2, modules: ['tooling'], loc_unmeasured_reason: null, tests_added: 999 },
   };
 
   // WRONG on purpose, in every mined slot (route/timing/review.rounds/
   // qa.rounds/pipelines/code) -- a caller supplying THIS instead of the
   // mined truth must never see it reach the stored report. Only
-  // review.cap/qa.cap match "validFields" above, since those two ARE
-  // genuinely caller-supplied (never mined, see tools/lib/report-mining.cjs's
-  // own header) -- matching them here proves the ONE field this tool still
-  // honours from the caller still round-trips, while every other assertion
-  // below only PASSES if the tool discarded this object entirely and mined
-  // its own answer instead. Before this fixture existed, every case in this
-  // section passed a "fields" value that already equalled the fixture's own
-  // mined result, so a naive pass-through implementation would have passed
-  // every one of them too -- this object is what makes that impossible.
+  // review.cap/qa.cap/code.tests_added match "validFields" above, since
+  // those three ARE genuinely caller-supplied (AUTHORED_SUBFIELDS,
+  // agent-core Issue #606 / Task #607 -- never mined, see
+  // tools/lib/report-mining.cjs's own header) -- matching them here proves
+  // the ONLY fields this tool still honours from the caller still
+  // round-trip, while every other assertion below only PASSES if the tool
+  // discarded this object entirely and mined its own answer instead. Before
+  // this fixture existed, every case in this section passed a "fields" value
+  // that already equalled the fixture's own mined result, so a naive
+  // pass-through implementation would have passed every one of them too --
+  // this object is what makes that impossible.
   const wrongCallerFields = {
     route: ['totally', 'different', 'route', 'the-tool-must-never-store'],
     timing: {
@@ -2110,7 +2148,7 @@ async function main() {
   const correctOnDraft = await reportCorrectMinedFields.handler({
     taskIid: DRAFT_TASK_IID,
     reason: 'test: should be refused, report is still a draft',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue(
     'correct-mined-fields-draft-refused',
@@ -2122,7 +2160,7 @@ async function main() {
   const correctNoReport = await reportCorrectMinedFields.handler({
     taskIid: DUMMY_TASK_IID,
     reason: 'test: should be refused, no report at all',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue(
     'correct-mined-fields-no-report-refused',
@@ -2134,7 +2172,7 @@ async function main() {
   const correctNoReason = await reportCorrectMinedFields.handler({
     taskIid: FIELDS_TASK_IID,
     reason: '',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue(
     'correct-mined-fields-empty-reason-refused',
@@ -2303,7 +2341,7 @@ async function main() {
     mr: 101,
     adoptionEntryText: proseAdoptionText,
     followUpsText: proseFollowUpsText,
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('prose-task-finalize-ok', finalizeProseTask.isError === false, JSON.stringify(finalizeProseTask));
 
@@ -2336,7 +2374,7 @@ async function main() {
       mr: taskIid + 100000,
       adoptionEntryText,
       followUpsText,
-      fields: { route: ['backlog'] },
+      fields: { route: ['backlog'], code: { tests_added: 0 } },
     });
     assertTrue(label + '-finalize-ok', finalizeRes.isError === false, JSON.stringify(finalizeRes));
     const getRes = await reportGet.handler({ taskIid });
@@ -2523,7 +2561,7 @@ async function main() {
     mr: 900070,
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
     // This synthetic single-entry report is injected with an all-null token
     // split on purpose (it targets the ended/autoClosed sweep, token-split
     // resolution is out of scope for this case) — Task #540: no argument to
@@ -2597,7 +2635,7 @@ async function main() {
     mr: 900071,
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   const afterSweepMany = Date.now();
   assertTrue('sweep-many-finalize-ok', sweepManyRes.isError === false, JSON.stringify(sweepManyRes));
@@ -2821,7 +2859,7 @@ async function main() {
     mr: 900072,
     adoptionEntryText: 'no adoption entry: synthetic sweep test',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue(
     'sweep-legacy-finalize-now-refused-by-schema',
@@ -2946,7 +2984,7 @@ async function main() {
     mr: 5130,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
     // Neither dispatch entry above carries a token split — Task #540: no
     // argument to pass any more; report_finalize resolves (here, isolated
     // by this test's own MCP_GITLAB_CLAUDE_PROJECTS_DIR, "explains") the
@@ -3001,7 +3039,7 @@ async function main() {
     mr: 90080,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('backfill-fresh-finalize-ok', backfillFreshRes.isError === false, JSON.stringify(backfillFreshRes));
   const backfillFreshParsed = JSON.parse(backfillFreshRes.content[0].text);
@@ -3018,11 +3056,17 @@ async function main() {
   const backfillFreshPosts = spentTimeCalls.filter((c) => c.iid === BACKFILL_FRESH_TASK_IID);
   assertEq('backfill-fresh-post-count', backfillFreshPosts.length, 2);
   const backfillFreshCoderPost = backfillFreshPosts.find((c) => c.duration === '3600s');
+  // Task #609: the summary is SHORT by decision — names the real role, kind,
+  // seq and Task iid, and a backfilled-at-close marker, but never explains
+  // WHY it is billed under the Architect's own identity (that reasoning
+  // lives only in close-time-backfill.cjs's own header comment and in the
+  // report itself; GitLab's own 255-character timelogs.summary limit could
+  // never hold the paragraph the original shape tried to fit).
   assertTrue(
-    'backfill-fresh-summary-names-real-role-and-architect-attribution',
+    'backfill-fresh-summary-names-real-role-kind-seq-task-never-architect',
     Boolean(backfillFreshCoderPost) &&
-      /coder/.test(backfillFreshCoderPost.summary) &&
-      /Architect/.test(backfillFreshCoderPost.summary),
+      backfillFreshCoderPost.summary === 'coder initial round (dispatches[seq=1]), Task #80 (backfilled at close)' &&
+      !/Architect/.test(backfillFreshCoderPost.summary),
     JSON.stringify(backfillFreshPosts),
   );
   // The closing report itself restates what the figure means (Task #604's
@@ -3051,7 +3095,7 @@ async function main() {
     mr: 90081,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('backfill-all-marked-finalize-ok', backfillAllMarkedRes.isError === false, JSON.stringify(backfillAllMarkedRes));
   const backfillAllMarkedParsed = JSON.parse(backfillAllMarkedRes.content[0].text);
@@ -3087,7 +3131,7 @@ async function main() {
     mr: 90082,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('backfill-pending-finalize-ok', backfillPendingRes.isError === false, JSON.stringify(backfillPendingRes));
   const backfillPendingParsed = JSON.parse(backfillPendingRes.content[0].text);
@@ -3125,7 +3169,7 @@ async function main() {
     mr: 90083,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('backfill-mixed-finalize-ok', backfillMixedRes.isError === false, JSON.stringify(backfillMixedRes));
   const backfillMixedParsed = JSON.parse(backfillMixedRes.content[0].text);
@@ -3152,7 +3196,7 @@ async function main() {
     mr: 90084,
     adoptionEntryText: 'no adoption entry: test fixture',
     followUpsText: 'no follow-ups',
-    fields: { route: ['backlog'] },
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
   });
   assertTrue('backfill-failed-post-finalize-still-ok', backfillFailedRes.isError === false, JSON.stringify(backfillFailedRes));
   const backfillFailedParsed = JSON.parse(backfillFailedRes.content[0].text);
@@ -3173,6 +3217,170 @@ async function main() {
     JSON.stringify(backfillFailedParsed.closeTimeBackfill),
   );
   failAddSpentTimeForIid.delete(BACKFILL_FAILED_POST_TASK_IID);
+
+  // ===== Case 23f (agent-core Task #610): RECONCILIATION against
+  // resource_label_events — a fresh, otherwise-usable CLOSED window whose
+  // own [started, ended] span contains a "handoff::done" add event is
+  // "unconfirmed", NEVER billed here — direct, measured evidence its own
+  // role already had its one chance to bill itself via handoff_signal, even
+  // though no "timeLogged" marker was ever placed (the Architect never got
+  // to accept that round's handoff before the Task closed). See
+  // close-time-backfill.cjs's own header for the full design record this
+  // pins.
+  const BACKFILL_UNCONFIRMED_TASK_IID = 85;
+  // Keeps DEFAULT_LABEL_EVENTS' own "status::backlog" add event too — route/
+  // timing mining still needs at least one status:: event to mine a non-null
+  // answer (every other fixture in this file relies on that same default);
+  // this override only ADDS the handoff::done event the reconciliation check
+  // itself needs, never replaces the array outright.
+  labelEventsByTask[String(BACKFILL_UNCONFIRMED_TASK_IID)] = DEFAULT_LABEL_EVENTS.concat([
+    { action: 'add', label: { name: 'handoff::done' }, created_at: '2026-02-01T00:04:30.000Z' },
+  ]);
+  injectDraftReport(BACKFILL_UNCONFIRMED_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+  ]);
+  const backfillUnconfirmedRes = await reportFinalize.handler({
+    taskIid: BACKFILL_UNCONFIRMED_TASK_IID,
+    mr: 90085,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
+  });
+  assertTrue('backfill-unconfirmed-finalize-still-ok', backfillUnconfirmedRes.isError === false, JSON.stringify(backfillUnconfirmedRes));
+  const backfillUnconfirmedParsed = JSON.parse(backfillUnconfirmedRes.content[0].text);
+  assertEq(
+    'backfill-unconfirmed-not-backfilled',
+    backfillUnconfirmedParsed.closeTimeBackfill.backfilledSeqs.length,
+    0,
+  );
+  assertTrue(
+    'backfill-unconfirmed-window-flagged',
+    backfillUnconfirmedParsed.closeTimeBackfill.windows.some((w) => w.seq === 1 && w.unconfirmed === true && w.attempted === false),
+    JSON.stringify(backfillUnconfirmedParsed.closeTimeBackfill),
+  );
+  assertEq(
+    'backfill-unconfirmed-no-post',
+    spentTimeCalls.filter((c) => c.iid === BACKFILL_UNCONFIRMED_TASK_IID).length,
+    0,
+  );
+  const backfillUnconfirmedSeq1 = backfillUnconfirmedParsed.report.dispatches.find((d) => d.seq === 1);
+  assertTrue(
+    'backfill-unconfirmed-entry-left-unmarked',
+    backfillUnconfirmedSeq1.timeLogged === undefined && backfillUnconfirmedSeq1.timeLoggedPending === undefined,
+    JSON.stringify(backfillUnconfirmedSeq1),
+  );
+
+  // ===== Case 23g (agent-core Task #610): the resource_label_events feed
+  // itself is unreadable at RECONCILIATION time (mining's own EARLIER read
+  // of the identical endpoint, for route/timing, still succeeds — only the
+  // SECOND, later read this Task adds is made to fail) — every fresh
+  // candidate this call would otherwise have billed is left "unconfirmed"
+  // rather than guessed safe, the same "never silently over-count" direction
+  // this whole module already accepts an under-count to preserve.
+  const BACKFILL_FEED_UNREADABLE_TASK_IID = 86;
+  failLabelEventsAtCountForIid.set(String(BACKFILL_FEED_UNREADABLE_TASK_IID), 2);
+  injectDraftReport(BACKFILL_FEED_UNREADABLE_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+    },
+  ]);
+  const backfillFeedUnreadableRes = await reportFinalize.handler({
+    taskIid: BACKFILL_FEED_UNREADABLE_TASK_IID,
+    mr: 90086,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
+  });
+  assertTrue('backfill-feed-unreadable-finalize-still-ok', backfillFeedUnreadableRes.isError === false, JSON.stringify(backfillFeedUnreadableRes));
+  const backfillFeedUnreadableParsed = JSON.parse(backfillFeedUnreadableRes.content[0].text);
+  assertEq(
+    'backfill-feed-unreadable-not-backfilled',
+    backfillFeedUnreadableParsed.closeTimeBackfill.backfilledSeqs.length,
+    0,
+  );
+  assertTrue(
+    'backfill-feed-unreadable-window-flagged',
+    backfillFeedUnreadableParsed.closeTimeBackfill.windows.some((w) => w.seq === 1 && w.unconfirmed === true && w.attempted === false),
+    JSON.stringify(backfillFeedUnreadableParsed.closeTimeBackfill),
+  );
+  assertEq(
+    'backfill-feed-unreadable-no-post',
+    spentTimeCalls.filter((c) => c.iid === BACKFILL_FEED_UNREADABLE_TASK_IID).length,
+    0,
+  );
+  assertTrue('backfill-feed-unreadable-poison-consumed', !failLabelEventsAtCountForIid.has(String(BACKFILL_FEED_UNREADABLE_TASK_IID)), 'poison must be consumed');
+
+  // ===== Case 23h (agent-core Task #610 rework round 3, the "shortfall"
+  // half): a CLOSED window carrying "timeLogAttemptFailed" (handoff_accept's
+  // own new marker — see report-schema.cjs's own header) whose own
+  // [started, ended] span ALSO contains a genuine "handoff::done" label
+  // event, exactly the shape a role's label-first-then-billing-failed
+  // signal leaves behind. Without the marker, Case 23f's own check above
+  // would read that event as proof of a successful bill and leave this
+  // window "unconfirmed" forever — a real, permanent loss, not the accepted
+  // under-count this design otherwise trades for safety. WITH the marker,
+  // close-time-backfill.cjs bills it exactly once, as its own marked
+  // fallback (the real executing role named in the timelog's own summary,
+  // per buildSummary — GitLab's per-person breakdown is wrong for this one
+  // entry, by design, exactly as it already is for the ordinary #603/#604
+  // backfill case).
+  const BACKFILL_ATTEMPT_FAILED_TASK_IID = 87;
+  labelEventsByTask[String(BACKFILL_ATTEMPT_FAILED_TASK_IID)] = DEFAULT_LABEL_EVENTS.concat([
+    { action: 'add', label: { name: 'handoff::done' }, created_at: '2026-02-01T00:04:30.000Z' },
+  ]);
+  injectDraftReport(BACKFILL_ATTEMPT_FAILED_TASK_IID, [
+    {
+      seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' },
+      started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:05:00.000Z',
+      input: 1, output: 2, cache_read: 0, cache_write: 0, cache_write_1h: 0, tokens: 3,
+      timeLogAttemptFailed: { at: '2026-02-01T00:04:31.000Z', reason: 'add_spent_time POST failed (fixture)' },
+    },
+  ]);
+  const backfillAttemptFailedRes = await reportFinalize.handler({
+    taskIid: BACKFILL_ATTEMPT_FAILED_TASK_IID,
+    mr: 90087,
+    adoptionEntryText: 'no adoption entry: test fixture',
+    followUpsText: 'no follow-ups',
+    fields: { route: ['backlog'], code: { tests_added: 0 } },
+  });
+  assertTrue('backfill-attempt-failed-finalize-ok', backfillAttemptFailedRes.isError === false, JSON.stringify(backfillAttemptFailedRes));
+  const backfillAttemptFailedParsed = JSON.parse(backfillAttemptFailedRes.content[0].text);
+  assertEq(
+    'backfill-attempt-failed-backfilled-seq',
+    JSON.stringify(backfillAttemptFailedParsed.closeTimeBackfill.backfilledSeqs),
+    JSON.stringify([1]),
+  );
+  assertEq(
+    'backfill-attempt-failed-exactly-one-post',
+    spentTimeCalls.filter((c) => c.iid === BACKFILL_ATTEMPT_FAILED_TASK_IID).length,
+    1,
+  );
+  const backfillAttemptFailedPost = spentTimeCalls.find((c) => c.iid === BACKFILL_ATTEMPT_FAILED_TASK_IID);
+  assertTrue(
+    'backfill-attempt-failed-summary-names-real-role',
+    Boolean(backfillAttemptFailedPost) && String(backfillAttemptFailedPost.summary).indexOf('coder') !== -1,
+    JSON.stringify(backfillAttemptFailedPost),
+  );
+  const backfillAttemptFailedSeq1 = backfillAttemptFailedParsed.report.dispatches.find((d) => d.seq === 1);
+  assertTrue(
+    'backfill-attempt-failed-now-timeLogged',
+    backfillAttemptFailedSeq1.timeLogged && backfillAttemptFailedSeq1.timeLogged.seconds === 300,
+    JSON.stringify(backfillAttemptFailedSeq1),
+  );
+  // The stale marker is never cleared by this write — harmless, since the
+  // candidate filter at the very top of the sweep already excludes any
+  // entry carrying "timeLogged", regardless of what else it also carries.
+  assertTrue(
+    'backfill-attempt-failed-old-marker-still-present',
+    Boolean(backfillAttemptFailedSeq1.timeLogAttemptFailed),
+    JSON.stringify(backfillAttemptFailedSeq1),
+  );
 
   server.close();
 
@@ -3212,7 +3420,8 @@ async function main() {
       'times group-wide (open, dispatch, "crash", redo, finish, finalize — exactly one note throughout), and ' +
       'report_finalize\'s own close-time backfill (agent-core Task #604) of every genuinely MEASURABLE ' +
       'dispatches[] window (any role) still carrying no "timeLogged" marker — a fresh window POSTed and marked with the real role ' +
-      'and an Architect-attribution reason named in its own add_spent_time summary, a Task with every window ' +
+      'named in its own SHORT add_spent_time summary (never the Architect-attribution reason, dropped from the ' +
+      'timelog itself by agent-core Task #609 since it never fit GitLab\'s 255-character limit), a Task with every window ' +
       'already marked making no call at all, a timeLoggedPending lock from an interrupted earlier close ' +
       'attempt recovered by promotion alone (never a new POST), a marked/unmarked mix leaving the marked ' +
       'entry untouched, a failed POST leaving finalize itself unaffected and the window safely unmarked, and ' +
@@ -3220,7 +3429,17 @@ async function main() {
       'Reviewer-caught) close-time backfill NEVER treats a window the open-window sweep itself just closed as ' +
       'a candidate, whether it is the sole window on the report or sits alongside a genuinely closed sibling in ' +
       'the same one — a GUESSED upper bound (finalizeUpperBound) is never a confirmed handoff, and is named, ' +
-      'never silently dropped, in closeTimeBackfill\'s own "windows" as "guessedBound": true\n',
+      'never silently dropped, in closeTimeBackfill\'s own "windows" as "guessedBound": true; plus (agent-core ' +
+      'Task #610) close-time backfill RECONCILES against this Task\'s own resource_label_events feed before ' +
+      'ever billing a fresh candidate — a window whose own [started, ended] span contains a handoff::done add ' +
+      'event is left "unconfirmed" (its own role already had its one chance to bill it via handoff_signal, ' +
+      'even with no "timeLogged" marker ever placed), and the identical "unconfirmed" outcome applies when ' +
+      'the feed itself cannot be read at reconciliation time (mining\'s own EARLIER read of the same endpoint ' +
+      'still succeeds) — neither case is ever guessed safe and billed anyway; plus (agent-core Task #610 ' +
+      'rework round 3) a CLOSED window carrying handoff_accept\'s own new "timeLogAttemptFailed" marker is ' +
+      'billed exactly once despite its own [started, ended] span containing a genuine handoff::done label ' +
+      'event — the marker is direct proof that event does NOT mean "already billed", closing the shortfall ' +
+      'left by reverting handoff-signal.cjs\'s own call order back to label-first\n',
   );
 }
 

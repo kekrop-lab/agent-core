@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-finalize.cjs — `report_finalize`: fills a Task's open report
  * with the mined fields, records the adoption-entry and follow-ups answers,
@@ -122,6 +122,67 @@
  * see the refusal itself, below. An EMPTY `dispatches[]` (a pure tracker
  * chore, never dispatched to an execution role) still needs no reason at
  * all, unchanged from #479 — `resolveTokenSplit` never invents one for it.
+ *
+ * NO LONGER THE ONLY SWEEP — THE LAST ONE (agent-core Task #602). Before
+ * this Task, this call was `resolveTokenSplit`'s one and only caller,
+ * meaning a `dispatches[]` entry got exactly one chance ever to resolve,
+ * at the very end of a Task's life — the worst possible moment, since
+ * Claude Code prunes local transcripts on a rolling cycle. `report_
+ * append_dispatch`, `report_patch_dispatch`, `status_transition`/`handoff_
+ * accept`'s own round-open, and `handoff_signal` now ALL sweep the same
+ * report's `dispatches[]` as a side effect of their own ordinary write, so
+ * most entries are already measured long before this call ever runs. This
+ * call's own behaviour is UNCHANGED by that — it still calls
+ * `resolveTokenSplit` unconditionally and still writes whatever reason
+ * remains for anything still unmeasured — it simply runs LAST now, on
+ * whatever the earlier sweeps could not resolve, rather than being the
+ * sole opportunity. `resolveTokenSplit` still runs BEFORE
+ * `sweepOpenDispatchWindows` below, unchanged from before this Task — a
+ * window `sweepOpenDispatchWindows` is ABOUT to close with a GUESSED upper
+ * bound (`finalizeUpperBound: true`) is therefore already excluded from
+ * bucketing by `tools/lib/window-usability.cjs`'s own `isUsableWindow`
+ * (reused inside `token-split-resolve.cjs`'s Step 0.5/Step 2, MR !645 rework
+ * round 1) purely because its `ended` is STILL `null` at that point — the
+ * SAME exclusion, reached from the opposite direction, the CLOSE-TIME
+ * BACKFILL paragraph below reaches for its own, independent reason. Neither
+ * mechanism depends on the other's ordering to be correct; see that
+ * paragraph's own "Reviewer-caught, MR !646 round 1" note for why it
+ * independently arrived at excluding the identical guessed-bound shape.
+ *
+ * CLOSE-TIME BACKFILL OF UNTRACKED DISPATCH WINDOWS, UNDER THE ARCHITECT'S
+ * OWN IDENTITY (agent-core Task #604, completing #603). Run AFTER the
+ * open-window sweep above (ordering only — never as a source of NEW
+ * candidates, see below), this call ALSO writes one `add_spent_time`
+ * timelog for every genuinely MEASURABLE `dispatches[]` window — any role —
+ * still carrying no `timeLogged` marker, via `tools/lib/close-time-
+ * backfill.cjs`'s own `backfillUntrackedDispatchWindows`. This is #603's own
+ * gap: its `handoff-signal.cjs` backfill only ever runs on a LATER signal
+ * from the SAME role, so a window a DIFFERENT role's later round already
+ * confirmed closed (a real round-boundary auto-close) is never billed if
+ * the original role's own handoff never comes. "Measurable" is
+ * `tools/lib/window-usability.cjs`'s own `isUsableWindow`, reused rather
+ * than re-derived — the open-window sweep's own `ended` is a GUESSED upper
+ * bound (`finalizeUpperBound: true`), never a confirmed handoff, and Task
+ * #604's own acceptance point 2 requires a CONFIRMED dead end before
+ * writing under the Architect's key: a window the sweep itself just closed
+ * is therefore NEVER a candidate here (Reviewer-caught, MR !646 round 1) —
+ * its time stays honestly unwritten, recorded rather than papered over
+ * (`closeTimeBackfill`'s own `windows[]`, `guessedBound: true`). Because
+ * `report_finalize` is Architect-only, THIS PROCESS's own client already IS
+ * the Architect's identity — no separate role dispatch, no agent action,
+ * nothing for anyone to remember: the write happens as a side effect of the
+ * close the Architect already performs. The window's own `role` is never
+ * lost (it stays on the entry itself) and is named again, in plain words,
+ * in the `add_spent_time` call's own `summary` — so GitLab's own per-person
+ * breakdown is wrong for that one entry while the Task's TOTAL becomes
+ * correct, and the truth of who really did the work lives in that
+ * `summary` and in the report. Reuses #603's own `timeLoggedPending`/
+ * `timeLogged` two-phase lock verbatim (no second mechanism): a Task with
+ * nothing unmarked-and-measurable makes no call at all, and closing twice
+ * can never re-write the same window — the second call refuses at
+ * `report-already-finalized` before ever reaching this step. Never refuses
+ * over a write it could not make — see this function's own result,
+ * `closeTimeBackfill`, below.
  */
 
 'use strict';
@@ -142,6 +203,7 @@ const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 const { mineReportFields } = require('./lib/report-mining.cjs');
 const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+const { backfillUntrackedDispatchWindows } = require('./lib/close-time-backfill.cjs');
 const { restPaginated } = require('../gitlab.cjs');
 
 module.exports = {
@@ -192,7 +254,21 @@ module.exports = {
     'from never having answered the question at all. An ordinary child Task is deliberately never listed ' +
     'here — it is already discoverable through the hierarchy widget\'s own "parent" field on the child\'s ' +
     'side, and this argument never checks that followUps and followUpsText agree with each other (see ' +
-    'tools/lib/report-schema.cjs\'s own decision record on validateFollowUpsValue for the full reasoning).',
+    'tools/lib/report-schema.cjs\'s own decision record on validateFollowUpsValue for the full reasoning). ' +
+    'CLOSE-TIME BACKFILL (Task #604, run AFTER the open-window sweep above): also writes one add_spent_time ' +
+    'timelog for every genuinely MEASURABLE dispatches[] window (any role) still carrying no "timeLogged" ' +
+    'marker — a case Task #603\'s own handoff_signal backfill cannot reach, a window a DIFFERENT role\'s ' +
+    'later round already confirmed closed whose own role never signals it. "Measurable" is tools/lib/' +
+    'window-usability.cjs\'s own isUsableWindow: a window the open-window sweep just closed with a GUESSED ' +
+    'upper bound (finalizeUpperBound) is NEVER a candidate here — only a real round-boundary close counts as ' +
+    'a confirmed dead end; a guessed one stays honestly unwritten, named in this call\'s own ' +
+    '"closeTimeBackfill.windows[]" (guessedBound: true) rather than silently skipped or billed. Written ' +
+    'under THIS PROCESS\'s own identity (the Architect\'s — report_finalize is Architect-only), naming the ' +
+    'real executing role in the timelog\'s own "summary" and stating why it is attributed here instead; ' +
+    'reuses #603\'s own timeLoggedPending/timeLogged two-phase lock verbatim, so a Task with nothing ' +
+    'unmarked-and-measurable makes no call at all and closing twice never re-writes ' +
+    'the same window. Reported back, per-window, as this call\'s own "closeTimeBackfill" result field — ' +
+    'never a refusal over a write it could not make.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -460,6 +536,27 @@ module.exports = {
     // leaving the Task unclosable over data nobody can ever supply again.
     const { dispatches: sweptDispatches, zeroedSeqs } = sweepOpenDispatchWindows(reportWithResolvedDispatches);
 
+    // Task #604: backfill every genuinely MEASURABLE dispatches[] window
+    // (any role) still carrying no "timeLogged" marker, under the
+    // ARCHITECT's own identity — this process's own PAT, since
+    // report_finalize is Architect-only. Run AFTER the sweep just above for
+    // ORDERING consistency only (this call's own "dispatches" input must
+    // already reflect the sweep's own writes) — NOT because a window the
+    // sweep itself just closed becomes a candidate: its own "ended" is a
+    // GUESSED upper bound (Reviewer-caught, MR !646 round 1 — the sweep
+    // deliberately tolerates report_finalize being called on a still-open
+    // round rather than refusing), never a confirmed handoff, and this
+    // backfill's own candidacy check (tools/lib/window-usability.cjs's
+    // isUsableWindow, inside close-time-backfill.cjs) excludes it on
+    // purpose — see that module's own header for the full design. Reuses
+    // #603's own timeLoggedPending/timeLogged two-phase lock verbatim, adds
+    // no second mechanism, and never throws (a write it could not make, or
+    // a window it correctly declined to guess at, is reported per-window in
+    // the result, never turned into a refused finalize call).
+    const reportForBackfill = Object.assign({}, reportWithResolvedDispatches, { dispatches: sweptDispatches });
+    const backfill = await backfillUntrackedDispatchWindows(client, ctx.projectId, taskIid, reportForBackfill, found.note.id);
+    const dispatchesAfterBackfill = backfill.dispatches;
+
     // outcome persists exactly as validated above — undefined normalized to
     // an explicit `null` (never left `undefined`), the same round-trip
     // safety `buildDispatchEntry`'s own "ended" comment states for the same
@@ -470,7 +567,12 @@ module.exports = {
     const report = Object.assign({}, found.report, mergedFieldsToApply, {
       mr,
       draft: false,
-      dispatches: sweptDispatches,
+      // Task #604: the backfill above may have added timeLoggedPending/
+      // timeLogged markers on top of the sweep's own ended/autoClosed/
+      // finalizeUpperBound writes — dispatchesAfterBackfill already carries
+      // both, never sweptDispatches alone (which the backfill's own persist
+      // calls have already superseded on the note itself).
+      dispatches: dispatchesAfterBackfill,
       outcome: outcome === undefined ? null : outcome,
       // Task #540: SERVER-COMPUTED only, from tools/lib/token-split-
       // resolve.cjs's own resolveTokenSplit call above — never caller
@@ -513,6 +615,18 @@ module.exports = {
     // in from the journal/transcript this call, `[]` when none were
     // unmeasured to begin with — the same "automatic but never silent"
     // transparency zeroedSeqs already gives the open-window sweep.
-    return okResult({ noteId: found.note.id, report, zeroedSeqs, resolvedSeqs: tokenSplitResolution.resolvedSeqs });
+    // closeTimeBackfill (Task #604): the same "automatic but never silent"
+    // transparency for the Architect-attributed backfill above —
+    // "backfilledSeqs" is `[]` when every window already carried a
+    // "timeLogged" marker (no add_spent_time call was made at all); "windows"
+    // carries the full per-window record (including a failed/recovered one)
+    // exactly like close-time-backfill.cjs's own result shape.
+    return okResult({
+      noteId: found.note.id,
+      report,
+      zeroedSeqs,
+      resolvedSeqs: tokenSplitResolution.resolvedSeqs,
+      closeTimeBackfill: { attempted: backfill.attempted, windows: backfill.windows, backfilledSeqs: backfill.backfilledSeqs },
+    });
   }),
 };

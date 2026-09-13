@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 # Git-ignored files a freshly created worktree needs but does not get from `git worktree add`
 # (tracked content only). Claude Code copies every entry listed here into a new worktree at
 # creation time (format and mechanics: field-notes.md §7). Never list `.claude/secrets/` here:

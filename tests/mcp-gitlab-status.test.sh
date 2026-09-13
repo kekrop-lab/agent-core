@@ -44,28 +44,85 @@
 #  3a. agent-core Task #567: handoff_signal's widened "kind" argument —
 #      "question" adds handoff::question (one PUT, add_labels only,
 #      idempotent); an unrecognized kind is refused, no GitLab call made.
-# 3a2. agent-core Task #568: handoff_signal ALSO writes one add_spent_time
-#      timelog, attributed to the calling role, but ONLY on the "just added
-#      the label" branch (idempotent re-signal sends neither PUT nor POST).
-#      Three shapes: an open dispatches[] window for this role (one POST,
-#      duration carries an explicit "s" suffix); no open window for this
-#      role (spentTime.attempted:false, no POST, handoff still succeeds);
-#      the POST itself fails (spentTime.failed:true, label still lands).
-# 3a3. agent-core Task #603: the per-entry "timeLogged" marker — the
-#      idempotency lock checked BEFORE every spend call, never after. A
-#      signal backfills every unmarked CLOSED window of its own role
-#      alongside its current open one (real started..ended duration, oldest
-#      seq first); a Task whose windows are all marked makes no spend call
-#      at all; a closed unmarked window of a DIFFERENT role is never a
-#      candidate. Rework r2: the lock is TWO-PHASE — a "timeLoggedPending"
-#      reservation persisted BEFORE the add_spent_time POST, promoted to the
-#      final "timeLogged" marker in a SEPARATE persist call afterward — so a
-#      window whose promotion fails after a real POST is NEVER re-POSTed by
-#      a later signal (only the promotion is retried, using the lock's own
-#      already-known duration); pinned on a two-window fixture proving the
-#      locked window's own total POST count across both signals stays at
-#      exactly one, never two, while an untouched sibling window still gets
-#      recovered with its own first and only POST.
+# 3a2. agent-core Task #568, REDESIGNED by agent-core Task #610: handoff_signal
+#      ALSO writes one add_spent_time timelog per unmarked dispatches[] window
+#      of THIS role, attributed to the calling role, but ONLY on the "just
+#      added the label" branch (idempotent re-signal sends neither PUT nor
+#      POST). Task #610 removes the report-note lock entirely — this tool now
+#      makes ONLY the add_spent_time POST, never touches the report note at
+#      all, and reports which window(s) it billed ("spentTime.loggedWindows")
+#      for the Architect to mark later. Shapes: an open dispatches[] window
+#      for this role (one POST, duration carries an explicit "s" suffix); no
+#      open window for this role (spentTime.attempted:false, no POST, handoff
+#      still succeeds); one candidate's POST fails while a SECOND candidate in
+#      the SAME call still gets attempted independently (no shared blast
+#      radius any more — there is no lock left to protect); a window already
+#      carrying a "timeLogged" marker (placed by a PRIOR handoff_accept, per
+#      Task #610's own design) is never re-billed even when a fresh window
+#      is billed alongside it in the same call — the dedup this Task exists
+#      to prove holds without any role-side mechanism at all.
+# 3a3. agent-core Task #610: handoff_accept's own "loggedWindows" argument —
+#      the Architect-side half of the redesign. Passing the exact {seq,
+#      seconds} pairs a role's own handoff_signal result reported places the
+#      "timeLogged" marker on the report note (which this tool, unlike the
+#      role, owns); a seq naming no existing dispatches[] entry is skipped,
+#      never refused; a marker-persist failure is reported
+#      ("timeLogMarking.persistFailed") but never blocks or rolls back the
+#      coupled acceptance itself.
+# 3a4. agent-core Task #610 rework round 1 (Reviewer-caught, Blocker): a
+#      window this role already billed while OPEN (a "question" signal) can
+#      be closed LATER by a tool other than handoff_accept —
+#      status_transition's own park-resume path auto-closes it with a REAL
+#      "ended", placing no "timeLogged" marker at all. handoff-signal.cjs's
+#      own backfill loop now reconciles an already-CLOSED candidate against
+#      resource_label_events (a "handoff::question" OR "handoff::done" add
+#      already inside that window's own span — mirroring close-time-
+#      backfill.cjs's own reconciliation, tools/lib/label-event-
+#      reconcile.cjs, shared rather than duplicated) before ever billing it
+#      again: the full question -> park -> resume -> done sequence pins that
+#      the window's own ONE post from the "question" signal is never
+#      doubled by the later "done" signal, while a genuinely fresh window
+#      opened by the same resume still gets its own first and only post.
+# 3a5. agent-core Task #610 rework round 2 (Reviewer-caught, Blocker): the
+#      round 1 fix's own comment asserted a still-OPEN window "can never
+#      have been billed before ... this is necessarily its first signal" —
+#      wrong, reachable through workflow.md §11's own "dispatched onward
+#      without parking" branch composed with the round-loop's own "nothing
+#      forces a second report_append_dispatch call" gap, with NO close in
+#      between two signals against the SAME entry at all. handoff-signal.cjs
+#      now reconciles the OPEN candidate too: a prior "question"/"done" add
+#      of this same role bills only the INCREMENT since that instant
+#      ("(incremental)" in the summary), never the whole span from "started"
+#      again — pinned end to end on a real question -> done sequence against
+#      one still-open entry: the total billed across both signals sits at
+#      the real elapsed span, measured once, nowhere near doubled.
+# 3a6. agent-core Task #610 rework round 3 (Reviewer-caught, Blocker): round
+#      2's own reordering (billing before the label PUT) left a label PUT
+#      that itself failed AFTER a successful bill able to double-bill on
+#      retry — the whole call threw, the caller never learned billing had
+#      happened, the label never landed, and a retry found nothing to
+#      reconcile against. The label PUT reverts to running FIRST: a label
+#      PUT failure now means NOTHING was billed (recordSpentTime is never
+#      reached), and the natural retry (the label still absent) bills
+#      exactly once.
+# 3a7. agent-core Task #610 rework round 3: handoff_accept's own new
+#      "failedWindows" argument marks the DISTINCT "timeLogAttemptFailed"
+#      report-schema.cjs marker, never "timeLogged" — proven directly here
+#      (marks a real seq, skips an unknown one, never touches "marked"); the
+#      close-time-backfill.cjs half (billing such a window as its own marked
+#      fallback rather than leaving it unconfirmed forever) is proven in
+#      tests/mcp-gitlab-report.test.sh's own Case 23h.
+# 3a8. agent-core Task #610 rework round 4 (Reviewer-caught, Blocker): round
+#      3's own "entryMs" boundary compared this MCP process's own local
+#      clock against GitLab's own resource_label_events "created_at" — an
+#      unstated, unmeasured cross-process clock-sync assumption, safe only
+#      on this project's own localhost GitLab. Simulates the dangerous skew
+#      directly (GitLab's clock reading behind the caller's): this call's
+#      OWN just-added label event lands with a "created_at" earlier than any
+#      local wall-clock reading around the call, and the still-open window
+#      must still be billed IN FULL, never near-zero — proven by
+#      snapshotting the feed BEFORE the label PUT so this call's own event
+#      cannot possibly be in it, no clock comparison of any kind involved.
 #  3b. #567: status_transition's coupled removal of handoff::question,
 #      UNCONDITIONAL on every Task move — proven on both of that label's
 #      legitimate next moves: into the park (status::awaiting-answer), and
@@ -427,32 +484,86 @@ seed(131, 'Task', 'handoff_signal: no open window for this role — spentTime.at
 seed(132, 'Task', 'handoff_signal: add_spent_time write itself fails — label lands, spentTime.failed true (#568)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
 
 // handoff_signal per-entry timeLogged marker fixtures (agent-core Task
-// #603): the widened "backfill every unmarked window of THIS role" axis.
+// #603, REDESIGNED by agent-core Task #610 — the marker is now
+// Architect-only, so "already marked" here means a PRIOR handoff_accept
+// already placed it, never something this role wrote itself).
 //   #133: an earlier CLOSED, unmarked window of THIS role PLUS the current
 //         open window — both are candidates; two add_spent_time POSTs, both
-//         windows come back marked, the closed one flagged "backfilled".
+//         windows come back "logged", the closed one flagged "backfilled".
 //   #134: every dispatches[] window of THIS role already carries a
 //         "timeLogged" marker — spentTime.attempted false, NO POST at all.
 //   #135: the only dispatches[] entry is a CLOSED, unmarked window of a
 //         DIFFERENT role — never a candidate for this role; no POST.
-//   #136: the crash window — add_spent_time succeeds but the report note's
-//         own PUT (the marker persist) is made to fail once; the label
-//         still lands, the window stays unmarked, and the NEXT round's own
-//         signal (fixture set up further below, once #136's window is
-//         closed) backfills it — pinning the stated crash resolution.
-//   #137: rework r1 (review of #603's own MR !642) — the SAME crash window,
-//         but with a SECOND unmarked candidate present (two CLOSED windows,
-//         seq 1 and seq 2), pinning the "blast radius bounded to exactly
-//         one window" claim directly: seq 1's marker persist fails, seq 2
-//         gets NO POST at all in that same signal (not zero windows
-//         attempted overall, but zero POSTs tagged seq=2 specifically), and
-//         the next round's own signal recovers seq 2 with EXACTLY one POST
-//         tagged seq=2 — never zero (forgotten), never two (double-billed).
+//   #136 (Task #610): TWO closed, unmarked candidates for the same role —
+//         the stub's own add_spent_time is made to fail for seq 1
+//         specifically (matched by its own summary text), while seq 2 is
+//         left to succeed normally — pinning that a POST failure on one
+//         window no longer blocks or skips any OTHER window in the same
+//         call (there is no shared lock left to protect, unlike #603's own
+//         retired two-phase design).
+//   #137 (Task #610): a window ALREADY carrying a "timeLogged" marker
+//         (simulating a PRIOR handoff_accept's own placement) sits alongside
+//         a fresh, still-open window of the SAME role — the marked one is
+//         never re-billed, the fresh one gets its own first and only POST —
+//         the exact "a second attempt at the same window writes nothing"
+//         dedup this Task exists to prove, now resting entirely on the
+//         Architect-placed marker rather than anything this role writes.
 seed(133, 'Task', 'handoff_signal: backfills an earlier closed unmarked window plus the current open one (#603)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
 seed(134, 'Task', 'handoff_signal: every window already time-logged — no spend call at all (#603)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
 seed(135, 'Task', 'handoff_signal: closed unmarked window belongs to a different role — never a candidate (#603)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
-seed(136, 'Task', 'handoff_signal: marker persist fails after a successful POST — stated crash resolution (#603)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
-seed(137, 'Task', 'handoff_signal: crash with a SECOND unmarked candidate present — blast radius bounded to exactly one window (#603 rework r1)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+seed(136, 'Task', 'handoff_signal: one candidate\'s POST fails, a second candidate is still attempted independently (agent-core Task #610)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+seed(137, 'Task', 'handoff_signal: an Architect-marked window is never re-billed alongside a fresh one (agent-core Task #610)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
+// handoff_accept's own "loggedWindows" marking fixtures (agent-core Task
+// #610) — see the "3a3" scenario comment above for what each proves.
+//   #138: a legal accept naming one real seq (marked) and one seq with no
+//         matching dispatches[] entry (skipped, never refused).
+//   #139: the marker persist itself fails (the report note's own PUT) —
+//         the coupled acceptance still succeeds; "timeLogMarking" names the
+//         failure, nothing rolled back.
+seed(138, 'Task', 'handoff_accept: loggedWindows marks a real seq and skips an unknown one (agent-core Task #610)', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
+seed(139, 'Task', 'handoff_accept: loggedWindows marker persist fails — coupled acceptance unaffected (agent-core Task #610)', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
+
+// agent-core Task #610 rework round 1 (Reviewer-caught, Blocker) — the
+// question-then-park-resume-then-done regression: a role bills its own
+// still-open window on a "question" signal, the round is then closed (a
+// real "ended", no "timeLogged" marker) by status_transition's own
+// park-resume path rather than handoff_accept, and a later "done" signal
+// from the SAME role must not re-POST add_spent_time for that now-closed
+// window.
+seed(140, 'Task', 'handoff_signal: question-then-park-resume-then-done never re-bills the closed window (agent-core Task #610 rework round 1)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
+// agent-core Task #610 rework round 2 (Reviewer-caught, Blocker) — the
+// question-then-done regression against the SAME STILL-OPEN entry, with no
+// intervening close at all: workflow.md §11 lets the Architect dispatch
+// onward without parking when a question is not a genuine ambiguity, and
+// the round-loop's own documented gap ("nothing forces a second
+// report_append_dispatch call") means the SAME dispatches[] entry can stay
+// open across both signals. The second signal must bill only the
+// INCREMENT since the first, never the whole span again.
+seed(141, 'Task', 'handoff_signal: question-then-done against the SAME still-open entry bills the elapsed span exactly once (agent-core Task #610 rework round 2)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
+// agent-core Task #610 rework round 3 (Reviewer-caught, Blocker) — the
+// label PUT reverted to running FIRST (billing second): if the label PUT
+// itself fails, NOTHING was billed (recordSpentTime is never reached at
+// all), and the natural retry finds the label still absent and bills
+// exactly once.
+seed(142, 'Task', 'handoff_signal: the label PUT fails once — nothing billed, retry bills exactly once (agent-core Task #610 rework round 3)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
+
+// agent-core Task #610 rework round 3 — handoff_accept's own new
+// "failedWindows" argument: a window whose label landed but whose own
+// add_spent_time POST failed is marked "timeLogAttemptFailed", never
+// "timeLogged", so close-time-backfill.cjs's own reconciliation later bills
+// it as its own marked fallback instead of leaving it unconfirmed forever
+// (see tests/mcp-gitlab-report.test.sh's own Case 23h for that half).
+seed(143, 'Task', 'handoff_accept: failedWindows marks timeLogAttemptFailed, never timeLogged (agent-core Task #610 rework round 3)', ['kind::chore', 'status::impl', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
+
+// agent-core Task #610 rework round 4 (Reviewer-caught, Blocker) — a
+// still-open window's FIRST-EVER signal must bill the FULL span even when
+// this same call's own just-added label event lands with a "created_at"
+// earlier than any local clock reading around the call (simulated clock
+// skew, the dangerous direction the round 3 `entryMs` design got wrong).
+seed(144, 'Task', 'handoff_signal: first-ever signal bills the full span despite a clock-skewed own label event (agent-core Task #610 rework round 4)', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
 
 seed(
   41,
@@ -685,6 +796,15 @@ function autoCompleteReportNoteFor(iid) {
 // there is no second call to leak into).
 const failAddSpentTimeForIid = new Set();
 
+// agent-core Task #610: a set of SUBSTRINGS matched against an
+// add_spent_time POST's own "summary" body field — lets fixture #136 make
+// ONE specific dispatches[] window's own POST fail (its own summary always
+// names "dispatches[seq=N]") while a SECOND window on the SAME iid, in the
+// SAME call, still succeeds — `failAddSpentTimeForIid` above is too coarse
+// for that (it fails every POST for the whole iid, no way to target one
+// window only).
+const failAddSpentTimeMatchingSummary = new Set();
+
 // #423 rework r1: a one-shot switch letting the item_unblock FAILURE WINDOW
 // case (below) force the blocked-label PUT to fail AFTER the resolvedBy
 // note has already posted — the identical pattern
@@ -716,6 +836,26 @@ let poisonNextPutForIid = null;
 // same iid.
 const poisonNotePutAtCountForIid = new Map();
 const notePutCountForIid = new Map();
+
+// agent-core Task #610 rework round 1: per-iid `resource_label_events`
+// fixture registry — `tools/lib/label-event-reconcile.cjs`'s own feed read,
+// exercised by both `handoff-signal.cjs`'s own backfill reconciliation and
+// (already, unrelatedly) `handoff-accept.cjs`'s own #569 timestamp read.
+// Absent for an iid -> an empty feed (no prior signal ever landed), the
+// ordinary case for every existing fixture in this file, none of which
+// needs this route at all.
+const labelEventsByTask = {};
+
+// agent-core Task #610 rework round 4: a one-shot, per-iid map letting a
+// fixture simulate a REAL GitLab behaviour this stub does not otherwise
+// reproduce — a label PUT immediately creating its own `resource_label_events`
+// row — with a `created_at` the fixture controls directly, so a test can
+// simulate clock skew (a GitLab-side event timestamp earlier than any local
+// wall-clock instant the test itself captured around the same call) without
+// depending on real timing at all. Consumed (deleted) the instant the next
+// matching label PUT lands, so it never leaks into a later call for the same
+// iid. See the "3a8" block below for the one fixture that uses this.
+const injectLabelEventOnNextPutForIid = new Map();
 
 // ---- Request log: every request the stub receives, in order ------------
 const requestLog = [];
@@ -793,6 +933,18 @@ const server = http.createServer((req, res) => {
         }
         if (typeof parsedBody.add_labels === 'string' && parsedBody.add_labels.trim() !== '') {
           parsedBody.add_labels.split(',').forEach((l) => item.labels.add(l));
+          // agent-core Task #610 rework round 4 (see injectLabelEventOnNextPutForIid's
+          // own declaration above): simulate GitLab auto-recording this exact
+          // PUT as a resource_label_events row, with a caller-chosen
+          // "created_at" — a real GitLab clock-skew scenario in miniature.
+          if (injectLabelEventOnNextPutForIid.has(iid)) {
+            const injected = injectLabelEventOnNextPutForIid.get(iid);
+            injectLabelEventOnNextPutForIid.delete(iid);
+            if (parsedBody.add_labels.split(',').indexOf(injected.label) !== -1) {
+              if (!labelEventsByTask[iid]) labelEventsByTask[iid] = [];
+              labelEventsByTask[iid].push({ action: 'add', label: { name: injected.label }, created_at: injected.createdAt });
+            }
+          }
         }
         if (typeof parsedBody.remove_labels === 'string' && parsedBody.remove_labels.trim() !== '') {
           parsedBody.remove_labels.split(',').forEach((l) => item.labels.delete(l));
@@ -865,14 +1017,26 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    // agent-core Task #610 rework round 1: resource_label_events feed —
+    // tools/lib/label-event-reconcile.cjs's own read.
+    const labelEventsMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/resource_label_events$'),
+    );
+    if (labelEventsMatch && req.method === 'GET') {
+      send(200, labelEventsByTask[labelEventsMatch[1]] || [], { 'X-Next-Page': '' });
+      return;
+    }
+
     // #568: handoff-signal.cjs's own recordSpentTime() POST.
     const spentTimeMatch = pathname.match(
       new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/add_spent_time$'),
     );
     if (spentTimeMatch && req.method === 'POST') {
       const iid = Number(spentTimeMatch[1]);
-      if (failAddSpentTimeForIid.has(iid)) {
-        send(500, { message: 'stub-simulated transient failure (#568, add_spent_time)' });
+      const summary = String(parsedBody.summary || '');
+      const matchesPoisonedSummary = Array.from(failAddSpentTimeMatchingSummary).some((s) => summary.indexOf(s) !== -1);
+      if (failAddSpentTimeForIid.has(iid) || matchesPoisonedSummary) {
+        send(500, { message: 'stub-simulated transient failure (#568/agent-core Task #610, add_spent_time)' });
         return;
       }
       send(201, { time_estimate: 0, total_time_spent: 99999, human_time_estimate: null, human_total_time_spent: '~' });
@@ -1045,18 +1209,90 @@ async function main() {
     // Closed, unmarked, but a DIFFERENT role — never a candidate for ROLE.
     { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: olderStarted, ended: olderEnded },
   ]);
-  seedOpenReport(136, [
-    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: recentStarted, ended: null },
-  ]);
-  // #137 (rework r1): TWO closed, unmarked candidates for the same role —
-  // seq 1's own marker persist is forced to fail; seq 2 (a genuinely
-  // DIFFERENT, more recent window, its own real 4-second span) must never
-  // be posted in that same signal.
+  // #136 (agent-core Task #610): TWO closed, unmarked candidates for the
+  // same role — seq 1's own add_spent_time POST is made to fail (matched by
+  // its own summary text, set up at the call site below); seq 2 (a
+  // genuinely DIFFERENT, more recent window, its own real 4-second span)
+  // must still be attempted, independently, in the SAME call.
   const secondOlderStarted = new Date(Date.now() - 10000).toISOString();
   const secondOlderEnded = new Date(Date.now() - 6000).toISOString();
-  seedOpenReport(137, [
+  seedOpenReport(136, [
     { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: olderStarted, ended: olderEnded },
     { seq: 2, role: ROLE, kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' }, started: secondOlderStarted, ended: secondOlderEnded },
+  ]);
+  // #137 (agent-core Task #610): seq 1 already carries a "timeLogged"
+  // marker (simulating a PRIOR handoff_accept's own placement) — never a
+  // candidate; seq 2 is a genuinely fresh, still-open window of the SAME
+  // role and gets its own first and only POST.
+  seedOpenReport(137, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: olderStarted, ended: olderEnded, timeLogged: { seconds: 5, at: olderEnded } },
+    { seq: 2, role: ROLE, kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' }, started: recentStarted, ended: null },
+  ]);
+
+  // #138/#139 (agent-core Task #610): handoff_accept's own "loggedWindows"
+  // marking — a plain closed, unmarked dispatches[] entry (any role — the
+  // marker write does not filter by role, unlike handoff_signal's own
+  // candidate selection) for the coupled acceptance to mark.
+  seedOpenReport(138, [
+    { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: olderStarted, ended: olderEnded },
+  ]);
+  seedOpenReport(139, [
+    { seq: 1, role: 'coder', kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: olderStarted, ended: olderEnded },
+  ]);
+
+  // #140 (agent-core Task #610 rework round 1): a single OPEN dispatches[]
+  // window for ROLE — the "question" signal bills it while open. No
+  // resource_label_events fixture is pre-seeded here (unlike round 2's own
+  // #141 below) — this is genuinely the FIRST signal against this entry, so
+  // the feed must read back EMPTY at that point; the "handoff::question"
+  // event itself is recorded further below, right after step 1 actually
+  // runs, matching real chronology (the event does not exist before the
+  // signal that creates it).
+  const questionThenDoneStarted = new Date(Date.now() - 3000).toISOString();
+  seedOpenReport(140, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: questionThenDoneStarted, ended: null },
+  ]);
+
+  // #141 (agent-core Task #610 rework round 2): a single OPEN dispatches[]
+  // window for ROLE, started well before this test runs so the real elapsed
+  // span is comfortably measurable — the "question" then "done" signals
+  // both land against this SAME entry, with no close in between at all.
+  const q2qStarted = new Date(Date.now() - 8000).toISOString();
+  seedOpenReport(141, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: q2qStarted, ended: null },
+  ]);
+
+  // #142 (agent-core Task #610 rework round 3): a single OPEN dispatches[]
+  // window for ROLE — the label PUT itself is made to fail once.
+  const labelPutFailsStarted = new Date(Date.now() - 4000).toISOString();
+  seedOpenReport(142, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: labelPutFailsStarted, ended: null },
+  ]);
+
+  // #143 (agent-core Task #610 rework round 3): a single CLOSED, unmarked
+  // dispatches[] window for ROLE — stands in for a window whose label
+  // landed but whose own add_spent_time POST failed; only handoff_accept's
+  // own new "failedWindows" argument is exercised directly here (the
+  // billing-failure-then-fallback half is proven end to end in
+  // tests/mcp-gitlab-report.test.sh's own Case 23h).
+  const failedWindowStarted = new Date(Date.now() - 30000).toISOString();
+  const failedWindowEnded = new Date(Date.now() - 25000).toISOString();
+  seedOpenReport(143, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: failedWindowStarted, ended: failedWindowEnded },
+  ]);
+
+  // #144 (agent-core Task #610 rework round 4): a single OPEN dispatches[]
+  // window for ROLE, started well before this test runs — no
+  // resource_label_events fixture pre-seeded (this is genuinely the
+  // FIRST-EVER signal against this entry). The label PUT this signal makes
+  // is configured, at the call site below, to simulate GitLab immediately
+  // recording that PUT as its own resource_label_events row with a
+  // clock-skewed "created_at" (earlier than any local wall-clock reading
+  // around the call) — the exact shape the withdrawn round 3 `entryMs`
+  // design got wrong.
+  const clockSkewStarted = new Date(Date.now() - 9000).toISOString();
+  seedOpenReport(144, [
+    { seq: 1, role: ROLE, kind: 'initial', model: { family: 'sonnet', id: 'sonnet-5' }, started: clockSkewStarted, ended: null },
   ]);
 
   // =====================================================================
@@ -1318,8 +1554,8 @@ async function main() {
     assertEq('handoff-signal-backfill-seq-order-2', w2.seq, 2);
     assertTrue('handoff-signal-backfill-seq1-flagged', w1.backfilled === true, JSON.stringify(w1));
     assertTrue('handoff-signal-backfill-seq2-not-flagged', w2.backfilled !== true, JSON.stringify(w2));
-    assertTrue('handoff-signal-backfill-seq1-marked', w1.marked === true, JSON.stringify(w1));
-    assertTrue('handoff-signal-backfill-seq2-marked', w2.marked === true, JSON.stringify(w2));
+    assertTrue('handoff-signal-backfill-seq1-marked', w1.logged === true, JSON.stringify(w1));
+    assertTrue('handoff-signal-backfill-seq2-marked', w2.logged === true, JSON.stringify(w2));
     assertEq('handoff-signal-backfill-seq1-real-duration', w1.seconds, 5);
   }
   assertTrue('handoff-signal-backfill-signalled', items.get(133).labels.has('handoff::done'), Array.from(items.get(133).labels).join(','));
@@ -1347,123 +1583,410 @@ async function main() {
   assertEq('handoff-signal-other-role-closed-no-post', requestsMatching('POST', /\/issues\/135\/add_spent_time$/).length, 0);
   assertTrue('handoff-signal-other-role-closed-signalled', items.get(135).labels.has('handoff::done'), Array.from(items.get(135).labels).join(','));
 
-  // #136: the crash window — add_spent_time succeeds (the pre-POST lock,
-  // PUT #1, is unpoisoned and lands), but the note's SECOND PUT (promoting
-  // that lock to the final "timeLogged" marker) is forced to fail exactly
-  // once. The label still lands, the window's own evidence (totalTimeSpent)
-  // is visible, and processing stops (there is only the one window here).
+  // #136 (agent-core Task #610): seq 1's own POST is made to fail (matched
+  // by its own summary text — its summary always names "dispatches[seq=1]",
+  // unique enough on this iid); seq 2 is a genuinely different window and
+  // is left to succeed. Both are attempted, independently — a failure on
+  // one window no longer stops or skips any other window in the same call,
+  // since there is no shared lock left to protect (unlike #603's own
+  // retired two-phase design, which stopped the whole loop on a crash).
   requestLog.length = 0;
-  poisonNotePutAtCountForIid.set(136, 2);
-  const signalCrash = await handoffSignal.handler({ taskIid: 136 });
-  assertTrue('handoff-signal-crash-ok', signalCrash.isError === false, JSON.stringify(signalCrash));
-  const crashResult = jsonOf(signalCrash);
-  assertTrue('handoff-signal-crash-attempted', crashResult.spentTime && crashResult.spentTime.attempted === true, JSON.stringify(crashResult));
-  assertTrue('handoff-signal-crash-failed', crashResult.spentTime && crashResult.spentTime.failed === true, JSON.stringify(crashResult));
-  assertEq('handoff-signal-crash-one-window', (crashResult.spentTime.windows || []).length, 1);
-  if (crashResult.spentTime.windows && crashResult.spentTime.windows.length === 1) {
-    const w = crashResult.spentTime.windows[0];
-    assertTrue('handoff-signal-crash-marker-write-failed', w.markerWriteFailed === true, JSON.stringify(w));
-    assertTrue('handoff-signal-crash-not-marked', w.marked !== true, JSON.stringify(w));
-    assertTrue('handoff-signal-crash-total-time-spent-visible', w.totalTimeSpent !== undefined, JSON.stringify(w));
+  failAddSpentTimeMatchingSummary.add('dispatches[seq=1]');
+  const signalPartialFailure = await handoffSignal.handler({ taskIid: 136 });
+  assertTrue('handoff-signal-partial-failure-ok', signalPartialFailure.isError === false, JSON.stringify(signalPartialFailure));
+  const partialFailureResult = jsonOf(signalPartialFailure);
+  assertTrue('handoff-signal-partial-failure-attempted', partialFailureResult.spentTime && partialFailureResult.spentTime.attempted === true, JSON.stringify(partialFailureResult));
+  assertTrue('handoff-signal-partial-failure-failed-true', partialFailureResult.spentTime && partialFailureResult.spentTime.failed === true, JSON.stringify(partialFailureResult));
+  // BOTH windows appear in "windows" — the loop never stops at the first
+  // failure any more.
+  assertEq('handoff-signal-partial-failure-both-windows-present', (partialFailureResult.spentTime.windows || []).length, 2);
+  if (partialFailureResult.spentTime.windows && partialFailureResult.spentTime.windows.length === 2) {
+    const [w1, w2] = partialFailureResult.spentTime.windows;
+    assertEq('handoff-signal-partial-failure-seq-order', w1.seq, 1);
+    assertTrue('handoff-signal-partial-failure-seq1-failed', w1.failed === true, JSON.stringify(w1));
+    assertTrue('handoff-signal-partial-failure-seq1-error-present', typeof w1.error === 'string' && w1.error.length > 0, JSON.stringify(w1));
+    assertEq('handoff-signal-partial-failure-seq2-order', w2.seq, 2);
+    assertTrue('handoff-signal-partial-failure-seq2-succeeded', w2.logged === true, JSON.stringify(w2));
   }
-  assertEq('handoff-signal-crash-exactly-one-post', requestsMatching('POST', /\/issues\/136\/add_spent_time$/).length, 1);
-  assertTrue('handoff-signal-crash-label-still-landed', items.get(136).labels.has('handoff::done'), Array.from(items.get(136).labels).join(','));
-  assertTrue('handoff-signal-crash-poison-consumed', !poisonNotePutAtCountForIid.has(136), 'poison must be consumed even on failure');
+  assertEq('handoff-signal-partial-failure-exactly-two-posts', requestsMatching('POST', /\/issues\/136\/add_spent_time$/).length, 2);
+  // "loggedWindows" (the shape handoff_accept's own "loggedWindows" argument
+  // expects) names ONLY seq 2 — the genuinely successful one; a failed
+  // window is never named as if it had been billed.
+  assertEq('handoff-signal-partial-failure-loggedwindows-only-seq2', JSON.stringify((partialFailureResult.spentTime.loggedWindows || []).map((w) => w.seq)), JSON.stringify([2]));
+  assertTrue('handoff-signal-partial-failure-label-still-landed', items.get(136).labels.has('handoff::done'), Array.from(items.get(136).labels).join(','));
+  failAddSpentTimeMatchingSummary.delete('dispatches[seq=1]');
 
-  // The NEXT round recovers the window the crash left LOCKED-but-not-marked
-  // — the corrected resolution (agent-core Task #603 rework r2): the note
-  // itself already durably carries the "timeLoggedPending" lock from the
-  // crash round's own successful PUT #1 (nothing rebuilt/simulated here —
-  // that lock is real, persisted state), so this signal must recognize it
-  // and retry ONLY the marker promotion, making NO new add_spent_time call
-  // at all. Simulate the Architect resetting the label for a new round.
-  items.get(136).labels.delete('handoff::done');
-  // Deliberately NOT clearing requestLog here — the assertion below needs
-  // to see BOTH signals' own add_spent_time calls at once, to prove the
-  // cumulative count across the crash + recovery pair never exceeds one.
-  const signalCrashRecovered = await handoffSignal.handler({ taskIid: 136 });
-  assertTrue('handoff-signal-crash-recovered-ok', signalCrashRecovered.isError === false, JSON.stringify(signalCrashRecovered));
-  const crashRecoveredResult = jsonOf(signalCrashRecovered);
-  assertTrue('handoff-signal-crash-recovered-attempted', crashRecoveredResult.spentTime && crashRecoveredResult.spentTime.attempted === true, JSON.stringify(crashRecoveredResult));
-  assertTrue('handoff-signal-crash-recovered-not-failed', crashRecoveredResult.spentTime && crashRecoveredResult.spentTime.failed !== true, JSON.stringify(crashRecoveredResult));
-  // THE CORRECTED CLAIM: no second POST for the already-landed window — the
-  // Task's own GitLab total across BOTH the crash and recovery signals
-  // combined carries exactly ONE add_spent_time POST for this window,
-  // never two (the recovery signal itself added zero new ones).
-  assertEq('handoff-signal-crash-total-posts-across-both-signals-stays-one', requestsMatching('POST', /\/issues\/136\/add_spent_time$/).length, 1);
-  if (crashRecoveredResult.spentTime.windows && crashRecoveredResult.spentTime.windows.length === 1) {
-    assertTrue('handoff-signal-crash-recovered-marked', crashRecoveredResult.spentTime.windows[0].marked === true, JSON.stringify(crashRecoveredResult.spentTime.windows[0]));
-    assertTrue('handoff-signal-crash-recovered-from-lock', crashRecoveredResult.spentTime.windows[0].recoveredFromLock === true, JSON.stringify(crashRecoveredResult.spentTime.windows[0]));
-  }
-
-  // #137 (rework r2, review of MR !642): the SAME crash shape as #136, but
-  // with a SECOND unmarked candidate (seq 2) present alongside the one
-  // whose marker-PROMOTION persist fails (seq 1, PUT #2 for this iid —
-  // PUT #1, the pre-POST lock, is unpoisoned and lands) — directly pinning
-  // BOTH the "blast radius bounded to exactly one window" claim AND the
-  // corrected "never a second real POST for the same window" claim, which
-  // #136 alone (a single-candidate fixture) could never fully exercise.
+  // #137 (agent-core Task #610): seq 1 already carries a "timeLogged" marker
+  // (a PRIOR handoff_accept's own placement, per this Task's own new
+  // design) — never a candidate, never re-billed; seq 2 is a genuinely
+  // fresh, still-open window of the SAME role and gets its own first and
+  // only POST. This is the direct "a second attempt at the same window
+  // writes nothing" proof this Task's own scope names — resting entirely on
+  // the Architect-placed marker, since this role writes none itself any
+  // more.
   requestLog.length = 0;
-  poisonNotePutAtCountForIid.set(137, 2);
-  const signalCrashTwoWindows = await handoffSignal.handler({ taskIid: 137 });
-  assertTrue('handoff-signal-crash2-ok', signalCrashTwoWindows.isError === false, JSON.stringify(signalCrashTwoWindows));
-  const crashTwoWindowsResult = jsonOf(signalCrashTwoWindows);
-  assertTrue('handoff-signal-crash2-attempted', crashTwoWindowsResult.spentTime && crashTwoWindowsResult.spentTime.attempted === true, JSON.stringify(crashTwoWindowsResult));
-  assertTrue('handoff-signal-crash2-failed', crashTwoWindowsResult.spentTime && crashTwoWindowsResult.spentTime.failed === true, JSON.stringify(crashTwoWindowsResult));
-  // ONLY seq 1 was ever attempted this call — seq 2 never even appears in
-  // "windows": the loop stopped before reaching it.
-  assertEq('handoff-signal-crash2-only-seq1-attempted', (crashTwoWindowsResult.spentTime.windows || []).length, 1);
-  if (crashTwoWindowsResult.spentTime.windows && crashTwoWindowsResult.spentTime.windows.length === 1) {
-    const w1 = crashTwoWindowsResult.spentTime.windows[0];
-    assertEq('handoff-signal-crash2-seq1-is-the-one-attempted', w1.seq, 1);
-    assertTrue('handoff-signal-crash2-seq1-marker-write-failed', w1.markerWriteFailed === true, JSON.stringify(w1));
-    assertTrue('handoff-signal-crash2-seq1-not-yet-marked', w1.marked !== true, JSON.stringify(w1));
+  const signalMarkedAlongsideFresh = await handoffSignal.handler({ taskIid: 137 });
+  assertTrue('handoff-signal-marked-alongside-fresh-ok', signalMarkedAlongsideFresh.isError === false, JSON.stringify(signalMarkedAlongsideFresh));
+  const markedAlongsideFreshResult = jsonOf(signalMarkedAlongsideFresh);
+  assertTrue('handoff-signal-marked-alongside-fresh-attempted', markedAlongsideFreshResult.spentTime && markedAlongsideFreshResult.spentTime.attempted === true, JSON.stringify(markedAlongsideFreshResult));
+  // ONLY seq 2 is ever a candidate — seq 1 (already marked) never appears in
+  // "windows" at all.
+  assertEq('handoff-signal-marked-alongside-fresh-one-window', (markedAlongsideFreshResult.spentTime.windows || []).length, 1);
+  if (markedAlongsideFreshResult.spentTime.windows && markedAlongsideFreshResult.spentTime.windows.length === 1) {
+    assertEq('handoff-signal-marked-alongside-fresh-is-seq2', markedAlongsideFreshResult.spentTime.windows[0].seq, 2);
+    assertTrue('handoff-signal-marked-alongside-fresh-logged', markedAlongsideFreshResult.spentTime.windows[0].logged === true, JSON.stringify(markedAlongsideFreshResult.spentTime.windows[0]));
   }
-  const crash2Posts = requestsMatching('POST', /\/issues\/137\/add_spent_time$/);
-  assertEq('handoff-signal-crash2-exactly-one-post-total', crash2Posts.length, 1);
-  const crash2PostsSeq2 = crash2Posts.filter((r) => String(r.body.summary || '').indexOf('seq=2]') !== -1);
-  assertEq('handoff-signal-crash2-seq2-not-posted-this-call', crash2PostsSeq2.length, 0);
-  assertTrue('handoff-signal-crash2-label-still-landed', items.get(137).labels.has('handoff::done'), Array.from(items.get(137).labels).join(','));
+  const marked137Posts = requestsMatching('POST', /\/issues\/137\/add_spent_time$/);
+  assertEq('handoff-signal-marked-alongside-fresh-exactly-one-post', marked137Posts.length, 1);
+  const marked137PostsSeq1 = marked137Posts.filter((r) => String(r.body.summary || '').indexOf('seq=1]') !== -1);
+  assertEq('handoff-signal-marked-alongside-fresh-seq1-never-posted', marked137PostsSeq1.length, 0);
+  assertTrue('handoff-signal-marked-alongside-fresh-label-landed', items.get(137).labels.has('handoff::done'), Array.from(items.get(137).labels).join(','));
 
-  // The next round recovers BOTH windows correctly: seq 1 is durably LOCKED
-  // (its own PUT #1 succeeded last round, only the promotion failed) — this
-  // signal must retry ONLY that promotion, making NO new POST for seq 1 at
-  // all. seq 2 was never touched last round — a genuinely fresh candidate —
-  // and gets exactly one real POST, its first and only one. Simulate the
-  // Architect resetting the label for a new round; the note itself is
-  // exactly as the crash round left it (seq 1's lock is real, persisted
-  // state — nothing rebuilt or simulated here).
-  items.get(137).labels.delete('handoff::done');
-  // Deliberately NOT clearing requestLog — the assertions below need to see
-  // seq 1's total POST count across BOTH signals combined (must stay at 1).
-  const signalCrash2Recovered = await handoffSignal.handler({ taskIid: 137 });
-  assertTrue('handoff-signal-crash2-recovered-ok', signalCrash2Recovered.isError === false, JSON.stringify(signalCrash2Recovered));
-  const crash2RecoveredResult = jsonOf(signalCrash2Recovered);
-  assertTrue('handoff-signal-crash2-recovered-attempted', crash2RecoveredResult.spentTime && crash2RecoveredResult.spentTime.attempted === true, JSON.stringify(crash2RecoveredResult));
-  assertTrue('handoff-signal-crash2-recovered-not-failed', crash2RecoveredResult.spentTime && crash2RecoveredResult.spentTime.failed !== true, JSON.stringify(crash2RecoveredResult));
-  const crash2RecoveredPosts = requestsMatching('POST', /\/issues\/137\/add_spent_time$/);
-  const crash2RecoveredPostsSeq2 = crash2RecoveredPosts.filter((r) => String(r.body.summary || '').indexOf('seq=2]') !== -1);
-  // THE CORRECTED CLAIM under test: seq 2 is recovered with EXACTLY one real
-  // POST across the whole scenario — never zero (forgotten forever) and
-  // never two (double-billed).
-  assertEq('handoff-signal-crash2-seq2-recovered-exactly-one-post', crash2RecoveredPostsSeq2.length, 1);
-  // THE FIX itself: seq 1's own TOTAL post count, across BOTH the crash and
-  // recovery signals combined, stays at exactly ONE — the recovery signal
-  // adds ZERO new posts for seq 1, because it recognizes the durable lock
-  // and only retries the marker promotion. Before rework r2 this assertion
-  // would have read 2 (a real double-count) instead.
-  const crash2AllPostsSeq1 = crash2RecoveredPosts.filter((r) => String(r.body.summary || '').indexOf('seq=1]') !== -1);
-  assertEq('handoff-signal-crash2-seq1-total-posts-across-both-signals-stays-one', crash2AllPostsSeq1.length, 1);
-  assertEq('handoff-signal-crash2-recovered-two-windows-total', (crash2RecoveredResult.spentTime.windows || []).length, 2);
-  if (crash2RecoveredResult.spentTime.windows && crash2RecoveredResult.spentTime.windows.length === 2) {
-    const [r1, r2] = crash2RecoveredResult.spentTime.windows;
-    assertEq('handoff-signal-crash2-recovered-seq1-first', r1.seq, 1);
-    assertTrue('handoff-signal-crash2-recovered-seq1-marked', r1.marked === true, JSON.stringify(r1));
-    assertTrue('handoff-signal-crash2-recovered-seq1-via-lock-recovery', r1.recoveredFromLock === true, JSON.stringify(r1));
-    assertEq('handoff-signal-crash2-recovered-seq2-second', r2.seq, 2);
-    assertTrue('handoff-signal-crash2-recovered-seq2-marked', r2.marked === true, JSON.stringify(r2));
-    assertTrue('handoff-signal-crash2-recovered-seq2-not-via-lock-recovery', r2.recoveredFromLock !== true, JSON.stringify(r2));
+  // =====================================================================
+  // 3a3. agent-core Task #610: handoff_accept's own "loggedWindows"
+  // argument — see this file's own header comment block for what each
+  // fixture proves.
+  // =====================================================================
+
+  // #138: a legal accept naming one real seq (marked) and one unknown seq
+  // (skipped, never refused) — exactly ONE PUT on the Task item itself (the
+  // coupled label change is unaffected by the marker write), plus a SEPARATE
+  // PUT on the report note carrying the "timeLogged" marker.
+  requestLog.length = 0;
+  const acceptWithLoggedWindows = await handoffAccept.handler({
+    iid: 138,
+    to: 'status::review',
+    notDispatching: 'reviewed manually, fixture only',
+    loggedWindows: [
+      { seq: 1, seconds: 42 },
+      { seq: 999, seconds: 7 },
+    ],
+  });
+  assertTrue('handoff-accept-logged-windows-ok', acceptWithLoggedWindows.isError === false, JSON.stringify(acceptWithLoggedWindows));
+  const acceptWithLoggedWindowsResult = jsonOf(acceptWithLoggedWindows);
+  assertEq('handoff-accept-logged-windows-task-put-count', requestsMatching('PUT', /\/issues\/138$/).length, 1);
+  assertTrue('handoff-accept-logged-windows-attempted', acceptWithLoggedWindowsResult.timeLogMarking && acceptWithLoggedWindowsResult.timeLogMarking.attempted === true, JSON.stringify(acceptWithLoggedWindowsResult));
+  assertEq('handoff-accept-logged-windows-marked-seq', JSON.stringify((acceptWithLoggedWindowsResult.timeLogMarking.marked || []).map((w) => w.seq)), JSON.stringify([1]));
+  assertEq('handoff-accept-logged-windows-skipped-unknown-seq', JSON.stringify((acceptWithLoggedWindowsResult.timeLogMarking.skipped || []).map((w) => w.seq)), JSON.stringify([999]));
+  const reportNote138 = (notesByIssue.get(138) || []).find((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertTrue('handoff-accept-logged-windows-note-carries-marker', Boolean(reportNote138) && /"timeLogged"/.test(reportNote138.body), reportNote138 && reportNote138.body);
+
+  // #139: the marker persist itself fails (the report note's own PUT) — the
+  // coupled acceptance (the Task's own label change) still succeeds
+  // regardless; "timeLogMarking.persistFailed" names the loss, nothing
+  // rolled back.
+  requestLog.length = 0;
+  // Count 2, not 1: entering status::review also opens a round
+  // (round-boundary.cjs's own openRound, via "notDispatching") which itself
+  // persists the report ONCE before this call ever reaches the marker write
+  // below — see round-boundary.cjs's own openRound, which always persists
+  // unconditionally.
+  poisonNotePutAtCountForIid.set(139, 2);
+  const acceptLoggedWindowsPersistFails = await handoffAccept.handler({
+    iid: 139,
+    to: 'status::review',
+    notDispatching: 'reviewed manually, fixture only',
+    loggedWindows: [{ seq: 1, seconds: 10 }],
+  });
+  assertTrue('handoff-accept-logged-windows-persist-fails-still-ok', acceptLoggedWindowsPersistFails.isError === false, JSON.stringify(acceptLoggedWindowsPersistFails));
+  const acceptPersistFailsResult = jsonOf(acceptLoggedWindowsPersistFails);
+  assertTrue('handoff-accept-logged-windows-persist-failed-true', acceptPersistFailsResult.timeLogMarking && acceptPersistFailsResult.timeLogMarking.persistFailed === true, JSON.stringify(acceptPersistFailsResult));
+  assertTrue('handoff-accept-logged-windows-persist-fails-task-still-review', items.get(139).labels.has('status::review'), Array.from(items.get(139).labels).join(','));
+  assertTrue('handoff-accept-logged-windows-persist-fails-handoff-gone', !items.get(139).labels.has('handoff::done'), Array.from(items.get(139).labels).join(','));
+
+  // =====================================================================
+  // 3a4 (agent-core Task #610 rework round 1, Reviewer-caught, Blocker):
+  // question -> park -> resume -> done never re-bills the window the resume
+  // closed. See seed(140, ...)/this file's own header for the full trace.
+  // =====================================================================
+
+  // Step 1: "question" signal bills seq=1's still-open window.
+  requestLog.length = 0;
+  const q2pStep1 = await handoffSignal.handler({ taskIid: 140, kind: 'question' });
+  assertTrue('q2p-step1-ok', q2pStep1.isError === false, JSON.stringify(q2pStep1));
+  const q2pStep1Posts = requestsMatching('POST', /\/issues\/140\/add_spent_time$/);
+  assertEq('q2p-step1-exactly-one-post', q2pStep1Posts.length, 1);
+  assertTrue('q2p-step1-post-is-seq1', q2pStep1Posts.length === 1 && String(q2pStep1Posts[0].body.summary || '').indexOf('seq=1]') !== -1, JSON.stringify(q2pStep1Posts));
+  // Genuinely the FIRST signal against this entry — never flagged
+  // "(incremental)" (agent-core Task #610 rework round 2's own new marker).
+  assertTrue('q2p-step1-not-incremental', q2pStep1Posts.length === 1 && String(q2pStep1Posts[0].body.summary || '').indexOf('(incremental)') === -1, JSON.stringify(q2pStep1Posts));
+  assertTrue('q2p-step1-question-landed', items.get(140).labels.has('handoff::question'), Array.from(items.get(140).labels).join(','));
+  // Recorded AFTER step 1 actually ran, matching real chronology — the
+  // "handoff::question" add event genuinely did not exist before this
+  // point. Consumed by step 4's own CLOSED-window reconciliation below.
+  labelEventsByTask[140] = [{ action: 'add', label: { name: 'handoff::question' }, created_at: questionThenDoneStarted }];
+
+  // Step 2: park — non-dispatchable, no round declaration, seq=1 stays open.
+  const q2pStep2 = await statusTransition.handler({ iid: 140, to: 'status::awaiting-answer' });
+  assertTrue('q2p-step2-park-ok', q2pStep2.isError === false, JSON.stringify(q2pStep2));
+
+  // Step 3: resume — dispatchable, round declaration required; auto-closes
+  // seq=1 with a REAL "ended" (round-boundary.cjs's own openRound) and opens
+  // a fresh seq=2 — no handoff_accept call anywhere in this sequence, so
+  // seq=1 gets no "timeLogged" marker at all.
+  const q2pStep3 = await statusTransition.handler({
+    iid: 140,
+    to: 'status::impl',
+    parkedFrom: 'status::impl',
+    dispatch: { role: ROLE, kind: 'rework', model: { family: 'sonnet', id: 'sonnet-5' }, agent_id: 'agent-q2p', session_id: 'session-q2p' },
+  });
+  assertTrue('q2p-step3-resume-ok', q2pStep3.isError === false, JSON.stringify(q2pStep3));
+  assertTrue('q2p-step3-question-cleared', !items.get(140).labels.has('handoff::question'), Array.from(items.get(140).labels).join(','));
+
+  // Step 4: "done" signal — seq=1 (closed, unmarked) is reconciled against
+  // the resource_label_events fixture (the "question" add from step 1,
+  // recorded at seq=1's own "started") and left UNCONFIRMED, never re-billed;
+  // seq=2 (the fresh, still-open round) is a genuinely new candidate and gets
+  // its own first and only POST.
+  requestLog.length = 0;
+  const q2pStep4 = await handoffSignal.handler({ taskIid: 140, kind: 'done' });
+  assertTrue('q2p-step4-ok', q2pStep4.isError === false, JSON.stringify(q2pStep4));
+  const q2pStep4Result = jsonOf(q2pStep4);
+  assertTrue('q2p-step4-attempted', q2pStep4Result.spentTime && q2pStep4Result.spentTime.attempted === true, JSON.stringify(q2pStep4Result));
+  assertEq('q2p-step4-two-windows-considered', (q2pStep4Result.spentTime.windows || []).length, 2);
+  if (q2pStep4Result.spentTime.windows && q2pStep4Result.spentTime.windows.length === 2) {
+    const [w1, w2] = q2pStep4Result.spentTime.windows;
+    assertEq('q2p-step4-seq1-first', w1.seq, 1);
+    assertTrue('q2p-step4-seq1-unconfirmed', w1.unconfirmed === true && w1.attempted === false, JSON.stringify(w1));
+    assertEq('q2p-step4-seq2-second', w2.seq, 2);
+    assertTrue('q2p-step4-seq2-logged', w2.logged === true && w2.attempted === true, JSON.stringify(w2));
   }
+  const q2pStep4Posts = requestsMatching('POST', /\/issues\/140\/add_spent_time$/);
+  assertEq('q2p-step4-exactly-one-new-post', q2pStep4Posts.length, 1);
+  assertTrue('q2p-step4-new-post-is-seq2-not-seq1', q2pStep4Posts.length === 1 && String(q2pStep4Posts[0].body.summary || '').indexOf('seq=2]') !== -1, JSON.stringify(q2pStep4Posts));
+  // THE REGRESSION ITSELF: seq=1's own TOTAL post count, across the WHOLE
+  // question->park->resume->done sequence, stays at exactly the ONE POST
+  // step 1 made — never a second one from step 4's own backfill.
+  const q2pAllPosts = requestLog.filter((r) => r.method === 'POST' && /\/issues\/140\/add_spent_time$/.test(r.pathname));
+  const q2pStep1PostStillCounted = q2pStep1Posts.length === 1; // captured before requestLog was ever cleared
+  assertTrue('q2p-seq1-total-posts-across-whole-sequence-stays-one', q2pStep1PostStillCounted && q2pAllPosts.filter((r) => String(r.body.summary || '').indexOf('seq=1]') !== -1).length === 0, 'step 4 must add zero further seq=1 posts on top of step 1\'s own one');
+  assertTrue('q2p-done-landed', items.get(140).labels.has('handoff::done'), Array.from(items.get(140).labels).join(','));
+
+  // =====================================================================
+  // 3a5 (agent-core Task #610 rework round 2, Reviewer-caught, Blocker):
+  // question -> done against the SAME still-open entry, no close at all in
+  // between (workflow.md §11's "dispatched onward without parking" branch
+  // composed with the round-loop's own "nothing forces a second
+  // report_append_dispatch call" gap) — the real elapsed span is billed
+  // exactly ONCE across both signals, never twice.
+  // =====================================================================
+
+  requestLog.length = 0;
+  const q2qStep1 = await handoffSignal.handler({ taskIid: 141, kind: 'question' });
+  assertTrue('q2q-step1-ok', q2qStep1.isError === false, JSON.stringify(q2qStep1));
+  const afterQ2Q1 = Date.now();
+  const q2qStep1Posts = requestsMatching('POST', /\/issues\/141\/add_spent_time$/);
+  assertEq('q2q-step1-exactly-one-post', q2qStep1Posts.length, 1);
+  assertTrue('q2q-step1-not-incremental', q2qStep1Posts.length === 1 && String(q2qStep1Posts[0].body.summary || '').indexOf('(incremental)') === -1, JSON.stringify(q2qStep1Posts));
+  const q2qStep1Duration = q2qStep1Posts.length === 1 ? String(q2qStep1Posts[0].body.duration).match(/^(\d+)s$/) : null;
+  assertTrue('q2q-step1-duration-parses', Boolean(q2qStep1Duration), JSON.stringify(q2qStep1Posts));
+  const q2qStep1Seconds = q2qStep1Duration ? Number(q2qStep1Duration[1]) : NaN;
+  // Plausible against the real started..now1 span this call itself measured
+  // (started ~8s before this test's own fixture setup, ~0-1s of test
+  // overhead since then) — a loose bound, since this is real wall-clock.
+  assertTrue('q2q-step1-seconds-plausible', q2qStep1Seconds >= 6 && q2qStep1Seconds <= 12, `seconds=${q2qStep1Seconds}`);
+  assertTrue('q2q-step1-question-landed', items.get(141).labels.has('handoff::question'), Array.from(items.get(141).labels).join(','));
+  // The stub does not auto-generate resource_label_events from a label PUT
+  // — record the "handoff::question" add here, with a REAL, test-observed
+  // timestamp bracketing the actual call: `afterQ2Q1`, captured once step 1's
+  // whole call already completed, is a safe, realistic stand-in for the true
+  // GitLab-side event instant. Agent-core Task #610 rework round 4 removed
+  // the clock-comparison boundary (`entryMs`) that used to make this choice
+  // load-bearing: round 3's fix compared this MCP process's own local clock
+  // against this timestamp and could tie or lose to it on a zero-latency
+  // stub, which is why `afterQ2Q1` had been swapped for `beforeQ2Q1` for that
+  // round only (see docs/decisions/task-close.md's own "Task #610 rework
+  // round 3" entry for that history). Round 4 reconciles by SNAPSHOT ORDER,
+  // never a timestamp comparison of any kind (step 2 fetches this Task's own
+  // resource_label_events feed before its own label is ever added, and this
+  // fixture is seeded before step 2 runs at all) — there is no boundary left
+  // for either timestamp to tie or race against, so `afterQ2Q1` is restored.
+  labelEventsByTask[141] = [{ action: 'add', label: { name: 'handoff::question' }, created_at: new Date(afterQ2Q1).toISOString() }];
+
+  requestLog.length = 0;
+  const q2qStep2 = await handoffSignal.handler({ taskIid: 141, kind: 'done' });
+  assertTrue('q2q-step2-ok', q2qStep2.isError === false, JSON.stringify(q2qStep2));
+  const afterQ2Q2 = Date.now();
+  const q2qStep2Posts = requestsMatching('POST', /\/issues\/141\/add_spent_time$/);
+  assertEq('q2q-step2-exactly-one-post', q2qStep2Posts.length, 1);
+  // THE FIX ITSELF: step 2 bills only the INCREMENT since step 1's own
+  // signal, flagged "(incremental)" — never the whole span from "started"
+  // again.
+  assertTrue('q2q-step2-is-incremental', q2qStep2Posts.length === 1 && String(q2qStep2Posts[0].body.summary || '').indexOf('(incremental)') !== -1, JSON.stringify(q2qStep2Posts));
+  const q2qStep2Duration = q2qStep2Posts.length === 1 ? String(q2qStep2Posts[0].body.duration).match(/^(\d+)s$/) : null;
+  assertTrue('q2q-step2-duration-parses', Boolean(q2qStep2Duration), JSON.stringify(q2qStep2Posts));
+  const q2qStep2Seconds = q2qStep2Duration ? Number(q2qStep2Duration[1]) : NaN;
+  assertTrue('q2q-done-landed', items.get(141).labels.has('handoff::done'), Array.from(items.get(141).labels).join(','));
+
+  // THE REGRESSION ITSELF: the TOTAL billed across both signals equals the
+  // real elapsed span (q2qStarted -> this call's own completion) measured
+  // ONCE, never doubled the way the pre-fix code would have (step 2
+  // re-billing the WHOLE span from "started" again on top of step 1's own
+  // already-billed one). A generous tolerance absorbs per-POST rounding and
+  // the small, deliberately-unbilled gap between step 1's own internal
+  // "now" and this test's own later-bounded event timestamp (see above) —
+  // what matters is that the total sits close to the real span ONCE, and
+  // nowhere near double it.
+  const q2qTotalBilled = q2qStep1Seconds + q2qStep2Seconds;
+  const q2qRealElapsedSeconds = (afterQ2Q2 - Date.parse(q2qStarted)) / 1000;
+  assertTrue(
+    'q2q-total-billed-matches-real-span-once',
+    q2qTotalBilled <= q2qRealElapsedSeconds + 2 && q2qTotalBilled >= q2qRealElapsedSeconds - 3,
+    `total=${q2qTotalBilled} real=${q2qRealElapsedSeconds}`,
+  );
+  assertTrue(
+    'q2q-total-billed-not-doubled',
+    q2qTotalBilled < q2qRealElapsedSeconds * 1.5,
+    `total=${q2qTotalBilled} real=${q2qRealElapsedSeconds} (pre-fix code would have billed close to double)`,
+  );
+
+  // =====================================================================
+  // 3a6 (agent-core Task #610 rework round 3, Reviewer-caught, Blocker):
+  // the label PUT now runs FIRST, billing second (reverting round 2's own
+  // ordering) — a label PUT that itself fails must never let anything be
+  // billed, and the natural retry (the label still absent) must bill
+  // exactly once.
+  // =====================================================================
+
+  requestLog.length = 0;
+  poisonNextPutForIid = 142;
+  const labelPutFails = await handoffSignal.handler({ taskIid: 142 });
+  assertTrue(
+    'label-put-fails-surfaces-error',
+    labelPutFails.isError === true,
+    'expected handoff_signal to refuse once the label PUT fails, got: ' + JSON.stringify(labelPutFails),
+  );
+  assertTrue('label-put-fails-poison-consumed', poisonNextPutForIid === null, 'the one-shot poison switch should self-reset');
+  assertEq('label-put-fails-nothing-billed', requestsMatching('POST', /\/issues\/142\/add_spent_time$/).length, 0);
+  assertTrue('label-put-fails-label-absent', !items.get(142).labels.has('handoff::done'), Array.from(items.get(142).labels).join(','));
+
+  // Retry — the label PUT now succeeds; bills exactly once.
+  requestLog.length = 0;
+  const labelPutRetry = await handoffSignal.handler({ taskIid: 142 });
+  assertTrue('label-put-retry-ok', labelPutRetry.isError === false, JSON.stringify(labelPutRetry));
+  assertTrue('label-put-retry-label-landed', items.get(142).labels.has('handoff::done'), Array.from(items.get(142).labels).join(','));
+  assertEq('label-put-retry-exactly-one-post', requestsMatching('POST', /\/issues\/142\/add_spent_time$/).length, 1);
+  const labelPutRetryResult = jsonOf(labelPutRetry);
+  assertTrue(
+    'label-put-retry-attempted',
+    labelPutRetryResult.spentTime && labelPutRetryResult.spentTime.attempted === true,
+    JSON.stringify(labelPutRetryResult),
+  );
+  assertTrue(
+    'label-put-retry-not-failed',
+    labelPutRetryResult.spentTime && labelPutRetryResult.spentTime.failed !== true,
+    JSON.stringify(labelPutRetryResult),
+  );
+
+  // =====================================================================
+  // 3a7 (agent-core Task #610 rework round 3): handoff_accept's own new
+  // "failedWindows" argument marks "timeLogAttemptFailed", never
+  // "timeLogged" — the DISTINCT marker that lets close-time-backfill.cjs's
+  // own reconciliation tell "this label event proves a bill landed" apart
+  // from "this label event landed, but its own bill attempt failed" (see
+  // tests/mcp-gitlab-report.test.sh's own Case 23h for the billing side).
+  // =====================================================================
+
+  requestLog.length = 0;
+  const acceptWithFailedWindows = await handoffAccept.handler({
+    iid: 143,
+    to: 'status::review',
+    notDispatching: 'reviewed manually, fixture only',
+    failedWindows: [
+      { seq: 1, reason: 'add_spent_time POST failed (fixture)' },
+      { seq: 999, reason: 'no such seq' },
+    ],
+  });
+  assertTrue('handoff-accept-failed-windows-ok', acceptWithFailedWindows.isError === false, JSON.stringify(acceptWithFailedWindows));
+  const acceptWithFailedWindowsResult = jsonOf(acceptWithFailedWindows);
+  assertTrue(
+    'handoff-accept-failed-windows-attempted',
+    acceptWithFailedWindowsResult.timeLogMarking && acceptWithFailedWindowsResult.timeLogMarking.attempted === true,
+    JSON.stringify(acceptWithFailedWindowsResult),
+  );
+  assertEq(
+    'handoff-accept-failed-windows-marked-failed-seq',
+    JSON.stringify((acceptWithFailedWindowsResult.timeLogMarking.markedFailed || []).map((w) => w.seq)),
+    JSON.stringify([1]),
+  );
+  assertEq(
+    'handoff-accept-failed-windows-skipped-unknown-seq',
+    JSON.stringify((acceptWithFailedWindowsResult.timeLogMarking.skippedFailed || []).map((w) => w.seq)),
+    JSON.stringify([999]),
+  );
+  // Never marked as if it had actually been billed.
+  assertEq(
+    'handoff-accept-failed-windows-marked-empty',
+    JSON.stringify((acceptWithFailedWindowsResult.timeLogMarking.marked || []).map((w) => w.seq)),
+    JSON.stringify([]),
+  );
+  const reportNote143 = (notesByIssue.get(143) || []).find((n) => /"schema":\s*"kekrop-task-report\/1"/.test(n.body));
+  assertTrue(
+    'handoff-accept-failed-windows-note-carries-marker',
+    Boolean(reportNote143) && /"timeLogAttemptFailed"/.test(reportNote143.body),
+    reportNote143 && reportNote143.body,
+  );
+  assertTrue(
+    'handoff-accept-failed-windows-note-never-carries-logged',
+    Boolean(reportNote143) && !/"timeLogged"/.test(reportNote143.body),
+    reportNote143 && reportNote143.body,
+  );
+
+  // =====================================================================
+  // 3a8 (agent-core Task #610 rework round 4, Reviewer-caught, Blocker):
+  // round 3's own `entryMs` design compared this MCP process's own local
+  // clock against GitLab's own resource_label_events "created_at" — an
+  // unstated, unmeasured cross-process clock-sync assumption. If GitLab's
+  // clock reads BEHIND the calling host's, this call's OWN just-added label
+  // event can read as "created_at < entryMs" — i.e. as an earlier signal —
+  // and the still-open reconciliation would bill only the tiny increment
+  // since that (actually just-created) event, near-zero, silently. Round 4
+  // removes the clock comparison entirely: the feed is snapshotted BEFORE
+  // the label PUT, so this call's own event categorically cannot be in it,
+  // regardless of what "created_at" the event ends up carrying. This
+  // fixture simulates the dangerous skew directly (the stub auto-records
+  // the label PUT as a resource_label_events row with an early
+  // "created_at", something the stub never does on its own elsewhere in
+  // this file) and asserts the window is STILL billed in full, not
+  // incrementally and not near-zero.
+  // =====================================================================
+
+  requestLog.length = 0;
+  const clockSkewLocalSnapshot = Date.now();
+  // The injected event's own "created_at" is earlier than ANY local
+  // wall-clock reading around this call (5s before a snapshot taken BEFORE
+  // the call even starts) — simulating GitLab's own clock running behind.
+  injectLabelEventOnNextPutForIid.set(144, {
+    label: 'handoff::question',
+    createdAt: new Date(clockSkewLocalSnapshot - 5000).toISOString(),
+  });
+  const clockSkew = await handoffSignal.handler({ taskIid: 144, kind: 'question' });
+  assertTrue('clock-skew-ok', clockSkew.isError === false, JSON.stringify(clockSkew));
+  assertTrue(
+    'clock-skew-fixture-consumed',
+    !injectLabelEventOnNextPutForIid.has(144),
+    'the one-shot label-event injection should self-consume on the matching PUT',
+  );
+  const clockSkewPosts = requestsMatching('POST', /\/issues\/144\/add_spent_time$/);
+  assertEq('clock-skew-exactly-one-post', clockSkewPosts.length, 1);
+  assertTrue(
+    'clock-skew-not-incremental',
+    clockSkewPosts.length === 1 && String(clockSkewPosts[0].body.summary || '').indexOf('(incremental)') === -1,
+    JSON.stringify(clockSkewPosts),
+  );
+  const clockSkewDuration = clockSkewPosts.length === 1 ? String(clockSkewPosts[0].body.duration).match(/^(\d+)s$/) : null;
+  assertTrue('clock-skew-duration-parses', Boolean(clockSkewDuration), JSON.stringify(clockSkewPosts));
+  const clockSkewSeconds = clockSkewDuration ? Number(clockSkewDuration[1]) : NaN;
+  // THE REGRESSION ITSELF: billed against the entry's own real "started"
+  // (~9s before this test's own fixture setup), never against the injected
+  // skewed event a few milliseconds ago — round 3's own design would have
+  // billed a near-zero span here instead.
+  assertTrue('clock-skew-billed-full-span-not-near-zero', clockSkewSeconds >= 6, `seconds=${clockSkewSeconds}`);
+  assertTrue('clock-skew-question-landed', items.get(144).labels.has('handoff::question'), Array.from(items.get(144).labels).join(','));
+  // The skewed event now genuinely sits in the feed (as GitLab's own
+  // resource_label_events would show it) — confirms the fixture actually
+  // injected something, not merely that nothing was recorded at all.
+  assertEq('clock-skew-event-recorded', (labelEventsByTask[144] || []).length, 1);
 
   // =====================================================================
   // 3b. #567: status_transition's coupled removal of handoff::question, on
@@ -2369,19 +2892,34 @@ async function main() {
       'role, on the "just added the label" branch only (idempotent re-signal sends neither PUT nor POST) — an ' +
       'open dispatches[] window for this role (one POST, duration carries an explicit "s" suffix), no open ' +
       'window for this role (spentTime.attempted:false, no POST, handoff still succeeds), and the POST itself ' +
-      'failing (spentTime.failed:true, label still lands, nothing retried or rolled back); agent-core Task #603: ' +
-      'the per-entry "timeLogged" marker — a signal backfills an earlier CLOSED unmarked window of its own role ' +
-      'alongside its current open one (real started..ended duration, oldest seq first, both marked), a Task ' +
-      'whose windows are all already marked makes no spend call at all, and a closed unmarked window of a ' +
-      'DIFFERENT role is never a candidate; rework r2 (#603): the idempotency lock is TWO-PHASE — a ' +
-      '"timeLoggedPending" reservation persisted BEFORE the add_spent_time POST, promoted to the final ' +
-      '"timeLogged" marker in a SEPARATE persist call after it — so a later signal that finds a window already ' +
-      'locked never re-POSTs it, it only retries the marker promotion using the lock\'s own already-known ' +
-      'duration; pinned end to end on a two-window fixture where the first window\'s promotion fails (one real ' +
-      'POST, processing stops before the second window), and the next signal recovers correctly: the locked ' +
-      'window\'s own total POST count across BOTH signals stays at exactly one (never two — the defect a ' +
-      'single-phase marker could not prevent), while the untouched second window gets its own first and only ' +
-      'POST)\n',
+      'failing (spentTime.failed:true, label still lands, nothing retried or rolled back); agent-core Task #603, ' +
+      'REDESIGNED by agent-core Task #610: the per-entry "timeLogged" marker (now Architect-only, never written ' +
+      'by this role) — a signal backfills an earlier CLOSED unmarked window of its own role alongside its ' +
+      'current open one (real started..ended duration, oldest seq first, both "logged"), a Task whose windows ' +
+      'are all already marked makes no spend call at all, and a closed unmarked window of a DIFFERENT role is ' +
+      'never a candidate; Task #610: this role no longer touches the report note AT ALL — one candidate\'s ' +
+      'add_spent_time POST failing no longer stops or skips any OTHER candidate in the same call (there is no ' +
+      'shared lock left to protect), and a window a PRIOR handoff_accept already marked "timeLogged" is never ' +
+      're-billed even when a fresh window is billed alongside it in the same call — the "second attempt writes ' +
+      'nothing" dedup this Task exists to prove, resting entirely on the Architect-placed marker; ' +
+      'handoff_accept\'s own "loggedWindows" argument places that marker from the {seq, seconds} pairs a role\'s ' +
+      'own handoff_signal result reported, skips a seq naming no dispatches[] entry without refusing, and never ' +
+      'blocks the coupled acceptance itself when the marker persist fails ("timeLogMarking.persistFailed"); ' +
+      'plus (agent-core Task #610 rework round 1, Reviewer-caught, Blocker) handoff_signal\'s own backfill loop ' +
+      'now reconciles an already-CLOSED candidate against resource_label_events (a "handoff::question" OR ' +
+      '"handoff::done" add already inside that window\'s own span, shared with close-time-backfill.cjs via ' +
+      'tools/lib/label-event-reconcile.cjs) before ever billing it again — pinned end to end on the full ' +
+      'question -> park (status_transition) -> resume (status_transition, auto-closing the window with no ' +
+      'handoff_accept call anywhere near it) -> done sequence: the window\'s own one post from the "question" ' +
+      'signal is never doubled by the later "done" signal, while the genuinely fresh window the same resume ' +
+      'opens still gets its own first and only post; plus (agent-core Task #610 rework round 2, Reviewer-' +
+      'caught, Blocker) the SAME reconciliation now also covers the still-OPEN candidate — reachable through ' +
+      'workflow.md §11\'s own "dispatched onward without parking" branch composed with the round-loop\'s own ' +
+      '"nothing forces a second report_append_dispatch call" gap, with no close between two signals against ' +
+      'the SAME entry at all — billing only the INCREMENT since a prior signal ("(incremental)" in the ' +
+      'summary) rather than the whole span from "started" again, pinned end to end on a real question -> done ' +
+      'sequence against one still-open entry: the total billed across both signals sits at the real elapsed ' +
+      'span, measured once, nowhere near doubled\n',
   );
 }
 

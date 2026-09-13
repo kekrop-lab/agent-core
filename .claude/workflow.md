@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -1384,9 +1384,14 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
      assignments), then **reconcile** it against git truth, both directions: sweep-assign it to every
      Task whose MR merged since the previous tag and every Issue whose last Task shipped this release,
      **and** sweep off every item assigned it mid-cycle but not shipped — removed outright, or moved to
-     the next milestone if still open. **Confirmed mechanically, not by recollection:** run
-     `tooling/milestone-reconcile.sh` (against the milestone title and the previous tag) before closing
-     it. It derives git truth from the GitLab MR API, not merge-commit subject lines: it enumerates
+     the next milestone if still open. Before that run, refresh the working copy's own tags with
+     `git fetch --tags --force` — a plain `git fetch --prune` never updates a tag that already exists
+     locally, so a local tag can silently point somewhere the remote's does not; the script itself now
+     refuses a `--previous-tag` that is not an ancestor of `--release-ref`, turning a stale tag into a
+     refusal instead of a plausible-looking but wrong reconciliation report. **Confirmed mechanically,
+     not by recollection:** run `tooling/milestone-reconcile.sh` (against the milestone title and the
+     previous tag) before closing it. It derives git truth from the GitLab MR API, not merge-commit
+     subject lines: it enumerates
      merged MRs targeting the default branch **and** the release branch this release was cut on (step 1
      — needed because step 5's "fix now" path lands a Task's MR there, never on the default branch), and
      decides range membership by commit ancestry of each MR's actual landing commit

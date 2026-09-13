@@ -35,11 +35,21 @@ repeated here to avoid the two places drifting apart again.
 
 ## 3. Status Lifecycle — override
 
-The observed route here is `status::backlog` → `status::impl` → `status::review`, ending with the
-vendored terminal step applied exactly as written: at close, the item's current `status::*` label is
-removed and no new one is added. `status::planning` and `status::awaiting-answer` are legitimate stops
-on it; the latter is load-bearing, exactly as the vendored §3 says. `status::tests` and `status::verify`
-are never entered — QA is not dispatched (§11).
+The observed route here is `status::backlog` → `status::ready` → `status::impl` → `status::review`,
+ending with the vendored terminal step applied exactly as written: at close, the item's current
+`status::*` label is removed and no new one is added. `status::ready` is a mandatory stop on this
+route: the engine (`tooling/mcp-gitlab/policy.cjs`'s `TASK_GRAPH`, bound to
+`tooling/check-status-transitions.cjs`'s `ALLOWED_TRANSITIONS`) refuses `status::backlog` →
+`status::impl` directly, naming only `status::planning` and `status::ready` as legal moves from
+`status::backlog` (found live during #607's run). `status::awaiting-answer` is also a legitimate stop
+on this route, and is load-bearing, exactly as the vendored §3 says.
+
+`status::planning` is reachable from `status::backlog` per the same graph, but is **not** part of this
+project's actual route: a sample of this project's own Task history (label-event history on #400, #590,
+#600, #607) shows every one of them taking `backlog → ready → impl → review` with `planning` never
+entered — an available stage that stays available without being used, exactly the vendored table's own
+framing for a stage a project's route skips (vendored §3, "Allowed transitions"). `status::tests` and
+`status::verify` are never entered either — QA is not dispatched (§11).
 
 Until the `v1.16.0` self-re-vendor this project deviated here, routing Tasks to `status::closed` as a
 terminal label instead of following the vendored terminal step. That deviation was retired at the

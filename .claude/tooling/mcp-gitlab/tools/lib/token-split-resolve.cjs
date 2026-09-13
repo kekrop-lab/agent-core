@@ -1,10 +1,11 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-resolve.cjs — `report_finalize`'s own token-split
  * resolution (Task #540, the consuming half of Issue #537's SETTLED
- * design; extended by Task #551's own "Step 0" and Task #554's own
- * time-windowed step 2, both below). Read Issue #537's "SETTLED
- * 2026-09-06" section first.
+ * design; extended by Task #551's own "Step 0", Task #554's own
+ * time-windowed step 2, and Task #600's own "Step 0.5" plus the
+ * project-directory-span guard on steps 1/2, all below). Read Issue #537's
+ * "SETTLED 2026-09-06" section first.
  *
  * THE CONTRACT THIS MODULE REPLACES. Before this Task, `report_finalize`
  * took a caller-supplied `tokensUnavailable` free-text reason on faith and
@@ -26,6 +27,20 @@
  *      existed) is untouched by this step and falls straight through to
  *      step 1, UNCHANGED — "prefers the recorded key, falls back to the
  *      notification join for an entry that has none";
+ *   0.5. (Task #600) an entry Step 0 could not trust — its OWN `agent_id`
+ *      names a resumed sub-session that stopped more often than it has
+ *      real rounds, so the per-agent journal-line count no longer equals
+ *      the report's own count for that agent — is NOT thereby dropped into
+ *      the cross-project role/iid join below. When that SAME `agent_id`
+ *      names exactly one still-existing local transcript (discovered
+ *      safely, by `agent_id` alone, never by Task iid+role — see
+ *      `transcriptPathsForAgent()`), it is time-windowed directly against
+ *      every `dispatches[]` round sharing that `agent_id`, reusing step 2's
+ *      own `bucketAgentMessages()` primitive. This is the step that
+ *      actually resolves the real case Task #600 was filed over: Step 0
+ *      correctly refuses a 5-journal-lines/2-rounds mismatch, and the OLD
+ *      design then fell through to a role+iid search that could not tell
+ *      two GitLab projects' own Task #320 apart;
  *   1. the local dispatch-token-journal (Task #539) — entries matching this
  *      Task, by role (Task #548 dropped `kind` from this match — see
  *      "MATCHING, WHEN MORE THAN ONE CANDIDATE EXISTS FOR THE SAME ROLE"
@@ -33,7 +48,16 @@
  *      exactly equals its own `dispatches[]` count (Task #548 rework r1's
  *      "GAP GUARD", inline above `resolveTokenSplit`'s own step 1 — a lost
  *      journal line is otherwise silently folded into the NEXT stop's own
- *      delta, undetectable from the journal's own local history alone).
+ *      delta, undetectable from the journal's own local history alone) AND
+ *      whose candidate journal lines all come from a SINGLE local project
+ *      directory (Task #600's own "PROJECT-DIRECTORY SPAN" guard — a count
+ *      match pooled across two projects is exactly as untrustworthy as a
+ *      mismatched count, see this file's own "THE TASK IID IS NOT A GLOBAL,
+ *      UNAMBIGUOUS KEY" below). This step, along with step 2, is reached by
+ *      an entry Step 0/0.5 could not resolve by its own recorded key — most
+ *      often an entry with no `agent_id` at all (every report finalized
+ *      before Task #551), but also an `agent_id`-carrying entry whose own
+ *      transcript Step 0.5 could not uniquely locate by that id alone.
  *      That equality check is NECESSARY, NOT SUFFICIENT (Task #548 rework
  *      r2, a known, accepted residual — see `dispatch-token-journal.cjs`'s
  *      own "THE COUNT CROSS-CHECK IS NECESSARY, NOT SUFFICIENT" for the
@@ -50,7 +74,13 @@
  *      per-message TIME (Task #554, replacing this step's own former
  *      role-only POSITIONAL match — see `resolveTokenSplit`'s own step 2 for
  *      the defect that replaced and the fix itself: `bucketAgentMessages()`,
- *      reused verbatim from `mine-dispatch-tokens.cjs`);
+ *      reused verbatim from `mine-dispatch-tokens.cjs`) — and, as of Task
+ *      #600, ONLY when this role's own candidate pool (journal-derived and
+ *      notification-derived transcript paths together) traces back to a
+ *      SINGLE local project directory; a pool spanning more than one is
+ *      refused outright, the identical "PROJECT-DIRECTORY SPAN" guard step
+ *      1 applies, never merely the narrower "more than one still-existing
+ *      transcript" check this step already had;
  *   3. neither, or more than one distinct transcript survives for the same
  *      role (step 2's own genuinely ambiguous shape, never guessed through)
  *      → this module NEVER refuses; it reports back that the dispatch
@@ -113,19 +143,74 @@
  * across more than one such directory, because the checkout path changed
  * at some point). This MCP server process has no reliable way to know
  * which of those directories corresponds to whichever checkout it happens
- * to be running against right now — so rather than guess one, it searches
- * every directory this machine holds under the projects root and matches
- * by TASK IID (a global, unambiguous key, embedded in the dispatch label
- * itself) rather than by directory identity. This mirrors `backfill-
- * dispatch-tokens.cjs`'s own `mineAllSessions()` merge-first-then-attribute
- * shape (its own header: "one shared attribution set, never NULL what the
- * other run just filled") — the difference is that tool takes its
- * directory list as an explicit CLI argument, while this module, running
- * inside a long-lived MCP server process with no CLI argument to receive,
- * discovers the root itself (default `~/.claude/projects`, overridable via
+ * to be running against right now — so it searches every directory this
+ * machine holds under the projects root.
+ *
+ * THE TASK IID IS **NOT** "A GLOBAL, UNAMBIGUOUS KEY" — CORRECTED, Task
+ * #600 (Issue #595). This paragraph used to claim exactly that, and it was
+ * false, measured directly: an iid is unique only WITHIN one GitLab
+ * project, and this machine routinely holds transcripts for SEVERAL
+ * projects whose numbering overlaps (agent-core Task #320 and
+ * kekrop-framework-back Task #320 both exist here, at once). Matching
+ * purely by (Task iid, role) across every local project directory — this
+ * module's own original design — can therefore either (benign) strand a
+ * readable, present transcript as `DISPATCH_INTERRUPTED_UNREADABLE` when
+ * TWO different projects' candidates both survive (step 2's own
+ * "genuinely ambiguous, never a guess" refusal — measured live: both
+ * agent-core's and kekrop-framework-back's own coder transcript for their
+ * respective Task #320 existed and were readable, and step 2 still refused
+ * to pick either), or (dangerous — the defect this Task actually exists to
+ * close) silently fold a FOREIGN project's journal lines into THIS
+ * project's report when a coincidental per-role line-count match fools
+ * step 1's own GAP GUARD, which has no notion of "project" at all.
+ *
+ * THE ACTUAL GLOBAL KEY IS `agent_id` (Task #600, superseding the above
+ * paragraph's premise). A dispatched sub-agent's own id, recorded on the
+ * report entry itself by `report_append_dispatch` (mandatory since
+ * agent-core Task #551), is unique across this whole machine — never
+ * scoped to a project or a local directory — so discovery now prefers it
+ * everywhere it can: Step 0 (already `agent_id`-keyed, unchanged by this
+ * Task) and the new Step 0.5 below both locate a specific dispatch's own
+ * journal lines/transcript by that id alone, with NO Task-iid/role join
+ * and therefore nothing for a second project to collide on. Steps 1 and 2
+ * keep their Task-iid+role join ONLY as the fallback for an entry that
+ * genuinely carries no `agent_id` at all (every report finalized before
+ * Task #551) — and even there, a candidate pool spanning more than one
+ * local project directory is now refused outright rather than trusted or
+ * silently pooled (see Step 1/2's own "PROJECT-DIRECTORY SPAN" comments
+ * below).
+ *
+ * This mirrors `backfill-dispatch-tokens.cjs`'s own `mineAllSessions()`
+ * merge-first-then-attribute shape (its own header: "one shared
+ * attribution set, never NULL what the other run just filled") — the
+ * difference is that tool takes its directory list as an explicit CLI
+ * argument, while this module, running inside a long-lived MCP server
+ * process with no CLI argument to receive, discovers the root itself
+ * (default `~/.claude/projects`, overridable via
  * `MCP_GITLAB_CLAUDE_PROJECTS_DIR` for a test fixture — the identical
  * "explicit override wins outright" idiom `tooling/mcp-gitlab/log-paths.cjs`
  * already uses for its own directory).
+ *
+ * CORRECTION 1 — THE JOURNAL IS A DISCOVERY HINT, NEVER A SOURCE OF
+ * NUMBERS (Task #600, measured 2026-09-11). Five real local journal lines
+ * for the SAME resumed `agent_id` (`afb6d5d2493223c95`,
+ * kekrop-framework-back Task #320's coder) sum to 349,667,875 `cache_read`.
+ * The SAME transcript file, summed by `mineUsage()`/`bucketAgentMessages()`
+ * (which dedupe by the message's own `message.id` — the way every number
+ * this module actually writes already is), gives 134,815,363 for the same
+ * field — a factor of 2.6 apart. Whatever `deriveRoundUsage()`
+ * (`dispatch-token-journal.cjs`) currently derives per `SubagentStop`, its
+ * per-line deltas do not conserve against the file they were derived from.
+ * This module already only ever trusted the journal's own numbers when
+ * step 1's GAP GUARD judged them safe (and, as of this Task, additionally
+ * confined to one project directory — see below); Step 0.5 goes one step
+ * further for the shape that motivated it: it uses the journal ONLY to
+ * help LOCATE the transcript file (`agent_transcript_path`), and always
+ * measures the actual per-round split from the transcript itself via
+ * `bucketAgentMessages()`, never from a journal line's own number. Whether
+ * `deriveRoundUsage()`'s own per-stop arithmetic is itself defective is
+ * NOT this Task's own scope — recorded here so the next reader does not
+ * have to re-derive it, not chased any further.
  *
  * MATCHING, WHEN MORE THAN ONE CANDIDATE EXISTS FOR THE SAME ROLE — BY ROLE
  * ONLY, NEVER ALSO `kind` (Task #548, superseding this section's own
@@ -221,8 +306,35 @@ const os = require('os');
 const path = require('path');
 
 const { JOURNAL_FILENAME, readJournalEntries } = require('../../../dispatch-token-journal.cjs');
-const { parseNotifications, subagentsDirFor, subagentFilePath, bucketAgentMessages } = require('../../../mine-dispatch-tokens.cjs');
+const { parseNotifications, subagentsDirFor, subagentFilePath } = require('../../../mine-dispatch-tokens.cjs');
+// agent-core Task #602: Step 2's own transcript mining goes through the
+// INCREMENTAL, cached reader instead of `mine-dispatch-tokens.cjs`'s own
+// `bucketAgentMessages()` directly — the sweep this Task adds calls this
+// same function repeatedly, once per report-touching MCP call, so a full
+// re-parse of a 3-5 MB transcript on every one of them is no longer
+// affordable. See `tooling/transcript-message-cache.cjs`'s own header for
+// the full design record (why per-message, never per-window, caching; the
+// atomicity/offset invariants; why deleting the cache changes only cost).
+const { bucketAgentMessagesCached } = require('../../../transcript-message-cache.cjs');
 const { TOKEN_SPLIT_UNMEASURABLE_REASON } = require('./token-split-reason.cjs');
+// agent-core Task #602 rework round 1 (Reviewer-caught, MR !645): a window
+// whose own `ended` is still `null` — a genuinely still-open, in-progress
+// dispatch — is never a usable bucketing TARGET, even though `mine-
+// dispatch-tokens.cjs`'s own partition rule keys purely on `started` and
+// would otherwise silently absorb every later message into it. Reused from
+// its ONE shared home (`backfill-dispatch-tokens.cjs`/`apply-measured-
+// token-splits.cjs` already require it) rather than a third local
+// `ended !== null` copy — see Step 0.5/Step 2 below for where it is applied
+// and `window-usability.cjs`'s own header for why "has an ended" and "is
+// genuinely measurable" are deliberately not the same predicate.
+const { isUsableWindow } = require('./window-usability.cjs');
+// agent-core Task #602: `sweepAndPersistTokenSplit()` below is the ONE new
+// sweep call site with no report already in hand (`handoff-signal.cjs`) —
+// the other four report-touching call sites already fetch/persist a report
+// as their own primary job and call `resolveTokenSplit` directly.
+const { listNotes } = require('./notes.cjs');
+const { findReportNote } = require('./report-schema.cjs');
+const { persistReport } = require('./report-persist.cjs');
 
 const RAW_TOKEN_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'];
 
@@ -304,6 +416,12 @@ function buildAgentAttributionMap(root) {
  * machine) stays unattributed and is correctly excluded below, exactly as
  * before this fix — this function still never guesses a Task for a line it
  * cannot actually place.
+ *
+ * Each returned entry also carries its own `projectDir` (Task #600) — the
+ * local project directory the line was actually read from — so a caller can
+ * detect a candidate pool pooled across more than one such directory (this
+ * file's own "PROJECT-DIRECTORY SPAN" guard) instead of trusting a count
+ * that merely happens to add up across two unrelated GitLab projects.
  */
 function journalEntriesForTask(taskIid, root) {
   const attribution = buildAgentAttributionMap(root);
@@ -317,7 +435,7 @@ function journalEntriesForTask(taskIid, root) {
       if (task !== taskIid) continue;
       const role = entry.role !== null && entry.role !== undefined ? entry.role : notif ? notif.role : null;
       const kind = entry.kind !== null && entry.kind !== undefined ? entry.kind : notif ? notif.kind : null;
-      entries.push(Object.assign({}, entry, { task, role, kind }));
+      entries.push(Object.assign({}, entry, { task, role, kind, projectDir }));
     }
   }
   entries.sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')));
@@ -359,6 +477,46 @@ function journalEntriesForAgent(sessionId, agentId, root) {
 }
 
 /**
+ * Every LOCAL sub-agent transcript file that could belong to `agentId`,
+ * discovered directly by FILENAME (`agent-<agentId>.jsonl` under a
+ * session's own `subagents/` directory) across every project directory
+ * under `root` — Task #600's own "Step 0.5" primitive, and the direct
+ * counterpart to `journalEntriesForAgent()` above for the transcript side.
+ * Deliberately NO `<task-notification>`/Task-iid join at all: `agentId`
+ * (`report_append_dispatch`'s own required field) is already the globally
+ * unique key (this file's own header, "THE ACTUAL GLOBAL KEY IS agent_id"),
+ * so there is nothing left to attribute — a match here is either the right
+ * transcript or, in the never-observed case of a genuine `agent_id`
+ * collision, an honest ambiguity the caller must still refuse rather than
+ * guess through (mirrors `buildAgentAttributionMap()`'s own "never silently
+ * resolve a collision" stance).
+ *
+ * When `sessionId` is a non-empty string (the report entry's own recorded
+ * `session_id`), only that EXACT session file is even considered per
+ * project directory — a cheap, exact narrowing. A `null`/absent `sessionId`
+ * scans every session file this machine holds under `root` instead, no
+ * less permissive than `journalEntriesForAgent()`'s own "no session check
+ * at all" fallback for an older/lost `session_id`.
+ */
+function transcriptPathsForAgent(sessionId, agentId, root) {
+  const matches = [];
+  for (const projectDir of listProjectDirs(root)) {
+    const sessionPaths =
+      typeof sessionId === 'string' && sessionId !== ''
+        ? [path.join(projectDir, sessionId + '.jsonl')]
+        : listSessionFiles(projectDir);
+    for (const sessionPath of sessionPaths) {
+      const subagentsDir = subagentsDirFor(sessionPath);
+      const transcriptPath = subagentFilePath(subagentsDir, agentId);
+      if (fs.existsSync(transcriptPath)) {
+        matches.push({ projectDir, sessionPath, transcriptPath, transcriptExists: true });
+      }
+    }
+  }
+  return matches;
+}
+
+/**
  * Every LOCAL parent-session notification naming `taskIid`, across every
  * project directory under `root`, resolved to its own sub-agent transcript
  * path (`transcriptExists` records whether that file is actually still on
@@ -369,6 +527,9 @@ function journalEntriesForAgent(sessionId, agentId, root) {
  * timestamp). Reuses `parseNotifications`/`subagentsDirFor`/
  * `subagentFilePath` verbatim (`tooling/mine-dispatch-tokens.cjs`) — no
  * second label-matching regex, no second directory-derivation rule.
+ *
+ * Each returned match also carries its own `projectDir` (Task #600) — see
+ * `journalEntriesForTask()`'s own identical addition for why.
  */
 function transcriptMatchesForTask(taskIid, root) {
   const matches = [];
@@ -387,6 +548,7 @@ function transcriptMatchesForTask(taskIid, root) {
           sessionPath,
           transcriptPath,
           transcriptExists: fs.existsSync(transcriptPath),
+          projectDir,
         });
       }
     }
@@ -442,6 +604,18 @@ function resolveTokenSplit({ dispatches, taskIid }) {
 
   const root = resolveProjectsRoot();
   const resolvedSeqs = [];
+  // agent-core Task #602 ("Residual nulls" — see this file's own header for
+  // the full record): every seq (Step 0.5, agent-scoped) or role (Step 2,
+  // role-scoped) whose OWN candidate discovery found at least one transcript
+  // path that used to be reachable but no longer exists on disk — as
+  // opposed to a role/agent for which NO candidate was ever found at all.
+  // Step 3 below uses these, instead of the narrower notification-only check
+  // the original design used, to choose TRANSCRIPT_GONE correctly even when
+  // the only evidence a transcript once existed came from the JOURNAL side
+  // (`agent_transcript_path`) rather than a still-readable parent-session
+  // notification.
+  const missingTranscriptSeqs = new Set();
+  const missingTranscriptRoles = new Set();
 
   // Step 0 (agent-core Task #551): an entry carrying its OWN recorded
   // `agent_id` (and, when it also has one, `session_id`) resolves directly
@@ -490,6 +664,94 @@ function resolveTokenSplit({ dispatches, taskIid }) {
       const journalLine = journalForAgent[position];
       if (!journalLine) continue;
       applyUsage(list[item.index], journalLine);
+      resolvedSeqs.push(item.d.seq);
+    }
+  }
+
+  // Step 0.5 (Task #600): an entry Step 0 just deferred (its own agent_id's
+  // raw journal-line count does not equal its own dispatches[] count for
+  // that agent — the "stops more often than it has rounds" shape, e.g. an
+  // ordinary pipeline-wait pause firing its own SubagentStop) is NOT
+  // thereby dropped straight into the cross-project role+iid join below.
+  // When that SAME agent_id names EXACTLY ONE still-existing local
+  // transcript — discovered by transcriptPathsForAgent()/
+  // journalEntriesForAgent() below, by agent_id ALONE, never by Task
+  // iid+role — it is time-windowed directly against every dispatches[]
+  // round sharing that agent_id, reusing Step 2's own bucketAgentMessages()
+  // primitive (this file's own header, "0.5"). This is the step that
+  // actually resolves the real case Task #600 was filed over.
+  const stillUnmeasuredForStep0Point5 = unmeasured.filter(({ index }) => isUnmeasured(list[index]));
+  const remainingAgentGroups = new Map(); // agentId -> [{d, index}], report append order
+  for (const item of stillUnmeasuredForStep0Point5) {
+    const agentId = item.d.agent_id;
+    if (typeof agentId !== 'string' || agentId === '') continue;
+    if (!remainingAgentGroups.has(agentId)) remainingAgentGroups.set(agentId, []);
+    remainingAgentGroups.get(agentId).push(item);
+  }
+  for (const [agentId, items] of remainingAgentGroups) {
+    const sessionId = items[0].d.session_id;
+    // Union of both SAFE (agent_id-only) discovery routes: the journal's own
+    // agent_transcript_path for this exact agent_id, and a direct filesystem
+    // scan by that same id — deduped by transcript PATH, exactly like Step
+    // 2's own candidate union below, just scoped to one agent_id instead of
+    // a whole role.
+    const candidates = new Map(); // transcriptPath -> {transcriptPath, transcriptExists}
+    for (const j of journalEntriesForAgent(sessionId, agentId, root)) {
+      if (typeof j.agent_transcript_path !== 'string') continue;
+      if (!candidates.has(j.agent_transcript_path)) {
+        candidates.set(j.agent_transcript_path, {
+          transcriptPath: j.agent_transcript_path,
+          transcriptExists: fs.existsSync(j.agent_transcript_path),
+        });
+      }
+    }
+    for (const t of transcriptPathsForAgent(sessionId, agentId, root)) {
+      if (!candidates.has(t.transcriptPath)) {
+        candidates.set(t.transcriptPath, { transcriptPath: t.transcriptPath, transcriptExists: t.transcriptExists });
+      }
+    }
+    const existing = [...candidates.values()].filter((c) => c.transcriptExists);
+    // agent-core Task #602: at least one candidate was discovered for this
+    // agent_id, but none of them survive on disk — a positive fact ("this
+    // machine once knew about a transcript here"), distinct from finding no
+    // candidate at all. Every still-unmeasured entry sharing this agent_id
+    // is marked, regardless of whether resolution below ever runs (it does
+    // not, `existing.length !== 1` also fires the `continue` two lines down)
+    // — see this file's own header, "Residual nulls".
+    if (candidates.size > 0 && existing.length === 0) {
+      for (const item of items) missingTranscriptSeqs.add(item.d.seq);
+    }
+    if (existing.length !== 1) continue; // none, or a genuine agent_id collision — never a guess
+
+    // Window against EVERY dispatches[] entry sharing this agent_id (every
+    // round of that resumed sub-session, not only the still-unmeasured
+    // ones) — bucketAgentMessagesCached() needs the full window set to
+    // attribute each message correctly, exactly like Step 2 below.
+    //
+    // agent-core Task #602 rework round 1 (Reviewer-caught): `excluded:
+    // !isUsableWindow(d)` marks a window that is NOT a legitimate bucketing
+    // target — most directly, a window still open (`ended: null`, a
+    // genuinely in-progress dispatch: report_append_dispatch itself appends
+    // such a window and sweeps the SAME report in the SAME call, so this is
+    // not a hypothetical). `bucketMessages()`'s own EXCLUDED WINDOWS rule
+    // (`mine-dispatch-tokens.cjs`) keeps an excluded window fully
+    // participating in the partition walk as a BOUNDARY — a still-running
+    // round's own real-time messages can never bleed backward into an
+    // earlier, already-closed round either — while never letting it become
+    // a bucketing target itself, so its own entry can never be measured
+    // from data nobody has confirmed belongs to a finished round. This is
+    // what makes the claim below ("never guesses at a round that has not
+    // happened yet") true BY CONSTRUCTION rather than by an assumption that
+    // a still-open round always happens to sit last, unbucketed, on its own.
+    const windows = list
+      .filter((d) => d.agent_id === agentId)
+      .map((d) => ({ seq: d.seq, role: d.role, kind: d.kind, started: d.started, ended: d.ended, excluded: !isUsableWindow(d) }));
+    const { byWindow } = bucketAgentMessagesCached(existing[0].transcriptPath, windows);
+    for (const item of items) {
+      if (!isUnmeasured(list[item.index])) continue;
+      const bucket = byWindow.get(item.d.seq);
+      if (!bucket) continue; // this round's own window caught no message — stays unmeasured
+      applyUsage(list[item.index], bucket);
       resolvedSeqs.push(item.d.seq);
     }
   }
@@ -565,11 +827,24 @@ function resolveTokenSplit({ dispatches, taskIid }) {
   const rolesToCheck = new Set(
     [...journalMatches.map((j) => j.role), ...stillUnmeasuredAfterStep0.map(({ d }) => d.role)].filter((r) => r !== null),
   );
+  // PROJECT-DIRECTORY SPAN (Task #600): a count match is NECESSARY but no
+  // longer SUFFICIENT either — `journalEntriesForTask()` pools candidate
+  // lines across EVERY local project directory, and a Task iid is unique
+  // only WITHIN one GitLab project (this file's own header, "THE TASK IID
+  // IS NOT A GLOBAL, UNAMBIGUOUS KEY"). A role whose own trusted-looking
+  // count is the coincidental SUM of two different projects' own lines is
+  // exactly the "dangerous half" this Task was filed to close — silently
+  // folding a foreign project's numbers onto this one. Refuse the gap-trust
+  // outright when this role's own candidate lines trace back to more than
+  // one distinct `projectDir`, regardless of whether the count happens to
+  // line up.
   const gapTrustedRoles = new Set();
   for (const role of rolesToCheck) {
     const dispatchesForRole = list.filter((d) => d.role === role).length;
-    const journalForRole = journalMatches.filter((j) => j.role === role).length;
-    if (dispatchesForRole === journalForRole) gapTrustedRoles.add(role);
+    const journalForRoleEntries = journalMatches.filter((j) => j.role === role);
+    const journalForRole = journalForRoleEntries.length;
+    const distinctProjectDirs = new Set(journalForRoleEntries.map((j) => j.projectDir));
+    if (dispatchesForRole === journalForRole && distinctProjectDirs.size <= 1) gapTrustedRoles.add(role);
   }
 
   const journalConsumed = new Array(journalMatches.length).fill(false);
@@ -656,29 +931,60 @@ function resolveTokenSplit({ dispatches, taskIid }) {
       // Every distinct, still-existing local transcript this role can be
       // traced to — deduped by transcript PATH so the same sub-agent found
       // by both discovery routes counts once.
-      const candidates = new Map(); // transcriptPath -> {transcriptPath, transcriptExists}
+      const candidates = new Map(); // transcriptPath -> {transcriptPath, transcriptExists, projectDir}
       for (const j of journalMatches) {
         if (j.role !== role || typeof j.agent_transcript_path !== 'string') continue;
         if (!candidates.has(j.agent_transcript_path)) {
           candidates.set(j.agent_transcript_path, {
             transcriptPath: j.agent_transcript_path,
             transcriptExists: fs.existsSync(j.agent_transcript_path),
+            projectDir: j.projectDir,
           });
         }
       }
       for (const t of transcriptMatches) {
         if (t.role !== role) continue;
         if (!candidates.has(t.transcriptPath)) {
-          candidates.set(t.transcriptPath, { transcriptPath: t.transcriptPath, transcriptExists: t.transcriptExists });
+          candidates.set(t.transcriptPath, {
+            transcriptPath: t.transcriptPath,
+            transcriptExists: t.transcriptExists,
+            projectDir: t.projectDir,
+          });
         }
       }
+      // PROJECT-DIRECTORY SPAN (Task #600): the identical guard Step 1's own
+      // gap-trust above applies, extended to this step's OWN candidate pool
+      // — computed over EVERY candidate this role traces to, not merely the
+      // still-existing ones, since a single SURVIVING candidate that
+      // happens to belong to a FOREIGN project (the matching project's own
+      // transcript already pruned) would otherwise pass the plain
+      // `existing.length !== 1` check below and silently bucket this
+      // Task's windows against another project's transcript. Refuse the
+      // whole role outright when its candidate pool spans more than one
+      // local project directory.
+      const candidateProjectDirs = new Set([...candidates.values()].map((c) => c.projectDir));
+      if (candidateProjectDirs.size > 1) continue; // spans more than one project — never a guess
+
       const existing = [...candidates.values()].filter((c) => c.transcriptExists);
+      // agent-core Task #602: this role had at least one candidate (journal-
+      // or notification-derived) but none survive — see Step 0.5's own
+      // identical comment above, and this file's own header, "Residual
+      // nulls" — recorded regardless of whether `existing.length !== 1`
+      // below also skips resolution for this role.
+      if (candidates.size > 0 && existing.length === 0) {
+        missingTranscriptRoles.add(role);
+      }
       if (existing.length !== 1) continue; // none, or genuinely ambiguous — step 3's honest reason, never a guess
 
+      // agent-core Task #602 rework round 1 (Reviewer-caught): the SAME
+      // `excluded: !isUsableWindow(d)` marking as Step 0.5 above — a role's
+      // still-open (`ended: null`) window is never a bucketing target, only
+      // a partition boundary. See Step 0.5's own comment for the full
+      // reasoning; not repeated here.
       const windows = list
         .filter((d) => d.role === role)
-        .map((d) => ({ seq: d.seq, role: d.role, kind: d.kind, started: d.started, ended: d.ended }));
-      const { byWindow } = bucketAgentMessages(existing[0].transcriptPath, windows);
+        .map((d) => ({ seq: d.seq, role: d.role, kind: d.kind, started: d.started, ended: d.ended, excluded: !isUsableWindow(d) }));
+      const { byWindow } = bucketAgentMessagesCached(existing[0].transcriptPath, windows);
       for (const { d, index } of stillUnmeasured) {
         if (d.role !== role || !isUnmeasured(list[index])) continue;
         const bucket = byWindow.get(d.seq);
@@ -696,9 +1002,23 @@ function resolveTokenSplit({ dispatches, taskIid }) {
   const finalUnmeasured = unmeasured.filter(({ index }) => isUnmeasured(list[index]));
   let reason = null;
   if (finalUnmeasured.length > 0) {
-    // ROLE ONLY, matching steps 1/2 above (Task #548) — same rationale.
-    const anyTranscriptFoundButGone = finalUnmeasured.some(({ d }) =>
-      transcriptMatches.some((t) => t.role === d.role && !t.transcriptExists),
+    // agent-core Task #602 ("Residual nulls"): widened from the original
+    // notification-only check (`transcriptMatches`, Step 2's own discovery
+    // route) to ALSO recognize a transcript this call knows about ONLY
+    // through the journal's own `agent_transcript_path` (Step 0.5's
+    // `missingTranscriptSeqs`) or through Step 2's own journal-derived
+    // candidates (`missingTranscriptRoles`) — a genuinely distinct, honest
+    // fact ("no transcript for this dispatch exists on this machine any
+    // more") from `DISPATCH_INTERRUPTED_UNREADABLE`'s own "nothing was ever
+    // found here at all". Before this widening, a journal-only-discovered,
+    // since-deleted transcript was misclassified as the latter — the exact
+    // ambiguity this Task's own "Residual nulls" section names, distinct
+    // from #600's own already-fixed cross-project defect.
+    const anyTranscriptFoundButGone = finalUnmeasured.some(
+      ({ d }) =>
+        missingTranscriptSeqs.has(d.seq) ||
+        missingTranscriptRoles.has(d.role) ||
+        transcriptMatches.some((t) => t.role === d.role && !t.transcriptExists),
     );
     reason = anyTranscriptFoundButGone
       ? TOKEN_SPLIT_UNMEASURABLE_REASON.TRANSCRIPT_GONE
@@ -708,11 +1028,89 @@ function resolveTokenSplit({ dispatches, taskIid }) {
   return { dispatches: list, reason, resolvedSeqs };
 }
 
+/**
+ * `handoff_signal`'s own sweep-and-persist step (agent-core Task #602) — the
+ * ONE new call site among the sweep's five that has no report object already
+ * in hand (`report_append_dispatch`/`report_patch_dispatch`/`status_
+ * transition`'s round-open all already fetch and persist a report as their
+ * own primary job; `handoff_signal` does neither). Reads the Task's own
+ * report itself, runs `resolveTokenSplit`, and persists ONLY when it
+ * actually resolved something — never an empty-diff write.
+ *
+ * Returns `{attempted, resolvedSeqs, persistFailed, reason}`:
+ *   - `attempted: false` — no report to sweep at all (none exists yet, or it
+ *     is already finalized — a finalized report is never touched by this
+ *     sweep, exactly like `report_append_dispatch`/`report_patch_dispatch`
+ *     already refuse to touch one); `reason` names which.
+ *   - `attempted: true, resolvedSeqs: []` — a report was read and swept, but
+ *     nothing was resolvable this call (the ordinary case for most calls);
+ *     nothing was written.
+ *   - `attempted: true, resolvedSeqs: [...]` — at least one entry was
+ *     resolved and the report was persisted with the new numbers.
+ *   - `persistFailed: true` (alongside `attempted: true` and a non-empty
+ *     `resolvedSeqs`) — resolution succeeded in memory but the persist call
+ *     itself failed; `reason` carries the persist failure's own rule/reason.
+ *     NEVER THROWN — the caller's own handoff must still succeed even when
+ *     this accelerator step could not write its result (the identical
+ *     "never let a metric this role could not measure turn an otherwise-
+ *     successful call into a refused one" doctrine `handoff-signal.cjs`'s
+ *     own `recordSpentTime()` already applies to the timelog write).
+ */
+async function sweepAndPersistTokenSplit(client, projectId, taskIid) {
+  let notes;
+  try {
+    notes = await listNotes(client, projectId, taskIid);
+  } catch (e) {
+    return { attempted: false, resolvedSeqs: [], reason: `could not read Task #${taskIid}'s own notes: ${e.message}` };
+  }
+  let found;
+  try {
+    found = findReportNote(notes);
+  } catch (e) {
+    return { attempted: false, resolvedSeqs: [], reason: `could not locate a report on Task #${taskIid}: ${e.message}` };
+  }
+  if (!found) {
+    return { attempted: false, resolvedSeqs: [], reason: `Task #${taskIid} carries no kekrop-task-report/1 report — nothing to sweep` };
+  }
+  if (found.report.draft !== true) {
+    return { attempted: false, resolvedSeqs: [], reason: `Task #${taskIid}'s report is already finalized — a finalized report is never swept here` };
+  }
+
+  const dispatches = Array.isArray(found.report.dispatches) ? found.report.dispatches : [];
+  let swept;
+  let resolvedSeqs;
+  try {
+    ({ dispatches: swept, resolvedSeqs } = resolveTokenSplit({ dispatches, taskIid }));
+  } catch (e) {
+    // Genuinely never observed (resolveTokenSplit's own "NEVER REFUSES"
+    // contract has no error return of its own), but this function's own
+    // "NEVER THROWN" promise above is worth keeping even against a local
+    // filesystem surprise this deep (e.g. a transcript deleted in the
+    // single-synchronous-tick gap between an existsSync check and the
+    // incremental cache's own fs.statSync) — never let an accelerator this
+    // role could not run turn an otherwise-successful handoff into a
+    // refused one.
+    return { attempted: true, resolvedSeqs: [], reason: `token-split sweep itself failed: ${e.message}` };
+  }
+  if (resolvedSeqs.length === 0) {
+    return { attempted: true, resolvedSeqs: [] };
+  }
+
+  const updatedReport = Object.assign({}, found.report, { dispatches: swept });
+  const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
+  if (!persisted.ok) {
+    return { attempted: true, resolvedSeqs, persistFailed: true, reason: `${persisted.rule}: ${persisted.reason}` };
+  }
+  return { attempted: true, resolvedSeqs };
+}
+
 module.exports = {
   resolveProjectsRoot,
   journalEntriesForTask,
   journalEntriesForAgent,
   transcriptMatchesForTask,
+  transcriptPathsForAgent,
   isUnmeasured,
   resolveTokenSplit,
+  sweepAndPersistTokenSplit,
 };

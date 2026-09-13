@@ -752,6 +752,14 @@ a refusal to an automatic, visibly-marked close; #344: `fields` is REQUIRED — 
 argument or an empty object are both refused, never silently accepted as "nothing to mine" — and so,
 since #478, is the literal string `"none"` that #344 used to accept as that escape: mining is
 unconditional now, so there is no longer a Task that argument can honestly declare has nothing to mine;
+agent-core Issue #606 / Task #607: `code.tests_added` — the one `code` sub-field mining never computes at
+all (no portable, mechanical "test method" definition exists across every stack this schema serves) — is
+now REQUIRED at this call: an absent value is refused by name (`code-tests-added-required`), naming what
+the caller must do (count the test methods the diff adds, pass `0` when the project has none) — "nobody
+counted" is no longer a representable state. This sub-field, plus `review.cap`/`qa.cap`, are the ONLY
+caller-supplied values this call actually honours; every other caller-supplied value for a field this
+call mines is still validated then discarded. The three are declared together, by name, in
+`tools/lib/report-schema.cjs`'s own `AUTHORED_SUBFIELDS` map — never a bespoke `if` per field;
 #540: also RESOLVES a `dispatches[]` entry's own token split itself, before ever needing a caller's word
 for whether it can be measured — the local dispatch-token-journal a `SubagentStop` hook already wrote at
 dispatch end (`tooling/dispatch-token-journal.cjs`) first, the local sub-agent transcript directly second

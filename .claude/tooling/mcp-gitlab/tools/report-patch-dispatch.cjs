@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
  * of `core/task-close.md`'s two-beat scheme (#302 gap 1). Patches ONE
@@ -132,6 +132,9 @@ const {
 } = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
+// agent-core Task #602: every report-touching call also sweeps dispatches[]'s
+// own all-null entries — see tools/lib/token-split-resolve.cjs's own header.
+const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 
 module.exports = {
   name: 'report_patch_dispatch',
@@ -155,7 +158,9 @@ module.exports = {
     'all once the entry already carries a non-null "ended" (naming the existing value): a closed window is ' +
     'never reopened or moved by a later patch. "started" itself stays permanently uncorrectable — see this ' +
     'file\'s own header for why that is still coherent now that neither tool ever accepts a caller-supplied ' +
-    'timestamp at all.',
+    'timestamp at all. Also SWEEPS every all-null dispatches[] entry on this report that has since become ' +
+    'resolvable (agent-core Task #602), most usefully the entry this very call just closed. Resolved entries ' +
+    'come back as "tokenSplitResolvedSeqs" ([] when none).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -276,11 +281,18 @@ module.exports = {
     patchedDispatches[index] = applyDispatchPatch(patchedDispatches[index], patch, endedToApply);
     report.dispatches = patchedDispatches;
 
+    // agent-core Task #602: sweep every all-null dispatches[] entry that has
+    // since become resolvable — most usefully the entry THIS call itself
+    // just closed (patch.close: true), whose own window only just became
+    // attributable. See tools/lib/token-split-resolve.cjs's own header.
+    const tokenSplitSweep = resolveTokenSplit({ dispatches: report.dispatches, taskIid });
+    report.dispatches = tokenSplitSweep.dispatches;
+
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
     if (!persisted.ok) {
       return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
     }
-    return okResult({ noteId: found.note.id, report });
+    return okResult({ noteId: found.note.id, report, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs });
   }),
 };

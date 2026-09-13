@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-accept.cjs — `handoff_accept` (#253). The Architect's
  * coupled handoff-acceptance act (workflow.md §3): "Acting on a handoff is
@@ -195,7 +195,10 @@ module.exports = {
     'see tools/lib/assignee.cjs. The result names the assignee this same call just derived (agent-core Task ' +
     '#582): {outcome, role, username, id} — outcome is "set" (resolved and applied), "untouched" (no role ' +
     'derived: a non-dispatchable, non-park move), or "role-not-configured" (a role was derived but the project ' +
-    'config names no username for it) — never collapsed into one indistinguishable null.',
+    'config names no username for it) — never collapsed into one indistinguishable null. Advancing into a ' +
+    'dispatchable status also SWEEPS every all-null dispatches[] entry on this report that has since become ' +
+    'resolvable (agent-core Task #602, via the same round-open write) — the resolved seq(s), if any, come back ' +
+    'as "tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -257,6 +260,10 @@ module.exports = {
       // the coupled label PUT below. `declCheck` is hoisted (rather than
       // scoped to this `if`) so the assignee derivation below can reuse it.
       let declCheck = null;
+      // agent-core Task #602: hoisted alongside declCheck so the final
+      // result below can echo back what the round-open's own sweep
+      // resolved, whether or not this acceptance actually opened a round.
+      let tokenSplitResolvedSeqs = [];
       if (policy.isDispatchableTaskStatus('task', a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) {
@@ -278,6 +285,10 @@ module.exports = {
             openResult,
           );
         }
+        // agent-core Task #602: round-boundary.cjs's own openRound sweeps
+        // dispatches[]'s all-null entries as part of this SAME persist —
+        // see tools/lib/token-split-resolve.cjs's own header.
+        tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
       }
 
       // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
@@ -308,6 +319,7 @@ module.exports = {
         to: a.to,
         handoffAccepted: true,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
+        tokenSplitResolvedSeqs,
       });
     });
   },

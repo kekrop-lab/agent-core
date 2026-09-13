@@ -4619,7 +4619,20 @@ const NOT_COVERED = [
       'Unlike label-events.cjs, report-mining.cjs DOES mine/aggregate this feed (route/stage_seconds/ ' +
       'awaiting_answer) — that computation is exercised by tests/mcp-gitlab-report-mining.test.sh\'s own ' +
       'fixture-fed oracle, never by this live-shape checker, which checks response shape only, never what a ' +
-      'reader does with it.',
+      'reader does with it. TASK #569: handoff-accept.cjs\'s own `fetchHandoffSignalTimestamp` reads the ' +
+      'IDENTICAL GET .../issues/:iid/resource_label_events endpoint a third time (via `gitlab.restPaginated`, ' +
+      'never a bare `restPaginated` call — outside THIS script\'s own static-scan detection, which looks for ' +
+      'the bare identifier form, but named here anyway rather than left to depend on that blind spot) — same ' +
+      'disclosed gap, read a third time, not a new one. AGENT-CORE TASK #610: tools/lib/label-event-reconcile.cjs' +
+      '\'s own `fetchLabelAddTimestamps` reads the SAME endpoint a fourth time (bare `restPaginated` — the ' +
+      'reader THIS script\'s own static scan actually finds), reconciling a candidate dispatches[] window\'s ' +
+      'own [started, ended] span against a caller-named set of label-add events on this feed, before either of ' +
+      'its two callers bills that window again — close-time-backfill.cjs, under the Architect\'s own identity ' +
+      'at Task close, and (REWORK ROUND 1, Reviewer-caught) handoff-signal.cjs\'s own backfill loop, under the ' +
+      'signalling role\'s own identity, for the identical reason: a window a role already billed while OPEN ' +
+      'can be closed LATER by status_transition\'s own park-resume path (or report_append_dispatch\'s own ' +
+      'same-stage auto-close) with no handoff_accept call, and therefore no "timeLogged" marker, anywhere near ' +
+      'it — same disclosed gap, read a fourth time, from a fourth call site, never a new one.',
   },
   {
     file: 'tests/mcp-gitlab-labels-provision.test.sh',

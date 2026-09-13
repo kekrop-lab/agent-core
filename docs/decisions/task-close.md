@@ -61,6 +61,10 @@ related but distinct reason: they are not YET knowable at the moment finalize no
 separate `item_close` step), not facts nobody can compute — filled in later, once genuinely known, via
 `report_correct_mined_fields`. **Superseded by Task #478, immediately below:** both are now mined too,
 by stamping the same closing-instant approximation rather than waiting for a correction call.
+**Superseded in part by Issue #606 / Task #607, at the end of this file:** `code.tests_added` stays
+NEVER mined (that half of this paragraph is unchanged), but it gains a genuine AUTHORING path at
+`report_finalize` itself and becomes REQUIRED there — before Task #607 the only way to record it was
+`report_correct_mined_fields`, a POST-finalize correction of a value that was never actually wrong.
 
 **`fields: "none"` withdrawn from `report_finalize`, and `timing.closed`/the still-open status segment
 mined by the tool itself — Task #478, the second of three Tasks under Issue #476.** Once Task #477 made
@@ -1103,3 +1107,530 @@ real usage never bleeds into either entry. The `MCP_GITLAB_CLAUDE_PROJECTS_DIR` 
 elsewhere in this Task's own first round only prove no candidate is found on the real machine those files
 run on — they never exercised this specific exclusion rule, which needs a transcript that genuinely
 exists and genuinely carries data.
+
+## Issue #606 / Task #607: `code.tests_added` gains an authoring path, and becomes required
+
+**The contradiction Issue #606 reported.** `code.tests_added` was, by design, the one sub-field of
+`code` this module never mines (see the "Data Principles" entry above and `report-mining.cjs`'s own
+header: no portable, mechanical "test method" definition exists across every stack this schema
+serves) — so the caller was meant to be its only source. But `report_finalize` rebuilt the whole `code`
+object from mining and discarded any caller-supplied value for it, `tests_added` included, at the exact
+same `fieldsToApply` assembly that already carved out `review.cap`/`qa.cap` for the identical reason
+(neither is a GitLab-side fact mining can read). The field designated for the caller to author was the
+one field the caller could not write. `report_correct_mined_fields` worked as a second call after
+finalize, but every ordinary close then needed two calls, and the second polluted `corrections[]` with a
+"repair" of a value that was never wrong — the array's own value is that every entry names a genuine
+mistake, and a reader auditing it later cannot tell this ceremony apart from a real one without reading
+every `reason` string. It also did not scale to the obvious downstream use (a dashboard tile summing
+`code.tests_added` across reports read `0` for a day whose work included 43 net-new `@Test` methods,
+which is how the consumer noticed at all).
+
+**The decision (Architect + user, 2026-09-12): the declared-list variant, not a point fix.**
+`review.cap`/`qa.cap` already existed as a caller-authored carve-out, but expressed nowhere as data —
+only as `report-finalize.cjs`'s own bespoke `withCap()` helper, applied by name to `review`/`qa`. A
+single `if` for `tests_added` alone was considered and rejected: the next field needing the same
+carve-out would simply reproduce this Issue a third time. `tools/lib/report-schema.cjs` now exports one
+explicit map, `AUTHORED_SUBFIELDS` (`{review: ['cap'], qa: ['cap'], code: ['tests_added']}`), and a
+generic `mergeAuthoredSubfields`/`applyAuthoredSubfields` pair that walks it — `report-finalize.cjs`'s
+own `fieldsToApply` assembly is now one call to `applyAuthoredSubfields(mined, callerFields)`, replacing
+`withCap()` entirely. Adding a fourth such field later is a line in that map, never a new special case in
+handler code.
+
+**`code.tests_added` becomes REQUIRED at `report_finalize`, not merely accepted.** An absent value is a
+named refusal (`code-tests-added-required`), naming what the caller must do: count the test methods the
+Task's own diff adds, and pass `0` when the project has none. This directly answers the open question
+Issue #606's own filing raised (whether an omitted `tests_added` should stay absent, meaning "nobody
+counted", or be written as `0`, meaning "counted, none found") by removing the ambiguous state itself:
+"nobody counted" is no longer representable at all once the value is required, so the two meanings can no
+longer be confused. `validateTestsAddedRequired` also carries a `code === null` skip branch, but that is
+DEFENSIVE, not a path `report_finalize`'s own call order can actually reach: `validateAssertableFieldsPresent`
+runs immediately before it and already refuses a still-null `code` outright, so by the time this check runs
+`code` is always a real object. The skip branch exists so the function stays correct if it is ever called
+from a different order, or directly — never a caller-facing behaviour this Task relies on.
+
+**Deliberately DISTINCT from `CARRY_FORWARD_MERGE_KEYS`/`mergePreservingOmittedKeys` (#528, above), which
+this module already had before this Task.** Those two exist for `report_correct_mined_fields` — a
+POST-finalize repair path that must not silently drop `code.tests_added` when a correction supplies a
+partial `code` object. `AUTHORED_SUBFIELDS` is for `report_finalize` itself, the AUTHORING path at
+first-write time. The two mechanisms answer different questions and stay apart on purpose: `#528` fixed
+the correction path years before this Issue existed, and fixing it a second time was never going to fix
+the authoring gap this Issue actually reports.
+
+**Not treated as a breaking change; no backfill.** The human consumer never sees the difference, and the
+agent that calls `report_finalize` adapts on its next vendoring. Existing finalized reports — here or in
+any consumer — are left exactly as they are, `corrections[]` ceremony entries included; a consumer runs
+its own backfill Task after re-vendoring if it wants one. The decision not to mine `tests_added` at all
+stands, unchanged: no heuristic for counting test methods is introduced anywhere in the portable layer.
+*How* to count is a per-project fact, recorded in that project's own `project_patterns.md` —
+agent-core's own answer, always `0`, lives in `.claude/skills/architect/project_patterns.md`.
+
+## Task #610: per-role time attribution — the role-side lock is withdrawn, not repaired
+
+**The defect, split out of Task #609.** `handoff_signal`'s own `recordSpentTime` (introduced by #568,
+widened by #603) persisted a `timeLoggedPending`/`timeLogged` marker onto the Task's own report note
+BEFORE/AFTER every `add_spent_time` POST, via `persistReport` -> `updateNote`. That note is always
+created by the Architect-only `report_open`; GitLab's Notes API permits only a note's own AUTHOR to edit
+it, so under any execution role's own identity that `updateNote` call was an unconditional `HTTP 403` —
+measured live, twice, on this project's own tracker, on Task #610 itself. Because the lock write happened
+BEFORE the `add_spent_time` POST, the 403 blocked the POST from ever being reached: no role's own time
+was ever actually billed under its own identity, contrary to what #568's own header had claimed since it
+was written. Every timelog that ever did land came from the Architect's own close-time backfill (#604),
+so GitLab's own per-person time report showed every role's work under one account — the exact
+non-personalization defect this Task exists to fix.
+
+**Step one, measured before any design was chosen: does GitLab expose a way to read a window's identity
+back out of an existing timelog?** The Task's own original framing proposed a dedup scheme that read
+existing timelogs and matched on their own `summary` text (`dispatches[seq=N]`, the shape #609 introduced)
+before writing a new one — replacing the lock-by-note-edit with a "check the target itself" read. Measured
+directly against this project's own live tracker (Tasks #603/#604, both of which recorded rich `summary`
+strings on every `add_spent_time` call): the REST Notes API's own system note for a spent-time entry reads
+only `"added 15m 6s of time spent at <timestamp> UTC"` — the custom `summary` text is not present in it at
+all, on either Task, despite both calls having passed one. Measured via `comments_list`, a tool already
+permitted to the Coder role, reading `n.body` verbatim off GitLab's own REST Notes payload with no
+truncation in between (confirmed by reading `tools/comments-list.cjs`'s own source) — this is GitLab's own
+answer, not an assumption. GraphQL's `Timelog.summary` field is documented, Free-tier GitLab API surface
+that could in principle carry it, but no MCP tool in this project's own family exposes a GraphQL read of
+timelogs, and this project's own tooling doctrine (`tooling/mcp-gitlab/context.cjs`'s own header:
+"an operation a role genuinely needs and this tool family does not cover is a finding to raise ... never a
+silent fallback to a raw ... call that routes around the fence") forecloses building an ad-hoc GraphQL
+client to check it from inside a dispatched session. The dedup-by-reading-timelogs design named in the
+Task's own original text is therefore DEAD: no tool-backed channel exists today to read a window's
+identity back out of a GitLab timelog. The Coder escalated (`kekrop-task-park/1`, recorded on Task #610
+itself) rather than inventing a scheme or falling back to the same broken lock.
+
+**The decision (user, 2026-09-12): withdraw the lock entirely — option 3, neither of the two alternatives
+the escalation itself offered.** The two alternatives named in the escalation (build a new GraphQL-backed
+tool; move the lock onto a role-authored comment instead of the report note) were both rejected: the first
+needs a live-shape verification channel a Coder session does not have (`scripts/contract-check.cjs`,
+Architect/CI-only); the second still adds a NEW mechanism (a servicing comment per Task) where the real
+fix is to remove one. The mechanics decided instead:
+1. The role writes ONLY its own spent time, under its own identity, and touches nothing else — the
+   attempted report-note edit is deleted outright, not replaced with a safer edit. Removing the one call
+   that always 403s is what makes the POST actually reachable for the first time.
+2. The role reports, in its own tool result, which `dispatches[]` window(s) (`{seq, seconds}`) it billed.
+3. The Architect places the `timeLogged` marker itself, from that same reported list, when it next accepts
+   the role's handoff (`handoff_accept`'s own new `loggedWindows` argument, `tools/lib/logged-windows.cjs`)
+   — it owns the report note, so writing to it never 403s, and it is the only reader of the marker besides
+   `close-time-backfill.cjs` at close.
+4. Repeat-call protection needed no new mechanism: `handoff_signal`'s own existing `alreadySignalled` check
+   (a repeated signal against a Task that already carries the requested label sends no redundant call at
+   all) already covers it — a second lock, on top of an idempotent label check, would have been a second
+   mechanism answering the same question.
+
+**The residual hole, closed inside this same Task rather than deferred, per the decision's own
+instruction to measure rather than pick on taste.** A marker written only at `handoff_accept` time is not
+guaranteed to ever land for a given round: the orchestrating session can die before ever calling it, and a
+Task's own TERMINAL round is accepted by `item_close` instead (which sweeps `handoff::done` but places no
+time-log marker at all — confirmed by reading that tool's own source, not assumed). Once a role's own
+billing genuinely succeeds (the whole point of this Task), an unmarked-but-closed window reaching
+`close-time-backfill.cjs` can now mean either "never billed by anyone" (the original #603 target case,
+which must keep being recovered) or "billed by its own role, the marker just never landed" (this Task's
+own new hole) — and blindly billing every unmarked window again would double-count the second case.
+
+**What was actually measured to close it, and the two candidate answers weighed.** The Task's own
+instruction offered two shapes: reconcile the close-time write against what is already recorded, or mark
+such a window unconfirmed and never add it silently. A per-window reconciliation against GitLab's own
+`add_spent_time` history was ruled out first, on the SAME evidence step one already produced: the REST
+Notes surface never carries the identifying `summary` text back, so there is no per-window fact to
+reconcile against there. What GitLab DOES expose, and what `close-time-backfill.cjs` already has a client
+for, is the SAME `resource_label_events` feed `handoff-accept.cjs`'s own `fetchHandoffSignalTimestamp`
+already reads for a different purpose: an immutable, real-timestamped record of every `handoff::done`
+add/remove. Since `handoff_signal`'s own billing attempt ALWAYS runs in the same call that adds
+`handoff::done`, a `handoff::done` "add" event landing inside a window's own `[started, ended]` span is
+direct, measured evidence that the window's own role already had its one chance to bill itself — not a
+guess. `close-time-backfill.cjs` now checks this feed once per close-time-backfill call (never once per
+window) before ever billing a fresh candidate:
+* an "add" event found inside the window's own span -> `unconfirmed: true`, never billed;
+* no matching event, feed genuinely readable -> unchanged, safe to backfill (the original #603 case: the
+  round died before ever adding `handoff::done` at all, so its role never had a chance to bill itself, and
+  the reconciliation check correctly finds nothing there);
+* the feed itself could not be read at all -> every fresh candidate this call would otherwise have billed
+  is marked `unconfirmed: true` instead — the identical "never silently over-count, an honest under-count
+  is the accepted trade" direction this same module's own two-phase lock already established for its own
+  fallback POST.
+This answer was chosen over the aggregate-reconciliation alternative specifically because it checks a fact
+GitLab actually records, rather than needing to guess a per-window figure GitLab's own API was already
+measured, in this same Task, never to expose.
+
+**What stayed exactly as it was.** `close-time-backfill.cjs`'s own fallback write (the genuinely-dead-end
+case) keeps its two-phase `timeLoggedPending`/`timeLogged` lock verbatim — that write IS still an
+irreversible `add_spent_time` POST made under the Architect's own identity, and still needs its own crash
+protection; nothing about this Task changes that half. The 255-character summary limit and its own test
+(#609) are untouched. Backfilling attribution for already-closed Tasks, and any change to how the report
+itself records the real executing role, were both named out of this Task's own scope and are not touched
+here.
+
+## Task #610 rework round 1: the fix's own second double-billing path, Reviewer-caught (MR !653)
+
+**The finding.** The first round's own acceptance decision (move marking authority from the role to
+`handoff_accept`) protected every window `handoff_accept` itself closes, but left unprotected any window
+closed by a DIFFERENT tool — `status_transition`'s own park-resume path chief among them, a normal,
+`workflow.md` §11-documented escalation flow, not an edge case. Traced end to end: a role escalates a
+question (`handoff_signal(kind:"question")`), which bills its own still-open window under
+`recordSpentTime`'s "just added the label" branch (this fires for EITHER `kind`, not only `"done"`); the
+Architect parks the Task, then resumes it, and `status_transition`'s own round-declaration gate
+(`round-boundary.cjs`'s `openRound`) auto-closes that same window with a REAL `ended` — but
+`status_transition` carries no `loggedWindows` argument, so the window stays unmarked; the same role later
+signals `done`, and `recordSpentTime`'s own candidate filter (role matches, no `timeLogged`/
+`timeLoggedPending`) cannot tell "closed because this role's own earlier signal already billed it" apart
+from the legitimate #603 case ("closed because a dead dispatch never got the chance to signal at all") —
+so it re-bills the window, for a span that fully CONTAINS the one already POSTed. `handoff_accept`'s own
+marker write lands only afterward, from the role's own (already doubled) report, and cannot undo a POST
+GitLab already accepted. `close-time-backfill.cjs`'s own reconciliation (the fix this same Task's first
+round shipped) does not catch it either: by Task close the window already carries `timeLogged` (from that
+same wrong `handoff_accept` call), so it is filtered out of THAT function's own candidate list entirely —
+the double POST already happened earlier, inside `recordSpentTime`'s own backfill step, which the first
+round never extended with any equivalent reconciliation.
+
+**Why this genuinely contradicted what the first round's own text claimed.** `core/task-close.md`'s
+"Repeat-call protection needs no separate lock of its own" paragraph, as the first round wrote it, argued
+that the label's own idempotency was the whole of repeat-call protection and that a report-note marker
+protected against "a DIFFERENT hazard entirely" (meaning only the close-time fallback case). That framing
+missed this exact path: the label IS idempotent per call, but two DIFFERENT signals — a `"question"` and a
+later `"done"` — never collide on that idempotency check at all, since they add two DIFFERENT labels. The
+paragraph is corrected in the same round as this entry; see `core/task-close.md`'s own rewritten section
+for the current, accurate account.
+
+**The fix taken: the Reviewer's own primary solution, not the noted alternative.** Extend
+`recordSpentTime`'s own backfill loop with the IDENTICAL reconciliation `close-time-backfill.cjs` already
+performs at Task close — before billing an already-CLOSED candidate, check the Task's own
+`resource_label_events` feed for a label-add event already landing inside that window's own
+`[started, ended]` span, and leave the window `unconfirmed` (never billed) when one is found, or when that
+feed cannot be read at all. The one genuine difference from the close-time check, not an inconsistency:
+`recordSpentTime` fires on EITHER `kind`'s own "just added the label" branch, so it must check for a prior
+`handoff::question` OR `handoff::done` add — checking `handoff::done` alone (close-time-backfill's own
+sufficient answer, since a Task carrying an open question is not yet closable at all) would miss exactly
+the question-then-park-then-done sequence this rework exists to close. The Reviewer's own noted
+alternative — give `status_transition`'s park-resume path a `loggedWindows` argument too, the same shape
+`handoff_accept` now has — was considered and explicitly NOT taken, on the Reviewer's own reasoning,
+repeated in the dispatch that commissioned this rework: it still depends on the orchestrating session
+knowing what to pass at exactly that call, the identical fragility the whole Task #610 redesign exists to
+remove (an orchestrator that forgets, or never learns, what a role billed leaves the same gap open again
+under a different name).
+
+**Extracted into one shared module rather than duplicated.** The feed read and the interval test used to
+live only inside `close-time-backfill.cjs`. Both that module and `handoff-signal.cjs` now ask the
+identical question of the identical feed, differing only in which label name(s) count as "a billing
+attempt already happened here" — `tools/lib/label-event-reconcile.cjs` is the one place that logic lives,
+parameterized by the label-name set each caller passes, so the two can never independently drift apart on
+what "reconciled" means the way the first round's un-extracted, single-purpose helper would have invited
+if copied verbatim into a second file.
+
+**Checked for other windows the same reasoning leaves unprotected, per the reworking instruction, rather
+than stopping at the one traced path.** `report_append_dispatch`'s own same-stage auto-close
+(`round-boundary.cjs`'s `autoCloseOpenWindowsForNewRound`, the one case a status transition itself cannot
+cover — see `core/task-close.md`'s "A round's boundaries are its status transitions") closes a window the
+identical way, with no `handoff_accept` call anywhere near it either. The fix above already covers this
+case too, structurally, without any additional code: the reconciliation is keyed on "was a label-add event
+already inside this window's own span", never on which tool did the closing, so it protects every window
+closed by ANY non-`handoff_accept` tool alike, not only the one the Reviewer's own trace named.
+`report_finalize`'s own open-window sweep needs no such protection at all — a window it closes carries
+`finalizeUpperBound: true`, which `tools/lib/window-usability.cjs`'s `isUsableWindow` already excludes from
+candidacy, in both callers, before either reconciliation step is ever reached.
+
+**SUPERSEDED by rework round 2, immediately below: the still-OPEN window's own hazard was claimed
+"unreachable through the documented workflow" here — that claim was wrong, and the Reviewer showed exactly
+which two already-documented behaviours compose to reach it, using no misbehaviour and no undocumented
+deviation at all.** The paragraph that used to stand here argued escalating a question is documented to
+always route through a park, and resuming from a park is documented to always open a fresh round, so a
+later `"done"` signal was assumed to always land on a NEW `dispatches[]` entry. That premise is not
+correct: `core/workflow.md` §11 itself documents a THIRD path — the Architect deciding a question does not
+name a genuine ambiguity, dispatching the SAME role onward, at the SAME stage, WITHOUT parking at all — and
+that same document's own round-loop section states plainly that nothing FORCES the second
+`report_append_dispatch` call that would open a fresh entry for a continuing round of the same stage (an
+already-accepted, NAMED cost of that design, not a bug). Composed, the two mean the SAME `dispatches[]`
+entry can stay open across both a `"question"` signal and a later `"done"` signal for the SAME round — see
+the "Task #610 rework round 2" entry below for the fix.
+
+## Task #610 rework round 2: the still-open window's own hazard, reachable and now closed
+
+**The trace, using only already-documented, sanctioned behaviour.** A role is dispatched into a
+dispatchable status; `dispatches[]` gets a fresh entry, `started = T0`, `ended = null`. The role hits an
+ambiguity and signals `"question"` at `T1` — `recordSpentTime`'s own "just added the label" branch fires
+for either `kind` (unchanged since #568), billing the still-open entry as `[T0, T1]`; the entry stays open,
+unmarked (this role's own signal never touches the report note at all, by this Task's own first-round
+design). Per `core/workflow.md` §11 itself, the Architect can decide the question does not name a genuine
+ambiguity and dispatch the SAME role onward at the SAME stage WITHOUT parking — no `status_transition` call
+happens, so `round-boundary.cjs`'s own `openRound`/`autoCloseOpenWindowsForNewRound` never runs, and the
+entry never closes. The Architect re-dispatches the same role to continue the same stage; per that same
+document's own round-loop section, nothing forces the second `report_append_dispatch` call that would open
+a fresh entry for this continuing round — if that call is skipped (an accepted, named cost of the
+round-boundary design, not a bug), the role's continuing work runs under the EXACT SAME still-open entry.
+The role finishes and signals `"done"` at `T3`. Before this round, `recordSpentTime`'s own reconciliation
+was gated on `!isOpen` — a still-open candidate was never reconciled at all, on the stated assumption that
+an open window "can never have been billed before ... this is necessarily its first signal". That
+assumption is exactly what this path breaks: the entry billed once already, at `T1`, is still open, so the
+`"done"` signal re-bills the WHOLE `[T0, T3]` span — an interval that fully CONTAINS the `[T0, T1]` already
+posted — a real double bill reached through two documented behaviours composing, no misbehaviour required.
+
+**The fix taken: the Reviewer's own option (a), not option (b).** Two shapes were on the table for a
+still-open candidate once a prior signal of this same role is found landing at or after its own recorded
+`started`:
+  (a) *(chosen)* bill only from that PRIOR SIGNAL'S OWN instant forward — an incremental measurement —
+      rather than from `started` again.
+  (b) *(rejected)* mark the window `unconfirmed`, mirroring the closed case's own answer.
+(b) was rejected on a reason specific to the open case, not a preference stated in the abstract: an
+`unconfirmed` CLOSED window is a candidate `close-time-backfill.cjs` (or a later signal) can still recover
+later; an `unconfirmed` OPEN window is not — the entire remaining span of a round genuinely still in
+progress would go permanently unbilled, and `close-time-backfill.cjs`'s own reconciliation would decline it
+too, once it eventually closes, for the identical reason (it would see the SAME label-add event and treat
+the window as already accounted for). Accurate per-role time is this Task's entire point; (a) achieves it
+without ever double-billing, because each signal only ever claims the span that signal itself has not yet
+claimed. `tools/lib/label-event-reconcile.cjs` gained one new primitive for this, `latestLabelEventSince`
+(find the LATEST qualifying event at or after a given instant, no upper bound needed — see below for why),
+alongside the round-1 `hasLabelEventWithin` it did not replace; both callers keep sharing this one module,
+never a second copy.
+
+**The accepted trade, stated plainly, per the coordinator's own instruction not to leave it implicit.** If
+the EARLIER post — the one this reconciliation now trusts as "already billed" — had itself silently failed
+(`add_spent_time` throwing, caught and reported as `failed: true` in that earlier call's own result, with
+no further retry ever scheduled), billing from that prior event forward LOSES the earlier slice
+permanently: nothing downstream ever re-attempts `[T0, T1]` again, because the evidence this reconciliation
+reads is the LABEL event alone, never the POST's own outcome — a label add and its own `add_spent_time`
+call are two separate steps in `recordSpentTime`, and only the first is ever recorded on the feed this
+reconciliation reads. This is the SAME conservative direction already taken everywhere else in this design:
+never bill a window twice, accept billing one narrower than the true span rather than risk a double count.
+
+**SUPERSEDED by rework round 3, at the end of this file: the ordering choice made here (billing BEFORE the
+label PUT) opened a DIFFERENT double-bill, on a label-PUT failure after a successful bill.** The paragraph
+that used to stand here argued `latestLabelEventSince` trusts every timestamp it is handed to have already
+happened, strictly before "now" — true only if the caller fetches the feed BEFORE adding its own current
+call's own label — and moved `recordSpentTime` to run BEFORE `wi.patchIssue` in the handler for exactly
+that reason, wrapped in its own `try`/`catch` so the label add would stay unconditional even if
+`recordSpentTime` ever threw. That reasoning about the FEED-READ ordering was correct as far as it went,
+but the code change it produced left the label PUT itself genuinely unwrapped and reachable AFTER a
+successful bill — a failure there surfaced as a refused call with the billing result never handed back to
+the caller, and the ONLY sane response, retrying, then double-billed the same window on the very next
+attempt. Round 3 reverts the CALL order back to label-first, billing-second, and solves the feed-read
+problem this paragraph was actually trying to solve a different way — a timestamp boundary, not a call
+order — see the "Task #610 rework round 3" entry below for the full account.
+
+**Checked, per the coordinator's own instruction, whether the same open-window reasoning leaves anything
+else unguarded — it does not, as far as this round's own review can establish.** The reconciliation this
+round adds runs for EVERY open candidate `recordSpentTime` considers, keyed on "was a prior signal of this
+same role already recorded", never on which specific documented path produced the still-open, already-billed
+shape — so it protects the traced `"question"`-then-`"done"`-without-parking path and any other sequence of
+two-or-more signals against the same still-open entry alike, by construction, not by enumeration. The two
+other window-closing paths named in round 1 (`status_transition`'s park-resume, `report_append_dispatch`'s
+own same-stage auto-close) both produce a CLOSED window, already covered by round 1's own reconciliation;
+this round's own fix is the still-OPEN counterpart to that same coverage, not a new category of gap.
+Nothing else in this codebase calls `add_spent_time` for a `dispatches[]` window under a role's own
+identity outside `recordSpentTime` itself, so there is no third call site this reasoning could have missed.
+
+## Task #610 rework round 3: round 2's own ordering fix reopened a different double-bill (MR !653)
+
+**Parked twice on this exact question; the user's own decision, recorded verbatim, is what this round
+implements.** The Architect parked at the review round-limit (`core/workflow.md` §11) once this defect was
+found, asked which of two fixes to take, and got: revert the call order back to label-first/billing-second,
+teach the reconciliation to ignore the current call's own label event by a timestamp boundary instead of by
+fetch-ordering, and cover the resulting shortfall with the ALREADY-BUILT Architect fallback rather than
+inventing a second mechanism. That is exactly what shipped; nothing here is this Coder's own invention.
+
+**The regression, traced by the Reviewer against MR !653's own round 2 commit.** Round 2 moved
+`recordSpentTime` to run BEFORE `wi.patchIssue` in the handler, so its own feed read could never see the
+current call's just-added label event — but left the label PUT itself completely unwrapped:
+
+```js
+let spentTime;
+try {
+  spentTime = await recordSpentTime(client, projectId, a.taskIid, role);
+} catch (e) { spentTime = { attempted: false, reason: ... }; }
+await wi.patchIssue(client, projectId, a.taskIid, { addLabels: [label] });   // not wrapped
+```
+
+1. A role signals at `T0`. `recordSpentTime` runs first, finds no prior event for this role (genuinely the
+   first signal), and successfully POSTs `add_spent_time` for `[started, T0]` — GitLab is now billed.
+2. `wi.patchIssue` (the label PUT) then throws — a transient network error, a timeout, anything. This
+   propagates straight out of the async handler; `context.cjs`'s own `asToolResult` only ever recognizes
+   `GitlabRequestError`/`GitlabVerificationError` and turns it into a refused, `isError:true` result. The
+   caller sees a FAILED `handoff_signal` call, with no indication `add_spent_time` already landed —
+   `spentTime`'s own result never reaches the caller, since the whole call errors out before its own
+   `return` statement.
+3. The label was never added, so `alreadySignalled` still reads `false` on a retry. The natural, expected
+   response to a failed tool call — the label genuinely isn't there — is to retry the SAME call.
+4. On retry, `recordSpentTime` runs again, fetches `resource_label_events` again, and finds NOTHING —
+   because the label PUT never actually landed in step 2, so no event exists to reconcile against. It bills
+   the FULL `[started, now]` span again — a genuine double bill of the `[started, T0]` interval already
+   POSTed in step 1.
+
+Before round 2, this exact sequence was safe (`patchIssue` ran first, so its own failure meant
+`recordSpentTime` never ran at all, and a retry started clean); the reordering that fixed round 2's own
+issue introduced this one, because the reconciliation's only evidence of "did I already bill this" is the
+label-event feed, and that feed is only populated AFTER the now-unprotected `patchIssue` call. Neither of
+the round 1/round 2 fixtures (the "3a4"/"3a5" blocks in `tests/mcp-gitlab-status.test.sh`) exercised this —
+both assume `patchIssue` succeeds every time.
+
+**The choice, and why it wasn't the Reviewer's own minimal suggestion.** The Reviewer's own first proposal
+(wrap the label PUT, surface "billed, label not added" as a normal, non-error result, and trust the caller
+not to blindly retry) was raised and set aside by the Architect in favour of a second option that removes
+the dependency on caller behaviour entirely: revert to label-first, billing-second. A double bill on retry
+then cannot happen BY CONSTRUCTION — a retry checks `alreadySignalled` before ever reaching
+`recordSpentTime` again, so a label PUT failure genuinely means nothing was billed, full stop, regardless
+of what any caller does next. The user's own reasoning for preferring this, recorded verbatim: "у роли нет
+ни одного долговечного места, куда она могла бы записать «я это окно уже оплатила»" (the role has no
+durable place of its own to record "I already billed this window") — the FIRST fix (label-first) already
+gives it one for free: the label ITSELF, read back by `alreadySignalled`, IS that durable record, and no
+second mechanism needs inventing to get it.
+
+**Reintroducing, and then re-solving, round 2's own original problem.** Reverting the call order brings
+back exactly the hazard round 2 existed to fix: `recordSpentTime`'s own feed read now runs AFTER the label
+PUT, so it would see this SAME call's own just-added event and mistake it for an earlier signal. Round 2's
+own fix was fetch-ORDERING (read the feed before the label exists at all); that specific mechanism cannot
+survive the reversion, because the label now genuinely does exist by the time the read happens. The
+replacement is a TIMESTAMP boundary instead: `entryMs`, `Date.now()` read at the very top of the handler —
+before the label PUT, before any GitLab call at all — is a value every event this call could possibly
+produce is guaranteed to land at or after, and every genuinely earlier signal's own event is guaranteed to
+have landed strictly before. Filtering the fetched timestamps to `< entryMs` before ever handing them to
+`hasLabelEventWithin`/`latestLabelEventSince` therefore excludes exactly this call's own event, and nothing
+else, regardless of what order the label PUT and the feed read now run in relative to each other.
+
+**The shortfall this reordering re-accepts is the SAME one round 1 already built a recovery path for — not
+a new mechanism.** With label-first restored, a billing POST that fails still leaves a genuine label-add
+event behind (the label landed first). Left alone, `close-time-backfill.cjs`'s own reconciliation (and
+`handoff-signal.cjs`'s own closed-candidate reconciliation) would read that event as proof of a successful
+bill and leave the window `unconfirmed` FOREVER — a real, permanent loss, not the accepted, recoverable
+under-count this design trades for safety everywhere else. **Measured before choosing a fix, per this
+Task's own repeated instruction not to guess:** GitLab's REST Notes API creates a genuine, per-role-attributed
+system note for a successful `add_spent_time` call (confirmed on this project's own Tasks #603/#604 during
+the ORIGINAL round of this Task), which raised a real alternative — reconcile against ACTUAL billing
+evidence (a timelog note) instead of the label-event PROXY the existing design already uses. That approach
+was considered and set aside for two reasons, not because it doesn't work: (1) the Task's own park answer
+explicitly frames this as extending "the existing fallback" (`close-time-backfill.cjs`) via a mechanism
+"already built in this task" — the Architect-placed marker, not a new evidence source; matching a label
+event to a timelog note by proximate timestamp, to tell a genuine bill apart from an unrelated one in the
+same span, is also a strictly more fragile check than an explicit, Architect-attested fact; (2) it would
+have meant reconciling against TWO different GitLab feeds (label events AND notes) instead of one, for a
+question the existing design already has a clean, established answer to: let the identity that already
+knows the fact (the Architect, from the role's own reported result) record it, the same way it already
+records "billed" via `loggedWindows`.
+
+**The fix taken: a third, distinct report-schema marker, `timeLogAttemptFailed`, written only by
+`handoff_accept`.** `handoff-signal.cjs`'s own result now names, alongside `loggedWindows` (windows
+genuinely billed), a parallel `failedWindows` (`{seq, reason}`) — a window whose label landed but whose own
+`add_spent_time` POST failed. The orchestrating session passes this straight through to `handoff_accept`'s
+own new `failedWindows` argument, which writes `timeLogAttemptFailed` (`{at, reason}`) for each one, in the
+SAME persist call as `loggedWindows` — never `timeLogged`, since nothing was actually billed. Both
+`close-time-backfill.cjs` and `handoff-signal.cjs`'s own closed-candidate reconciliation check this marker
+FIRST, before ever consulting the label-event feed: an entry carrying it skips the "is there a label event
+in this span" question entirely (the answer is known, not inferred) and is billed as a genuine, fresh
+candidate — the closing identity's own marked fallback, exactly as `core/task-close.md`'s own "another
+role's time" wording already covers for the ORIGINAL #603/#604 case. No new billing mechanism, no second
+lock — the two-phase `timeLoggedPending`/`timeLogged` lock `close-time-backfill.cjs` already carries for
+its own irreversible POST is untouched and still the only lock in this whole design; `timeLogAttemptFailed`
+is a plain, single-write fact, never promoted or reverted, because it records something that already
+happened and cannot un-happen.
+
+**Why this needed a schema change, and where.** The base document schema
+(`tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`) validates every `dispatches[]` entry's own
+field set with `additionalProperties: false` — `persistReport`'s own write-time validation refused the
+first version of this fix outright, naming `dispatches[0].timeLogAttemptFailed` as an unrecognized field,
+caught immediately by this round's own regression test rather than shipped broken. `timeLogAttemptFailed`
+is declared there as its own object (`{reason?, at}`), mirroring `timeLogged`'s own shape, and the
+finalized-completeness schema (`kekrop-task-report-1-finalized.schema.json`) needed no matching edit — it
+composes the base schema via `allOf` + `$ref` and only widens the `required` list, never redeclaring a
+property's own shape.
+
+**Regressions checked, not merely assumed to still hold.** The full `tests/mcp-gitlab-*.test.sh` sweep (65
+files) was re-run clean after every change in this round, including both round 1's own "3a4" fixture
+(question -> park -> resume -> done) and round 2's own "3a5" fixture (question -> done against the same
+still-open entry) — neither weakened. The "3a5" fixture's own injected label-event timestamp needed moving
+from `afterQ2Q1` (captured right after the first signal's whole call already completed) to `beforeQ2Q1`
+(captured before it started): on this test's own effectively zero-latency loopback stub, `afterQ2Q1` and
+the second signal's own `entryMs` could land in the SAME millisecond, and the new "exclude at-or-after"
+boundary then excluded a genuinely earlier event on the tie — an artifact of the stub's own speed, never a
+property of a real GitLab round trip's latency, and never a weakening of what the fixture actually proves.
+Two new regressions were added: a label PUT forced to fail once (nothing billed; the retry bills exactly
+once) in `tests/mcp-gitlab-status.test.sh`, and `handoff_accept`'s own new `failedWindows` argument marking
+`timeLogAttemptFailed` (never `timeLogged`) in the same file, plus a full end-to-end
+`close-time-backfill.cjs` case (a closed window carrying both the marker AND a genuine `handoff::done`
+label event inside its own span, billed exactly once despite that event) in `tests/mcp-gitlab-report.test.sh`.
+
+## Task #610 rework round 4: round 3's own `entryMs` boundary was an unstated, unmeasured cross-process
+## clock-sync assumption (MR !653) — the clock comparison is removed, not tuned
+
+**Found by the Reviewer, re-verifying round 3 in full — not a regression in the traced scenario itself.**
+Round 3's own fix (above) was re-checked against exactly the retry-after-partial-failure sequence it was
+built for, confirmed correct, and its own threads resolved. Reviewing further, the Reviewer traced a
+DIFFERENT hazard sitting underneath the fix, in the mechanism round 3 introduced to replace round 2's own
+fetch-ordering: `entryMs = Date.now()`, read at the top of the handler, compared directly against
+`created_at` on GitLab's own `resource_label_events` feed to decide which fetched timestamps count as
+"genuinely earlier" than the current call.
+
+**The gap, stated plainly.** `entryMs` is this MCP server's own process clock. `created_at` is a value
+GitLab's own server stamps, on GitLab's own clock. Comparing the two directly is only ever correct if the
+two clocks agree closely enough — within the label PUT's own round trip, no more — and nothing in round
+3's code or its own documentation ever named or checked that condition. On this project's own tracker,
+GitLab runs on `localhost`; the two clocks are the same clock, so the assumption never manifested. But
+`tooling/mcp-gitlab/**` (this module included) is vendored, unmodified, into every consumer of this
+repository's `tooling` layer (`AGENTS.md`, "Which copy an agent obeys") — and a consumer's own GitLab is
+not, in general, on the same machine as the MCP server process. For such a consumer, this was a live,
+unmeasured bug from the moment round 3 shipped.
+
+**The concrete failure mode — silent, not loud, and hits the common case.** If the calling host's local
+clock reads even slightly AHEAD of GitLab's own (more than the label PUT's own round trip is enough — tens
+of milliseconds), this call's OWN just-created label event can carry a `created_at` that is `< entryMs` —
+i.e., it reads as an event that landed BEFORE this call began, exactly the shape the still-open
+reconciliation treats as "a prior signal already billed part of this window". The still-open path is the
+FIRST-EVER signal against a window far more often than it is a genuine repeat, so this is not an edge
+case: it is the ordinary path, silently mis-detected as its own predecessor, billing near-zero for a window
+that was never billed before at all. The opposite direction (GitLab's clock ahead of the caller's, wrongly
+including a genuinely-current event as "earlier" the OTHER way) requires a skew on the order of real
+inter-round intervals — minutes to hours — to produce an actual double bill, and is far less likely in
+practice; the reviewed risk is the near-zero silent under-count, not a double count.
+
+**The Reviewer's own first proposal — a safety margin — was examined and rejected.** Treat only
+`created_at < entryMs - marginMs` as "confirmed earlier", and anything inside the margin as `unconfirmed`
+(the same fail-safe answer an unreadable feed already gets). This does not fix the defect, it relocates it:
+this call's own just-added event, by construction, lands close to `entryMs` — inside any margin wide
+enough to matter — so EVERY first-ever signal would now read as `unconfirmed` and never bill at all. That
+is strictly worse than round 3's own bug: round 3 silently under-billed on a specific, narrow clock-skew
+condition; the margin fix would silently under-bill (in fact, refuse to bill anything) on EVERY call,
+unconditionally, defeating the entire Task.
+
+**The fix taken instead: remove the clock comparison, don't tune it.** The Architect proposed, and the
+user approved, reading the tracker's own label-event history ONCE, strictly BEFORE this call's own label
+add — restoring round 2's own fetch-BEFORE-label ordering for the READ specifically, while keeping round
+3's own label-first, bill-second ORDER for the actual billing call intact, unchanged. These are not the
+same requirement and do not conflict: round 2's own defect was that billing itself ran before the label
+landed (so a label-PUT failure after a successful bill left nothing for a retry to detect); round 3 fixed
+that by moving BILLING after the label. The reconciliation READ, in contrast, has no side effect of its
+own and was never the operation that needed to follow the label — only to precede it, so this call's own
+about-to-be-created event cannot possibly be among what it read. Doing both at once — read first, mutate
+the label second, bill third — needs no clock of any kind: "earlier" becomes "present in a set captured
+before anything changed", a fact settled entirely by ordering, never by comparing two timestamps from two
+different clocks.
+
+**Why this is not merely "round 2 again".** Round 2's OWN failure mode (the reason round 3 existed at all)
+was that its billing call ran before the label PUT, so a label-PUT failure after a successful bill left the
+caller with no way to learn billing had happened, and a retry would re-bill blind. This round's fix reads
+the tracker's history before the label PUT, same as round 2 did — but STILL bills only after the label
+lands, exactly as round 3 established. The label-PUT-failure hazard round 2 introduced therefore cannot
+recur: nothing is billed until after the label already exists, so a label-PUT failure still means nothing
+was billed, in this round exactly as in round 3.
+
+**What changed in the code, concretely.** The handler now fetches the label-event snapshot once, before
+its own `wi.patchIssue` label PUT, and passes that already-fetched snapshot straight into the billing
+function as a plain value — no clock reading, no timestamp filter, no parameter carrying "the instant this
+call began" at all. The billing function itself no longer performs the fetch and no longer accepts or
+derives any clock value; it trusts the snapshot it is handed exactly as given, the same shape
+`tools/lib/label-event-reconcile.cjs`'s own primitives (`hasLabelEventWithin`/`latestLabelEventSince`)
+already expected of their caller, restated as the module's own current contract (the header and the
+`latestLabelEventSince` doc comment both described round 2's fetch-ordering mechanism, which round 3 had
+already replaced without updating either — a Reviewer-flagged non-blocking finding closed in the same
+round: both now state the actual, current requirement, not a superseded one).
+
+**Regressions checked, not merely assumed to still hold.** The full `tests/mcp-gitlab-*.test.sh` sweep (65
+files) was re-run clean after this round's own change. Round 1's own "3a4" fixture (question -> park ->
+resume -> done) and round 3's own "3a6"/"3a7" fixtures were unaffected by this round's edit and re-verified
+passing unchanged. Round 2's own "3a5" fixture needed one adjustment: its injected label-event timestamp
+had been moved from a wall-clock reading captured AFTER the first signal's whole call completed to one
+captured BEFORE it started, specifically to dodge a tie against round 3's own `entryMs` boundary on this
+test's effectively zero-latency loopback stub (confirmed against round 3's own decision-record entry above
+before touching it — the move really was for that reason, not assumed). With the clock boundary gone
+entirely in this round, that tie can no longer occur under any circumstance, so the timestamp was moved
+back to the more realistic "captured after the call completed" reading. A new regression, "3a8" in
+`tests/mcp-gitlab-status.test.sh`, pins the exact defect this round closes: a still-open window's
+FIRST-EVER signal, with the stub configured to simulate GitLab auto-recording that same call's own label
+PUT as a `resource_label_events` row carrying a `created_at` earlier than any local wall-clock reading
+taken around the call (the dangerous skew direction) — and asserts the window is billed IN FULL, never
+near-zero, because the reconciliation snapshot was read before that row could possibly have existed.

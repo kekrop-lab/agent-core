@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.3.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.4.0 — do not edit here; open a task in agent-core
 // remine-report-fields.cjs — re-mines route/timing/pipelines/code back into
 // an ALREADY-FINALIZED kekrop-task-report/1 report, for an explicitly named
 // list of Task iids, when GitLab itself still carries what report_finalize
@@ -267,6 +267,19 @@
 // carries the same architect.pat/agent.pat resolution as
 // report-schema-normalize.cjs/the release-checklist scripts; not wired into
 // any CI job. See docs/decisions/tooling-execution-contexts.md.
+//
+// CROSS-PROJECT SAFETY -- RECORDED SAFE (agent-core Task #601, Issue #595,
+// auditing the SAME bare-Task-iid cross-project join agent-core Task #600
+// fixed in tools/lib/token-split-resolve.cjs: a Task iid is unique only
+// WITHIN one GitLab project, and this machine's local ~/.claude/projects
+// routinely holds transcripts for several projects whose numbering
+// overlaps). This script never reads a local Claude Code transcript,
+// journal, or ~/.claude/projects at all -- every field it re-mines (route/
+// timing/pipelines/code) comes straight from GitLab's own
+// resource_label_events/pipelines/repository-compare/merge-request APIs,
+// against the ONE --host/--project the operator names for the whole run.
+// There is no local join on a bare Task iid anywhere in this file for a
+// second project's own numbering to collide with.
 
 'use strict';
 

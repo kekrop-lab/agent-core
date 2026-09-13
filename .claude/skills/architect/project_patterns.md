@@ -63,3 +63,8 @@ stays untouched.
   live-recorded draft (created at its first dispatch) and closes with the first finalized report in
   this repo. #9 and everything closed earlier stays without one — no backfill (user-decided,
   2026-08-01), matching the vendored procedure's own "no backfill" stance.
+* **Delta 3 — `code.tests_added` counting rule (agent-core Issue #606 / Task #607).** `report_finalize`
+  requires `fields.code.tests_added` at every finalize whose `code` section is non-null — this
+  repository's own counting rule is **always `0`**: its tests are hand-rolled `tests/*.test.sh` shell
+  scripts, never suites of discrete test methods, so there is no "test method" unit to count at all.
+  Pass `0` at every finalize call in this repo; there is no case where a different number is correct.

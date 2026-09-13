@@ -54,9 +54,13 @@ each field's own sub-schema out of the loaded schema file rather than a second, 
 it) and **refuses** a call where one of them is prose instead of the structured shape the schema
 declares — naming the offending field path, what was found, and what was expected — it does not repair
 or coerce what it is given; it simply no longer trusts a caller to have computed the six GitLab-side
-ones correctly in the first place. Two sub-fields remain caller-supplied because they are not GitLab-side
-facts at all: `review.cap`/`qa.cap` are a project's own configured rework-cap policy constant (prose in
-that project's own docs, not readable from the tracker).
+ones correctly in the first place. A declared, named list of sub-fields (`tools/lib/report-schema.cjs`'s
+`AUTHORED_SUBFIELDS`) remains caller-supplied because they are not GitLab-side facts at all: `review.cap`/
+`qa.cap` are a project's own configured rework-cap policy constant (prose in that project's own docs, not
+readable from the tracker), and `code.tests_added` is a caller-authored fact for the identical reason no
+portable, mechanical "test method" definition exists across every stack this schema serves — see the
+"Mined at close" bullet below. `code.tests_added` is, additionally, REQUIRED at `report_finalize`: an
+absent value is a named refusal, never a silently missing key.
 
 **Completeness at close.** A valid SHAPE is not the same fact as a COMPLETE
 report: the shipped schema's own `required` lists only prove a key is present, never that its value is
@@ -309,53 +313,148 @@ Whether such a detector is worth building, and what signal would actually discri
 close from a genuinely long dispatch, is undecided; see `docs/decisions/task-close.md` for the reasoning
 behind leaving it open rather than folding it into the impossibility claim above.
 
-**`dispatches[]` entry `timeLogged`/`timeLoggedPending`.** Additive and optional — absent on every entry
-whose window's time has never actually been written to GitLab. `timeLogged` is present ONLY once a
-timelog-writing tool has POSTed an `add_spent_time` entry covering this entry's window, attributed to
-whichever identity actually made that call (ordinarily the entry's own role, signalling its own handoff —
-see the close-time exception below for the one case this is not true), AND durably recorded that fact.
-This is the per-window **idempotency lock**:
-that tool checks it BEFORE every spend call, never after, so a window is never billed twice against
-GitLab's own additive `add_spent_time` (additivity itself is correct and untouched — several rounds of one
-role legitimately sum; what the marker forbids is two POSTs for the SAME window). Shape: `{seconds, at}` —
-`seconds` is the duration actually POSTed (a still-open window's `started`..now, or an earlier closed
-window's own real `started`..`ended` span), `at` is the tool's own clock, stamped the instant this marker
-itself is written — never a caller-supplied timestamp, the same guarantee `started`/`ended` already carry.
+**Per-role time attribution: a role logs its own spent time, under its own identity; a write under the
+closing identity is a marked fallback.** GitLab attributes a timelog to whichever identity actually made
+the `add_spent_time` call — so for GitLab's own time report to show each role's work under that role's own
+account, the role itself has to be the one making the call, not an orchestrator relaying it on the role's
+behalf. The execution role's own end-of-dispatch signal therefore ALSO posts `add_spent_time` for every
+one of its own `dispatches[]` windows not yet accounted for, under its own credential, and reports back
+which window(s) it billed. **The role touches nothing else to do this** — in particular, it never edits
+the report note itself: that note belongs to whichever identity opened it (ordinarily the closing/
+orchestrating identity), and a note may only be edited by its own author. A role's signal is not refused
+or retried over this — it simply never attempts the edit.
 
-A single write after the POST is not enough to guarantee that lock, because it cannot tell "never POSTed"
-apart from "POSTed, only the marker write failed" — both read as unmarked to a later signal, which would
-then re-POST and double-bill. The lock is therefore TWO-PHASE: `timeLoggedPending` (same `{seconds, at}`
-shape) is written BEFORE the POST is ever attempted — a reservation, not proof of a completed POST, whose
-own write failure is fully safe (nothing external has happened yet). Only once that lock durably lands
-does the tool POST, then PROMOTE the lock to `timeLogged` in a SEPARATE, later write. An entry carrying
-`timeLoggedPending` with no `timeLogged` is never re-POSTed by a later signal — it retries ONLY the
-promotion, using the lock's own already-known `seconds`. The one crash instant this cannot resolve: the
-lock lands, the POST itself fails, and the tool's own best-effort revert of that lock ALSO fails — two
-independent failures back to back. A later signal then promotes the lock without ever POSTing again,
-which in this narrow case can record a window as timed that GitLab was never actually billed for. This is
-the deliberate, accepted direction: GitLab's own real total is never inflated by a second POST, only this
-report's own bookkeeping risks reading slightly ahead of it, in a case that needs two failures to reach —
-under-counting GitLab's real total, never silently over-counting it.
+**The label add and the billing call are two separate network requests, and their order is a real,
+load-bearing choice, not an implementation detail.** They cannot be made atomic, so "the label is present"
+never *guarantees* "the time was billed" — that implication only ever holds in ONE direction, chosen by
+which request goes first, never both. The signal marks its own tracker label FIRST, and only THEN attempts
+its own billing call. This is deliberate, and closes a double-bill by construction rather than by
+convention: a retried signal always checks its own label first and, finding it already present, never
+attempts the billing call a second time — so a label PUT that itself fails leaves nothing billed at all,
+and the natural retry (the label still absent) bills exactly once. The opposite order — bill first, label
+second — was tried and rejected: it makes the SAME retry double-bill instead, because a label PUT failing
+*after* a successful bill leaves the caller with no way to learn billing already happened, and the only
+sane response to a failed call is to retry it.
+
+**SUPERSEDED — kept for history, not deleted (see below for the current answer).** Reconciling a signal's
+own history against tracker events (below) therefore has to look strictly further back than the instant
+its own current call began, never at a value derived after its own label lands — otherwise it would
+mistake its own just-added event for an earlier one and corrupt every first-ever signal, not only a
+retried one. This "instant its own current call began" was, for one design generation, a value read from
+the SIGNALLING PROCESS'S OWN clock, compared directly against a timestamp the tracker itself stamped on
+its own event — an unstated, unmeasured assumption that the two clocks agree closely enough (within the
+label request's own round trip) to compare at all, correct only on a deployment where both happen to run
+on the same machine.
+
+**Current answer: no clock comparison, of any kind, at all.** A signal reads its own Task's tracker
+history ONCE, strictly BEFORE it makes its own current label-add request — never after, and never mixed
+with a value derived from either process's own clock. "An earlier signal" then means nothing more than
+"present in the snapshot read before this call changed anything" — a plain set-membership fact, decided
+entirely by which events the tracker's own history already held at read time. This call's own about-to-be
+-added event cannot possibly be in a snapshot taken before it exists, so it is excluded by construction,
+never by a boundary two unsynchronized clocks could straddle the wrong way. The billing call still runs
+strictly AFTER the label lands (the paragraph above, unchanged): reading history first and billing last
+are two different steps and do not conflict — the read supplies data the later billing step consults, it
+performs no mutation of its own and is never itself the operation whose ordering against the label matters.
+
+**The shortfall this ordering accepts, and how it is recovered, rather than lost.** Billing-second means a
+billing call can still fail genuinely — after its own label has already landed. When that happens, the
+signal reports plainly, in its own result, that this window was NOT billed; the identity that owns the
+report note never marks such a window as accounted for. Left there, this would silently defeat the
+reconciliation described below: that window now carries a genuine tracker event inside its own span with
+no successful bill behind it, exactly the shape reconciliation elsewhere reads as proof of an *earlier*
+bill. The fix is a THIRD, distinct marker — neither "billed" nor its plain absence — recording that this
+specific window's own billing attempt was made and genuinely failed. A reconciliation step that finds this
+marker on a window never reads its own tracker event as proof of a prior bill; it treats the window as a
+genuine, still-open shortfall and lets the fallback below recover it, under the closing identity's own
+credential, exactly as it already recovers a window nobody ever attempted to bill at all.
+
+**`dispatches[]` entry `timeLogged`.** Additive and optional — absent on every entry whose window's time
+has never actually been placed on the report as accounted for. Shape: `{seconds, at}` — `seconds` is the
+duration actually billed, `at` is the marking tool's own clock, stamped the instant the marker itself is
+written — never a caller-supplied timestamp, the same guarantee `started`/`ended` already carry. This
+marker is written ONLY by the identity that owns the report note — never by the signalling role itself —
+at the moment it next acts on that role's handoff: the owning identity reads back, from the role's own
+signal, exactly which window(s) were billed and places `timeLogged` for each. **A repeated signal against
+a Task that already carries the requested label sends no redundant call of any kind, so replaying the
+identical signal never double-bills.** That alone is not the whole of repeat-call protection, though — see
+below for the hazard it does NOT cover.
 
 A signal covers not only a role's current open window but every earlier CLOSED window of that same role
-carrying no `timeLogged` marker yet: a dispatch that died mid-round, re-dispatched later, is timed
+never yet marked as accounted for: a dispatch that died mid-round, re-dispatched later, is timed
 retroactively at a LATER signal instead of being left permanently untimed, and only that role's own
-entries are ever candidates — GitLab attributes a timelog to the authenticated caller, so a marker is
-never written for another role's window this way.
+entries are ever candidates — GitLab attributes a timelog to the authenticated caller, so a role never
+bills another role's window this way.
 
-**The one case a role's own later signal can never reach: its LAST dispatch on the Task, with no later
-round ever opened.** There is no later signal to backfill it, ever. Closing the Task is where this is
-finally, mechanically settled: as a side effect of the close itself — never a separate step anyone has to
-remember — every CLOSED window (any role) still carrying no `timeLogged` marker is written and locked the
-same two-phase way, under the closing identity's own PAT rather than the window's own role. GitLab's own
-per-person breakdown is wrong for that one entry as a result — this is a stated, accepted trade, not an
-oversight — while the Task's own TOTAL `timeSpent` becomes correct; the real executing role is never lost,
-it stays on the entry itself and is restated in that timelog's own human-readable summary. **What "time
-spent" measures either way is wall-clock, not effort:** every figure this marker ever records is a
-dispatch window's own `started`..`ended` span — queue time and any parked interval included, never only
-the time actually spent working — so a project reading GitLab's own time-tracking totals off a Task
-should record that definition somewhere a tracker reader meets it, not only where a reader of this code
-would.
+**The hazard a bare "already marked?" check on a CLOSED candidate cannot resolve on its own, and why every
+CLOSED candidate is reconciled against label-event history before being billed.** A window can be closed —
+given a real `ended`, by an ordinary, already-documented mechanism (a status move that opens the next
+round, or an additional round of the same stage) — by something OTHER than the identity that owns the
+report note accepting the role's handoff. When that happens, the window carries no `timeLogged` marker at
+all, yet it may already have been billed: the role's own earlier signal for that very window (an escalated
+question is exactly such a signal — it bills the window while still open, then the window closes later,
+once the escalation is resolved and the round moves on) already posted `add_spent_time` for it. A later
+signal's own candidate list cannot tell that shape apart from the genuinely un-billed one (a dispatch that
+died before ever signalling at all) by the marker alone — both read as "closed, unmarked". The fix: before
+billing an already-CLOSED candidate, check the Task's own label-event history for a prior end-of-dispatch
+signal from this same role landing inside that window's own span, and leave the window **unconfirmed**
+— never billed — when one is found, or when that history cannot be read at all. Only a window with
+no such signal in its own history is genuinely safe to bill. This reconciliation runs in exactly this one
+shape wherever a CLOSED, unmarked candidate is about to be billed — the role's own end-of-dispatch signal
+applies it to its own backfill candidates; the fallback below applies the identical technique a second
+time, independently, for windows that never reach a role-side signal at all before the Task closes. **A
+window carrying the distinct "billing attempt failed" marker (above) is the one exception to this whole
+check:** its own tracker event is known, not merely suspected, to have landed with no successful bill
+behind it, so this reconciliation is skipped for it entirely and it goes straight to billing — treating it
+as "unconfirmed" over a fact already established would only ever repeat the loss the marker exists to
+prevent.
+
+**The identical hazard reaches a STILL-OPEN window too — through ordinary, already-documented behaviour,
+not only through a window that has already closed.** A role that raises an ambiguity and is dispatched
+onward to keep working the SAME stage, without an intervening status move, keeps working under the SAME
+`dispatches[]` entry — nothing closes it, so the entry the role's later, ordinary end-of-dispatch signal
+finds is not merely unmarked, it is the SAME open entry an EARLIER signal already billed once, from its own
+start. Billing a still-open candidate from its own recorded start every time would double it exactly the
+same way a bare "already marked?" check double-bills a closed one — the two are the same hazard wearing two
+different shapes, and both need reconciliation, not only the closed one. The two shapes deliberately do
+NOT take the same answer, though: an open window is never marked unconfirmed the way a closed one is —
+doing so would permanently drop the ENTIRE remaining span of a round genuinely still in progress, and the
+fallback below would never recover it either, since it would see the identical prior signal and treat the
+window as already accounted for. Instead: before billing a still-open candidate, look for the LATEST prior
+end-of-dispatch signal of this same role that already landed at or after this window's own recorded start;
+if one exists, bill only the INCREMENT since that instant, never the window's full span again. **The
+accepted trade, stated plainly:** if that EARLIER post itself had silently failed, billing from its own
+instant forward loses that earlier slice permanently — nothing revisits it, because the evidence this
+reconciliation reads is the signal itself, never the outcome of the post it triggered. This is the same
+conservative direction taken everywhere in this design: never bill a window twice, accept billing one
+narrower than the true span when, and only when, an earlier attempt cannot be confirmed to have failed.
+
+**The fallback: a window whose own role billed it, or never got the chance to, but whose accounting was
+never confirmed by the note's own owner.** The identity that owns the report note is not guaranteed to
+ever act on a given handoff — the process making that decision can die, or a Task's own terminal round can
+close without an intervening acceptance step at all — so a CLOSED window can reach the Task's own close
+still unmarked either way: genuinely never billed by any identity, or billed by its own role with the
+confirmation step simply never having run. These two are told apart, not guessed at, at close time, the
+same way and for the same reason as above: a window whose own label-event history shows the role's
+end-of-dispatch signal already landed inside that window's own span is left **unconfirmed** — its time
+stays honestly unwritten rather than risking a second `add_spent_time` call for a window already billed —
+while a window with no such signal at all is genuinely a confirmed dead end, and is written, under the
+CLOSING identity's own credential, as a marked fallback: the timelog's own human-readable text says
+plainly that this is another role's time, logged here because that role's own accounting was never
+confirmed. This fallback write is itself the one place a TWO-PHASE lock still applies — `timeLoggedPending`
+(the same `{seconds, at}` shape, written BEFORE the `add_spent_time` call, promoted to `timeLogged` only
+after it lands) — because, unlike placing a marker from an already-confirmed fact, this write IS the
+irreversible side effect and needs its own crash protection: an entry left `timeLoggedPending` with no
+`timeLogged` is never re-POSTed by a later close attempt, only the promotion is retried, using the lock's
+own already-known `seconds`. GitLab's own per-person breakdown is wrong for that one fallback entry as a
+result — a stated, accepted trade, not an oversight — while the Task's own TOTAL `timeSpent` still becomes
+correct either way; the real executing role is never lost, it stays on the entry itself. Never guessing
+when neither shape above can be established with confidence is the same direction this whole mechanism
+already takes: an honest gap is preferred over a risked double count. **What "time spent" measures either
+way is wall-clock, not effort:** every figure this marker ever records is a dispatch window's own
+`started`..`ended` span — queue time and any parked interval included, never only the time actually spent
+working — so a project reading GitLab's own time-tracking totals off a Task should record that definition
+somewhere a tracker reader meets it, not only where a reader of this code would.
 
 ## Data Principles
 
@@ -394,13 +493,19 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   * Task branch diff against its merge-base with the default branch → `commits` / `loc_added` /
     `loc_removed` / `modules`, mechanically (added/removed unified-diff line counts, and each changed
     file's own top-level path segment). **`tests_added` ("net-new test methods, a mechanical count off
-    the diff") is deliberately left unmined** — no portable, mechanical definition of "test method"
+    the diff") is deliberately never mined** — no portable, mechanical definition of "test method"
     exists across every stack this schema serves (a project whose own test files are single hand-rolled
     scripts, never a suite of discrete methods, has no such unit to count at all); inventing a
     per-project heuristic here would be exactly the guessed fact this file's own "never guessed"
-    sentence above forbids. A project that DOES have a mechanical definition for its own stack records
-    it via `report_correct_mined_fields` after finalize, the same path any other mined-field correction
-    uses.
+    sentence above forbids. It IS, however, a caller-authored fact `report_finalize` REQUIRES at finalize
+    time (`tools/lib/report-schema.cjs`'s `AUTHORED_SUBFIELDS` declaration): an absent value is a named
+    refusal, never a silently missing key, because "nobody counted" is no longer a representable
+    state — the caller counts the test methods the diff adds and passes that number, or passes `0` when
+    the project has none. **Which counting rule to apply is a per-project fact, never a portable one** —
+    each consumer records its own rule in its own `project_patterns.md` (agent-core's own rule, always
+    `0`, lives in `.claude/skills/architect/project_patterns.md`). `report_correct_mined_fields` remains
+    the path for fixing an already-finalized report's `tests_added` after the fact — this stays
+    unchanged.
   * Task's `resource_label_events` (status-change timestamps) → `route`, `stage_seconds` and
     `awaiting_answer` parks/`seconds`. A FULLY ELAPSED status segment (a label `add` paired with a
     later `remove` of the same name) contributes its measured span. **`timing.closed`, and the Task's
@@ -716,8 +821,10 @@ the only writer.
   from a Task that genuinely had nothing to mine). The fix is not merely "make the argument required": an
   empty object is exactly as silent as an omitted one, so it is refused the same way. `report_finalize`
   mines route/timing/review/qa/pipelines/code itself, from GitLab, on every call — a caller still passes
-  the mined-field object either way (only `review.cap`/`qa.cap` are actually honoured; every other value
-  is validated then discarded), and an omitted or empty answer is never treated as "nothing to report".
+  the mined-field object either way (only the sub-fields `AUTHORED_SUBFIELDS` declares —
+  `review.cap`/`qa.cap`/`code.tests_added` — are actually honoured; every other value is validated then
+  discarded, and `code.tests_added` is additionally REQUIRED, named refusal on absence), and an omitted
+  or empty answer is never treated as "nothing to report".
   `timing` in particular is minable from `resource_label_events`, which exist for every Task, including a
   pure tracker chore never dispatched to an execution role and with no branch ever grown — so there is no
   longer a Task this argument can honestly declare has nothing to mine, and no sentinel value stands in

@@ -31,8 +31,12 @@ Provisioned by `tooling/provision-tracker.sh` unless noted.
 * `kind::` — `chore` (used), `feature` (provisioned, unused so far), `bug` (used, #110).
   `kind::constraint` was deleted from project `3` (Task #171, the minimal-mandatory-set decision).
 * `issue::` — `backlog`, `planned`, `resolved`.
-* `status::` — used: `backlog`, `planning`, `impl`, `review`, `awaiting-answer`. Exist on the instance,
-  unused here: `status::tests`, `status::verify` (QA is not dispatched — `workflow_overrides.md` §11).
+* `status::` — used: `backlog`, `ready`, `impl`, `review`, `awaiting-answer` — `status::ready` is a
+  mandatory stop on this project's actual route (`backlog → ready → impl → review`,
+  `workflow_overrides.md` §3), an earlier omission here despite every Task passing through it. Exist on
+  the instance, unused here: `status::planning` (reachable from `status::backlog` per the engine's own
+  graph, but not part of this project's actual route — `workflow_overrides.md` §3), `status::tests`,
+  `status::verify` (QA is not dispatched — `workflow_overrides.md` §11).
 * Signalling — used: `handoff::done`, `review::approved`, `blocked`, `follow-up` (id `109`, colour
   `#F39C12`, description matching `provision-tracker.sh`; marks a work item created mid-run as a loose
   end, `workflow.md` §7). Unused: `qa::passed` (same QA reason). `handoff::answered` (#341) — the
@@ -1391,7 +1395,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

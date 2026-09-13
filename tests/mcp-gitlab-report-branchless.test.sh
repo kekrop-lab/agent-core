@@ -309,7 +309,10 @@ function listen() {
   });
 }
 
-const ZERO_CODE = { commits: 0, files_changed: 0, loc_added: 0, loc_removed: 0, modules: [], loc_unmeasured_reason: null };
+// tests_added: 0 -- agent-core Issue #606 / Task #607: now REQUIRED at
+// report_finalize, so every fixture's own "fields" argument below supplies
+// it and this expected shape carries it too.
+const ZERO_CODE = { commits: 0, files_changed: 0, loc_added: 0, loc_removed: 0, modules: [], loc_unmeasured_reason: null, tests_added: 0 };
 
 async function main() {
   const port = await listen();
@@ -343,7 +346,7 @@ async function main() {
     mr: null,
     adoptionEntryText: 'no adoption entry: pure tracker decision, no branch was ever created',
     followUpsText: 'no follow-ups',
-    fields: { route: ['status::impl'] },
+    fields: { route: ['status::impl'], code: { tests_added: 0 } },
     outcome: { value: 'no-change' },
   });
   assertTrue('case2-finalize-ok', finalize1.isError === false, JSON.stringify(finalize1));
@@ -421,7 +424,7 @@ async function main() {
     mr: null,
     adoptionEntryText: 'no adoption entry: pure tracker decision, no branch was ever created',
     followUpsText: 'no follow-ups',
-    fields: { route: ['status::impl'] },
+    fields: { route: ['status::impl'], code: { tests_added: 0 } },
     outcome: { value: 'no-change' },
   });
   assertTrue('case5-finalize-after-repair-ok', finalize2.isError === false, JSON.stringify(finalize2));
@@ -470,7 +473,7 @@ async function main() {
     mr: TASK4_MR,
     adoptionEntryText: 'shipped a real change on a real branch',
     followUpsText: 'no follow-ups',
-    fields: { route: ['status::impl'] },
+    fields: { route: ['status::impl'], code: { tests_added: 0 } },
   });
   assertTrue('case7-setup-finalize-ok', finalize4.isError === false, JSON.stringify(finalize4));
   const finalize4Report = JSON.parse(finalize4.content[0].text).report;
@@ -511,7 +514,7 @@ async function main() {
     mr: null,
     adoptionEntryText: 'no adoption entry: pure tracker decision, no branch was ever created',
     followUpsText: 'no follow-ups',
-    fields: { route: ['status::impl'] },
+    fields: { route: ['status::impl'], code: { tests_added: 0 } },
     outcome: { value: 'no-change' },
   });
   assertTrue('case8-setup-finalize-ok', finalize5.isError === false, JSON.stringify(finalize5));
