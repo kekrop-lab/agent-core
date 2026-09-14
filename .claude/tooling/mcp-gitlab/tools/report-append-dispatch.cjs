@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
 /*
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
@@ -68,26 +68,39 @@ const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs')
 // report comment — resolveTokenSplit only ever fills an already-null entry's
 // token fields in place.
 const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+// agent-core Task #613: session_id is server-derived, never caller input —
+// see session-id.cjs's own header. The handler still surfaces the derived
+// value's own warning (an unavailable CLAUDE_CODE_SESSION_ID) in the result,
+// so the gap is visible immediately rather than discovered later while
+// debugging why the close-time token-split resolver fell through.
+const { deriveSessionId } = require('./lib/session-id.cjs');
 
 module.exports = {
   name: 'report_append_dispatch',
   description:
     'Appends one dispatches[] entry (role, kind, model family+id, agent_id, session_id, token split) to a ' +
-    'Task\'s open report. "agent_id"/"session_id" (agent-core Task #551) are REQUIRED, not merely accepted ' +
-    '— the dispatch\'s own agent id (as the spawn/resume call returned it) and the orchestrating session\'s ' +
-    'own id, recorded together so report_finalize\'s resolver can join this entry straight to its own local ' +
-    'dispatch-token-journal/transcript history by key, instead of reconstructing the join from the dispatch ' +
-    'label (Issue #537). Additive and optional on the DOCUMENT — a report finalized before this field ' +
-    'existed carries neither at all — but mandatory on THIS call: an omitted or empty agent_id/session_id ' +
-    'is refused, naming which one. The window\'s "started" is stamped by THIS SERVER, from its own clock, ' +
-    'the instant this call is ' +
+    'Task\'s open report. "agent_id" (agent-core Task #551) is REQUIRED, not merely accepted — the ' +
+    'dispatch\'s own agent id, exactly as the spawn/resume call returned it — so report_finalize\'s resolver ' +
+    'can join this entry straight to its own local dispatch-token-journal/transcript history by key, instead ' +
+    'of reconstructing the join from the dispatch label (Issue #537). Additive and optional on the DOCUMENT ' +
+    '— a report finalized before this field existed carries none at all — but mandatory on THIS call: an ' +
+    'omitted or empty agent_id is refused. "session_id" is NO LONGER caller input at all (agent-core Task ' +
+    '#613, superseding #551\'s design): this SERVER derives it itself, from its own ' +
+    '`CLAUDE_CODE_SESSION_ID` process environment variable, never from a value a caller types by hand — a ' +
+    'harness-shaped id an orchestrator typed by hand silently broke the close-time resolver\'s agent-scoped ' +
+    'steps (#612). A caller-supplied "session_id" is still accepted on the wire (never refused — a hard ' +
+    'refusal would break the very next dispatch in a repository whose vendored instructions have not caught ' +
+    'up to this change yet) but is always IGNORED, never persisted. When the environment variable is ' +
+    'genuinely absent/empty, the persisted entry carries "session_id": null and this call\'s own result ' +
+    'carries a named "sessionIdWarning" string — never an invented value, never a refusal. The window\'s ' +
+    '"started" is stamped by THIS SERVER, from its own clock, the instant this call is ' +
     'handled — it is never accepted as caller input (#349); the window always starts OPEN ("ended" is ' +
     'always persisted null at append time) and report_patch_dispatch closes it later, also from the ' +
     'server\'s own clock. The token split may be omitted/null at append time — measured after the fact and ' +
     'merged in later via report_patch_dispatch. Refuses an unrecognized model family, a partial token ' +
     'split, a tokens value that does not equal input+output+cache_read+cache_write, a cache_write_1h ' +
-    'greater than cache_write, a missing/empty agent_id or session_id, or an entry carrying any key other ' +
-    'than role/kind/model/agent_id/session_id plus the six token-split fields — in particular, a "started" ' +
+    'greater than cache_write, a missing/empty agent_id, or an entry carrying any key other than ' +
+    'role/kind/model/agent_id/session_id plus the six token-split fields — in particular, a "started" ' +
     'or "ended" key on the entry is refused outright as an unrecognized/forbidden key: neither may ever be ' +
     'supplied by a caller, by design. Before appending, auto-closes any OTHER dispatches[] entry whose window ' +
     'is still open (agent-core Task #558, absorbing #555) — from this server\'s own clock, marked ' +
@@ -118,12 +131,18 @@ module.exports = {
             // actually read is exactly {family, id} — see report-schema.cjs.
             additionalProperties: false,
           },
-          // #551: the dispatch's own agent id and the orchestrating
-          // session's own id — REQUIRED (see this tool's own description
-          // above for why), never merely accepted. Additive/optional on the
-          // persisted DOCUMENT (a pre-#551 report carries neither), but this
-          // call itself refuses an omitted or empty value for either.
+          // #551: the dispatch's own agent id — REQUIRED (see this tool's
+          // own description above for why), never merely accepted.
+          // Additive/optional on the persisted DOCUMENT (a pre-#551 report
+          // carries none), but this call itself refuses an omitted or empty
+          // value.
           agent_id: { type: 'string' },
+          // #613: NO LONGER in `required` below — this server derives the
+          // persisted value itself (session-id.cjs) and IGNORES whatever a
+          // caller supplies here. Kept as an accepted property (never
+          // removed outright) purely so a caller that still passes one is
+          // never refused for an unrecognized key — see this tool's own
+          // description above for the full decision record.
           session_id: { type: 'string' },
           // Flat, directly on the dispatch entry — never nested under a
           // `tokens` sub-object — matching core/task-close.md's Schema Core
@@ -141,11 +160,14 @@ module.exports = {
           // optional property) would put the ability back within reach; see
           // report-schema.cjs's nowIso() for the full decision record.
         },
-        required: ['role', 'kind', 'model', 'agent_id', 'session_id'],
-        // #304/#349/#551: reconciled with report-schema.cjs's own
+        // #613: "session_id" deliberately NOT in this list any more — see
+        // its own property comment above and this tool's own description.
+        required: ['role', 'kind', 'model', 'agent_id'],
+        // #304/#349/#551/#613: reconciled with report-schema.cjs's own
         // DISPATCH_ENTRY_INPUT_FIELDS (`role`/`kind`/`model`/`agent_id`/
         // `session_id` plus the six token-split fields, exactly the property
-        // set above).
+        // set above) — `session_id` stays a recognized PROPERTY there too,
+        // just never required or read for its own value.
         // `server.cjs` DOES validate every "tools/call" request's arguments
         // against this inputSchema, unconditionally, before the handler ever
         // runs (#304 — see server.cjs's own header) — this
@@ -197,6 +219,12 @@ module.exports = {
     // auto-assigned last-writer-wins in this function's own hands.
     report.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, entry)]);
 
+    // agent-core Task #613: surfaced ONCE more, here, purely for the
+    // caller-visible warning — buildDispatchEntry above already derived and
+    // persisted the same value; deriveSessionId() is a cheap process.env
+    // read, never a second source of truth to reconcile against.
+    const sessionIdWarning = deriveSessionId().warning;
+
     // agent-core Task #602: sweep every all-null dispatches[] entry that
     // has since become resolvable (a new local journal line or transcript
     // this call's own dispatch declaration did not itself produce) — see
@@ -230,7 +258,15 @@ module.exports = {
     // same transparency report_finalize's own "zeroedSeqs" already gives.
     // tokenSplitResolvedSeqs (agent-core Task #602): the seq(s) the sweep
     // above just filled in, [] when none — the same "automatic but never
-    // silent" transparency.
-    return okResult({ noteId: found.note.id, report, closedSeqs, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs });
+    // silent" transparency. sessionIdWarning (agent-core Task #613): null
+    // when this server derived a real value, otherwise the named reason
+    // session_id persisted as null on the entry this call just appended.
+    return okResult({
+      noteId: found.note.id,
+      report,
+      closedSeqs,
+      tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
+      sessionIdWarning,
+    });
   }),
 };

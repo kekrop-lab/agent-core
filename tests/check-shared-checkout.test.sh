@@ -15,6 +15,21 @@
 # one actually catches it, per the Task's own "measure it, do not just read
 # the docs" instruction — never merely asserted to look correct.
 #
+# EXTENDED (#617, half 2 of Issue #615): the script no longer counts a
+# registered linked worktree of this same repository as dirt, resolved live
+# against `git worktree list --porcelain` — never a hardcoded
+# `.claude/worktrees/` path-prefix ignore, which would silently wave through
+# real dirt sitting under that same prefix. Every worktree case below builds
+# a REAL worktree with `git worktree add` in a throwaway repository, never a
+# faked `git worktree list` output — including the explicit regression case
+# (an ordinary untracked directory under the same prefix that is NOT itself
+# a registered worktree) this Task exists to keep failing, and (MR !662
+# review round 1) the SIBLING-DIRT case — a registered worktree and an
+# unrelated untracked sibling collapsing under plain `git status
+# --porcelain` into a single line, which an ancestor/prefix match would
+# have dropped wholesale, reopening the identical hole through the
+# collapsing mechanic instead of a hardcoded string.
+#
 # Usage: sh tests/check-shared-checkout.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -158,8 +173,116 @@ if out=$(sh "$SCRIPT" main "$r6" 2>&1); then
   fail "custom-default-branch/main-mismatch: expected non-zero exit for a checkout on 'master' checked against default 'main', got success: $out"
 fi
 
+# ---------------------------------------------------------------------------
+# Case (#617): a REAL, REGISTERED linked worktree, unignored, is not dirt.
+# `git status --porcelain` collapses it to a single untracked-directory
+# entry (git stops descending at the nested `.git` a linked worktree
+# carries); the script must recognize that entry as a registered worktree
+# via `git worktree list --porcelain`, not fail on it.
+# ---------------------------------------------------------------------------
+r7=$(new_repo repo-worktree-ok)
+git -C "$r7" worktree add -q -b agent-wt1 .claude/worktrees/agent-1
+if ! out=$(sh "$SCRIPT" main "$r7" 2>&1); then
+  fail "worktree-registered-unignored: expected success (a registered linked worktree is not dirt), got failure: $out"
+fi
+case "$out" in
+  OK:*) ;;
+  *) fail "worktree-registered-unignored: expected an 'OK:' line, got: $out" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Case (#617) — THE REGRESSION CASE THIS TASK EXISTS TO PREVENT: an ordinary
+# untracked directory that merely sits under the SAME path prefix a
+# registered worktree would use, but is NOT itself named by
+# `git worktree list --porcelain`. A blanket `.claude/worktrees/` prefix
+# ignore would wave this through; the script must still fail it.
+# ---------------------------------------------------------------------------
+r8=$(new_repo repo-worktree-prefix-regression)
+mkdir -p "$r8/.claude/worktrees/not-a-worktree"
+echo "not a worktree" > "$r8/.claude/worktrees/not-a-worktree/f.txt"
+if out=$(sh "$SCRIPT" main "$r8" 2>&1); then
+  fail "worktree-prefix-regression: expected non-zero exit (an untracked directory under the worktrees path prefix that git-worktree-list does NOT register must still fail), got success: $out"
+fi
+case "$out" in
+  *ERROR*) ;;
+  *) fail "worktree-prefix-regression: expected an ERROR line, got: $out" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Case (#617): a genuinely dirty TRACKED file alongside a live, registered
+# worktree — the worktree entry is dropped, but the tracked dirt must still
+# be reported, and the message must name the offending file.
+# ---------------------------------------------------------------------------
+r9=$(new_repo repo-worktree-plus-dirty-tracked)
+git -C "$r9" worktree add -q -b agent-wt2 .claude/worktrees/agent-2
+printf 'one\n' > "$r9/tracked.txt"
+git -C "$r9" add tracked.txt
+git -C "$r9" -c user.name=t -c user.email=t@example.com commit -q -m addtracked
+printf 'two\n' >> "$r9/tracked.txt"
+if out=$(sh "$SCRIPT" main "$r9" 2>&1); then
+  fail "worktree-plus-dirty-tracked-file: expected non-zero exit, got success: $out"
+fi
+case "$out" in
+  *ERROR*tracked.txt*) ;;
+  *) fail "worktree-plus-dirty-tracked-file: expected the error to name the dirty tracked file, got: $out" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Case (#617): the worktree path already ignored via `.git/info/exclude` —
+# the pre-existing, `.gitignore`-dependent path must still work exactly as
+# before (the `??` entry never even appears, so the filter is a no-op).
+# ---------------------------------------------------------------------------
+r10=$(new_repo repo-worktree-ignored-via-exclude)
+printf '.claude/worktrees/\n' >> "$r10/.git/info/exclude"
+git -C "$r10" worktree add -q -b agent-wt3 .claude/worktrees/agent-3
+if ! out=$(sh "$SCRIPT" main "$r10" 2>&1); then
+  fail "worktree-ignored-via-exclude: expected success, got failure: $out"
+fi
+case "$out" in
+  OK:*) ;;
+  *) fail "worktree-ignored-via-exclude: expected an 'OK:' line, got: $out" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Case (#617): a registered worktree present AND the checkout itself on the
+# wrong branch — the branch leg (checked first, untouched by this Task)
+# must still fire, never masked by the worktree-filtering added here.
+# ---------------------------------------------------------------------------
+r11=$(new_repo repo-worktree-plus-wrong-branch)
+git -C "$r11" worktree add -q -b agent-wt4 .claude/worktrees/agent-4
+git -C "$r11" checkout -q -b feature-branch
+if out=$(sh "$SCRIPT" main "$r11" 2>&1); then
+  fail "worktree-plus-wrong-branch: expected non-zero exit, got success: $out"
+fi
+case "$out" in
+  *ERROR*feature-branch*) ;;
+  *) fail "worktree-plus-wrong-branch: expected the error to name the offending branch (branch leg checked before cleanliness), got: $out" ;;
+esac
+
+# ---------------------------------------------------------------------------
+# Case (#617, MR !662 review round 1) — THE SIBLING-DIRT REGRESSION: a
+# registered worktree AND an unrelated, never-registered sibling directory
+# collapse under `git status --porcelain` (default mode) to a SINGLE
+# `?? .claude/worktrees/` line. An ancestor/prefix match against that one
+# collapsed line would drop it wholesale, silently swallowing the sibling
+# dirt too — reconstructing the exact `.claude/worktrees/` prefix-ignore
+# this Task forbids, through collapsing rather than a hardcoded string. The
+# script must still fail, and must still name the sibling directory.
+# ---------------------------------------------------------------------------
+r12=$(new_repo repo-worktree-plus-sibling-dirt)
+git -C "$r12" worktree add -q -b agent-wt5 .claude/worktrees/agent-5
+mkdir -p "$r12/.claude/worktrees/evil-leak"
+echo "sibling dirt, never a registered worktree" > "$r12/.claude/worktrees/evil-leak/leak.txt"
+if out=$(sh "$SCRIPT" main "$r12" 2>&1); then
+  fail "worktree-plus-sibling-dirt: expected non-zero exit (an unrelated sibling directory under the same collapsed parent as a registered worktree must still fail), got success: $out"
+fi
+case "$out" in
+  *ERROR*evil-leak*) ;;
+  *) fail "worktree-plus-sibling-dirt: expected the error to name the sibling directory/file, got: $out" ;;
+esac
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: all check-shared-checkout.sh cases passed (usage, non-checkout, clean-on-default, clean-on-foreign-branch [the reproduced #489 regression], dirty-on-default, dirty-on-foreign-branch, detached HEAD, custom default-branch argument)"
+echo "OK: all check-shared-checkout.sh cases passed (usage, non-checkout, clean-on-default, clean-on-foreign-branch [the reproduced #489 regression], dirty-on-default, dirty-on-foreign-branch, detached HEAD, custom default-branch argument, registered-worktree-unignored, untracked-dir-under-worktree-prefix-not-registered [the #617 regression], worktree-plus-dirty-tracked-file, worktree-ignored-via-exclude, worktree-plus-wrong-branch, worktree-plus-sibling-dirt [the review-round-1 collapsed-parent regression])"

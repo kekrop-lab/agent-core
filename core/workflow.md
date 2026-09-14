@@ -1057,7 +1057,8 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   * **The shared-checkout check: branch as well as cleanliness — and it never fully retires, confirmed
     isolation or not (correcting this bullet's own former reasoning).** The check is
     two tests against the shared main checkout, not one: its current branch must be the repository's own
-    default branch, AND `git status --porcelain` must report nothing — `tooling/check-shared-checkout.sh`
+    default branch, AND `git status --porcelain --untracked-files=all` must report nothing beyond a
+    registered linked worktree of this same repository — `tooling/check-shared-checkout.sh`
     (Classified agent-facing) runs both and reports the first that fails, run from the main
     checkout's own root (never a linked worktree's). **The branch half exists because the
     cleanliness-only check missed the very incident that named it:** a resumed sub-session whose

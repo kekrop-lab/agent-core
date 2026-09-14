@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
 // remine-report-fields.cjs — re-mines route/timing/pipelines/code back into
 // an ALREADY-FINALIZED kekrop-task-report/1 report, for an explicitly named
 // list of Task iids, when GitLab itself still carries what report_finalize

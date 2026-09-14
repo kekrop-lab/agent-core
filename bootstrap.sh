@@ -65,7 +65,11 @@
 #      update in place when present, a consumer's own rules above and/or below
 #      the block survive byte-for-byte, never renormalized (see
 #      wire_gitattributes() for the exact content and the *.bat-line
-#      per-target measurement).
+#      per-target measurement). A THIRD agent-core MANAGED BLOCK, same
+#      discipline again, seeds <target>/.gitignore with `.claude/worktrees/`
+#      (Task #616, Issue #615: the Claude Code harness materializes one linked
+#      git worktree per dispatched sub-session there, throwaway per-checkout
+#      state that must never be committed — see wire_gitignore()).
 #      The main managed block: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
@@ -615,6 +619,14 @@ CI_END="# <<< agent-core managed block (bootstrap.sh) <<<"
 GITATTR_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
 GITATTR_END="# <<< agent-core managed block (bootstrap.sh) <<<"
 
+# The same convention again, a THIRD file (Task #616, Issue #615 half 1): the
+# markers delimiting the agent-core managed block in the consumer's
+# .gitignore. `.gitignore` syntax uses the identical `#`-comment form, so the
+# exact same marker text still works unchanged there. One mechanism
+# (strip_managed_block(), wire_gitignore() below), never a third one.
+GITIGNORE_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
+GITIGNORE_END="# <<< agent-core managed block (bootstrap.sh) <<<"
+
 # Strips the marker-delimited managed block — delimited by $2 (begin marker) /
 # $3 (end marker) — out of $1 (a file that may not exist yet), writing what
 # remains to $4. Shared by every marker-delimited block this script manages
@@ -734,6 +746,28 @@ preflight_gitattributes() {
 }
 
 preflight_gitattributes
+
+# Same "refuse to guess" half-deleted-block check as preflight_tooling()/
+# preflight_gitattributes() above, mirrored a third time for .gitignore's own
+# managed block (Task #616, rework round 1 — the Reviewer's own Major
+# finding on MR !661: wire_gitignore() reuses strip_managed_block() and is
+# exposed to the identical half-deleted-block hazard, but nothing preflighted
+# it). No job-name-collision leg here either — same reasoning as
+# preflight_gitattributes().
+preflight_gitignore() {
+  local gitignore_abs="$TARGET/.gitignore"
+
+  if [ -f "$gitignore_abs" ]; then
+    if tr -d '\r' < "$gitignore_abs" | grep -Fxq "$GITIGNORE_BEGIN" \
+       && ! tr -d '\r' < "$gitignore_abs" | grep -Fxq "$GITIGNORE_END"; then
+      echo "ERROR: $gitignore_abs has the agent-core begin marker but no end marker;" >&2
+      echo "       restore or remove the block by hand, then re-run." >&2
+      exit 1
+    fi
+  fi
+}
+
+preflight_gitignore
 
 git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
   || { echo "ERROR: tag '$TAG' not found in $SOURCE_REPO" >&2; exit 1; }
@@ -1846,6 +1880,77 @@ wire_gitattributes() {
   rm -f "$remainder" "$new_file"
 }
 
+# Consumer wiring for .gitignore (Task #616, Issue #615 half 1) — the same
+# marker-delimited, insert-or-update-in-place discipline wire_gitattributes()
+# above already established, reused here via strip_managed_block() rather
+# than reinvented: a third managed-block file, deliberately never a third
+# mechanism.
+#
+# The one property that matters more than the block's own content: a
+# consumer's own .gitignore entries, above and/or below the managed block,
+# survive byte-for-byte. This function never reads, interprets or reorders
+# consumer content — it only strips ITS OWN previously-written block out (by
+# marker, not by guessing at content) and re-appends a freshly generated one,
+# exactly like wire_gitattributes() does for .gitattributes.
+#
+# Block content: `.claude/worktrees/` — the Claude Code harness materializes
+# one linked git worktree there per dispatched sub-session, under
+# `isolation: "worktree"` (workflow.md §11's isolation default; see
+# field-notes.md §7 for the underlying mechanics). That directory is
+# per-checkout, throwaway sub-session state and must never be committed; Issue
+# #615 measured that, absent a tracked .gitignore entry, the only thing
+# keeping it out of a consumer's own `git add`/status is `.git/info/exclude`
+# — written by the harness itself, per-checkout, untracked, and therefore
+# absent from a fresh clone and from CI (the exact gap
+# tooling/check-shared-checkout.sh, Issue #615's other half, measures).
+wire_gitignore() {
+  local gitignore_abs="$TARGET/.gitignore"
+  local remainder new_file
+
+  remainder="$(mktemp)"
+  new_file="$(mktemp)"
+
+  strip_managed_block "$gitignore_abs" "$GITIGNORE_BEGIN" "$GITIGNORE_END" "$remainder"
+
+  {
+    if [ -s "$remainder" ]; then
+      # Consumer content first, with trailing blank lines collapsed away so
+      # the spacing before the block is identical on every run — the same
+      # normalization wire_gitattributes() applies to its own remainder.
+      #
+      # -v BINMODE=3: the identical Windows Git-Bash gawk PC-port
+      # text-translation hazard wire_gitattributes()'s own equivalent pass
+      # carries the fix for (see that function's own header) — a second,
+      # independent awk invocation reading foreign content, not something the
+      # strip_managed_block() fix above already covers on its own.
+      awk -v BINMODE=3 '
+        /^[[:space:]]*$/ { pending++; next }
+        { while (pending > 0) { print ""; pending-- } print }
+      ' "$remainder"
+      echo ""
+    fi
+    echo "$GITIGNORE_BEGIN"
+    echo "# Regenerated by agent-core's bootstrap.sh on every sync of the \`tooling\`"
+    echo "# layer (currently agent-core@$TAG). Anything written INSIDE this block is"
+    echo "# lost on the next sync — keep your own entries outside it."
+    echo "#"
+    echo "# Materialized by the Claude Code harness itself, never this project: one"
+    echo "# linked git worktree per dispatched sub-session, under isolation:"
+    echo "# \"worktree\" (workflow.md §11's isolation default). Per-checkout,"
+    echo "# throwaway sub-session working state — never committed."
+    echo ".claude/worktrees/"
+    echo "$GITIGNORE_END"
+  } > "$new_file"
+
+  if [ -f "$gitignore_abs" ] && cmp -s "$new_file" "$gitignore_abs"; then
+    echo "gitignore wiring: .gitignore already up to date (unchanged)"
+  else
+    cp "$new_file" "$gitignore_abs"
+    echo "gitignore wiring: managed block written to .gitignore"
+  fi
+  rm -f "$remainder" "$new_file"
+}
+
 wire_settings_json() {
   local settings_abs="$TARGET/.claude/settings.json"
   local merge_js
@@ -2744,6 +2849,7 @@ NODE_EOF
 
 wire_gitlab_ci
 wire_gitattributes
+wire_gitignore
 wire_settings_json
 
 # ---------------------------------------------------------------------------

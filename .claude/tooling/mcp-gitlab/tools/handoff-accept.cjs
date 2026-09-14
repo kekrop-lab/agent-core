@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-accept.cjs — `handoff_accept` (#253). The Architect's
  * coupled handoff-acceptance act (workflow.md §3): "Acting on a handoff is
@@ -373,6 +373,10 @@ module.exports = {
       // result below can echo back what the round-open's own sweep
       // resolved, whether or not this acceptance actually opened a round.
       let tokenSplitResolvedSeqs = [];
+      // agent-core Task #613: null unless this acceptance actually opens a
+      // real dispatch AND this server's own CLAUDE_CODE_SESSION_ID was
+      // unavailable — echoed back the same "automatic but never silent" way.
+      let sessionIdWarning = null;
       if (policy.isDispatchableTaskStatus('task', a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) {
@@ -398,6 +402,7 @@ module.exports = {
         // dispatches[]'s all-null entries as part of this SAME persist —
         // see tools/lib/token-split-resolve.cjs's own header.
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
+        sessionIdWarning = openResult.sessionIdWarning || null;
       }
 
       // ---- Assignee derivation (#566 — see tools/lib/assignee.cjs's own
@@ -443,6 +448,7 @@ module.exports = {
         handoffAccepted: true,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
+        sessionIdWarning,
         timeLogMarking,
       });
     });

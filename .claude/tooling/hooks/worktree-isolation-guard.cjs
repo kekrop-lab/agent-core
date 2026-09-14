@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
 /*
  * worktree-isolation-guard — WITHDRAWN (Task #465). Originally a `PreToolUse`
  * hook on the Bash tool (Task #356) denying a dispatched execution role's own

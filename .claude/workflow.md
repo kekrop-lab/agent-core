@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -1025,7 +1025,8 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   prompt can carry the MR iid. **A round's boundaries are its status transitions:**
   entering a dispatchable stage is **mechanically impossible** without declaring, in the SAME
   `status_transition`/`handoff_accept` call, either who is being dispatched (role, `kind`, model, the
-  `agent_id`/`session_id` the spawn/resume call returned) or an explicit reason nobody is — and impossible
+  `agent_id` the spawn/resume call returned — `session_id` is derived by the MCP server itself, never
+  supplied here) or an explicit reason nobody is — and impossible
   at all unless the Task already carries an open report (`report_open` first). The declaring call opens
   the round on the report itself, auto-closing whatever the previous round left open, before the status
   label ever moves — forgetting the declaration is no longer possible, and the legitimate

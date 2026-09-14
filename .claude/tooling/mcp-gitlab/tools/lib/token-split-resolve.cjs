@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-resolve.cjs — `report_finalize`'s own token-split
  * resolution (Task #540, the consuming half of Issue #537's SETTLED
@@ -86,6 +86,90 @@
  *      → this module NEVER refuses; it reports back that the dispatch
  *      stayed unmeasured, and `report-finalize.cjs` writes the
  *      machine-readable reason itself (`tools/lib/token-split-reason.cjs`).
+ *
+ * THE INVARIANT EVERY STEP ABOVE MUST HOLD (Task #612, stated once here so
+ * it binds the whole module, not merely whichever step's own comment a
+ * reader happens to be in): an entry this module cannot measure FROM ITS
+ * OWN DATA stays `null` and takes the ordinary `tokensUnavailable` route at
+ * `report_finalize` time — it is NEVER given another entry's numbers, not
+ * even as a plausible-looking placeholder. Step 1's own former violation of
+ * this (see "STEP 1 REUSED AN ALREADY-SPENT JOURNAL LINE ACROSS SEPARATE
+ * SWEEPS" below) is the defect Task #612 closes.
+ *
+ * A SESSION_ID THIS SERVER COULD NOT DERIVE MUST NEVER WIDEN STEP 0/0.5's
+ * OWN SEARCH (agent-core Task #613, corrected across two rework rounds —
+ * `core/task-close.md`'s own "Recorded live" bullet has the write-side
+ * decision record; this paragraph states the FINAL, narrower shape, not the
+ * rework round 1 attempt that shipped first and was itself found too broad).
+ * Before Task #613, `session_id` was REQUIRED, non-empty, caller input at
+ * append time — so a `dispatches[]` entry with a recorded `agent_id` NEVER
+ * carried a `null` `session_id` in practice; the "null scans every session
+ * file" branch in `transcriptPathsForAgent()` below existed only for the
+ * THEORETICAL pre-#551 "this pair of fields never existed at all" shape,
+ * which in practice never reaches it anyway (an entry with no `agent_id`
+ * never enters `agentGroups`/`remainingAgentGroups` below to begin with —
+ * see each map's own construction). Task #613 made that theoretical
+ * combination real: the MCP server now derives `session_id` itself and
+ * persists an honest `null` (`report-schema.cjs`'s `buildDispatchEntry`)
+ * whenever its own `CLAUDE_CODE_SESSION_ID` is genuinely unavailable — and
+ * an `agent_id`-carrying entry with a genuinely unavailable `session_id` is
+ * exactly the shape that DID start reaching `transcriptPathsForAgent()`'s
+ * own permissive "scan everything" branch, which is MORE permissive than
+ * the real-but-mismatched string this repository's own
+ * `tests/mcp-gitlab-report-token-split-cross-entry-copy.test.sh` already
+ * proves Step 0/0.5 must safely MISS on (a harness-shaped session_id naming
+ * no local session at all, #612's own finding) — the regression rework
+ * round 1 fixed: a two-round agent's own seq 1 silently absorbed seq 2's
+ * tokens too, because the broad scan found ONE local transcript file (this
+ * machine's own, real session) and happily time-windowed every round of
+ * that agent against it.
+ *
+ * REWORK ROUND 1's OWN FIX WAS ITSELF TOO BROAD (Reviewer-caught, Case 11
+ * of `tests/mcp-gitlab-report-token-split-refusal.test.sh`, a PRE-EXISTING,
+ * unmodified test that predates Task #613 entirely). That round's answer —
+ * skip Step 0/0.5's agent-scoped grouping ENTIRELY for any marked entry —
+ * threw away a real, precise, SAFE match: `journalEntriesForAgent()` below
+ * carries none of `transcriptPathsForAgent()`'s own risk, because a
+ * `null`/absent `sessionId` there only ever matches a JOURNAL LINE whose
+ * own recorded `session_id` field is ALSO `null`/absent — a per-line fact
+ * read directly off already-parsed JSON, never a directory/filesystem scan
+ * — so it stays exactly as precise for a marked entry as for any other.
+ * Skipping Step 0 outright for a marked entry fell through to Step 1's
+ * role/task join instead, which is capable of landing on the WRONG
+ * dispatch entirely when a same-role decoy exists for the same Task — Case
+ * 11's own fixture — reproducing the identical "a silently wrong answer,
+ * not a safe defer" failure shape rework round 1 was filed to close, just
+ * reached by the OTHER road. THE INVARIANT, STATED PRECISELY: an
+ * unavailable identifier may only ever make resolution DEFER, never make
+ * it WRONG, and never make it LESS PRECISE than it would have been with
+ * the identifier present — "safe" alone is not sufficient, since the
+ * weaker role/task fallback this module already has is itself capable of
+ * producing a wrong answer.
+ *
+ * THE CORRECTED FIX, NARROWER THAN ROUND 1's: `report-schema.cjs`'s
+ * `buildDispatchEntry` still marks such an entry `session_id_unavailable:
+ * true` (additive, present ONLY when true — the identical "never false,
+ * either present-and-true or absent" shape `autoClosed` already uses) —
+ * DISTINCT from a pre-#551 entry that never carried `session_id`/`agent_id`
+ * at all, which still has no such key either and is untouched by this
+ * change. But `resolveTokenSplit`'s own Step 0 (`agentGroups` below) no
+ * longer excludes a marked entry at all — see that loop's own comment for
+ * why it never needed to. Step 0.5 (`remainingAgentGroups` below)
+ * continues to build its journal-derived candidate set unconditionally
+ * (safe, per the same reasoning) but skips ONLY the
+ * `transcriptPathsForAgent()` filesystem-scan call when this group's own
+ * identifier is unavailable because the server could not derive one (the
+ * marker) — never for the unrelated, unreachable-in-practice case of a
+ * falsy `sessionId` that carries no such marker, which stays exactly as
+ * permissive as it always was. A marked entry Step 0/0.5 still cannot
+ * resolve this way defers to Step 1/2 below exactly the same way a
+ * `null`-vs-real-string MISS already would — those two steps are role/task-
+ * scoped via `<task-notification>` attribution and never read `session_id`
+ * at all, so a marked entry that genuinely has no precise agent-scoped
+ * candidate is resolved (or honestly left unmeasured) by the SAME safe,
+ * gap/project-span-guarded mechanism this file already trusts for every
+ * pre-#551 entry — it is simply no longer the FIRST resort reached for
+ * every marked entry regardless of whether a precise match existed.
  *
  * STEP 0 DOES NOT REPLACE STEPS 1-3 — IT ONLY SHRINKS WHAT THEY SEE (Task
  * #551's own explicit scope limit). One `agent_id` still serves EVERY round
@@ -233,15 +317,46 @@
  * Candidates on BOTH sides are sorted into a single chronological order
  * (journal: its own `ts`, the moment the `SubagentStop` hook appended the
  * line; transcript: the notification's own `notifiedAt`), then matched
- * POSITIONALLY within each ROLE group — the Nth still-unmeasured report
- * entry for a given role is matched against the Nth not-yet-consumed
- * candidate for that same role, `kind` carried along on the matched entry
- * purely as data, never as a filter. This is the SAME role-only filter
- * `tooling/mine-dispatch-tokens.cjs`'s own `--all --windows-file` mode
- * already uses (`roleWindows = taskWindows.filter((w) => w.role ===
- * notif.role)`, no `kind` anywhere in that filter either) — this module's
- * own matching rule now converges with that already-shipped reference
- * design instead of diverging from it.
+ * POSITIONALLY within each ROLE group — the Nth dispatches[] entry of a
+ * given role (its position within EVERY entry of that role this report has
+ * EVER carried, already-measured ones included — never only the
+ * still-unmeasured subset, see "STEP 1 REUSED AN ALREADY-SPENT JOURNAL LINE
+ * ACROSS SEPARATE SWEEPS" below for why that distinction is the whole fix)
+ * is matched against the Nth candidate for that same role, `kind` carried
+ * along on the matched entry purely as data, never as a filter. This is the
+ * SAME role-only filter `tooling/mine-dispatch-tokens.cjs`'s own `--all
+ * --windows-file` mode already uses (`roleWindows = taskWindows.filter((w)
+ * => w.role === notif.role)`, no `kind` anywhere in that filter either) —
+ * this module's own matching rule now converges with that already-shipped
+ * reference design instead of diverging from it.
+ *
+ * STEP 1 REUSED AN ALREADY-SPENT JOURNAL LINE ACROSS SEPARATE SWEEPS —
+ * CORRECTED, Task #612 (Issue #611, measured on kekrop-framework-back Task
+ * #351: seq 2 and seq 3 both received seq 1's own six-field split verbatim,
+ * seq 3 belonging to an entirely different `agent_id`). The paragraph above
+ * used to describe the "Nth still-unmeasured entry vs Nth not-yet-consumed
+ * candidate" contract this step has always been INTENDED to honour, but the
+ * code implementing it tracked "not-yet-consumed" with an array scoped to
+ * ONE call of this function (`journalConsumed`, reset to all-`false` on
+ * every fresh `resolveTokenSplit` invocation) — never persisted anywhere.
+ * `report-patch-dispatch.cjs` calls this function fresh on EVERY close, not
+ * once at the end, so an entry Step 0 (or an earlier sweep's own Step 1
+ * pass) already resolved is correctly excluded from THIS call's
+ * `stillUnmeasuredAfterStep0`, but the underlying journal LINE that
+ * produced its measurement is NOT excluded from `journalMatches` — nothing
+ * records "this line already became seq 1's own number". The very next
+ * sweep, for a sibling round of the same role that is still genuinely
+ * `null`, greedily grabs "the first journal line not yet consumed IN THIS
+ * CALL" — which is always the role's OWN earliest line once every earlier
+ * position is already measured and therefore invisible to this call's own
+ * bookkeeping — handing that already-spent line's numbers to a round that
+ * never produced them. THE FIX: position is now computed against the
+ * role's FULL ordered dispatch list (every entry of that role ever
+ * recorded, measured or not — `roleEntriesInOrder` in the code below), so
+ * an already-measured entry's own position stays reserved for it exactly
+ * as long as it is measured, and only a genuinely-still-`null` entry at its
+ * own true ordinal position ever receives that position's journal line —
+ * true across any number of separate sweeps, never merely within one.
  *
  * THE ABOVE DESCRIBES STEP 1 (the journal) ONLY, AS OF TASK #554. Step 2
  * (the transcript fallback) no longer matches candidates positionally at
@@ -562,6 +677,20 @@ function isUnmeasured(entry) {
   return RAW_TOKEN_FIELDS.every((f) => entry[f] === null || entry[f] === undefined);
 }
 
+/**
+ * True iff `entry.session_id` is `null` BECAUSE THIS SERVER'S OWN
+ * `report-schema.cjs`'s `buildDispatchEntry` could not derive one at append
+ * time (agent-core Task #613 rework round 1 — see this file's own header,
+ * "A SESSION_ID THIS SERVER COULD NOT DERIVE MUST NEVER WIDEN STEP 0/0.5's
+ * OWN SEARCH") — DISTINCT from a pre-#551 entry that never carried
+ * `session_id` (or `agent_id`) at all, which carries no such marker and is
+ * unaffected. `false` for every entry finalized before this Task existed,
+ * by construction: the marker itself is new.
+ */
+function isSessionIdUnavailableMarked(entry) {
+  return Boolean(entry && entry.session_id_unavailable === true);
+}
+
 /** Writes a measured five-field split (plus the derived `tokens` sum, the identical formula `report-schema.cjs`'s own `validateTokenSplit` checks on write) onto `entry`, in place. */
 function applyUsage(entry, usage) {
   for (const f of RAW_TOKEN_FIELDS) entry[f] = typeof usage[f] === 'number' ? usage[f] : 0;
@@ -639,6 +768,22 @@ function resolveTokenSplit({ dispatches, taskIid }) {
   // `seq`-ordered, since `list` is exactly the report's own array) IS that
   // chronological order on the report side; the local journal's own `ts`
   // is the matching chronological order on the journal side.
+  // agent-core Task #613 rework round 2 (Reviewer-caught, Case 11 of
+  // tests/mcp-gitlab-report-token-split-refusal.test.sh): NO marker-based
+  // exclusion here, deliberately. `journalEntriesForAgent()` below is
+  // ALREADY precise for a null/absent sessionId — it matches a JOURNAL
+  // LINE's own recorded `session_id` field (null-vs-null, or an exact
+  // string match), never a filesystem/directory scan — so a
+  // `session_id_unavailable`-marked entry reaches EXACTLY the same
+  // single-candidate-or-defer outcome an unmarked entry with a genuinely
+  // unrecorded field always did. Excluding it here (rework round 1's own
+  // now-corrected blanket skip) threw away a real, safe, precise match and
+  // fell through to Step 1's role/task join instead — which can itself
+  // land on the WRONG dispatch when a same-role decoy exists, exactly the
+  // regression Case 11 measured. See this file's own header, "A SESSION_ID
+  // THIS SERVER COULD NOT DERIVE MUST NEVER WIDEN STEP 0/0.5's OWN
+  // SEARCH", for the corrected, narrower account of where the real risk
+  // sits (Step 0.5's `transcriptPathsForAgent()` call below, not here).
   const agentGroups = new Map(); // agentId -> [{d, index}], in report append order
   for (const item of unmeasured) {
     const agentId = item.d.agent_id;
@@ -690,11 +835,31 @@ function resolveTokenSplit({ dispatches, taskIid }) {
   }
   for (const [agentId, items] of remainingAgentGroups) {
     const sessionId = items[0].d.session_id;
-    // Union of both SAFE (agent_id-only) discovery routes: the journal's own
-    // agent_transcript_path for this exact agent_id, and a direct filesystem
-    // scan by that same id — deduped by transcript PATH, exactly like Step
-    // 2's own candidate union below, just scoped to one agent_id instead of
-    // a whole role.
+    // agent-core Task #613 rework round 2 (Reviewer-caught, narrowing rework
+    // round 1's own over-broad fix): the risk this whole step exists to
+    // guard against lives ONLY in `transcriptPathsForAgent()`'s own
+    // filesystem-scan branch — a falsy `sessionId` makes it list EVERY
+    // session file this machine holds under `root`, discovering a
+    // transcript regardless of which round it actually belongs to (the
+    // rework round 1 regression: a two-round agent's real transcript,
+    // found this way, got bucketed as ONE window covering both rounds).
+    // `journalEntriesForAgent()` just below carries no such risk — a
+    // `null`/absent `sessionId` there only ever matches a JOURNAL LINE
+    // whose own recorded `session_id` is ALSO `null`/absent, a precise
+    // per-line fact, never a directory scan — so it stays unconditional.
+    // Skip ONLY the filesystem-scan half, and ONLY when this group's own
+    // identifier is unavailable BECAUSE THIS SERVER could not derive one
+    // (the marker) — never for the (unreachable in practice, since
+    // `agent_id` never existed before `session_id` was mandatory) case of
+    // a falsy `sessionId` that is not so marked, which stays exactly as
+    // permissive as it always was.
+    const sessionIdGenuinelyUnavailable = items.some((item) => isSessionIdUnavailableMarked(item.d));
+    // Union of both discovery routes: the journal's own agent_transcript_path
+    // for this exact agent_id (always safe), and a direct filesystem scan by
+    // that same id (safe only when a real sessionId narrows it to one exact
+    // file — see above) — deduped by transcript PATH, exactly like Step 2's
+    // own candidate union below, just scoped to one agent_id instead of a
+    // whole role.
     const candidates = new Map(); // transcriptPath -> {transcriptPath, transcriptExists}
     for (const j of journalEntriesForAgent(sessionId, agentId, root)) {
       if (typeof j.agent_transcript_path !== 'string') continue;
@@ -705,9 +870,11 @@ function resolveTokenSplit({ dispatches, taskIid }) {
         });
       }
     }
-    for (const t of transcriptPathsForAgent(sessionId, agentId, root)) {
-      if (!candidates.has(t.transcriptPath)) {
-        candidates.set(t.transcriptPath, { transcriptPath: t.transcriptPath, transcriptExists: t.transcriptExists });
+    if (!sessionIdGenuinelyUnavailable) {
+      for (const t of transcriptPathsForAgent(sessionId, agentId, root)) {
+        if (!candidates.has(t.transcriptPath)) {
+          candidates.set(t.transcriptPath, { transcriptPath: t.transcriptPath, transcriptExists: t.transcriptExists });
+        }
       }
     }
     const existing = [...candidates.values()].filter((c) => c.transcriptExists);
@@ -847,14 +1014,37 @@ function resolveTokenSplit({ dispatches, taskIid }) {
     if (dispatchesForRole === journalForRole && distinctProjectDirs.size <= 1) gapTrustedRoles.add(role);
   }
 
-  const journalConsumed = new Array(journalMatches.length).fill(false);
-  for (const { d, index } of stillUnmeasuredAfterStep0) {
-    if (!gapTrustedRoles.has(d.role)) continue;
-    const matchIndex = journalMatches.findIndex((j, i) => !journalConsumed[i] && j.role === d.role);
-    if (matchIndex === -1) continue;
-    journalConsumed[matchIndex] = true;
-    applyUsage(list[index], journalMatches[matchIndex]);
-    resolvedSeqs.push(d.seq);
+  // agent-core Task #612 (Issue #611): matched by TRUE ORDINAL POSITION
+  // within the role's own FULL dispatch list — every entry of this role
+  // ever appended, already-measured ones included — never by "the first
+  // journal line this call has not yet consumed" (the defect this replaces;
+  // see this file's own header, "STEP 1 REUSED AN ALREADY-SPENT JOURNAL
+  // LINE ACROSS SEPARATE SWEEPS"). `roleEntriesInOrder` is `list`'s own
+  // append order (== seq order == chronological); `journalForRoleEntries`
+  // is already sorted chronologically (`journalMatches` is sorted by `ts`
+  // above) — position i on one side is genuinely the SAME round as
+  // position i on the other, regardless of which positions an EARLIER,
+  // separate `resolveTokenSplit` call (this Task's own report-patch-
+  // dispatch.cjs sweeps on every close, never once at the end) already
+  // resolved, whether by Step 0 or by this very step on a prior sweep. An
+  // already-measured entry's own position therefore stays PERMANENTLY
+  // reserved for it — its journal line is never handed to a later entry
+  // just because this call's own local bookkeeping has no memory of an
+  // earlier call ever having run.
+  for (const role of rolesToCheck) {
+    if (!gapTrustedRoles.has(role)) continue;
+    const roleEntriesInOrder = list.filter((d) => d.role === role);
+    const journalForRoleEntries = journalMatches.filter((j) => j.role === role);
+    roleEntriesInOrder.forEach((d, position) => {
+      // Already measured (by Step 0, or by this step on an earlier sweep) —
+      // this position's own journal line stays spent on it, never
+      // reassigned to a sibling round that merely happens to still be null.
+      if (!isUnmeasured(d)) return;
+      const journalLine = journalForRoleEntries[position];
+      if (!journalLine) return;
+      applyUsage(d, journalLine);
+      resolvedSeqs.push(d.seq);
+    });
   }
 
   // Step 2 (Task #554 — replaces this step's own former whole-transcript

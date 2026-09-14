@@ -446,6 +446,26 @@ the layer to the consumer, idempotently:
     the unrecognized `-v` variable; real gawk's `BINMODE` only affects the DOS/Windows port). Marker
     matching itself tolerates a CRLF-stored file the same way the `.gitlab-ci.yml` block's matching
     does, so a Windows-edited consumer does not accumulate a second block per sync.
+* `.gitignore` (Task #616, Issue #615 half 1) — the identical agent-core **managed block** convention
+  again, a THIRD file reusing the exact same marker text and the exact same `strip_managed_block()`
+  mechanism `.gitattributes` above already reuses from `.gitlab-ci.yml` — one stripping mechanism, not
+  one per file. `wire_gitignore()` gives `bootstrap.sh` `.gitignore` handling it previously had none of
+  at all.
+  * **Block content:** `.claude/worktrees/` — the Claude Code harness materializes one linked git
+    worktree there per dispatched sub-session, under `isolation: "worktree"` (`workflow.md` §11's
+    isolation default; `field-notes.md` §7 has the underlying mechanics), and it is per-checkout,
+    throwaway sub-session state that must never be committed. Issue #615 measured the actual gap this
+    closes: absent a tracked `.gitignore` entry, the only thing keeping that directory out of a
+    consumer's own `git add`/status is `.git/info/exclude` — written by the harness itself,
+    per-checkout, untracked, and therefore absent from a fresh clone and from CI
+    (`tooling/check-shared-checkout.sh`, Issue #615's other half, is red without a tracked entry for
+    exactly this reason).
+  * **The byte-for-byte guarantee** holds identically to `.gitattributes` above: a consumer's own
+    `.gitignore` entries, above the block, below it, or both at once, survive byte-for-byte —
+    `wire_gitignore()` never reads, interprets or reorders consumer content, only strips its own
+    previously-written block out by marker and re-appends a freshly generated one. The same
+    `-v BINMODE=3` discipline applies to its own blank-line-collapsing `awk` pass, for the identical
+    Windows Git-Bash gawk reason `.gitattributes` above already documents.
 * `.claude/settings.json` — fourteen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`

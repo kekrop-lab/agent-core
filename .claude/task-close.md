@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.5.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core -->
 # Task-Close Procedure & Execution Report
 
 Portable, cross-stack procedure for closing a Task and minting its structured execution report.
@@ -532,19 +532,40 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   time, so they
   are captured **as they happen**: at the Task's **first dispatch** the Architect creates a draft comment
   on the Task carrying the schema with `"draft": true`; **every subsequent dispatch appends a new entry to
-  `dispatches`** (edit-in-place via the GitLab notes API). **`agent_id`/`session_id` are recorded the same
-  live way, and are REQUIRED at append time — `report_append_dispatch` refuses an entry omitting either,
-  naming which.** Both are additive and optional on the DOCUMENT (a report
-  finalized before this field existed carries neither, no schema version bump — the identical
-  already-established pattern this file's own "mined number that comes back empty" bullet and
-  `closeDelayed` both already set) while being mandatory on this write path going forward; the two facts
-  hold together, not in tension. The Architect already has both in hand at every dispatch — `agent_id` is
-  what the sub-session spawn/resume call itself returns, `session_id` is the orchestrating session's own
-  id, fixed for the whole dispatch — so recording them costs nothing beyond passing values already read.
-  `report_finalize`'s own resolver (`tools/lib/token-split-resolve.cjs`) PREFERS this recorded key, for any
-  entry that has it, over the label-parsing/notification join it still uses, unchanged, as the fallback for
-  an entry that does not — see that module's own "Step 0" for the exact mechanics, and its header for the
-  honest limit this recorded pair alone does not close (one
+  `dispatches`** (edit-in-place via the GitLab notes API). **`agent_id` is recorded the same live way, and
+  is REQUIRED at append time — `report_append_dispatch` refuses an entry omitting it.** It is additive and
+  optional on the DOCUMENT (a report finalized before this field existed carries none, no schema version
+  bump — the identical already-established pattern this file's own "mined number that comes back empty"
+  bullet and `closeDelayed` both already set) while being mandatory on this write path going forward; the
+  two facts hold together, not in tension. The Architect already has it in hand at every dispatch — it is
+  what the sub-session spawn/resume call itself returns — so recording it costs nothing beyond passing a
+  value already read. **`session_id` is DIFFERENT: it is never caller input at all.** The MCP server derives
+  it itself, from its own local session identifier — the same one that names its own transcript directory
+  on disk — rather than trusting a value an orchestrating role types by hand: a role-typed value was
+  measured, on a real Task, to carry a harness-shaped identifier naming no local session at all, identical
+  across every dispatch regardless of which sub-session actually ran, silently defeating the agent-scoped
+  join below. A caller that still supplies one is never refused for it — the value is simply ignored — and
+  an unavailable identifier persists honestly as `null` rather than an invented value, with a named warning
+  in the tool's own result. **That `null` is ITSELF ambiguous without one more fact, stated explicitly rather
+  than left implicit: an entry whose `session_id` reads `null` because the server genuinely could not derive
+  one also carries `session_id_unavailable: true` — additive, present only when true, absent on every entry
+  finalized before this fact was ever recorded — DISTINCT from the older, unrelated shape of a report
+  finalized before `session_id` existed at all (which also has no `agent_id`, and so is never reachable by
+  the agent-scoped resolution below regardless).** This distinction exists for exactly one purpose, and the
+  resolver applies it exactly that narrowly, never more broadly: an entry's own precise per-line journal
+  match (an exact `agent_id`, and a `session_id` that is either a real recorded match or likewise `null` on
+  both sides) is safe and stays fully available REGARDLESS of this marker — it is a per-line fact read
+  directly off already-recorded data, never a filesystem search. Only the ONE genuinely risky lookup — a
+  filesystem scan for "every local session this machine holds" that a merely-absent `session_id` would
+  otherwise licence — is skipped when this marker is present, never the safe match. A measured regression,
+  not a hypothetical one, is exactly what closing only the risky half and leaving the safe half open
+  corrects for: an earlier, broader attempt that skipped BOTH halves for any marked entry threw away the
+  safe match too, silently degrading a precise resolution to a weaker role/task join capable of picking the
+  wrong dispatch entirely; the corrected, narrower rule now closes the widening hole without paying that
+  cost. `report_finalize`'s own resolver (`tools/lib/token-split-resolve.cjs`) PREFERS this recorded pair,
+  for any entry that has it, over the label-parsing/notification join it still uses, unchanged, as the
+  fallback for an entry it cannot resolve this way — see that module's own "Step 0" for the exact
+  mechanics, and its header for the honest limit this recorded pair alone does not close (one
   `agent_id` still serves every round of a resumed sub-session; only the pair with chronological order
   identifies a round, and only the local journal's own per-round delta computation turns that into a
   per-round number). **The dispatch window itself —
@@ -737,8 +758,9 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   stage without declaring the round is mechanically impossible, not merely discouraged.** `status_transition`/
   `handoff_accept` refuse to advance a Task INTO one of `policy.cjs`'s `DISPATCHABLE_TASK_STATUSES`
   (`status::impl`/`status::tests`/`status::review`/`status::verify`) unless the SAME call also declares
-  either `dispatch` (role/kind/model/`agent_id`/`session_id` — `report_append_dispatch`'s own required
-  entry shape) or `notDispatching` (an explicit, non-empty reason nobody is), and unless the Task already
+  either `dispatch` (role/kind/model/`agent_id` — `report_append_dispatch`'s own required entry shape;
+  `session_id` is derived by the MCP server itself, never supplied here — see the "Recorded live" bullet
+  below) or `notDispatching` (an explicit, non-empty reason nobody is), and unless the Task already
   carries an OPEN report (refusing, naming `report_open`, otherwise — the exact shape a real-world
   measurement once found: a real batch of Tasks with genuine commits and an empty `dispatches[]`,
   reconstructed by hand after the fact because nothing had recorded which case it was). The declaring
