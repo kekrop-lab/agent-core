@@ -1159,21 +1159,33 @@ HEADER_TEXT="VENDORED from agent-core@$TAG — do not edit here; open a task in 
 # when read verbatim into a live session's stdout (see the header comment at
 # the top of this script), so header_for() deliberately returns an EMPTY
 # string for them rather than inventing one — the caller below skips stamping
-# entirely on an empty result. `.yml`/`.yaml` gets its own case for the same
-# reason as `.sh`: YAML has no `<!-- -->` comment syntax, so a vendored CI job
-# fragment (`<layer>/ci/*.yml`, spliced into the consumer's `.gitlab-ci.yml`
-# verbatim by wire_gitlab_ci() below) must never be stamped with the default
-# HTML-comment header — that would land as invalid YAML the instant it is
-# vendored, whether or not it is ever spliced. `.conf` gets the same `# `
-# syntax as `.sh`/`.yml` for the same reason again: an nginx config file has
-# no `<!-- -->` comment syntax either, and stamping one would make the
-# daemon refuse to start on "unknown directive" the moment the file is
-# actually used, not merely fail to parse as some other format (the case was
-# added for reports-host/nginx.conf, Task #137; that file is gone since Task
-# #140, but the rule stays — it is generic and applies to any `.conf` this
-# script vendors, not to one file in particular). Add a case here, never let
-# a new extension fall through to the HTML-comment default without checking
-# first whether that target format understands `<!-- -->` at all.
+# entirely on an empty result. `.json` is the same EMPTY-string case for the
+# same reason, since Task #621: JSON has no comment syntax at all, so the
+# four `.json` files this repo ships (`.claude/mcp-gitlab-config.json` among
+# them) used to fall through to the HTML-comment default below and land in
+# every consumer as invalid JSON (Issue #619). `.yml`/`.yaml` gets its own
+# case for the same reason as `.sh`: YAML has no `<!-- -->` comment syntax,
+# so a vendored CI job fragment (`<layer>/ci/*.yml`, spliced into the
+# consumer's `.gitlab-ci.yml` verbatim by wire_gitlab_ci() below) must never
+# be stamped with the default HTML-comment header — that would land as
+# invalid YAML the instant it is vendored, whether or not it is ever
+# spliced. `.conf` gets the same `# ` syntax as `.sh`/`.yml` for the same
+# reason again: an nginx config file has no `<!-- -->` comment syntax
+# either, and stamping one would make the daemon refuse to start on
+# "unknown directive" the moment the file is actually used, not merely fail
+# to parse as some other format (the case was added for
+# reports-host/nginx.conf, Task #137; that file is gone since Task #140,
+# but the rule stays — it is generic and applies to any `.conf` this script
+# vendors, not to one file in particular). `.md` gets its own explicit case,
+# since Task #621, emitting exactly the same `<!-- %s -->` form the default
+# used to guess — Markdown genuinely does understand an HTML comment, so the
+# stamped text is correct for it, but it is now named on purpose rather than
+# reached by falling through an unchecked default. Add a case here, never
+# let a new extension fall through to the default without checking first
+# whether that target format understands `<!-- -->` at all — the default
+# below no longer guesses on a new extension's behalf (Task #621): it prints
+# NO header and warns on stderr instead, precisely because guessing HTML-
+# comment syntax for `.json` is what produced this bug in the first place.
 header_for() {
   case "$1" in
     *.sh|*.bash) printf '# %s' "$HEADER_TEXT" ;;
@@ -1189,7 +1201,22 @@ header_for() {
     *.worktreeinclude) printf '# %s' "$HEADER_TEXT" ;;
     *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
-    *) printf '<!-- %s -->' "$HEADER_TEXT" ;;
+    # JSON has no comment syntax at all — an empty header here is the same
+    # "deliver byte-for-byte, no stamping" contract `.txt` already uses, not
+    # a new mechanism (Task #621; Issue #619's alternative, a top-level
+    # "$comment"/"$vendored" JSON member, was considered and rejected: it
+    # needs a JSON-aware writer on every vendoring run, when this script's
+    # own dependency contract is stock POSIX tooling with no parser in it).
+    *.json) printf '' ;;
+    # Markdown is the one format the HTML-comment form was actually written
+    # for — named explicitly now rather than reached through the default
+    # (Task #621), so a future unhandled extension can never silently share
+    # this case's correctness by accident of falling through the same path.
+    *.md) printf '<!-- %s -->' "$HEADER_TEXT" ;;
+    *)
+      echo "warning: no header_for() case for $1 — vendored without a VENDORED header; add a case in agent-core" >&2
+      printf ''
+      ;;
   esac
 }
 
@@ -2912,10 +2939,15 @@ seed_project_file() {
   # either comment form header_for() can have stamped it with: the
   # `<!-- ... -->` HTML-comment form every *.md seam file gets, or the
   # `# ...` form a file with its own `#`-comment convention (currently only
-  # `.worktreeinclude`, Task #400) gets instead. A file with genuinely no
-  # comment syntax of its own never reaches this function unstamped in the
-  # first place — header_for() would need a case for it too, the same
-  # discipline that added the `.worktreeinclude` case.
+  # `.worktreeinclude`, Task #400) gets instead. Since Task #621,
+  # header_for() no longer stamps ANY header on a `.json` template — it now
+  # returns the same empty string it already returned for `.txt` — so this
+  # strip is a no-op for `.claude/templates/mcp-gitlab-config.json` on a
+  # freshly-vendored copy of this script; it stays load-bearing only for a
+  # consumer whose own vendored `bootstrap.sh` still predates that fix and
+  # therefore still stamps the header this awk line removes. A file with
+  # genuinely no comment syntax of its own and no header ever stamped on it
+  # simply matches neither pattern below and passes through untouched.
   awk 'NR == 1 && ($0 ~ /^<!-- VENDORED from agent-core@/ || $0 ~ /^# VENDORED from agent-core@/) { next } { print }' \
     "$template_abs" > "$dest_abs"
   echo "project file: $dest_rel seeded from $template_rel — $advice"
@@ -2930,13 +2962,21 @@ seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/mod
 # .claude/mcp-gitlab-config.json (Task #565, mandatory since Task #578) —
 # policy.cjs's own PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired at server
 # startup by context.cjs's loadAndCacheProjectConfig(). Ships blank (every
-# value in `<...>` placeholder form); seed_project_file()'s own header-strip
-# logic already handles a `.json` template correctly — header_for()'s
-# DEFAULT case stamps every vendored file it does not special-case (JSON
-# included, same as the two `schemas/*.json` files this repository already
-# vendors) with the `<!-- VENDORED ... -->` HTML-comment line, which this
-# function strips on seeding — leaving a clean, parseable JSON file behind.
-# Since Task #578, step 6 below wires MCP_GITLAB_PROJECT_CONFIG onto every
+# value in `<...>` placeholder form). Until Task #621, header_for()'s DEFAULT
+# case stamped every vendored file it did not special-case (JSON included,
+# same as the two `schemas/*.json` files this repository already vendors)
+# with the `<!-- VENDORED ... -->` HTML-comment line, making every `.json`
+# file this repo ships land in a consumer as invalid JSON (Issue #619) —
+# seed_project_file()'s own header-strip logic stripped that line back off
+# on seeding, leaving a clean, parseable JSON file behind ONLY for the one
+# template this function seeds through; the other three `.json` files this
+# repository vendors landed in `.claude/` itself already broken, with no
+# seeding step to repair them. Since Task #621, header_for() returns an
+# empty string for `.json` instead — the same no-stamp contract `.txt`
+# already had — so the template this call seeds from is byte-identical to
+# its source and the strip above is now a no-op for it; the strip stays
+# only for a consumer whose own vendored `bootstrap.sh` still predates that
+# fix. Since Task #578, step 6 below wires MCP_GITLAB_PROJECT_CONFIG onto every
 # `.mcp.json` server entry UNCONDITIONALLY, defaulting to this exact path —
 # so a still-blank, unfilled seed is no longer inert: the very next server
 # startup fails loudly at the first `<...>` placeholder it reads

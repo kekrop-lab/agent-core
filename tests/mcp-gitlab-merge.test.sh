@@ -150,6 +150,11 @@ TOOLS_DIR="$MCP_DIR/tools"
 [ -f "$TOOLS_DIR/mr-merge.cjs" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/mr-merge.cjs" >&2; exit 1; }
 [ -f "$TOOLS_DIR/lib/mr-support.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/mr-support.cjs" >&2; exit 1; }
 [ -f "$TOOLS_DIR/lib/closing-keywords.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/closing-keywords.cjs" >&2; exit 1; }
+# agent-core Task #630 (child of Issue #628): the shared evaluator, the
+# mr_merge_checks tool itself, and the host mergeability-checks reader.
+[ -f "$TOOLS_DIR/lib/merge-gate.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/merge-gate.cjs" >&2; exit 1; }
+[ -f "$TOOLS_DIR/mr-merge-checks.cjs" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/mr-merge-checks.cjs" >&2; exit 1; }
+[ -f "$TOOLS_DIR/lib/mergeability-checks.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/mergeability-checks.cjs" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-merge-test.$$)"
@@ -376,6 +381,33 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+  // #624: mr-merge.cjs's declared-barrier-jobs leg now reads this project's
+  // own config (context.cjs's getProjectConfig()) unconditionally, even when
+  // no barrier is declared, to learn that fact in the first place.
+  // getProjectConfig() throws unless loadAndCacheProjectConfig() ran first —
+  // normally server.cjs's own main() does this before any "tools/call" is
+  // ever answered; this harness calls tool handlers directly (never through
+  // server.cjs), so it must do the same startup step itself, the same way
+  // tests/mcp-gitlab-mr.test.sh already does for mr-create.cjs's own
+  // naming["extra-branches"] read. NO "barrier" key at all here — this is
+  // the "absent" shape every one of cases 1-31 below must keep behaving
+  // exactly as it already did, byte-for-byte (this Task's own oracle line).
+  const mergeConfigPath = path.join(workDir, 'merge-project-config.json');
+  fs.writeFileSync(
+    mergeConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'group/project',
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = mergeConfigPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
   const base = {};
 
   // =====================================================================
@@ -821,3 +853,1050 @@ main().catch((e) => {
 NODE_EOF
 
 TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"
+
+# ===========================================================================
+# RUNNER2 (#624, child of Issue #620) — the declared-barrier-jobs leg. A
+# SEPARATE Node process/stub server, deliberately: the project config
+# RUNNER above already loaded (no "barrier" key at all) is cached for that
+# process's entire lifetime (context.cjs's own "once per process" contract,
+# case "present: a second load call never re-reads the file" in
+# tests/mcp-gitlab-project-config.test.sh) — a second, DIFFERENT config
+# declaring "barrier": { "jobs": [...] } needs its own fresh process, not a
+# second load call inside the same one.
+#
+# Barrier declared as TWO job names, "barrier-a"/"barrier-b" — deliberately
+# more than one, so the "missing" case can single out ONE of the two while
+# the other is genuinely green, and so the pipeline's own status can stay
+# ambiguous ("manual"/"failed"/"running") exactly the way #623's own
+# measurement (recorded on Issue #620) found it does, while this leg still
+# reads each job's OWN status individually rather than trusting that
+# aggregate.
+#
+# Cases (continuing the numbering from RUNNER above):
+#  32. All declared jobs green (both "success"), an ordinary third job also
+#      green, pipeline.status "success" -> merges (falls through to the
+#      ordinary pipeline leg, unchanged).
+#  33. One declared job ("barrier-b") entirely ABSENT from the pipeline's
+#      own job list, the other green, pipeline.status "success" (nothing
+#      failed) -> refused, rule "barrier-broken", naming "barrier-b". Never
+#      treated as a pass even though the aggregate status reads "success".
+#  34. One declared job "failed" (allow_failure:false, per #623's own
+#      measurement this takes the WHOLE pipeline to "failed"), the other
+#      green -> refused, rule "barrier-failed", naming "barrier-b"; an MR
+#      thread was posted naming it with a link. Non-mutating (merge never
+#      called).
+#  35. Phase 1 -> phase 2 across repeated calls, single manual job:
+#      "barrier-a" starts "manual" (unplayed), "barrier-b" already green,
+#      pipeline.status "manual" (#623's own measured shape for an unplayed
+#      barrier job).
+#        a. First call -> refused, rule "barrier-started", naming
+#           "barrier-a"; the stub's own job/:id/play endpoint was called
+#           EXACTLY ONCE for "barrier-a"'s id, and nothing was merged.
+#        b. Stub flips "barrier-a" to "running" (simulating the play having
+#           taken effect but the job not yet finished) — a SECOND call
+#           (still "phase 1" in spirit, since nothing is done) -> refused,
+#           rule "barrier-running", naming "barrier-a", and the play
+#           endpoint's own call count is STILL exactly 1 (#624's own Task
+#           text: "a second phase-1 call while jobs already run does not
+#           re-play them").
+#        c. Stub flips "barrier-a" to "success" and the pipeline's own
+#           status to "success" (simulating CI finishing) — a THIRD call
+#           -> merges, and the play endpoint's own call count is still
+#           exactly 1 throughout.
+#
+#  36. Rework r1 on #624 (Reviewer Critical finding): an ORDINARY
+#      (non-barrier) job in the same pipeline has already genuinely failed
+#      (allow_failure:false) while "barrier-a" still sits unplayed
+#      ("manual") -> refused on the ORDINARY pipeline leg, rule "pipeline",
+#      naming the real offender ("ordinary") — the play endpoint is NEVER
+#      called; the expensive barrier check is never spent on a branch that
+#      is not otherwise ready.
+#  37. The SAME shape, but the ordinary job is merely "running" (never
+#      failed) -> NOT a reason to withhold play: "barrier-a" IS played,
+#      refused as "barrier-started" exactly like case 35a.
+#  38. The SAME shape, but the ordinary job FAILED with allow_failure:true
+#      -> also NOT a reason to withhold play (GitLab itself does not fail
+#      the pipeline for one either): "barrier-a" IS played.
+#
+# Usage note: this second runner is deliberately smaller and does not
+# re-exercise every leg RUNNER above already covers (approval, closing
+# keywords, sha, ...) — every MR here starts already-approved, non-draft,
+# with a clean commit/discussion history, so only the barrier leg itself
+# varies case to case.
+# ===========================================================================
+
+RUNNER2="$WORK_DIR/run-barrier.cjs"
+
+cat > "$RUNNER2" <<'NODE_EOF2'
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const toolsDir = process.env.TOOLS_DIR;
+const workDir = process.env.WORK_DIR;
+
+const mrMerge = require(path.join(toolsDir, 'mr-merge.cjs'));
+const pipelinePoll = require(path.join(toolsDir, 'lib', 'pipeline-poll.cjs'));
+
+// agent-core Task #634: mr_merge's declared-barrier-job "running" bucket
+// now WAITS (on the same call-wide budget the ordinary pipeline leg uses)
+// instead of refusing on sight — case 35b below deliberately drives that
+// wait all the way to its own ceiling (the stub's own job state never
+// transitions on its own; only case 35c's explicit setJob() call moves it
+// forward). A real GitLab instance never has a caller-facing way to shrink
+// this budget (see mr-merge.cjs's own header, "THE PIPELINE WAIT IS
+// MANDATORY, NEVER AN OPT-OUT") — this is the ONE, deliberate, test-only
+// seam: `pipelinePoll.MR_MERGE_WAIT_BUDGET` is the SAME mutable object
+// `tools/lib/merge-gate.cjs` and `tools/mr-merge.cjs` both read from
+// (Node's own require cache resolves the identical file both ways), so
+// mutating it here — never wired to any tool's own inputSchema — makes
+// case 35b's own ceiling-reached wait complete in about a second instead of
+// this tool's own real 40s default.
+pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
+pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
+
+const secretsDir = path.join(workDir, 'secrets-barrier');
+fs.mkdirSync(secretsDir, { recursive: true });
+const TOKEN = 'test-stub-token-do-not-use-1234567890';
+const ROLE = 'architect';
+fs.writeFileSync(path.join(secretsDir, ROLE + '.pat'), TOKEN + '\n', 'utf8');
+
+let failCount = 0;
+const failures = [];
+
+function fail(label, detail) {
+  failCount += 1;
+  failures.push('FAIL [' + label + ']: ' + detail);
+}
+
+function assertTrue(label, cond, detail) {
+  if (!cond) fail(label, detail || 'assertion failed');
+}
+
+const PROJECT_ID = 1;
+const FULL_SHA = 'b1c2d3e4f5a6b1c2d3e4f5a6b1c2d3e4f5a6b1c2';
+const PIPELINE_ID = 9001;
+
+// Mutable pipeline job state — keyed by job name. Each case resets this
+// before calling mr_merge; case 35 (a/b/c below) mutates it BETWEEN calls
+// to simulate a job actually finishing, without going through the stub's
+// own play endpoint again (the play endpoint's own job flips the SAME map
+// entry — see the POST handler below).
+let jobsByName = new Map();
+let pipelineStatus = 'success';
+let playCallCount = 0;
+let playedJobIds = [];
+let mergeCallCount = 0;
+let discussionBodies = [];
+
+// agent-core Task #634 — the ordinary pipeline-status leg's own dedicated
+// GET /pipelines/:id stub route (see that route's own comment above).
+let ordinaryPipelinePollMode = 'immediate-success';
+let ordinaryPipelinePollCount = 0;
+
+let nextJobId = 1;
+// `allowFailure` (rework r1 on #624): omitted entirely means "keep whatever
+// this job already had, defaulting to false for a brand-new job" — the same
+// shape the play handler below relies on to preserve a job's own
+// allow_failure across the status flip play causes, without every call site
+// needing to repeat it.
+function setJob(name, status, allowFailure) {
+  const existing = jobsByName.get(name);
+  const id = existing ? existing.id : nextJobId++;
+  const resolvedAllowFailure = allowFailure !== undefined ? allowFailure : existing ? existing.allow_failure : false;
+  jobsByName.set(name, { id, name, status, web_url: 'http://127.0.0.1/job/' + id, allow_failure: resolvedAllowFailure });
+}
+
+// `jobSpecs` maps a job name to either a plain status string (allow_failure
+// defaults to false) or, for the "an ordinary job's own allow_failure
+// matters" cases (36-38 below), `{ status, allowFailure }`.
+function resetPipeline(status, jobSpecs) {
+  jobsByName = new Map();
+  pipelineStatus = status;
+  for (const [name, spec] of Object.entries(jobSpecs)) {
+    if (spec && typeof spec === 'object') {
+      setJob(name, spec.status, spec.allowFailure);
+    } else {
+      setJob(name, spec);
+    }
+  }
+}
+
+const MR_IID = 1;
+let mrState;
+function resetMr() {
+  mrState = {
+    id: MR_IID,
+    iid: MR_IID,
+    title: 'Add the thing',
+    description: 'Nothing to see here.',
+    state: 'opened',
+    draft: false,
+    source_branch: 'task/900-barrier-probe',
+    labels: ['review::approved'],
+    sha: FULL_SHA,
+    blocking_discussions_resolved: true,
+    web_url: 'http://127.0.0.1/mr/' + MR_IID,
+    diff_refs: { base_sha: 'base', head_sha: 'head', start_sha: 'start' },
+  };
+  mergeCallCount = 0;
+  discussionBodies = [];
+}
+
+const server = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    let parsed = {};
+    try {
+      parsed = bodyText ? JSON.parse(bodyText) : {};
+    } catch (e) {
+      parsed = {};
+    }
+    const urlObj = new URL(req.url, 'http://127.0.0.1');
+    const pathname = urlObj.pathname;
+    const method = req.method;
+    const mrBase = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
+
+    function json(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
+      res.end(JSON.stringify(obj));
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
+      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/discussions` && method === 'GET') {
+      return json(200, [], { 'X-Next-Page': '' });
+    }
+    if (pathname === `${mrBase}/${MR_IID}/discussions` && method === 'POST') {
+      discussionBodies.push(parsed.body);
+      return json(201, { id: 'disc-barrier-' + discussionBodies.length, notes: [{ id: 1, body: parsed.body, type: null }] });
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/commits` && method === 'GET') {
+      return json(200, [{ id: 'commit-1', short_id: 'c1', title: 'A clean commit', message: 'A clean commit\n\nNo keyword here.' }], { 'X-Next-Page': '' });
+    }
+
+    const jobsMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)/jobs$`));
+    if (jobsMatch && method === 'GET') {
+      return json(200, Array.from(jobsByName.values()), { 'X-Next-Page': '' });
+    }
+
+    // agent-core Task #634: the ordinary pipeline-status leg's own WAIT
+    // (`evaluatePipelineStatusLegWait`, via tools/lib/pipeline-poll.cjs)
+    // polls this SEPARATE resource — never the MR's own embedded
+    // head_pipeline snapshot — so it needs its own dedicated stub route,
+    // independent of `pipelineStatus` above (which only ever answers the
+    // ONE-TIME MR fetch). `ordinaryPipelinePollMode` selects the shape:
+    // "flip-after-two" (genuine polling, mirrors #633's own
+    // still-running-then-success pipeline_wait fixture) or "always-running"
+    // (never terminal — only this call's own ceiling ends the wait).
+    const pipelineIdMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)$`));
+    if (pipelineIdMatch && method === 'GET') {
+      const id = Number(pipelineIdMatch[1]);
+      ordinaryPipelinePollCount += 1;
+      let status;
+      if (ordinaryPipelinePollMode === 'flip-after-two') {
+        status = ordinaryPipelinePollCount < 3 ? 'running' : 'success';
+      } else if (ordinaryPipelinePollMode === 'always-running') {
+        status = 'running';
+      } else {
+        status = 'success';
+      }
+      return json(200, { id, status, web_url: 'http://127.0.0.1/pipeline/' + id });
+    }
+
+    const playMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/jobs/(\\d+)/play$`));
+    if (playMatch && method === 'POST') {
+      const jobId = Number(playMatch[1]);
+      playCallCount += 1;
+      playedJobIds.push(jobId);
+      for (const [name, job] of jobsByName.entries()) {
+        if (job.id === jobId) {
+          setJob(name, 'running', job.allow_failure);
+          break;
+        }
+      }
+      return json(201, { id: jobId, status: 'running' });
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/merge` && method === 'PUT') {
+      mergeCallCount += 1;
+      mrState.state = 'merged';
+      mrState.merge_commit_sha = 'merged-' + parsed.sha;
+      mrState.force_remove_source_branch = true;
+      return json(200, mrState);
+    }
+
+    json(404, { message: 'not found in stub: ' + method + ' ' + pathname });
+  });
+});
+
+function listen() {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+
+async function main() {
+  const port = await listen();
+  const host = 'http://127.0.0.1:' + port;
+  process.env.MCP_GITLAB_HOST = host;
+  process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
+  process.env.MCP_GITLAB_ROLE = ROLE;
+  process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+
+  const barrierConfigPath = path.join(workDir, 'merge-barrier-config.json');
+  fs.writeFileSync(
+    barrierConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'group/project',
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+      barrier: { jobs: ['barrier-a', 'barrier-b'] },
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = barrierConfigPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
+  // =====================================================================
+  // Case 32: both declared jobs green, an ordinary job also green,
+  // pipeline "success" -> merges.
+  // =====================================================================
+  resetMr();
+  resetPipeline('success', { 'barrier-a': 'success', 'barrier-b': 'success', ordinary: 'success' });
+  const greenRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-green-ok', greenRes.isError === false, JSON.stringify(greenRes));
+  assertTrue('barrier-green-merge-called-once', mergeCallCount === 1, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 33: "barrier-b" entirely absent from the pipeline's own job list,
+  // "barrier-a" green, pipeline "success" (nothing failed) -> refused,
+  // rule "barrier-broken", naming "barrier-b". Never a pass.
+  // =====================================================================
+  resetMr();
+  resetPipeline('success', { 'barrier-a': 'success' });
+  const missingRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-missing-refused', missingRes.isError === true, JSON.stringify(missingRes));
+  assertTrue('barrier-missing-names-rule', /\(barrier-broken\)/.test(missingRes.content[0].text), missingRes.content[0].text);
+  assertTrue('barrier-missing-names-job', /barrier-b/.test(missingRes.content[0].text), missingRes.content[0].text);
+  assertTrue('barrier-missing-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 34: "barrier-b" failed (allow_failure:false takes the whole
+  // pipeline to "failed", per #623's own measurement), "barrier-a" green
+  // -> refused, rule "barrier-failed", naming "barrier-b"; an MR thread was
+  // posted naming it with a link. Non-mutating.
+  // =====================================================================
+  resetMr();
+  resetPipeline('failed', { 'barrier-a': 'success', 'barrier-b': 'failed' });
+  const failedRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-failed-refused', failedRes.isError === true, JSON.stringify(failedRes));
+  assertTrue('barrier-failed-names-rule', /\(barrier-failed\)/.test(failedRes.content[0].text), failedRes.content[0].text);
+  assertTrue('barrier-failed-names-job', /barrier-b/.test(failedRes.content[0].text), failedRes.content[0].text);
+  assertTrue('barrier-failed-thread-posted', discussionBodies.length === 1, 'discussion post count: ' + discussionBodies.length);
+  assertTrue('barrier-failed-thread-names-job', /barrier-b/.test(discussionBodies[0] || ''), JSON.stringify(discussionBodies));
+  assertTrue('barrier-failed-thread-names-link', /job\//.test(discussionBodies[0] || ''), JSON.stringify(discussionBodies));
+  assertTrue('barrier-failed-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 35: phase 1 -> phase 2 across repeated calls, single manual job.
+  // =====================================================================
+  resetMr();
+  resetPipeline('manual', { 'barrier-a': 'manual', 'barrier-b': 'success' });
+  playCallCount = 0;
+  playedJobIds = [];
+
+  // 35a. First call: "barrier-a" is unplayed -> played inside this call,
+  // refused (not merged), rule "barrier-started", naming "barrier-a".
+  const startedRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-started-refused', startedRes.isError === true, JSON.stringify(startedRes));
+  assertTrue('barrier-started-names-rule', /\(barrier-started\)/.test(startedRes.content[0].text), startedRes.content[0].text);
+  assertTrue('barrier-started-names-job', /barrier-a/.test(startedRes.content[0].text), startedRes.content[0].text);
+  assertTrue('barrier-started-play-called-once', playCallCount === 1, 'play call count: ' + playCallCount);
+  assertTrue('barrier-started-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+  assertTrue('barrier-started-job-now-running', jobsByName.get('barrier-a').status === 'running', 'barrier-a status: ' + jobsByName.get('barrier-a').status);
+
+  // 35b. Second call, "barrier-a" now "running" (the stub's own play
+  // handler already flipped it) -> refused, rule "barrier-running", naming
+  // "barrier-a" — and NOT re-played (play call count stays 1): "a second
+  // phase-1 call while jobs already run does not re-play them."
+  const stillRunningRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-running-refused', stillRunningRes.isError === true, JSON.stringify(stillRunningRes));
+  assertTrue('barrier-running-names-rule', /\(barrier-running\)/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
+  assertTrue('barrier-running-names-job', /barrier-a/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
+  assertTrue('barrier-running-not-replayed', playCallCount === 1, 'play call count: ' + playCallCount);
+  assertTrue('barrier-running-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // 35c. CI finishes: "barrier-a" flips to "success" (never through the
+  // play endpoint again) and the pipeline's own aggregate status follows —
+  // third call -> merges, play call count still exactly 1 throughout.
+  setJob('barrier-a', 'success');
+  pipelineStatus = 'success';
+  const nowGreenRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-phase2-ok', nowGreenRes.isError === false, JSON.stringify(nowGreenRes));
+  assertTrue('barrier-phase2-merge-called-once', mergeCallCount === 1, 'merge call count: ' + mergeCallCount);
+  assertTrue('barrier-phase2-play-still-once', playCallCount === 1, 'play call count: ' + playCallCount);
+
+  // =====================================================================
+  // Case 36 (rework r1 on #624, Reviewer Critical finding): a non-barrier
+  // ("ordinary") job in the same pipeline has already genuinely failed
+  // (allow_failure:false) while "barrier-a" is still sitting unplayed
+  // ("manual") -> refuse on the ORDINARY pipeline leg ("pipeline"), naming
+  // the real offender, BEFORE playing anything. The play endpoint must
+  // never be called — the whole point of the tier is to pay its cost at
+  // most once, never on a branch that was not otherwise ready.
+  // =====================================================================
+  resetMr();
+  resetPipeline('failed', {
+    'barrier-a': 'manual',
+    'barrier-b': 'success',
+    ordinary: { status: 'failed', allowFailure: false },
+  });
+  playCallCount = 0;
+  playedJobIds = [];
+  const blockedByOtherFailureRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-blocked-by-other-failure-refused', blockedByOtherFailureRes.isError === true, JSON.stringify(blockedByOtherFailureRes));
+  assertTrue('barrier-blocked-by-other-failure-names-rule', /\(pipeline\)/.test(blockedByOtherFailureRes.content[0].text), blockedByOtherFailureRes.content[0].text);
+  assertTrue('barrier-blocked-by-other-failure-names-job', /ordinary/.test(blockedByOtherFailureRes.content[0].text), blockedByOtherFailureRes.content[0].text);
+  assertTrue('barrier-blocked-by-other-failure-never-played', playCallCount === 0, 'play call count: ' + playCallCount);
+  assertTrue('barrier-blocked-by-other-failure-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 37: a non-barrier job that is merely STILL RUNNING (never failed)
+  // is NOT a reason to withhold play — "barrier-a" is played exactly as
+  // case 35a, refused as "barrier-started".
+  // =====================================================================
+  resetMr();
+  resetPipeline('manual', {
+    'barrier-a': 'manual',
+    'barrier-b': 'success',
+    ordinary: { status: 'running', allowFailure: false },
+  });
+  playCallCount = 0;
+  playedJobIds = [];
+  const otherStillRunningRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-other-running-still-plays-refused', otherStillRunningRes.isError === true, JSON.stringify(otherStillRunningRes));
+  assertTrue('barrier-other-running-still-plays-rule', /\(barrier-started\)/.test(otherStillRunningRes.content[0].text), otherStillRunningRes.content[0].text);
+  assertTrue('barrier-other-running-still-plays-played-once', playCallCount === 1, 'play call count: ' + playCallCount);
+
+  // =====================================================================
+  // Case 38: a non-barrier job that FAILED but is allow_failure:true is NOT
+  // treated as a pipeline failure (GitLab itself does not fail the
+  // pipeline for one either) — "barrier-a" is still played.
+  // =====================================================================
+  resetMr();
+  resetPipeline('manual', {
+    'barrier-a': 'manual',
+    'barrier-b': 'success',
+    ordinary: { status: 'failed', allowFailure: true },
+  });
+  playCallCount = 0;
+  playedJobIds = [];
+  const otherAllowFailureRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('barrier-other-allow-failure-still-plays-refused', otherAllowFailureRes.isError === true, JSON.stringify(otherAllowFailureRes));
+  assertTrue('barrier-other-allow-failure-still-plays-rule', /\(barrier-started\)/.test(otherAllowFailureRes.content[0].text), otherAllowFailureRes.content[0].text);
+  assertTrue('barrier-other-allow-failure-still-plays-played-once', playCallCount === 1, 'play call count: ' + playCallCount);
+
+  // =====================================================================
+  // Case 49 (agent-core Task #634): the ORDINARY pipeline-status leg waits
+  // on a non-terminal head pipeline and genuinely POLLS MORE THAN ONCE
+  // before resolving — mirrors #633's own still-running-then-success
+  // pipeline_wait fixture, proven here through mr_merge itself. Both
+  // declared barrier jobs are already green, so the barrier leg falls
+  // through immediately; the MR's own embedded head_pipeline status is
+  // "running" (non-terminal), so evaluatePipelineStatusLegWait's own poll
+  // against GET /pipelines/:id takes over — flips to "success" on its
+  // third read.
+  // =====================================================================
+  resetMr();
+  resetPipeline('running', { 'barrier-a': 'success', 'barrier-b': 'success' });
+  ordinaryPipelinePollMode = 'flip-after-two';
+  ordinaryPipelinePollCount = 0;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 3;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
+  const waitsThenSucceedsRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('pipeline-wait-then-success-merges', waitsThenSucceedsRes.isError === false, JSON.stringify(waitsThenSucceedsRes));
+  assertTrue('pipeline-wait-then-success-merge-called-once', mergeCallCount === 1, 'merge call count: ' + mergeCallCount);
+  assertTrue(
+    'pipeline-wait-then-success-genuinely-polled',
+    ordinaryPipelinePollCount >= 3,
+    'evaluatePipelineStatusLegWait did not genuinely poll past the first still-running read: pollCount=' + ordinaryPipelinePollCount,
+  );
+
+  // =====================================================================
+  // Case 50 (agent-core Task #634): the ordinary pipeline-status leg's own
+  // CEILING — a head pipeline that never leaves "running" produces a
+  // DISTINCT outcome (rule "pipeline-running"), never collapsed into the
+  // ordinary terminal-failure refusal (rule "pipeline") — "still running"
+  // and "known and bad" are different facts. Non-mutating.
+  // =====================================================================
+  resetMr();
+  resetPipeline('running', { 'barrier-a': 'success', 'barrier-b': 'success' });
+  ordinaryPipelinePollMode = 'always-running';
+  ordinaryPipelinePollCount = 0;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
+  const waitCeilingRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('pipeline-wait-ceiling-refused', waitCeilingRes.isError === true, JSON.stringify(waitCeilingRes));
+  assertTrue('pipeline-wait-ceiling-distinct-rule', /\(pipeline-running\)/.test(waitCeilingRes.content[0].text), waitCeilingRes.content[0].text);
+  assertTrue('pipeline-wait-ceiling-never-the-failure-rule', !/\(pipeline\)/.test(waitCeilingRes.content[0].text), waitCeilingRes.content[0].text);
+  assertTrue('pipeline-wait-ceiling-says-call-again', /call mr_merge again/.test(waitCeilingRes.content[0].text), waitCeilingRes.content[0].text);
+  assertTrue('pipeline-wait-ceiling-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  server.close();
+
+  if (failCount > 0) {
+    process.stderr.write(failures.join('\n') + '\n');
+    process.stderr.write('ERROR: ' + failCount + ' failing case(s)\n');
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    'OK: all mcp-gitlab-merge.test.sh barrier cases passed (declared barrier jobs: all green merges / one ' +
+      'entirely absent from the pipeline refuses as "barrier-broken" even on an aggregate "success" status / a ' +
+      'failed declared job refuses as "barrier-failed" and posts an MR thread naming it with a link / an ' +
+      'unplayed manual job is played and refuses as "barrier-started" without merging / a repeat call against the ' +
+      'same still-running job refuses as "barrier-running" and never re-plays it / once every declared job is ' +
+      'green the call merges, with the play endpoint called exactly once throughout / rework r1 on #624: an ' +
+      'already-failed ORDINARY (non-barrier) job refuses on rule "pipeline" and the play endpoint is never called, ' +
+      'while a merely-still-running ordinary job or one that failed with allow_failure:true is NOT a reason to ' +
+      'withhold play — the barrier job is played in both of those cases exactly as it would be with no ordinary ' +
+      'job in the picture at all, and (agent-core Task #634) the ordinary pipeline-status leg genuinely POLLS ' +
+      'more than once on a non-terminal head pipeline before resolving to a merge, and its own ceiling reached ' +
+      'while still non-terminal returns a DISTINCT, non-mutating outcome — rule "pipeline-running", never the ' +
+      'terminal-failure rule "pipeline" — naming call mr_merge again)\n',
+  );
+}
+
+main().catch((e) => {
+  process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
+  process.exitCode = 1;
+});
+NODE_EOF2
+
+TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER2"
+
+# ===========================================================================
+# RUNNER3 (agent-core Task #630, child of Issue #628) — mr_merge_checks: the
+# read-only dry run. A THIRD, separate stub server/process (its own project
+# config, own GraphQL endpoint for the host's mergeability-check list) for
+# the same "context.cjs caches its config once per process" reason RUNNER2
+# needed its own process.
+#
+# The load-bearing property under test is "one evaluator, two callers": for
+# every fixture below where mrMerge.handler() would itself refuse on a
+# specific leg, mrMergeChecks.handler() must report that SAME leg failing,
+# with the SAME rule name and (where mr_merge's own refusal text embeds it)
+# the SAME reason text — never a second, independently-derived verdict.
+#
+# Cases (continuing the numbering from RUNNER2 above):
+#  39. Agree-leg-for-leg, missing approval: mrMerge.handler() refuses rule
+#      "approval" with a specific message; mrMergeChecks.handler() on the
+#      IDENTICAL fixture reports the "approval" leg status "fail" with the
+#      IDENTICAL reason text, while every other leg is still evaluated
+#      (unresolved-threads/closing-keyword/sha all "pass" — the dry run never
+#      stops at the first failure).
+#  40. Agree-leg-for-leg, missing qa::passed (requireQaPassed:true,
+#      review::approved present): mrMergeChecks reports the SAME "approval"
+#      rule, SAME reason text naming "qa::passed", that mrMerge itself would
+#      refuse with — proving the combined review+qa check was not split into
+#      two diverging implementations.
+#  41. All-green: every leg reports "pass", summary.fail === 0 — and,
+#      CRITICALLY, none of the merge/put/play/discussion-post endpoints was
+#      ever called, even though mrMerge.handler() on this IDENTICAL fixture
+#      would merge it.
+#  42. No barrier declared: the "barrier" leg reports "not-applicable", never
+#      "pass" — a leg this project's route never even ran must not read as a
+#      green light.
+#  43. Barrier declared, a job sitting "manual" (playable): the "barrier" leg
+#      reports "fail" (rule "barrier-not-started"), and the play endpoint is
+#      NEVER called — read-only means read-only, proven directly against the
+#      one leg that could otherwise mutate.
+#  44. Barrier declared, a job "failed": the "barrier" leg reports "fail"
+#      (rule "barrier-failed"), its own reason text says explicitly no
+#      thread was posted (dry run), and the discussions POST endpoint is
+#      NEVER called.
+#  45. Re-vendor MR, no review::approved label: the "approval" leg reports
+#      "not-applicable" (never "pass" or "fail") — mirrors mr_merge's own
+#      exemption exactly, without ever reaching the label check at all.
+#  46. Host section: GraphQL reports a genuine mix of SUCCESS, CHECKING,
+#      FAILED, INACTIVE and WARNING — every entry rendered VERBATIM
+#      (identifier + status exactly as returned), none of them collapsed
+#      into this tool's own pass/fail/not-applicable vocabulary, and never
+#      merged into the "legs" array.
+#  47. Host section unavailable (GraphQL transport error): host.available is
+#      false with a non-empty error string, while `legs` is STILL fully
+#      populated and the call itself still succeeds (isError:false) — a
+#      failure to read the host's own opinion never breaks the whole dry
+#      run.
+# ===========================================================================
+
+RUNNER3="$WORK_DIR/run-checks.cjs"
+
+cat > "$RUNNER3" <<'NODE_EOF3'
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const toolsDir = process.env.TOOLS_DIR;
+const workDir = process.env.WORK_DIR;
+
+const mrMerge = require(path.join(toolsDir, 'mr-merge.cjs'));
+const mrMergeChecks = require(path.join(toolsDir, 'mr-merge-checks.cjs'));
+
+const secretsDir = path.join(workDir, 'secrets-checks');
+fs.mkdirSync(secretsDir, { recursive: true });
+const TOKEN = 'test-stub-token-do-not-use-1234567890';
+const ROLE = 'architect';
+fs.writeFileSync(path.join(secretsDir, ROLE + '.pat'), TOKEN + '\n', 'utf8');
+
+let failCount = 0;
+const failures = [];
+
+function fail(label, detail) {
+  failCount += 1;
+  failures.push('FAIL [' + label + ']: ' + detail);
+}
+
+function assertTrue(label, cond, detail) {
+  if (!cond) fail(label, detail || 'assertion failed');
+}
+
+/** Finds one leg entry by its own `leg` key in a mr_merge_checks report. */
+function legByName(report, name) {
+  return report.legs.find((l) => l.leg === name);
+}
+
+const PROJECT_ID = 1;
+const FULL_SHA = 'c1d2e3f4a5b6c1d2e3f4a5b6c1d2e3f4a5b6c1d2';
+const PIPELINE_ID = 9101;
+
+let jobsByName = new Map();
+let pipelineStatus = 'success';
+let playCallCount = 0;
+let mergeCallCount = 0;
+let putCallCount = 0;
+let discussionBodies = [];
+let graphqlChecks = [];
+let graphqlShouldFail = false;
+
+let nextJobId = 1;
+function setJob(name, status, allowFailure) {
+  const existing = jobsByName.get(name);
+  const id = existing ? existing.id : nextJobId++;
+  jobsByName.set(name, { id, name, status, web_url: 'http://127.0.0.1/job/' + id, allow_failure: allowFailure || false });
+}
+
+function resetPipeline(status, jobSpecs) {
+  jobsByName = new Map();
+  pipelineStatus = status;
+  for (const [name, spec] of Object.entries(jobSpecs || {})) {
+    if (spec && typeof spec === 'object') setJob(name, spec.status, spec.allowFailure);
+    else setJob(name, spec);
+  }
+}
+
+const MR_IID = 1;
+let mrState;
+function resetMr(overrides) {
+  mrState = Object.assign(
+    {
+      id: MR_IID,
+      iid: MR_IID,
+      title: 'Add the thing',
+      description: 'Nothing to see here.',
+      state: 'opened',
+      draft: true,
+      source_branch: 'task/901-checks-probe',
+      labels: [],
+      sha: FULL_SHA,
+      blocking_discussions_resolved: true,
+      web_url: 'http://127.0.0.1/mr/' + MR_IID,
+      diff_refs: { base_sha: 'base', head_sha: 'head', start_sha: 'start' },
+    },
+    overrides || {},
+  );
+  mergeCallCount = 0;
+  putCallCount = 0;
+  playCallCount = 0;
+  discussionBodies = [];
+}
+
+const server = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    let parsed = {};
+    try {
+      parsed = bodyText ? JSON.parse(bodyText) : {};
+    } catch (e) {
+      parsed = {};
+    }
+    const urlObj = new URL(req.url, 'http://127.0.0.1');
+    const pathname = urlObj.pathname;
+    const method = req.method;
+    const mrBase = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
+
+    function json(status, obj, extraHeaders) {
+      res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
+      res.end(JSON.stringify(obj));
+    }
+
+    if (pathname === '/api/graphql' && method === 'POST') {
+      if (graphqlShouldFail) return json(500, { message: 'stub: graphql transport failure' });
+      return json(200, { data: { project: { mergeRequest: { mergeabilityChecks: graphqlChecks } } } });
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
+      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
+    }
+    if (pathname === `${mrBase}/${MR_IID}` && method === 'PUT') {
+      putCallCount += 1;
+      if (parsed.title !== undefined) {
+        mrState.title = parsed.title;
+        mrState.draft = /^draft:|^wip:/i.test(String(parsed.title).trim());
+      }
+      return json(200, mrState);
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/discussions` && method === 'GET') {
+      return json(200, [], { 'X-Next-Page': '' });
+    }
+    if (pathname === `${mrBase}/${MR_IID}/discussions` && method === 'POST') {
+      discussionBodies.push(parsed.body);
+      return json(201, { id: 'disc-checks-' + discussionBodies.length, notes: [{ id: 1, body: parsed.body, type: null }] });
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/commits` && method === 'GET') {
+      return json(200, [{ id: 'commit-1', short_id: 'c1', title: 'A clean commit', message: 'A clean commit\n\nNo keyword here.' }], { 'X-Next-Page': '' });
+    }
+
+    const jobsMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)/jobs$`));
+    if (jobsMatch && method === 'GET') {
+      return json(200, Array.from(jobsByName.values()), { 'X-Next-Page': '' });
+    }
+
+    const playMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/jobs/(\\d+)/play$`));
+    if (playMatch && method === 'POST') {
+      playCallCount += 1;
+      return json(201, { id: Number(playMatch[1]), status: 'running' });
+    }
+
+    if (pathname === `${mrBase}/${MR_IID}/merge` && method === 'PUT') {
+      mergeCallCount += 1;
+      mrState.state = 'merged';
+      mrState.merge_commit_sha = 'merged-' + parsed.sha;
+      return json(200, mrState);
+    }
+
+    json(404, { message: 'not found in stub: ' + method + ' ' + pathname });
+  });
+});
+
+function listen() {
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+  });
+}
+
+async function main() {
+  const port = await listen();
+  const host = 'http://127.0.0.1:' + port;
+  process.env.MCP_GITLAB_HOST = host;
+  process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
+  process.env.MCP_GITLAB_ROLE = ROLE;
+  process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+
+  const configPath = path.join(workDir, 'merge-checks-config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'group/project',
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::example' },
+      roles: {},
+      barrier: { jobs: ['barrier-a'] },
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = configPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
+  // =====================================================================
+  // Case 39: agree-leg-for-leg — missing approval label.
+  // =====================================================================
+  resetMr({ labels: [] });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  graphqlChecks = [];
+  const gateRes39 = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('agree-approval-gate-refused', gateRes39.isError === true, JSON.stringify(gateRes39));
+  assertTrue('agree-approval-gate-names-rule', /\(approval\)/.test(gateRes39.content[0].text), gateRes39.content[0].text);
+  const checksRes39 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('agree-approval-checks-ok', checksRes39.isError === false, JSON.stringify(checksRes39));
+  const report39 = JSON.parse(checksRes39.content[0].text);
+  const approvalLeg39 = legByName(report39, 'approval');
+  assertTrue('agree-approval-checks-fail', approvalLeg39.status === 'fail', JSON.stringify(approvalLeg39));
+  assertTrue('agree-approval-checks-rule', approvalLeg39.rule === 'approval', JSON.stringify(approvalLeg39));
+  assertTrue(
+    'agree-approval-checks-same-reason-text',
+    gateRes39.content[0].text.indexOf(approvalLeg39.reason) !== -1,
+    'gate text: ' + gateRes39.content[0].text + '\nchecks reason: ' + approvalLeg39.reason,
+  );
+  // The dry run never stops at the first failure — every other leg is still
+  // evaluated, and a clean commit/discussion/sha fixture still reports pass.
+  assertTrue('agree-approval-checks-other-legs-still-pass', legByName(report39, 'unresolved-threads').status === 'pass', JSON.stringify(report39.legs));
+  assertTrue('agree-approval-checks-sha-still-pass', legByName(report39, 'sha').status === 'pass', JSON.stringify(report39.legs));
+  assertTrue('agree-approval-checks-non-mutating', mergeCallCount === 0 && putCallCount === 0, 'merge=' + mergeCallCount + ' put=' + putCallCount);
+
+  // =====================================================================
+  // Case 40: agree-leg-for-leg — missing qa::passed (requireQaPassed:true,
+  // review::approved present).
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  const gateRes40 = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: true });
+  assertTrue('agree-qa-gate-refused', gateRes40.isError === true, JSON.stringify(gateRes40));
+  assertTrue('agree-qa-gate-names-rule', /\(approval\)/.test(gateRes40.content[0].text), gateRes40.content[0].text);
+  assertTrue('agree-qa-gate-names-qa-label', /qa::passed/.test(gateRes40.content[0].text), gateRes40.content[0].text);
+  const checksRes40 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: true });
+  const report40 = JSON.parse(checksRes40.content[0].text);
+  const approvalLeg40 = legByName(report40, 'approval');
+  assertTrue('agree-qa-checks-fail', approvalLeg40.status === 'fail', JSON.stringify(approvalLeg40));
+  assertTrue('agree-qa-checks-names-qa-label', /qa::passed/.test(approvalLeg40.reason), approvalLeg40.reason);
+  assertTrue(
+    'agree-qa-checks-same-reason-text',
+    gateRes40.content[0].text.indexOf(approvalLeg40.reason) !== -1,
+    'gate text: ' + gateRes40.content[0].text + '\nchecks reason: ' + approvalLeg40.reason,
+  );
+
+  // =====================================================================
+  // Case 41: all-green — every leg passes, summary.fail === 0, and NOTHING
+  // is mutated even though mrMerge.handler() on this identical fixture would
+  // merge it.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'], draft: true });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  graphqlChecks = [{ identifier: 'CI_MUST_PASS', status: 'SUCCESS' }];
+  const checksRes41 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('all-green-checks-ok', checksRes41.isError === false, JSON.stringify(checksRes41));
+  const report41 = JSON.parse(checksRes41.content[0].text);
+  assertTrue('all-green-summary-fail-zero', report41.summary.fail === 0, JSON.stringify(report41.summary));
+  assertTrue('all-green-non-mutating-merge', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+  assertTrue('all-green-non-mutating-put', putCallCount === 0, 'put call count: ' + putCallCount);
+  assertTrue('all-green-non-mutating-play', playCallCount === 0, 'play call count: ' + playCallCount);
+  assertTrue('all-green-non-mutating-discussion', discussionBodies.length === 0, 'discussion post count: ' + discussionBodies.length);
+  // Proof the fixture really was all-green under the real gate too — a dry
+  // run reporting "clean" on a fixture the gate would actually refuse would
+  // be exactly the "disagrees with the gate it describes" defect this Task
+  // exists to prevent.
+  const gateRes41 = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('all-green-gate-actually-merges', gateRes41.isError === false, JSON.stringify(gateRes41));
+  resetMr({ labels: ['review::approved'], draft: true }); // undo the gate's own merge mutation for the next case
+  resetPipeline('success', { 'barrier-a': 'success' });
+
+  // =====================================================================
+  // Case 42: no barrier declared for THIS call's own fixture is not
+  // representable here (this process's config always declares one) — see
+  // case 43 below for barrier PRESENT. The "not declared" shape is already
+  // covered by RUNNER's own cases 1-31 above (a fresh process with no
+  // "barrier" key at all), which this file's own header already documents
+  // as byte-for-byte unchanged; mrMergeChecks shares the identical
+  // evaluateBarrierLeg() that produces "not-applicable" for that shape, so
+  // no separate live re-proof is needed here — asserted directly instead,
+  // against evaluateBarrierLeg() itself, with no network at all.
+  // =====================================================================
+  const mergeGateLib = require(path.join(toolsDir, 'lib', 'merge-gate.cjs'));
+  const noBarrierResult = await mergeGateLib.evaluateBarrierLeg({
+    client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: [], mrIid: MR_IID, dryRun: true,
+  });
+  assertTrue('no-barrier-not-applicable', noBarrierResult.ok === true && noBarrierResult.notApplicable === true, JSON.stringify(noBarrierResult));
+
+  // =====================================================================
+  // Case 48 (Task #630 rework round 1, Reviewer Blocker finding on !675):
+  // evaluateBarrierLeg() REQUIRES "dryRun" as an explicit boolean and THROWS
+  // otherwise — the read-only boundary must fail CLOSED, never silently
+  // toward the mutating branch on an omitted/malformed argument. Asserted
+  // directly against the function, with no network at all: omitted entirely,
+  // and a non-boolean truthy value, both throw; neither existing caller's
+  // own literal `dryRun: true`/`dryRun: false` is affected (proven by every
+  // other case in this file still passing unmodified).
+  // =====================================================================
+  let dryRunOmittedThrew = false;
+  let dryRunOmittedMessage = '';
+  try {
+    await mergeGateLib.evaluateBarrierLeg({
+      client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: ['barrier-a'], mrIid: MR_IID,
+      // "dryRun" deliberately omitted.
+    });
+  } catch (e) {
+    dryRunOmittedThrew = true;
+    dryRunOmittedMessage = e.message;
+  }
+  assertTrue('dry-run-omitted-throws', dryRunOmittedThrew === true, 'evaluateBarrierLeg() did not throw when "dryRun" was omitted entirely');
+  assertTrue('dry-run-omitted-message-names-dry-run', /dryRun/.test(dryRunOmittedMessage), dryRunOmittedMessage);
+
+  let dryRunStringThrew = false;
+  try {
+    await mergeGateLib.evaluateBarrierLeg({
+      client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: ['barrier-a'], mrIid: MR_IID,
+      dryRun: 'true', // a truthy STRING, not a boolean — must still throw, never silently treated as true
+    });
+  } catch (e) {
+    dryRunStringThrew = true;
+  }
+  assertTrue('dry-run-non-boolean-throws', dryRunStringThrew === true, 'evaluateBarrierLeg() did not throw when "dryRun" was a non-boolean truthy value');
+
+  // =====================================================================
+  // Case 43: barrier declared, a job sitting "manual" (playable) — the
+  // "barrier" leg reports "fail" (rule "barrier-not-started"), and the play
+  // endpoint is NEVER called.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('manual', { 'barrier-a': 'manual' });
+  const checksRes43 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const report43 = JSON.parse(checksRes43.content[0].text);
+  const barrierLeg43 = legByName(report43, 'barrier');
+  assertTrue('barrier-playable-checks-fail', barrierLeg43.status === 'fail', JSON.stringify(barrierLeg43));
+  assertTrue('barrier-playable-checks-rule', barrierLeg43.rule === 'barrier-not-started', JSON.stringify(barrierLeg43));
+  assertTrue('barrier-playable-checks-never-played', playCallCount === 0, 'play call count: ' + playCallCount);
+
+  // =====================================================================
+  // Case 44: barrier declared, a job "failed" — the "barrier" leg reports
+  // "fail" (rule "barrier-failed"), its own reason names "dry run", and the
+  // discussions POST endpoint is NEVER called.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('failed', { 'barrier-a': 'failed' });
+  const checksRes44 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const report44 = JSON.parse(checksRes44.content[0].text);
+  const barrierLeg44 = legByName(report44, 'barrier');
+  assertTrue('barrier-failed-checks-fail', barrierLeg44.status === 'fail', JSON.stringify(barrierLeg44));
+  assertTrue('barrier-failed-checks-rule', barrierLeg44.rule === 'barrier-failed', JSON.stringify(barrierLeg44));
+  assertTrue('barrier-failed-checks-names-dry-run', /dry run/.test(barrierLeg44.reason), barrierLeg44.reason);
+  assertTrue('barrier-failed-checks-never-posted', discussionBodies.length === 0, 'discussion post count: ' + discussionBodies.length);
+
+  // =====================================================================
+  // Case 45: re-vendor MR, no review::approved — the "approval" leg reports
+  // "not-applicable", never "pass" or "fail".
+  // =====================================================================
+  resetMr({ labels: [], source_branch: 'chore/agent-core-v2.0.2' });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  const checksRes45 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const report45 = JSON.parse(checksRes45.content[0].text);
+  const approvalLeg45 = legByName(report45, 'approval');
+  assertTrue('revendor-checks-approval-not-applicable', approvalLeg45.status === 'not-applicable', JSON.stringify(approvalLeg45));
+
+  // =====================================================================
+  // Case 46: host section — a genuine mix of all five statuses, rendered
+  // verbatim, never collapsed into this tool's own vocabulary.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  graphqlChecks = [
+    { identifier: 'CI_MUST_PASS', status: 'SUCCESS' },
+    { identifier: 'DISCUSSIONS_NOT_RESOLVED', status: 'CHECKING' },
+    { identifier: 'CONFLICT', status: 'FAILED' },
+    { identifier: 'MERGE_TIME', status: 'INACTIVE' },
+    { identifier: 'CI_MUST_PASS_2', status: 'WARNING' },
+  ];
+  const checksRes46 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const report46 = JSON.parse(checksRes46.content[0].text);
+  assertTrue('host-available', report46.host.available === true, JSON.stringify(report46.host));
+  assertTrue('host-checks-count', report46.host.checks.length === 5, JSON.stringify(report46.host.checks));
+  for (const expected of graphqlChecks) {
+    const found = report46.host.checks.find((c) => c.identifier === expected.identifier);
+    assertTrue('host-checks-verbatim-' + expected.identifier, found && found.status === expected.status, JSON.stringify(found));
+  }
+  assertTrue('host-never-in-legs', report46.legs.every((l) => l.leg !== 'host'), JSON.stringify(report46.legs.map((l) => l.leg)));
+
+  // =====================================================================
+  // Case 47: host section unavailable — a genuine transport failure never
+  // breaks the whole dry run; `legs` is still fully populated.
+  // =====================================================================
+  graphqlShouldFail = true;
+  const checksRes47 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('host-unavailable-call-still-ok', checksRes47.isError === false, JSON.stringify(checksRes47));
+  const report47 = JSON.parse(checksRes47.content[0].text);
+  assertTrue('host-unavailable-available-false', report47.host.available === false, JSON.stringify(report47.host));
+  assertTrue('host-unavailable-error-non-empty', typeof report47.host.error === 'string' && report47.host.error.length > 0, JSON.stringify(report47.host));
+  assertTrue('host-unavailable-legs-still-full', report47.legs.length === 8, JSON.stringify(report47.legs));
+  graphqlShouldFail = false;
+
+  // =====================================================================
+  // Case 51 (agent-core Task #634, this Task's own §5): mr_merge_checks is
+  // a READ-ONLY DRY RUN and must NEVER start waiting — a non-terminal head
+  // pipeline reports the pipeline leg "fail" (rule "pipeline") IMMEDIATELY,
+  // the same shape it always reported before this Task, never "not yet
+  // terminal, waiting". Asserted two ways so a future regression that made
+  // this dry run share mr_merge's own waiting leg would be CAUGHT, not
+  // merely slow: (a) the leg's own reported rule/status, and (b) wall-clock
+  // elapsed time is a small fraction of ANY wait budget this server ever
+  // uses (mr_merge's own real default is 40s) — a dry run that started
+  // blocking would make this assertion fail outright, not just run slower.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('running', { 'barrier-a': 'success' });
+  const dryRunNoWaitStartedMs = Date.now();
+  const checksRes51 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const dryRunNoWaitElapsedMs = Date.now() - dryRunNoWaitStartedMs;
+  assertTrue('dry-run-never-waits-ok', checksRes51.isError === false, JSON.stringify(checksRes51));
+  const report51 = JSON.parse(checksRes51.content[0].text);
+  const pipelineLeg51 = legByName(report51, 'pipeline');
+  assertTrue('dry-run-never-waits-pipeline-fails-immediately', pipelineLeg51.status === 'fail', JSON.stringify(pipelineLeg51));
+  assertTrue('dry-run-never-waits-pipeline-rule', pipelineLeg51.rule === 'pipeline', JSON.stringify(pipelineLeg51));
+  assertTrue(
+    'dry-run-never-waits-fast',
+    dryRunNoWaitElapsedMs < 2000,
+    'mr_merge_checks took ' + dryRunNoWaitElapsedMs + 'ms against a non-terminal head pipeline — it must never wait at all',
+  );
+
+  server.close();
+
+  if (failCount > 0) {
+    process.stderr.write(failures.join('\n') + '\n');
+    process.stderr.write('ERROR: ' + failCount + ' failing case(s)\n');
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    'OK: all mcp-gitlab-merge.test.sh mr_merge_checks cases passed (agree-leg-for-leg against mr_merge\'s own ' +
+      'refusal text for a missing approval label and a missing qa::passed label, the dry run never stops at the ' +
+      'first failure, an all-green fixture proven non-mutating against merge/put/play/discussion-post endpoints ' +
+      'while the identical fixture genuinely merges under the real gate, a not-declared barrier reports ' +
+      '"not-applicable" never "pass", a playable declared barrier job reports "fail" without ever being played, a ' +
+      'failed declared barrier job reports "fail" naming "dry run" without ever posting a thread, a re-vendor MR\'s ' +
+      'approval leg reports "not-applicable", the host mergeability-check section renders SUCCESS/CHECKING/FAILED/' +
+      'INACTIVE/WARNING verbatim and never folds into the legs array, a host GraphQL failure is reported ' +
+      'in-section without breaking the rest of the dry run, (rework r1, Reviewer Blocker finding) ' +
+      'evaluateBarrierLeg() throws rather than silently defaulting toward the mutating branch when its own ' +
+      '"dryRun" argument is omitted entirely or given as a non-boolean truthy value, and (agent-core Task #634) ' +
+      'a non-terminal head pipeline reports the pipeline leg "fail" IMMEDIATELY, never waiting — proven both by ' +
+      'the reported rule and by wall-clock elapsed time, so a future regression sharing mr_merge\'s own waiting ' +
+      'leg with this dry run would be caught outright, not merely observed as slower)\n',
+  );
+}
+
+main().catch((e) => {
+  process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
+  process.exitCode = 1;
+});
+NODE_EOF3
+
+TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER3"

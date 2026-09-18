@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
 /*
  * tooling/transcript-message-cache.cjs — the incremental, append-only reader
  * behind agent-core Task #602's own affordability requirement: once

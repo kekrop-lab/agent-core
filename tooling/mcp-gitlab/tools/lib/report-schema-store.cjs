@@ -46,13 +46,18 @@ const FINALIZED_FILE = 'kekrop-task-report-1-finalized.schema.json';
 /**
  * Loads and parses one shipped schema file. Strips a leading vendored
  * `<!-- VENDORED from agent-core@vX.Y.Z ... -->` HTML-comment line first
- * (#488) — `bootstrap.sh`'s `header_for()` stamps exactly that comment onto
- * every `.json` file it vendors (its own default case, no `.json`-specific
- * branch), so a real consumer's copy of this schema file under
- * `.claude/tooling/mcp-gitlab/schemas/` is NOT parseable JSON as-is; the
- * source copy under this repository's own `tooling/` (where THIS repo's own
- * MCP server actually runs from, per `.mcp.json`) carries no such header, so
- * the strip is a harmless no-op here and load-bearing everywhere else. This
+ * (#488) — UNTIL agent-core Task #621, `bootstrap.sh`'s `header_for()`
+ * stamped exactly that comment onto every `.json` file it vendored (its own
+ * default case, no `.json`-specific branch), so a real consumer's copy of
+ * this schema file under `.claude/tooling/mcp-gitlab/schemas/` was NOT
+ * parseable JSON as-is. Since Task #621, `header_for()` returns an empty
+ * string for `.json` instead — no header is stamped at all — so this strip
+ * is a no-op for any consumer vendored from a tag at or after that fix, and
+ * load-bearing only for one still running an older vendored copy of
+ * `bootstrap.sh`, or one that has not yet re-vendored past it. The source
+ * copy under this repository's own `tooling/` (where THIS repo's own MCP
+ * server actually runs from, per `.mcp.json`) never carried a header at
+ * all, so the strip has always been a harmless no-op here regardless. This
  * module is the ONE place any file under `SCHEMAS_DIR` is ever read from
  * disk — retired report-schema-normalize.cjs's own private, duplicate strip
  * used to cover this for that one caller; this is now the only copy.

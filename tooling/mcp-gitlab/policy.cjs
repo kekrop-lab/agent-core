@@ -1167,6 +1167,39 @@ function validateProjectConfig(config) {
       }
     }
   }
+  // agent-core Task #624 (child of Issue #620): "barrier" is OPTIONAL,
+  // exactly like "naming" above — a project that declares no CI-job merge
+  // barrier behaves identically whether the key is absent, null, {}, or
+  // present with an empty "jobs" array (mr-merge.cjs's own barrier leg
+  // treats all four the same way: no barrier declared, today's behaviour
+  // byte-for-byte). When present, "jobs" (also optional within it) must be
+  // an array of non-empty, DISTINCT strings — the CI job names mr_merge
+  // reads individually from a pipeline's own job list, never inferred from
+  // the pipeline's own aggregate status (see mr-merge.cjs's own header for
+  // why: a job whose "rules:" stopped matching is simply absent, and the
+  // pipeline is still reported "success").
+  if (config.barrier !== undefined && config.barrier !== null) {
+    if (typeof config.barrier !== 'object') {
+      return refuse('project-config', '"barrier", when present, must be an object ({ "jobs": [...] })', {});
+    }
+    if (config.barrier.jobs !== undefined && config.barrier.jobs !== null) {
+      const jobs = config.barrier.jobs;
+      if (!Array.isArray(jobs)) {
+        return refuse('project-config', '"barrier.jobs", when present, must be an array of job-name strings', {});
+      }
+      const seen = new Set();
+      for (let i = 0; i < jobs.length; i += 1) {
+        const name = jobs[i];
+        if (typeof name !== 'string' || name.trim() === '') {
+          return refuse('project-config', `"barrier.jobs[${i}]" must be a non-empty string`, { index: i, value: name });
+        }
+        if (seen.has(name)) {
+          return refuse('project-config', `"barrier.jobs" carries a duplicate job name: ${JSON.stringify(name)}`, { value: name });
+        }
+        seen.add(name);
+      }
+    }
+  }
   return ok('project-config', { config });
 }
 
@@ -1265,6 +1298,18 @@ const FULL_ACCESS_ROLES = ['architect'];
 // protected refs — that stays out of scope entirely (Task #430's own Scope
 // line): changing who may push to a protected branch is a security-boundary
 // act, its own Task with its own argument if it is ever wanted.
+// #633 adds pipeline_wait: a read-only, BLOCKING wait for one pipeline to
+// reach a terminal status (mirrors tooling/pipeline-wait.sh's own tested
+// semantics — see tools/pipeline-wait.cjs's own header for the full
+// contract and the harness-ceiling measurement its default timeout is
+// derived from). It merges nothing, retries nothing, cancels nothing —
+// exactly the same class of operation as pipeline_get/pipeline_list right
+// above it, which every role already reaches. Routed here per this Task's
+// own dispatch instruction ("READ_TOOLS is the obvious home ... a Coder
+// waiting on its own MR pipeline is the case that does not exist today") —
+// recorded here as a proposal for the Architect to confirm, the same
+// posture #630's mr_merge_checks comment above already models, not a
+// silent choice.
 const READ_TOOLS = [
   'health',
   'branch_get',
@@ -1272,6 +1317,7 @@ const READ_TOOLS = [
   'pipeline_list',
   'pipeline_get',
   'pipeline_jobs',
+  'pipeline_wait',
   'job_log',
   'milestone_list',
   'milestone_get',
@@ -1286,6 +1332,21 @@ const READ_TOOLS = [
   'mr_list',
   'mr_discussions',
   'mr_thread_list',
+  // #630 (child of Issue #628): mr_merge_checks — a READ-ONLY dry run of the
+  // mr_merge gate (tools/lib/merge-gate.cjs's own shared evaluator; mutates
+  // nothing, never plays a barrier job, never posts a thread). DELIBERATELY
+  // WIDER than mr_merge itself (which stays Architect-only in
+  // ARCHITECT_ONLY_TOOLS below, since merging/un-drafting is the Architect's
+  // own act, workflow.md §6) — this tool merges nothing, so it belongs to
+  // the same class of operation every other name in this list already is.
+  // Two concrete cases from this milestone's own run argued for this: a
+  // Coder could not see why its own MR would not merge (no path to mr_merge
+  // itself, which is Architect-only by design, nor to anything that would
+  // show it the SAME verdict without merging), and a Coder could not post
+  // its own measurement on #629 because comment_post is Architect-only
+  // (a separate, unrelated gap this entry does not close). Recorded here as
+  // a decision, not a silent widening — see this Task's own handoff.
+  'mr_merge_checks',
   'release_get',
   'release_list',
   'protected_branches_list',
@@ -1495,6 +1556,18 @@ const ARCHITECT_ONLY_TOOLS = [
   // fence exists to close (#248/#259's own doctrine: a missing operation is
   // a missing TOOL, never grounds to open a general channel).
   'project_settings_get',
+  // #627's project_settings_set: the write counterpart to
+  // project_settings_get, immediately above — corrects a project's own
+  // live merge-gate settings (mergeMethod, squashOption,
+  // removeSourceBranchAfterMerge, onlyAllowMergeIfPipelineSucceeds,
+  // onlyAllowMergeIfAllDiscussionsAreResolved; default_branch deliberately
+  // excluded, a different blast radius) when the getter's own release-cut
+  // re-check finds a live value that disagrees with project_params.md.
+  // Same authority as the getter: shared project state, not a fact any
+  // execution role's own Task work changes. No non-Architect role's
+  // ROLE_TOOL_MATRIX entry names it, and it is absent from READ_TOOLS (it
+  // is a write).
+  'project_settings_set',
   // #592's item_unschedule: the one coupled route out of a milestone
   // (clearing milestone_id AND, for an Issue leaving issue::planned,
   // de-planning its classifier back to issue::backlog, in one request) —

@@ -37,6 +37,11 @@ they are described today, exactly as #280 names them:
 * `core/agents/<role>.md` step 3 — 6 files, one shape;
 * the seven `core/skills/<role>/SKILL.md` — 9 `glab` occurrences.
 
+**Every count below in this §1 is part of the 2026-08-24 measurement named in this file's own opening
+line, frozen at commit `111cdd2` — a historical record, not a live claim. It is not updated when the
+tool set changes, and must not be read as today's inventory: for the live, mechanically-checked count,
+see §11 below.**
+
 **Reverse pass (§6)** — all 53 registered tools walked the other way: does a rule documented in prose
 go unapplied by the tool that owns the operation? This is the failure shape the forward pass
 structurally cannot see.
@@ -750,7 +755,7 @@ standing check behind it. This section replaces the count with a set, checked by
 currently registers (`tooling/mcp-gitlab/tools/*.cjs`) and every script that reaches this project's own
 GitLab API directly (the same real set `.claude/project_params.md`'s own `script-api-facts` block is
 already mechanically checked against, `scripts/check-script-api-facts-drift.cjs`) must appear below, or
-the pipeline goes red. **Adding a 79th tool, or a 26th GitLab-reaching script, without adding its own row
+the pipeline goes red. **Adding a new tool, or a new GitLab-reaching script, without adding its own row
 here is the intended failure mode, not a defect** — see that checker's own header for the full model
 (DECLARED FIELDS ONLY, no prose fallback, the same discipline `ci-job-facts`/`script-api-facts` already
 established).
@@ -798,6 +803,7 @@ reason still holds; those stay the human, judgement-driven audits §6 and `scrip
   {"kind": "tool", "name": "mr_label_verify"},
   {"kind": "tool", "name": "mr_list"},
   {"kind": "tool", "name": "mr_merge"},
+  {"kind": "tool", "name": "mr_merge_checks"},
   {"kind": "tool", "name": "mr_thread_create"},
   {"kind": "tool", "name": "mr_thread_list"},
   {"kind": "tool", "name": "mr_thread_reply"},
@@ -810,7 +816,9 @@ reason still holds; those stay the human, judgement-driven audits §6 and `scrip
   {"kind": "tool", "name": "pipeline_jobs"},
   {"kind": "tool", "name": "pipeline_list"},
   {"kind": "tool", "name": "pipeline_retry"},
+  {"kind": "tool", "name": "pipeline_wait"},
   {"kind": "tool", "name": "project_settings_get"},
+  {"kind": "tool", "name": "project_settings_set"},
   {"kind": "tool", "name": "protected_branches_list"},
   {"kind": "tool", "name": "protected_tags_list"},
   {"kind": "tool", "name": "release_create"},

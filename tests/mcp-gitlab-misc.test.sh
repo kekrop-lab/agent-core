@@ -111,6 +111,32 @@
 # `state_event` (#593's own "state and assignments untouched" requirement,
 # proved rather than merely asserted in the tool's header comment).
 #
+# Plus pipeline_wait (agent-core Task #633, child of Issue #632,
+# tools/pipeline-wait.cjs — a read-only, BLOCKING wait for one pipeline to
+# reach a terminal status): a still-running pipeline that only reaches
+# "success" on its third poll (proving the tool genuinely polls more than
+# once rather than returning on the first non-terminal read, the identical
+# property tests/pipeline-wait.test.sh's own oracle already pins for the
+# shell script this tool mirrors); an immediately-"failed" pipeline (outcome
+# "non-success", not folded into the timeout outcome); a pipeline that never
+# leaves "running" within a short `timeoutSeconds`, proving the timeout
+# outcome is genuinely distinct — reached only after the real, awaited delay
+# actually elapsed, not merely inferred from the poll count; `mrIid`
+# resolution to that MR's OWN head pipeline (a DIFFERENT pipeline id than a
+# literal `pipelineId` case) which then reaches "success"; an MR reporting
+# `"head_pipeline": null` refused with no pipeline endpoint ever hit; both
+# `pipelineId` and `mrIid` given together refused with no network call at
+# all; neither given refused with no network call either; and
+# `timeoutSeconds` above this tool's own cap refused with no network call,
+# naming the cap; and (#633 rework r2, Critical) a `pollIntervalSeconds` FAR
+# larger than `timeoutSeconds` (the Reviewer's own reproduced combination,
+# `timeoutSeconds: 1, pollIntervalSeconds: 60` against a pipeline that never
+# leaves "running") still returns a graceful "timeout" outcome quickly,
+# proved by measuring the case's own actual wall-clock duration rather than
+# trusting the returned field alone — a fix that only changed the reported
+# outcome while still blocking for the full 60s would pass every other
+# assertion here and still be the exact defect this case exists to catch.
+#
 # Usage: sh tests/mcp-gitlab-misc.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -235,6 +261,16 @@ let releaseDescriptionMangleCountdown = -1;
 // a second project id.
 let protectedBranchesEmpty = true;
 let protectedTagsEmpty = true;
+
+// #633's pipeline_wait — pipeline 200 stays "running" for its first two
+// polls and reaches "success" on the third, proving the tool genuinely
+// polls more than once (never returns on the first still-running read),
+// the same shape tests/pipeline-wait.test.sh's own stub already uses for
+// the shell script this tool mirrors. In-process counter, never a
+// WORK_DIR file: unlike that shell test's own stub (a fresh `curl` process
+// per poll, no memory of its own), this whole test runs inside ONE Node
+// process, so a closure variable is the honest, simpler equivalent.
+let pipeline200PollCount = 0;
 
 const server = http.createServer((req, res) => {
   const chunks = [];
@@ -418,6 +454,40 @@ const server = http.createServer((req, res) => {
     }
     if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/5/trace') {
       return send(200, 'log line 1\nERROR: boom\n', 'text/plain');
+    }
+
+    // ---- #633's pipeline_wait fixtures ------------------------------------
+    // Pipeline 200: "running" for its first two polls, "success" on the
+    // third — the still-running-then-succeeds case.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/200') {
+      pipeline200PollCount += 1;
+      const status = pipeline200PollCount < 3 ? 'running' : 'success';
+      return send(200, { id: 200, status, web_url: 'w200' });
+    }
+    // Pipeline 201: immediately "failed" — a terminal non-success outcome,
+    // never folded into the timeout outcome.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/201') {
+      return send(200, { id: 201, status: 'failed', web_url: 'w201' });
+    }
+    // Pipeline 202: always "running" — never reaches a terminal status, so
+    // only the tool's own --timeout ends the wait.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/202') {
+      return send(200, { id: 202, status: 'running', web_url: 'w202' });
+    }
+    // Pipeline 104: the DIFFERENT pipeline id --mrIid 50 (below) resolves to
+    // — "success" on the very first poll, so mrIid resolution is exercised
+    // against a pipeline id distinct from any literal --pipelineId case.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/104') {
+      return send(200, { id: 104, status: 'success', web_url: 'w104' });
+    }
+    // MR 50 reports head_pipeline 104; MR 51 reports no head pipeline at
+    // all — GitLab's own explicit "head_pipeline": null shape, never an
+    // absent key.
+    if (req.method === 'GET' && p === '/api/v4/projects/1/merge_requests/50') {
+      return send(200, { iid: 50, head_pipeline: { id: 104 } });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/merge_requests/51') {
+      return send(200, { iid: 51, head_pipeline: null });
     }
 
     // ---- milestones --------------------------------------------------------
@@ -1196,6 +1266,145 @@ async function main() {
     );
   }
 
+  // ---- #633's pipeline_wait -----------------------------------------------
+
+  // Still-running pipeline that only succeeds on its third poll — proves
+  // genuine polling (poll interval kept short so the test stays fast).
+  const pw200Res = await callOk('pipeline_wait-still-running-then-success', 'pipeline-wait.cjs', {
+    pipelineId: 200,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw200Res) {
+    const parsed = JSON.parse(pw200Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-still-running-then-success-outcome',
+      parsed.outcome === 'success' && parsed.status === 'success' && parsed.pollCount >= 3,
+      'pipeline_wait did not genuinely poll past the first still-running read: ' + pw200Res.content[0].text,
+    );
+  }
+
+  // Immediately-failed pipeline — a terminal "non-success" outcome, never
+  // "timeout".
+  const pw201Res = await callOk('pipeline_wait-immediately-failed', 'pipeline-wait.cjs', {
+    pipelineId: 201,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw201Res) {
+    const parsed = JSON.parse(pw201Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-immediately-failed-outcome',
+      parsed.outcome === 'non-success' && parsed.status === 'failed',
+      'pipeline_wait did not report the failed pipeline as a distinct non-success outcome: ' + pw201Res.content[0].text,
+    );
+  }
+
+  // Never-terminal pipeline — only the tool's own timeout ends the wait, a
+  // DISTINCT outcome from "non-success" above, never collapsed into it.
+  const pw202Res = await callOk('pipeline_wait-timeout', 'pipeline-wait.cjs', {
+    pipelineId: 202,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 2,
+  });
+  if (pw202Res) {
+    const parsed = JSON.parse(pw202Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-timeout-outcome',
+      parsed.outcome === 'timeout' && parsed.status === 'running',
+      'pipeline_wait did not report a distinct timeout outcome for a pipeline that never leaves running: ' + pw202Res.content[0].text,
+    );
+  }
+
+  // #633 rework r2 (Critical): a pollIntervalSeconds FAR larger than
+  // timeoutSeconds — the Reviewer's own reproduced combination — must still
+  // return a graceful timeout at ~timeoutSeconds, never block for the full
+  // pollIntervalSeconds. Measures actual wall-clock time to prove the sleep
+  // was genuinely clamped, not merely that the outcome field says the right
+  // thing while the process silently blocked for 60s regardless.
+  const pw202LargeIntervalStart = Date.now();
+  const pw202LargeIntervalRes = await callOk('pipeline_wait-large-poll-interval', 'pipeline-wait.cjs', {
+    pipelineId: 202,
+    timeoutSeconds: 1,
+    pollIntervalSeconds: 60,
+  });
+  const pw202LargeIntervalElapsedMs = Date.now() - pw202LargeIntervalStart;
+  if (pw202LargeIntervalRes) {
+    const parsed = JSON.parse(pw202LargeIntervalRes.content[0].text);
+    assertTrue(
+      'pipeline_wait-large-poll-interval-outcome',
+      parsed.outcome === 'timeout' && parsed.status === 'running',
+      'pipeline_wait did not report a graceful timeout for pollIntervalSeconds far larger than timeoutSeconds: ' + pw202LargeIntervalRes.content[0].text,
+    );
+  }
+  assertTrue(
+    'pipeline_wait-large-poll-interval-actually-clamped',
+    pw202LargeIntervalElapsedMs < 10000,
+    'pipeline_wait took ' + pw202LargeIntervalElapsedMs + 'ms for timeoutSeconds:1/pollIntervalSeconds:60 — the sleep was not actually clamped to the deadline',
+  );
+
+  // mrIid resolution to its own head pipeline (104, distinct from any
+  // literal pipelineId case above), which then succeeds.
+  const pw50Res = await callOk('pipeline_wait-mriid-resolves-head-pipeline', 'pipeline-wait.cjs', {
+    mrIid: 50,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw50Res) {
+    const parsed = JSON.parse(pw50Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-mriid-resolves-head-pipeline-id',
+      parsed.pipelineId === 104 && parsed.outcome === 'success',
+      'pipeline_wait did not resolve --mrIid 50 to its own head pipeline 104: ' + pw50Res.content[0].text,
+    );
+  }
+
+  // mrIid whose MR reports no head pipeline at all — refused, no pipeline
+  // endpoint ever hit.
+  const pw51Before = requestLog.length;
+  const pw51Res = await callRefused('pipeline_wait-mriid-no-head-pipeline', 'pipeline-wait.cjs', {
+    mrIid: 51,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  const pw51HitPipelinesEndpoint = requestLog.slice(pw51Before).some((r) => r.path.indexOf('/pipelines/') !== -1);
+  assertTrue(
+    'pipeline_wait-mriid-no-head-pipeline-no-pipeline-call',
+    !pw51HitPipelinesEndpoint,
+    'pipeline_wait hit a /pipelines/ endpoint despite MR 51 reporting no head pipeline at all',
+  );
+  if (pw51Res) {
+    assertTrue(
+      'pipeline_wait-mriid-no-head-pipeline-message',
+      pw51Res.content[0].text.indexOf('no head pipeline') !== -1,
+      'refusal did not name the missing head pipeline: ' + pw51Res.content[0].text,
+    );
+  }
+
+  // Both pipelineId and mrIid given together, and neither given at all —
+  // both refused with no network call.
+  const pwBothBefore = requestLog.length;
+  await callRefused('pipeline_wait-both-args', 'pipeline-wait.cjs', { pipelineId: 200, mrIid: 50 });
+  assertTrue('pipeline_wait-both-args-no-network', requestLog.length === pwBothBefore, 'pipeline_wait made a network call despite both pipelineId and mrIid being given');
+
+  const pwNeitherBefore = requestLog.length;
+  await callRefused('pipeline_wait-neither-arg', 'pipeline-wait.cjs', {});
+  assertTrue('pipeline_wait-neither-arg-no-network', requestLog.length === pwNeitherBefore, 'pipeline_wait made a network call despite neither pipelineId nor mrIid being given');
+
+  // timeoutSeconds above this tool's own cap — refused, naming the cap, no
+  // network call at all (this module's own header: a value above the
+  // measured harness ceiling could never come back as a graceful outcome).
+  const pwTooLongBefore = requestLog.length;
+  const pwTooLongRes = await callRefused('pipeline_wait-timeout-too-long', 'pipeline-wait.cjs', { pipelineId: 200, timeoutSeconds: 999 });
+  assertTrue('pipeline_wait-timeout-too-long-no-network', requestLog.length === pwTooLongBefore, 'pipeline_wait made a network call despite an out-of-range timeoutSeconds');
+  if (pwTooLongRes) {
+    assertTrue(
+      'pipeline_wait-timeout-too-long-message',
+      pwTooLongRes.content[0].text.indexOf('exceeds') !== -1,
+      'refusal did not name the exceeded cap: ' + pwTooLongRes.content[0].text,
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -1218,9 +1427,15 @@ async function main() {
       'not-an-unqualified-success warning, and GitLab\'s own release-already-exists refusal surfaced ' +
       'verbatim), #593\'s milestone_update (replacing milestone_rename: title/description update, ' +
       'nothing-to-update refusal, not-found refusal, and update-on-a-closed-milestone leaving state ' +
-      'untouched), and #282 ' +
+      'untouched), #282 ' +
       'post-write verify catching a mangled re-fetch for release_create/release_update/milestone_create/' +
-      'milestone_update)\n',
+      'milestone_update, and #633\'s pipeline_wait (still-running-then-success proving genuine polling, ' +
+      'immediately-failed as a distinct non-success outcome, a never-terminal pipeline reaching a distinct ' +
+      'timeout outcome, mrIid resolution to its own head pipeline, mrIid with no head pipeline refused with ' +
+      'no pipeline call, both/neither of pipelineId+mrIid refused with no network call, and an ' +
+      'out-of-range timeoutSeconds refused naming the cap, and (#633 rework r2) a pollIntervalSeconds far ' +
+      'larger than timeoutSeconds still returning a graceful, genuinely-clamped timeout rather than blocking ' +
+      'for the full interval))\n',
   );
 }
 

@@ -20,5 +20,9 @@
   "naming": {
     "_comment": "OPTIONAL. Delete this whole \"naming\" object (an empty {} is also fine) unless this project genuinely declares extra branch patterns beyond the three shipped defaults (task-branch, release-branch, the re-vendor default) — see policy.cjs's own validateBranchName header before adding one.",
     "extra-branches": []
+  },
+  "barrier": {
+    "_comment": "OPTIONAL. Delete this whole \"barrier\" object (an empty {} is also fine) unless this project genuinely declares CI jobs mr_merge must check individually before merging, beyond the ordinary pipeline-green check — see tooling/mcp-gitlab/tools/mr-merge.cjs's own header before adding one.",
+    "jobs": []
   }
 }

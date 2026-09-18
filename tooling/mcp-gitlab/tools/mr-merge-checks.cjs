@@ -1,0 +1,215 @@
+/*
+ * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
+ * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate
+ * `mr_merge` (tools/mr-merge.cjs) enforces: every leg `mr_merge` evaluates
+ * is evaluated HERE TOO, but instead of refusing on the first failure and
+ * merging on an all-clear, this tool NEVER MUTATES ANYTHING and reports the
+ * complete verdict — every leg that passes, every leg that fails, and every
+ * leg that does not apply to this MR/project, plus GitLab's OWN mergeability
+ * check list as a separate, clearly-labelled section.
+ *
+ * ONE EVALUATOR, TWO CALLERS — THE LOAD-BEARING PROPERTY. Every leg's own
+ * decision logic (what makes it pass, fail, or not apply, and the exact
+ * message/extra fields) lives in `tools/lib/merge-gate.cjs`, the SAME module
+ * `tools/mr-merge.cjs` calls. This file never re-derives what a leg means —
+ * it only orchestrates the SAME functions differently (evaluate every leg,
+ * never stop at the first failure) and renders the result. See
+ * merge-gate.cjs's own header for the full design and why this and mr_merge
+ * are two ORCHESTRATIONS of one evaluator, not two implementations.
+ *
+ * READ-ONLY MEANS READ-ONLY (workflow_overrides.md §6's own doctrine for a
+ * measurement-only diagnostic, restated here for a measurement-only READ):
+ * no merge, no un-draft, no label, no `job_play`, no note. The one leg that
+ * could otherwise mutate — the declared-barrier-jobs leg — is called with
+ * `dryRun: true`: a still-playable declared job is reported as such, never
+ * played, and a failed declared job's rework thread is never posted. See
+ * merge-gate.cjs's own `evaluateBarrierLeg()` for the exact contract.
+ *
+ * THREE STATES PER LEG, NEVER TWO (this Task's own §2). Every leg entry in
+ * the output carries a `status` of exactly one of `"pass"`, `"fail"`, or
+ * `"not-applicable"` — a leg that does not apply to this MR/project (no
+ * barrier declared, a re-vendor MR's approval leg, review::not-applicable
+ * not the label satisfying approval) is NEVER reported as "passing": that
+ * would read as a green light for a check this project's own route never
+ * even ran.
+ *
+ * TWO DISTINCT AUTHORITIES, TWO SECTIONS. `legs` is this project's OWN
+ * methodology legs (the ones `mr_merge` itself enforces). `host` is GitLab's
+ * OWN mergeability-check list (`tools/lib/mergeability-checks.cjs`, the
+ * shape agent-core Task #629 measured live against this instance) — folded
+ * in as its own top-level key, never merged indistinguishably into `legs`:
+ * a reader needs to know which authority is refusing. Every host-side entry
+ * is rendered VERBATIM (`identifier`/`status` exactly as GitLab returned
+ * them) — `INACTIVE` (the host's own not-applicable representation) and
+ * `CHECKING` (mid-decision) are each their own state, never collapsed into
+ * this tool's own pass/fail/not-applicable vocabulary.
+ *
+ * PERMISSIONS — WIDER THAN mr_merge, BY DESIGN (this Task's own §5).
+ * `mr_merge` is Architect-only because merging is the Architect's own act
+ * (workflow.md §6). This tool merges nothing — it is a read-only diagnostic,
+ * the same class of operation READ_TOOLS already grants to every dispatched
+ * role. Routed into `policy.cjs`'s `READ_TOOLS` in the SAME commit that adds
+ * this module, per server.cjs's own tool-registry doc comment. See
+ * `policy.cjs`'s own comment at that entry for the two concrete cases this
+ * milestone's own run found (a Coder unable to see why its own MR would not
+ * merge; a Coder unable to post its own measurement because comment_post is
+ * Architect-only) that argue for this — this is a DECISION recorded there
+ * and in this Task's own handoff for the Architect to confirm, not a
+ * silent choice.
+ *
+ * Connection facts (host/projectId/role/secretsDir) come from the session's
+ * own environment, via ../context.cjs — never a "tools/call" argument (#258,
+ * session identity, the same discipline every sibling tool in this family
+ * already follows).
+ */
+
+'use strict';
+
+const ctxLib = require('../context.cjs');
+const policy = require('../policy.cjs');
+const mergeGate = require('./lib/merge-gate.cjs');
+const { fetchMergeabilityChecks } = require('./lib/mergeability-checks.cjs');
+
+function refusal(rule, reason, extra) {
+  const payload = Object.assign({ rule, reason }, extra || {});
+  return { isError: true, content: [{ type: 'text', text: `ERROR: mr_merge_checks refused (${rule}): ${reason}\n${JSON.stringify(payload)}` }] };
+}
+
+/** Converts one merge-gate.cjs leg-result ({ok, rule, reason?, notApplicable?, ...extra}) into this tool's own `{leg, rule, status, reason?, extra?}` report row. Three states, never two — see this module's own header. */
+function toLegEntry(leg, result) {
+  const { ok: resultOk, notApplicable, rule, reason, ...extra } = result;
+  const status = notApplicable ? 'not-applicable' : resultOk ? 'pass' : 'fail';
+  const entry = { leg, rule, status };
+  if (reason !== undefined) entry.reason = reason;
+  if (Object.keys(extra).length > 0) entry.extra = extra;
+  return entry;
+}
+
+module.exports = {
+  name: 'mr_merge_checks',
+  description:
+    'A READ-ONLY DRY RUN of the mr_merge gate: evaluates every leg mr_merge evaluates (the SAME shared ' +
+    'evaluator, tools/lib/merge-gate.cjs — never a second, independently-written copy) and reports pass / fail / ' +
+    'not-applicable for EACH ONE, rather than refusing on the first failure. Merges nothing, un-drafts nothing, ' +
+    'adds no label, plays no CI job, posts no MR thread — a still-unplayed declared barrier job is reported as ' +
+    'such, never played. Legs covered: MR state/draft, head pipeline status, the declared-barrier-jobs leg (#624, ' +
+    'when this project\'s config declares one), approval (review::approved / review::not-applicable) and ' +
+    'qa::passed (when requireQaPassed:true) — both under rule "approval", matching mr_merge\'s own combined check ' +
+    '— the review::not-applicable diff check, unresolved-thread count (COUNTED, never ' +
+    'blocking_discussions_resolved), and closing keywords in the MR title/description and every commit in the ' +
+    'range. Also folds in GitLab\'s OWN mergeability-check list (GraphQL MergeRequest.mergeabilityChecks, ' +
+    'UPPER_SNAKE_CASE identifiers, statuses SUCCESS/CHECKING/FAILED/INACTIVE/WARNING) as its own separate, ' +
+    'clearly-labelled "host" section, rendered verbatim — a second, independent authority, never merged into this ' +
+    'tool\'s own "legs" list. A leg that does not apply to this MR/project (no barrier declared, a re-vendor MR\'s ' +
+    'approval leg, requireQaPassed:false) is reported "not-applicable", never "pass".',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      mrIid: { type: 'integer', description: 'The merge request iid to check.' },
+      requireQaPassed: {
+        type: 'boolean',
+        description:
+          'Whether this project\'s route includes a QA pass (the qa::passed half of the approval leg applies) — ' +
+          'REQUIRED, never assumed, matching mr_merge\'s own argument exactly.',
+      },
+    },
+    required: ['mrIid', 'requireQaPassed'],
+    additionalProperties: false,
+  },
+  async handler(args) {
+    const a = args || {};
+
+    if (!Number.isInteger(a.mrIid) || a.mrIid <= 0) return refusal('args', '"mrIid" must be a positive integer.');
+    if (typeof a.requireQaPassed !== 'boolean') {
+      return refusal('args', '"requireQaPassed" is required and must be a boolean — this project\'s route is never assumed.');
+    }
+
+    return ctxLib.asToolResult(async () => {
+      const { client, projectId } = ctxLib.getClient();
+      const basePath = ctxLib.projectPath(projectId, `/merge_requests/${a.mrIid}`);
+
+      let mr;
+      try {
+        const res = await client.rest({ method: 'GET', path: basePath });
+        mr = res.json;
+      } catch (err) {
+        return refusal('mr-state', `could not fetch MR !${a.mrIid}: ${err.message}`);
+      }
+
+      const legs = [];
+
+      // ---- leg: MR must still be open ---------------------------------
+      legs.push(toLegEntry('mr-state', mergeGate.evaluateMrStateLeg(mr, a.mrIid)));
+
+      // ---- leg: head pipeline (exists + status, ONE row — mr_merge's own
+      // "pipeline" rule covers both original checks) ----------------------
+      const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
+      const pipeline = pipelineExistsResult.ok ? pipelineExistsResult.pipeline : null;
+      const pipelineLegResult = pipelineExistsResult.ok
+        ? mergeGate.evaluatePipelineStatusLeg(pipeline, a.mrIid)
+        : pipelineExistsResult;
+      legs.push(toLegEntry('pipeline', pipelineLegResult));
+
+      // ---- leg: declared barrier jobs (#624) — dryRun:true, see this
+      // module's own header ------------------------------------------------
+      const barrierConfig = ctxLib.getProjectConfig().barrier;
+      const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
+      const barrierResult = await mergeGate.evaluateBarrierLeg({
+        client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: true,
+      });
+      legs.push(toLegEntry('barrier', barrierResult));
+
+      // ---- leg: approval label(s) — review::approved/review::not-applicable
+      // plus qa::passed when requireQaPassed, both under rule "approval",
+      // matching mr_merge's own combined check exactly ----------------------
+      const isRevendorMr = policy.DEFAULT_REVENDOR_BRANCH_PATTERN.test(String(mr.source_branch || ''));
+      const approvalResult = mergeGate.evaluateApprovalLeg({ mr, requireQaPassed: a.requireQaPassed, isRevendorMr });
+      legs.push(toLegEntry('approval', approvalResult));
+      const usedNotApplicable = approvalResult.ok === true && approvalResult.usedNotApplicable === true;
+
+      // ---- leg: review::not-applicable is CHECKED against the diff --------
+      const notApplicableDiffResult = await mergeGate.evaluateNotApplicableDiffLeg({
+        client, projectId, mr, usedNotApplicable, mrIid: a.mrIid,
+      });
+      legs.push(toLegEntry('not-applicable-diff', notApplicableDiffResult));
+
+      // ---- leg: zero unresolved threads, COUNTED ---------------------------
+      const unresolvedResult = await mergeGate.evaluateUnresolvedThreadsLeg({ client, basePath, mrIid: a.mrIid });
+      legs.push(toLegEntry('unresolved-threads', unresolvedResult));
+
+      // ---- leg: no closing keyword in EITHER channel -----------------------
+      const closingKeywordResult = await mergeGate.evaluateClosingKeywordLeg({ client, basePath, mr, mrIid: a.mrIid });
+      legs.push(toLegEntry('closing-keyword', closingKeywordResult));
+
+      // ---- leg: explicit full 40-character sha -------------------------
+      legs.push(toLegEntry('sha', mergeGate.evaluateShaLeg(mr, a.mrIid)));
+
+      // =====================================================================
+      // Host's own mergeability-check list (agent-core Task #629's measured
+      // shape) — its own separate, clearly-labelled section, never folded
+      // into `legs` above. A failure to read it is reported IN this section,
+      // never as a failure of the whole dry run.
+      // =====================================================================
+      const projectConfig = ctxLib.getProjectConfig();
+      let host;
+      try {
+        const checks = await fetchMergeabilityChecks({ client, projectFullPath: projectConfig.projectPath, mrIid: a.mrIid });
+        host = checks === null
+          ? { available: false, checks: null, error: `GraphQL could not resolve MR !${a.mrIid} on project "${projectConfig.projectPath}".` }
+          : { available: true, checks };
+      } catch (err) {
+        host = { available: false, checks: null, error: err.message };
+      }
+
+      const summary = legs.reduce(
+        (acc, leg) => {
+          acc[leg.status === 'not-applicable' ? 'notApplicable' : leg.status] += 1;
+          return acc;
+        },
+        { pass: 0, fail: 0, notApplicable: 0 },
+      );
+
+      return ctxLib.textResult({ mrIid: a.mrIid, requireQaPassed: a.requireQaPassed, legs, host, summary });
+    });
+  },
+};

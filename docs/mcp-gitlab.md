@@ -206,8 +206,9 @@ start until the config is filled in. The two decisions now in force:
    past this without noticing.
 2. **Present-but-invalid is fatal.** A config file that fails `loadProjectConfig`'s own
    `validateProjectConfig` (unreadable, unparsable, or schema-invalid — a required string/number field
-   missing or the wrong shape, `roles`/`labels`/`naming` not objects, a malformed
-   `naming["extra-branches"]` regex source) means someone wrote one and got it wrong: the server fails
+   missing or the wrong shape, `roles`/`labels`/`naming`/`barrier` not objects, a malformed
+   `naming["extra-branches"]` regex source, or a `barrier.jobs` entry that is not a non-empty, distinct
+   job-name string) means someone wrote one and got it wrong: the server fails
    startup the same way, naming the offending field. **A freshly-seeded, still-blank template (every
    field in `<...>` placeholder form) is exactly this case, not the absent one above** — since
    `bootstrap.sh` now wires the env var onto every generated/refreshed entry unconditionally (below), a
@@ -217,10 +218,18 @@ start until the config is filled in. The two decisions now in force:
 **What the file actually carries** (`policy.cjs`'s own `validateProjectConfig`): `schema` (must equal the
 tag above), `host`/`projectPath`/`defaultBranch` (non-empty strings), `projectId` (a positive integer),
 `labels` (an object), `roles` (an object — `role -> {username, patFile}`, the mapping the assignee work
-`#566`/`#577` needs), and `naming` (an object; its only currently-checked key is the OPTIONAL
-`naming["extra-branches"]` array `validateBranchName` already consults, #312). Nothing beyond shape is
-enforced — this loader is not itself a second copy of the label/identity vocabulary, only a
-machine-readable statement of it.
+`#566`/`#577` needs), `naming` (an object; its only currently-checked key is the OPTIONAL
+`naming["extra-branches"]` array `validateBranchName` already consults, #312), and `barrier` (an object;
+its only currently-checked key is the OPTIONAL `barrier.jobs` array of CI job names, agent-core Task
+#624 — declaring one or more here makes `mr_merge` check each named job's own individual status in the
+MR's head pipeline before merging, playing an unplayed one and posting an MR thread naming a failed one;
+see `tooling/mcp-gitlab/tools/mr-merge.cjs`'s own header for the full mechanics. `mr_merge_checks`
+(agent-core Task #630) reads the identical `barrier.jobs` config through the SAME shared evaluator,
+`tools/lib/merge-gate.cjs`, but never plays a job or posts a thread — see that tool's own entry above).
+Both `naming` and
+`barrier` are entirely OPTIONAL — absent, `null` or `{}` all mean "declares nothing here" — and nothing
+beyond shape is enforced for either: this loader is not itself a second copy of the label/identity
+vocabulary, only a machine-readable statement of it.
 
 **`bootstrap.sh` wires `MCP_GITLAB_PROJECT_CONFIG` UNCONDITIONALLY, on every generated/refreshed entry, no
 flag required.** Omitted, `--mcp-project-config` defaults to `.claude/mcp-gitlab-config.json` — the same
@@ -539,10 +548,12 @@ fail-closed host discovery above shells out to it.
 
 ## Operations — reference index
 
-The server exports ~60 tools organized into operation families. Each family's detailed input schema,
-validation rules, and failure modes live in the tool module's own header comment under
-`tooling/mcp-gitlab/tools/` — this section names the families and their purpose, not the per-operation
-contract.
+The server exports a set of tools organized into operation families — for the live count, see
+`docs/mcp-coverage-matrix.md` §11's own mechanically-checked block (`scripts/check-mcp-coverage-matrix-drift.cjs`
+keeps it honest on every merge-request pipeline; a hand-typed number here would go stale the same way that
+matrix's own §1 already documents happened to it). Each family's detailed input schema, validation rules,
+and failure modes live in the tool module's own header comment under `tooling/mcp-gitlab/tools/` — this
+section names the families and their purpose, not the per-operation contract.
 
 **Work-item operations:** `work_item_create` (new Task/Issue); `work_item_update` (description, milestone);
 `work_item_get`, `work_item_list`, `work_item_children`; `item_block`/`item_unblock`; `item_close`/`item_reopen`
@@ -588,9 +599,28 @@ the opposite direction, but only the REMOVE side (`status_transition`'s resume-f
 genuine single-request coupling — `park_answer`'s ADD side is two sequential calls, honestly weaker, see
 below.
 
-**Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`;
-`mr_close` (closes an MR that must never be merged — superseded, abandoned, opened by mistake — in one
-request; refuses naming whether the MR is already merged or already closed; never reopens); `mr_label_verify`
+**Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`
+(the merge gate as one refusable call — see its own paragraph below, next to `pipeline_wait`, for the
+mandatory pipeline wait agent-core Task #634 added: a non-terminal head pipeline is waited on, never
+refused on sight, and the declared-barrier-jobs leg's own "still running" bucket waits the same way, on
+the same call-wide budget);
+`mr_merge_checks` (agent-core Task #630, child of Issue #628 — READ_TOOLS, unlike `mr_merge` itself: a
+read-only dry run of the SAME gate `mr_merge` enforces, sharing its decision logic one-for-one via
+`tools/lib/merge-gate.cjs` rather than a second, independently-written copy. Evaluates every leg — MR
+state, head pipeline, the declared-barrier-jobs leg from #624 when this project's config names one,
+approval/`qa::passed`, the `review::not-applicable` diff check, unresolved threads (COUNTED), closing
+keywords — and reports `pass`/`fail`/`not-applicable` for EACH ONE rather than refusing on the first
+failure; never merges, un-drafts, labels, plays a CI job or posts a thread — a still-unplayed declared
+barrier job is reported as such, never played, and (agent-core Task #634) a non-terminal head pipeline is
+reported "fail" IMMEDIATELY, exactly as before that Task — this dry run NEVER waits, calling the plain,
+non-waiting siblings of both the pipeline-status and declared-barrier-jobs legs, since a read-only call
+that started blocking would no longer be a dry run. Also folds in GitLab's OWN mergeability-check list
+(`MergeRequest.mergeabilityChecks`, GraphQL, UPPER_SNAKE_CASE identifiers, statuses
+`SUCCESS`/`CHECKING`/`FAILED`/`INACTIVE`/`WARNING` — the shape agent-core Task #629 measured live against
+this instance) as its own separate, clearly-labelled `host` section, rendered verbatim, never merged
+into the project's own `legs` list); `mr_close` (closes an MR that must never be merged — superseded,
+abandoned, opened by mistake — in one request; refuses naming whether the MR is already merged or
+already closed; never reopens); `mr_label_verify`
 (ensure MR's label set matches its Task); `mr_discussions` (counts only), `mr_thread_list`
 (every thread's own id, notes — author/createdAt/body/resolvable/resolved — and diff position, paginated;
 the read half `mr_thread_reply`/`mr_thread_resolve` need for their `discussionId`), `mr_thread_create`,
@@ -666,7 +696,55 @@ blocked the v2.0.11 release cut: `job_retry` is not a substitute, it 403s "Job i
 a job that never ran. Same precheck-then-act shape as `job_cancel`: refuses, naming the actual status
 found, when the job is not currently `manual`/`scheduled`, before ever issuing the `POST`. Does NOT
 expose GitLab's own `job_variables_attributes` input — a deliberate decision recorded in the tool
-module's own header, not a default; add it only once a real caller in this repository names the need).
+module's own header, not a default; add it only once a real caller in this repository names the need);
+`pipeline_wait` (agent-core Task #633, child of Issue #632 — READ_TOOLS, unlike every mutating tool in
+this family: a read-only, BLOCKING call that returns once one pipeline reaches a terminal status, or
+once its own timeout elapses, mirroring `tooling/pipeline-wait.sh`'s own already-tested semantics
+(terminal statuses `success`/`failed`/`canceled`/`skipped`; timeout is its own distinct outcome, never
+folded into "failed") rather than a second, independently-invented dialect. **NOT for the `mr_merge`
+loop** — `mr_merge` itself now waits on its own pipeline-status leg AND its own declared-barrier-jobs
+leg (agent-core Task #634, sharing this tool's own poll loop via `tools/lib/pipeline-poll.cjs` rather
+than a second implementation), so a caller merging repeat-calls `mr_merge` between attempts, never this
+tool (inserting `pipeline_wait` in between would be an extra tool per cycle for nothing); reach for this
+tool when the wait itself is the point, not a step toward a merge — a release/tag pipeline watched for
+findings, someone else's pipeline, CI on a branch nobody is about to merge. Resolves the pipeline either by numeric `pipelineId` or as one MR's own head
+pipeline (`mrIid` — read ONCE at the start, never re-resolved mid-wait; refuses an MR carrying no head
+pipeline at all), exactly one of the two required. **Repeat-calling is the intended, normal mode, not an
+error path**: the 60s harness ceiling below is a virtue, not a limitation — every outcome (a terminal
+status, a graceful `"timeout"`, or a harness-side abort this tool refuses to let a caller reach at all)
+leaves the calling agent awake and mid-turn, so the session never goes silent with nothing scheduled to
+wake it (the exact incident this Task traces back to), the same two-phase shape `mr_merge`'s own
+barrier-job leg already ships this milestone. `"outcome": "timeout"` means "the pipeline is still
+running, here is its current state, call again with the same `pipelineId`" — never "the wait failed";
+the timeout payload already carries `pipelineId`/`status`/`elapsedSeconds`/`pollCount`/`webUrl`, so a
+repeat call needs no separate `pipeline_get` in between, and `elapsedSeconds` climbing across repeat
+calls while `status`/`pollCount` do not move is the caller's own cross-check for a pipeline that is
+stuck rather than merely slow.
+`timeoutSeconds` defaults to 45s and is refused above a 55s cap — set from a MEASURED harness ceiling,
+not an invented number: this project's own `.mcp.json` sets no per-server `"timeout"` override, so the
+installed harness's own built-in default hard wall-clock limit per "tools/call" — 60000ms, read directly
+off the installed `claude-code` CLI's own bundled source, confirmed by its own shipped description,
+"Hard wall-clock limit per call; progress notifications do not extend it" — is the operative ceiling
+today; a `timeoutSeconds` above that ceiling would never come back as this tool's own graceful
+`"timeout"` outcome at all (the client aborts the call first), so this tool refuses it outright rather
+than let a caller reach for a value that can never actually return. **Every poll sleep is clamped to
+whatever time is actually left before the deadline** (`Math.min(pollIntervalSeconds * 1000, remainingMs)`,
+never a fixed `pollIntervalSeconds`-long sleep regardless of how close the deadline already is) — fixed in
+rework r2 after the Reviewer reproduced a legal call, `timeoutSeconds: 1, pollIntervalSeconds: 60`, that
+used to block for the FULL 60s (the loop committed to the whole requested interval before ever
+re-checking the deadline) and got hard-aborted by the harness with no graceful outcome at all, the exact
+failure this tool exists to make impossible. With the clamp in place a real call can exceed its own
+requested `timeoutSeconds` by at most one status-read round trip (typically sub-second against this
+instance), whatever `pollIntervalSeconds` is — so `pollIntervalSeconds` needs no upper bound of its own,
+and the existing `MAX_TIMEOUT_SECONDS` cap on `timeoutSeconds` alone is sufficient; the 45s default simply
+leaves comfortable headroom under the 55s cap for several genuine polls before handing control back for a
+repeat call, no longer load-bearing for correctness the way the cap's own 5s margin still is.
+`tooling/pipeline-wait.sh` is untouched and still exists for a wait genuinely longer than this cap, or for
+an agent that wants to keep working while it waits — see that script's own header and this tool's own
+module header (`tools/pipeline-wait.cjs`) for the full account, including the direct measurement backing
+the timeout default, the clamping fix, and the confirmation (an actual overlapping call against a real
+`server.cjs` child process, not a re-reading of its dispatch code) that a slow `pipeline_wait` poll does
+not starve a concurrent sibling `tools/call` on the same server process).
 
 **Project CI/CD variable operations (#288, Architect-only):** `variable_list` (values omitted — see its
 own header), `variable_get` (one named key, including its value), `variable_set` (create-or-update; the
@@ -683,6 +761,13 @@ off `GET /projects/:id` (`merge_method`, `squash_option`, `remove_source_branch_
 arguments at all (host/project come from the session's own context, #258); a deliberately narrow,
 single-purpose read, never a generic "GET any project field" pass-through — the fence's own doctrine is
 that a missing operation is a missing TOOL, never grounds to open a general channel (#248/#259).
+`project_settings_set` (#627) — the write counterpart: the same five fields minus `default_branch`
+(a different blast radius — protected-branch rules, every open MR's own target — deliberately not
+reachable through a merge-gate setter), each optional, at least one required; only what is named is
+sent, an unrecognized key is refused, and GitLab's own vocabulary is validated before any request. Reads
+the settings once before the write and once after, and reports success from that read-back — never from
+the write request's own status code alone; a field that fails to land is refused, naming the
+before/requested/after values.
 
 **Cross-project operations (Architect-only):** `sibling_issue_create` — the one cross-project WRITE
 `core/workflow.md` §7 grants: files a NEW Issue in a DIFFERENT project's tracker, named by full path

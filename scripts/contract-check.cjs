@@ -1302,6 +1302,41 @@ function isNonEmptyString(v) {
   return typeof v === 'string' && v.length > 0;
 }
 
+// GraphQL `MergeRequest.mergeabilityChecks` (agent-core Task #630, child of
+// Issue #628) — the shape and value vocabulary Task #629 measured LIVE
+// against this instance (its own comment on Issue #628), never guessed from
+// GitLab's developer docs, which got the identifier casing wrong
+// (`ci_must_pass` — the docs' own lower snake case — vs. this host's real
+// `CI_MUST_PASS`, the exact #286 defect class). Identifiers are an OPEN
+// vocabulary (18 measured, more may exist) — this only checks the SHAPE
+// (non-empty, UPPER_SNAKE_CASE) never a closed enumeration of names.
+// Statuses are a CLOSED, 5-value vocabulary, measured directly:
+// SUCCESS/CHECKING/FAILED/INACTIVE/WARNING — an unrecognized status is a
+// contract violation, not silently accepted. `mr-merge-checks.cjs`'s own
+// tools/lib/mergeability-checks.cjs reads this identical field/shape.
+const MERGEABILITY_CHECK_IDENTIFIER_RE = /^[A-Z][A-Z0-9_]*$/;
+const MERGEABILITY_CHECK_STATUS_VALUES = ['SUCCESS', 'CHECKING', 'FAILED', 'INACTIVE', 'WARNING'];
+
+/** GraphQL `MergeRequest.mergeabilityChecks` — tests/mcp-gitlab-merge.test.sh's own mr_merge_checks stub stands in for this (its GraphQL endpoint). */
+function violationsForMergeabilityChecks(body) {
+  const checks = body && body.data && body.data.project && body.data.project.mergeRequest && body.data.project.mergeRequest.mergeabilityChecks;
+  if (!Array.isArray(checks)) {
+    return ['mergeabilityChecks: missing .data.project.mergeRequest.mergeabilityChecks array'];
+  }
+  const out = [];
+  for (const c of checks) {
+    if (!c || typeof c.identifier !== 'string' || !MERGEABILITY_CHECK_IDENTIFIER_RE.test(c.identifier)) {
+      out.push(`mergeabilityChecks: entry with bad identifier shape (expected UPPER_SNAKE_CASE): ${JSON.stringify(c)}`);
+    }
+    if (!c || !MERGEABILITY_CHECK_STATUS_VALUES.includes(c.status)) {
+      out.push(
+        `mergeabilityChecks: entry with unrecognized status (expected one of ${JSON.stringify(MERGEABILITY_CHECK_STATUS_VALUES)}): ${JSON.stringify(c)}`,
+      );
+    }
+  }
+  return out;
+}
+
 /** GraphQL `workItemTypes` — tests/mcp-gitlab-status.test.sh's TYPE_GIDS and tests/mcp-gitlab-work-items.test.sh's own workItemTypes stub both stand in for this. */
 function violationsForWorkItemTypesResponse(body) {
   const nodes = body && body.data && body.data.project && body.data.project.workItemTypes && body.data.project.workItemTypes.nodes;
@@ -1589,6 +1624,15 @@ function violationsForRestProject(obj) {
  * against this instance is the mechanism that would catch a real divergence
  * here, exactly the way it already does for every other vocabulary check in
  * this file).
+ *
+ * TASK #627 adds project-settings-set.cjs, the write counterpart to
+ * project-settings-get.cjs: its own before-write and after-write reads hit
+ * the IDENTICAL `GET /projects/:id` endpoint and the IDENTICAL five fields
+ * this function already checks — a strict reuse of this same contract
+ * point, not a new reader of new fields, so no new assertion function or
+ * CONTRACT_POINTS entry is needed for it (same reasoning as the
+ * branch-create.cjs/report-mining.cjs note on violationsForRestProject
+ * above, one function over).
  */
 const PROJECT_MERGE_METHOD_VOCAB = ['merge', 'rebase_merge', 'ff'];
 const PROJECT_SQUASH_OPTION_VOCAB = ['never', 'always', 'default_on', 'default_off'];
@@ -1841,6 +1885,23 @@ function violationsForRestIssue(obj) {
  * new assertion function is needed, the same reasoning as the `mr-get.cjs`
  * entry directly above, just on the subset side of it rather than the
  * superset side.
+ *
+ * TASK #633 — also stands for `pipeline-wait.cjs`'s own `pipeline_wait`
+ * tool, which calls this IDENTICAL `GET /projects/:id/merge_requests/:iid`
+ * endpoint when resolving its optional `mrIid` argument, reading
+ * `head_pipeline.id` (its own `resolveHeadPipelineId()`) — a SUBSET of the
+ * `head_pipeline.{status,id}` pair the REWORK #289 R2 paragraph above
+ * already checks, and the identical "`head_pipeline: null`/absent is
+ * legitimate, not a violation" reading that same paragraph already
+ * establishes (`pipeline-wait.cjs`'s own refusal path for exactly that
+ * shape). No new field, no new assertion function.
+ *
+ * TASK #634 — also stands for `tools/lib/pipeline-poll.cjs`'s own
+ * `resolveHeadPipelineId()`, extracted from `pipeline-wait.cjs` (Task #633)
+ * so `mr_merge`'s own waiting legs (`tools/lib/merge-gate.cjs`) could reuse
+ * it rather than a second implementation — reads the IDENTICAL
+ * `head_pipeline.id` off this SAME endpoint, the same subset as the #633
+ * paragraph directly above. No new field, no new assertion function.
  */
 function violationsForRestMergeRequest(obj) {
   const out = [];
@@ -1979,6 +2040,26 @@ function violationsForRestMergeRequestListEntry(obj) {
  * is legitimately `null` while a pipeline is still running — not itself a
  * violation, same precedent as head_pipeline/milestone-widget nullability
  * elsewhere in this file.
+ *
+ * TASK #633 — also stands for `pipeline-wait.cjs`'s own `pipeline_wait`
+ * tool, which polls this IDENTICAL `GET /projects/:id/pipelines/:id`
+ * endpoint on a real, awaited delay (never a synchronous spin) until the
+ * response's own `status` reaches a terminal value or its own timeout
+ * elapses, reading `id`/`status`/`web_url` — a SUBSET of the fields checked
+ * below, the same "no new field" reasoning as the `mr-close.cjs` entry on
+ * `violationsForRestMergeRequest` above. `status` values this tool treats
+ * as terminal (`success`, `failed`/`canceled`/`skipped`) are already inside
+ * the `validStatuses` vocabulary checked below; every other value (e.g.
+ * `running`) is treated as "keep polling", never asserted against on its
+ * own.
+ *
+ * TASK #634 — also stands for `tools/lib/pipeline-poll.cjs`'s own
+ * `waitForPipelineTerminal()`, extracted from `pipeline-wait.cjs` (Task
+ * #633) so it is the SINGLE implementation both `pipeline_wait` and
+ * `mr_merge`'s own waiting legs (`tools/lib/merge-gate.cjs`'s
+ * `evaluatePipelineStatusLegWait`/`evaluateBarrierLeg`) poll this IDENTICAL
+ * `GET /projects/:id/pipelines/:id` endpoint through — reading the same
+ * `id`/`status`/`web_url` subset, never a new field.
  */
 function violationsForRestPipeline(obj) {
   const out = [];
@@ -2073,6 +2154,25 @@ function violationsForRestPipelineListEntry(obj) {
  * (never run) is `duration: null`; a still-running/queued job is `null` the
  * same way a still-running PIPELINE's own `duration` is (see
  * `violationsForRestPipeline`'s own precedent) — never itself a violation.
+ *
+ * agent-core Task #624 (child of Issue #620) adds a SECOND consumer of this
+ * identical endpoint: the declared-barrier-jobs leg (agent-core Task #630
+ * moved it from mr-merge.cjs into the shared `tools/lib/merge-gate.cjs`'s
+ * own `evaluateBarrierLeg()`, read by both mr-merge.cjs and
+ * mr-merge-checks.cjs) reads the SAME response to check each declared job's
+ * own status individually, destructuring `id`/`name`/`status`/`web_url` — a
+ * subset of what this function already checks — never `stage`/`duration`.
+ * Same precedent `violationsForRestJob`'s own header already recorded for
+ * job-play.cjs reusing job-cancel.cjs's contract point: a second consumer
+ * reading a SUBSET of an already-checked shape adds no new CONTRACT_POINTS
+ * entry of its own.
+ *
+ * rework r1 on #624 (Reviewer Critical finding) adds a NEW field this
+ * function did not check before: `allow_failure` — `evaluateBarrierLeg()`'s
+ * own "never play into an already-broken branch" guard reads it to tell a
+ * genuine pipeline failure apart from one GitLab itself does not fail the
+ * pipeline for. Checked below as a plain boolean, the same bar every other
+ * field in this function is already held to.
  */
 function violationsForRestPipelineJob(obj) {
   const out = [];
@@ -2090,6 +2190,9 @@ function violationsForRestPipelineJob(obj) {
     out.push(`pipeline_job: duration present but neither a number nor null: ${JSON.stringify(obj.duration)}`);
   }
   if (!obj || !isNonEmptyString(obj.web_url)) out.push('pipeline_job: missing/invalid web_url');
+  if (!obj || typeof obj.allow_failure !== 'boolean') {
+    out.push(`pipeline_job: missing/invalid boolean allow_failure — got ${JSON.stringify(obj && obj.allow_failure)}`);
+  }
   return out;
 }
 
@@ -2821,6 +2924,80 @@ const BAD_WORK_ITEM_NODE_ASSIGNEE_BAD_ID = withWidget(GOOD_WORK_ITEM_NODE, 'assi
 });
 
 const SELF_TEST_CASES = [
+  // agent-core Task #630 (child of Issue #628) — the 9 offline self-test
+  // cases carried over from the now-retired scripts/mergeability-check-probe.cjs
+  // (Task #629), re-targeted at violationsForMergeabilityChecks() rather than
+  // that script's own discovery helpers (discovery is no longer needed —
+  // Task #629 already measured the field/identifier-casing/status vocabulary
+  // live; this contract point protects that measured shape from drifting
+  // silently, never re-discovers it).
+  {
+    name: 'mergeabilityChecks-good',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [
+      { identifier: 'CI_MUST_PASS', status: 'SUCCESS' },
+      { identifier: 'DRAFT_STATUS', status: 'SUCCESS' },
+      { identifier: 'CONFLICT', status: 'FAILED' },
+    ] } } } },
+    expectClean: true,
+  },
+  {
+    name: 'mergeabilityChecks-missing-field',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: {} } } },
+    expectClean: false,
+    mustMention: 'missing',
+  },
+  {
+    name: 'mergeabilityChecks-not-an-array',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: null } } } },
+    expectClean: false,
+  },
+  {
+    name: 'mergeabilityChecks-bad-identifier-lowercase-286-class',
+    fn: violationsForMergeabilityChecks,
+    // The exact #286 defect class this contract point exists to catch: the
+    // planning-time hypothesis (GitLab's own developer docs) said lower
+    // snake case ("ci_must_pass"); the live, measured value is UPPER_SNAKE_CASE.
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [{ identifier: 'ci_must_pass', status: 'SUCCESS' }] } } } },
+    expectClean: false,
+    mustMention: 'identifier shape',
+  },
+  {
+    name: 'mergeabilityChecks-bad-status-unrecognized-value',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [{ identifier: 'CI_MUST_PASS', status: 'PASSED' }] } } } },
+    expectClean: false,
+    mustMention: 'unrecognized status',
+  },
+  {
+    name: 'mergeabilityChecks-status-inactive-is-not-a-violation',
+    fn: violationsForMergeabilityChecks,
+    // INACTIVE is the host's OWN not-applicable representation (measured
+    // live on MERGE_TIME/NEED_REBASE) — a legitimate vocabulary value, never
+    // a shape defect.
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [{ identifier: 'MERGE_TIME', status: 'INACTIVE' }] } } } },
+    expectClean: true,
+  },
+  {
+    name: 'mergeabilityChecks-status-checking-is-not-a-violation',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [{ identifier: 'CI_MUST_PASS', status: 'CHECKING' }] } } } },
+    expectClean: true,
+  },
+  {
+    name: 'mergeabilityChecks-empty-list-is-not-a-violation',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [] } } } },
+    expectClean: true,
+  },
+  {
+    name: 'mergeabilityChecks-entry-missing-identifier-or-status',
+    fn: violationsForMergeabilityChecks,
+    input: { data: { project: { mergeRequest: { mergeabilityChecks: [{ status: 'SUCCESS' }, { identifier: 'CONFLICT' }] } } } },
+    expectClean: false,
+  },
   {
     name: 'workItemTypes-good',
     fn: violationsForWorkItemTypesResponse,
@@ -3505,7 +3682,7 @@ const SELF_TEST_CASES = [
     fn: violationsForRestPipelineJob,
     input: {
       id: 5001, name: 'build', stage: 'build', status: 'success', duration: 12.5,
-      web_url: 'https://example.test/jobs/5001',
+      web_url: 'https://example.test/jobs/5001', allow_failure: false,
     },
     expectClean: true,
   },
@@ -3515,7 +3692,7 @@ const SELF_TEST_CASES = [
     fn: violationsForRestPipelineJob,
     input: {
       id: 5003, name: 'lint', stage: 'test', status: 'skipped', duration: null,
-      web_url: 'https://example.test/jobs/5003',
+      web_url: 'https://example.test/jobs/5003', allow_failure: true,
     },
     expectClean: true,
   },
@@ -3523,6 +3700,30 @@ const SELF_TEST_CASES = [
     name: 'restPipelineJob-bad-329-missing-name-stage-weburl',
     fn: violationsForRestPipelineJob,
     input: { id: 5001, status: 'success', duration: 12.5 },
+    expectClean: false,
+  },
+  {
+    // rework r1 on #624: allow_failure missing entirely — evaluateBarrierLeg()'s
+    // own "never play into an already-broken branch" guard reads this field
+    // to tell a genuine pipeline failure apart from one GitLab itself does
+    // not fail the pipeline for; a response that omits it must not pass.
+    name: 'restPipelineJob-bad-624-allow-failure-missing',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5002, name: 'test', stage: 'test', status: 'failed', duration: 3.1,
+      web_url: 'https://example.test/jobs/5002',
+    },
+    mustMention: 'allow_failure',
+    expectClean: false,
+  },
+  {
+    name: 'restPipelineJob-bad-624-allow-failure-wrong-type',
+    fn: violationsForRestPipelineJob,
+    input: {
+      id: 5002, name: 'test', stage: 'test', status: 'failed', duration: 3.1,
+      web_url: 'https://example.test/jobs/5002', allow_failure: 'false',
+    },
+    mustMention: 'allow_failure',
     expectClean: false,
   },
   {
@@ -4093,9 +4294,10 @@ const MR_DISCUSSIONS_DISCOVERY_WINDOW = 20;
 // point must never emit (see standsFor on the entry below).
 const JOB_DISCOVERY_WINDOW = 20;
 
-function buildContractPoints(workItemsSource) {
+function buildContractPoints(workItemsSource, mergeabilityChecksSource) {
   const WORK_ITEM_TYPE_IDS_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_TYPE_IDS_QUERY');
   const WORK_ITEM_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_QUERY');
+  const MERGEABILITY_CHECKS_QUERY = extractBacktickConst(mergeabilityChecksSource, 'MERGEABILITY_CHECKS_QUERY');
 
   return [
     {
@@ -4137,7 +4339,7 @@ function buildContractPoints(workItemsSource) {
       // requires its own contract point rather than folding silently into
       // rest-project's existing check.
       name: 'rest-project-settings',
-      standsFor: 'tests/mcp-gitlab-project-settings.test.sh\'s own GET /projects/:id fixture (merge_method/squash_option/remove_source_branch_after_merge/only_allow_merge_if_pipeline_succeeds/only_allow_merge_if_all_discussions_are_resolved/default_branch).',
+      standsFor: 'tests/mcp-gitlab-project-settings.test.sh\'s own GET /projects/:id fixture (merge_method/squash_option/remove_source_branch_after_merge/only_allow_merge_if_pipeline_succeeds/only_allow_merge_if_all_discussions_are_resolved/default_branch). TASK #627: the SAME fixture also stands for project-settings-set.cjs\'s own before-write and after-write reads (identical endpoint, identical five fields minus default_branch), plus its own PUT/GET round-trip cases in the same test file.',
       run: async (host, token, project) => {
         const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}`);
         return { evidence: body, violations: violationsForRestProjectSettings(body) };
@@ -4204,6 +4406,25 @@ function buildContractPoints(workItemsSource) {
         const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests/${mrs[0].iid}`);
         const singleViolations = violationsForRestMergeRequest(body);
         return { evidence: { list: mrs[0], single: body }, violations: [...listViolations, ...singleViolations] };
+      },
+    },
+    {
+      // agent-core Task #630 (child of Issue #628) — the live counterpart to
+      // #629's own now-retired scripts/mergeability-check-probe.cjs. Reuses
+      // that MR discovery walk (rest-merge-request, above) rather than a
+      // second one, and reads the query text off
+      // tools/lib/mergeability-checks.cjs's own MERGEABILITY_CHECKS_QUERY
+      // (mergeabilityChecksSource, via extractBacktickConst) — never a
+      // second, hand-typed copy of the same live GraphQL query.
+      name: 'graphql-mergeability-checks',
+      standsFor: 'tests/mcp-gitlab-merge.test.sh\'s own mr_merge_checks stub server (its /api/graphql POST handler).',
+      run: async (host, token, project) => {
+        const mrs = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests?per_page=1`);
+        if (!Array.isArray(mrs) || mrs.length === 0) {
+          return { evidence: null, violations: ['graphql-mergeability-checks: SKIPPED — project has no merge requests to discover an iid from'] };
+        }
+        const body = await graphql(host, token, MERGEABILITY_CHECKS_QUERY, { fullPath: project, iid: String(mrs[0].iid) });
+        return { evidence: body, violations: violationsForMergeabilityChecks(body) };
       },
     },
     {
@@ -4379,7 +4600,9 @@ function buildContractPoints(workItemsSource) {
         '"TASK #292", for why this landed as a contract point rather than a NOT_COVERED entry, and why it was ' +
         'missing at all: #287 brought this fake and mr-thread-list.cjs\'s own read site in AFTER #289\'s sweep had ' +
         'already run). Also stands for mr-support.cjs\'s countUnresolvedDiscussions() (notes[].resolvable/resolved), ' +
-        'read by mr-discussions.cjs and mr-merge.cjs (REWORK #292 R1 — see this file\'s own header). ' +
+        'read by mr-discussions.cjs and (agent-core Task #630) tools/lib/merge-gate.cjs\'s own ' +
+        'evaluateUnresolvedThreadsLeg() — mr-merge.cjs and mr-merge-checks.cjs both delegate to it, rather than ' +
+        'each reading this endpoint a second time (REWORK #292 R1 — see this file\'s own header). ' +
         'DISCOVERY (REWORK #292 R1 — replaces the original "most recent MR, period" walk after a live-reproduced ' +
         'Blocker, see this file\'s own header): a bare `GET .../merge_requests?per_page=1` with no state filter ' +
         'returns the most recently CREATED merge request project-wide — draft or merged, with or without a single ' +
@@ -4646,7 +4869,14 @@ const NOT_COVERED = [
       'live: {iid, title, description}, no state at all (rework #289 r1 — the same "distinct shape behind the ' +
       'same stub server" pattern the status.test.sh PUT below was originally missed under)',
   },
-  { file: 'tests/mcp-gitlab-merge.test.sh', endpoints: 'PUT .../merge_requests/:iid/merge; GET .../discussions; GET .../commits' },
+  {
+    file: 'tests/mcp-gitlab-merge.test.sh',
+    endpoints:
+      'PUT .../merge_requests/:iid/merge; GET .../discussions; GET .../commits (agent-core Task #630: the ' +
+      'commits read is now tools/lib/merge-gate.cjs\'s own evaluateClosingKeywordLeg(), which mr-merge.cjs and ' +
+      'mr-merge-checks.cjs both delegate to; POST .../jobs/:id/play and POST .../discussions, this same tool\'s ' +
+      'own barrier-leg mutations, stay a mutation squarely inside this file\'s own "no mutation, ever" boundary)',
+  },
   {
     file: 'tests/mcp-gitlab-misc.test.sh',
     endpoints:
@@ -4654,9 +4884,10 @@ const NOT_COVERED = [
       'TASK #338; TASK #477: tools/lib/report-mining.cjs\'s own `mineCode` reads the IDENTICAL success shape ' +
       '(commits[]/diffs[].diff) off the SAME endpoint — the same disclosed gap as branch-compare.cjs\'s own ' +
       'read, no live CONTRACT_POINTS check exists for it either, read a second time rather than a new gap. ' +
-      'TASK #516: tools/mr-merge.cjs\'s own `not-applicable-diff` leg is a THIRD reader of the identical ' +
-      '{commits, diffs: [{old_path, new_path}]} shape off the SAME endpoint (queried by base_sha/head_sha, ' +
-      'never by branch name) — same disclosed gap, read a third time, not a new one; its own truncation ' +
+      'TASK #516: the `not-applicable-diff` leg (agent-core Task #630: now tools/lib/merge-gate.cjs\'s own ' +
+      'evaluateNotApplicableDiffLeg(), which mr-merge.cjs and mr-merge-checks.cjs both delegate to) is a THIRD ' +
+      'reader of the identical {commits, diffs: [{old_path, new_path}]} shape off the SAME endpoint (queried by ' +
+      'base_sha/head_sha, never by branch name) — same disclosed gap, read a third time, not a new one; its own truncation ' +
       'cross-check against mr.changes_count IS live-checked, but only as a field on the already-covered ' +
       'rest-merge-request contract point above, never as a property of this endpoint itself. ' +
       'TASK #477 ALSO makes this endpoint\'s 404 STATUS CODE — for a deleted/nonexistent branch — load-bearing ' +
@@ -4869,7 +5100,9 @@ async function main() {
 
   const workItemsSourcePath = path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'work-items.cjs');
   const workItemsSource = fs.readFileSync(workItemsSourcePath, 'utf8');
-  const contractPoints = buildContractPoints(workItemsSource);
+  const mergeabilityChecksSourcePath = path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'tools', 'lib', 'mergeability-checks.cjs');
+  const mergeabilityChecksSource = fs.readFileSync(mergeabilityChecksSourcePath, 'utf8');
+  const contractPoints = buildContractPoints(workItemsSource, mergeabilityChecksSource);
 
   process.stdout.write(`\n=== contract-check: live, against ${opts.host} (project ${opts.project}) ===\n`);
   let anyFail = false;
@@ -4924,6 +5157,7 @@ if (require.main === module) {
 module.exports = {
   violationsForWorkItemTypesResponse,
   violationsForWorkItemsResponse,
+  violationsForMergeabilityChecks,
   violationsForRestProject,
   violationsForRestProjectSettings,
   violationsForRestIssue,

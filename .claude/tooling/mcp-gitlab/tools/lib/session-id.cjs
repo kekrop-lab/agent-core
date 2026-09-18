@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/session-id.cjs — derives the dispatch `session_id` this server
  * itself persists onto a `dispatches[]` entry (agent-core Task #613,

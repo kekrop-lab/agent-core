@@ -66,6 +66,14 @@
 # extra-branches entry and a non-object naming value are both still
 # refused, unchanged.
 #
+# Scenario 0b (agent-core Task #624, child of Issue #620): the same
+# validateProjectConfig() shape check for the "barrier" key mr-merge.cjs's
+# own declared-barrier-jobs leg reads — absent, null, {} and a populated
+# "jobs" array are all accepted (an empty "jobs" array too, meaning "no
+# barrier declared", the same as absent); a blank-string entry, a
+# duplicate job name, a non-array "jobs" and a non-object "barrier" are all
+# refused.
+#
 # Usage: sh tests/mcp-gitlab-project-config.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -274,6 +282,84 @@ NO_NAMING_OUT="$(MCP_GITLAB_PROJECT_CONFIG="$NO_NAMING_CONFIG" node -e '
   }
 ' "$CONTEXT_CJS")"
 assert_contains "config with no naming key at all: loads successfully through the full loader (#579)" "LOADED:" "$NO_NAMING_OUT"
+
+# =====================================================================
+# Scenario 0b — policy.cjs's own validateProjectConfig(), the "barrier" key
+# (agent-core Task #624, child of Issue #620). Mirrors Scenario 0's own
+# "naming" coverage exactly: absent, null, {}, and a populated "jobs" array
+# are all accepted; a duplicate/empty-string job name and a non-object
+# "barrier" value are both refused.
+# =====================================================================
+
+BARRIER_SHAPES_OUT="$(node -e '
+  const policy = require(process.argv[1]);
+  const base = {
+    schema: "kekrop-mcp-gitlab-config/1",
+    host: "http://example.invalid",
+    projectPath: "group/project",
+    projectId: 42,
+    defaultBranch: "main",
+    labels: { repo: "repo::example" },
+    roles: { coder: { username: "probe-coder", patFile: ".claude/secrets/gitlab/coder.pat" } },
+  };
+
+  function withBarrier(barrier, hasKey) {
+    const config = Object.assign({}, base);
+    if (hasKey) config.barrier = barrier;
+    return config;
+  }
+
+  // 1. Absent — no "barrier" key at all.
+  const absent = policy.validateProjectConfig(withBarrier(undefined, false));
+  console.log("absent-ok=" + absent.ok);
+
+  // 2. Explicit null.
+  const isNull = policy.validateProjectConfig(withBarrier(null, true));
+  console.log("null-ok=" + isNull.ok);
+
+  // 3. Empty object.
+  const empty = policy.validateProjectConfig(withBarrier({}, true));
+  console.log("empty-ok=" + empty.ok);
+
+  // 4. Populated, valid jobs array.
+  const populated = policy.validateProjectConfig(withBarrier({ jobs: ["build-e2e", "verify-contract"] }, true));
+  console.log("populated-ok=" + populated.ok);
+
+  // 5. Empty jobs array — legal, means "no barrier declared" (same as
+  // absent/null/{}), per the barrier leg mr-merge.cjs implements.
+  const emptyJobs = policy.validateProjectConfig(withBarrier({ jobs: [] }, true));
+  console.log("empty-jobs-ok=" + emptyJobs.ok);
+
+  // 6. A blank-string job name — refused.
+  const blankName = policy.validateProjectConfig(withBarrier({ jobs: ["build-e2e", "   "] }, true));
+  console.log("blank-name-ok=" + blankName.ok);
+  console.log("blank-name-reason=" + blankName.reason);
+
+  // 7. A duplicate job name — refused.
+  const duplicate = policy.validateProjectConfig(withBarrier({ jobs: ["build-e2e", "build-e2e"] }, true));
+  console.log("duplicate-ok=" + duplicate.ok);
+  console.log("duplicate-reason=" + duplicate.reason);
+
+  // 8. "barrier" present but not an object at all — refused.
+  const notObject = policy.validateProjectConfig(withBarrier("nope", true));
+  console.log("not-object-ok=" + notObject.ok);
+
+  // 9. "barrier.jobs" present but not an array — refused.
+  const jobsNotArray = policy.validateProjectConfig(withBarrier({ jobs: "build-e2e" }, true));
+  console.log("jobs-not-array-ok=" + jobsNotArray.ok);
+' "$POLICY_CJS")"
+
+assert_contains "barrier absent: config accepted" "absent-ok=true" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier null: config accepted" "null-ok=true" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier {}: config accepted" "empty-ok=true" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier populated with valid jobs: config accepted" "populated-ok=true" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier with an empty jobs array: config accepted (means no barrier declared)" "empty-jobs-ok=true" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier.jobs with a blank-string entry: refused" "blank-name-ok=false" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier.jobs with a blank-string entry: reason names barrier.jobs" "barrier.jobs" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier.jobs with a duplicate entry: refused" "duplicate-ok=false" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier.jobs with a duplicate entry: reason names the duplicate" "duplicate job name" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier present but not an object at all: refused" "not-object-ok=false" "$BARRIER_SHAPES_OUT"
+assert_contains "barrier.jobs present but not an array: refused" "jobs-not-array-ok=false" "$BARRIER_SHAPES_OUT"
 
 # =====================================================================
 # Scenario 1 — context.cjs's own API, one Node harness, no subprocess
@@ -564,4 +650,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-project-config.test.sh cases passed (policy.cjs validateProjectConfig: \"naming\" is optional — absent/null/{}/populated all accepted, malformed extra-branches and a non-object naming still refused (#579) / the full loader accepts a config with no naming key at all / context.cjs loadAndCacheProjectConfig/getProjectConfig: present+cached / absent+blank both now FATAL naming the env var and default path / invalid throws (missing file, bad JSON, schema-invalid) / the REAL seeded-but-blank template throws naming its own offending placeholder field / pre-load fail-stop + real server.cjs: present config reachable from a live tool handler / absent now fails startup loudly (Task #578) / invalid config fails startup loudly (schema-invalid, not-valid-JSON and the real seeded-but-blank template))"
+echo "OK: all mcp-gitlab-project-config.test.sh cases passed (policy.cjs validateProjectConfig: \"naming\" is optional — absent/null/{}/populated all accepted, malformed extra-branches and a non-object naming still refused (#579) / \"barrier\" is optional the same way — absent/null/{}/empty-jobs/populated all accepted, a blank or duplicate job name and a non-array/non-object shape still refused (#624) / the full loader accepts a config with no naming key at all / context.cjs loadAndCacheProjectConfig/getProjectConfig: present+cached / absent+blank both now FATAL naming the env var and default path / invalid throws (missing file, bad JSON, schema-invalid) / the REAL seeded-but-blank template throws naming its own offending placeholder field / pre-load fail-stop + real server.cjs: present config reachable from a live tool handler / absent now fails startup loudly (Task #578) / invalid config fails startup loudly (schema-invalid, not-valid-JSON and the real seeded-but-blank template))"

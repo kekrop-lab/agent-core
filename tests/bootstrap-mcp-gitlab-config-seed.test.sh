@@ -16,16 +16,19 @@
 #
 #   Part A — the HEADER_TEXT assignment (feeds header_for()'s VENDORED text).
 #
-#   Part B — header_for() itself: proves a `.json` path gets the DEFAULT
-#   `<!-- -->` HTML-comment header — deliberately NOT a new `.json`-specific
-#   case (unlike `.worktreeinclude`'s own `#`-comment case), the SAME
-#   precedent already established for this repository's two shipped
-#   `tools/mcp-gitlab/schemas/*.json` files (#488): a JSON file has no
-#   comment syntax at all, so the header line is stripped back out on
-#   seeding (Part C below), never parsed as part of the document — see
+#   Part B — header_for() itself: proves a `.json` path gets an EMPTY header
+#   (agent-core Task #621) — its own explicit `.json` case now, the same
+#   no-stamp contract `.txt` already had, not the DEFAULT `<!-- -->`
+#   HTML-comment case a `.json` path used to fall through to (the bug Issue
+#   #619 reported: a JSON file has no comment syntax at all, so that
+#   HTML-comment line made every `.json` file this repo ships land in a
+#   consumer as invalid JSON). seed_project_file()'s own header-strip stays
+#   as a no-op safety net for a consumer still vendored from an older,
+#   pre-#621 tag whose copy DOES still carry the stamped header — see
 #   report-schema-store.cjs's own `loadSchemaFile()` for the reader-side half
-#   of that same precedent (out of scope for THIS file, which only proves the
-#   seeded copy is left CLEAN, i.e. the write-side half).
+#   of that same backward-compatibility concern (out of scope for THIS file,
+#   which only proves the seeded copy is left CLEAN, i.e. the write-side
+#   half).
 #
 #   Part C — seed_project_file() itself, plus the ACTUAL call line that seeds
 #   `.claude/mcp-gitlab-config.json` (grep'd for verbatim, so a call-site
@@ -167,12 +170,13 @@ run_header_for() {
 
 EXPECTED_TAG="v9.9.9-test"
 
-# --- Case B1: a .json path gets the DEFAULT HTML-comment header — the SAME
-# precedent already in force for tools/mcp-gitlab/schemas/*.json (#488); this
-# Task deliberately does NOT add a .json-specific case to header_for() -------
+# --- Case B1: a .json path gets an EMPTY header (agent-core Task #621) —
+# its own explicit case, the same no-stamp contract `.txt` already has, no
+# longer the DEFAULT HTML-comment case that used to break every .json file
+# this repo ships (Issue #619) -----------------------------------------------
 OUT_B1="$(run_header_for "core/templates/mcp-gitlab-config.json" "$EXPECTED_TAG")"
-assert_eq "header_for: .json gets the default HTML-comment header, not a new case" \
-  "<!-- VENDORED from agent-core@$EXPECTED_TAG — do not edit here; open a task in agent-core -->" "$OUT_B1"
+assert_eq "header_for: .json gets an empty header, no stamping at all" \
+  "" "$OUT_B1"
 
 # === Part C — seed_project_file() + the REAL mcp-gitlab-config.json call ===
 SEED_FN_START='seed_project_file() {'
@@ -235,10 +239,22 @@ last_seed_exit() { cat "$LAST_SEED_EXIT_FILE"; }
 # make_target <dir>
 # A target that already has .claude/templates/mcp-gitlab-config.json vendored
 # (the main copy loop's own job, out of scope for this oracle — see the
-# header comment) — the REAL template content, stamped with the HTML-comment
-# VENDORED header the same way the real copy loop would (header_for() proven
-# above).
+# header comment) — the REAL template content, byte-identical to the source,
+# carrying NO header at all: since agent-core Task #621, header_for() returns
+# an empty string for `.json`, so the real copy loop's own output for this
+# file is exactly this (header_for() proven empty in Part B above).
 make_target() {
+  local target="$1"
+  mkdir -p "$target/.claude/templates"
+  cat "$TEMPLATE_SRC" > "$target/.claude/templates/mcp-gitlab-config.json"
+}
+
+# make_target_legacy_stamped <dir>
+# The PRE-#621 shape: a target vendored by an older bootstrap.sh that still
+# stamped the HTML-comment header on every `.json` file (the bug Issue #619
+# reported). Exercises seed_project_file()'s header-strip as the backward-
+# compatibility no-op it now is — see its own header comment.
+make_target_legacy_stamped() {
   local target="$1"
   mkdir -p "$target/.claude/templates"
   {
@@ -288,6 +304,23 @@ if [ -e "$T3/.claude/mcp-gitlab-config.json" ]; then
   fail "no template: .claude/mcp-gitlab-config.json must not be created" "file exists"
 fi
 
+# --- Case 4: a target vendored by a PRE-#621 bootstrap.sh — the template
+# copy still carries the stamped HTML-comment header (the Issue #619 bug
+# shape). seed_project_file()'s header-strip is backward-compat only now,
+# but must still strip it correctly for a consumer that has not yet
+# re-vendored past the fix -----------------------------------------------
+T4="$WORK_DIR/t4-legacy-stamped"
+make_target_legacy_stamped "$T4"
+OUT4="$(run_seed "$T4")"
+assert_eq "legacy stamped: exits 0" "0" "$(last_seed_exit)"
+assert_contains "legacy stamped: reports seeded" "project file: .claude/mcp-gitlab-config.json seeded from .claude/templates/mcp-gitlab-config.json" "$OUT4"
+assert_not_contains "legacy stamped: seeded copy carries no VENDORED header" \
+  "VENDORED from agent-core@" "$(cat "$T4/.claude/mcp-gitlab-config.json" 2>/dev/null || true)"
+assert_cmp_files "legacy stamped: seeded content matches the source template byte-for-byte" \
+  "$TEMPLATE_SRC" "$T4/.claude/mcp-gitlab-config.json"
+node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log("ok")' "$T4/.claude/mcp-gitlab-config.json" \
+  | grep -q '^ok$' || fail "legacy stamped: seeded copy is not valid JSON" "node JSON.parse failed"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -295,4 +328,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all bootstrap-mcp-gitlab-config-seed.test.sh table-driven cases passed (core/templates/mcp-gitlab-config.json carries the schema tag and ships every field as a <...> placeholder, is valid JSON once header-stripped, never a VENDORED header at the source + header_for() stamps the default HTML-comment header for .json, same precedent as the shipped schemas/*.json files + seed_project_file() + the REAL mcp-gitlab-config.json call: no file present -> seeded byte-for-byte and valid JSON / file present and filled in -> left untouched / no template vendored -> silent no-op)"
+echo "OK: all bootstrap-mcp-gitlab-config-seed.test.sh table-driven cases passed (core/templates/mcp-gitlab-config.json carries the schema tag and ships every field as a <...> placeholder, is valid JSON, never a VENDORED header at the source + header_for() returns an EMPTY header for .json (agent-core Task #621), no longer the default HTML-comment guess + seed_project_file() + the REAL mcp-gitlab-config.json call: no file present -> seeded byte-for-byte identical to the source template and valid JSON / file present and filled in -> left untouched / no template vendored -> silent no-op / a pre-#621 target still carrying the stamped header -> header stripped back off byte-for-byte, backward compat preserved)"

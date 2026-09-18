@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
  * Denies a resolved `git push` invocation unless its own command line

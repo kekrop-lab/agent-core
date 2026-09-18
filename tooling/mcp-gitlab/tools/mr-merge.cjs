@@ -19,6 +19,73 @@
  * module") — and deliberately absent from every non-Architect role's own
  * ROLE_TOOL_MATRIX entry.
  *
+ * THE PIPELINE WAIT IS MANDATORY, NEVER AN OPT-OUT (agent-core Task #634,
+ * child of Issue #632). Before this Task, a still-running head pipeline (or
+ * a still-running declared barrier job, see below) was refused on sight,
+ * leaving whatever called this tool to invent its own wait — which cost a
+ * manual wait one milestone and stalled a release checklist step. Now:
+ * head pipeline in a NON-TERMINAL status (`created`/`waiting_for_resource`/
+ * `preparing`/`pending`/`running`/`scheduled`) -> this call WAITS, polling
+ * until terminal, rather than refusing; terminal and NOT `success` -> still
+ * refuses exactly as before, rule `"pipeline"`, byte-for-byte unchanged
+ * message/shape; the call's own ceiling reached while still non-terminal ->
+ * a DISTINCT, machine-readable outcome (rule `"pipeline-running"`) carrying
+ * `pipelineId`/`status`/`elapsedSeconds`/`pollCount`/`webUrl` and saying
+ * "still running, call mr_merge again" — never collapsed into the terminal
+ * refusal above ("not finished" and "finished badly" are different facts
+ * about the world). The declared-barrier-jobs leg's own "still running"
+ * bucket waits the SAME way, on the SAME call-wide budget (see
+ * `tools/lib/merge-gate.cjs`'s `evaluateBarrierLeg`/
+ * `evaluatePipelineStatusLegWait`, and `tools/lib/pipeline-poll.cjs` for the
+ * shared clamp-to-deadline loop both legs are built from — never a second
+ * implementation of any part of it). Repeat-calling `mr_merge` is the
+ * NORMAL mode this design assumes, not an error path — the same shape the
+ * barrier leg's own phase-1/phase-2 split already had. THERE IS NO ARGUMENT
+ * ANYWHERE ON THIS TOOL TO SKIP OR SHORTEN THIS WAIT: that omission is
+ * deliberate, the entire point of this Task. `mr_merge_checks`
+ * (`tools/mr-merge-checks.cjs`) is a read-only DRY RUN and never waits —
+ * it calls the plain, synchronous, non-waiting siblings of both legs and
+ * reports the pipeline's/barrier's CURRENT state, returning immediately.
+ *
+ * DECLARED BARRIER JOBS (#624, child of Issue #620) — an OPTIONAL, per-
+ * project "barrier": { "jobs": [<job names>] } key in this project's own
+ * config (policy.cjs's PROJECT_CONFIG_SCHEMA/validateProjectConfig).
+ * Absent, or an empty "jobs" array, means this project declares no barrier
+ * and this call behaves byte-for-byte as it always has. When declared, this
+ * leg runs a genuine CI check for each named job by reading that job's OWN
+ * individual status in the MR's head pipeline — deliberately never the
+ * pipeline's own AGGREGATE status for these jobs, and this is the whole
+ * reason the leg exists rather than leaning on the ordinary "pipeline
+ * green" leg alone: #623's own measurement (recorded on parent Issue #620)
+ * found that an unplayed `when: manual`, `allow_failure: false` job reports
+ * pipeline status "manual" (GitLab's own merge gate already refuses on
+ * this, independently, once only_allow_merge_if_pipeline_succeeds is on —
+ * this leg is a second, independent line, not the only one), but ALSO found
+ * the one case aggregate status can never catch: a job whose "rules:"
+ * stopped matching is simply ABSENT from the pipeline, and the pipeline's
+ * own status still reads "success" once nothing else failed either — never
+ * treated as a pass here. Because a single call cannot block for the length
+ * of a CI run, the check is driven across REPEATED calls and is idempotent
+ * by construction — a call whose declared jobs are still sitting unplayed
+ * plays them (`POST .../jobs/:id/play`) and refuses without merging
+ * ("barrier-started"); a later call against the same MR reads their
+ * now-terminal (or still-running) status and either merges, WAITS on the
+ * same call-wide budget the ordinary pipeline leg uses before refusing
+ * ("barrier-running" — agent-core Task #634: this no longer refuses on
+ * sight the instant it is reached, it polls first), or refuses and posts an
+ * MR thread naming every failed job with a link ("barrier-failed"); a
+ * declared job missing from
+ * the pipeline entirely refuses as "barrier-broken" regardless of the
+ * others' state. See tools/lib/merge-gate.cjs's own evaluateBarrierLeg() doc
+ * comment for the full state machine and precedence across multiple declared
+ * jobs (agent-core Task #630 extracted it there, so mr_merge_checks can
+ * share the identical decision logic) — INCLUDING
+ * rework r1's own guard (#624): this leg never plays an expensive barrier
+ * job while some OTHER, undeclared job in the same pipeline has already
+ * genuinely failed (refuses on rule "pipeline" instead, naming the real
+ * offender) — the whole point of the tier is to pay that cost at most once,
+ * never on a branch that was not otherwise ready.
+ *
  * WHICH LEGS APPLY COMES FROM THE CALLER, NEVER A HARDCODED LIST (#256's own
  * Scope line): `requireQaPassed` is a REQUIRED boolean argument — this
  * module has no opinion of its own on whether a project's route includes a
@@ -46,7 +113,8 @@
  * way `report-mining.cjs`'s own `code` field is, from `mr.diff_refs.base_sha`/
  * `head_sha` via `GET .../repository/compare`, never the branch name (stays
  * correct after the branch is deleted post-merge) — against
- * `REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES`/`_EXACT` below, and refuses, naming
+ * `tools/lib/merge-gate.cjs`'s own `REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES`/
+ * `_EXACT`, and refuses, naming
  * the first offending path, the moment one is found under `tooling/`,
  * `core/`, `stack/`, or is `bootstrap.sh` itself. A measurement MR
  * legitimately carries only records produced by running existing scripts —
@@ -88,6 +156,13 @@
  * reports for source-branch removal and says so in plain words — it never
  * probes whether the branch still exists and never runs `git` itself.
  *
+ * THE TARGET BRANCH'S OWN PIPELINE, AFTER THE MERGE, IS OUT OF SCOPE
+ * (agent-core Task #634's own dispatch) — this tool never waits on it.
+ * Nothing in this project gates on the default branch's own post-merge
+ * pipeline, so waiting on it here would burn this call's own wait budget
+ * for nothing; a project that ever needs that wait makes its own separate
+ * decision, with its own default.
+ *
  * Connection facts (host/projectId/role/secretsDir) come from the session's
  * own environment, via ../context.cjs — never a "tools/call" argument
  * (#258, session identity). This tool's inputSchema carries no such
@@ -116,38 +191,37 @@
 'use strict';
 
 const ctxLib = require('../context.cjs');
-const { fetchAllPages, countUnresolvedDiscussions, checkClosingKeywordsInCommits } = require('./lib/mr-support.cjs');
-const { checkClosingKeywords } = require('./lib/closing-keywords.cjs');
 const policy = require('../policy.cjs');
+const mergeGate = require('./lib/merge-gate.cjs');
+const pipelinePoll = require('./lib/pipeline-poll.cjs');
 
 // Same un-drafting prefix mr-update.cjs/mr-create.cjs already recognise —
 // stripped (never merely matched) here, since this tool is the one place
 // that actually removes it.
 const DRAFT_STRIP_RE = /^(draft:|wip:)\s*/i;
-const SHA_RE = /^[0-9a-f]{40}$/i;
 const NUL = String.fromCharCode(0);
+
+// The declared-barrier-jobs leg's own bucketing statuses/precedence, and the
+// review::not-applicable diff check's own path rules, now live in the shared
+// evaluator (tools/lib/merge-gate.cjs, agent-core Task #630) — this module
+// no longer defines a second copy of either. See that file's own header for
+// the full design; this module only orchestrates it, in the exact order it
+// always evaluated these legs in.
 
 function containsNul(value) {
   return typeof value === 'string' && value.indexOf(NUL) !== -1;
 }
 
-// #516: the "executable logic" surface review::not-applicable's own check
-// refuses a diff touching — see this module's own header. A path prefix
-// check, not a glob library: this project's own path separator is always
-// "/" (GitLab's REST/GraphQL responses, never a local filesystem path).
-const REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES = ['tooling/', 'core/', 'stack/'];
-const REVIEW_NOT_APPLICABLE_LOGIC_EXACT = ['bootstrap.sh'];
-
-/** True when `p` (a diff's own new_path/old_path) is executable logic review::not-applicable may never skip past. */
-function pathTouchesLogic(p) {
-  if (typeof p !== 'string' || p === '') return false;
-  if (REVIEW_NOT_APPLICABLE_LOGIC_EXACT.includes(p)) return true;
-  return REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES.some((prefix) => p.startsWith(prefix));
-}
-
+/** Converts one merge-gate.cjs leg-result ({ok:false, rule, reason, ...extra}) into this tool's own wire refusal — the SAME shape refusal() has always produced. */
 function refusal(rule, reason, extra) {
   const payload = Object.assign({ rule, reason }, extra || {});
   return { isError: true, content: [{ type: 'text', text: `ERROR: mr_merge refused (${rule}): ${reason}\n${JSON.stringify(payload)}` }] };
+}
+
+/** `legResult` is one of merge-gate.cjs's `{ok:false, rule, reason, ...extra}` objects — never called on an `ok:true` result. */
+function refusalFromLeg(legResult) {
+  const { ok: legOk, notApplicable, rule, reason, ...extra } = legResult;
+  return refusal(rule, reason, extra);
 }
 
 module.exports = {
@@ -157,7 +231,15 @@ module.exports = {
     'review::not-applicable (and qa::passed when requireQaPassed:true), zero unresolved threads COUNTED (never ' +
     'blocking_discussions_resolved), no closing keyword in the MR title/description or any commit message in the ' +
     'range, and an explicit full sha read from the MR itself — then un-drafts (if needed) and merges, all inside ' +
-    'one call. review::not-applicable is CHECKED, never taken on trust: when it is the label satisfying the leg, ' +
+    'one call. A HEAD PIPELINE IN A NON-TERMINAL STATUS IS WAITED ON, NEVER REFUSED ON SIGHT (agent-core Task ' +
+    '#634 — there is NO argument on this tool to skip or shorten this wait, deliberately): this call polls until ' +
+    'the pipeline reaches a terminal status, then continues evaluating the remaining legs; a TERMINAL, non-' +
+    'success status still refuses exactly as before (rule "pipeline"); if this call\'s own ceiling is reached ' +
+    'while the pipeline is still non-terminal, it returns a DISTINCT outcome (rule "pipeline-running", carrying ' +
+    'pipelineId/status/elapsedSeconds/pollCount/webUrl) meaning "still running, call mr_merge again" — never ' +
+    'collapsed into the terminal refusal. Repeat-calling mr_merge is the intended, normal way to drive this to ' +
+    'completion, not an error path. review::not-applicable is CHECKED, never taken on trust: when it is the label ' +
+    'satisfying the leg, ' +
     'this call additionally refuses if the MR\'s own changed paths touch executable logic (tooling/, core/, ' +
     'stack/, bootstrap.sh) — a measurement-only MR legitimately carries only records produced by running existing ' +
     'scripts — and refuses outright if the MR\'s own changes_count disagrees with (or cannot confirm) the ' +
@@ -165,7 +247,17 @@ module.exports = {
     'The review::approved/review::not-applicable and qa::passed legs are skipped for a re-vendor MR ' +
     '(source branch matching policy.cjs\'s DEFAULT_REVENDOR_BRANCH_PATTERN) — a bootstrap.sh/apply.sh vendor diff ' +
     'has no reviewer to earn the label from, and hand-adding it would sign "reviewed" on a diff nobody reviewed; ' +
-    'every other leg still applies to it. Refuses naming the first failing leg; nothing is mutated unless every ' +
+    'every other leg still applies to it. When this project\'s own config declares "barrier": { "jobs": [...] } ' +
+    '(#624), each named job\'s OWN status is checked individually in the head pipeline, never inferred from the ' +
+    'pipeline\'s own aggregate status: an unplayed job is played and this call refuses without merging ' +
+    '("barrier-started" — call again once it finishes); a still-running one WAITS on the same call-wide budget ' +
+    'as the ordinary pipeline leg above before refusing without treating it as a ' +
+    'failure ("barrier-running"); a failed one refuses and posts an MR thread naming it with a link ' +
+    '("barrier-failed"); one missing from the pipeline entirely refuses as "barrier-broken" and is never treated ' +
+    'as a pass; and a barrier job is never played while some OTHER, undeclared job in the same pipeline has ' +
+    'already genuinely failed (refuses on rule "pipeline" naming the real offender instead — the expensive check ' +
+    'is paid at most once, never on a branch that was not otherwise ready). Absent, or an empty "jobs" list, ' +
+    'means today\'s behaviour, unchanged. Refuses naming the first failing leg; nothing is mutated unless every ' +
     'applicable leg already passed. Source-branch removal and local git cleanup are reported, never performed.',
   inputSchema: {
     type: 'object',
@@ -204,23 +296,69 @@ module.exports = {
         return refusal('mr-state', `could not fetch MR !${a.mrIid}: ${err.message}`);
       }
 
-      // ---- leg: MR must still be open ---------------------------------
-      if (mr.state !== 'opened') {
-        return refusal('mr-state', `MR !${a.mrIid} is not open (state: "${mr.state}") — nothing to merge.`);
-      }
+      // Every leg below is evaluated by the SAME functions mr_merge_checks
+      // calls (tools/lib/merge-gate.cjs, agent-core Task #630) — this module
+      // only orchestrates them, in the exact order and short-circuit-on-
+      // first-failure shape it always used, and converts the first failing
+      // result into this tool's own wire refusal.
 
-      // ---- leg: head pipeline green -------------------------------------
-      const pipeline = mr.head_pipeline;
-      if (!pipeline || typeof pipeline !== 'object') {
-        return refusal('pipeline', `MR !${a.mrIid} has no head pipeline reported — cannot confirm green.`);
-      }
-      if (pipeline.status !== 'success') {
-        return refusal(
-          'pipeline',
-          `MR !${a.mrIid}'s head pipeline status is "${pipeline.status}", not "success".`,
-          { pipelineId: pipeline.id, status: pipeline.status },
-        );
-      }
+      // ---- leg: MR must still be open ---------------------------------
+      const stateResult = mergeGate.evaluateMrStateLeg(mr, a.mrIid);
+      if (!stateResult.ok) return refusalFromLeg(stateResult);
+
+      // ---- leg: head pipeline exists --------------------------------------
+      const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
+      if (!pipelineExistsResult.ok) return refusalFromLeg(pipelineExistsResult);
+      const pipeline = pipelineExistsResult.pipeline;
+
+      // A single, call-wide WAIT BUDGET (agent-core Task #634) — computed
+      // ONCE, as an absolute deadline, and shared by every leg below that
+      // might need to wait (the declared-barrier-jobs leg, then the
+      // ordinary pipeline-status leg): a leg that already spent most of it
+      // leaves the next one a genuinely smaller remainder, rather than each
+      // independently getting a fresh allowance and the two summing past
+      // the harness's own measured per-call ceiling (see
+      // tools/lib/pipeline-poll.cjs's own header). `MR_MERGE_WAIT_BUDGET` is
+      // NOT reachable from this tool's own inputSchema — there is no
+      // caller-facing way to shrink or skip it; see this Task's own §6,
+      // "No opt-out".
+      const waitDeadlineMs = Date.now() + pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds * 1000;
+      const waitPollIntervalSeconds = pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds;
+
+      // ---- leg: declared barrier jobs (#624, child of Issue #620) --------
+      // OPTIONAL: this project's own config may declare "barrier": { "jobs":
+      // [...] } — see merge-gate.cjs's own evaluateBarrierLeg() doc comment
+      // for why this runs BEFORE the ordinary pipeline-status check below,
+      // not instead of it. Absent, or an empty "jobs" array, means this
+      // project declares no barrier at all: evaluateBarrierLeg() itself
+      // reports "not applicable" and this call behaves byte-for-byte as it
+      // always has — this property is asserted by a test. `dryRun: false`:
+      // this is the real gate, so a still-playable job is actually played.
+      // A declared job still "running" WAITS (agent-core Task #634) rather
+      // than refusing on sight — `deadlineMs`/`pollIntervalSeconds` below
+      // are what makes that leg wait on the SAME budget as the ordinary
+      // pipeline-status leg right after it.
+      const barrierConfig = ctxLib.getProjectConfig().barrier;
+      const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
+      const barrierResult = await mergeGate.evaluateBarrierLeg({
+        client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: false,
+        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+      });
+      if (!barrierResult.ok) return refusalFromLeg(barrierResult);
+      // Every declared job is green (or no barrier is declared) — fall
+      // through. The ordinary pipeline-status-success check right below
+      // still applies: some OTHER, undeclared job in this same pipeline
+      // could still be what keeps it from "success".
+
+      // A non-terminal head pipeline WAITS here too (agent-core Task #634)
+      // instead of refusing — `evaluatePipelineStatusLegWait`, never the
+      // plain synchronous `evaluatePipelineStatusLeg` mr_merge_checks still
+      // uses (that dry run must never block — this Task's own §5).
+      const pipelineStatusResult = await mergeGate.evaluatePipelineStatusLegWait({
+        client, projectId, pipeline, mrIid: a.mrIid,
+        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+      });
+      if (!pipelineStatusResult.ok) return refusalFromLeg(pipelineStatusResult);
 
       // ---- leg: approval label(s) ----------------------------------------
       // Skipped entirely for a re-vendor MR (source branch matching
@@ -229,157 +367,36 @@ module.exports = {
       // bootstrap.sh/apply.sh vendor diff has no reviewer to earn
       // review::approved from, and the same reasoning covers qa::passed
       // when requireQaPassed is true.
-      const labels = Array.isArray(mr.labels) ? mr.labels : [];
       const isRevendorMr = policy.DEFAULT_REVENDOR_BRANCH_PATTERN.test(String(mr.source_branch || ''));
-      // #516: accepts review::approved OR review::not-applicable — see this
-      // module's own header for why the second one is a CHECKED carve-out,
-      // never taken on trust, and REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES/_EXACT
-      // above for what it is checked against.
-      let usedNotApplicable = false;
-      if (!isRevendorMr) {
-        const reviewerLabel = policy.APPROVAL_LABEL_BY_ROLE.reviewer;
-        const notApplicableLabel = policy.REVIEW_NOT_APPLICABLE_LABEL;
-        const hasApproved = labels.includes(reviewerLabel);
-        const hasNotApplicable = labels.includes(notApplicableLabel);
-        if (!hasApproved && !hasNotApplicable) {
-          return refusal(
-            'approval',
-            `MR !${a.mrIid} carries neither "${reviewerLabel}" nor "${notApplicableLabel}".`,
-            { labels },
-          );
-        }
-        usedNotApplicable = !hasApproved && hasNotApplicable;
-        if (a.requireQaPassed) {
-          const qaLabel = policy.APPROVAL_LABEL_BY_ROLE.qa;
-          if (!labels.includes(qaLabel)) {
-            return refusal(
-              'approval',
-              `MR !${a.mrIid} is missing the "${qaLabel}" label — this project's route requires a QA pass.`,
-              { labels },
-            );
-          }
-        }
-      }
+      // #516: accepts review::approved OR review::not-applicable — see
+      // merge-gate.cjs's own header for why the second one is a CHECKED
+      // carve-out, never taken on trust.
+      const approvalResult = mergeGate.evaluateApprovalLeg({ mr, requireQaPassed: a.requireQaPassed, isRevendorMr });
+      if (!approvalResult.ok) return refusalFromLeg(approvalResult);
+      const usedNotApplicable = approvalResult.usedNotApplicable === true;
 
       // ---- leg: review::not-applicable is CHECKED against the diff, never
       // taken on trust (#516) ----------------------------------------------
-      if (usedNotApplicable) {
-        const diffRefs = mr.diff_refs || {};
-        const baseSha = diffRefs.base_sha;
-        const headSha = diffRefs.head_sha;
-        if (!baseSha || !headSha) {
-          return refusal(
-            'not-applicable-diff',
-            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but has no diff_refs.base_sha/head_sha ` +
-              'to check its changed paths against.',
-          );
-        }
-        let cmp;
-        try {
-          const cmpRes = await client.rest({
-            method: 'GET',
-            path: ctxLib.projectPath(projectId, '/repository/compare'),
-            query: { from: baseSha, to: headSha },
-          });
-          cmp = cmpRes.json || {};
-        } catch (err) {
-          return refusal(
-            'not-applicable-diff',
-            `could not compare MR !${a.mrIid}'s own base/head shas to check its changed paths: ${err.message}`,
-          );
-        }
-        const diffs = Array.isArray(cmp.diffs) ? cmp.diffs : [];
-
-        // #516 rework r1: `cmp.diffs` is never trusted as exhaustive on its
-        // own — see this module's own "TRUNCATION DEFENSE" header comment
-        // for why. Cross-check it against the MR's own changes_count
-        // (already fetched above, on the single-GET MR resource) BEFORE
-        // scanning it for an offending path.
-        const changesCountRaw = mr.changes_count;
-        if (typeof changesCountRaw !== 'string' || changesCountRaw === '') {
-          return refusal(
-            'not-applicable-diff',
-            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own "changes_count" is missing ` +
-              "or not a string — cannot confirm repository/compare's diffs array is not silently truncated.",
-            { changesCount: changesCountRaw },
-          );
-        }
-        if (/\+\s*$/.test(changesCountRaw.trim())) {
-          return refusal(
-            'not-applicable-diff',
-            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own changes_count reports ` +
-              `"${changesCountRaw}" — GitLab itself is reporting an overflow this large, so repository/compare's ` +
-              'diffs array cannot be trusted as exhaustive.',
-            { changesCount: changesCountRaw },
-          );
-        }
-        const changesCountNum = Number(changesCountRaw);
-        if (!Number.isFinite(changesCountNum) || changesCountNum !== diffs.length) {
-          return refusal(
-            'not-applicable-diff',
-            `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but repository/compare returned ` +
-              `${diffs.length} changed file(s) while the MR's own changes_count reports "${changesCountRaw}" — ` +
-              'refusing rather than trusting a possibly truncated file list.',
-            { diffsLength: diffs.length, changesCount: changesCountRaw },
-          );
-        }
-
-        for (const d of diffs) {
-          const candidatePaths = [d && d.new_path, d && d.old_path].filter((p) => typeof p === 'string' && p !== '');
-          const offending = candidatePaths.find((p) => pathTouchesLogic(p));
-          if (offending) {
-            return refusal(
-              'not-applicable-diff',
-              `MR !${a.mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its diff touches "${offending}" — ` +
-                'executable logic (tooling/, core/, stack/, bootstrap.sh) is never exempt from review; the label ' +
-                'is only for a measurement-only diff.',
-              { path: offending },
-            );
-          }
-        }
-      }
+      const notApplicableDiffResult = await mergeGate.evaluateNotApplicableDiffLeg({
+        client, projectId, mr, usedNotApplicable, mrIid: a.mrIid,
+      });
+      if (!notApplicableDiffResult.ok) return refusalFromLeg(notApplicableDiffResult);
 
       // ---- leg: zero unresolved threads, COUNTED -----
-      let discussions;
-      try {
-        discussions = await fetchAllPages(client, `${basePath}/discussions`);
-      } catch (err) {
-        return refusal('unresolved-threads', `could not fetch MR !${a.mrIid}'s discussions: ${err.message}`);
-      }
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #292.
-      const discussionReport = countUnresolvedDiscussions(discussions);
-      if (discussionReport.unresolvedCount > 0) {
-        return refusal(
-          'unresolved-threads',
-          `MR !${a.mrIid} has ${discussionReport.unresolvedCount} unresolved discussion thread(s) — counted from the ` +
-            'discussions list, never read off blocking_discussions_resolved.',
-          { discussionReport },
-        );
-      }
+      const unresolvedResult = await mergeGate.evaluateUnresolvedThreadsLeg({ client, basePath, mrIid: a.mrIid });
+      if (!unresolvedResult.ok) return refusalFromLeg(unresolvedResult);
 
       // ---- leg: no closing keyword in EITHER channel ----------------------
-      const titleDescResult = checkClosingKeywords({ title: mr.title, description: mr.description });
-      if (!titleDescResult.ok) {
-        return refusal('closing-keyword', `MR !${a.mrIid}: ${titleDescResult.reason}`, { field: titleDescResult.field });
-      }
-      let commits;
-      try {
-        commits = await fetchAllPages(client, `${basePath}/commits`);
-      } catch (err) {
-        return refusal('closing-keyword', `could not fetch MR !${a.mrIid}'s commits: ${err.message}`);
-      }
-      const commitsResult = checkClosingKeywordsInCommits(commits);
-      if (!commitsResult.ok) {
-        return refusal('closing-keyword', `MR !${a.mrIid}: ${commitsResult.reason}`, { commit: commitsResult.commit });
-      }
+      const closingKeywordResult = await mergeGate.evaluateClosingKeywordLeg({ client, basePath, mr, mrIid: a.mrIid });
+      if (!closingKeywordResult.ok) return refusalFromLeg(closingKeywordResult);
 
       // ---- leg: explicit full 40-character sha, read from the MR itself --
-      const sha = mr.sha;
-      if (typeof sha !== 'string' || !SHA_RE.test(sha)) {
-        return refusal('sha', `MR !${a.mrIid}'s own "sha" field is missing or not a full 40-character sha: ${JSON.stringify(sha)}.`);
-      }
+      const shaResult = mergeGate.evaluateShaLeg(mr, a.mrIid);
+      if (!shaResult.ok) return refusalFromLeg(shaResult);
+      const sha = shaResult.sha;
 
       // =====================================================================
       // Every applicable leg passed. From here on this call mutates GitLab —

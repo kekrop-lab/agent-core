@@ -1497,24 +1497,27 @@ bootstrap-worktreeinclude-seed-test:
 # consumer's own <target>/.claude/mcp-gitlab-config.json, via the SAME
 # never-overwrite seed_project_file() mechanism bootstrap-worktreeinclude-
 # seed-test just above already covers for a `#`-comment template — applied
-# here to a `.json` one instead (deliberately NOT given its own header_for()
-# case; it falls to the DEFAULT HTML-comment stamp, the same precedent
-# already in force for this repository's own shipped
-# tools/mcp-gitlab/schemas/*.json files, #488). Covers:
-# core/templates/mcp-gitlab-config.json itself (carries the
-# kekrop-mcp-gitlab-config/1 schema tag, ships every field as a `<...>`
-# placeholder, is valid JSON once a VENDORED header is stamped on then
-# stripped back off — the exact round trip a real run performs — and never
-# carries that header at the source); header_for() stamping the default
-# HTML-comment header for `.json`; seed_project_file()'s header-strip
-# recognizing that HTML-comment form; and the REAL mcp-gitlab-config.json
-# call line itself, grep'd verbatim: no file present -> seeded byte-for-byte
-# and valid JSON, file present (a consumer's own filled-in config) -> left
-# untouched, no template vendored -> silent no-op. Same extraction technique
-# as bootstrap-worktreeinclude-seed-test above (real shell snippets pulled
-# out of the REAL bootstrap.sh by anchor/range, never a hand-copied
-# lookalike). Needs `bash` and `node` (the JSON-parse assertions); no `git`,
-# no token, no network, no secret.
+# here to a `.json` one instead. Since agent-core Task #621 (Issue #619),
+# `.json` carries its own explicit header_for() case returning an EMPTY
+# header — the same no-stamp contract `.txt` already had — no longer the
+# DEFAULT HTML-comment stamp this repository's own shipped
+# tools/mcp-gitlab/schemas/*.json files, #488, used to fall through to
+# before #621 closed that hole (Issue #619: the guessed HTML-comment header
+# made every `.json` file this repository ships land in a consumer as
+# invalid JSON). Covers: core/templates/mcp-gitlab-config.json itself
+# (carries the kekrop-mcp-gitlab-config/1 schema tag, ships every field as
+# a `<...>` placeholder, is valid JSON, and never carries a VENDORED header
+# at the source); header_for() returning an EMPTY header for `.json` (no
+# stamp at all); seed_project_file()'s header-strip, now a backward-
+# compatibility no-op that still recognizes and strips the OLD, pre-#621
+# HTML-comment form for a consumer vendored from an older tag; and the REAL
+# mcp-gitlab-config.json call line itself, grep'd verbatim: no file present
+# -> seeded byte-for-byte and valid JSON, file present (a consumer's own
+# filled-in config) -> left untouched, no template vendored -> silent
+# no-op. Same extraction technique as bootstrap-worktreeinclude-seed-test
+# above (real shell snippets pulled out of the REAL bootstrap.sh by
+# anchor/range, never a hand-copied lookalike). Needs `bash` and `node`
+# (the JSON-parse assertions); no `git`, no token, no network, no secret.
 bootstrap-mcp-gitlab-config-seed-test:
   stage: verify
   interruptible: true
@@ -1561,6 +1564,69 @@ bootstrap-header-stamp-nul-safe-test:
   script:
     - apk add --no-cache bash coreutils nodejs >/dev/null
     - bash tests/bootstrap-header-stamp-nul-safe.test.sh
+
+# bootstrap-header-for-extension-coverage-test (agent-core Task #622, Issue
+# #619's Proposal 2) — runs the table-driven oracle
+# (tests/bootstrap-header-for-extension-coverage.test.sh) proving
+# bootstrap.sh's own header_for() carries an EXPLICIT case arm for every
+# distinct file extension actually vendored under core/, stack/ and
+# tooling/ (`git ls-files`, read live — not a hardcoded name list), never
+# one silently reached through the `*)` default. #621 fixed the one
+# instance of this class Issue #619 found (`.json` falling through to a
+# guessed HTML-comment header, corrupting every `.json` file this
+# repository ships once vendored); this oracle is the mechanical proof that
+# the NEXT forgotten extension cannot ship the same way again. A
+# structural check of the real case-pattern text (extracted from the REAL
+# bootstrap.sh by anchor/range, same technique as every other
+# bootstrap-*-test sibling above), not runtime behaviour alone — verified
+# directly, not merely argued, to go red against the pre-#621
+# header_for() body (`git show 463fa47d:bootstrap.sh`), which carried no
+# case for `.json` or `.md` at all. Needs `bash` and `git` (`git ls-files`
+# against the real tree); no `node`, no token, no network, no secret.
+bootstrap-header-for-extension-coverage-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-header-for-extension-coverage.test.sh
+
+# bootstrap-vendored-json-parses-test (agent-core Task #622, Issue #619's
+# Proposal 2) — runs the table-driven oracle
+# (tests/bootstrap-vendored-json-parses.test.sh), the second half of #622's
+# guard pair: a REAL, end-to-end `bootstrap.sh --tag HEAD` run against this
+# repository's own current checkout, into a throwaway scratch target, with
+# every `.json` file the run wrote then parsed via `node -e
+# 'JSON.parse(...)'` — never an extracted snippet, unlike most of this
+# suite's siblings, because the point here is the full pipeline's own
+# output. A run that finds ZERO `.json` files is itself a failure (the
+# Task's own explicit ask: a check that can pass by looking at nothing
+# proves nothing), and a `.yml`/`.yaml` file found under the same target is
+# reported SKIPPED explicitly (no parser wired for that format yet) rather
+# than silently ignored, so a later Task can add one without a rewrite.
+# Verified directly, not merely argued, to go red against the pre-#621
+# bootstrap.sh (every vendored `.json` file comes out prefixed with the
+# guessed HTML-comment header and fails to parse). Needs `bash`, `git`
+# (bootstrap.sh's own `git ls-tree`/`git show` reads against `--source`)
+# and `node` (the JSON-parse assertions); no token, no network beyond the
+# local `--source`/`--tag HEAD` read of this job's own checkout, no secret.
+bootstrap-vendored-json-parses-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-vendored-json-parses.test.sh
 
 # generated-ci-job-deps-test (#384) — runs the table-driven oracle
 # (tests/generated-ci-job-deps.test.sh) proving that bootstrap.sh's own
@@ -2227,7 +2293,7 @@ push-credential-guard-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.5.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.5.2). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

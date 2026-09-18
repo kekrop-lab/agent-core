@@ -725,7 +725,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "bash tests/bootstrap-mcp-gitlab-config-seed.test.sh"
     ],
-    "successSignature": "OK: all bootstrap-mcp-gitlab-config-seed.test.sh table-driven cases passed (core/templates/mcp-gitlab-config.json carries the schema tag and ships every field as a <...> placeholder, is valid JSON once header-stripped, never a VENDORED header at the source + header_for() stamps the default HTML-comment header for .json, same precedent as the shipped schemas/*.json files + seed_project_file() + the REAL mcp-gitlab-config.json call: no file present -> seeded byte-for-byte and valid JSON / file present and filled in -> left untouched / no template vendored -> silent no-op)"
+    "successSignature": "OK: all bootstrap-mcp-gitlab-config-seed.test.sh table-driven cases passed (core/templates/mcp-gitlab-config.json carries the schema tag and ships every field as a <...> placeholder, is valid JSON, never a VENDORED header at the source + header_for() returns an EMPTY header for .json (agent-core Task #621), no longer the default HTML-comment guess + seed_project_file() + the REAL mcp-gitlab-config.json call: no file present -> seeded byte-for-byte identical to the source template and valid JSON / file present and filled in -> left untouched / no template vendored -> silent no-op / a pre-#621 target still carrying the stamped header -> header stripped back off byte-for-byte, backward compat preserved)"
   },
   {
     "job": "bootstrap-header-stamp-nul-safe-test",
@@ -742,6 +742,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "bash tests/bootstrap-header-stamp-nul-safe.test.sh"
     ],
     "successSignature": "OK: bootstrap.sh's header-stamping delivers a NUL-carrying source file byte-for-byte (shebang branch + frontmatter branch, both proven against an independently-computed expectation via byte comparison AND sha256, never by re-deriving the implementation's own logic), the frontmatter branch's no-closing-marker fallback still ships unstamped, and commit-identity-guard.cjs itself carries no raw NUL byte"
+  },
+  {
+    "job": "bootstrap-header-for-extension-coverage-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-header-for-extension-coverage.test.sh"
+    ],
+    "successSignature": "OK: bootstrap.sh's header_for() carries an explicit case arm for every extension actually vendored under core/stack/tooling (structural check of the real case-pattern text, not runtime behaviour alone — verified separately to go red against the pre-#621 header_for() body, which had no case for .json or .md), no vendored extension triggers the '*)' default fallthrough warning at runtime, and a genuinely uncased extension still does (the warning mechanism itself is proven live, not vacuous)"
+  },
+  {
+    "job": "bootstrap-vendored-json-parses-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/bootstrap-vendored-json-parses.test.sh"
+    ],
+    "successSignature": "OK: a real end-to-end bootstrap.sh run (--tag HEAD against this repository's own current checkout) vendors output whose .json files all parse — never zero, a run that finds none is itself a failure — and a .yml/.yaml file found under the same target is reported SKIPPED explicitly rather than silently ignored, since no parser is wired for that format yet"
   },
   {
     "job": "generated-ci-job-deps-test",
@@ -1406,7 +1428,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing
@@ -1419,8 +1441,12 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   * All discussions resolved before merge (`only_allow_merge_if_all_discussions_are_resolved`):
     **enforced**, on since 2026-08-04 — only because of this, the MR's `blocking_discussions_resolved`
     is truthful here rather than unconditionally `true`.
-  * Green pipeline required (`only_allow_merge_if_pipeline_succeeds`): **deliberately off** — a separate,
-    user-authorized decision, not made by writing this file. The Architect checks by hand at merge time.
+  * Green pipeline required (`only_allow_merge_if_pipeline_succeeds`): **on**, since 2026-09-18 — the
+    user's own decision ("turn it on and leave it on", Task #623), applied by the Architect via
+    `project_settings_set` (measured before=`false`, after=`true`). This is no longer the "the Architect
+    checks by hand at merge time" arrangement the previous wording described: the host itself now
+    refuses the merge when the head pipeline is not `success`, for the API and for the web UI's Merge
+    button alike.
   * No other leg is host-enforced: `review::approved`/`qa::passed` are plain labels, and
     `GET projects/3/approvals` 404s (merge-approval rules unavailable on this GitLab CE).
   * Default-branch-tip leg (`workflow.md` §6, Task #194): not enforceable here either (plain GitLab CE
@@ -1446,7 +1472,7 @@ header.
   "merge_method": "merge",
   "squash_option": "default_off",
   "remove_source_branch_after_merge": true,
-  "only_allow_merge_if_pipeline_succeeds": false,
+  "only_allow_merge_if_pipeline_succeeds": true,
   "only_allow_merge_if_all_discussions_are_resolved": true,
   "default_branch": "master",
   "protectedTags": [

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
 /*
  * measure-shadowed-report-notes.cjs — Task #510, Stage 1 (measure only,
  * never fix, never clean up). `findReportNote` (tools/lib/report-schema.cjs)

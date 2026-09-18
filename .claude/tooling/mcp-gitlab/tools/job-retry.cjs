@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.5.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
 /*
  * tools/job-retry.cjs — `job_retry` (#288). Retries one job by id
  * (`POST projects/:id/jobs/:job_id/retry`) — the write counterpart to

@@ -535,6 +535,58 @@ occasional `glab` use alike:
 
 ## 9. CI-wait & notification discipline
 
+* **A wake-up needs either a blocking call that returns, or a process whose exit is the event — reading
+  a status inside a turn never waits for anything on its own.** `pipeline_get` answers instantly from
+  whatever state the pipeline is in right now — it spends a round trip, never a wait. Reporting "running"
+  from a read like that and then simply ending the turn schedules nothing to speak next; the session goes
+  silent until a human happens to look, which is the exact incident this whole discipline traces back to.
+  Arranging an actual wake-up is a distinct, deliberate step, and it takes one of three shapes — reach for
+  the one that matches what is actually being done, never invent a fourth:
+  * **`mr_merge`, repeat-called, for the merge loop — nothing else belongs in that loop.** `mr_merge`
+    waits on its own pipeline leg (and its own declared-barrier-job leg, where the project has one) with
+    no opt-out: a non-terminal head pipeline is polled internally, inside the call, on a shared budget —
+    not merely read once and refused on. Only a genuinely terminal, non-`success` pipeline actually
+    refuses (rule `"pipeline"`); if the call's own budget elapses while the pipeline is still non-terminal,
+    it answers with a distinct outcome instead (rule `"pipeline-running"`, or `"barrier-running"` for the
+    barrier leg) meaning "still running, call `mr_merge` again" — never collapsed into the terminal
+    refusal. A caller who wants a merge simply calls `mr_merge` again once the pipeline has had more time;
+    there is no separate wait step to insert before or between calls, and no argument anywhere on this
+    tool to skip or shorten the wait.
+  * **`pipeline_wait`, for a wait where no merge is wanted at all** — a release branch watched for
+    expensive-tier findings, a tag pipeline, someone else's pipeline. A single blocking call that returns
+    once the pipeline reaches a terminal status or its own timeout elapses; it never merges, retries, or
+    mutates anything, and it is never inserted between `mr_merge` calls — `mr_merge` already waits on its
+    own legs internally.
+  * **The background process (`tooling/pipeline-wait.sh`), whose EXIT is the wake-up event** — for when
+    the agent wants to keep working while it waits (dispatching, filing, reading — the ordinary case in
+    `workflow.md` §11's round loop, where something else is almost always already in flight), and for any
+    wait longer than `pipeline_wait`'s own per-call ceiling can reach.
+* **Repeat-calling is the normal mode, not an error path — meet it here, not as a fallback.** A
+  `pipeline_wait` call answering `"timeout"`, or an `mr_merge` call answering `"pipeline-running"`/
+  `"barrier-running"`, both mean the same thing: the pipeline is still running, here is its current state,
+  call again — never that the wait failed. Treat repeat-calling as the ordinary way a wait stays alive
+  across more than one round trip, not as a sign something went wrong.
+* **The per-call ceiling is a virtue, not a limitation.** Every outcome a bounded wait can produce — a
+  terminal status reached early, or a graceful `"timeout"`/`"pipeline-running"`/`"barrier-running"` at the
+  tool's own budget — leaves the calling agent awake and mid-turn; `pipeline_wait` additionally refuses a
+  caller-supplied `timeoutSeconds` above the measured harness ceiling outright, rather than let a caller
+  reach for a value that would come back as a bare client-side abort instead. There is no outcome in which
+  the session goes silent with nothing scheduled to wake it. Treating a `"timeout"`/`"pipeline-running"`
+  outcome as a failure and stopping there misses the point of the ceiling entirely.
+* **`git push` is deliberately not covered by any of this — record the reason so the gap is not
+  reopened.** A push is a shell command, not a tool, and wrapping `git` in an MCP tool solely to carry a
+  wake-up reminder is not worth the surface it would add. The obligation moves instead onto the tools
+  that are the next step anyway: nobody waits on a pipeline for its own sake, they wait in order to
+  merge, hand off, or tag, and those are all tool calls. A `PostToolUse` hook on Bash that recognised a
+  push and nudged the agent to arrange a wait was considered and is not being built — the option is
+  visibly closed, not merely unconsidered.
+* **The honest limit: nothing mechanical catches the remaining cases.** A hook sees the tool calls that
+  happen, never the one that does not — there is no event for "an agent went quiet while a pipeline was
+  running". The three forms above make arranging a wake-up cheap, and `pipeline_wait`'s own ceiling makes
+  forgetting impossible inside a bounded wait, but an agent that skips arranging one in the first place is
+  not something any hook here can catch. This is a known, stated limit, never a guarantee it does not
+  have — an unenforceable rule written down honestly is worth more than one that silently implies a
+  mechanical backstop it does not actually carry.
 * **Lead any pipeline-related message with an explicit status marker** (e.g. "running" / "green" /
   "red: job X failed") and the live pipeline/MR URL, so the human can watch independently rather than
   waiting on a silent poll.
