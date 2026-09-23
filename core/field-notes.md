@@ -542,30 +542,43 @@ occasional `glab` use alike:
   silent until a human happens to look, which is the exact incident this whole discipline traces back to.
   Arranging an actual wake-up is a distinct, deliberate step, and it takes one of three shapes — reach for
   the one that matches what is actually being done, never invent a fourth:
-  * **`mr_merge`, repeat-called, for the merge loop — nothing else belongs in that loop.** `mr_merge`
+  * **`mr_merge`, repeat-called, for the merge loop — nothing else belongs in that loop, and if you are
+    about to merge, this is the tool, never a wait.** `mr_merge`
     waits on its own pipeline leg (and its own declared-barrier-job leg, where the project has one) with
-    no opt-out: a non-terminal head pipeline is polled internally, inside the call, on a shared budget —
-    not merely read once and refused on. Only a genuinely terminal, non-`success` pipeline actually
+    no opt-out: a head pipeline that is GENUINELY still running or delayed (`scheduled`/
+    `waiting_for_resource`) is polled internally, inside the call, on a shared budget —
+    not merely read once and refused on. A genuinely terminal, non-`success` pipeline actually
     refuses (rule `"pipeline"`); if the call's own budget elapses while the pipeline is still non-terminal,
     it answers with a distinct outcome instead (rule `"pipeline-running"`, or `"barrier-running"` for the
     barrier leg) meaning "still running, call `mr_merge` again" — never collapsed into the terminal
     refusal. A caller who wants a merge simply calls `mr_merge` again once the pipeline has had more time;
     there is no separate wait step to insert before or between calls, and no argument anywhere on this
-    tool to skip or shorten the wait.
+    tool to skip or shorten the wait. **A head pipeline resting in `manual`/`blocked` is a THIRD, IMMEDIATE
+    answer, never waited on at all** — that status means the pipeline has finished everything it will ever
+    do on its own and is parked awaiting a deliberate act (playing a manual job, unblocking it); `mr_merge`
+    refuses on sight with its own distinct rule (`"pipeline-awaiting-action"`, naming the blocking job(s)),
+    never `"pipeline-running"`, since "call again" is the wrong answer for a pipeline that will never move
+    on its own.
   * **`pipeline_wait`, for a wait where no merge is wanted at all** — a release branch watched for
     expensive-tier findings, a tag pipeline, someone else's pipeline. A single blocking call that returns
     once the pipeline reaches a terminal status or its own timeout elapses; it never merges, retries, or
     mutates anything, and it is never inserted between `mr_merge` calls — `mr_merge` already waits on its
-    own legs internally.
+    own legs internally. It answers the SAME `manual`/`blocked` case the same way: an immediate, distinct
+    `"awaiting-action"` outcome (never folded into `"timeout"`), naming the blocking job(s).
   * **The background process (`tooling/pipeline-wait.sh`), whose EXIT is the wake-up event** — for when
     the agent wants to keep working while it waits (dispatching, filing, reading — the ordinary case in
     `workflow.md` §11's round loop, where something else is almost always already in flight), and for any
-    wait longer than `pipeline_wait`'s own per-call ceiling can reach.
+    wait longer than `pipeline_wait`'s own per-call ceiling can reach. `manual`/`blocked` is its own exit
+    code there too (5), distinct from success (0), failure (1) and timeout (2) — the identical third
+    answer, in the one shape a background script can carry it.
 * **Repeat-calling is the normal mode, not an error path — meet it here, not as a fallback.** A
   `pipeline_wait` call answering `"timeout"`, or an `mr_merge` call answering `"pipeline-running"`/
   `"barrier-running"`, both mean the same thing: the pipeline is still running, here is its current state,
   call again — never that the wait failed. Treat repeat-calling as the ordinary way a wait stays alive
-  across more than one round trip, not as a sign something went wrong.
+  across more than one round trip, not as a sign something went wrong. **A `"manual"`/`"blocked"`
+  answer (`"awaiting-action"` on the tool, exit 5 on the script, `"pipeline-awaiting-action"` on
+  `mr_merge`) is never this — it is a call to action, not an invitation to call again**: play the named
+  job(s), or declare them in this project's own `barrier.jobs` config, before trying again.
 * **The per-call ceiling is a virtue, not a limitation.** Every outcome a bounded wait can produce — a
   terminal status reached early, or a graceful `"timeout"`/`"pipeline-running"`/`"barrier-running"` at the
   tool's own budget — leaves the calling agent awake and mid-turn; `pipeline_wait` additionally refuses a

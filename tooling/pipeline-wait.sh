@@ -77,6 +77,26 @@
 #
 # Read-only. Makes GET requests only.
 #
+# WAITING ON AN MR YOU INTEND TO MERGE? USE mr_merge, NOT THIS SCRIPT
+# (agent-core Task #638, child of Issue #636). `mr_merge` already waits on
+# its own pipeline-status and declared-barrier-jobs legs internally, on a
+# repeat-call loop that correctly handles a pipeline resting in "manual"
+# (this project's own merge-barrier convention parks every task-MR pipeline
+# there) — this script has no such barrier awareness and, before this Task,
+# polled a "manual"/"blocked" pipeline until --timeout with no way to tell
+# the caller anything more useful than "still not known". Reach for this
+# script only when the wait itself is the point, never as a step toward a
+# merge: a release/tag pipeline watched for findings, someone else's
+# pipeline, CI on a branch nobody is about to merge.
+#
+# Kept byte-for-byte in sync with
+# tooling/mcp-gitlab/tools/lib/pipeline-poll.cjs's own marker line below
+# (this script cannot `require()` that file, so it keeps its own copy of the
+# same lists) — mechanically cross-checked by tests/pipeline-wait.test.sh's
+# own "status-groups-match-cjs" case, never merely asserted to match by
+# comment alone:
+# STATUS-GROUPS: success=success failed=failed,canceled,skipped awaiting-action=manual,blocked delayed=scheduled,waiting_for_resource
+#
 # Exit code carries the outcome, and only the outcome — a caller that only
 # sees the exit code must be able to act correctly on it:
 #   0 - the pipeline reached the terminal status "success".
@@ -84,15 +104,26 @@
 #       (failed, canceled, or skipped).
 #   2 - --timeout elapsed before the pipeline reached any terminal status
 #       at all (a DISTINCT code from 1: "still not known" is a different
-#       fact than "known and bad").
+#       fact than "known and bad"). The final message names whether the
+#       pipeline was "delayed" (scheduled/waiting_for_resource) or plain
+#       "running" at the last read.
 #   3 - a usage error (bad or missing arguments) — nothing was ever
 #       queried.
 #   4 - a transport/API error (credential missing, host unreachable, MR
 #       carries no head pipeline, an unexpected HTTP status, ...) — the
 #       outcome itself could not be determined at all.
+#   5 - the pipeline is resting in "manual" or "blocked" (agent-core Task
+#       #638) — TERMINAL for waiting purposes, a DISTINCT code from every
+#       other one above: the pipeline has finished everything it will ever
+#       do on its own and is parked awaiting a deliberate act (playing a
+#       manual job, unblocking it). This is NEVER "still running" (exit 2)
+#       and NEVER a failure (exit 1) — it is its own, third kind of answer.
+#       The final message names the job(s) actually waiting on a deliberate
+#       act, best-effort: a job list that could not be read/parsed still
+#       exits 5, just without names (see extract_waiting_job_names below).
 # One meaningful line is printed at exit either way, naming the pipeline,
-# its terminal status (or "TIMEOUT"/the error) and the elapsed time — the
-# caller reads a notification, not a log.
+# its terminal status (or "TIMEOUT"/"AWAITING-ACTION"/the error) and the
+# elapsed time — the caller reads a notification, not a log.
 #
 # Classified agent-facing, Task #497 — launched as a background process by
 # the Architect (or a dispatched role acting on its behalf) between a merge
@@ -224,6 +255,7 @@ WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/pipeline-wait.$$)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 MR_BODY_FILE="$WORK_DIR/mr.json"
 PIPELINE_BODY_FILE="$WORK_DIR/pipeline.json"
+JOBS_BODY_FILE="$WORK_DIR/jobs.json"
 
 # The PAT is handed to curl through a config read from STDIN, never as an
 # argument: argv is world-readable on the host (`ps -ef`,
@@ -253,6 +285,25 @@ resolve_head_pipeline_id() {
   HP_BLOCK="$(printf '%s' "$1" | grep -oE '"head_pipeline":\{[^}]*\}' || true)"
   [ -n "$HP_BLOCK" ] || return 1
   printf '%s' "$HP_BLOCK" | grep -oE '"id":[0-9]+' | head -1 | sed 's/^"id"://'
+}
+
+# Best-effort: names the jobs sitting in "manual"/"blocked" status inside a
+# GET pipelines/:id/jobs response body (agent-core Task #638). Relies on
+# GitLab's own job-list shape carrying "status" immediately before "name"
+# among a job object's own top-level (never a nested "user"/"commit"/
+# "pipeline" sub-object's) fields — verified against this instance's own API
+# responses, the same "top-level key, fixed nearby order" assumption
+# extract_json_str above already leans on for a single object. A response
+# that does not match this shape (a reordered API, a genuinely unparseable
+# body) simply yields no names, NEVER an error — the caller (the "manual"/
+# "blocked" case below) still exits 5 either way, just without a job list;
+# see this file's own header, exit code 5.
+extract_waiting_job_names() {
+  printf '%s' "$1" \
+    | grep -oE '"status":"(manual|blocked)","stage":"[^"]*","name":"[^"]*"' \
+    | grep -oE '"name":"[^"]*"$' \
+    | sed 's/^"name":"//; s/"$//' \
+    | tr '\n' ',' | sed 's/,$//'
 }
 
 if [ -n "$MR_IID" ]; then
@@ -302,10 +353,33 @@ while :; do
       echo "FAILED: pipeline $PIPELINE_ID (project $PROJECT) reached terminal status \"$STATUS\" after ${ELAPSED}s ($POLL_COUNT poll(s))."
       exit 1
       ;;
+    manual|blocked)
+      # TERMINAL for waiting purposes (agent-core Task #638) — never treated
+      # as "still running": the pipeline has finished everything it will
+      # ever do on its own. Best-effort job-name lookup, never fatal to this
+      # outcome (see extract_waiting_job_names's own header).
+      WAITING_JOBS=""
+      JOBS_HTTP_CODE="$(curl_auth -sS -o "$JOBS_BODY_FILE" -w '%{http_code}' \
+        "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/pipelines/$PIPELINE_ID/jobs" || true)"
+      if [ "$JOBS_HTTP_CODE" = "200" ]; then
+        WAITING_JOBS="$(extract_waiting_job_names "$(cat "$JOBS_BODY_FILE")")"
+      fi
+      if [ -n "$WAITING_JOBS" ]; then
+        echo "AWAITING-ACTION: pipeline $PIPELINE_ID (project $PROJECT) is \"$STATUS\" after ${ELAPSED}s ($POLL_COUNT poll(s)) - waiting on job(s): $WAITING_JOBS. Play them (or declare them in this project's own barrier.jobs config); a caller intending to merge should use mr_merge instead of this script."
+      else
+        echo "AWAITING-ACTION: pipeline $PIPELINE_ID (project $PROJECT) is \"$STATUS\" after ${ELAPSED}s ($POLL_COUNT poll(s)) - a deliberate action is needed on one or more jobs (could not enumerate them); a caller intending to merge should use mr_merge instead of this script."
+      fi
+      exit 5
+      ;;
+  esac
+
+  STATUS_GROUP="running"
+  case "$STATUS" in
+    scheduled|waiting_for_resource) STATUS_GROUP="delayed" ;;
   esac
 
   if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
-    echo "TIMEOUT: pipeline $PIPELINE_ID (project $PROJECT) still \"$STATUS\" after ${ELAPSED}s (timeout ${TIMEOUT}s, $POLL_COUNT poll(s))." >&2
+    echo "TIMEOUT: pipeline $PIPELINE_ID (project $PROJECT) still \"$STATUS\" ($STATUS_GROUP) after ${ELAPSED}s (timeout ${TIMEOUT}s, $POLL_COUNT poll(s))." >&2
     exit 2
   fi
 

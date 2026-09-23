@@ -2044,14 +2044,10 @@ function violationsForRestMergeRequestListEntry(obj) {
  * TASK #633 — also stands for `pipeline-wait.cjs`'s own `pipeline_wait`
  * tool, which polls this IDENTICAL `GET /projects/:id/pipelines/:id`
  * endpoint on a real, awaited delay (never a synchronous spin) until the
- * response's own `status` reaches a terminal value or its own timeout
- * elapses, reading `id`/`status`/`web_url` — a SUBSET of the fields checked
- * below, the same "no new field" reasoning as the `mr-close.cjs` entry on
- * `violationsForRestMergeRequest` above. `status` values this tool treats
- * as terminal (`success`, `failed`/`canceled`/`skipped`) are already inside
- * the `validStatuses` vocabulary checked below; every other value (e.g.
- * `running`) is treated as "keep polling", never asserted against on its
- * own.
+ * response's own `status` reaches one of the terminal-for-waiting groups
+ * (below) or its own timeout elapses, reading `id`/`status`/`web_url` — a
+ * SUBSET of the fields checked below, the same "no new field" reasoning as
+ * the `mr-close.cjs` entry on `violationsForRestMergeRequest` above.
  *
  * TASK #634 — also stands for `tools/lib/pipeline-poll.cjs`'s own
  * `waitForPipelineTerminal()`, extracted from `pipeline-wait.cjs` (Task
@@ -2060,12 +2056,28 @@ function violationsForRestMergeRequestListEntry(obj) {
  * `evaluatePipelineStatusLegWait`/`evaluateBarrierLeg`) poll this IDENTICAL
  * `GET /projects/:id/pipelines/:id` endpoint through — reading the same
  * `id`/`status`/`web_url` subset, never a new field.
+ *
+ * TASK #638 (child of Issue #636) — `status` values this tool tree treats as
+ * TERMINAL FOR WAITING are `success`, the `failed` group
+ * (`failed`/`canceled`/`skipped`) and, as of this Task, the `awaiting-
+ * action` group (`manual`/`blocked` — a pipeline parked there has finished
+ * everything it will ever do on its own, so it is never waited on further
+ * either) — the CURRENT, five-group classification is
+ * `tools/lib/pipeline-poll.cjs`'s own `STATUS_GROUPS`/`classifyPipelineStatus()`,
+ * the single source; pointed at here rather than restated, to avoid this
+ * exact staleness recurring (a prior version of this comment named only the
+ * OLD two-group "success/failed" terminal set, and `validStatuses` below
+ * lacked `blocked` entirely, even though a live pipeline resting in it is
+ * an expected, first-class shape this toolchain now handles). The
+ * `delayed` group (`scheduled`/`waiting_for_resource`) is NOT terminal —
+ * still treated as "keep polling", same as every other non-terminal value
+ * (e.g. `running`) — never asserted against on its own here.
  */
 function violationsForRestPipeline(obj) {
   const out = [];
   const validStatuses = [
     'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
-    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'blocked', 'scheduled',
   ];
   if (!obj || typeof obj.id !== 'number') out.push('pipeline: missing/invalid numeric id');
   if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
@@ -2115,7 +2127,7 @@ function violationsForRestPipelineListEntry(obj) {
   const out = [];
   const validStatuses = [
     'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
-    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'blocked', 'scheduled',
   ];
   if (!obj || typeof obj.id !== 'number') out.push('pipeline(list): missing/invalid numeric id');
   if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
@@ -2178,7 +2190,7 @@ function violationsForRestPipelineJob(obj) {
   const out = [];
   const validStatuses = [
     'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
-    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'blocked', 'scheduled',
   ];
   if (!obj || typeof obj.id !== 'number') out.push('pipeline_job: missing/invalid numeric id');
   if (!obj || !isNonEmptyString(obj.name)) out.push('pipeline_job: missing/invalid name');
@@ -2228,7 +2240,7 @@ function violationsForRestJob(obj) {
   const out = [];
   const validStatuses = [
     'created', 'waiting_for_resource', 'preparing', 'pending', 'running',
-    'success', 'failed', 'canceled', 'skipped', 'manual', 'scheduled',
+    'success', 'failed', 'canceled', 'skipped', 'manual', 'blocked', 'scheduled',
   ];
   if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
     out.push(`job: status vocabulary mismatch — got ${JSON.stringify(obj && obj.status)}`);

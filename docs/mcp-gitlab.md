@@ -601,9 +601,13 @@ below.
 
 **Merge request operations:** `mr_create` (from a branch); `mr_get`, `mr_list`, `mr_update`; `mr_merge`
 (the merge gate as one refusable call — see its own paragraph below, next to `pipeline_wait`, for the
-mandatory pipeline wait agent-core Task #634 added: a non-terminal head pipeline is waited on, never
-refused on sight, and the declared-barrier-jobs leg's own "still running" bucket waits the same way, on
-the same call-wide budget);
+mandatory pipeline wait agent-core Task #634 added: a head pipeline genuinely `running` or `delayed`
+(scheduled/waiting_for_resource) is waited on, never refused on sight, and the declared-barrier-jobs
+leg's own "still running" bucket waits the same way, on the same call-wide budget — agent-core Task #638
+NARROWS this: a head pipeline resting in `manual`/`blocked` (the `awaiting-action` group,
+`tools/lib/pipeline-poll.cjs`'s own five-group classification) is NEVER waited on — it refuses
+IMMEDIATELY, a DISTINCT rule `"pipeline-awaiting-action"`, naming the blocking job(s), since a pipeline
+parked there will never move on its own);
 `mr_merge_checks` (agent-core Task #630, child of Issue #628 — READ_TOOLS, unlike `mr_merge` itself: a
 read-only dry run of the SAME gate `mr_merge` enforces, sharing its decision logic one-for-one via
 `tools/lib/merge-gate.cjs` rather than a second, independently-written copy. Evaluates every leg — MR
@@ -614,7 +618,10 @@ failure; never merges, un-drafts, labels, plays a CI job or posts a thread — a
 barrier job is reported as such, never played, and (agent-core Task #634) a non-terminal head pipeline is
 reported "fail" IMMEDIATELY, exactly as before that Task — this dry run NEVER waits, calling the plain,
 non-waiting siblings of both the pipeline-status and declared-barrier-jobs legs, since a read-only call
-that started blocking would no longer be a dry run. Also folds in GitLab's OWN mergeability-check list
+that started blocking would no longer be a dry run (agent-core Task #638: it DOES make one extra,
+non-mutating jobs-list read when the pipeline itself sits in the `awaiting-action` group, so it reports
+the SAME `"pipeline-awaiting-action"` rule and blocking job(s) `mr_merge` itself would refuse on, without
+ever waiting). Also folds in GitLab's OWN mergeability-check list
 (`MergeRequest.mergeabilityChecks`, GraphQL, UPPER_SNAKE_CASE identifiers, statuses
 `SUCCESS`/`CHECKING`/`FAILED`/`INACTIVE`/`WARNING` — the shape agent-core Task #629 measured live against
 this instance) as its own separate, clearly-labelled `host` section, rendered verbatim, never merged
@@ -699,13 +706,22 @@ expose GitLab's own `job_variables_attributes` input — a deliberate decision r
 module's own header, not a default; add it only once a real caller in this repository names the need);
 `pipeline_wait` (agent-core Task #633, child of Issue #632 — READ_TOOLS, unlike every mutating tool in
 this family: a read-only, BLOCKING call that returns once one pipeline reaches a terminal status, or
-once its own timeout elapses, mirroring `tooling/pipeline-wait.sh`'s own already-tested semantics
-(terminal statuses `success`/`failed`/`canceled`/`skipped`; timeout is its own distinct outcome, never
-folded into "failed") rather than a second, independently-invented dialect. **NOT for the `mr_merge`
+once its own timeout elapses, mirroring `tooling/pipeline-wait.sh`'s own already-tested semantics —
+`tools/lib/pipeline-poll.cjs`'s own five-group classification (agent-core Task #638, child of Issue
+#636), the single source both share: `success`; `failed`/`canceled`/`skipped` (outcome
+`"non-success"`); `manual`/`blocked` (outcome `"awaiting-action"`, ALSO terminal — the pipeline has
+finished everything it will ever do on its own and needs a deliberate act, not more waiting; the result
+names the blocking job(s) in `"waitingJobs"`, `null` only when that extra read itself failed);
+`scheduled`/`waiting_for_resource` (the `"delayed"` group — NOT terminal, still waited on like
+`"running"` for now, but visible via `"statusGroup"` on every outcome including `"timeout"`); everything
+else is `"running"`, including an unrecognized future status — never treated as terminal. `"timeout"` is
+its own distinct outcome, never folded into `"non-success"` or `"awaiting-action"` — rather than a
+second, independently-invented dialect. **NOT for the `mr_merge`
 loop** — `mr_merge` itself now waits on its own pipeline-status leg AND its own declared-barrier-jobs
 leg (agent-core Task #634, sharing this tool's own poll loop via `tools/lib/pipeline-poll.cjs` rather
 than a second implementation), so a caller merging repeat-calls `mr_merge` between attempts, never this
-tool (inserting `pipeline_wait` in between would be an extra tool per cycle for nothing); reach for this
+tool (inserting `pipeline_wait` in between would be an extra tool per cycle for nothing) — if you are
+about to merge, use `mr_merge`, not this wait; reach for this
 tool when the wait itself is the point, not a step toward a merge — a release/tag pipeline watched for
 findings, someone else's pipeline, CI on a branch nobody is about to merge. Resolves the pipeline either by numeric `pipelineId` or as one MR's own head
 pipeline (`mrIid` — read ONCE at the start, never re-resolved mid-wait; refuses an MR carrying no head
@@ -715,8 +731,9 @@ status, a graceful `"timeout"`, or a harness-side abort this tool refuses to let
 leaves the calling agent awake and mid-turn, so the session never goes silent with nothing scheduled to
 wake it (the exact incident this Task traces back to), the same two-phase shape `mr_merge`'s own
 barrier-job leg already ships this milestone. `"outcome": "timeout"` means "the pipeline is still
-running, here is its current state, call again with the same `pipelineId`" — never "the wait failed";
-the timeout payload already carries `pipelineId`/`status`/`elapsedSeconds`/`pollCount`/`webUrl`, so a
+genuinely running (or delayed), here is its current state, call again with the same `pipelineId`" —
+never "the wait failed"; the timeout payload already carries
+`pipelineId`/`status`/`statusGroup`/`elapsedSeconds`/`pollCount`/`webUrl`, so a
 repeat call needs no separate `pipeline_get` in between, and `elapsedSeconds` climbing across repeat
 calls while `status`/`pollCount` do not move is the caller's own cross-check for a pipeline that is
 stuck rather than merely slow.

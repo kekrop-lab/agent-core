@@ -205,17 +205,30 @@
  *     state, never an absent key).
  *   - exactly one of `pipelineId`/`mrIid` is required — refused up front,
  *     no network call at all, when neither or both are given.
- *   - returns on any terminal status (`success`, or `failed`/`canceled`/
- *     `skipped`), and TIMEOUT is its own distinct outcome, never collapsed
- *     into "failed" — a different fact about the world ("still not known"
- *     vs. "known and bad").
+ *   - returns on any of THREE terminal-for-waiting groups (agent-core Task
+ *     #638, child of Issue #636, replaces the old two-group "success/
+ *     failed" description — `tools/lib/pipeline-poll.cjs`'s own
+ *     `classifyPipelineStatus()` is the single source): `success`;
+ *     `failed`/`canceled`/`skipped` (outcome `"non-success"`); and
+ *     `manual`/`blocked` (outcome `"awaiting-action"`, carrying the
+ *     blocking job(s) in `waitingJobs` — a pipeline parked here has
+ *     finished everything it will ever do on its own, so it is never
+ *     waited on further, the same way a genuine success/failure is not).
+ *     `scheduled`/`waiting_for_resource` are NOT terminal — waited on
+ *     exactly like `running` for now, but visible via `statusGroup` on
+ *     every outcome including `"timeout"`. TIMEOUT is its own distinct
+ *     outcome, never collapsed into "failed" or "awaiting-action" — a
+ *     different fact about the world ("still not known" vs. "known and
+ *     bad" vs. "known and needs a deliberate act").
  *   - poll interval and total timeout are both caller-settable, with the
  *     tool's own defaults set from the harness-ceiling measurement above,
  *     never the script's own 900s/20s.
- *   - READ-ONLY, ABSOLUTELY: two GET requests at most per poll cycle (one
- *     optional MR resolve, then one pipeline GET per poll) — never a
- *     merge, a retry, a cancel, or any tracker mutation. Those stay their
- *     own tools with their own gates (`mr_merge`, `pipeline_retry`, ...).
+ *   - READ-ONLY, ABSOLUTELY: at most three GET requests per poll cycle (one
+ *     optional MR resolve, one pipeline GET per poll, and one extra jobs
+ *     GET only on the awaiting-action outcome, to name the blocking
+ *     job(s)) — never a merge, a retry, a cancel, or any tracker mutation.
+ *     Those stay their own tools with their own gates (`mr_merge`,
+ *     `pipeline_retry`, ...).
  *
  * IMPLEMENTATION (agent-core Task #634): the poll loop itself — the
  * clamp-to-deadline discipline, the terminal-status set, the ceiling
@@ -262,18 +275,24 @@ module.exports = {
     'Waits for one pipeline to reach a terminal status — for a pipeline where the wait IS the point, not a ' +
     'step toward a merge (a release/tag pipeline, someone else\'s pipeline, CI findings on a branch you are ' +
     'not merging). NOT for the mr_merge loop: mr_merge itself waits on its own pipeline-status and declared-' +
-    'barrier-jobs legs, so a caller merging repeat-calls mr_merge between attempts, never this tool. Resolves the pipeline ' +
+    'barrier-jobs legs, so a caller merging repeat-calls mr_merge between attempts, never this tool — if you ' +
+    'are about to merge, use mr_merge, not this wait. Resolves the pipeline ' +
     'either by numeric "pipelineId" or as one MR\'s own head pipeline ("mrIid" — read ONCE at the start, never ' +
     're-resolved mid-wait; refuses an MR carrying no head pipeline at all) — exactly one of the two is ' +
     'required. REPEAT-CALLING IS THE NORMAL MODE, not a fallback: every outcome — a terminal status, a ' +
     'graceful "timeout", or (only above this tool\'s own cap) a harness-side abort this tool refuses to let ' +
     'you reach — leaves you awake and mid-turn, never silently stalled. "outcome": "timeout" means the ' +
-    'pipeline is still running, here is its current state, call again with the SAME pipelineId — never "the ' +
-    'wait failed". The returned pipelineId/status/elapsedSeconds/pollCount/webUrl are enough to decide ' +
+    'pipeline is genuinely still running (or "delayed" — see "statusGroup"), here is its current state, call ' +
+    'again with the SAME pipelineId — never "the wait failed". A pipeline resting in GitLab\'s "manual" or ' +
+    '"blocked" status (agent-core Task #638) is a DISTINCT, IMMEDIATE outcome, "awaiting-action" — never ' +
+    'folded into "timeout": that pipeline has finished everything it will ever do on its own and needs a ' +
+    'deliberate act, not more waiting; the result names the blocking job(s) in "waitingJobs" (null when that ' +
+    'extra read failed). The returned pipelineId/status/statusGroup/elapsedSeconds/pollCount/webUrl are enough to decide ' +
     'whether to call again or escalate (a pollCount/status that never changes while elapsedSeconds keeps ' +
     'climbing across repeat calls is a pipeline that looks stuck, not merely slow) — no separate pipeline_get ' +
-    'is needed between calls. Mirrors tooling/pipeline-wait.sh\'s own tested semantics (terminal statuses ' +
-    'success/failed/canceled/skipped; timeout is its own distinct outcome, never folded into "failed") rather ' +
+    'is needed between calls. Mirrors tooling/pipeline-wait.sh\'s own tested semantics — the SAME five-group ' +
+    'classification (success; failed/canceled/skipped; awaiting-action: manual/blocked, terminal; delayed: ' +
+    'scheduled/waiting_for_resource, still waited on; running: everything else) — rather ' +
     'than inventing a second dialect; that script still exists for a wait longer than this tool\'s own ' +
     'timeout ceiling can reach, or for an agent that wants to keep working while it waits. ' +
     `"timeoutSeconds" defaults to ${DEFAULT_TIMEOUT_SECONDS} and is refused above ${MAX_TIMEOUT_SECONDS} — a ` +

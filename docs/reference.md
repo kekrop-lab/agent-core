@@ -451,15 +451,18 @@ the layer to the consumer, idempotently:
   mechanism `.gitattributes` above already reuses from `.gitlab-ci.yml` — one stripping mechanism, not
   one per file. `wire_gitignore()` gives `bootstrap.sh` `.gitignore` handling it previously had none of
   at all.
-  * **Block content:** `.claude/worktrees/` — the Claude Code harness materializes one linked git
-    worktree there per dispatched sub-session, under `isolation: "worktree"` (`workflow.md` §11's
-    isolation default; `field-notes.md` §7 has the underlying mechanics), and it is per-checkout,
+  * **Block content:** two entries. `.claude/worktrees/` — the Claude Code harness materializes one
+    linked git worktree there per dispatched sub-session, under `isolation: "worktree"` (`workflow.md`
+    §11's isolation default; `field-notes.md` §7 has the underlying mechanics), and it is per-checkout,
     throwaway sub-session state that must never be committed. Issue #615 measured the actual gap this
     closes: absent a tracked `.gitignore` entry, the only thing keeping that directory out of a
     consumer's own `git add`/status is `.git/info/exclude` — written by the harness itself,
     per-checkout, untracked, and therefore absent from a fresh clone and from CI
     (`tooling/check-shared-checkout.sh`, Issue #615's other half, is red without a tracked entry for
-    exactly this reason).
+    exactly this reason). `.claude/version-check-cache.json` (Task #637, Issue #635) — the
+    `version-check.cjs` SessionStart hook's own per-checkout cache of the last successful agent-core
+    latest-tag lookup, used to warn from cache when the live lookup itself times out; likewise
+    per-checkout, throwaway, and never committed.
   * **The byte-for-byte guarantee** holds identically to `.gitattributes` above: a consumer's own
     `.gitignore` entries, above the block, below it, or both at once, survive byte-for-byte —
     `wire_gitignore()` never reads, interprets or reorders consumer content, only strips its own

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core -->
 # AGENTS.md — the always-loaded contract (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this template's body (everything

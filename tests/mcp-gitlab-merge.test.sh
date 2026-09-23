@@ -917,6 +917,31 @@ TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"
 #  38. The SAME shape, but the ordinary job FAILED with allow_failure:true
 #      -> also NOT a reason to withhold play (GitLab itself does not fail
 #      the pipeline for one either): "barrier-a" IS played.
+#  49-50. See agent-core Task #634's own cases below (genuine wait/ceiling).
+#  52. Agent-core Task #638 (child of Issue #636): a head pipeline resting
+#      in "manual"/"blocked" because of an UNDECLARED job (both declared
+#      barrier jobs already green) refuses IMMEDIATELY — rule
+#      "pipeline-awaiting-action", naming the real offender, never
+#      "pipeline-running" (which would say "call again" about a pipeline
+#      that will never move on its own).
+#  52b. Rework r1 (Reviewer Major finding): the SAME shape as 52, but the
+#      pipeline-status leg's OWN jobs read genuinely FAILS (500, isolated
+#      from the barrier leg's own earlier, successful jobs fetch on the same
+#      endpoint by a per-call-index toggle) — still "pipeline-awaiting-
+#      action", never an error, with waitingJobs:null in the refusal.
+#  53. The SAME shape with "blocked" instead of "manual".
+#  54. The ordinary pipeline-status leg's own WAIT reaches
+#      "pipeline-awaiting-action" genuinely mid-poll (the undeclared job
+#      flips to "manual" on the third read) — stops immediately rather than
+#      waiting for the call's own ceiling. Cases 35a/35b also pin that a
+#      declared barrier job still sitting "manual" keeps producing
+#      barrier-started/barrier-running, never this new rule (the ordering
+#      the barrier leg's own precedence already guarantees).
+#  55. Rework r1 (Reviewer Major finding): an UNRECOGNIZED future status on
+#      the head pipeline's own initial snapshot is classified "running"
+#      (never terminal) and proceeds to the WAIT branch exactly like an
+#      ordinary "running" pipeline, reaching "pipeline-running" at the
+#      call's own ceiling, never "pipeline-awaiting-action".
 #
 # Usage note: this second runner is deliberately smaller and does not
 # re-exercise every leg RUNNER above already covers (approval, closing
@@ -995,6 +1020,12 @@ let discussionBodies = [];
 // GET /pipelines/:id stub route (see that route's own comment above).
 let ordinaryPipelinePollMode = 'immediate-success';
 let ordinaryPipelinePollCount = 0;
+
+// agent-core Task #638 rework r1 — per-call-index toggle: the Nth
+// pipelines/:id/jobs GET (1-based) fails outright, 0 meaning "never fail"
+// (see the jobsMatch route above for why an index, not a blanket boolean).
+let jobsGetCallCount = 0;
+let jobsGetFailOnCall = 0;
 
 let nextJobId = 1;
 // `allowFailure` (rework r1 on #624): omitted entirely means "keep whatever
@@ -1084,6 +1115,19 @@ const server = http.createServer((req, res) => {
 
     const jobsMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)/jobs$`));
     if (jobsMatch && method === 'GET') {
+      // agent-core Task #638 rework r1 (Reviewer Major finding): a
+      // per-CALL-INDEX toggle (never a blanket boolean) proving
+      // fetchAwaitingActionJobs' own catch branch — a genuinely FAILED jobs
+      // read — never turns an awaiting-action outcome into an error. A
+      // blanket "always fail" would ALSO fail the barrier leg's own
+      // (earlier) jobs fetch on the SAME endpoint, refusing "barrier-broken"
+      // before the pipeline-status leg's own extra fetch is ever reached —
+      // the index lets the barrier leg's own check succeed first and fails
+      // only the SECOND call, isolating the leg actually under test.
+      jobsGetCallCount += 1;
+      if (jobsGetFailOnCall !== 0 && jobsGetCallCount === jobsGetFailOnCall) {
+        return json(500, { message: 'stub: jobs list transport failure' });
+      }
       return json(200, Array.from(jobsByName.values()), { 'X-Next-Page': '' });
     }
 
@@ -1094,8 +1138,12 @@ const server = http.createServer((req, res) => {
     // independent of `pipelineStatus` above (which only ever answers the
     // ONE-TIME MR fetch). `ordinaryPipelinePollMode` selects the shape:
     // "flip-after-two" (genuine polling, mirrors #633's own
-    // still-running-then-success pipeline_wait fixture) or "always-running"
-    // (never terminal — only this call's own ceiling ends the wait).
+    // still-running-then-success pipeline_wait fixture), "always-running"
+    // (never terminal — only this call's own ceiling ends the wait), or
+    // (agent-core Task #638) "flip-to-awaiting-action-after-two" — running
+    // for the first two polls, then "manual" from the third on, proving the
+    // WAIT loop stops IMMEDIATELY on reaching the awaiting-action group
+    // rather than treating it as "still running" until the ceiling.
     const pipelineIdMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)$`));
     if (pipelineIdMatch && method === 'GET') {
       const id = Number(pipelineIdMatch[1]);
@@ -1105,6 +1153,8 @@ const server = http.createServer((req, res) => {
         status = ordinaryPipelinePollCount < 3 ? 'running' : 'success';
       } else if (ordinaryPipelinePollMode === 'always-running') {
         status = 'running';
+      } else if (ordinaryPipelinePollMode === 'flip-to-awaiting-action-after-two') {
+        status = ordinaryPipelinePollCount < 3 ? 'running' : 'manual';
       } else {
         status = 'success';
       }
@@ -1226,6 +1276,11 @@ async function main() {
   assertTrue('barrier-started-play-called-once', playCallCount === 1, 'play call count: ' + playCallCount);
   assertTrue('barrier-started-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
   assertTrue('barrier-started-job-now-running', jobsByName.get('barrier-a').status === 'running', 'barrier-a status: ' + jobsByName.get('barrier-a').status);
+  // agent-core Task #638's own "mind the ordering case": a declared barrier
+  // job still sitting "manual" is the barrier leg's own job, never the new
+  // awaiting-action rule — the barrier leg runs BEFORE the ordinary
+  // pipeline-status leg and short-circuits first.
+  assertTrue('barrier-started-never-awaiting-action', !/\(pipeline-awaiting-action\)/.test(startedRes.content[0].text), startedRes.content[0].text);
 
   // 35b. Second call, "barrier-a" now "running" (the stub's own play
   // handler already flipped it) -> refused, rule "barrier-running", naming
@@ -1237,6 +1292,7 @@ async function main() {
   assertTrue('barrier-running-names-job', /barrier-a/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
   assertTrue('barrier-running-not-replayed', playCallCount === 1, 'play call count: ' + playCallCount);
   assertTrue('barrier-running-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+  assertTrue('barrier-running-never-awaiting-action', !/\(pipeline-awaiting-action\)/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
 
   // 35c. CI finishes: "barrier-a" flips to "success" (never through the
   // play endpoint again) and the pipeline's own aggregate status follows —
@@ -1354,6 +1410,107 @@ async function main() {
   assertTrue('pipeline-wait-ceiling-says-call-again', /call mr_merge again/.test(waitCeilingRes.content[0].text), waitCeilingRes.content[0].text);
   assertTrue('pipeline-wait-ceiling-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
 
+  // =====================================================================
+  // Case 52 (agent-core Task #638, child of Issue #636): a head pipeline
+  // resting in "manual" because of an UNDECLARED job (never a declared
+  // barrier job — both barrier-a/barrier-b are already green) refuses
+  // IMMEDIATELY, a DISTINCT rule ("pipeline-awaiting-action") naming the
+  // real offender ("ordinary") — never "pipeline-running"/"call again",
+  // which would be the wrong answer for a pipeline that will never move on
+  // its own. The play endpoint is never called for an undeclared job.
+  // =====================================================================
+  resetMr();
+  resetPipeline('manual', { 'barrier-a': 'success', 'barrier-b': 'success', ordinary: 'manual' });
+  playCallCount = 0;
+  playedJobIds = [];
+  const awaitingActionRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('awaiting-action-refused', awaitingActionRes.isError === true, JSON.stringify(awaitingActionRes));
+  assertTrue('awaiting-action-distinct-rule', /\(pipeline-awaiting-action\)/.test(awaitingActionRes.content[0].text), awaitingActionRes.content[0].text);
+  assertTrue('awaiting-action-never-pipeline-running', !/\(pipeline-running\)/.test(awaitingActionRes.content[0].text), awaitingActionRes.content[0].text);
+  assertTrue('awaiting-action-names-job', /ordinary/.test(awaitingActionRes.content[0].text), awaitingActionRes.content[0].text);
+  assertTrue('awaiting-action-not-played', playCallCount === 0, 'play call count: ' + playCallCount);
+  assertTrue('awaiting-action-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 52b (agent-core Task #638 rework r1, Reviewer Major finding): the
+  // SAME shape, but the pipeline-status leg's OWN jobs read genuinely FAILS
+  // (500) — still refuses as "pipeline-awaiting-action" (never an error,
+  // never collapsed into any other rule), with waitingJobs:null in the
+  // refusal's own extra payload, distinct from the already-covered case
+  // where the job is named. The barrier leg's OWN (earlier) jobs fetch on
+  // the same endpoint is left to succeed (call #1) — only call #2, the
+  // pipeline-status leg's own extra fetch, fails, isolating the leg
+  // actually under test.
+  // =====================================================================
+  resetMr();
+  resetPipeline('manual', { 'barrier-a': 'success', 'barrier-b': 'success', ordinary: 'manual' });
+  jobsGetCallCount = 0;
+  jobsGetFailOnCall = 2;
+  const awaitingActionJobsFailRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  jobsGetFailOnCall = 0;
+  assertTrue('awaiting-action-jobs-fail-refused', awaitingActionJobsFailRes.isError === true, JSON.stringify(awaitingActionJobsFailRes));
+  assertTrue('awaiting-action-jobs-fail-distinct-rule', /\(pipeline-awaiting-action\)/.test(awaitingActionJobsFailRes.content[0].text), awaitingActionJobsFailRes.content[0].text);
+  assertTrue('awaiting-action-jobs-fail-null-jobs', /"waitingJobs":null/.test(awaitingActionJobsFailRes.content[0].text), awaitingActionJobsFailRes.content[0].text);
+  assertTrue('awaiting-action-jobs-fail-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 53: the SAME shape, but "blocked" instead of "manual" — the other
+  // awaiting-action status, same refusal rule.
+  // =====================================================================
+  resetMr();
+  resetPipeline('blocked', { 'barrier-a': 'success', 'barrier-b': 'success', ordinary: 'blocked' });
+  const awaitingActionBlockedRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('awaiting-action-blocked-refused', awaitingActionBlockedRes.isError === true, JSON.stringify(awaitingActionBlockedRes));
+  assertTrue('awaiting-action-blocked-distinct-rule', /\(pipeline-awaiting-action\)/.test(awaitingActionBlockedRes.content[0].text), awaitingActionBlockedRes.content[0].text);
+  assertTrue('awaiting-action-blocked-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 55 (agent-core Task #638 rework r1, Reviewer Major finding): an
+  // UNRECOGNIZED future status on the head pipeline's own initial snapshot
+  // must be classified "running" (never "awaiting-action", never
+  // terminal-failure) — proceeds to the WAIT branch exactly like an
+  // ordinary "running" pipeline, and its own ceiling produces
+  // "pipeline-running", never a crash or a wrong rule.
+  // =====================================================================
+  resetMr();
+  resetPipeline('totally-unknown-future-status', { 'barrier-a': 'success', 'barrier-b': 'success' });
+  ordinaryPipelinePollMode = 'always-running';
+  ordinaryPipelinePollCount = 0;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
+  const unknownStatusRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('unknown-status-refused', unknownStatusRes.isError === true, JSON.stringify(unknownStatusRes));
+  assertTrue('unknown-status-is-pipeline-running', /\(pipeline-running\)/.test(unknownStatusRes.content[0].text), unknownStatusRes.content[0].text);
+  assertTrue('unknown-status-never-awaiting-action', !/\(pipeline-awaiting-action\)/.test(unknownStatusRes.content[0].text), unknownStatusRes.content[0].text);
+  assertTrue('unknown-status-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
+  // Case 54 (agent-core Task #638's own "mind the ordering case"): the
+  // ordinary pipeline-status leg WAITS on a non-terminal head pipeline and
+  // the SAME undeclared job flips to "manual" mid-wait — the wait loop
+  // stops IMMEDIATELY on reaching the awaiting-action group (never treated
+  // as "still running" until the call's own ceiling): rule
+  // "pipeline-awaiting-action", reached genuinely mid-poll (pollCount
+  // proves the loop actually polled more than once first), never
+  // "pipeline-running".
+  // =====================================================================
+  resetMr();
+  resetPipeline('running', { 'barrier-a': 'success', 'barrier-b': 'success', ordinary: 'manual' });
+  ordinaryPipelinePollMode = 'flip-to-awaiting-action-after-two';
+  ordinaryPipelinePollCount = 0;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 5;
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
+  const waitThenAwaitingActionRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('wait-then-awaiting-action-refused', waitThenAwaitingActionRes.isError === true, JSON.stringify(waitThenAwaitingActionRes));
+  assertTrue('wait-then-awaiting-action-distinct-rule', /\(pipeline-awaiting-action\)/.test(waitThenAwaitingActionRes.content[0].text), waitThenAwaitingActionRes.content[0].text);
+  assertTrue('wait-then-awaiting-action-never-pipeline-running', !/\(pipeline-running\)/.test(waitThenAwaitingActionRes.content[0].text), waitThenAwaitingActionRes.content[0].text);
+  assertTrue(
+    'wait-then-awaiting-action-genuinely-polled',
+    ordinaryPipelinePollCount >= 3,
+    'evaluatePipelineStatusLegWait did not genuinely poll before reaching awaiting-action: pollCount=' + ordinaryPipelinePollCount,
+  );
+  assertTrue('wait-then-awaiting-action-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
   server.close();
 
   if (failCount > 0) {
@@ -1375,7 +1532,15 @@ async function main() {
       'job in the picture at all, and (agent-core Task #634) the ordinary pipeline-status leg genuinely POLLS ' +
       'more than once on a non-terminal head pipeline before resolving to a merge, and its own ceiling reached ' +
       'while still non-terminal returns a DISTINCT, non-mutating outcome — rule "pipeline-running", never the ' +
-      'terminal-failure rule "pipeline" — naming call mr_merge again)\n',
+      'terminal-failure rule "pipeline" — naming call mr_merge again, and (agent-core Task #638) a head pipeline ' +
+      'sitting "manual"/"blocked" because of an UNDECLARED job refuses IMMEDIATELY with the distinct rule ' +
+      '"pipeline-awaiting-action" naming the real offender, never "pipeline-running", whether reached on the ' +
+      'initial snapshot or genuinely mid-wait, while a declared barrier job still sitting "manual" keeps ' +
+      'producing today\'s barrier-started/barrier-running answers unchanged, plus (rework r1, Reviewer Major ' +
+      'findings) a jobs read that genuinely FAILS still reaches "pipeline-awaiting-action" with waitingJobs:null ' +
+      '(never an error, isolated from the barrier leg\'s own separate, successful jobs fetch on the same ' +
+      'endpoint), and an UNRECOGNIZED future status on the pipeline\'s own initial snapshot is classified ' +
+      '"running", never terminal, proceeding to the ordinary wait/ceiling exactly like a real "running" status)\n',
   );
 }
 
@@ -1440,6 +1605,18 @@ TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER2"
 #      populated and the call itself still succeeds (isError:false) — a
 #      failure to read the host's own opinion never breaks the whole dry
 #      run.
+#  52. Agent-core Task #638 (child of Issue #636): a head pipeline sitting
+#      "manual" because of an undeclared job reports the "pipeline" leg
+#      "fail" with the distinct rule "pipeline-awaiting-action", naming the
+#      offender — the SAME rule mr_merge itself refuses on for the
+#      identical fixture (agree-leg-for-leg) — via one extra, non-mutating
+#      jobs read that never turns into a wait (still fast).
+#  52b. Rework r1 (Reviewer Major finding): the SAME shape, but the pipeline
+#      leg's OWN jobs read genuinely FAILS (500) — still "fail"/"pipeline-
+#      awaiting-action", never breaking the dry run, with waitingJobs:null.
+#      mr_merge_checks evaluates the pipeline leg BEFORE the barrier leg
+#      (the opposite order from mr_merge's own gate), so it is the FIRST
+#      jobs call that must fail here, not the second.
 # ===========================================================================
 
 RUNNER3="$WORK_DIR/run-checks.cjs"
@@ -1492,6 +1669,9 @@ let putCallCount = 0;
 let discussionBodies = [];
 let graphqlChecks = [];
 let graphqlShouldFail = false;
+// agent-core Task #638 rework r1 — see RUNNER2's own identical declaration.
+let jobsGetCallCount = 0;
+let jobsGetFailOnCall = 0;
 
 let nextJobId = 1;
 function setJob(name, status, allowFailure) {
@@ -1587,6 +1767,15 @@ const server = http.createServer((req, res) => {
 
     const jobsMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)/jobs$`));
     if (jobsMatch && method === 'GET') {
+      // agent-core Task #638 rework r1 (Reviewer Major finding) — same
+      // per-call-index toggle RUNNER2 uses, for the identical reason: a
+      // blanket failure would also fail the barrier leg's own (earlier)
+      // jobs fetch on this same endpoint before the pipeline leg's own
+      // extra fetch is ever reached.
+      jobsGetCallCount += 1;
+      if (jobsGetFailOnCall !== 0 && jobsGetCallCount === jobsGetFailOnCall) {
+        return json(500, { message: 'stub: jobs list transport failure' });
+      }
       return json(200, Array.from(jobsByName.values()), { 'X-Next-Page': '' });
     }
 
@@ -1867,6 +2056,63 @@ async function main() {
     'mr_merge_checks took ' + dryRunNoWaitElapsedMs + 'ms against a non-terminal head pipeline — it must never wait at all',
   );
 
+  // =====================================================================
+  // Case 52 (agent-core Task #638, child of Issue #636): a head pipeline
+  // sitting "manual" because of an UNDECLARED job (barrier-a is already
+  // green) reports the "pipeline" leg "fail" with the DISTINCT rule
+  // "pipeline-awaiting-action", naming the real offender — the SAME rule
+  // mr_merge itself refuses on, proving the two callers still agree. This
+  // dry run makes one extra, non-mutating jobs GET to name the job, but
+  // still never waits (fast, same discipline case 51 already proves).
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('manual', { 'barrier-a': 'success', ordinary: 'manual' });
+  const dryRunAwaitingActionStartedMs = Date.now();
+  const checksRes52 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const dryRunAwaitingActionElapsedMs = Date.now() - dryRunAwaitingActionStartedMs;
+  assertTrue('awaiting-action-checks-ok', checksRes52.isError === false, JSON.stringify(checksRes52));
+  const report52 = JSON.parse(checksRes52.content[0].text);
+  const pipelineLeg52 = legByName(report52, 'pipeline');
+  assertTrue('awaiting-action-checks-fail', pipelineLeg52.status === 'fail', JSON.stringify(pipelineLeg52));
+  assertTrue('awaiting-action-checks-rule', pipelineLeg52.rule === 'pipeline-awaiting-action', JSON.stringify(pipelineLeg52));
+  assertTrue('awaiting-action-checks-names-job', /ordinary/.test(pipelineLeg52.reason), pipelineLeg52.reason);
+  assertTrue(
+    'awaiting-action-checks-still-fast',
+    dryRunAwaitingActionElapsedMs < 2000,
+    'mr_merge_checks took ' + dryRunAwaitingActionElapsedMs + 'ms against an awaiting-action head pipeline — the extra jobs read must never turn into a wait',
+  );
+  assertTrue('awaiting-action-checks-never-played', playCallCount === 0, 'play call count: ' + playCallCount);
+  assertTrue('awaiting-action-checks-non-mutating', mergeCallCount === 0 && putCallCount === 0, 'merge=' + mergeCallCount + ' put=' + putCallCount);
+  // Agree-leg-for-leg against the real gate's own refusal text (the same
+  // discipline cases 39/40 above already establish for the approval leg).
+  const gateRes52 = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('awaiting-action-gate-refused', gateRes52.isError === true, JSON.stringify(gateRes52));
+  assertTrue('awaiting-action-gate-same-rule', /\(pipeline-awaiting-action\)/.test(gateRes52.content[0].text), gateRes52.content[0].text);
+
+  // =====================================================================
+  // Case 52b (agent-core Task #638 rework r1, Reviewer Major finding): the
+  // SAME shape as case 52, but the pipeline leg's OWN jobs read genuinely
+  // FAILS (500) — still reports "fail"/"pipeline-awaiting-action" (never
+  // breaking the whole dry run), with a null "waitingJobs" in its own
+  // extra payload. UNLIKE mr_merge's own leg order, mr_merge_checks
+  // evaluates the pipeline leg BEFORE the barrier leg (see
+  // mr-merge-checks.cjs's own leg order) — so it is call #1, not #2, that
+  // must fail here; the barrier leg's own (later) jobs fetch on the same
+  // endpoint is left to succeed afterward.
+  // =====================================================================
+  resetMr({ labels: ['review::approved'] });
+  resetPipeline('manual', { 'barrier-a': 'success', ordinary: 'manual' });
+  jobsGetCallCount = 0;
+  jobsGetFailOnCall = 1;
+  const checksRes52b = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  jobsGetFailOnCall = 0;
+  assertTrue('awaiting-action-jobs-fail-checks-ok', checksRes52b.isError === false, JSON.stringify(checksRes52b));
+  const report52b = JSON.parse(checksRes52b.content[0].text);
+  const pipelineLeg52b = legByName(report52b, 'pipeline');
+  assertTrue('awaiting-action-jobs-fail-checks-fail', pipelineLeg52b.status === 'fail', JSON.stringify(pipelineLeg52b));
+  assertTrue('awaiting-action-jobs-fail-checks-rule', pipelineLeg52b.rule === 'pipeline-awaiting-action', JSON.stringify(pipelineLeg52b));
+  assertTrue('awaiting-action-jobs-fail-checks-null-jobs', pipelineLeg52b.extra && pipelineLeg52b.extra.waitingJobs === null, JSON.stringify(pipelineLeg52b));
+
   server.close();
 
   if (failCount > 0) {
@@ -1889,7 +2135,12 @@ async function main() {
       '"dryRun" argument is omitted entirely or given as a non-boolean truthy value, and (agent-core Task #634) ' +
       'a non-terminal head pipeline reports the pipeline leg "fail" IMMEDIATELY, never waiting — proven both by ' +
       'the reported rule and by wall-clock elapsed time, so a future regression sharing mr_merge\'s own waiting ' +
-      'leg with this dry run would be caught outright, not merely observed as slower)\n',
+      'leg with this dry run would be caught outright, not merely observed as slower, and (agent-core Task #638) ' +
+      'a head pipeline sitting "manual" because of an undeclared job reports the pipeline leg "fail" with the ' +
+      'distinct rule "pipeline-awaiting-action" naming the real offender — agreeing leg-for-leg with mr_merge\'s ' +
+      'own refusal, making one extra non-mutating jobs read that never turns into a wait, plus (rework r1, ' +
+      'Reviewer Major finding) the identical jobs read genuinely FAILING still reports "pipeline-awaiting-action" ' +
+      'with waitingJobs:null, never breaking the dry run)\n',
   );
 }
 

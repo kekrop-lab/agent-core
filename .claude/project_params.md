@@ -299,6 +299,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all hook-tokenizers.test.sh table-driven cases passed (glab-identity.cjs + bash-host-guard.cjs + gitlab-fence.cjs + gitlab-secrets-file-fence.cjs + commit-message-guard.cjs, shared shell-tokenize.cjs, host platform: $HOST_PLATFORM)"
   },
   {
+    "job": "version-check-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/version-check.test.sh"
+    ],
+    "successSignature": "OK: all version-check.test.sh table-driven cases passed (live success behind/current writes the cache, live failure warns from a same-source cache with its own cached+dated marker, a live timeout stays bounded to its own overridden budget while still warning from cache, no-cache/corrupt-cache/wrong-source-cache all degrade to silence, a failed live lookup's own detached background refresh writes a fresh cache within a bounded poll, and a forced writeCacheAtomic() rename failure still exits 0 and leaves no stray *.tmp file)"
+  },
+  {
     "job": "worktree-isolation-guard-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -648,7 +659,7 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "command": [
       "sh tests/pipeline-wait.test.sh"
     ],
-    "successSignature": "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call)"
+    "successSignature": "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call + manual/blocked awaiting-action exit 5 naming the waiting job + scheduled delayed group still waits until timeout + unrecognized status still waits until timeout + manual pipeline with a failed jobs GET still exits 5 + STATUS_GROUPS cross-checked against pipeline-poll.cjs's own real, live object and this script's own real case arms, proven to fail on real drift by mutation + classifyPipelineStatus direct unit check)"
   },
   {
     "job": "bootstrap-target-resolution-test",
@@ -1428,7 +1439,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18, `v2.7.0` 09-23; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

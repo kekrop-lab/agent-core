@@ -137,6 +137,22 @@
 # outcome while still blocking for the full 60s would pass every other
 # assertion here and still be the exact defect this case exists to catch.
 #
+# Plus agent-core Task #638 (child of Issue #636): a pipeline resting in
+# "manual" reaches outcome "awaiting-action" IMMEDIATELY (never after a
+# timeout), naming the blocking job in "waitingJobs" and carrying
+# "statusGroup": "awaiting-action"; a pipeline resting in "blocked" reaches
+# the same outcome with an EMPTY job list (the jobs-list read genuinely
+# succeeds but finds nothing blocking - never an error, "waitingJobs": []);
+# a "scheduled" pipeline that never leaves that status is the "delayed"
+# group, still timing out exactly like "running" (never "awaiting-action"),
+# with "statusGroup": "delayed" on the timeout outcome. Rework r1 (Reviewer
+# findings on !683): a "manual" pipeline whose own jobs GET genuinely FAILS
+# (a 500) still reaches "awaiting-action" — never an error — with
+# "waitingJobs": null, DISTINCT from the already-covered genuinely-empty []
+# case above; and a pipeline reporting a status this classification has
+# never heard of is classified "running" (never terminal) and still times
+# out like an ordinary running pipeline.
+#
 # Usage: sh tests/mcp-gitlab-misc.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -479,6 +495,53 @@ const server = http.createServer((req, res) => {
     // against a pipeline id distinct from any literal --pipelineId case.
     if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/104') {
       return send(200, { id: 104, status: 'success', web_url: 'w104' });
+    }
+    // #638's pipeline_wait fixtures — "awaiting-action": Pipeline 203 rests
+    // in "manual" (terminal for waiting purposes, immediate outcome), and
+    // its own jobs list names exactly one blocking job ("deploy-prod").
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/203') {
+      return send(200, { id: 203, status: 'manual', web_url: 'w203' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/203/jobs') {
+      return sendLastPage([
+        { id: 5001, status: 'manual', stage: 'deploy', name: 'deploy-prod', web_url: 'w203-deploy-prod' },
+        { id: 5002, status: 'success', stage: 'test', name: 'unit-tests', web_url: 'w203-unit-tests' },
+      ]);
+    }
+    // Pipeline 204 rests in "blocked" — the other awaiting-action status —
+    // with an EMPTY jobs list (the read succeeds, nothing is actually
+    // manual/blocked right now, e.g. a race): "waitingJobs" must be [],
+    // never null (null means the READ itself failed, a different fact).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/204') {
+      return send(200, { id: 204, status: 'blocked', web_url: 'w204' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/204/jobs') {
+      return sendLastPage([]);
+    }
+    // Pipeline 205 is "scheduled" (the "delayed" group) and never leaves it
+    // — still waited on exactly like "running" until the tool's own
+    // timeout, never "awaiting-action".
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/205') {
+      return send(200, { id: 205, status: 'scheduled', web_url: 'w205' });
+    }
+    // Pipeline 206 rests in "manual" too, but its own jobs GET genuinely
+    // FAILS (a 500) — the outcome must still be "awaiting-action", with
+    // "waitingJobs": null (agent-core Task #638 rework r1, Reviewer Major
+    // finding: this degrade-gracefully path — fetchAwaitingActionJobs'
+    // OWN catch branch — was previously exercised zero times).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/206') {
+      return send(200, { id: 206, status: 'manual', web_url: 'w206' });
+    }
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/206/jobs') {
+      return send(500, { message: 'stub: jobs list transport failure' });
+    }
+    // Pipeline 207 reports a status this classification has never heard of
+    // — an UNRECOGNIZED future GitLab status must land in "running", never
+    // treated as terminal (agent-core Task #638 rework r1, Reviewer Major
+    // finding: this "unknown status must never be classified as terminal"
+    // guarantee was previously asserted by comment only).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/pipelines/207') {
+      return send(200, { id: 207, status: 'totally-unknown-future-status', web_url: 'w207' });
     }
     // MR 50 reports head_pipeline 104; MR 51 reports no head pipeline at
     // all — GitLab's own explicit "head_pipeline": null shape, never an
@@ -1405,6 +1468,111 @@ async function main() {
     );
   }
 
+  // ---- #638's pipeline_wait "awaiting-action" outcome ---------------------
+
+  // Pipeline 203 rests in "manual" — awaiting-action IMMEDIATELY, naming
+  // "deploy-prod" (the one job actually sitting "manual"), never
+  // "unit-tests" (already "success").
+  const pw203Res = await callOk('pipeline_wait-awaiting-action-manual', 'pipeline-wait.cjs', {
+    pipelineId: 203,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw203Res) {
+    const parsed = JSON.parse(pw203Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-awaiting-action-manual-outcome',
+      parsed.outcome === 'awaiting-action' && parsed.status === 'manual' && parsed.statusGroup === 'awaiting-action',
+      'pipeline_wait did not report the immediate awaiting-action outcome for a "manual" pipeline: ' + pw203Res.content[0].text,
+    );
+    const jobNames = Array.isArray(parsed.waitingJobs) ? parsed.waitingJobs.map((j) => j.name) : null;
+    assertTrue(
+      'pipeline_wait-awaiting-action-manual-names-job',
+      Array.isArray(jobNames) && jobNames.indexOf('deploy-prod') !== -1 && jobNames.indexOf('unit-tests') === -1,
+      'pipeline_wait did not name exactly the blocking job: ' + pw203Res.content[0].text,
+    );
+  }
+
+  // Pipeline 204 rests in "blocked" — awaiting-action too, but the jobs
+  // read genuinely finds nothing blocking right now: waitingJobs is [],
+  // never null (null is reserved for "the read itself failed").
+  const pw204Res = await callOk('pipeline_wait-awaiting-action-blocked', 'pipeline-wait.cjs', {
+    pipelineId: 204,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw204Res) {
+    const parsed = JSON.parse(pw204Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-awaiting-action-blocked-outcome',
+      parsed.outcome === 'awaiting-action' && parsed.status === 'blocked',
+      'pipeline_wait did not report the immediate awaiting-action outcome for a "blocked" pipeline: ' + pw204Res.content[0].text,
+    );
+    assertTrue(
+      'pipeline_wait-awaiting-action-blocked-empty-job-list',
+      Array.isArray(parsed.waitingJobs) && parsed.waitingJobs.length === 0,
+      'pipeline_wait did not report an empty (never null) waitingJobs for a genuinely job-less blocked pipeline: ' + pw204Res.content[0].text,
+    );
+  }
+
+  // Pipeline 205 is "scheduled" (the "delayed" group) and never leaves it —
+  // still times out exactly like "running", never "awaiting-action", with
+  // statusGroup "delayed" on the timeout outcome.
+  const pw205Res = await callOk('pipeline_wait-delayed-timeout', 'pipeline-wait.cjs', {
+    pipelineId: 205,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 2,
+  });
+  if (pw205Res) {
+    const parsed = JSON.parse(pw205Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-delayed-timeout-outcome',
+      parsed.outcome === 'timeout' && parsed.status === 'scheduled' && parsed.statusGroup === 'delayed',
+      'pipeline_wait did not report a "delayed"-group timeout for a pipeline stuck "scheduled": ' + pw205Res.content[0].text,
+    );
+  }
+
+  // Pipeline 206 rests in "manual" but its own jobs GET genuinely fails
+  // (500) — the outcome must still be "awaiting-action" (never an error,
+  // never collapsed into "timeout"), with "waitingJobs": null, DISTINCT
+  // from the genuinely-empty [] case 204 already proves.
+  const pw206Res = await callOk('pipeline_wait-awaiting-action-jobs-read-failure', 'pipeline-wait.cjs', {
+    pipelineId: 206,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 30,
+  });
+  if (pw206Res) {
+    const parsed = JSON.parse(pw206Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-awaiting-action-jobs-read-failure-outcome',
+      parsed.outcome === 'awaiting-action' && parsed.status === 'manual',
+      'pipeline_wait did not report awaiting-action despite a failed jobs read: ' + pw206Res.content[0].text,
+    );
+    assertTrue(
+      'pipeline_wait-awaiting-action-jobs-read-failure-null-jobs',
+      parsed.waitingJobs === null,
+      'pipeline_wait did not report waitingJobs:null (distinct from a genuinely empty []) when the jobs read itself failed: ' + pw206Res.content[0].text,
+    );
+  }
+
+  // Pipeline 207 reports a status this classification has never heard of —
+  // it must land in the "running" group, never treated as terminal: still
+  // times out exactly like an ordinary "running" pipeline, never
+  // "awaiting-action" and never a crash.
+  const pw207Res = await callOk('pipeline_wait-unknown-status-is-running', 'pipeline-wait.cjs', {
+    pipelineId: 207,
+    pollIntervalSeconds: 1,
+    timeoutSeconds: 2,
+  });
+  if (pw207Res) {
+    const parsed = JSON.parse(pw207Res.content[0].text);
+    assertTrue(
+      'pipeline_wait-unknown-status-is-running-outcome',
+      parsed.outcome === 'timeout' && parsed.status === 'totally-unknown-future-status' && parsed.statusGroup === 'running',
+      'pipeline_wait did not classify an unrecognized status as the "running" group: ' + pw207Res.content[0].text,
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -1435,7 +1603,13 @@ async function main() {
       'no pipeline call, both/neither of pipelineId+mrIid refused with no network call, and an ' +
       'out-of-range timeoutSeconds refused naming the cap, and (#633 rework r2) a pollIntervalSeconds far ' +
       'larger than timeoutSeconds still returning a graceful, genuinely-clamped timeout rather than blocking ' +
-      'for the full interval))\n',
+      'for the full interval), and agent-core Task #638\'s pipeline_wait awaiting-action outcome (a "manual" ' +
+      'pipeline reaches it immediately naming the one blocking job, a "blocked" pipeline reaches it with a ' +
+      'genuinely empty (never null) waitingJobs, and a "scheduled" pipeline stays in the "delayed" group and ' +
+      'still times out like "running", never "awaiting-action", plus (rework r1, Reviewer findings) a "manual" ' +
+      'pipeline whose own jobs GET genuinely FAILS still reaches awaiting-action with waitingJobs:null (distinct ' +
+      'from the already-empty [] case), and an unrecognized future status is classified as "running" and still ' +
+      'times out, never awaiting-action))\n',
   );
 }
 

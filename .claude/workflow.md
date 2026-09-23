@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -284,28 +284,48 @@ there.
 
 ## 5. Commit Discipline & Proof of Work **(referenced by number — keep)**
 
-* The two-tier gate (`manifesto.md` §7) applies: the **cheap leg** runs before every commit; the
-  **expensive leg** runs only at the freeze (`module-lifecycle.md` §3) and release (§12) checkpoints —
-  deliberately **not** a merge gate for an ordinary task branch (§6): the MR opens at first handoff and
-  lives through every review round, so "before merge" is one event per round, and running the expensive
-  leg there would reintroduce the per-commit cost it was carved out to avoid.
-* **The expensive tier is a category, not a fixed list** — static analysis/SAST, DAST and end-to-end
-  tests are examples, not a closed set. The criterion for membership is **what a red result tells you**:
-  a check whose finding names its own address (a file and line — static analysis, SAST, dependency
-  scanning) can be answered late; a check that only reports broken behaviour (end-to-end) cannot. This
-  decides whether a red finding may be deferred at all (§12).
+* **Three placements (`manifesto.md` §7), chosen per check by WHEN its own statement must be true — not
+  by cost alone:**
+  * **Per push — the cheap leg.** Runs before every commit, and again in the merge-checkpoint pipeline
+    (below): compile/lint/unit tests, whatever the author is acting on this very round. Cheap enough to
+    run on every push without becoming the bottleneck.
+  * **At the merge barrier — once, immediately before merge (§6).** A behavioural oracle whose statement
+    must be true exactly once, right before a task branch merges, never on every push a review round
+    produces: an end-to-end rig, an acceptance sandbox, a browser suite. Placed as an ordinary job of the
+    SAME merge-request pipeline the cheap leg already runs in — no separate pipeline, no `workflow:` rule
+    change, no trigger variable — marked so it never fires on an ordinary push and is instead run
+    deliberately, once, at merge time (§6's own mechanism). **This placement is not a per-round rerun** —
+    the defect the freeze/release leg below is carved away from does not recur here, because a barrier
+    job is never triggered by the push itself, only by the deliberate act of merging.
+  * **At the freeze (`module-lifecycle.md` §3) and release (§12) checkpoints — the expensive leg.** The
+    full static-analysis/IDE-inspection pass, and any full cross-module suite: a check whose statement is
+    about the WHOLE tree, not one feature, proved once per release, never per branch, and never a merge
+    gate for an ordinary task branch (§6) either — the MR opens at first handoff and lives through every
+    review round, so wiring a whole-tree check straight into it would make "before merge" one event per
+    round, not one per release, reintroducing the per-commit cost this leg was carved out to avoid.
+    **The barrier above does not replace this leg, and neither replaces the other:** the barrier answers
+    "this branch does not break the default branch"; this leg answers "the whole tree is still sound". A
+    project runs both — dropping either because the other now exists misreads what each one proves.
+* **The expensive (release/freeze) tier is a category, not a fixed list** — static analysis/SAST, DAST
+  and full cross-module suites are examples, not a closed set. The criterion for membership is **what a
+  red result tells you**: a check whose finding names its own address (a file and line — static
+  analysis, SAST, dependency scanning) can be answered late; a check that only reports broken behaviour
+  (end-to-end) cannot, which is exactly why that kind belongs at the barrier instead, once one exists,
+  rather than waiting on the release checkpoint. The criterion decides whether a red finding found at the
+  release checkpoint may itself be deferred at all (§12); a red barrier finding is never deferred — like
+  a red cheap-leg finding, it blocks until fixed, just checked once per feature instead of on every push.
 * **The cheap leg also runs in the merge-checkpoint pipeline** — a local run does not prove the tree the
   pipeline merges is clean. Each project records, next to its pre-commit gate command in
   `project_params.md` ("Quality gate commands"), which of three states applies: **runs in CI**,
   **nothing to run**, or **not run in CI** with the reason (an explicit decision, or a tracked gap, e.g.
   "not yet wired — tracked in issue #N") — never a gap presented as a decision nobody made. (This is a
   different absence than §6's platform-enforced-leg states: there the *host* cannot enforce; here the
-  *project* has not wired its pipeline yet.) The same section records which checks belong to the
-  expensive tier and therefore run only at the release checkpoint (§12), for both legs. A cheap-leg gate
-  of a different shape (no compiler, scoped to part of the tree) is recorded as a deviation in
+  *project* has not wired its pipeline yet.) The same section records which checks belong to the barrier
+  and to the expensive tier, and where each barrier job is declared (§6), for all three legs. A cheap-leg
+  gate of a different shape (no compiler, scoped to part of the tree) is recorded as a deviation in
   `workflow_overrides.md` §5. **Do not invent a gate command** — asserting one that does not run is
-  worse than admitting there is none. Classifying a new check is a per-check obligation, using the same
-  criterion, every time — never a one-time policy statement.
+  worse than admitting there is none. Classifying a check into one of the three placements is a per-check
+  obligation, using the criterion above, every time — never a one-time policy statement.
 * **Escalate on warnings — do NOT auto-commit.** Any warning: STOP, list it, hand the decision to the
   user. Never suppress a warning to make the gate pass.
 * **Proof of work.** A role reporting a step complete MUST report evidence, never "it works": the
@@ -369,8 +389,54 @@ there.
   it enforces, its refusal-on-first-failing-leg behavior, and its un-draft-then-merge act; it does not
   cover the branch-currency leg above, checked separately. A green pipeline counts only when it actually
   ran the cheap leg (§5) — a pipeline that never compiles or tests is not green whatever colour it shows.
-  The expensive tier (§5) is deliberately absent from a task-branch pipeline and never weakens this gate
-  — it belongs at the release checkpoint (§12) instead.
+  The expensive (release/freeze) tier (§5) is deliberately absent from a task-branch pipeline and never
+  weakens this gate — it belongs at the release checkpoint (§12) instead. **The barrier tier (§5) is the
+  one exception: unlike the expensive tier, it IS a task-branch pipeline leg, and this gate enforces it
+  where the project has declared one:**
+  * **Mechanism.** A barrier check is an ordinary job of the SAME merge-request pipeline the cheap leg
+    already runs in — no separate pipeline, no `workflow:` rule change, no trigger variable — marked
+    `when: manual` + `allow_failure: false`, so it sits idle on every ordinary push and is played
+    deliberately, once, at merge time, never re-run per review round the way a job wired into the
+    pipeline's ordinary rules would be. Which jobs count as this project's barrier is one declared list —
+    a project's own `.claude/mcp-gitlab-config.json`, a top-level `barrier` object, key `barrier.jobs` —
+    an absent or empty list means this project has no barrier and `mr_merge` behaves exactly as it does
+    today. Where declared, the gate refuses on a barrier job still unplayed, played and red, or missing
+    from the pipeline outright (a job whose own `rules:` stopped matching — a renamed variable, a
+    `changes:` filter — is a broken barrier, never read as a pass: an honestly-green pipeline that never
+    ran the job looks identical from outside to one that ran it and passed, and only the declared list
+    tells the two apart).
+  * **Scoping a barrier job — inside the job, never in its `rules:`.** A declared barrier job must be
+    **unconditionally created** in the merge-request pipeline: no `rules:`/`changes:` filter that can
+    remove it from the pipeline outright, since the rule immediately above cannot tell "not created" from
+    "created, ran, passed" apart from the declared list — a job a `changes:` filter dropped for this push
+    reads as broken, not as skipped. A check that genuinely does not apply to every push (a rig scoped to
+    one part of the tree) still narrows itself exactly as before — the narrowing just moves **inside**
+    the job body, which decides for itself, at run time, whether there is anything to do for this diff
+    and exits green and cheap when there is not, rather than deciding via `rules:` whether to exist at
+    all. **This costs nothing extra:** a barrier job is `when: manual` and runs once, played deliberately
+    at merge time, whichever way it is scoped — moving the check inside the job does not add a run, it
+    only moves where the same one decision is made. **Migration consequence, stated plainly:** moving a
+    `changes:`-filtered check onto the barrier means moving that filter from the job's `rules:` into the
+    job's own body — the scoping is kept, not dropped, just relocated to where the barrier can still see
+    the job exist and answer honestly.
+  * **A red barrier is an ordinary finding, not a new state.** It starts an ordinary rework round — no
+    new status, no new label, the same shape as any other MR-side rework (§6's own red-test/red-pipeline
+    handling above). **It counts toward §11's rework cap of 3 as its OWN loop** — a fourth loop under the
+    identical limit, tracked separately from Coder↔Reviewer, Coder↔QA and the red-MR-pipeline fix loop
+    above, never folded into any of the other three and never exempt from the cap either.
+  * **Where the host can enforce this mechanically, it does, alongside `mr_merge`'s own check — two
+    independent lines, neither standing in for the other.** With `only_allow_merge_if_pipeline_succeeds`
+    on, an unplayed (or played-and-failed) barrier job leaves the whole pipeline in a non-`success`
+    state, and the host itself lists the pipeline requirement as a failed merge check and refuses the
+    merge on that ground — for the API and for a human clicking the web UI's Merge button alike, verified
+    empirically on one self-hosted GitLab CE instance. **This is one instance's own reading, not a
+    guarantee about every GitLab a consumer runs** —
+    verify it on your own host before relying on it alone: push a throwaway MR carrying one
+    `when: manual`, `allow_failure: false` job, leave it unplayed, and confirm the host's own
+    merge-checks list names the pipeline requirement as failed. Turning
+    `only_allow_merge_if_pipeline_succeeds` on at all is a repository-wide decision affecting every MR,
+    the user's to make — never a Task's own to flip in passing ("Let the platform enforce what it can"
+    below still governs where this setting is left off).
 * **Red MR pipeline — the fix loop, bounded.** The Architect does not stop to ask: it diagnoses (job
   log, inline Code Quality findings, the project's per-pipeline report archive where one is named),
   fixes, reruns, repeats to green, then proceeds to the merge gate — the same autonomy the notification
@@ -891,8 +957,9 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
 * **Notification duty.** A push notification fires at exactly **two** moments — **park** and
   **merge/done** — never on every red pipeline (the fix loop stays silent). Each fires as the turn's
   final action (`field-notes.md` §9). Delivery is best-effort.
-* **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA, the red-MR-pipeline fix loop §6 — each
-  attempt counts as one round). Beyond that: park and escalate. A different cap is recorded in
+* **Rework cap = 3 rounds** per loop (Coder↔Reviewer, Coder↔QA, the red-MR-pipeline fix loop §6, the
+  red-barrier fix loop §6 — each its own loop, each attempt counts as one round). Beyond that: park and
+  escalate. A different cap is recorded in
   `workflow_overrides.md` §11.
 * **Escalation.** A sub-session hitting ambiguity STOPS, adds `handoff::question`
   to its own Task via `handoff_signal` (`kind: "question"`) — its ONE tracker act for a STOP, mirroring
@@ -1372,8 +1439,16 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
        Task referenced at the disable site;
      * **defer to a later release** — next milestone, or none.
      Re-run the release branch's pipeline after every such merge; step 6 does not open on a red release
-     branch.
-  6. open the MR and merge it to the default branch — **Architect**. Mirroring step 5's own gate just
+     branch. **No sub-agent is in flight here, and no merge yet exists to hang a wait on — of every step
+     in this checklist, this is the one where forgetting to arrange a wake-up is invisible until a human
+     notices** (the incident this whole discipline traces back to: the Architect pushed the release
+     branch, reported the pipeline "running", and stopped, with nothing scheduled to speak next). Arrange
+     one explicitly, per `field-notes.md` §9's own forms: `pipeline_wait` for a single bounded check, or
+     the background script (`tooling/pipeline-wait.sh`) when the expensive tier is expected to run long,
+     or when there is other checklist work to get on with meanwhile.
+  6. open the MR and merge it to the default branch — **Architect**, repeat-calling `mr_merge` until it
+     merges (`field-notes.md` §9) — this step's own wait is already covered by that loop, nothing further
+     needs arranging here. Mirroring step 5's own gate just
      above: step 6 does not open until the adoption-notes-assembly bullet above is done — including its
      own `tooling/milestone-reconcile-adoption.sh` confirmation and, where it fires, that check's
      documented explicit-justification override — never performed as a side-effect of this step, and

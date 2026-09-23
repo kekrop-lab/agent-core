@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
 // apply-legacy-scalar-token-split.cjs — fills an ALREADY-FINALIZED
 // kekrop-task-report/1 report's LEGACY SCALAR-ONLY `dispatches[]` entries
 // (agent-core Task #550's own `isLegacyScalarOnly` shape: a real, already-

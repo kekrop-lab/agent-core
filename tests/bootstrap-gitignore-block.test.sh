@@ -37,7 +37,13 @@
 # `.claude/worktrees/<name>/` path via `git check-ignore`, not merely being
 # present as text in the file — plus the Reviewer's own rework-round-1
 # finding (MR !661): a half-deleted block (begin marker, no end marker) must
-# be refused outright, with nothing written at all.
+# be refused outright, with nothing written at all. Extended by Task #637
+# (Issue #635) for the SECOND seeded line, `.claude/version-check-cache.json`
+# — the version-check.cjs SessionStart hook's own per-checkout lookup
+# cache — asserted present (case 1) and genuinely ignored (case 4), the same
+# two ways `.claude/worktrees/` already is; and by Task #637 rework round 1
+# for a THIRD line, `.claude/.version-check-cache.json.*.tmp` — that same
+# hook's own leftover atomic-write temp file — asserted the same two ways.
 #
 # Deliberately does NOT invoke bootstrap.sh end-to-end (that would need a
 # real --source tag clone) — same reasoning tests/bootstrap-mcp-json.test.sh
@@ -262,6 +268,10 @@ assert_file_contains_line "no file: end marker present" "$T1/.gitignore" \
   "$GITIGNORE_END_TEXT"
 assert_file_contains_line "no file: .claude/worktrees/ line present" "$T1/.gitignore" \
   ".claude/worktrees/"
+assert_file_contains_line "no file: .claude/version-check-cache.json line present" "$T1/.gitignore" \
+  ".claude/version-check-cache.json"
+assert_file_contains_line "no file: .claude/.version-check-cache.json.*.tmp line present" "$T1/.gitignore" \
+  ".claude/.version-check-cache.json.*.tmp"
 assert_contains "no file: tag substituted into the regenerated-by comment" \
   "agent-core@$EXPECTED_TAG" "$(cat "$T1/.gitignore")"
 
@@ -354,6 +364,21 @@ if command -v git >/dev/null 2>&1; then
   else
     fail "check-ignore: .claude/worktrees itself must be ignored" \
       "git check-ignore did not report .claude/worktrees as ignored"
+  fi
+  mkdir -p "$T4/.claude"
+  : > "$T4/.claude/version-check-cache.json"
+  if git -C "$T4" check-ignore -q ".claude/version-check-cache.json"; then
+    : # ignored, as expected (Task #637)
+  else
+    fail "check-ignore: .claude/version-check-cache.json must be ignored" \
+      "git check-ignore did not report .claude/version-check-cache.json as ignored"
+  fi
+  : > "$T4/.claude/.version-check-cache.json.12345.tmp"
+  if git -C "$T4" check-ignore -q ".claude/.version-check-cache.json.12345.tmp"; then
+    : # ignored, as expected (Task #637 rework round 1)
+  else
+    fail "check-ignore: a leftover .version-check-cache.json.<pid>.tmp file must be ignored" \
+      "git check-ignore did not report .claude/.version-check-cache.json.12345.tmp as ignored"
   fi
 else
   echo "SKIP: case 4 (git check-ignore) — no git on PATH" >&2

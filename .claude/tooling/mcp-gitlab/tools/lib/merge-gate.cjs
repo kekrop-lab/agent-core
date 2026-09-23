@@ -1,0 +1,679 @@
+// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+/*
+ * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
+ * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
+ * `mr_merge` refuses on lives here, as a small pure/async DECISION function
+ * that takes already-resolved inputs and returns a plain
+ * `{ok, rule, reason, extra...}` object — never a wire-shaped MCP tool
+ * result, and never a second, independently-written copy of the same check.
+ *
+ * TWO CALLERS, NOT TWO IMPLEMENTATIONS. `tools/mr-merge.cjs` orchestrates
+ * these functions in the SAME order and with the SAME short-circuit-on-
+ * first-failure control flow it always had (state, pipeline-exists, barrier,
+ * pipeline-status, approval, not-applicable-diff, unresolved-threads,
+ * closing-keyword, sha) and converts the first failing result into its own
+ * wire refusal — byte for byte unchanged from before this extraction, and
+ * asserted by tests/mcp-gitlab-merge.test.sh, which this Task's own Done-when
+ * requires to keep passing UNTOUCHED. `tools/mr-merge-checks.cjs` calls the
+ * identical functions but evaluates every leg regardless of an earlier
+ * failure (never mutating anything — see the barrier leg's own `dryRun`
+ * below) and renders the full list. Neither caller re-derives what makes a
+ * leg pass or fail; both read that off this file alone.
+ *
+ * WHY NOT ONE SINGLE "evaluate everything" FUNCTION. An earlier draft of this
+ * module tried to fold the two callers' orchestration into one shared
+ * control-flow function too, keyed on a "gate vs. dry-run" mode flag. It was
+ * abandoned: mr_merge's own control flow is genuinely different from
+ * mr_merge_checks's (stop at the first failure vs. evaluate everything;
+ * fetch only what is needed to reach that first failure vs. fetch everything
+ * needed for a full report) and forcing both through one function replaced a
+ * simple, auditable "same functions, different callers" seam with a harder-
+ * to-read branch-on-mode function whose two paths would have been just as
+ * easy to let silently diverge as two separate files would. The invariant
+ * this Task actually needs — "a leg that fails in the evaluator must fail
+ * identically through both callers" — is enforced by BOTH callers reading
+ * the SAME decision functions below, not by forcing them through the same
+ * call graph.
+ *
+ * MUTATION SCOPE. Every function here is read-only EXCEPT `evaluateBarrierLeg`
+ * when called with `dryRun: false` (mr_merge's own gate path) — it plays a
+ * still-unplayed declared barrier job and posts an MR thread naming a failed
+ * one, exactly as `tools/mr-merge.cjs` always did before this extraction (see
+ * its own header for the full barrier design). Called with `dryRun: true`
+ * (mr_merge_checks's own path), it does neither: it reports the SAME bucketed
+ * state a real call would reach, without ever calling `POST .../jobs/:id/play`
+ * or `POST .../discussions`. This is the one place read-only-ness is not
+ * automatic from the function shape alone — read this file's own barrier
+ * section before changing it. Task #630 rework round 1: `evaluateBarrierLeg`
+ * asserts `dryRun` is an explicit boolean and THROWS otherwise, rather than
+ * defaulting a missing/malformed value toward either branch — see that
+ * function's own doc comment for why a boundary gating a mutation must fail
+ * CLOSED and say so, never silently.
+ */
+
+'use strict';
+
+const ctxLib = require('../../context.cjs');
+const { restPaginated } = require('../../gitlab.cjs');
+const { fetchAllPages, countUnresolvedDiscussions, checkClosingKeywordsInCommits } = require('./mr-support.cjs');
+const { checkClosingKeywords } = require('./closing-keywords.cjs');
+const policy = require('../../policy.cjs');
+const pipelinePoll = require('./pipeline-poll.cjs');
+
+const SHA_RE = /^[0-9a-f]{40}$/i;
+
+function ok(rule, extra) {
+  return Object.assign({ ok: true, rule }, extra || {});
+}
+
+function fail(rule, reason, extra) {
+  return Object.assign({ ok: false, rule, reason }, extra || {});
+}
+
+/** Same shape as fail(), but `ok:true` — the leg genuinely does not apply to this MR/project (never collapsed into "pass" or "fail"; see mr-merge-checks.cjs's own three-state rendering). */
+function notApplicable(rule, reason, extra) {
+  return Object.assign({ ok: true, rule, notApplicable: true, reason }, extra || {});
+}
+
+// ---------------------------------------------------------------------------
+// leg: MR must still be open
+// ---------------------------------------------------------------------------
+
+function evaluateMrStateLeg(mr, mrIid) {
+  if (mr.state !== 'opened') {
+    return fail('mr-state', `MR !${mrIid} is not open (state: "${mr.state}") — nothing to merge.`);
+  }
+  return ok('mr-state');
+}
+
+// ---------------------------------------------------------------------------
+// leg: head pipeline — TWO checks, both rule "pipeline" (mr-merge.cjs's own
+// original shape): does a head pipeline exist at all (must run BEFORE the
+// barrier leg, which needs a real pipeline id to list jobs against), and,
+// separately, is its aggregate status "success" (must run AFTER the barrier
+// leg — see #624's own header comment on why that ordering is required:
+// an unplayed manual barrier job holds the aggregate status at "manual").
+// ---------------------------------------------------------------------------
+
+function evaluatePipelineExistsLeg(mr, mrIid) {
+  const pipeline = mr.head_pipeline;
+  if (!pipeline || typeof pipeline !== 'object') {
+    return fail('pipeline', `MR !${mrIid} has no head pipeline reported — cannot confirm green.`);
+  }
+  return ok('pipeline', { pipeline });
+}
+
+function evaluatePipelineStatusLeg(pipeline, mrIid) {
+  if (pipeline.status !== 'success') {
+    return fail(
+      'pipeline',
+      `MR !${mrIid}'s head pipeline status is "${pipeline.status}", not "success".`,
+      { pipelineId: pipeline.id, status: pipeline.status },
+    );
+  }
+  return ok('pipeline', { pipelineId: pipeline.id, status: pipeline.status });
+}
+
+/**
+ * WAITING variant of the leg above — `mr_merge`'s OWN caller (agent-core
+ * Task #634), never `mr_merge_checks`'s (that dry run keeps calling the
+ * plain synchronous `evaluatePipelineStatusLeg` above, unchanged, so it
+ * never blocks). A head pipeline in a NON-TERMINAL status (`created`,
+ * `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` —
+ * i.e. anything that is neither `success` nor one of
+ * `pipelinePoll.TERMINAL_NON_SUCCESS`) is no longer refused on sight: this
+ * function WAITS, via the SAME shared poll loop `pipeline_wait`'s own tool
+ * uses (`tools/lib/pipeline-poll.cjs` — never a second implementation),
+ * until the pipeline reaches a terminal status or `deadlineMs` (an
+ * ABSOLUTE timestamp, computed ONCE by `mr-merge.cjs` and shared with the
+ * declared-barrier-jobs leg below, so the two legs draw on one call-wide
+ * budget rather than each getting a fresh allowance).
+ *
+ * THREE OUTCOMES, the THIRD NEVER COLLAPSED INTO THE SECOND (this Task's
+ * own §3): terminal `success` -> `ok`; terminal, not `success` -> `fail`
+ * with rule `"pipeline"`, message and shape byte-for-byte what
+ * `evaluatePipelineStatusLeg` above always produced (a repeat call against
+ * a genuinely failed pipeline must refuse exactly as it always has); the
+ * call's own ceiling reached while still non-terminal -> `fail` with a
+ * DISTINCT rule, `"pipeline-running"`, carrying `elapsedSeconds`/
+ * `pollCount`/`webUrl` alongside `pipelineId`/`status` — "still running,
+ * here is the state, call `mr_merge` again", never "the wait failed".
+ */
+async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds }) {
+  const status = pipeline.status;
+  if (status === pipelinePoll.TERMINAL_SUCCESS) {
+    return ok('pipeline', { pipelineId: pipeline.id, status });
+  }
+  if (pipelinePoll.TERMINAL_NON_SUCCESS.has(status)) {
+    return fail('pipeline', `MR !${mrIid}'s head pipeline status is "${status}", not "success".`, { pipelineId: pipeline.id, status });
+  }
+
+  const waited = await pipelinePoll.waitForPipelineTerminal({
+    client, projectId, pipelineId: pipeline.id, deadlineMs, pollIntervalSeconds,
+  });
+
+  if (waited.outcome === 'success') {
+    return ok('pipeline', { pipelineId: waited.pipelineId, status: waited.status });
+  }
+  if (waited.outcome === 'non-success') {
+    return fail(
+      'pipeline',
+      `MR !${mrIid}'s head pipeline status is "${waited.status}", not "success".`,
+      { pipelineId: waited.pipelineId, status: waited.status },
+    );
+  }
+  // waited.outcome === 'timeout' — not a failure, not yet a pass.
+  return fail(
+    'pipeline-running',
+    `MR !${mrIid}'s head pipeline #${waited.pipelineId} is still "${waited.status}" after waiting ${waited.elapsedSeconds}s ` +
+      `(${waited.pollCount} poll(s)) — not finished yet, not a failure; call mr_merge again.`,
+    {
+      pipelineId: waited.pipelineId,
+      status: waited.status,
+      elapsedSeconds: waited.elapsedSeconds,
+      pollCount: waited.pollCount,
+      webUrl: waited.webUrl,
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// leg: declared barrier jobs (#624, child of Issue #620) — see this file's
+// own header, "MUTATION SCOPE", for the dryRun contract. Bucketing/
+// precedence logic is UNCHANGED from #624's own original evaluateBarrier():
+// missing > failed > playable-blocked-by-other-failure > playable > running
+// > unexpected > success (falls through to the ordinary pipeline-status
+// leg — some OTHER, undeclared job could still be what keeps the pipeline
+// from "success").
+// ---------------------------------------------------------------------------
+
+const BARRIER_PLAYABLE_STATUSES = ['manual', 'scheduled'];
+const BARRIER_RUNNING_STATUSES = ['created', 'pending', 'running', 'waiting_for_resource', 'preparing'];
+const BARRIER_FAILED_STATUSES = ['failed', 'canceled', 'skipped'];
+
+/**
+ * `dryRun: false` (mr_merge's own gate path) plays a still-playable declared
+ * job and posts the failure thread, exactly as before this extraction.
+ * `dryRun: true` (mr_merge_checks's own path) never calls `POST
+ * .../jobs/:id/play` or `POST .../discussions` — a still-playable job is
+ * reported with its own rule ("barrier-not-started", new — mr_merge itself
+ * never produces this rule, since in gate mode a playable job is always
+ * played, never merely reported) instead of being played, and a failed job
+ * is reported without a posted thread (the reason text says so explicitly,
+ * rather than falsely claiming one was posted).
+ *
+ * `dryRun` MUST be an explicit boolean — REQUIRED, never defaulted, never
+ * merely truthy-checked (Task #630 rework round 1, Reviewer Blocker finding
+ * on !675). Before this assertion, both mutating branches below (`failed`
+ * and `playable`) branched on plain truthiness, so a THIRD caller — or a
+ * refactor of either existing one — that simply omitted this argument would
+ * silently fall through `undefined` (falsy) into the MUTATING path: it would
+ * play a CI job and/or post an MR thread, the exact "read-only fails open"
+ * risk this Task was dispatched with an explicit warning about (its own §4:
+ * "a dry run that starts a browser suite is not a dry run"). The two
+ * existing callers (mr-merge.cjs: `dryRun: false`; mr-merge-checks.cjs:
+ * `dryRun: true`) both already pass it explicitly, so asserting it here
+ * changes nothing for either. A DELIBERATE CHOICE, not the only one
+ * available: the alternative — defaulting a missing value to the read-only
+ * branch (`dryRun !== false`, treating "not explicitly false" as "assume
+ * safe") — was considered and rejected. It makes a forgotten flag silently
+ * safe, but it also makes a caller that MEANT to play a job and forgot the
+ * flag silently do NOTHING instead — a mutation-side silent failure that is
+ * strictly harder to diagnose than a thrown error (a merge that quietly
+ * never plays its own barrier job looks identical to a slow CI system,
+ * until someone reads the code). A boundary that gates a mutation should
+ * fail CLOSED and SAY SO, not fail silently toward whichever side happens
+ * to be safer for the omission that triggered it.
+ */
+async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames, mrIid, dryRun, deadlineMs, pollIntervalSeconds }) {
+  if (typeof dryRun !== 'boolean') {
+    throw new Error(
+      `evaluateBarrierLeg(): "dryRun" is required and must be an explicit boolean (got ${JSON.stringify(dryRun)}) — ` +
+        'this leg is the one place read-only-ness is not automatic from the function shape alone (see this ' +
+        'module\'s own header, "MUTATION SCOPE"), so an omitted or non-boolean value is refused rather than ' +
+        'silently defaulted toward either the mutating or the read-only branch.',
+    );
+  }
+  if (!Array.isArray(barrierJobNames) || barrierJobNames.length === 0) {
+    return notApplicable('barrier', 'no barrier.jobs declared for this project (project config carries no "barrier" key, or an empty "jobs" list)');
+  }
+  if (!pipeline || typeof pipeline !== 'object' || !pipeline.id) {
+    return fail('barrier', `cannot evaluate declared barrier job(s) — MR !${mrIid} has no head pipeline reported.`);
+  }
+
+  /**
+   * ONE fetch-jobs-then-decide cycle — the ENTIRE precedence chain this leg
+   * has always applied (missing > failed > playable-blocked-by-other-failure
+   * > playable > running > unexpected > success), byte-for-byte the same
+   * decision logic as before this Task, just wrapped so it can be RE-RUN
+   * against a fresh job list while waiting (see below). Mutating actions
+   * (posting the failed-jobs thread, playing a still-playable job) still
+   * happen here, exactly as before, gated on `dryRun` exactly as before.
+   */
+  async function attempt() {
+    let jobs;
+    try {
+      jobs = await restPaginated(client, ctxLib.projectPath(projectId, `/pipelines/${pipeline.id}/jobs`));
+    } catch (err) {
+      return fail(
+        'barrier-broken',
+        `could not list MR !${mrIid}'s own pipeline #${pipeline.id} jobs to check the declared barrier: ${err.message}`,
+        { pipelineId: pipeline.id },
+      );
+    }
+
+    // Multiple job entries can share a name (a retried job) — the one with
+    // the HIGHEST id is the one actually representing this pipeline run
+    // right now.
+    const byName = new Map();
+    for (const j of jobs) {
+      if (!j || typeof j.name !== 'string') continue;
+      const prev = byName.get(j.name);
+      if (!prev || (typeof j.id === 'number' && typeof prev.id === 'number' && j.id > prev.id)) byName.set(j.name, j);
+    }
+
+    // Every OTHER (non-declared) job that is genuinely, terminally failed —
+    // `allow_failure: true` excluded. Consulted ONLY at the one point this
+    // leg is about to spend anything (the `playable` branch below, gate
+    // mode only) — see #624 rework r1's own reasoning, carried over
+    // unchanged.
+    const barrierNameSet = new Set(barrierJobNames);
+    const otherFailedJobs = [];
+    for (const j of byName.values()) {
+      if (!j || barrierNameSet.has(j.name)) continue;
+      if (j.status === 'failed' && j.allow_failure !== true) {
+        otherFailedJobs.push({ name: j.name, id: j.id, webUrl: j.web_url });
+      }
+    }
+
+    const missing = [];
+    const failed = [];
+    const playable = [];
+    const running = [];
+    const unexpected = [];
+
+    for (const name of barrierJobNames) {
+      const job = byName.get(name);
+      if (!job) {
+        missing.push(name);
+        continue;
+      }
+      const status = job.status;
+      if (BARRIER_FAILED_STATUSES.includes(status)) {
+        failed.push({ name, status, id: job.id, webUrl: job.web_url });
+      } else if (BARRIER_PLAYABLE_STATUSES.includes(status)) {
+        playable.push({ name, status, id: job.id });
+      } else if (BARRIER_RUNNING_STATUSES.includes(status)) {
+        running.push({ name, status, id: job.id });
+      } else if (status !== 'success') {
+        unexpected.push({ name, status, id: job.id });
+      }
+      // status === 'success': no bucket, no action — this declared job passes.
+    }
+
+    if (missing.length > 0) {
+      return fail(
+        'barrier-broken',
+        `MR !${mrIid}'s pipeline #${pipeline.id} never created declared barrier.jobs entry(ies) ` +
+          `${missing.map((n) => JSON.stringify(n)).join(', ')} — never treated as a pass. A barrier job must be ` +
+          'UNCONDITIONALLY created; scoping belongs inside the job itself (decide at run time whether there is ' +
+          'anything to do, exit green when there is not), never in "rules:"/"changes:", which can remove the job ' +
+          'from the pipeline entirely — "never created" and "created, ran, passed" are indistinguishable from ' +
+          'outside the job.',
+        { pipelineId: pipeline.id, missing },
+      );
+    }
+
+    if (failed.length > 0) {
+      if (dryRun) {
+        return fail(
+          'barrier-failed',
+          `MR !${mrIid}'s declared barrier job(s) ${failed.map((f) => JSON.stringify(f.name)).join(', ')} failed on ` +
+            `pipeline #${pipeline.id} — no thread posted (dry run).`,
+          { pipelineId: pipeline.id, failed },
+        );
+      }
+      // Post the rework list for the next Coder dispatch — a plain,
+      // unpositioned MR thread naming every failed declared job with a link.
+      const body =
+        `Barrier check failed on pipeline #${pipeline.id}: ` +
+        failed.map((f) => `"${f.name}" (${f.status}) — ${f.webUrl}`).join('; ');
+      try {
+        await client.rest({
+          method: 'POST',
+          path: ctxLib.projectPath(projectId, `/merge_requests/${mrIid}/discussions`),
+          body: { body },
+        });
+      } catch (err) {
+        return fail(
+          'barrier-failed',
+          `MR !${mrIid}'s declared barrier job(s) ${failed.map((f) => JSON.stringify(f.name)).join(', ')} failed on ` +
+            `pipeline #${pipeline.id}, and posting the rework thread naming them also failed: ${err.message}`,
+          { pipelineId: pipeline.id, failed },
+        );
+      }
+      return fail(
+        'barrier-failed',
+        `MR !${mrIid}'s declared barrier job(s) ${failed.map((f) => JSON.stringify(f.name)).join(', ')} failed on ` +
+          `pipeline #${pipeline.id} — see the posted MR thread for links.`,
+        { pipelineId: pipeline.id, failed },
+      );
+    }
+
+    if (playable.length > 0 && otherFailedJobs.length > 0) {
+      // rework r1 (#624): refuse on the ordinary pipeline leg's own terms —
+      // the branch is not ready, and nothing declared jobs could say yet is
+      // worth the expensive run. Never plays, dry run or not.
+      return fail(
+        'pipeline',
+        `MR !${mrIid}'s head pipeline status is "${pipeline.status}", not "success" — refusing before playing any ` +
+          `declared barrier job(s) (${playable.map((p) => JSON.stringify(p.name)).join(', ')}), since ` +
+          `${otherFailedJobs.map((j) => JSON.stringify(j.name)).join(', ')} in this same pipeline already failed ` +
+          '(and is not allow_failure:true) — a branch that is not otherwise ready earns no expensive barrier run.',
+        { pipelineId: pipeline.id, status: pipeline.status, otherFailedJobs },
+      );
+    }
+
+    if (playable.length > 0) {
+      if (dryRun) {
+        return fail(
+          'barrier-not-started',
+          `MR !${mrIid}'s declared barrier job(s) ${playable.map((p) => JSON.stringify(p.name)).join(', ')} on ` +
+            `pipeline #${pipeline.id} are not yet started — a real merge attempt would play them now; this dry run ` +
+            'never does.',
+          { pipelineId: pipeline.id, playable },
+        );
+      }
+      const played = [];
+      for (const p of playable) {
+        try {
+          // eslint-disable-next-line no-await-in-loop -- playing one job at a
+          // time is inherently sequential, and a declared barrier list is
+          // always short.
+          await client.rest({ method: 'POST', path: ctxLib.projectPath(projectId, `/jobs/${p.id}/play`) });
+          played.push(p.name);
+        } catch (err) {
+          return fail(
+            'barrier-started',
+            `MR !${mrIid}'s declared barrier job "${p.name}" (id ${p.id}) could not be played: ${err.message}`,
+            { pipelineId: pipeline.id, jobId: p.id, jobName: p.name },
+          );
+        }
+      }
+      return fail(
+        'barrier-started',
+        `MR !${mrIid}'s barrier check started on pipeline #${pipeline.id}: played job(s) ` +
+          `${played.map((n) => JSON.stringify(n)).join(', ')} — call mr_merge again once they finish; nothing was ` +
+          'merged in this call. A repeat call while these jobs are already running never re-plays them (they are no ' +
+          'longer in a playable status).',
+        { pipelineId: pipeline.id, played },
+      );
+    }
+
+    if (running.length > 0) {
+      return fail(
+        'barrier-running',
+        `MR !${mrIid}'s declared barrier job(s) ${running.map((r) => JSON.stringify(r.name)).join(', ')} are still ` +
+          `running on pipeline #${pipeline.id} — not a failure, just not finished yet.`,
+        { pipelineId: pipeline.id, running },
+      );
+    }
+
+    if (unexpected.length > 0) {
+      return fail(
+        'barrier-unexpected',
+        `MR !${mrIid}'s declared barrier job(s) ` +
+          `${unexpected.map((u) => JSON.stringify(`${u.name}:${u.status}`)).join(', ')} on pipeline #${pipeline.id} ` +
+          'report a status this barrier check does not recognize as playable, running, failed or success — refusing ' +
+          'rather than guessing.',
+        { pipelineId: pipeline.id, unexpected },
+      );
+    }
+
+    return ok('barrier'); // every declared job is green — the caller still checks aggregate pipeline status separately.
+  }
+
+  let result = await attempt();
+
+  // WAIT, rather than refuse instantly, when "barrier-running" is the ONLY
+  // thing this leg found (agent-core Task #634) — but ONLY on mr_merge's
+  // own real gate path (`dryRun: false`) AND only when its caller actually
+  // shared a `deadlineMs` (mr_merge_checks's dry run passes neither, so it
+  // NEVER waits — the property this Task's own §5 requires and asserts).
+  // The SAME shared poll loop the ordinary pipeline-status leg uses
+  // (`tools/lib/pipeline-poll.cjs`) — never a second implementation — and
+  // the SAME `deadlineMs`, so the two legs agree on what "still running"
+  // means and never independently overrun the call's own budget.
+  if (!dryRun && deadlineMs !== undefined && result.rule === 'barrier-running') {
+    const waited = await pipelinePoll.pollWithDeadline({
+      deadlineMs,
+      pollIntervalSeconds: pollIntervalSeconds || pipelinePoll.DEFAULT_POLL_INTERVAL_SECONDS,
+      poll: async () => {
+        const r = await attempt();
+        return { terminal: r.rule !== 'barrier-running', result: r };
+      },
+    });
+    if (waited.timedOut) {
+      const { rule, reason, ...extra } = waited.snapshot.result;
+      result = fail(
+        rule,
+        `${reason} Waited ${waited.elapsedSeconds}s (${waited.pollCount} poll(s)) — still not a failure; call mr_merge again.`,
+        Object.assign({}, extra, { elapsedSeconds: waited.elapsedSeconds, pollCount: waited.pollCount }),
+      );
+    } else {
+      result = waited.snapshot.result;
+    }
+  }
+
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// leg: approval label(s) — review::approved/review::not-applicable, plus
+// qa::passed when requireQaPassed — both stay under rule "approval",
+// UNCHANGED from mr-merge.cjs's own original combined check (mr_merge's own
+// existing tests assert this exact rule name and these exact messages for
+// BOTH the missing-review and the missing-qa case).
+// ---------------------------------------------------------------------------
+
+function evaluateApprovalLeg({ mr, requireQaPassed, isRevendorMr }) {
+  if (isRevendorMr) {
+    return notApplicable(
+      'approval',
+      're-vendor MR (source branch matches policy.cjs\'s DEFAULT_REVENDOR_BRANCH_PATTERN) — approval/qa legs skipped',
+    );
+  }
+  const labels = Array.isArray(mr.labels) ? mr.labels : [];
+  const reviewerLabel = policy.APPROVAL_LABEL_BY_ROLE.reviewer;
+  const notApplicableLabel = policy.REVIEW_NOT_APPLICABLE_LABEL;
+  const hasApproved = labels.includes(reviewerLabel);
+  const hasNotApplicable = labels.includes(notApplicableLabel);
+  if (!hasApproved && !hasNotApplicable) {
+    return fail('approval', `MR !${mr.iid} carries neither "${reviewerLabel}" nor "${notApplicableLabel}".`, { labels });
+  }
+  const usedNotApplicable = !hasApproved && hasNotApplicable;
+  if (requireQaPassed) {
+    const qaLabel = policy.APPROVAL_LABEL_BY_ROLE.qa;
+    if (!labels.includes(qaLabel)) {
+      return fail(
+        'approval',
+        `MR !${mr.iid} is missing the "${qaLabel}" label — this project's route requires a QA pass.`,
+        { labels },
+      );
+    }
+  }
+  return ok('approval', { labels, usedNotApplicable });
+}
+
+// ---------------------------------------------------------------------------
+// leg: review::not-applicable is CHECKED against the diff, never taken on
+// trust (#516) — only reached when the approval leg above actually used the
+// not-applicable label (never for a re-vendor MR, never when review::approved
+// was present).
+// ---------------------------------------------------------------------------
+
+const REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES = ['tooling/', 'core/', 'stack/'];
+const REVIEW_NOT_APPLICABLE_LOGIC_EXACT = ['bootstrap.sh'];
+
+/** True when `p` (a diff's own new_path/old_path) is executable logic review::not-applicable may never skip past. */
+function pathTouchesLogic(p) {
+  if (typeof p !== 'string' || p === '') return false;
+  if (REVIEW_NOT_APPLICABLE_LOGIC_EXACT.includes(p)) return true;
+  return REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES.some((prefix) => p.startsWith(prefix));
+}
+
+async function evaluateNotApplicableDiffLeg({ client, projectId, mr, usedNotApplicable, mrIid }) {
+  if (!usedNotApplicable) {
+    return notApplicable('not-applicable-diff', 'review::not-applicable is not the label satisfying the approval leg for this MR');
+  }
+  const diffRefs = mr.diff_refs || {};
+  const baseSha = diffRefs.base_sha;
+  const headSha = diffRefs.head_sha;
+  if (!baseSha || !headSha) {
+    return fail(
+      'not-applicable-diff',
+      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but has no diff_refs.base_sha/head_sha to ` +
+        'check its changed paths against.',
+    );
+  }
+  let cmp;
+  try {
+    const cmpRes = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, '/repository/compare'),
+      query: { from: baseSha, to: headSha },
+    });
+    cmp = cmpRes.json || {};
+  } catch (err) {
+    return fail(
+      'not-applicable-diff',
+      `could not compare MR !${mrIid}'s own base/head shas to check its changed paths: ${err.message}`,
+    );
+  }
+  const diffs = Array.isArray(cmp.diffs) ? cmp.diffs : [];
+
+  // #516 rework r1: `cmp.diffs` is never trusted as exhaustive on its own —
+  // cross-check it against the MR's own changes_count first.
+  const changesCountRaw = mr.changes_count;
+  if (typeof changesCountRaw !== 'string' || changesCountRaw === '') {
+    return fail(
+      'not-applicable-diff',
+      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own "changes_count" is missing or not ` +
+        "a string — cannot confirm repository/compare's diffs array is not silently truncated.",
+      { changesCount: changesCountRaw },
+    );
+  }
+  if (/\+\s*$/.test(changesCountRaw.trim())) {
+    return fail(
+      'not-applicable-diff',
+      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own changes_count reports ` +
+        `"${changesCountRaw}" — GitLab itself is reporting an overflow this large, so repository/compare's diffs ` +
+        'array cannot be trusted as exhaustive.',
+      { changesCount: changesCountRaw },
+    );
+  }
+  const changesCountNum = Number(changesCountRaw);
+  if (!Number.isFinite(changesCountNum) || changesCountNum !== diffs.length) {
+    return fail(
+      'not-applicable-diff',
+      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but repository/compare returned ` +
+        `${diffs.length} changed file(s) while the MR's own changes_count reports "${changesCountRaw}" — refusing ` +
+        'rather than trusting a possibly truncated file list.',
+      { diffsLength: diffs.length, changesCount: changesCountRaw },
+    );
+  }
+
+  for (const d of diffs) {
+    const candidatePaths = [d && d.new_path, d && d.old_path].filter((p) => typeof p === 'string' && p !== '');
+    const offending = candidatePaths.find((p) => pathTouchesLogic(p));
+    if (offending) {
+      return fail(
+        'not-applicable-diff',
+        `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its diff touches "${offending}" — ` +
+          'executable logic (tooling/, core/, stack/, bootstrap.sh) is never exempt from review; the label is ' +
+          'only for a measurement-only diff.',
+        { path: offending },
+      );
+    }
+  }
+  return ok('not-applicable-diff');
+}
+
+// ---------------------------------------------------------------------------
+// leg: zero unresolved threads, COUNTED (never blocking_discussions_resolved)
+// ---------------------------------------------------------------------------
+
+async function evaluateUnresolvedThreadsLeg({ client, basePath, mrIid }) {
+  let discussions;
+  try {
+    discussions = await fetchAllPages(client, `${basePath}/discussions`);
+  } catch (err) {
+    return fail('unresolved-threads', `could not fetch MR !${mrIid}'s discussions: ${err.message}`);
+  }
+  const discussionReport = countUnresolvedDiscussions(discussions);
+  if (discussionReport.unresolvedCount > 0) {
+    return fail(
+      'unresolved-threads',
+      `MR !${mrIid} has ${discussionReport.unresolvedCount} unresolved discussion thread(s) — counted from the ` +
+        'discussions list, never read off blocking_discussions_resolved.',
+      { discussionReport },
+    );
+  }
+  return ok('unresolved-threads', { discussionReport });
+}
+
+// ---------------------------------------------------------------------------
+// leg: no closing keyword in EITHER channel (title/description, then every
+// commit message in the range) — both stay under rule "closing-keyword",
+// UNCHANGED from mr-merge.cjs's own original two-step check.
+// ---------------------------------------------------------------------------
+
+async function evaluateClosingKeywordLeg({ client, basePath, mr, mrIid }) {
+  const titleDescResult = checkClosingKeywords({ title: mr.title, description: mr.description });
+  if (!titleDescResult.ok) {
+    return fail('closing-keyword', `MR !${mrIid}: ${titleDescResult.reason}`, { field: titleDescResult.field });
+  }
+  let commits;
+  try {
+    commits = await fetchAllPages(client, `${basePath}/commits`);
+  } catch (err) {
+    return fail('closing-keyword', `could not fetch MR !${mrIid}'s commits: ${err.message}`);
+  }
+  const commitsResult = checkClosingKeywordsInCommits(commits);
+  if (!commitsResult.ok) {
+    return fail('closing-keyword', `MR !${mrIid}: ${commitsResult.reason}`, { commit: commitsResult.commit });
+  }
+  return ok('closing-keyword');
+}
+
+// ---------------------------------------------------------------------------
+// leg: explicit full 40-character sha, read from the MR itself
+// ---------------------------------------------------------------------------
+
+function evaluateShaLeg(mr, mrIid) {
+  const sha = mr.sha;
+  if (typeof sha !== 'string' || !SHA_RE.test(sha)) {
+    return fail('sha', `MR !${mrIid}'s own "sha" field is missing or not a full 40-character sha: ${JSON.stringify(sha)}.`);
+  }
+  return ok('sha', { sha });
+}
+
+module.exports = {
+  SHA_RE,
+  BARRIER_PLAYABLE_STATUSES,
+  BARRIER_RUNNING_STATUSES,
+  BARRIER_FAILED_STATUSES,
+  REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES,
+  REVIEW_NOT_APPLICABLE_LOGIC_EXACT,
+  pathTouchesLogic,
+  evaluateMrStateLeg,
+  evaluatePipelineExistsLeg,
+  evaluatePipelineStatusLeg,
+  evaluatePipelineStatusLegWait,
+  evaluateBarrierLeg,
+  evaluateApprovalLeg,
+  evaluateNotApplicableDiffLeg,
+  evaluateUnresolvedThreadsLeg,
+  evaluateClosingKeywordLeg,
+  evaluateShaLeg,
+};

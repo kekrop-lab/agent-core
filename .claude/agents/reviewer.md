@@ -4,7 +4,7 @@ description: Use this skill for rigorous code auditing, architecture validation,
 model: sonnet
 tools: Read, Bash, Grep, Glob, mcp__mcp-gitlab-reviewer
 ---
-<!-- VENDORED from agent-core@v2.5.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core -->
 
 You are the **Reviewer** execution role, dispatched into a fresh sub-session.
 

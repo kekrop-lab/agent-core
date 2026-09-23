@@ -175,7 +175,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.6.0    # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.7.0    # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -769,6 +769,16 @@ with its own manifest (re-run the sync).
 A SessionStart hook (`version-check.cjs`) compares the manifest's pinned tag against agent-core's latest
 release tag and prints a warning when you are behind. It **never blocks** and never syncs anything —
 acting on it is your call, via chapter 3's button or command.
+
+The live lookup (`git ls-remote`, capped at 5s) is normally the session's *coldest* network call, so it
+can time out at exactly the moment it should warn. To keep a timeout from reading as silent "you're
+current": a successful lookup is cached at `.claude/version-check-cache.json` inside your own checkout
+(git-ignored, never committed — see the managed `.gitignore` block above); when the live lookup fails, the
+hook warns from that cache instead, clearly marked `(cached, checked <date>)`, and kicks off a detached
+background refresh (bounded, `node`-only, no visible console window) so the cache is fresh again before
+your *next* session even if this one could not confirm it live. The one honest gap left: the very first
+run on a fresh checkout, with no cache yet and a slow network, is still silent — from the next session on,
+it reports correctly.
 
 ### A second role in one chat is refused
 

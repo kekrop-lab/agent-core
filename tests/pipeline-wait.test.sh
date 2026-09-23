@@ -48,6 +48,28 @@
 #   - --host and --project both omitted: exit 3 (usage), no network call at
 #     all — asserted via the stub's own call-log file staying unwritten.
 #
+# Plus agent-core Task #638 (child of Issue #636): "manual"/"blocked" are
+# TERMINAL for waiting purposes, a THIRD kind of answer distinct from 0/1/2 —
+#   - --pipeline-id "manual": exit 5 immediately (well under --timeout),
+#     naming the one job actually sitting "manual" ("web-e2e") and NOT
+#     naming an already-"success" job in the same list ("unit-tests").
+#   - --pipeline-id "blocked": exit 5, empty job list — no crash, no
+#     collision with the timeout(2)/failure(1) exit codes.
+#   - --pipeline-id "scheduled" (the "delayed" group): NOT terminal, still
+#     waited on exactly like "running" until --timeout (exit 2), but the
+#     timeout message names the group as "delayed".
+#   - rework r1 (Reviewer findings on !683): --pipeline-id reporting an
+#     UNRECOGNIZED future status waits until --timeout exactly like
+#     "running", never exit 5; --pipeline-id "manual" whose own jobs GET
+#     genuinely FAILS (500) still exits 5, never an error; a genuine
+#     mechanical cross-check — never a comment-vs-comment comparison — that
+#     derives one side from a real `require()` of pipeline-poll.cjs's own
+#     live STATUS_GROUPS object and the other from this script's own real
+#     `case "$STATUS" in` arms (proven to fail on real drift by mutating
+#     each side in turn, with only that side's own comment left untouched);
+#     and a direct unit check of classifyPipelineStatus() itself proving an
+#     unrecognized status returns "running".
+#
 # Usage: sh tests/pipeline-wait.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -149,6 +171,60 @@ case "$URL" in
     BODY='{"id":104,"status":"success"}'
     CODE=200
     ;;
+  *"/pipelines/105/jobs")
+    # Named job list for pipeline 105's own "manual" case below — "id",
+    # "status", "stage", "name" in GitLab's own real field order, the shape
+    # extract_waiting_job_names relies on.
+    BODY='[{"id":501,"status":"manual","stage":"deploy","name":"web-e2e"},{"id":502,"status":"success","stage":"test","name":"unit-tests"}]'
+    CODE=200
+    ;;
+  *"/pipelines/105")
+    # agent-core Task #638: "manual" is TERMINAL for waiting purposes — exit
+    # 5 immediately, never exit 2 (timeout) or exit 0/1.
+    BODY='{"id":105,"status":"manual"}'
+    CODE=200
+    ;;
+  *"/pipelines/106/jobs")
+    BODY='[]'
+    CODE=200
+    ;;
+  *"/pipelines/106")
+    # "blocked" — the other awaiting-action status, exit 5, no job names
+    # available (empty job list) — the message still names "no names",
+    # never an error.
+    BODY='{"id":106,"status":"blocked"}'
+    CODE=200
+    ;;
+  *"/pipelines/107")
+    # "scheduled" — the "delayed" group: NOT terminal, kept waiting exactly
+    # like "running" until --timeout, but the timeout message names the
+    # group as "delayed", not "running".
+    BODY='{"id":107,"status":"scheduled"}'
+    CODE=200
+    ;;
+  *"/pipelines/108")
+    # An UNRECOGNIZED future status — must land in "running", never treated
+    # as terminal: kept waiting exactly like an ordinary "running" pipeline,
+    # never exit 5 and never a crash (agent-core Task #638 rework r1,
+    # Reviewer Major finding).
+    BODY='{"id":108,"status":"totally-unknown-future-status"}'
+    CODE=200
+    ;;
+  *"/pipelines/109/jobs")
+    # The jobs-list GET itself genuinely fails (500) — see pipeline 109
+    # below.
+    BODY='{"message":"stub: jobs list transport failure"}'
+    CODE=500
+    ;;
+  *"/pipelines/109")
+    # "manual" too, but its own jobs GET fails — still exit 5, message
+    # degrades gracefully (no job names), never an error exit (agent-core
+    # Task #638 rework r1, Reviewer Major finding: this degrade-gracefully
+    # path was previously exercised only via an empty-but-successful job
+    # list, never a genuinely FAILED jobs read).
+    BODY='{"id":109,"status":"manual"}'
+    CODE=200
+    ;;
   *)
     # Anything else (e.g. the unknown-pipeline-id case, pipeline 999): a
     # genuine 404, the same shape GitLab itself returns for an unknown id.
@@ -241,6 +317,128 @@ assert_wait "mr-iid with no head pipeline at all is refused" 4 "no head pipeline
 run_wait --pipeline-id 999 --poll-interval 1 --timeout 30
 assert_wait "unknown pipeline id" 4 "HTTP 404"
 
+# ---- awaiting-action (agent-core Task #638): "manual"/"blocked" are
+# TERMINAL for waiting purposes, exit 5, distinct from 0/1/2 -----------------
+run_wait --pipeline-id 105 --poll-interval 1 --timeout 30
+assert_wait "manual pipeline exits 5 immediately, naming the waiting job" 5 "AWAITING-ACTION"
+if ! printf '%s' "$WAIT_OUTPUT" | grep -qF "web-e2e"; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [manual pipeline names the waiting job]: expected output to name \"web-e2e\", got: $WAIT_OUTPUT"
+fi
+if printf '%s' "$WAIT_OUTPUT" | grep -qF "unit-tests"; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [manual pipeline names only the manual job]: output wrongly named the already-\"success\" job \"unit-tests\": $WAIT_OUTPUT"
+fi
+
+run_wait --pipeline-id 106 --poll-interval 1 --timeout 30
+assert_wait "blocked pipeline exits 5 immediately, no job names available" 5 "AWAITING-ACTION"
+if [ "$WAIT_RC" -eq 2 ] || [ "$WAIT_RC" -eq 1 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [awaiting-action exit code stays distinct]: blocked-pipeline case returned rc=$WAIT_RC, sharing a code with timeout(2) or failure(1)"
+fi
+
+# ---- delayed group (scheduled/waiting_for_resource): NOT terminal, still
+# waited on like "running" until --timeout, but the group is named ----------
+run_wait --pipeline-id 107 --poll-interval 1 --timeout 2
+assert_wait "scheduled pipeline is delayed, not awaiting-action - waits until timeout" 2 "TIMEOUT"
+if ! printf '%s' "$WAIT_OUTPUT" | grep -qF "delayed"; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [delayed group named on timeout]: expected the timeout message to name the \"delayed\" group, got: $WAIT_OUTPUT"
+fi
+
+# ---- unrecognized status: must land in "running", never treated as
+# terminal (agent-core Task #638 rework r1, Reviewer Major finding) --------
+run_wait --pipeline-id 108 --poll-interval 1 --timeout 2
+assert_wait "unrecognized status is classified as running, not awaiting-action" 2 "TIMEOUT"
+if [ "$WAIT_RC" -eq 5 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [unrecognized status never terminal]: an unrecognized future status wrongly exited 5 (awaiting-action) instead of waiting until --timeout"
+fi
+
+# ---- awaiting-action whose own jobs GET genuinely fails: still exit 5,
+# never an error, message degrades gracefully (agent-core Task #638 rework
+# r1, Reviewer Major finding — the previous "blocked" case only exercised a
+# genuinely empty but SUCCESSFUL job list, never a failed read) ------------
+run_wait --pipeline-id 109 --poll-interval 1 --timeout 30
+assert_wait "manual pipeline exits 5 even when its own jobs read fails" 5 "AWAITING-ACTION"
+
+# ---- STATUS-GROUPS cross-check (agent-core Task #638's own §3 — REWORKED,
+# rework r1, Reviewer Critical finding on !683): the ORIGINAL version of this
+# case compared the two files' own hand-typed "STATUS-GROUPS:" marker
+# COMMENTS against each other, which can never catch real drift between the
+# two IMPLEMENTATIONS — a status added to the live STATUS_GROUPS object (or
+# to a live `case` arm) with the marker comment left untouched sailed
+# through unnoticed (verified empirically by the Reviewer: adding 'stale' to
+# pipeline-poll.cjs's own STATUS_GROUPS.failed array, marker comment
+# untouched, still passed this test). BOTH sides below are now derived from
+# the REAL, LIVE code instead — the cjs side via a genuine `require()` of
+# pipeline-poll.cjs's own STATUS_GROUPS object (never that file's own
+# comment), and the sh side via grep against THIS SCRIPT's own real `case
+# "$STATUS" in` arms (never this file's own header comment) — so a change to
+# either real implementation that is not mirrored into the other is caught,
+# not merely a change to either comment. The header's own "STATUS-GROUPS:"
+# marker lines stay as human-facing documentation only; neither is read by
+# this case any more.
+POLL_CJS="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/pipeline-poll.cjs"
+
+# Canonical "group=a,b,c ..." string built from the REAL, LIVE STATUS_GROUPS
+# object in pipeline-poll.cjs, via an actual `require()` — never that
+# module's own comment text.
+CJS_REAL="$(node -e '
+const m = require(process.argv[1]);
+const order = ["success", "failed", "awaiting-action", "delayed"];
+process.stdout.write(order.map((g) => g + "=" + m.STATUS_GROUPS[g].slice().join(",")).join(" "));
+' "$POLL_CJS" 2>/dev/null || true)"
+
+# The SAME canonical string, built from THIS SCRIPT's own REAL `case` arms —
+# each extracted by matching the WHOLE, trimmed case-pattern line (never a
+# substring match, which would also hit extract_waiting_job_names' own
+# regex literal a few lines above the real "manual|blocked)" arm) — so this
+# reads the actual branch the interpreter dispatches on, never a comment.
+sh_case_statuses() {
+  # $1: a pipe-escaped case-pattern regex (e.g. 'manual\|blocked') expected
+  # to appear as an entire, whitespace-trimmed line ending in ")".
+  grep -oE "^[[:space:]]*$1\\)[[:space:]]*\$" "$TARGET_SCRIPT" \
+    | head -1 | sed 's/^[[:space:]]*//; s/)[[:space:]]*$//' | tr '|' ','
+}
+SH_SUCCESS="$(sh_case_statuses 'success')"
+SH_FAILED="$(sh_case_statuses 'failed\|canceled\|skipped')"
+SH_AWAITING="$(sh_case_statuses 'manual\|blocked')"
+# The "delayed" group is not its own case ARM (delayed keeps polling, it
+# never exits on its own) — it is the one status pair that flips
+# STATUS_GROUP to "delayed" inside the post-loop classification. Matched via
+# the unique "STATUS_GROUP=\"delayed\"" substring on its own real line, not
+# a comment.
+SH_DELAYED="$(grep -F 'STATUS_GROUP="delayed"' "$TARGET_SCRIPT" \
+  | head -1 | sed 's/^[[:space:]]*//; s/)[[:space:]].*$//' | tr '|' ',')"
+SH_REAL="success=$SH_SUCCESS failed=$SH_FAILED awaiting-action=$SH_AWAITING delayed=$SH_DELAYED"
+
+if [ -z "$CJS_REAL" ] || [ -z "$SH_SUCCESS" ] || [ -z "$SH_FAILED" ] || [ -z "$SH_AWAITING" ] || [ -z "$SH_DELAYED" ] || [ "$CJS_REAL" != "$SH_REAL" ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [status-groups-match-cjs]: $TARGET_SCRIPT's own REAL case arms disagree with $POLL_CJS's REAL, live STATUS_GROUPS object (or extraction failed - an empty side is itself a failure):
+    cjs (live object):    [$CJS_REAL]
+    sh  (live case arms): [$SH_REAL]"
+fi
+
+# ---- direct unit check: classifyPipelineStatus() itself, on the REAL
+# module (agent-core Task #638 rework r1, Reviewer Major finding) — an
+# unrecognized status must return "running", never any other group.
+CLASSIFY_UNKNOWN="$(node -e '
+const m = require(process.argv[1]);
+process.stdout.write(m.classifyPipelineStatus("totally-unknown-future-status"));
+' "$POLL_CJS" 2>/dev/null || true)"
+if [ "$CLASSIFY_UNKNOWN" != "running" ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [classify-unknown-status-is-running]: classifyPipelineStatus(\"totally-unknown-future-status\") returned [$CLASSIFY_UNKNOWN], expected \"running\""
+fi
+
 # ---- usage error: no network call at all -----------------------------------
 rm -f "$WORK_DIR/call.log"
 run_wait_no_args
@@ -258,4 +456,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call)"
+echo "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call + manual/blocked awaiting-action exit 5 naming the waiting job + scheduled delayed group still waits until timeout + unrecognized status still waits until timeout + manual pipeline with a failed jobs GET still exits 5 + STATUS_GROUPS cross-checked against pipeline-poll.cjs's own real, live object and this script's own real case arms, proven to fail on real drift by mutation + classifyPipelineStatus direct unit check)"

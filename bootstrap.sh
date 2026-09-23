@@ -66,10 +66,17 @@
 #      the block survive byte-for-byte, never renormalized (see
 #      wire_gitattributes() for the exact content and the *.bat-line
 #      per-target measurement). A THIRD agent-core MANAGED BLOCK, same
-#      discipline again, seeds <target>/.gitignore with `.claude/worktrees/`
-#      (Task #616, Issue #615: the Claude Code harness materializes one linked
-#      git worktree per dispatched sub-session there, throwaway per-checkout
-#      state that must never be committed — see wire_gitignore()).
+#      discipline again, seeds <target>/.gitignore with THREE entries:
+#      `.claude/worktrees/` (Task #616, Issue #615: the Claude Code harness
+#      materializes one linked git worktree per dispatched sub-session there,
+#      throwaway per-checkout state that must never be committed);
+#      `.claude/version-check-cache.json` (Task #637, Issue #635: the
+#      version-check.cjs SessionStart hook's own per-checkout cache of the
+#      last successful agent-core latest-tag lookup, likewise throwaway and
+#      never committed); and `.claude/.version-check-cache.json.*.tmp`
+#      (Task #637 rework round 1: that same hook's own leftover atomic-write
+#      temp file on the rare path where its own best-effort cleanup could not
+#      run either — see wire_gitignore()).
 #      The main managed block: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
@@ -1920,8 +1927,8 @@ wire_gitattributes() {
 # marker, not by guessing at content) and re-appends a freshly generated one,
 # exactly like wire_gitattributes() does for .gitattributes.
 #
-# Block content: `.claude/worktrees/` — the Claude Code harness materializes
-# one linked git worktree there per dispatched sub-session, under
+# Block content, three entries. `.claude/worktrees/` — the Claude Code harness
+# materializes one linked git worktree there per dispatched sub-session, under
 # `isolation: "worktree"` (workflow.md §11's isolation default; see
 # field-notes.md §7 for the underlying mechanics). That directory is
 # per-checkout, throwaway sub-session state and must never be committed; Issue
@@ -1930,6 +1937,16 @@ wire_gitattributes() {
 # — written by the harness itself, per-checkout, untracked, and therefore
 # absent from a fresh clone and from CI (the exact gap
 # tooling/check-shared-checkout.sh, Issue #615's other half, measures).
+# `.claude/version-check-cache.json` (Task #637, Issue #635) — the
+# version-check.cjs SessionStart hook's own per-checkout cache of the last
+# successful agent-core latest-tag lookup, used to warn from that cache when
+# the hook's own live lookup times out. Likewise per-checkout, throwaway, and
+# must never be committed. `.claude/.version-check-cache.json.*.tmp`
+# (Task #637 rework round 1) — that same hook's own atomic-write temp file,
+# for the rare path where a rename failure leaves one behind and the hook's
+# own best-effort cleanup could not run either (e.g. the process was killed
+# mid-write); the hook cleans this up itself whenever it can, this entry is
+# only the backstop.
 wire_gitignore() {
   local gitignore_abs="$TARGET/.gitignore"
   local remainder new_file
@@ -1966,6 +1983,16 @@ wire_gitignore() {
     echo "# \"worktree\" (workflow.md §11's isolation default). Per-checkout,"
     echo "# throwaway sub-session working state — never committed."
     echo ".claude/worktrees/"
+    echo "#"
+    echo "# Per-checkout cache written by the version-check.cjs SessionStart"
+    echo "# hook: the last successful agent-core latest-tag lookup, used to"
+    echo "# warn from cache when a live lookup times out. Advisory,"
+    echo "# regenerated at session start, never committed. The second"
+    echo "# pattern covers that same hook's own leftover temp file from an"
+    echo "# interrupted atomic write (killed process, full disk, ...) —"
+    echo "# best-effort cleaned up by the hook itself, but never relied on."
+    echo ".claude/version-check-cache.json"
+    echo ".claude/.version-check-cache.json.*.tmp"
     echo "$GITIGNORE_END"
   } > "$new_file"
 
