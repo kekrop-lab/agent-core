@@ -182,6 +182,11 @@ source to see what you need to decide.
 You must review and make decisions on all adoption items **before merging the bump-MR** — once it merges,
 the decisions are already in the default branch and changes are harder to reason about.
 
+**The bump-MR's own description never carries the note text itself** — only a link per in-range version,
+pointing at its own `adoption/vX.Y.Z.md` at that version's tag in the agent-core source repository (or,
+for the OMITTED case, the same one-line placeholder named above). Read the full text from this command's
+own output above, or from that link — never expect it inline in the MR you review in GitLab.
+
 ### New layers — if present
 
 If a layer became available somewhere in the sync range and this working copy has not vendored it, and

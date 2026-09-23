@@ -100,6 +100,29 @@ in this release's file mid-release; it remains available later. Older files keep
 headings — nothing is retrofitted. The mechanical gate only ever runs against the current release's
 file.
 
+## No closing-keyword phrasing
+
+**Nowhere in the file** — the opening paragraph included, not only the four body fields "No tracker
+references" above governs — may a work item be referenced with a GitLab closing-keyword phrase: a verb
+from close/closes/closed/closing, fix/fixes/fixed/fixing, resolve/resolves/resolved/resolving, or
+implement/implements/implemented/implementing, immediately followed by an item reference (`#N`,
+optionally `owner/repo#N`). This binds independently of, and in addition to, "No tracker references"
+above — that rule already keeps a bare `#<iid>` out of the four body fields, but the file's own opening
+paragraph is not one of them, and a closing-keyword phrase there is exactly what caused the incident this
+rule exists to prevent (`v2.5.2.md`'s own opening line, "This release closes Issue #615", read inside a
+consumer project — see below).
+
+**Why:** an adoption note is read inside a CONSUMER's own project, not only here. `#N` on a consumer's
+own GitLab instance resolves against that consumer's OWN tracker, not this repository's — a coincidence
+of numbering, not a real reference. A closing-keyword phrase written against THIS repository's own issue
+therefore reads, wherever the note's text reaches a consumer's own merged MR description or commit (the
+sync job's own log/stdout always carries the full note text, and a version's note is linked — never
+inlined — from the bump-MR description as of Task #641, but the note file itself is still read directly,
+quoted, and pasted by a human following `/sync-instructions-turnkey`), as a command to close THAT
+consumer's unrelated item `#N`. State the originating mechanism in plain prose instead ("fixes the ...
+defect", no verb+reference pairing at all) — the same shape "No tracker references" above already asks
+for in the body, just without exempting the opening paragraph.
+
 ## Worked example
 
 `adoption/v1.15.0.md`, in this same directory, is the first real file and is written to this format —

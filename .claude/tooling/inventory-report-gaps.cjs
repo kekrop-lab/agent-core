@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * inventory-report-gaps.cjs — Task #481 (Issue #480's first, read-only
  * step). Walks every finalized `kekrop-task-report/1` report on ONE GitLab

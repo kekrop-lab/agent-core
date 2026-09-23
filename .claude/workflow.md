@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -739,7 +739,11 @@ session.
   below for what covers that path instead). Mechanics: the hook's own header comment.
 * **`architect-default.txt`** (SessionStart) prints the default-interactive-role banner.
 * **`version-check.cjs`** (SessionStart, `startup`) warns — never blocks — when the vendored pin is
-  behind agent-core's latest tag.
+  behind agent-core's latest tag. Caches a successful lookup at
+  `<project>/.claude/version-check-cache.json` (git-ignored); when the live lookup itself fails (a
+  timeout included), warns from that cache instead, marked `(cached, checked <date>)`, and starts a
+  detached background refresh so the next session's cache is fresh even when this one's live call was
+  not.
 * **`glab-identity.cjs`** (PreToolUse, `Bash`) denies a `glab` invocation carrying no inline credential
   of its own, so a forgotten export never silently runs under the ambient shared identity
   (`field-notes.md` §6). Fails open on any unexpected payload. Mechanics: the hook's own header comment.

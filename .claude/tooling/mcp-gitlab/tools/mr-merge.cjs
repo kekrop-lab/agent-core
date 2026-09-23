@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable
@@ -21,32 +21,45 @@
  * ROLE_TOOL_MATRIX entry.
  *
  * THE PIPELINE WAIT IS MANDATORY, NEVER AN OPT-OUT (agent-core Task #634,
- * child of Issue #632). Before this Task, a still-running head pipeline (or
- * a still-running declared barrier job, see below) was refused on sight,
- * leaving whatever called this tool to invent its own wait — which cost a
- * manual wait one milestone and stalled a release checklist step. Now:
- * head pipeline in a NON-TERMINAL status (`created`/`waiting_for_resource`/
- * `preparing`/`pending`/`running`/`scheduled`) -> this call WAITS, polling
- * until terminal, rather than refusing; terminal and NOT `success` -> still
+ * child of Issue #632) — BUT ONLY FOR A GENUINELY RUNNING/DELAYED PIPELINE
+ * (agent-core Task #638, child of Issue #636, narrows this). Before Task
+ * #634, a still-running head pipeline (or a still-running declared barrier
+ * job, see below) was refused on sight, leaving whatever called this tool to
+ * invent its own wait — which cost a manual wait one milestone and stalled a
+ * release checklist step. Now: head pipeline in the `running` or `delayed`
+ * group (`created`/`waiting_for_resource`/`preparing`/`pending`/`running`/
+ * `scheduled`) -> this call WAITS, polling until terminal, rather than
+ * refusing; terminal and genuinely `failed`/`canceled`/`skipped` -> still
  * refuses exactly as before, rule `"pipeline"`, byte-for-byte unchanged
- * message/shape; the call's own ceiling reached while still non-terminal ->
- * a DISTINCT, machine-readable outcome (rule `"pipeline-running"`) carrying
- * `pipelineId`/`status`/`elapsedSeconds`/`pollCount`/`webUrl` and saying
- * "still running, call mr_merge again" — never collapsed into the terminal
- * refusal above ("not finished" and "finished badly" are different facts
- * about the world). The declared-barrier-jobs leg's own "still running"
- * bucket waits the SAME way, on the SAME call-wide budget (see
- * `tools/lib/merge-gate.cjs`'s `evaluateBarrierLeg`/
- * `evaluatePipelineStatusLegWait`, and `tools/lib/pipeline-poll.cjs` for the
- * shared clamp-to-deadline loop both legs are built from — never a second
- * implementation of any part of it). Repeat-calling `mr_merge` is the
- * NORMAL mode this design assumes, not an error path — the same shape the
- * barrier leg's own phase-1/phase-2 split already had. THERE IS NO ARGUMENT
- * ANYWHERE ON THIS TOOL TO SKIP OR SHORTEN THIS WAIT: that omission is
- * deliberate, the entire point of this Task. `mr_merge_checks`
- * (`tools/mr-merge-checks.cjs`) is a read-only DRY RUN and never waits —
- * it calls the plain, synchronous, non-waiting siblings of both legs and
- * reports the pipeline's/barrier's CURRENT state, returning immediately.
+ * message/shape; terminal-for-waiting but `manual`/`blocked` (the
+ * `awaiting-action` group, Task #638) -> refuses IMMEDIATELY, never waited
+ * on, with its own DISTINCT rule `"pipeline-awaiting-action"` naming the
+ * blocking job(s) — a pipeline parked here will never move on its own, so
+ * "call again" would be the wrong answer; the call's own ceiling reached
+ * while still GENUINELY non-terminal (running/delayed) -> a DISTINCT,
+ * machine-readable outcome (rule `"pipeline-running"`) carrying
+ * `pipelineId`/`status`/`statusGroup`/`elapsedSeconds`/`pollCount`/`webUrl`
+ * and saying "still running, call mr_merge again" — never collapsed into the
+ * terminal refusal above ("not finished" and "finished badly" are different
+ * facts about the world) and never confused with the awaiting-action refusal
+ * (that one is immediate, never reached after a timeout). The declared-
+ * barrier-jobs leg's own "still running" bucket waits the SAME way, on the
+ * SAME call-wide budget (see `tools/lib/merge-gate.cjs`'s
+ * `evaluateBarrierLeg`/`evaluatePipelineStatusLegWait`, and
+ * `tools/lib/pipeline-poll.cjs` for the shared clamp-to-deadline loop and
+ * the shared five-group status classification both legs are built from —
+ * never a second implementation of any part of it). Repeat-calling
+ * `mr_merge` is the NORMAL mode this design assumes for a genuinely running/
+ * delayed pipeline, not an error path — the same shape the barrier leg's own
+ * phase-1/phase-2 split already had. THERE IS NO ARGUMENT ANYWHERE ON THIS
+ * TOOL TO SKIP OR SHORTEN THIS WAIT: that omission is deliberate, the entire
+ * point of Task #634. `mr_merge_checks` (`tools/mr-merge-checks.cjs`) is a
+ * read-only DRY RUN and never waits — it calls the plain, synchronous,
+ * non-waiting siblings of both legs and reports the pipeline's/barrier's
+ * CURRENT state, returning immediately (it DOES make one extra, non-waiting
+ * read to name the blocking job(s) when the pipeline itself is in the
+ * `awaiting-action` group — see `evaluatePipelineStatusLeg`'s own doc
+ * comment).
  *
  * DECLARED BARRIER JOBS (#624, child of Issue #620) — an OPTIONAL, per-
  * project "barrier": { "jobs": [<job names>] } key in this project's own
@@ -232,14 +245,21 @@ module.exports = {
     'review::not-applicable (and qa::passed when requireQaPassed:true), zero unresolved threads COUNTED (never ' +
     'blocking_discussions_resolved), no closing keyword in the MR title/description or any commit message in the ' +
     'range, and an explicit full sha read from the MR itself — then un-drafts (if needed) and merges, all inside ' +
-    'one call. A HEAD PIPELINE IN A NON-TERMINAL STATUS IS WAITED ON, NEVER REFUSED ON SIGHT (agent-core Task ' +
-    '#634 — there is NO argument on this tool to skip or shorten this wait, deliberately): this call polls until ' +
-    'the pipeline reaches a terminal status, then continues evaluating the remaining legs; a TERMINAL, non-' +
-    'success status still refuses exactly as before (rule "pipeline"); if this call\'s own ceiling is reached ' +
-    'while the pipeline is still non-terminal, it returns a DISTINCT outcome (rule "pipeline-running", carrying ' +
-    'pipelineId/status/elapsedSeconds/pollCount/webUrl) meaning "still running, call mr_merge again" — never ' +
-    'collapsed into the terminal refusal. Repeat-calling mr_merge is the intended, normal way to drive this to ' +
-    'completion, not an error path. review::not-applicable is CHECKED, never taken on trust: when it is the label ' +
+    'one call. A HEAD PIPELINE IN A NON-TERMINAL, GENUINELY RUNNING/DELAYED STATUS IS WAITED ON, NEVER REFUSED ON ' +
+    'SIGHT (agent-core Task #634 — there is NO argument on this tool to skip or shorten this wait, deliberately): ' +
+    'this call polls until the pipeline reaches a terminal status, then continues evaluating the remaining legs; a ' +
+    'TERMINAL, non-success status still refuses exactly as before (rule "pipeline"); a pipeline sitting in ' +
+    '"manual"/"blocked" (agent-core Task #638) is NEVER waited on — those are terminal-for-waiting, since the ' +
+    'pipeline has finished everything it will ever do on its own: this call refuses IMMEDIATELY with a DISTINCT ' +
+    'rule, "pipeline-awaiting-action", naming the blocking job(s) and pointing at playing them (or declaring them ' +
+    'as this project\'s own barrier.jobs) — never "pipeline-running"/"call again", which would be the wrong ' +
+    'answer for a pipeline that will never move on its own; if this call\'s own ceiling is reached while the ' +
+    'pipeline is still GENUINELY non-terminal (running, or delayed — scheduled/waiting_for_resource), it returns ' +
+    'a DISTINCT outcome (rule "pipeline-running", carrying pipelineId/status/statusGroup/elapsedSeconds/' +
+    'pollCount/webUrl) meaning "still running, call mr_merge again" — never collapsed into the terminal refusal ' +
+    'and never confused with the awaiting-action refusal above (that one is immediate, never reached after a ' +
+    'timeout). Repeat-calling mr_merge is the intended, normal way to drive a genuinely running/delayed pipeline ' +
+    'to completion, not an error path. review::not-applicable is CHECKED, never taken on trust: when it is the label ' +
     'satisfying the leg, ' +
     'this call additionally refuses if the MR\'s own changed paths touch executable logic (tooling/, core/, ' +
     'stack/, bootstrap.sh) — a measurement-only MR legitimately carries only records produced by running existing ' +

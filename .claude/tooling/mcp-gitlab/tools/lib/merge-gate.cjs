@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
@@ -103,15 +103,55 @@ function evaluatePipelineExistsLeg(mr, mrIid) {
   return ok('pipeline', { pipeline });
 }
 
-function evaluatePipelineStatusLeg(pipeline, mrIid) {
-  if (pipeline.status !== 'success') {
-    return fail(
-      'pipeline',
-      `MR !${mrIid}'s head pipeline status is "${pipeline.status}", not "success".`,
-      { pipelineId: pipeline.id, status: pipeline.status },
-    );
+/**
+ * ONE shared refusal shape for the `awaiting-action` group (`manual`/
+ * `blocked`, agent-core Task #638, child of Issue #636) — built by BOTH the
+ * plain and the waiting pipeline-status legs below, never a second,
+ * independently-worded copy. Rule `"pipeline-awaiting-action"` — deliberately
+ * DISTINCT from both `"pipeline"` (terminal failure) and `"pipeline-running"`
+ * (still genuinely running/delayed, "call again"): a pipeline parked here has
+ * finished everything it will ever do on its own, so "call again" is the
+ * wrong answer, and it is not a failure either. `waitingJobs` is `null` when
+ * the extra jobs read failed or could not be attempted — the reason text
+ * degrades gracefully rather than claiming a job list it does not have.
+ */
+function awaitingActionFail(mrIid, pipelineId, status, waitingJobs) {
+  const jobsText =
+    Array.isArray(waitingJobs) && waitingJobs.length > 0
+      ? `job(s) ${waitingJobs.map((j) => JSON.stringify(j.name)).join(', ')}`
+      : 'one or more jobs (could not be enumerated)';
+  return fail(
+    'pipeline-awaiting-action',
+    `MR !${mrIid}'s head pipeline #${pipelineId} is "${status}" — awaiting a deliberate action, not "still ` +
+      `running": play the blocking ${jobsText}, or declare them in this project's own barrier.jobs config, ` +
+      'before calling mr_merge again.',
+    { pipelineId, status, waitingJobs },
+  );
+}
+
+/**
+ * `mr_merge_checks`'s OWN plain/synchronous sibling of the ordinary pipeline
+ * leg — never waits (agent-core Task #634's own §5), but DOES make one
+ * extra read (agent-core Task #638) when the pipeline is sitting in the
+ * `awaiting-action` group (`manual`/`blocked`): the same job list the
+ * waiting variant below fetches, so a dry run reports the SAME blocking
+ * job(s) a real `mr_merge` call would refuse on, never merely "manual".
+ */
+async function evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid }) {
+  const status = pipeline.status;
+  const group = pipelinePoll.classifyPipelineStatus(status);
+  if (group === 'success') {
+    return ok('pipeline', { pipelineId: pipeline.id, status });
   }
-  return ok('pipeline', { pipelineId: pipeline.id, status: pipeline.status });
+  if (group === 'awaiting-action') {
+    const waitingJobs = await pipelinePoll.fetchAwaitingActionJobs({ client, projectId, pipelineId: pipeline.id });
+    return awaitingActionFail(mrIid, pipeline.id, status, waitingJobs);
+  }
+  return fail(
+    'pipeline',
+    `MR !${mrIid}'s head pipeline status is "${status}", not "success".`,
+    { pipelineId: pipeline.id, status },
+  );
 }
 
 /**
@@ -129,23 +169,35 @@ function evaluatePipelineStatusLeg(pipeline, mrIid) {
  * declared-barrier-jobs leg below, so the two legs draw on one call-wide
  * budget rather than each getting a fresh allowance).
  *
- * THREE OUTCOMES, the THIRD NEVER COLLAPSED INTO THE SECOND (this Task's
- * own §3): terminal `success` -> `ok`; terminal, not `success` -> `fail`
- * with rule `"pipeline"`, message and shape byte-for-byte what
- * `evaluatePipelineStatusLeg` above always produced (a repeat call against
- * a genuinely failed pipeline must refuse exactly as it always has); the
- * call's own ceiling reached while still non-terminal -> `fail` with a
- * DISTINCT rule, `"pipeline-running"`, carrying `elapsedSeconds`/
- * `pollCount`/`webUrl` alongside `pipelineId`/`status` — "still running,
- * here is the state, call `mr_merge` again", never "the wait failed".
+ * FOUR OUTCOMES now (agent-core Task #638 adds the third, never collapsed
+ * into the second or the fourth): terminal `success` -> `ok`; terminal,
+ * genuinely `failed`/`canceled`/`skipped` -> `fail` with rule `"pipeline"`,
+ * message and shape byte-for-byte what `evaluatePipelineStatusLeg` above
+ * always produced (a repeat call against a genuinely failed pipeline must
+ * refuse exactly as it always has); terminal-for-waiting but
+ * `manual`/`blocked` (the `awaiting-action` group) -> `fail` with the SAME
+ * DISTINCT rule `"pipeline-awaiting-action"` `evaluatePipelineStatusLeg`
+ * produces, via the shared `awaitingActionFail()` above — never
+ * `"pipeline-running"`, since a pipeline parked here will never move on its
+ * own; the call's own ceiling reached while still genuinely non-terminal
+ * (`running`/`delayed`) -> `fail` with rule `"pipeline-running"`, carrying
+ * `elapsedSeconds`/`pollCount`/`webUrl`/`statusGroup` alongside
+ * `pipelineId`/`status` — "still running, here is the state, call
+ * `mr_merge` again", never "the wait failed" and never confused with the
+ * `awaiting-action` refusal above (that one is immediate, never a timeout).
  */
 async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds }) {
   const status = pipeline.status;
-  if (status === pipelinePoll.TERMINAL_SUCCESS) {
+  const group = pipelinePoll.classifyPipelineStatus(status);
+  if (group === 'success') {
     return ok('pipeline', { pipelineId: pipeline.id, status });
   }
-  if (pipelinePoll.TERMINAL_NON_SUCCESS.has(status)) {
+  if (group === 'failed') {
     return fail('pipeline', `MR !${mrIid}'s head pipeline status is "${status}", not "success".`, { pipelineId: pipeline.id, status });
+  }
+  if (group === 'awaiting-action') {
+    const waitingJobs = await pipelinePoll.fetchAwaitingActionJobs({ client, projectId, pipelineId: pipeline.id });
+    return awaitingActionFail(mrIid, pipeline.id, status, waitingJobs);
   }
 
   const waited = await pipelinePoll.waitForPipelineTerminal({
@@ -162,6 +214,9 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
       { pipelineId: waited.pipelineId, status: waited.status },
     );
   }
+  if (waited.outcome === 'awaiting-action') {
+    return awaitingActionFail(mrIid, waited.pipelineId, waited.status, waited.waitingJobs);
+  }
   // waited.outcome === 'timeout' — not a failure, not yet a pass.
   return fail(
     'pipeline-running',
@@ -170,6 +225,7 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
     {
       pipelineId: waited.pipelineId,
       status: waited.status,
+      statusGroup: waited.statusGroup,
       elapsedSeconds: waited.elapsedSeconds,
       pollCount: waited.pollCount,
       webUrl: waited.webUrl,

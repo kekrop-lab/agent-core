@@ -67,6 +67,11 @@ change that may require a decision on your part:
   `.claude/project_params.md`, CI hooks, CI variables, or other project-owned settings — never by
   hand-editing the vendored `.claude/` files themselves.
 
+**Read the note text from Step A's own output above (or follow a version's link) — the bump-MR's own
+description never carries it.** The description opened alongside the sync carries only a link per
+in-range version (or the OMITTED placeholder), never the note text itself; do not expect to find it
+there when you look at the MR in GitLab.
+
 If you see an adoption note that you **do not want to accept**, **stop here and abort this command** —
 do not proceed to Step C. The sync commit has already landed on the `chore/agent-core-<tag>` branch, but
 the bump-MR is not yet merged, so the default branch is unaffected. You can review the commit and make

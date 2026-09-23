@@ -14,6 +14,22 @@
 # here is added to .claude/instructions.yml and the drift manifest does not
 # grow.
 #
+# Also covers extract_adoption_versions()/build_adoption_section() in the
+# same script (Task #641, parent #639) — the bump-MR description composition
+# that stopped splicing an adoption note's own TEXT into the description
+# (where a closing-keyword phrase like "closes #615" would target the
+# CONSUMER's own tracker) in favor of one link per in-range version, at that
+# version's own tag, in the agent-core source repository. Extracted by the
+# same sed-range technique as discover_layers() above, for the same reason:
+# a change to the real functions is picked up here automatically, never a
+# hand-copied second implementation that could silently drift from the real
+# one. This is now the ONE case in this file that needs `node` (to run the
+# SAME closing-keyword check `mr_create`/`mr_update` use,
+# tooling/mcp-gitlab/tools/lib/closing-keywords.cjs — see the CI-wiring
+# comment in .gitlab-ci.yml for the "No Node" claim this adds an exception
+# to, updated in the same commit) — the discover_layers() cases above still
+# need none of it.
+#
 # Unlike the sibling files, this one is bash, not POSIX sh: the function
 # under test lives inside tooling/sync-instructions.sh, whose own shebang is
 # `#!/usr/bin/env bash` and whose body uses `local` — sourcing its extracted
@@ -96,6 +112,35 @@ command -v discover_layers >/dev/null 2>&1 || {
   exit 1
 }
 
+# --- extract the REAL extract_adoption_versions()/build_adoption_section() -
+# out of the real script (Task #641) — same sed-range technique as
+# discover_layers() above. build_adoption_section() calls
+# extract_adoption_versions() internally, so both are extracted and sourced
+# together; sourcing build_adoption_section() alone would leave it calling an
+# undefined function the moment it is invoked below.
+ADOPTION_FUNC_SRC="$(sed -n '/^extract_adoption_versions() {$/,/^}$/p; /^build_adoption_section() {$/,/^}$/p' "$SYNC_SCRIPT")"
+[ -n "$ADOPTION_FUNC_SRC" ] || {
+  echo "ERROR: could not extract extract_adoption_versions()/build_adoption_section() from $SYNC_SCRIPT —" >&2
+  echo "       have they been renamed or reshaped in a way this extraction no longer matches?" >&2
+  exit 1
+}
+ADOPTION_FUNC_FILE="$WORK_DIR/adoption-section.extracted.sh"
+printf '%s\n' "$ADOPTION_FUNC_SRC" > "$ADOPTION_FUNC_FILE"
+# shellcheck disable=SC1090
+. "$ADOPTION_FUNC_FILE"
+command -v extract_adoption_versions >/dev/null 2>&1 || {
+  echo "ERROR: sourcing the extracted text did not define extract_adoption_versions()" >&2
+  exit 1
+}
+command -v build_adoption_section >/dev/null 2>&1 || {
+  echo "ERROR: sourcing the extracted text did not define build_adoption_section()" >&2
+  exit 1
+}
+
+command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH (needed for the closing-keyword check below)" >&2; exit 1; }
+CLOSING_KEYWORDS_LIB="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/closing-keywords.cjs"
+[ -f "$CLOSING_KEYWORDS_LIB" ] || { echo "ERROR: shared lib not found at $CLOSING_KEYWORDS_LIB" >&2; exit 1; }
+
 # The literal, human-maintained answer to "what is a genuine layer today" —
 # deliberately NOT derived from discover_layers()'s own output. Space
 # separated for cheap membership tests below.
@@ -172,6 +217,81 @@ assert_flags_unclassified() {
 FAIL [$label]: expected '$expect' to be reported as unclassified, oracle found: [$unclassified]"
 }
 
+# assert_contains/assert_not_contains <label> <needle> <haystack> — plain
+# substring checks, same FAIL_COUNT/FAILURES accumulator as the assert_*
+# helpers above. Added for the adoption-notes composition cases below.
+assert_contains() {
+  local label="$1" needle="$2" haystack="$3"
+  case "$haystack" in
+    *"$needle"*) return 0 ;;
+  esac
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [$label]: expected output to contain \"$needle\" — got:
+$haystack"
+}
+
+assert_not_contains() {
+  local label="$1" needle="$2" haystack="$3"
+  case "$haystack" in
+    *"$needle"*)
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+      FAILURES="$FAILURES
+FAIL [$label]: expected output NOT to contain \"$needle\" — got:
+$haystack"
+      ;;
+  esac
+}
+
+# closing_keyword_hit <description> — prints "ok" when $description passes
+# the SAME closing-keyword check mr_create/mr_update use
+# (tools/lib/closing-keywords.cjs's checkClosingKeywords()), or "hit: <line>"
+# naming the offending line otherwise — never a second, hand-rolled regex
+# here that could silently drift from the real gate. $description is written
+# to a scratch file rather than passed on argv/env: it is multi-line, and a
+# file sidesteps that class of shell-quoting trap outright rather than
+# relying on this call never needing it on this particular runner.
+closing_keyword_hit() {
+  local description="$1" desc_file
+  desc_file="$WORK_DIR/description-check.txt"
+  printf '%s' "$description" > "$desc_file"
+  DESC_FILE="$desc_file" CK_LIB="$CLOSING_KEYWORDS_LIB" node -e '
+    const fs = require("fs");
+    const ck = require(process.env.CK_LIB);
+    const description = fs.readFileSync(process.env.DESC_FILE, "utf8");
+    const result = ck.checkClosingKeywords({
+      title: "chore: sync agent-core instructions to v2.7.0",
+      description,
+    });
+    process.stdout.write(result.ok ? "ok" : "hit: " + result.line);
+  '
+}
+
+# assert_closing_keyword_clean/assert_closing_keyword_hit <label> <description>
+# Thin wrappers around closing_keyword_hit() above.
+assert_closing_keyword_clean() {
+  local label="$1" description="$2" result
+  result="$(closing_keyword_hit "$description")"
+  [ "$result" = "ok" ] && return 0
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [$label]: expected the description to pass the closing-keyword check, got: $result"
+}
+
+# Proves a fixture is actually dangerous under the OLD (pre-#641) composition
+# — never merely assumed. See the mutation-check case below for what this is
+# used against.
+assert_closing_keyword_hit() {
+  local label="$1" description="$2" result
+  result="$(closing_keyword_hit "$description")"
+  case "$result" in
+    hit:*) return 0 ;;
+  esac
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [$label]: expected the description to trip the closing-keyword check (proving the fixture is realistic), got: $result"
+}
+
 # --- Fixture cases: prove both directions -----------------------------------
 
 # A fully classified tree: everything either excluded by the real `case` or
@@ -212,6 +332,94 @@ done < <(git -C "$REPO_ROOT" ls-tree -d --name-only -r HEAD)
 
 assert_clean "this repository's own tracked tree at HEAD" "$TRACKED_DIR"
 
+# --- Adoption-notes composition: extract_adoption_versions()/build_adoption_section() ---
+# (Task #641, parent #639) Fixture ADOPTION_BLOCK matching apply.sh's own
+# collect_adoption_notes() output shape exactly (its own construction:
+# `echo "**Adoption notes -- $version** (\`adoption/$version.md\`)"`) — two
+# in-range versions, one of them phrased with a genuine GitLab
+# closing-keyword reference ("closes Issue #615"), the live shape that
+# caused this Task (v2.5.2's own adoption note, consumer bump-MR !126).
+FIXTURE_SOURCE_URL="https://example.invalid/lab/agent-core-instructions.git"
+FIXTURE_ADOPTION_BLOCK="
+---
+
+**Adoption notes -- v2.6.0** (\`adoption/v2.6.0.md\`)
+
+Some unrelated adoption text for v2.6.0.
+
+---
+
+**Adoption notes -- v2.7.0** (\`adoption/v2.7.0.md\`)
+
+This release closes Issue #615: a fixture note phrased exactly like the live
+incident this Task exists to fix.
+"
+
+# extract_adoption_versions(): both versions found, oldest first.
+ADOPTION_VERSIONS="$(extract_adoption_versions "$FIXTURE_ADOPTION_BLOCK")"
+EXPECTED_ADOPTION_VERSIONS="v2.6.0
+v2.7.0"
+if [ "$ADOPTION_VERSIONS" != "$EXPECTED_ADOPTION_VERSIONS" ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [extract_adoption_versions on fixture]: expected:
+$EXPECTED_ADOPTION_VERSIONS
+got:
+$ADOPTION_VERSIONS"
+fi
+
+# Mutation check, inlined into the automated suite rather than only a
+# by-hand step: the RAW block — the pre-#641 composition, splicing apply.sh's
+# own ADOPTION_BLOCK verbatim under "## Adoption notes for this sync" — MUST
+# trip the closing-keyword check. This proves the fixture is realistic (it
+# would have failed under the composition this Task replaces), not merely
+# that the new code path happens to look clean against a fixture that was
+# never actually dangerous.
+RAW_SPLICE_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' \
+  "Automated sync from agent-core, opened by the sync-instructions CI job." \
+  "$FIXTURE_ADOPTION_BLOCK")"
+assert_closing_keyword_hit "pre-#641 verbatim splice (mutation-check fixture)" "$RAW_SPLICE_DESC"
+
+# build_adoption_section(): the actual composition — no note text, one link
+# per in-range version at its own tag, and the resulting full description
+# passes the same closing-keyword check the mutation-check fixture above
+# just proved would otherwise fail.
+ADOPTION_SECTION="$(build_adoption_section "$FIXTURE_ADOPTION_BLOCK" "$FIXTURE_SOURCE_URL")"
+
+assert_not_contains "composed section carries no closing-keyword note text" "closes Issue #615" "$ADOPTION_SECTION"
+assert_not_contains "composed section carries no unrelated note text either" "Some unrelated adoption text" "$ADOPTION_SECTION"
+assert_contains "composed section links v2.6.0 at its own tag" \
+  "https://example.invalid/lab/agent-core-instructions/-/blob/v2.6.0/adoption/v2.6.0.md" "$ADOPTION_SECTION"
+assert_contains "composed section links v2.7.0 at its own tag" \
+  "https://example.invalid/lab/agent-core-instructions/-/blob/v2.7.0/adoption/v2.7.0.md" "$ADOPTION_SECTION"
+
+COMPOSED_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' \
+  "Automated sync from agent-core, opened by the sync-instructions CI job." \
+  "$ADOPTION_SECTION")"
+assert_closing_keyword_clean "composed description (build_adoption_section output)" "$COMPOSED_DESC"
+
+# Degenerate cases: apply.sh's own short informational text (never a note's
+# own body) is spliced through UNCHANGED — no version header, so no link
+# section, just the placeholder line itself, still visible.
+OMITTED_BLOCK="
+Adoption notes for (v2.5.0, v2.7.0] OMITTED: adoption/v2.7.0.md contains a
+line identical to the adoption-notes delimiter. The sync commit itself is
+unaffected; see the sync log for detail.
+"
+OMITTED_SECTION="$(build_adoption_section "$OMITTED_BLOCK" "$FIXTURE_SOURCE_URL")"
+assert_contains "OMITTED placeholder stays visible, unmodified" "OMITTED: adoption/v2.7.0.md" "$OMITTED_SECTION"
+if [ -n "$(extract_adoption_versions "$OMITTED_BLOCK")" ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [OMITTED block has no version header]: extract_adoption_versions() found one anyway"
+fi
+
+NO_NOTES_BLOCK="
+No adoption notes in (v2.5.0, v2.7.0].
+"
+NO_NOTES_SECTION="$(build_adoption_section "$NO_NOTES_BLOCK" "$FIXTURE_SOURCE_URL")"
+assert_contains "no-notes placeholder stays visible, unmodified" "No adoption notes in (v2.5.0, v2.7.0]." "$NO_NOTES_SECTION"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -219,4 +427,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all sync-instructions-layers table-driven cases passed (discover_layers() vs. exclusion case + literal genuine-layer set)"
+echo "OK: all sync-instructions-layers table-driven cases passed (discover_layers() vs. exclusion case + literal genuine-layer set, extract_adoption_versions()/build_adoption_section() vs. the closing-keyword gate)"

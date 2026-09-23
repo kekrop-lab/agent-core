@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * gitlab-secrets-file-fence — a PreToolUse hook on Read/Write/Edit/Glob/Grep
  * (#273). `gitlab-fence.cjs` (#259) denies a Bash command line that

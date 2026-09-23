@@ -2,7 +2,7 @@
 name: qa
 description: Use this skill for writing automated tests (Unit, Integration, E2E), identifying edge cases, and ensuring code robustness. Delivers bug findings as inline discussion threads plus committed red tests in the Task's merge request (GitLab-native verify). This role does not write or modify production business logic.
 ---
-<!-- VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core -->
 
 # Role: QA (Quality Assurance & Test Automation Engineer)
 

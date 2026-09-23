@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/pipeline-poll.cjs — the ONE pipeline-polling primitive this
  * server is built from (agent-core Task #634, child of Issue #632).
@@ -38,6 +38,7 @@
 'use strict';
 
 const ctxLib = require('../../context.cjs');
+const { restPaginated } = require('../../gitlab.cjs');
 
 // Measured harness ceiling (see this file's own header / tools/pipeline-wait.cjs
 // for the measurement) — the single source every caller in this server reads
@@ -47,8 +48,53 @@ const DEFAULT_TIMEOUT_SECONDS = 45;
 const DEFAULT_POLL_INTERVAL_SECONDS = 5;
 const MIN_POLL_INTERVAL_SECONDS = 1;
 
+/*
+ * The ONE status classification (agent-core Task #638, child of Issue #636)
+ * — replaces the old TERMINAL_SUCCESS/TERMINAL_NON_SUCCESS pair as the only
+ * source of truth for "what does a GitLab pipeline status mean for a
+ * caller deciding whether to keep waiting". Five groups, every GitLab
+ * pipeline status (present or future/unknown) lands in exactly one:
+ *   - "success"        — success.
+ *   - "failed"         — failed, canceled, skipped.
+ *   - "awaiting-action" — manual, blocked: TERMINAL for waiting purposes —
+ *     the pipeline has finished everything it will ever do on its own and
+ *     is parked awaiting a deliberate human act (playing a manual job,
+ *     unblocking it). Waiting further on it is never correct — the poll
+ *     loop below stops immediately, exactly like a genuine success/failure.
+ *   - "delayed"        — scheduled, waiting_for_resource: NOT terminal — a
+ *     caller still waits on these exactly like "running" for now, but the
+ *     group is reported on every outcome so different handling can be
+ *     added later in this one place, without touching every caller.
+ *   - "running"        — every other status, INCLUDING an unrecognized
+ *     future one — an unknown status must never be classified as terminal.
+ *
+ * Kept byte-for-byte in sync with `tooling/pipeline-wait.sh`'s own marker
+ * line below (the bash script cannot `require()` this file, so it keeps its
+ * own copy of the same lists) — mechanically cross-checked by
+ * `tests/pipeline-wait.test.sh`, never merely asserted to match by comment
+ * alone:
+ * STATUS-GROUPS: success=success failed=failed,canceled,skipped awaiting-action=manual,blocked delayed=scheduled,waiting_for_resource
+ */
+const STATUS_GROUPS = {
+  success: ['success'],
+  failed: ['failed', 'canceled', 'skipped'],
+  'awaiting-action': ['manual', 'blocked'],
+  delayed: ['scheduled', 'waiting_for_resource'],
+};
+
+/** Classifies one GitLab pipeline status string into one of the five groups above. An unrecognized status is always "running" — never treated as terminal. */
+function classifyPipelineStatus(status) {
+  for (const group of Object.keys(STATUS_GROUPS)) {
+    if (STATUS_GROUPS[group].indexOf(status) !== -1) return group;
+  }
+  return 'running';
+}
+
+// Kept for any caller still importing the old names directly — both are
+// derived from the single classification above, never a second, drifting
+// copy of the same two lists.
 const TERMINAL_SUCCESS = 'success';
-const TERMINAL_NON_SUCCESS = new Set(['failed', 'canceled', 'skipped']);
+const TERMINAL_NON_SUCCESS = new Set(STATUS_GROUPS.failed);
 
 /**
  * `mr_merge`'s own wait budget — deliberately NOT reachable from this
@@ -126,12 +172,43 @@ function resolveHeadPipelineId(mr) {
 }
 
 /**
+ * Best-effort: lists a pipeline's own jobs and names the ones sitting in an
+ * "awaiting-action" status (`manual`/`blocked`) — what a caller actually
+ * needs to know to act ("play job X"), never merely "something is manual".
+ * A read failure (network, permissions, an unparseable body) NEVER turns the
+ * caller's own "awaiting-action" outcome into an error — it returns `null`
+ * (distinct from `[]`, which means "read succeeded, nothing is actually
+ * manual/blocked right now" — e.g. a race where the job was just played)
+ * and the caller reports the outcome without a job list rather than
+ * refusing outright (agent-core Task #638's own §2).
+ */
+async function fetchAwaitingActionJobs({ client, projectId, pipelineId }) {
+  try {
+    const jobs = await restPaginated(client, ctxLib.projectPath(projectId, `/pipelines/${pipelineId}/jobs`));
+    return (Array.isArray(jobs) ? jobs : [])
+      .filter((j) => j && (j.status === 'manual' || j.status === 'blocked'))
+      .map((j) => ({ name: j.name, id: j.id, status: j.status, webUrl: j.web_url }));
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
  * Waits for ONE pipeline to reach a terminal status, or until `deadlineMs`
  * (an ABSOLUTE timestamp — see this file's own header). Mirrors
- * `tooling/pipeline-wait.sh`'s own tested semantics: terminal statuses
- * `success`/`failed`/`canceled`/`skipped`; a `"timeout"` outcome is its own
- * distinct fact, never folded into `"non-success"` — "still not known" and
- * "known and bad" are different answers about the world.
+ * `tooling/pipeline-wait.sh`'s own tested semantics via the SAME five-group
+ * classification above: `success` -> outcome `"success"`; the `failed`
+ * group -> outcome `"non-success"`; the `awaiting-action` group (`manual`/
+ * `blocked`) -> outcome `"awaiting-action"`, TERMINAL for waiting purposes
+ * (the loop stops immediately, never treated as "still running") and
+ * carrying `waitingJobs` (see `fetchAwaitingActionJobs` above — `null` when
+ * that extra read failed, an array otherwise); the `delayed` group
+ * (`scheduled`/`waiting_for_resource`) is NOT terminal — waited on exactly
+ * like `running` for now, but visible via `statusGroup`. A `"timeout"`
+ * outcome is its own distinct fact, never folded into `"non-success"` —
+ * "still not known" and "known and bad" are different answers about the
+ * world — and, agent-core Task #638, ALSO carries `statusGroup` (so a
+ * caller can see "timed out while delayed" vs. "timed out while running").
  */
 async function waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds }) {
   const { pollCount, elapsedSeconds, timedOut, snapshot } = await pollWithDeadline({
@@ -141,14 +218,36 @@ async function waitForPipelineTerminal({ client, projectId, pipelineId, deadline
       const res = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}`) });
       const p = res.json || {};
       const status = p.status;
-      const terminal = status === TERMINAL_SUCCESS || TERMINAL_NON_SUCCESS.has(status);
-      return { terminal, status, webUrl: p.web_url };
+      const group = classifyPipelineStatus(status);
+      const terminal = group === 'success' || group === 'failed' || group === 'awaiting-action';
+      return { terminal, status, group, webUrl: p.web_url };
     },
   });
+
+  let outcome;
+  if (timedOut) {
+    outcome = 'timeout';
+  } else if (snapshot.group === 'success') {
+    outcome = 'success';
+  } else if (snapshot.group === 'failed') {
+    outcome = 'non-success';
+  } else {
+    // snapshot.group === 'awaiting-action' — the only remaining terminal
+    // group; 'delayed'/'running' never reach here with terminal:true.
+    outcome = 'awaiting-action';
+  }
+
+  let waitingJobs = null;
+  if (outcome === 'awaiting-action') {
+    waitingJobs = await fetchAwaitingActionJobs({ client, projectId, pipelineId });
+  }
+
   return {
     pipelineId,
     status: snapshot.status,
-    outcome: timedOut ? 'timeout' : (snapshot.status === TERMINAL_SUCCESS ? 'success' : 'non-success'),
+    statusGroup: snapshot.group,
+    outcome,
+    waitingJobs,
     elapsedSeconds,
     pollCount,
     webUrl: snapshot.webUrl,
@@ -162,9 +261,12 @@ module.exports = {
   MIN_POLL_INTERVAL_SECONDS,
   TERMINAL_SUCCESS,
   TERMINAL_NON_SUCCESS,
+  STATUS_GROUPS,
+  classifyPipelineStatus,
   MR_MERGE_WAIT_BUDGET,
   sleep,
   pollWithDeadline,
   resolveHeadPipelineId,
+  fetchAwaitingActionJobs,
   waitForPipelineTerminal,
 };

@@ -39,6 +39,17 @@
 #      removes let the non-description field through unverified); a clean
 #      combined update still succeeds, proving the two refusals are a real
 #      fence rather than a permanently broken combined path.
+#  4c. mr_update (#642, fixing #640): draft-state PRESERVATION, read from the
+#      MR as it stood before the write, never forced into "always draft" —
+#      a non-draft MR's description-only update succeeds and stays
+#      non-draft (the !126 reproduction: the pre-fix code reported this as
+#      REFUSED even though the write landed); a non-draft MR's title update
+#      is sent to the stub WITHOUT a "Draft: " prefix and the MR stays
+#      non-draft; a draft MR's title update still gets the prefix applied,
+#      unchanged from before; and when the stub itself flips the MR's draft
+#      state as a side effect of the PUT, the result says the write WAS
+#      applied and names both the before/after draft states — the word
+#      "refused" never appears in that result.
 #   5. mr_thread_create: a positioned thread whose stub response type is
 #      "DiffNote" succeeds; a positioned thread against a stub that
 #      (mis)behaves like the known failure mode and returns type:null FAILS
@@ -150,6 +161,11 @@ const PROJECT_ID = 1;
 // 'position[...]=...' ... silently posts a plain, unpositioned note"), the
 // one mr_thread_create exists to close.
 const DROP_ANCHOR_MR_IID = 999;
+// An MR seeded directly as non-draft (#642, fixing #640) — the shape of
+// every chore/agent-core-vX.Y.Z bump-MR sync-instructions.sh opens, which is
+// never a draft to begin with. mr_create always forces a draft (case 1), so
+// this is the only way this suite gets a genuine non-draft MR to update.
+const NON_DRAFT_MR_IID = 997;
 
 let nextIid = 100;
 let nextDiscussionId = 1;
@@ -167,6 +183,12 @@ const discussionsByMr = new Map(); // iid -> array of discussion objects
 let lastPutMrIid = null;
 let mangleNextMrTitleRefetch = false;
 let mangleNextMrDescriptionRefetch = false;
+// #642: models a GitLab response that flips the MR's own draft state as a
+// side effect of the very PUT this call sent — irrespective of what the PUT
+// itself asked for. Applies to exactly the next PUT, on whichever iid it
+// targets, then resets itself (same one-shot shape as the mangle toggles
+// above).
+let forceDraftFlipOnNextPut = false;
 
 function draftFromTitle(title) {
   return /^draft:|^wip:/i.test(String(title || '').trim());
@@ -274,6 +296,10 @@ const server = http.createServer((req, res) => {
         }
         if (parsed.description !== undefined) mr.description = parsed.description;
         if (parsed.remove_source_branch !== undefined) mr.remove_source_branch = parsed.remove_source_branch;
+        if (forceDraftFlipOnNextPut) {
+          mr.draft = !mr.draft;
+          forceDraftFlipOnNextPut = false;
+        }
         lastPutMrIid = iid;
         return json(200, mr);
       }
@@ -401,6 +427,25 @@ async function main() {
     web_url: 'http://127.0.0.1/mr/' + DROP_ANCHOR_MR_IID,
   });
   discussionsByMr.set(DROP_ANCHOR_MR_IID, []);
+
+  // Seed a genuine non-draft MR directly on the stub (#642) — the shape of
+  // a chore/agent-core-vX.Y.Z bump-MR, never opened through mr_create
+  // (which always forces draft, case 1 below).
+  mrs.set(NON_DRAFT_MR_IID, {
+    id: NON_DRAFT_MR_IID,
+    iid: NON_DRAFT_MR_IID,
+    title: 'Re-vendor .claude/ from the public mirror at v1.0.0',
+    description: 'n/a',
+    source_branch: 'chore/agent-core-v1.0.0',
+    target_branch: 'master',
+    state: 'opened',
+    draft: false,
+    remove_source_branch: false,
+    diff_refs: { base_sha: 'base-sha-1', head_sha: 'head-sha-1', start_sha: 'start-sha-1' },
+    blocking_discussions_resolved: true,
+    web_url: 'http://127.0.0.1/mr/' + NON_DRAFT_MR_IID,
+  });
+  discussionsByMr.set(NON_DRAFT_MR_IID, []);
 
   // =====================================================================
   // Case 1: draft enforced even when the caller asks otherwise.
@@ -610,6 +655,89 @@ async function main() {
     'update-combined-description-persisted',
     mrs.get(mrIid).description.indexOf('Combined update description C.') !== -1,
     mrs.get(mrIid).description,
+  );
+
+  // =====================================================================
+  // Case 4c (#642, fixing #640): draft-state PRESERVATION.
+  // =====================================================================
+
+  // (i) non-draft MR + description-only update -> OK, stays non-draft. The
+  // !126 reproduction: the pre-fix code reported this as REFUSED
+  // ("no longer a draft") even though the write landed.
+  const nonDraftDescRes = await mrUpdate.handler(
+    Object.assign({}, base, {
+      mrIid: NON_DRAFT_MR_IID,
+      description: { why: 'Non-draft description update (#640 repro).' },
+    }),
+  );
+  assertTrue('update-non-draft-description-ok', nonDraftDescRes.isError === false, JSON.stringify(nonDraftDescRes));
+  assertTrue(
+    'update-non-draft-description-persisted',
+    mrs.get(NON_DRAFT_MR_IID).description.indexOf('Non-draft description update (#640 repro).') !== -1,
+    'stub description after update: ' + mrs.get(NON_DRAFT_MR_IID).description,
+  );
+  assertTrue(
+    'update-non-draft-stays-non-draft',
+    mrs.get(NON_DRAFT_MR_IID).draft === false,
+    'draft flipped by a description-only update on a non-draft MR: ' + mrs.get(NON_DRAFT_MR_IID).draft,
+  );
+
+  // (ii) non-draft MR + title update -> the PUT carries the title WITHOUT a
+  // "Draft: " prefix, and the MR stays non-draft.
+  const nonDraftTitleRes = await mrUpdate.handler(
+    Object.assign({}, base, { mrIid: NON_DRAFT_MR_IID, title: 'Bump agent-core to v1.1.0' }),
+  );
+  assertTrue('update-non-draft-title-ok', nonDraftTitleRes.isError === false, JSON.stringify(nonDraftTitleRes));
+  assertTrue(
+    'update-non-draft-title-no-prefix',
+    mrs.get(NON_DRAFT_MR_IID).title === 'Bump agent-core to v1.1.0',
+    'stub title after update: ' + mrs.get(NON_DRAFT_MR_IID).title,
+  );
+  assertTrue(
+    'update-non-draft-title-stays-non-draft',
+    mrs.get(NON_DRAFT_MR_IID).draft === false,
+    'a title update with no Draft: prefix flipped draft to: ' + mrs.get(NON_DRAFT_MR_IID).draft,
+  );
+
+  // (iii) draft MR + title update -> the prefix is still applied, unchanged
+  // from before this Task (also proven above by case 4b's own
+  // "update-combined-title-persisted"; re-asserted here as its own
+  // dedicated, easy-to-find case per #642's "Done when" list).
+  const draftTitleRes = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Draft-preservation title check' }));
+  assertTrue('update-draft-title-ok', draftTitleRes.isError === false, JSON.stringify(draftTitleRes));
+  assertTrue(
+    'update-draft-title-prefix-applied',
+    mrs.get(mrIid).title === 'Draft: Draft-preservation title check',
+    'stub title after update: ' + mrs.get(mrIid).title,
+  );
+  assertTrue('update-draft-stays-draft', mrs.get(mrIid).draft === true, 'stub draft flag after update: ' + mrs.get(mrIid).draft);
+
+  // (iv) the fake server flips draft state on PUT (a description-only
+  // update on the non-draft MR, so nothing mr_update itself sent could
+  // explain the flip) -> the result says the write WAS applied and names
+  // both the before/after draft states, and never uses the word "refused".
+  forceDraftFlipOnNextPut = true;
+  const draftFlipRes = await mrUpdate.handler(
+    Object.assign({}, base, {
+      mrIid: NON_DRAFT_MR_IID,
+      description: { why: 'This update triggers a server-side draft flip.' },
+    }),
+  );
+  assertTrue('update-draft-flip-is-error', draftFlipRes.isError === true, JSON.stringify(draftFlipRes));
+  assertTrue(
+    'update-draft-flip-never-says-refused',
+    !/refused/i.test(draftFlipRes.content[0].text),
+    draftFlipRes.content[0].text,
+  );
+  assertTrue(
+    'update-draft-flip-names-both-states',
+    /was draft: false/i.test(draftFlipRes.content[0].text) && /now draft: true/i.test(draftFlipRes.content[0].text),
+    draftFlipRes.content[0].text,
+  );
+  assertTrue(
+    'update-draft-flip-write-applied',
+    mrs.get(NON_DRAFT_MR_IID).description.indexOf('This update triggers a server-side draft flip.') !== -1,
+    'stub description after the flip case: ' + mrs.get(NON_DRAFT_MR_IID).description,
   );
 
   // =====================================================================
@@ -898,8 +1026,10 @@ async function main() {
     return;
   }
   process.stdout.write(
-    'OK: all mcp-gitlab-mr.test.sh cases passed (draft-enforced-regardless, closing-keyword refusal at ' +
-      'create+update, branch-naming validation, positioned-thread DiffNote assertion + dropped-anchor ' +
+    'OK: all mcp-gitlab-mr.test.sh cases passed (draft-enforced-regardless-at-create, closing-keyword refusal at ' +
+      'create+update, branch-naming validation, mr_update draft-state preservation on both a non-draft and a ' +
+      'draft MR (title and description alike) plus honest not-refused reporting of a server-side draft flip, ' +
+      'positioned-thread DiffNote assertion + dropped-anchor ' +
       'failure, unpositioned thread success, reply never asserting DiffNote, thread resolve, truthful ' +
       'unresolved-discussion count vs. misleading blocking_discussions_resolved, mr_get/mr_list smoke, ' +
       'closing-keywords.cjs fails closed on an absent/unreadable-or-empty/reshaped-KEYWORD_RE/reshaped-REF_RE/ ' +

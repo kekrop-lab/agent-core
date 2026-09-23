@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.6.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
  * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate
@@ -93,7 +93,10 @@ module.exports = {
     'evaluator, tools/lib/merge-gate.cjs — never a second, independently-written copy) and reports pass / fail / ' +
     'not-applicable for EACH ONE, rather than refusing on the first failure. Merges nothing, un-drafts nothing, ' +
     'adds no label, plays no CI job, posts no MR thread — a still-unplayed declared barrier job is reported as ' +
-    'such, never played. Legs covered: MR state/draft, head pipeline status, the declared-barrier-jobs leg (#624, ' +
+    'such, never played; NEVER WAITS on a running/delayed head pipeline either (agent-core Task #634\'s own §5), ' +
+    'though it does make one extra, non-mutating read to name the blocking job(s) when the head pipeline itself ' +
+    'sits in GitLab\'s "manual"/"blocked" status (agent-core Task #638) — reported "fail" with rule ' +
+    '"pipeline-awaiting-action", the same distinct rule mr_merge itself refuses on. Legs covered: MR state/draft, head pipeline status, the declared-barrier-jobs leg (#624, ' +
     'when this project\'s config declares one), approval (review::approved / review::not-applicable) and ' +
     'qa::passed (when requireQaPassed:true) — both under rule "approval", matching mr_merge\'s own combined check ' +
     '— the review::not-applicable diff check, unresolved-thread count (COUNTED, never ' +
@@ -147,7 +150,7 @@ module.exports = {
       const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
       const pipeline = pipelineExistsResult.ok ? pipelineExistsResult.pipeline : null;
       const pipelineLegResult = pipelineExistsResult.ok
-        ? mergeGate.evaluatePipelineStatusLeg(pipeline, a.mrIid)
+        ? await mergeGate.evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid: a.mrIid })
         : pipelineExistsResult;
       legs.push(toLegEntry('pipeline', pipelineLegResult));
 
