@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -50,10 +50,16 @@
 # is not asked about it on every sync forever. Printed between
 # NEW_LAYERS_BEGIN_MARKER/NEW_LAYERS_END_MARKER, the same delimiter idiom
 # apply.sh's own adoption notes use (see below) — silent (not even the
-# markers) when there is nothing new-in-range to report — and, exactly like
-# the adoption-notes block, spliced into the bump-MR description so the CI
-# button's reader sees it without having to read the job log, in addition to
-# being visible in this script's own stdout for the local slash-command path.
+# markers) when there is nothing new-in-range to report — and spliced
+# VERBATIM into the bump-MR description so the CI button's reader sees it
+# without having to read the job log, in addition to being visible in this
+# script's own stdout for the local slash-command path. **Unlike** the
+# adoption-notes block below, which — since Task #641 — is never spliced
+# verbatim into the description at all (see build_adoption_section() further
+# down for why): this block's own text is this script's OWN generated prose
+# (a layer name, a tag, a bootstrap.sh invocation), never a third party's
+# note body, so it carries none of the closing-keyword risk that changed the
+# adoption-notes side.
 # The printed adopt command is complete and copy-pasteable on its own: the
 # consumer's real `--target`/`--tag`/`--source-url` plus its FULL current
 # effective layer set with the new layer added — `--layers` is a set, not an
@@ -799,9 +805,11 @@ BEFORE_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || git rev-par
 
 # Captured (not just streamed) so the adoption-notes block apply.sh prints
 # between its own stable delimiters (see apply.sh's header, step 6) can be
-# scraped below and spliced into the bump-MR description — the only place a
-# CI-button run (no agent, no human, in the loop at sync time) surfaces it at
-# all. This still lands the same lines in this job's own log, just after
+# scraped below — this job's own log/stdout is still the one place a
+# CI-button run (no agent, no human, in the loop at sync time) surfaces the
+# full note TEXT, unchanged (see build_adoption_section() a few lines down
+# for what actually reaches the bump-MR description instead, since Task
+# #641). This still lands the same lines in this job's own log, just after
 # apply.sh finishes rather than streamed live. The marker strings are a
 # stable cross-file contract, not logic: the range/selection logic itself
 # lives once, in apply.sh, per the trampoline contract in its header.
@@ -815,11 +823,76 @@ BEFORE_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || git rev-par
 # header, step 5 vs step 6) — instead it prints a loud OMITTED placeholder
 # line between the real markers and returns 0. That placeholder is itself
 # ordinary marker-safe content, so this awk scrapes it like any other note
-# text: it lands verbatim under "## Adoption notes for this sync" in the
-# bump-MR description below, so a reader of the MR sees the OMITTED warning
-# there, not a silently truncated block.
+# text — build_adoption_section() below splices IT through unchanged (it
+# carries no note body, so no closing-keyword risk), while a genuine
+# per-version block is turned into links instead of landing verbatim.
 ADOPTION_NOTES_BEGIN_MARKER="=== agent-core adoption notes ==="
 ADOPTION_NOTES_END_MARKER="=== end agent-core adoption notes ==="
+
+# Extracts the "vX.Y.Z" token from each per-version header line
+# apply.sh's own collect_adoption_notes() prints (its exact construction:
+# `echo "**Adoption notes -- $version** (\`adoption/$version.md\`)"`) — never
+# re-derives the (PREVIOUS_TAG, TAG] range itself from the manifest/clone the
+# way collect_adoption_notes() does, so this script and apply.sh can never
+# disagree about which versions are "in range" behind two separate
+# version_gt/version_le implementations (Task #641; apply.sh's own marker
+# contract is untouched by this change). $1 is the scraped ADOPTION_BLOCK
+# text (see the markers above); prints one version per line, oldest-first,
+# exactly the order collect_adoption_notes() already produced. Empty output
+# means no version header was found at all — either apply.sh's own "No
+# adoption notes in (...)" placeholder or its OMITTED delimiter-collision
+# warning (see build_adoption_section() below for how each is handled).
+extract_adoption_versions() {
+  printf '%s\n' "$1" | sed -n 's/^\*\*Adoption notes -- \(v[0-9][0-9.]*\)\*\*.*/\1/p'
+}
+
+# Builds the BODY (never the "## Adoption notes for this sync" heading
+# itself — same split as ADOPTION_BLOCK/NEW_LAYERS_BLOCK, the caller decides
+# whether to print a section at all) of the bump-MR's own adoption-notes
+# section from $1 = ADOPTION_BLOCK (apply.sh's scraped stdout, which still
+# carries the full note TEXT for this job's own log — see the comment above
+# APPLY_OUTPUT) and $2 = the manifest's own source URL (SOURCE_URL, never the
+# credentialed AUTH_SOURCE_URL — this text lands in a bump-MR description
+# anyone with project access can read).
+#
+# Never splices a note's own text into the bump-MR description (Task #641,
+# parent #639): a note phrased with a GitLab closing keyword ("this release
+# closes Issue #615") sitting in the CONSUMER's own MR description gets
+# resolved by GitLab against the CONSUMER's own tracker, and mr_merge's
+# closing-keyword rule then refuses the merge outright — measured live
+# against v2.5.2's own note, consumer bump-MR !126. Instead: one link per
+# in-range version, pointing at that version's OWN adoption-note file, AT
+# that version's own tag, in the agent-core SOURCE repository — a reader
+# opens it there (or reads it inline from this job's own log/stdout above),
+# never inline in the description itself. `.git` is stripped off $2 the same
+# way a plain browse URL needs it stripped; the link shape is
+# <base>/-/blob/<tag>/adoption/<version>.md, <tag> being the version itself
+# (every adoption note file is named after, and lives at, its own release
+# tag).
+#
+# The degenerate case — no version header found in $1 at all — is either
+# apply.sh's own "No adoption notes in (...)" placeholder or its OMITTED
+# delimiter-collision warning (see apply.sh's header, step 6, and its
+# collect_adoption_notes()): both are apply.sh's own short informational
+# text, never a note's own body, so they carry no closing-keyword risk and
+# are spliced through completely unchanged — the visible warning the OMITTED
+# case needs stays visible, just never any note text alongside it.
+build_adoption_section() {
+  local block="$1" source_url="$2" base version versions links
+  versions="$(extract_adoption_versions "$block")"
+  if [ -z "$versions" ]; then
+    printf '%s\n' "$block"
+    return 0
+  fi
+  base="${source_url%.git}"
+  links=""
+  while IFS= read -r version; do
+    [ -n "$version" ] || continue
+    links="$links
+- [$version]($base/-/blob/$version/adoption/$version.md)"
+  done <<< "$versions"
+  printf 'This sync carries adoption notes for the version(s) below. Read each one at its own tag (never inlined here — the full text is also in this job'"'"'s own log/output) and decide before merging:\n%s\n' "$links"
+}
 
 echo "== running agent-core@$TAG's own tooling/apply.sh =="
 APPLY_OUTPUT="$(GIT_AUTHOR_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_AUTHOR_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
@@ -871,9 +944,13 @@ MR_DESC="$(printf '%s\n' \
 # ADOPTION_BLOCK is empty when apply.sh printed no markers at all (a first
 # vendor with no previous pin, or an idempotent re-press already caught by
 # the BEFORE_SHA/AFTER_SHA check above) — those stay silent here too, exactly
-# as apply.sh itself stays silent for them (see its header, step 6).
+# as apply.sh itself stays silent for them (see its header, step 6). When
+# non-empty, build_adoption_section() (defined above, right after the
+# ADOPTION_NOTES_*_MARKER assignments) turns it into per-version links rather
+# than splicing the raw block — see that function's own header for why
+# (Task #641): the note TEXT itself never lands in this description.
 if [ -n "$ADOPTION_BLOCK" ]; then
-  MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$ADOPTION_BLOCK")"
+  MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$(build_adoption_section "$ADOPTION_BLOCK" "$SOURCE_URL")")"
 fi
 
 # NEW_LAYERS_BLOCK (Task #139) is empty when discover_new_layers() printed no
@@ -892,9 +969,12 @@ fi
 assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 
 # $MR_DESC is fed to `node` on STDIN ONLY — never argv, never an env var —
-# because it now routinely carries non-ASCII adoption prose (an em dash in
-# the format's own heading is enough — see the adoption note template
-# itself), and on a Windows host BOTH argv and the environment block cross
+# because it can still carry non-ASCII text (this project's own English
+# language contract does not bind agent-core's own source-URL host name, a
+# layer name, or a future addition to this composition — never an adoption
+# note's own prose any more, since build_adoption_section() above stopped
+# splicing that in, Task #641), and on a Windows host BOTH argv and the
+# environment block cross
 # the same ANSI-transcoding boundary when a native process is spawned from
 # Git Bash, corrupting UTF-8 before GitLab ever sees it (docs/gitlab-field-lessons.md,
 # the argv-boundary trap named in this script's own header) — that rules out

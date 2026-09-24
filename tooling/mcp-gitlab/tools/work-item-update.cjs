@@ -72,6 +72,67 @@
  * work_item_create's own header, which already documented follow-up as
  * having no legitimate path onto an item except at creation; this tool
  * simply never enforced that until the two lists collapsed into one.
+ *
+ * RELATED-link sync + parent pre-check (agent-core Task #646, child of Issue
+ * #643): the measured incident was a `dependsOn` rewrite that left the item's
+ * old RELATED link behind, after which GitLab refused the very next parent
+ * assignment with a raw "cannot assign a linked work item as a parent".
+ *   1. Whenever this call carries "dependsOn" (`renderCheck` below), a sync
+ *      plan is computed UP FRONT, before any GitLab write: every NEW internal
+ *      entry missing a same-project `relates_to` link gets one created (this
+ *      also self-heals an item whose earlier links were never created), and
+ *      every entry present in the OLD internal list but absent from the new
+ *      one has its matching link removed. A stray/manual link, a
+ *      non-`relates_to` link, or a cross-project link is never touched
+ *      either way — `work-items.cjs`'s own `internalDependsOnIids`/
+ *      `fetchIssueLinks`/`createRelatesToLinksForIids`/`deleteIssueLink`,
+ *      never a second copy of that plumbing (the #645 Reviewer's own note:
+ *      `computeLinkDependsOnDivergence` alone only reports flat iid lists —
+ *      deleting a link needs its own `issueLinkId`, read from the SAME
+ *      `fetchIssueLinks` call this sync already makes). The item's OWN
+ *      existing depends-on text must be mechanically parseable for this to
+ *      run at all — a `legacy-prose` item refuses the sync outright rather
+ *      than guess which links to touch (the same conservative doctrine
+ *      `work_item_link_remove` already applies).
+ *   2. The order of writes below matters, and is deliberate: the primary
+ *      mutation (title/description/labels/milestone, one PUT) runs FIRST —
+ *      still the one write every other input in this tool already goes
+ *      through — then the link sync, THEN any parent (re)assignment. The
+ *      link-sync step running before the parent step is what lets the
+ *      #643 incident's own one-call re-plan actually succeed: dropping a
+ *      dependency AND assigning that same item as parent, in ONE call, only
+ *      works if the stale link is already gone by the time GitLab's own
+ *      hierarchy mutation runs.
+ *   3. The parent pre-check itself (Task only, "parent" given and genuinely
+ *      non-null) runs BEFORE any write in this call, reasoning about the
+ *      state this call is ABOUT to reach rather than merely the state it
+ *      started from: refuses when the proposed parent is still named in the
+ *      EFFECTIVE depends-on (the new list, when one is given in this same
+ *      call; the item's current one otherwise — refusing outright if that
+ *      current one cannot be parsed, same conservative doctrine as the link
+ *      sync itself), and refuses when a same-project `relates_to` link to
+ *      the parent would still SURVIVE this call (i.e. is not part of this
+ *      same call's own removal plan) — naming, in that second case, whether
+ *      the fix is dropping the matching `dependsOn` entry (the link mirrors
+ *      one) or calling `work_item_link_remove` directly (a stray link, no
+ *      depends-on entry ever named it).
+ * A partial link-sync failure is never silent, and never fails the whole
+ * call either (this family's honest-partial-result doctrine — see the
+ * "estimate" field a few paragraphs below for the same shape): the returned
+ * object carries a "linkSync": {added, removed, failed} field whenever a
+ * sync ran, naming exactly which links landed and which did not.
+ *
+ * REWORK ROUND 1 (Reviewer, MR !692, Critical): the pre-check in point 3
+ * above only catches the two cases THIS tool can itself detect — it does
+ * NOT, and cannot, cover every reason GitLab's own hierarchy mutation might
+ * still refuse (a cyclic hierarchy, a closed item, any other GitLab-side
+ * hierarchy rule). When `setWorkItemParent` itself fails for one of THOSE
+ * reasons, the primary write and the link sync above it have ALREADY landed
+ * for real — the refusal at that point carries "linkSync" (the same shape
+ * as the success path, or null when no sync ran at all) and
+ * "primaryUpdateApplied" (whether the title/description/labels/milestone
+ * PUT above actually ran) alongside GitLab's own reason, so a caller reading
+ * a bare `isError:true` is never left assuming nothing happened.
  */
 
 'use strict';
@@ -87,12 +148,23 @@ module.exports = {
     'Updates a Task or Issue: title, kind::, description (all four description fields together, or none), ' +
     'milestone, parent (Task only — an Issue takes no parent), and extra user labels — every field optional, ' +
     'an absent one left untouched. repo::*, blocked and status are not accepted as input (structurally owned, ' +
-    'or their own separate operation). Optional "estimateSeconds" (#570) sets GitLab\'s own time_estimate via ' +
-    'a SECOND, best-effort request made AFTER every other requested change already succeeded (time_estimate ' +
-    'is not a PUT field) — 0 clears it, a positive value sets it; a failure of that second request never ' +
-    'fails this call or undoes the other changes: the returned object carries an "estimate" field — ' +
-    '{ok:true, seconds, human} on success, {ok:false, requestedSeconds, error} when the estimate did not ' +
-    'land. Returns the same parsed structure work_item_get returns, with that one addition.',
+    'or their own separate operation). Whenever "dependsOn" is part of this call (agent-core Task #646), a ' +
+    'RELATED-link sync runs alongside it: a same-project relates_to link is created for every new internal ' +
+    'entry missing one (self-healing too), and removed for every internal entry dropped from "dependsOn" — a ' +
+    'stray/manual, non-relates_to or cross-project link is never touched; the result carries a "linkSync": ' +
+    '{added, removed, failed} field whenever this ran. Assigning a non-null "parent" is refused up front, ' +
+    'before any write, when the proposed parent is still named in the effective "dependsOn" or is linked by a ' +
+    'relates_to link that would survive this call — naming whether to drop the "dependsOn" entry (the sync ' +
+    'removes the link) or call work_item_link_remove directly (a stray link). If GitLab\'s own hierarchy ' +
+    'mutation still refuses the parent assignment for any OTHER reason (agent-core Task #646 rework r1) — ' +
+    'after the primary write and the link sync above it have already landed — that refusal ALSO carries ' +
+    '"linkSync" (or null when no sync ran) and "primaryUpdateApplied", never a bare error. Optional "estimateSeconds" ' +
+    '(#570) sets GitLab\'s own time_estimate via a SECOND, best-effort request made AFTER every other ' +
+    'requested change already succeeded (time_estimate is not a PUT field) — 0 clears it, a positive value ' +
+    'sets it; a failure of that second request never fails this call or undoes the other changes: the ' +
+    'returned object carries an "estimate" field — {ok:true, seconds, human} on success, {ok:false, ' +
+    'requestedSeconds, error} when the estimate did not land. Returns the same parsed structure ' +
+    'work_item_get returns, with those additions.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -255,6 +327,96 @@ module.exports = {
         if (!milestoneCheck.ok) return ctxLib.refusedResult(milestoneCheck.reason, milestoneCheck);
       }
 
+      // #646: the item's OWN existing depends-on, parsed the same way
+      // work_item_get already does — needed both by the RELATED-link sync
+      // plan below and by the parent pre-check further down.
+      const existingShaped = wi.shapeWorkItem(existing);
+      const oldInternal = wi.internalDependsOnIids(existingShaped.dependsOn);
+
+      // #646: whenever this call carries "dependsOn" (renderCheck), refuse
+      // up front — before any write — if the item's OWN existing depends-on
+      // text cannot be mechanically parsed: never guess which links to add
+      // or remove (the same conservative doctrine work_item_link_remove
+      // already applies to its own depends-on guard).
+      if (renderCheck && !oldInternal.computable) {
+        return ctxLib.refusedResult(
+          `#${a.iid}'s own existing depends-on text exists but cannot be mechanically parsed — refusing to sync ` +
+            'RELATED links rather than guessing which to add or remove',
+        );
+      }
+
+      // #646: current RELATED links — fetched once, reused by both the sync
+      // plan and the parent pre-check below. Needed whenever a dependsOn
+      // sync is about to run, or a real (non-null) parent is being assigned
+      // (the pre-check's own "linked by a relates_to link" leg).
+      const needsLinks = Boolean(renderCheck) || (parentGidGiven && parentGid !== null);
+      const currentLinks = needsLinks ? await wi.fetchIssueLinks(client, projectId, a.iid) : [];
+      const sameProjectRelates = currentLinks.filter((l) => l.sameProject && l.linkType === wi.RELATES_TO_LINK_TYPE);
+
+      // #646: the sync plan itself — computed up front, no write yet. "add"
+      // covers EVERY new internal entry missing a link (self-heals one an
+      // earlier create/update never linked, not only entries newly added by
+      // THIS call); "remove" covers only an entry present in the OLD
+      // internal list and absent from the new one that currently HAS a
+      // same-project relates_to link. A link whose target is in neither list
+      // (a stray/manual link) is never a candidate for either side.
+      let linkSyncPlan = null;
+      if (renderCheck) {
+        const newInternal = wi.internalDependsOnIids({ format: 'new', entries: a.dependsOn });
+        const linkedIids = sameProjectRelates.map((l) => l.targetIid);
+        const toAdd = newInternal.iids.filter((iid) => !linkedIids.includes(iid));
+        const toRemove = sameProjectRelates.filter(
+          (l) => oldInternal.iids.includes(l.targetIid) && !newInternal.iids.includes(l.targetIid),
+        );
+        linkSyncPlan = { newInternal, toAdd, toRemove };
+      }
+
+      // #646: parent pre-check (Task only, "parent" given and genuinely
+      // non-null) — before ANY GitLab write in this call. Reasons about the
+      // EFFECTIVE state this call is about to reach: the new "dependsOn"
+      // when one is given in this SAME call (linkSyncPlan.newInternal), the
+      // item's current one otherwise (oldInternal — already refused above if
+      // unparseable and a dependsOn sync was requested; when no dependsOn is
+      // given at all here, an unparseable existing depends-on means this
+      // check cannot honestly run either, so it refuses rather than guess).
+      if (parentGidGiven && parentGid !== null) {
+        const parentIid = a.parent;
+        let effectiveInternalIids;
+        if (linkSyncPlan) {
+          effectiveInternalIids = linkSyncPlan.newInternal.iids;
+        } else if (oldInternal.computable) {
+          effectiveInternalIids = oldInternal.iids;
+        } else {
+          return ctxLib.refusedResult(
+            `#${a.iid}'s own existing depends-on text exists but cannot be mechanically parsed — refusing to ` +
+              `assign parent #${parentIid} without being able to verify it is not still named as a dependency ` +
+              '(pass "dependsOn" in this same call, even unchanged, to let this check run against a parseable list)',
+          );
+        }
+        if (effectiveInternalIids.includes(parentIid)) {
+          return ctxLib.refusedResult(
+            `#${parentIid} cannot be assigned as parent — it is still named in #${a.iid}'s own "dependsOn" (a ` +
+              'child cannot depend on its own parent Issue); drop it from "dependsOn" first (in this same call, ' +
+              'or a prior one)',
+          );
+        }
+        const parentLink = sameProjectRelates.find((l) => l.targetIid === parentIid);
+        if (parentLink) {
+          const willBeRemoved = Boolean(linkSyncPlan) && linkSyncPlan.toRemove.some((l) => l.targetIid === parentIid);
+          if (!willBeRemoved) {
+            const mirrorsDependsOn = oldInternal.computable && oldInternal.iids.includes(parentIid);
+            return ctxLib.refusedResult(
+              `#${parentIid} cannot be assigned as parent — #${a.iid} is linked to it by a relates_to link ` +
+                `(issue_link_id ${parentLink.issueLinkId}) that would survive this call; ` +
+                (mirrorsDependsOn
+                  ? 'drop the matching entry from "dependsOn" in this same call so the sync removes the link first'
+                  : 'it is a stray link, not a depends-on mirror — remove it first via work_item_link_remove'),
+              { link: parentLink },
+            );
+          }
+        }
+      }
+
       // #369: when the update carries "dependsOn", recompute "blocked" in
       // this SAME call — one round of GitLab lookups (existence AND state,
       // wi.checkInternalDependsOnState — the same combined check
@@ -302,6 +464,11 @@ module.exports = {
         removeLabels.push(policy.BLOCKED_LABEL);
       }
 
+      // #646 rework r1 (Reviewer, MR !692, Critical): tracked explicitly so
+      // a LATER refusal (the parent-assignment failure below) can report
+      // honestly whether this primary write already landed against GitLab —
+      // never inferred after the fact from the same condition a second time.
+      let primaryWriteApplied = false;
       if (
         a.title !== undefined ||
         renderCheck ||
@@ -316,15 +483,78 @@ module.exports = {
           removeLabels,
           milestoneId: a.milestoneId,
         });
+        primaryWriteApplied = true;
+      }
+
+      // #646: RELATED-link sync — AFTER the primary title/description/
+      // labels/milestone write above, and BEFORE any parent (re)assignment
+      // below. This ordering is what lets the #643 incident's own one-call
+      // re-plan (drop a dependency AND assign that same item as parent, in
+      // ONE call) actually succeed: the stale link is already gone by the
+      // time GitLab's own hierarchy mutation runs. A partial failure here is
+      // never silent and never fails the whole call (this family's
+      // honest-partial-result doctrine, mirroring "estimate" below) — every
+      // add/remove is attempted independently and reported by name.
+      let linkSync = null;
+      if (linkSyncPlan) {
+        const added = [];
+        const removed = [];
+        const failed = [];
+        for (const targetIid of linkSyncPlan.toAdd) {
+          try {
+            // eslint-disable-next-line no-await-in-loop -- one small list per call, deliberately serial
+            await wi.createRelatesToLinksForIids(client, projectId, a.iid, [targetIid]);
+            added.push(targetIid);
+          } catch (e) {
+            failed.push({ action: 'add', targetIid, error: e instanceof Error ? e.message : String(e) });
+          }
+        }
+        for (const link of linkSyncPlan.toRemove) {
+          try {
+            // eslint-disable-next-line no-await-in-loop -- one small list per call, deliberately serial
+            await wi.deleteIssueLink(client, projectId, a.iid, link.issueLinkId);
+            removed.push(link.targetIid);
+          } catch (e) {
+            failed.push({
+              action: 'remove',
+              targetIid: link.targetIid,
+              issueLinkId: link.issueLinkId,
+              error: e instanceof Error ? e.message : String(e),
+            });
+          }
+        }
+        linkSync = { added, removed, failed };
       }
 
       if (parentGidGiven) {
         const parentResult = await wi.setWorkItemParent(client, { gid: existing.id, parentGid });
-        if (!parentResult.ok) return ctxLib.refusedResult(parentResult.reason, parentResult);
+        if (!parentResult.ok) {
+          // #646 rework r1 (Reviewer, MR !692, Critical): the up-front
+          // pre-check above only covers the two cases THIS tool can itself
+          // detect ("still in dependsOn", "still linked") — GitLab can still
+          // refuse setWorkItemParent's own hierarchy mutation for other
+          // reasons (a cyclic hierarchy, a closed item, any other
+          // GitLab-side hierarchy rule) the pre-check never claimed to
+          // cover. By the time that refusal reaches here, the primary write
+          // above and the RELATED-link sync below it (if either ran) have
+          // ALREADY landed for real against GitLab — never rolled back
+          // (this family's own doctrine: a half-applied write is honest, a
+          // faked rollback is not). A bare refusal here would silently
+          // discard that fact. Mirrors the SAME honest-partial-result shape
+          // "estimate" already uses a few lines below: the refusal payload
+          // carries "linkSync" (null when no sync ran at all) and
+          // "primaryUpdateApplied" alongside GitLab's own reason, so the
+          // caller is never left thinking nothing happened.
+          return ctxLib.refusedResult(
+            parentResult.reason,
+            Object.assign({}, parentResult, { linkSync, primaryUpdateApplied: primaryWriteApplied }),
+          );
+        }
       }
 
       const node = await wi.fetchWorkItemNodeByIid(client, fullPath, a.iid);
       const shaped = wi.shapeWorkItem(node);
+      if (linkSync) shaped.linkSync = linkSync;
 
       // #570: the estimate write is a SECOND, physically separate request
       // (time_estimate is not a PUT field — see work-items.cjs's own header

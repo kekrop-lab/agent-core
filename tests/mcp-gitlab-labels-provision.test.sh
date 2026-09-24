@@ -509,6 +509,8 @@ async function main() {
     // tag-deletion gap Matrix #280 §5.2 found (the v2.0.0 withdrawal needed it and had none)
     'release_delete', // #288: deletes a project RELEASE object (never the underlying tag — its own header),
     // unrelated to labels — Architect-only, same #280 §5.2 gap as tag_delete above
+    'work_item_link_remove', // #645: removes one RELATED link between two work items, unrelated to labels —
+    // Architect-only, refuses non-relates_to/depends-on-mirrored links before ever deleting anything
   ]);
   const dangerousTools = toolNames.filter((n) => dangerousNamePattern.test(n) && !exemptDangerousNames.has(n));
   assertTrue(

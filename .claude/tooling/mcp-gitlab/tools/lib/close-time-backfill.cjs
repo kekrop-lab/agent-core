@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/close-time-backfill.cjs — `backfillUntrackedDispatchWindows`
  * (agent-core Task #604). Covers the one hole agent-core Task #603's own

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
 // apply-measured-token-splits.cjs — writes a MEASURED (never averaged, never
 // hand-typed) `dispatches[]` five-way token split onto an ALREADY-FINALIZED
 // `kekrop-task-report/1` report, sourced from LOCAL Claude Code session

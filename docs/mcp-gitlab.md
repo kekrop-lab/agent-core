@@ -557,6 +557,30 @@ section names the families and their purpose, not the per-operation contract.
 
 **Work-item operations:** `work_item_create` (new Task/Issue); `work_item_update` (description, milestone);
 `work_item_get`, `work_item_list`, `work_item_children`; `item_block`/`item_unblock`; `item_close`/`item_reopen`
+**RELATED-link sync + parent pre-check on `work_item_create`/`work_item_update` (agent-core Task #646, child
+of Issue #643's own sibling incident):** whenever `work_item_update` carries `dependsOn`, it keeps this
+project's own `relates_to` links in step with it in the SAME call — a same-project link is created for
+every new internal entry missing one (self-healing an item whose earlier links were never created), and
+removed for every internal entry the new list drops; a stray/manual, non-`relates_to`, or cross-project
+link is never touched either way. A partial add/remove failure is reported (never silent, never fails the
+whole call) in a `linkSync: {added, removed, failed}` field on the result. Assigning a non-null `parent` on
+`work_item_update` is refused up front, before any write, when the proposed parent is still named in the
+EFFECTIVE `dependsOn` (the new list when one is given in the same call, the existing one otherwise) or is
+linked by a `relates_to` link that would survive the call — naming whether to drop the `dependsOn` entry
+(the sync removes the link) or call `work_item_link_remove` directly (a stray link). When GitLab's own
+hierarchy mutation still refuses that parent assignment for a reason outside those two pre-check cases (a
+cyclic hierarchy, a closed item, or any other GitLab-side rule), the primary title/description/labels/
+milestone write and the link sync above it have already landed by that point — so the refusal also carries
+`linkSync` (the same `{added, removed, failed}` shape as success, or `null` when no sync ran at all) and
+`primaryUpdateApplied` (whether the primary write actually ran), alongside GitLab's own reason, rather than
+leaving the caller to assume nothing happened. `work_item_create` carries the same sibling pre-check for a
+Task given both `parent` and a `dependsOn` naming that same parent, refused before the item ever exists. It
+also creates its own same-project `relates_to` links — one per internal `dependsOn` entry — only after the
+item itself already exists, and reports the outcome as `linkSync: {added, failed}` on the result; a single
+link failing to create is never rolled back and never surfaces as a bare error, only as one named failure
+alongside whichever siblings did land. Both reuse `tooling/mcp-gitlab/work-items.cjs`'s own
+`internalDependsOnIids`/`fetchIssueLinks`/`createRelatesToLinksForIids`/`deleteIssueLink` — the SAME
+plumbing `work_item_links`/`work_item_link_remove` (#645, below) already share, never a second copy.
 (`item_close`'s Task arm also sweeps `handoff::done` off the item in the SAME request, if it still carries
 one — #302 — since nothing else can remove it once the item is closed; the Issue arm never carries that
 label, so it has nothing to sweep. The Task arm ALSO refuses to close (#486) when the Task carries no
@@ -565,6 +589,30 @@ schema, or when it fails the finalized completeness profile — naming the missi
 the Issue arm is untouched by this gate);
 `work_item_migrate_legacy` (one-off dry-run/real-run migration of the legacy `depends-on` prose format to
 `kekrop-depends-on/1` on currently-open items only).
+
+**RELATED-link operations (agent-core Task #645, child of Issue #643):** `work_item_links` (READ —
+`READ_TOOLS`, every role's own reach, like `work_item_children`) lists one item's own RELATED links (REST
+`GET .../issues/:iid/links` — never hierarchy children, same rule `work_item_children` already documents)
+— target iid, target project (a cross-project link is visible as such), target title/state, `link_type`,
+`issue_link_id` — alongside the item's own parsed `dependsOn` and a divergence report restricted to
+same-project `relates_to` links vs internal (bare-iid) `dependsOn` entries: `linkedNotInDependsOn` (a link
+with no matching depends-on entry) and `dependsOnNotLinked` (a depends-on entry with no matching link). A
+legacy item whose depends-on text cannot be mechanically parsed reports `divergence.computable:false` with
+a `reason`, never a fabricated empty divergence list. `work_item_link_remove` (ARCHITECT-ONLY, like
+`work_item_create`/`work_item_update`) removes one `relates_to` link (REST
+`DELETE .../issues/:iid/links/:issue_link_id`) given `iid` + `targetIid` (plus an optional
+`targetProjectId` disambiguator for the rare case the same `targetIid` names a link target in more than
+one project — `work_item_link_remove` never accepts a raw `issue_link_id` as input at all, see the tool's
+own header for why). Refuses a link whose own `link_type` is not `relates_to` (never a hierarchy edge or
+any other link type), refuses when no such link exists (naming the item's current links) or when the
+target is ambiguous, and refuses when the target is still named in EITHER end's own `dependsOn` (this
+item's own, or — for a same-project link only — the target's own, since a cross-project item's
+description is outside this server's own reach) with a message naming `work_item_update`'s `dependsOn` as
+the way to drop the dependency first — never deletes anyway, never offers a force flag. Both tools share
+their REST plumbing (`shapeIssueLink`/`fetchIssueLinks`/`deleteIssueLink`/`internalDependsOnIids`/
+`computeLinkDependsOnDivergence`) in `tooling/mcp-gitlab/work-items.cjs`, next to `createRelatesToLinks`/
+`createRelatesToLinksForIids` — the latter is `work_item_update`'s own RELATED-link sync entry point
+(agent-core Task #646, above).
 
 **Label operations:** `label_add` / `label_remove` (individual labels on work items); `label_create` (one new,
 non-structural user label — refuses a structural-family name or a name collision; no delete/rename tool
@@ -643,9 +691,24 @@ the read half `mr_thread_reply`/`mr_thread_resolve` need for their `discussionId
 (`restPaginated`, same `maxPages` escape hatch as `milestone_list`); a project with no protected refs
 configured returns an empty list from either, never an error. Reading who may push to a protected
 branch/tag exposes no credential, unlike a CI/CD-variable read, so both names sit in `READ_TOOLS`, every
-role's own reach, not `ARCHITECT_ONLY_TOOLS` — and strictly read-only: no create/update/delete for
-protected refs exists anywhere in this family; changing who may push to a protected branch is its own,
-separate, security-boundary Task if it is ever wanted.
+role's own reach, not `ARCHITECT_ONLY_TOOLS` — and strictly read-only.
+
+`protected_branch_protect` (Task #647, child of Issue #644, Architect-only): the ONE create this family
+has ever had for a protected-branch rule — updating an EXISTING rule and unprotecting still have no tool
+anywhere here, and protected TAGS stay out of scope entirely (Issue #644's own scope decision, 2026-09-24:
+GitLab CE's own update path is awkward, and the only generic "update" — unprotect then re-protect — opens
+a window with the branch genuinely unprotected, exactly the kind of weakening act better left to a
+human). Precheck reuses `protected_branches_list`'s own list+shape read (the reshape itself now lives in
+shared `tools/lib/protected-branch-shape.cjs`, never duplicated) to look for a rule whose `name` matches
+exactly, then one of three outcomes: no such rule -> `POST .../protected_branches`, reporting `{before:
+null, after: <rule>}`; a matching rule already exists (push level, merge level, force-push all agree, each
+a plain role-level grant) -> success, no write, reported unchanged; a rule with this name exists and
+DIFFERS in any of those three respects — including one scoped to a specific user/group rather than a
+plain role level, which always counts as "differs" — -> refused, naming the current rule and the requested
+one side by side, and saying plainly that changing or removing an existing rule is a human's own act in
+the GitLab UI. `pushAccessLevel`/`mergeAccessLevel` accept only GitLab's three plain role levels (`0` No
+one, `30` Developers + Maintainers, `40` Maintainers), refused by name for anything else; `allowForcePush`
+defaults to `false` when omitted, never silently `true`.
 
 **Tag and release operations:** `tag_create`, `tag_delete`; `release_create` (#561: always sends a
 non-empty `tag_message` — GitLab mints a LIGHTWEIGHT tag otherwise — defaulting to the effective release

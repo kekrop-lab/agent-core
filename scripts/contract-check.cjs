@@ -4942,6 +4942,17 @@ const NOT_COVERED = [
   },
   { file: 'tests/mcp-gitlab-mr.test.sh', endpoints: 'POST .../merge_requests (create); GET/PUT/POST .../discussions and .../discussions/:id/notes' },
   {
+    file: 'tests/mcp-gitlab-protected-branch-protect.test.sh',
+    endpoints:
+      'GET .../protected_branches (its own reader, alongside protected-branches-list.cjs: TASK #647\'s own ' +
+      'protected-branch-protect.cjs reuses the IDENTICAL list+shape read that tool already makes for its own ' +
+      'precheck — never a second, independently-maintained read path — so this is the SAME already-disclosed ' +
+      'gap the misc.test.sh entry above already names for protected-branches-list.cjs/protected-tags-list.cjs, ' +
+      'read a second time by a second file, not a new one); ' +
+      'POST .../protected_branches (protected-branch-protect.cjs\'s own create — a mutation, squarely inside ' +
+      'this file\'s own "no mutation, ever" boundary, the same reasoning as every other create in this family).',
+  },
+  {
     file: 'tests/mcp-gitlab-report.test.sh',
     endpoints:
       'POST .../notes (create); PUT .../notes/:id (update) — both mutations, squarely inside this file\'s own ' +
@@ -4980,7 +4991,22 @@ const NOT_COVERED = [
       'splitKnownTotalByRatios, ...) — never this network call — so no live shape comparison exists for it ' +
       'here either.',
   },
-  { file: 'tests/mcp-gitlab-work-items.test.sh', endpoints: 'GraphQL workItemCreate(...) and workItemUpdate(...) mutations; POST .../issues/:iid/links; PUT .../issues/:iid — same distinct narrower shape as legacy.test.sh\'s own PUT above: {iid, title, description}, no state' },
+  {
+    file: 'tests/mcp-gitlab-work-items.test.sh',
+    endpoints:
+      'GraphQL workItemCreate(...) and workItemUpdate(...) mutations; POST .../issues/:iid/links; PUT .../issues/:iid ' +
+      '— same distinct narrower shape as legacy.test.sh\'s own PUT above: {iid, title, description}, no state. ' +
+      'TASK #645 (child of Issue #643) adds GET .../issues/:iid/links (its own reader: work-items.cjs\'s ' +
+      'fetchIssueLinks, called by work-item-links.cjs and work-item-link-remove.cjs alike) and DELETE ' +
+      '.../issues/:iid/links/:issue_link_id (work-items.cjs\'s deleteIssueLink, work-item-link-remove.cjs only — a ' +
+      'mutation, squarely inside this file\'s own "no mutation, ever" boundary). The GET is a genuine read with no ' +
+      'live CONTRACT_POINTS check added yet — same reasoning as protected_branches_list/protected_tags_list\'s own ' +
+      'entry above (Task #430): the tool modules land here but cannot be exercised through this repository\'s own ' +
+      'MCP server in the SAME session that wrote them (field-notes.md §12\'s require()-cache/restart requirement) ' +
+      '— a live comparison against a real relates_to link\'s own {iid, project_id, title, state, issue_link_id, ' +
+      'link_type} shape is therefore left PENDING for whoever next runs contract-check.cjs live against this ' +
+      'project, not performed here on an unverified reading.',
+  },
   {
     // Task #292 finding 2 (this file's own header, "TASK #292") — #288's own
     // fake, merged after #289's sweep, named nowhere until now.

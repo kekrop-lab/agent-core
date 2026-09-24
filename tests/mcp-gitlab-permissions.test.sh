@@ -415,6 +415,33 @@ assert_contains "routing: refusal names the default posture" 'default posture is
 run_cli architect release_update '{"tagName":"v1.0.0","description":"x"}'
 assert_contains "routing: architect allowed release_update" '"ok":true' "$CLI_OUT"
 
+# #645's work_item_links/work_item_link_remove (child of Issue #643) — the
+# SAME split as work_item_get/work_item_update right above them: the read is
+# reachable by every role via READ_TOOLS (proven here with Runner, the most
+# restricted role, same as release_get/release_list above), the mutation is
+# Architect-only, same authority as work_item_create/work_item_update.
+run_cli runner work_item_links '{"iid":1}'
+assert_contains "routing: runner allowed work_item_links (reads)" '"ok":true' "$CLI_OUT"
+
+run_cli coder work_item_link_remove '{"iid":1,"targetIid":2}'
+assert_contains "routing: coder refused work_item_link_remove (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect work_item_link_remove '{"iid":1,"targetIid":2}'
+assert_contains "routing: architect allowed work_item_link_remove" '"ok":true' "$CLI_OUT"
+
+# Task #647's protected_branch_protect -- Architect-only, same authority as
+# release_update/release_create/release_delete/tag_create right beside it: a
+# non-Architect role is refused by the same default-deny posture, the
+# Architect is allowed. protected_branches_list/protected_tags_list stay
+# READ_TOOLS (proven in section 9 above), unlike this create-only sibling.
+run_cli coder protected_branch_protect '{"name":"chore/release-v*","pushAccessLevel":40,"mergeAccessLevel":40}'
+assert_contains "routing: coder refused protected_branch_protect (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+run_cli architect protected_branch_protect '{"name":"chore/release-v*","pushAccessLevel":40,"mergeAccessLevel":40}'
+assert_contains "routing: architect allowed protected_branch_protect" '"ok":true' "$CLI_OUT"
+
 # =====================================================================
 # 10. Routing for #254's execution-report/park/comment tools: report_get
 #    and comments_list (the two READS) are reachable by every role via

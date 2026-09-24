@@ -263,6 +263,23 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    // #646: work_item_update's own RELATED-link sync now reads/writes
+    // `.../issues/:iid/links` whenever a call carries "dependsOn" — this
+    // file's own scope is the legacy-depends-on TEXT upgrade, not link
+    // mechanics (already covered by tests/mcp-gitlab-work-items.test.sh), so
+    // this stub answers the minimum honest shape: no item here ever starts
+    // with a real link (a legacy "depends-on:" line never created one), and
+    // a link-creation POST is simply accepted.
+    const linksMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/links$'));
+    if (req.method === 'GET' && linksMatch) {
+      send(200, []);
+      return;
+    }
+    if (req.method === 'POST' && linksMatch) {
+      send(201, { link_type: parsedBody.link_type });
+      return;
+    }
+
     const issueMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)$'));
     if (issueMatch) {
       const iid = Number(issueMatch[1]);

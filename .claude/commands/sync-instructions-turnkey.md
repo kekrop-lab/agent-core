@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -67,6 +67,11 @@ change that may require a decision on your part:
   what to do. Decisions are made in your project's own, non-vendored files — `.claude/workflow_overrides.md`,
   `.claude/project_params.md`, CI hooks, CI variables, or other project-owned settings — never by
   hand-editing the vendored `.claude/` files themselves.
+
+**Read the note text from Step A's own output above (or follow a version's link) — the bump-MR's own
+description never carries it.** The description opened alongside the sync carries only a link per
+in-range version (or the OMITTED placeholder), never the note text itself; do not expect to find it
+there when you look at the MR in GitLab.
 
 If you see an adoption note that you **do not want to accept**, **stop here and abort this command** —
 do not proceed to Step C. The sync commit has already landed on the `chore/agent-core-<tag>` branch, but

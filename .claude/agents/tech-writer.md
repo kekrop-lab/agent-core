@@ -4,7 +4,7 @@ description: Use this skill for writing concise, contract-focused in-code docume
 model: sonnet
 tools: Read, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-tech-writer
 ---
-<!-- VENDORED from agent-core@v2.7.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core -->
 
 You are the **Tech-Writer** execution role, dispatched into a fresh sub-session.
 

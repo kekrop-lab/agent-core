@@ -410,20 +410,152 @@ async function checkInternalDependsOnState(client, projectId, dependsOnList) {
   return { unresolved, closedInternalIids };
 }
 
-/** Creates a plain `relates_to` link for every INTERNAL depends-on entry (#252's own Scope: "also create a plain related link for navigation" — decoration, not truth; this project's own depends-on field stays authoritative, GitLab CE has no blocking link type). */
-async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList) {
+/**
+ * Creates a plain `relates_to` link for a flat list of ALREADY-INTERNAL
+ * target iids — the #646 counterpart of `createRelatesToLinks` below, which
+ * takes a full depends-on entry list instead. `work_item_update`'s own
+ * RELATED-link sync step (#646, child of Issue #643) calls this directly
+ * with the specific iids its own sync plan says to add, never a fabricated
+ * depends-on entry list; `createRelatesToLinks` is now a thin wrapper over
+ * this so the actual POST loop lives in exactly one place.
+ */
+async function createRelatesToLinksForIids(client, projectId, sourceIid, iids) {
   const created = [];
-  for (const entry of dependsOnList) {
-    if (!entry || entry.kind === 'external') continue;
+  for (const targetIid of iids) {
     // eslint-disable-next-line no-await-in-loop -- one small list per call, deliberately serial
     await client.rest({
       method: 'POST',
       path: `/projects/${projectId}/issues/${sourceIid}/links`,
-      body: { target_project_id: projectId, target_issue_iid: entry.link, link_type: 'relates_to' },
+      body: { target_project_id: projectId, target_issue_iid: targetIid, link_type: 'relates_to' },
     });
-    created.push(entry.link);
+    created.push(targetIid);
   }
   return created;
+}
+
+/** Creates a plain `relates_to` link for every INTERNAL depends-on entry (#252's own Scope: "also create a plain related link for navigation" — decoration, not truth; this project's own depends-on field stays authoritative, GitLab CE has no blocking link type). */
+async function createRelatesToLinks(client, projectId, sourceIid, dependsOnList) {
+  const iids = dependsOnList.filter((entry) => entry && entry.kind !== 'external').map((entry) => entry.link);
+  return createRelatesToLinksForIids(client, projectId, sourceIid, iids);
+}
+
+// ---------------------------------------------------------------------------
+// RELATED-link read/remove (#645, child of Issue #643's "no tool can remove
+// or list a RELATED link" gap) — shared by work_item_links (read) and
+// work_item_link_remove (Architect-only mutation), placed next to
+// createRelatesToLinks above since #646 (the sibling sync Task) reuses this
+// same plumbing rather than writing a second copy.
+// ---------------------------------------------------------------------------
+
+const RELATES_TO_LINK_TYPE = 'relates_to';
+
+/**
+ * Shapes one raw REST issue-link row (GET/DELETE .../issues/:iid/links[...])
+ * into the compact form this module's two callers share: `targetIid`/
+ * `targetProjectId` (GitLab always returns the OTHER end of the link,
+ * whichever project it lives in — never the calling item itself),
+ * `sameProject` (compared against `currentProjectId`, the project id the
+ * caller is actually pinned to — never inferred from a full-path string),
+ * `targetTitle`/`targetState` (REST vocabulary, "opened"/"closed" — this is a
+ * REST response, never compared against a GraphQL-sourced field, so no
+ * translation is needed here unlike `graphqlStateFromRestFilter` above),
+ * `linkType` and `issueLinkId` (the one value `DELETE .../links/:issue_link_id`
+ * actually needs).
+ */
+function shapeIssueLink(currentProjectId, raw) {
+  const targetProjectId = raw.project_id;
+  return {
+    targetIid: Number(raw.iid),
+    targetProjectId: Number(targetProjectId),
+    sameProject: Number(targetProjectId) === Number(currentProjectId),
+    targetTitle: raw.title,
+    targetState: raw.state,
+    linkType: raw.link_type,
+    issueLinkId: raw.issue_link_id,
+  };
+}
+
+/** Lists one item's own RELATED links via REST `GET .../issues/:iid/links`, shaped by `shapeIssueLink`. */
+async function fetchIssueLinks(client, projectId, iid) {
+  const res = await client.rest({ method: 'GET', path: `/projects/${projectId}/issues/${iid}/links` });
+  // New field read here? scripts/contract-check.cjs's violationsForRest* /
+  // violationsForWorkItems* must be re-derived (see that file's own
+  // header) — #645.
+  const raw = Array.isArray(res.json) ? res.json : [];
+  return raw.map((l) => shapeIssueLink(projectId, l));
+}
+
+/**
+ * Removes one RELATED link by its own `issueLinkId` via REST
+ * `DELETE .../issues/:iid/links/:issue_link_id`. The caller has already
+ * resolved `issueLinkId` from a prior `fetchIssueLinks` read in the SAME
+ * call — this module makes no attempt at optimistic concurrency between the
+ * two.
+ */
+async function deleteIssueLink(client, projectId, iid, issueLinkId) {
+  const res = await client.rest({ method: 'DELETE', path: `/projects/${projectId}/issues/${iid}/links/${issueLinkId}` });
+  return res.json;
+}
+
+/**
+ * Reduces one item's own parsed `dependsOn` (the `{format, entries, raw}`
+ * shape `shapeWorkItem`'s own `dependsOn` field) to the flat list of
+ * INTERNAL (bare-iid, non-`external`) target iids the divergence check and
+ * the depends-on removal guard both need — never the raw entries array
+ * itself, which still carries `kind`/possibly-string `link` values neither
+ * caller wants to re-filter by hand.
+ *
+ * `computable` is `false` ONLY for `format:'legacy-prose'` — genuinely
+ * unparseable text this module cannot honestly reduce to an iid list at all
+ * (never guessed as empty). `format:'absent'` (no depends-on text
+ * whatsoever) is the one legacy shape that DOES resolve to a real, computable
+ * empty list — "nothing was ever written" is itself a known fact, unlike
+ * "some text was written but could not be parsed". `iids` is always `[]`
+ * when `computable` is `false` — never populated with a partial guess.
+ */
+function internalDependsOnIids(dependsOn) {
+  if (!dependsOn || dependsOn.format === 'legacy-prose') return { computable: false, iids: [] };
+  if (!Array.isArray(dependsOn.entries)) return { computable: true, iids: [] };
+  const iids = dependsOn.entries.filter((e) => e && e.kind !== 'external').map((e) => Number(e.link));
+  return { computable: true, iids };
+}
+
+/**
+ * `work_item_links`'s own divergence report (#645's Scope line 1):
+ * `linkedNotInDependsOn` — a same-project `relates_to` link whose target no
+ * internal depends-on entry names; `dependsOnNotLinked` — an internal
+ * depends-on entry with no matching same-project `relates_to` link.
+ * Restricted to same-project `relates_to` links on purpose (#645's own
+ * Scope line): a cross-project link, or a link of any other `link_type`, is
+ * never a candidate for either side of this comparison.
+ *
+ * Returns `{computable:false, reason, linkedNotInDependsOn:null,
+ * dependsOnNotLinked:null}` when `dependsOn` is unparseable
+ * (`internalDependsOnIids`'s own `computable:false` case) — "never as an
+ * empty list" (#645's own Scope line: a legacy item whose depends-on cannot
+ * be parsed must report that explicitly) — otherwise
+ * `{computable:true, reason:null, linkedNotInDependsOn:[...],
+ * dependsOnNotLinked:[...]}`.
+ */
+function computeLinkDependsOnDivergence(dependsOn, links) {
+  const internal = internalDependsOnIids(dependsOn);
+  if (!internal.computable) {
+    return {
+      computable: false,
+      reason:
+        `depends-on format is "${dependsOn && dependsOn.format}" — text is present but not mechanically ` +
+        'parseable, so divergence cannot be computed',
+      linkedNotInDependsOn: null,
+      dependsOnNotLinked: null,
+    };
+  }
+  const sameProjectRelatesTo = (Array.isArray(links) ? links : []).filter(
+    (l) => l && l.sameProject === true && l.linkType === RELATES_TO_LINK_TYPE,
+  );
+  const linkedIids = sameProjectRelatesTo.map((l) => l.targetIid);
+  const linkedNotInDependsOn = linkedIids.filter((iid) => !internal.iids.includes(iid));
+  const dependsOnNotLinked = internal.iids.filter((iid) => !linkedIids.includes(iid));
+  return { computable: true, reason: null, linkedNotInDependsOn, dependsOnNotLinked };
 }
 
 // ---------------------------------------------------------------------------
@@ -661,6 +793,13 @@ module.exports = {
   findUnresolvedInternalDependsOn,
   checkInternalDependsOnState,
   createRelatesToLinks,
+  createRelatesToLinksForIids,
+  RELATES_TO_LINK_TYPE,
+  shapeIssueLink,
+  fetchIssueLinks,
+  deleteIssueLink,
+  internalDependsOnIids,
+  computeLinkDependsOnDivergence,
   createWorkItem,
   setWorkItemParent,
   setTimeEstimate,

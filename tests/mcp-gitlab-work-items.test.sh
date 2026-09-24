@@ -262,6 +262,10 @@ const workItemList = loadTool('work-item-list.cjs');
 // already derived as blocked — the interaction between the two tools, not
 // item_block in isolation (already covered on its own by the status suite).
 const itemBlock = loadTool('item-block.cjs');
+// #645 (child of Issue #643): work_item_links (read) and its Architect-only
+// removal sibling.
+const workItemLinks = loadTool('work-item-links.cjs');
+const workItemLinkRemove = loadTool('work-item-link-remove.cjs');
 
 function textOf(res) {
   return res.content[0].text;
@@ -334,7 +338,91 @@ seed(24, 'Task', 'Assigned to a project member (#582 read side)', ['kind::chore'
   id: 502,
   username: 'stub-coder',
 });
+// #645 (child of Issue #643): fixtures for work_item_links/work_item_link_remove.
+seed(40, 'Task', 'No-links source (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(41, 'Task', 'Divergence source (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+// A real fenced kekrop-depends-on/1 block, written directly (bypassing
+// work_item_create) so the two internal entries below can be left partially
+// UNLINKED on purpose — createRelatesToLinks would otherwise link every
+// internal entry automatically, defeating the "dependsOnNotLinked" half of
+// this fixture.
+items.get(41).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":20,"kind":"task"},{"link":21,"kind":"issue"}]\n```';
+seed(42, 'Task', 'Unparseable legacy depends-on (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+items.get(42).description = 'Intro text.\n\ndepends-on: not a clean parseable list\n\nMore text.';
+seed(43, 'Task', 'Remove-target A (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(44, 'Task', 'Remove-target B (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(45, 'Task', 'Non-relates_to link target (#645)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(50, 'Task', 'Reverse-direction source (#645, no dependsOn of its own)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(51, 'Task', 'Reverse-direction target (#645, depends on #50)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+items.get(51).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":50,"kind":"task"}]\n```';
+
+// #646 (child of Issue #643): fixtures for work_item_update's own
+// RELATED-link sync + parent pre-check.
+seed(60, 'Task', 'Sync base (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(61, 'Task', 'Sync dep A (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(64, 'Task', 'Sync stray link target (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(66, 'Task', 'Self-heal base (#646, dependsOn names #61 but no link exists yet)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+items.get(66).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":61,"kind":"task"}]\n```';
+seed(75, 'Task', 'Partial-failure item (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(76, 'Task', 'Partial-failure dep old (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+items.get(75).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":76,"kind":"task"}]\n```';
+seed(77, 'Task', 'Partial-failure dep new (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(80, 'Task', 'Parent precheck source - in dependsOn (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(82, 'Issue', 'Parent precheck target Issue - in dependsOn (#646)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+items.get(80).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":82,"kind":"issue"}]\n```';
+seed(83, 'Task', 'Parent precheck source - stray link (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(84, 'Issue', 'Parent precheck target Issue - stray link (#646)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+seed(90, 'Task', 'Incident repro base (#646)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(91, 'Issue', 'Incident repro parent Issue (#646)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+items.get(90).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":91,"kind":"issue"}]\n```';
+// #646 rework r1 (Reviewer, MR !692, Critical): the pre-check ALLOWS this
+// call through (the proposed parent, #94, is neither in the effective
+// dependsOn nor linked) but the simulated GraphQL mutation still refuses
+// for an unrelated reason — proving the refusal carries "linkSync"/
+// "primaryUpdateApplied" for a failure OUTSIDE the pre-check's own two
+// cases, not only the two it already detects.
+seed(92, 'Task', 'Outside-precheck parent-failure source (#646 r1)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(93, 'Task', 'Outside-precheck dependency (#646 r1)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+seed(94, 'Issue', 'Outside-precheck valid parent Issue (#646 r1)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+items.get(92).description = 'Body text.\n\n```kekrop-depends-on/1\n[{"link":93,"kind":"task"}]\n```';
+
 let nextIid = 100;
+
+// #645: a global store of RELATED links, keyed by an opaque "issue_link_id"
+// (real GitLab: one row visible from BOTH ends of the link, each end
+// reporting the SAME issue_link_id — never a per-direction id). Cross-project
+// links reference a target this stub project does not itself hold (no
+// `items.get` lookup for that end) — exactly work_item_links'/
+// work_item_link_remove's own "outside this server's own reach" case.
+const issueLinksStore = [];
+let nextLinkId = 500;
+function addLink(aIid, aProjectId, bIid, bProjectId, linkType) {
+  const aItem = aProjectId === PROJECT_ID ? items.get(aIid) : null;
+  const bItem = bProjectId === PROJECT_ID ? items.get(bIid) : null;
+  const id = nextLinkId++;
+  issueLinksStore.push({
+    id,
+    aIid,
+    aProjectId,
+    aTitle: aItem ? aItem.title : 'cross-project item',
+    aState: aItem ? aItem.state : 'opened',
+    bIid,
+    bProjectId,
+    bTitle: bItem ? bItem.title : 'cross-project item',
+    bState: bItem ? bItem.state : 'opened',
+    linkType,
+  });
+  return id;
+}
+// #646 (child of Issue #643): links pre-existing BEFORE any work_item_update
+// call runs in Case 23 below — mirrors how a real project accumulates
+// RELATED links over time, and lets the sync/pre-check assertions reason
+// about state that already existed.
+addLink(75, PROJECT_ID, 76, PROJECT_ID, 'relates_to');
+addLink(83, PROJECT_ID, 84, PROJECT_ID, 'relates_to');
+addLink(90, PROJECT_ID, 91, PROJECT_ID, 'relates_to');
+addLink(92, PROJECT_ID, 93, PROJECT_ID, 'relates_to');
+const deleteLinkRequests = [];
 
 function childrenOf(parentIid) {
   return Array.from(items.values()).filter((v) => v.parentIid === parentIid);
@@ -410,6 +498,24 @@ let mangleNextIssueDescriptionRefetch = false;
 const estimateRequests = [];
 let forceNextEstimateFailure = false;
 
+// #646: a one-shot toggle, same idiom as forceNextEstimateFailure above,
+// forces the NEXT relates_to link write (POST .../links OR DELETE
+// .../links/:id, whichever the sync attempts first) to fail with a 500 —
+// proves work_item_update's own RELATED-link sync reports a partial failure
+// honestly rather than swallowing it or failing the whole call.
+let forceNextLinkFailure = false;
+
+// #646 rework r1 (Reviewer, MR !692, Critical): a one-shot toggle forcing
+// the NEXT workItemUpdate hierarchy-widget GraphQL mutation to refuse for a
+// reason OUTSIDE the up-front pre-check's own two cases (never "still
+// linked", never "still in dependsOn") — simulating any other GitLab-side
+// hierarchy rule (a cyclic hierarchy, a closed item, ...) the pre-check
+// never claimed to cover. Checked BEFORE the "stillLinked" business-rule
+// check in handleGraphQL's own workItemUpdate branch, so it fires
+// regardless of the link/dependsOn state the call is otherwise reasoning
+// about.
+let forceNextParentAssignmentFailure = false;
+
 function handleGraphQL(body) {
   const q = String(body.query || '');
   const variables = body.variables || {};
@@ -454,6 +560,47 @@ function handleGraphQL(body) {
     const targetIid = iidFromGidWI(input.id);
     const item = items.get(targetIid);
     if (!item) return { data: { workItemUpdate: { workItem: null, errors: ['work item not found'] } } };
+    if (input.hierarchyWidget && input.hierarchyWidget.parentId) {
+      const proposedParentIid = iidFromGidWI(input.hierarchyWidget.parentId);
+      // #646 rework r1: a forced, UNRELATED hierarchy refusal — checked
+      // FIRST, before the "stillLinked" business rule below, so a test can
+      // arm it against a call the pre-check itself would otherwise ALLOW
+      // through (proving the refusal path this rework round adds handles a
+      // reason the pre-check never claimed to cover).
+      if (forceNextParentAssignmentFailure) {
+        forceNextParentAssignmentFailure = false;
+        return {
+          data: {
+            workItemUpdate: {
+              workItem: null,
+              errors: ['simulated GitLab hierarchy refusal unrelated to linking (#646 rework r1 test)'],
+            },
+          },
+        };
+      }
+      // #646: mirrors GitLab's own REAL refusal (Issue #643's own quoted
+      // incident: "#103 cannot be added: cannot assign a linked work item as
+      // a parent") whenever a same-project relates_to link still exists
+      // between the two — so a work-item-update.cjs regression that runs the
+      // parent assignment BEFORE the RELATED-link sync is actually caught by
+      // this suite's own end-to-end call, not merely documented in prose.
+      const stillLinked = issueLinksStore.some(
+        (l) =>
+          l.linkType === 'relates_to' &&
+          ((l.aIid === targetIid && l.aProjectId === PROJECT_ID && l.bIid === proposedParentIid && l.bProjectId === PROJECT_ID) ||
+            (l.bIid === targetIid && l.bProjectId === PROJECT_ID && l.aIid === proposedParentIid && l.aProjectId === PROJECT_ID)),
+      );
+      if (stillLinked) {
+        return {
+          data: {
+            workItemUpdate: {
+              workItem: null,
+              errors: [`#${proposedParentIid} cannot be added: cannot assign a linked work item as a parent`],
+            },
+          },
+        };
+      }
+    }
     if (input.hierarchyWidget) {
       item.parentIid = input.hierarchyWidget.parentId ? iidFromGidWI(input.hierarchyWidget.parentId) : null;
     }
@@ -516,8 +663,81 @@ const server = http.createServer((req, res) => {
 
     const linksMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/links$'));
     if (req.method === 'POST' && linksMatch) {
-      linkRequests.push({ sourceIid: Number(linksMatch[1]), body: parsedBody });
+      const sourceIid = Number(linksMatch[1]);
+      linkRequests.push({ sourceIid, body: parsedBody });
+      // #646: same one-shot forced-failure idiom as time_estimate below —
+      // checked BEFORE the write actually lands in issueLinksStore, so a
+      // forced failure here leaves no trace of the link the caller was
+      // trying to create, exactly like a real failed POST would.
+      if (forceNextLinkFailure) {
+        forceNextLinkFailure = false;
+        send(500, { message: 'stub: forced relates_to link POST failure (#646)' });
+        return;
+      }
+      // #645: also record this link in the queryable store, so a happy-path
+      // create's own relates_to link (createRelatesToLinks) is visible to a
+      // later work_item_links GET, same as a real GitLab instance would show.
+      addLink(sourceIid, PROJECT_ID, parsedBody.target_issue_iid, parsedBody.target_project_id, parsedBody.link_type);
       send(201, { link_type: parsedBody.link_type });
+      return;
+    }
+
+    // #645: GET .../issues/:iid/links (work_item_links' own read) — returns
+    // the OTHER end of every link this iid participates in, whichever
+    // project it lives in.
+    if (req.method === 'GET' && linksMatch) {
+      const iid = Number(linksMatch[1]);
+      if (!items.has(iid)) {
+        send(404, { message: '404 Issue Not Found' });
+        return;
+      }
+      const rows = issueLinksStore.filter(
+        (l) => (l.aIid === iid && l.aProjectId === PROJECT_ID) || (l.bIid === iid && l.bProjectId === PROJECT_ID),
+      );
+      const out = rows.map((l) => {
+        const mine = l.aIid === iid && l.aProjectId === PROJECT_ID;
+        const other = mine
+          ? { iid: l.bIid, projectId: l.bProjectId, title: l.bTitle, state: l.bState }
+          : { iid: l.aIid, projectId: l.aProjectId, title: l.aTitle, state: l.aState };
+        return {
+          iid: other.iid,
+          project_id: other.projectId,
+          title: other.title,
+          state: other.state,
+          issue_link_id: l.id,
+          link_type: l.linkType,
+        };
+      });
+      send(200, out);
+      return;
+    }
+
+    // #645: DELETE .../issues/:iid/links/:issue_link_id (work_item_link_remove).
+    const linkDeleteMatch = pathname.match(
+      new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/links\\/(\\d+)$'),
+    );
+    if (req.method === 'DELETE' && linkDeleteMatch) {
+      const iid = Number(linkDeleteMatch[1]);
+      const linkId = Number(linkDeleteMatch[2]);
+      deleteLinkRequests.push({ iid, linkId });
+      // #646: same one-shot forced-failure idiom as the POST handler above —
+      // checked BEFORE the real removal, so a forced failure leaves the link
+      // genuinely still in issueLinksStore, exactly like a real failed
+      // DELETE would.
+      if (forceNextLinkFailure) {
+        forceNextLinkFailure = false;
+        send(500, { message: 'stub: forced relates_to link DELETE failure (#646)' });
+        return;
+      }
+      const idx = issueLinksStore.findIndex(
+        (l) => l.id === linkId && ((l.aIid === iid && l.aProjectId === PROJECT_ID) || (l.bIid === iid && l.bProjectId === PROJECT_ID)),
+      );
+      if (idx === -1) {
+        send(404, { message: '404 Issue Link Not Found' });
+        return;
+      }
+      const [removed] = issueLinksStore.splice(idx, 1);
+      send(200, { link_type: removed.linkType });
       return;
     }
 
@@ -1860,6 +2080,526 @@ async function main() {
   );
   assertTrue('case20-unassigned-null', get10.assignee === null, JSON.stringify(get10.assignee));
 
+  // ===== Case 21 (#645, child of Issue #643): work_item_links ============
+  // 21a: no links at all.
+  const links40 = jsonOf(await workItemLinks.handler({ iid: 40 }));
+  assertTrue('links-no-links-empty', Array.isArray(links40.links) && links40.links.length === 0, JSON.stringify(links40));
+  assertTrue(
+    'links-no-links-divergence-computable-empty',
+    links40.divergence.computable === true &&
+      links40.divergence.linkedNotInDependsOn.length === 0 &&
+      links40.divergence.dependsOnNotLinked.length === 0,
+    JSON.stringify(links40.divergence),
+  );
+
+  // 21b: divergence in both directions, plus a cross-project link. #41's own
+  // dependsOn names internal entries 20 and 21 (seeded above). Only 20 and
+  // 22 get a same-project relates_to link here — 21 stays unlinked (a
+  // depends-on entry with no mirror) and 22/555 stay unnamed by dependsOn (a
+  // link with no depends-on entry); 555 additionally lives in a DIFFERENT
+  // project (999), so it must never count toward either divergence side.
+  addLink(41, PROJECT_ID, 20, PROJECT_ID, 'relates_to');
+  addLink(41, PROJECT_ID, 22, PROJECT_ID, 'relates_to');
+  addLink(41, PROJECT_ID, 555, 999, 'relates_to');
+  const links41 = jsonOf(await workItemLinks.handler({ iid: 41 }));
+  assertTrue('links-div-count', Array.isArray(links41.links) && links41.links.length === 3, JSON.stringify(links41));
+  const cross41 = links41.links.find((l) => l.targetIid === 555);
+  assertTrue(
+    'links-cross-project-flagged',
+    !!cross41 && cross41.sameProject === false && cross41.targetProjectId === 999,
+    JSON.stringify(cross41),
+  );
+  const same41 = links41.links.find((l) => l.targetIid === 20);
+  assertTrue('links-same-project-flagged', !!same41 && same41.sameProject === true, JSON.stringify(same41));
+  // Reviewer (MR !690, Major): targetTitle/targetState were read off the raw
+  // REST row (shapeIssueLink) but never asserted anywhere — proven against
+  // item #20's own seeded title/state, which addLink's own stub reads live
+  // off the `items` map rather than echoing a caller-supplied value.
+  assertTrue('links-target-title', !!same41 && same41.targetTitle === 'Dependency A', JSON.stringify(same41));
+  assertTrue('links-target-state', !!same41 && same41.targetState === 'opened', JSON.stringify(same41));
+  assertTrue('links-dependson-format-new', links41.dependsOn.format === 'new', JSON.stringify(links41.dependsOn));
+  assertTrue('links-divergence-computable-41', links41.divergence.computable === true, JSON.stringify(links41.divergence));
+  assertTrue(
+    'links-divergence-linked-not-in-dependson',
+    JSON.stringify(links41.divergence.linkedNotInDependsOn.slice().sort()) === JSON.stringify([22]),
+    JSON.stringify(links41.divergence),
+  );
+  assertTrue(
+    'links-divergence-dependson-not-linked',
+    JSON.stringify(links41.divergence.dependsOnNotLinked.slice().sort()) === JSON.stringify([21]),
+    JSON.stringify(links41.divergence),
+  );
+
+  // 21c: a legacy item whose depends-on cannot be mechanically parsed
+  // reports divergence.computable:false, never a fabricated empty list.
+  const links42 = jsonOf(await workItemLinks.handler({ iid: 42 }));
+  assertTrue('links-legacy-format', links42.dependsOn.format === 'legacy-prose', JSON.stringify(links42.dependsOn));
+  assertTrue('links-legacy-not-computable', links42.divergence.computable === false, JSON.stringify(links42.divergence));
+  assertTrue(
+    'links-legacy-no-fabricated-lists',
+    links42.divergence.linkedNotInDependsOn === null && links42.divergence.dependsOnNotLinked === null,
+    JSON.stringify(links42.divergence),
+  );
+
+  // 21d: a missing item is refused, not silently reported as "no links".
+  const linksMissing = await workItemLinks.handler({ iid: 9876 });
+  assertTrue('links-missing-item-refused', linksMissing.isError === true, JSON.stringify(linksMissing));
+
+  // ===== Case 22 (#645): work_item_link_remove ============================
+  addLink(43, PROJECT_ID, 44, PROJECT_ID, 'relates_to');
+  addLink(43, PROJECT_ID, 45, PROJECT_ID, 'blocks'); // never a real CE link_type — proves the defensive guard fires anyway
+
+  // 22a: refused for a non-relates_to link_type; nothing removed.
+  const removeNonRelatesTo = await workItemLinkRemove.handler({ iid: 43, targetIid: 45 });
+  assertTrue(
+    'link-remove-non-relates-to-refused',
+    removeNonRelatesTo.isError === true && /not "relates_to"/.test(jsonOf(removeNonRelatesTo).error),
+    JSON.stringify(removeNonRelatesTo),
+  );
+  assertTrue(
+    'link-remove-non-relates-to-still-present',
+    (await workItemLinks.handler({ iid: 43 }).then(jsonOf)).links.some((l) => l.targetIid === 45),
+    'the blocks-type link must still be present after the refused remove',
+  );
+
+  // 22b: refused when no link to the named target exists.
+  const removeNoSuchLink = await workItemLinkRemove.handler({ iid: 43, targetIid: 12345 });
+  assertTrue('link-remove-no-such-link-refused', removeNoSuchLink.isError === true, JSON.stringify(removeNoSuchLink));
+
+  // 22c: refused when the target is still named in THIS item's own
+  // dependsOn (the forward direction) — #41 depends on #20 (seeded in Case
+  // 21b's own fixture, still linked from that case).
+  const removeForwardDepends = await workItemLinkRemove.handler({ iid: 41, targetIid: 20 });
+  assertTrue(
+    'link-remove-forward-depends-on-refused',
+    removeForwardDepends.isError === true && /also a depends-on entry/.test(textOf(removeForwardDepends)),
+    JSON.stringify(removeForwardDepends),
+  );
+
+  // 22d: refused when the TARGET's own dependsOn names the source (the
+  // reverse direction) — #50 carries no dependsOn of its own, but #51
+  // depends on #50.
+  addLink(50, PROJECT_ID, 51, PROJECT_ID, 'relates_to');
+  const removeReverseDepends = await workItemLinkRemove.handler({ iid: 50, targetIid: 51 });
+  assertTrue(
+    'link-remove-reverse-depends-on-refused',
+    removeReverseDepends.isError === true && /also a depends-on entry on the other end/.test(textOf(removeReverseDepends)),
+    JSON.stringify(removeReverseDepends),
+  );
+  assertTrue(
+    'link-remove-reverse-depends-on-still-present',
+    (await workItemLinks.handler({ iid: 50 }).then(jsonOf)).links.some((l) => l.targetIid === 51),
+    'the reverse-depended-on link must survive the refused remove',
+  );
+
+  // 22e: ambiguity — the SAME targetIid linked from two different target
+  // projects is refused outright, naming the candidates, until
+  // "targetProjectId" disambiguates it.
+  addLink(43, PROJECT_ID, 47, PROJECT_ID, 'relates_to');
+  addLink(43, PROJECT_ID, 47, 999, 'relates_to');
+  const removeAmbiguous = await workItemLinkRemove.handler({ iid: 43, targetIid: 47 });
+  assertTrue(
+    'link-remove-ambiguous-refused',
+    removeAmbiguous.isError === true && /ambiguous/.test(textOf(removeAmbiguous)),
+    JSON.stringify(removeAmbiguous),
+  );
+  const removeDisambiguated = await workItemLinkRemove.handler({ iid: 43, targetIid: 47, targetProjectId: 999 });
+  assertTrue('link-remove-disambiguated-ok', removeDisambiguated.isError === false, JSON.stringify(removeDisambiguated));
+  const linksAfterDisambiguated = jsonOf(await workItemLinks.handler({ iid: 43 }));
+  assertTrue(
+    'link-remove-disambiguated-only-cross-removed',
+    !linksAfterDisambiguated.links.some((l) => l.targetIid === 47 && l.targetProjectId === 999) &&
+      linksAfterDisambiguated.links.some((l) => l.targetIid === 47 && l.targetProjectId === PROJECT_ID),
+    JSON.stringify(linksAfterDisambiguated),
+  );
+
+  // 22f: the happy path — a plain relates_to link with neither end naming
+  // the other in dependsOn is removed, and the DELETE actually reached the
+  // stub with the right issue_link_id.
+  const deleteRequestsBefore = deleteLinkRequests.length;
+  const removeOk = await workItemLinkRemove.handler({ iid: 43, targetIid: 44 });
+  assertTrue('link-remove-ok', removeOk.isError === false, JSON.stringify(removeOk));
+  const removeOkJson = jsonOf(removeOk);
+  assertTrue('link-remove-ok-reports-target', removeOkJson.removed && removeOkJson.removed.targetIid === 44, JSON.stringify(removeOkJson));
+  assertTrue('link-remove-ok-sent-one-delete', deleteLinkRequests.length === deleteRequestsBefore + 1, JSON.stringify(deleteLinkRequests));
+  const linksAfterRemove = jsonOf(await workItemLinks.handler({ iid: 43 }));
+  assertTrue(
+    'link-remove-ok-gone-from-list',
+    !linksAfterRemove.links.some((l) => l.targetIid === 44),
+    JSON.stringify(linksAfterRemove),
+  );
+
+  // ===== Case 23 (#646, child of Issue #643): work_item_update's own
+  // RELATED-link sync + parent pre-check, plus work_item_create's sibling
+  // create-time refusal. =====================================================
+
+  // 23a: adding a dependency to an item with none yet creates exactly one
+  // relates_to link, for the one internal entry — never for the external
+  // one (proven both by the POST count and by "linkSync.added").
+  const linkRequestsBefore23a = linkRequests.length;
+  const syncAddRes = await workItemUpdate.handler({
+    iid: 60,
+    summary: 'Sync base (#646), now depends on #61',
+    summaryLanguage: 'en',
+    english: 'Sync base (#646), now depends on #61',
+    dependsOn: [{ link: 61, kind: 'task' }, { link: 'https://example.invalid/case23a', kind: 'external' }],
+  });
+  assertTrue('sync-add-ok', syncAddRes.isError === false, JSON.stringify(syncAddRes));
+  // Guarded (never a bare dereference of "linkSync") — a mutated/regressed
+  // implementation can legitimately come back isError:true here, in which
+  // case there is no "linkSync" field to inspect at all; asserting that
+  // directly, unconditionally, would throw an UNCAUGHT exception out of this
+  // test runner instead of a clean, reported FAIL (this file's own guarded-
+  // block convention, e.g. "if (followUpHappy.isError === false) {...}").
+  if (syncAddRes.isError === false) {
+    const syncAdded = jsonOf(syncAddRes);
+    assertTrue(
+      'sync-add-reports-added',
+      syncAdded.linkSync && JSON.stringify(syncAdded.linkSync.added) === JSON.stringify([61]),
+      JSON.stringify(syncAdded.linkSync),
+    );
+    assertTrue(
+      'sync-add-nothing-removed',
+      syncAdded.linkSync && syncAdded.linkSync.removed.length === 0,
+      JSON.stringify(syncAdded.linkSync),
+    );
+    assertTrue(
+      'sync-add-nothing-failed',
+      syncAdded.linkSync && syncAdded.linkSync.failed.length === 0,
+      JSON.stringify(syncAdded.linkSync),
+    );
+  }
+  assertTrue(
+    'sync-add-sent-exactly-one-link-post',
+    linkRequests.length === linkRequestsBefore23a + 1,
+    'expected exactly one POST .../links for the one internal entry — the external entry must never get one',
+  );
+  const links60AfterAdd = jsonOf(await workItemLinks.handler({ iid: 60 }));
+  assertTrue(
+    'sync-add-link-visible',
+    links60AfterAdd.links.length === 1 &&
+      links60AfterAdd.links[0].targetIid === 61 &&
+      links60AfterAdd.links[0].sameProject === true &&
+      links60AfterAdd.links[0].linkType === 'relates_to',
+    JSON.stringify(links60AfterAdd),
+  );
+
+  // 23b: seed a stray (manual, never named by dependsOn) same-project link
+  // and a cross-project link, BEFORE the real removal below, so that removal
+  // proves neither is ever a candidate for either side of the sync.
+  addLink(60, PROJECT_ID, 64, PROJECT_ID, 'relates_to');
+  addLink(60, PROJECT_ID, 9001, 999, 'relates_to');
+
+  // 23c: dropping #61 from dependsOn removes ITS OWN link only — the stray
+  // (#64) and cross-project (#9001) links from 23b survive untouched.
+  const syncRemoveRes = await workItemUpdate.handler({
+    iid: 60,
+    summary: 'Sync base (#646), dependency dropped',
+    summaryLanguage: 'en',
+    english: 'Sync base (#646), dependency dropped',
+    dependsOn: [],
+  });
+  assertTrue('sync-remove-ok', syncRemoveRes.isError === false, JSON.stringify(syncRemoveRes));
+  if (syncRemoveRes.isError === false) {
+    const syncRemoveJson = jsonOf(syncRemoveRes);
+    assertTrue(
+      'sync-remove-reports-removed',
+      syncRemoveJson.linkSync && JSON.stringify(syncRemoveJson.linkSync.removed) === JSON.stringify([61]),
+      JSON.stringify(syncRemoveJson.linkSync),
+    );
+    assertTrue(
+      'sync-remove-nothing-added',
+      syncRemoveJson.linkSync && syncRemoveJson.linkSync.added.length === 0,
+      JSON.stringify(syncRemoveJson.linkSync),
+    );
+  }
+  const links60AfterRemove = jsonOf(await workItemLinks.handler({ iid: 60 }));
+  assertTrue(
+    'sync-remove-link-gone',
+    !links60AfterRemove.links.some((l) => l.targetIid === 61),
+    JSON.stringify(links60AfterRemove),
+  );
+  assertTrue(
+    'sync-remove-stray-survives',
+    links60AfterRemove.links.some((l) => l.targetIid === 64),
+    JSON.stringify(links60AfterRemove),
+  );
+  assertTrue(
+    'sync-remove-cross-project-survives',
+    links60AfterRemove.links.some((l) => l.targetIid === 9001 && l.sameProject === false),
+    JSON.stringify(links60AfterRemove),
+  );
+
+  // 23d: self-heal — an item whose dependsOn ALREADY names #61 but whose
+  // link was never created (fixture #66) gets it created by an update that
+  // leaves "dependsOn" UNCHANGED from what it already was.
+  const syncSelfHealRes = await workItemUpdate.handler({
+    iid: 66,
+    summary: 'Self-heal base (#646), unrelated retitle',
+    summaryLanguage: 'en',
+    english: 'Self-heal base (#646), unrelated retitle',
+    dependsOn: [{ link: 61, kind: 'task' }],
+  });
+  assertTrue('sync-self-heal-ok', syncSelfHealRes.isError === false, JSON.stringify(syncSelfHealRes));
+  if (syncSelfHealRes.isError === false) {
+    const syncSelfHealJson = jsonOf(syncSelfHealRes);
+    assertTrue(
+      'sync-self-heal-added',
+      syncSelfHealJson.linkSync && JSON.stringify(syncSelfHealJson.linkSync.added) === JSON.stringify([61]),
+      JSON.stringify(syncSelfHealJson.linkSync),
+    );
+  }
+  const links66AfterHeal = jsonOf(await workItemLinks.handler({ iid: 66 }));
+  assertTrue(
+    'sync-self-heal-link-visible',
+    links66AfterHeal.links.some((l) => l.targetIid === 61),
+    JSON.stringify(links66AfterHeal),
+  );
+
+  // 23e: a partial failure — dropping #76 (its link removal SUCCEEDS) while
+  // adding #77 (its link creation is forced to FAIL) in the SAME call —
+  // reported honestly, never silent, and never fails the whole call.
+  forceNextLinkFailure = true; // consumed by the ADD attempt (#77), which the sync always attempts first
+  const syncPartialRes = await workItemUpdate.handler({
+    iid: 75,
+    summary: 'Partial-failure item (#646), re-planned',
+    summaryLanguage: 'en',
+    english: 'Partial-failure item (#646), re-planned',
+    dependsOn: [{ link: 77, kind: 'task' }],
+  });
+  // Defensive: never let an armed toggle leak into a later, unrelated case
+  // if the call refused before ever reaching a link POST/DELETE — same
+  // idiom as mangleNextIssueDescriptionRefetch's own reset after Case 9d.
+  forceNextLinkFailure = false;
+  assertTrue('sync-partial-call-still-succeeds', syncPartialRes.isError === false, JSON.stringify(syncPartialRes));
+  if (syncPartialRes.isError === false) {
+    const syncPartialJson = jsonOf(syncPartialRes);
+    assertTrue(
+      'sync-partial-add-failed-reported',
+      syncPartialJson.linkSync &&
+        syncPartialJson.linkSync.failed.length === 1 &&
+        syncPartialJson.linkSync.failed[0].action === 'add' &&
+        syncPartialJson.linkSync.failed[0].targetIid === 77,
+      JSON.stringify(syncPartialJson.linkSync),
+    );
+    assertTrue(
+      'sync-partial-remove-still-succeeded',
+      syncPartialJson.linkSync && JSON.stringify(syncPartialJson.linkSync.removed) === JSON.stringify([76]),
+      JSON.stringify(syncPartialJson.linkSync),
+    );
+  }
+  const links75AfterPartial = jsonOf(await workItemLinks.handler({ iid: 75 }));
+  assertTrue(
+    'sync-partial-old-link-gone',
+    !links75AfterPartial.links.some((l) => l.targetIid === 76),
+    JSON.stringify(links75AfterPartial),
+  );
+  assertTrue(
+    'sync-partial-new-link-absent-after-failed-add',
+    !links75AfterPartial.links.some((l) => l.targetIid === 77),
+    JSON.stringify(links75AfterPartial),
+  );
+
+  // 23f: parent pre-check — refused when the proposed parent is still named
+  // in the item's own (effective) dependsOn.
+  const parentInDependsOnRes = await workItemUpdate.handler({ iid: 80, parent: 82 });
+  assertTrue(
+    'sync-parent-refused-in-dependson',
+    parentInDependsOnRes.isError === true && /still named in #80's own "dependsOn"/.test(jsonOf(parentInDependsOnRes).error),
+    JSON.stringify(parentInDependsOnRes),
+  );
+  assertTrue(
+    'sync-parent-refused-in-dependson-untouched',
+    items.get(80).parentIid === null,
+    'parent must stay unset after the refusal',
+  );
+
+  // 23g: parent pre-check — refused when a stray relates_to link to the
+  // proposed parent would survive this call, naming work_item_link_remove.
+  const parentStrayLinkRes = await workItemUpdate.handler({ iid: 83, parent: 84 });
+  assertTrue(
+    'sync-parent-refused-stray-link',
+    parentStrayLinkRes.isError === true &&
+      /work_item_link_remove/.test(textOf(parentStrayLinkRes)) &&
+      /stray link/.test(textOf(parentStrayLinkRes)),
+    JSON.stringify(parentStrayLinkRes),
+  );
+  assertTrue(
+    'sync-parent-refused-stray-link-untouched',
+    items.get(83).parentIid === null,
+    'parent must stay unset after the refusal',
+  );
+
+  // 23h (the #643 incident's own re-plan, in ONE call): dropping the
+  // dependency AND assigning that same item as parent must succeed — the
+  // sync removes the stale link before the parent assignment runs.
+  const incidentRes = await workItemUpdate.handler({
+    iid: 90,
+    summary: 'Incident repro base (#646), re-planned as a child',
+    summaryLanguage: 'en',
+    english: 'Incident repro base (#646), re-planned as a child',
+    dependsOn: [],
+    parent: 91,
+  });
+  assertTrue('sync-incident-ok', incidentRes.isError === false, JSON.stringify(incidentRes));
+  if (incidentRes.isError === false) {
+    const incidentJson = jsonOf(incidentRes);
+    assertTrue('sync-incident-parent-set', incidentJson.parent && incidentJson.parent.iid === 91, JSON.stringify(incidentJson));
+    assertTrue(
+      'sync-incident-link-removed',
+      incidentJson.linkSync && JSON.stringify(incidentJson.linkSync.removed) === JSON.stringify([91]),
+      JSON.stringify(incidentJson.linkSync),
+    );
+  }
+  const links90AfterIncident = jsonOf(await workItemLinks.handler({ iid: 90 }));
+  assertTrue(
+    'sync-incident-link-gone',
+    !links90AfterIncident.links.some((l) => l.targetIid === 91),
+    JSON.stringify(links90AfterIncident),
+  );
+
+  // 23i (#646, work_item_create's own sibling pre-check): a Task created
+  // with both "parent" and a "dependsOn" naming that SAME parent is refused
+  // up front — before the item exists.
+  const beforeCreateParentDepRefusal = items.size;
+  const createParentDepRefusal = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Refused: parent also named in dependsOn (#646)',
+      parent: 10,
+      dependsOn: [{ link: 10, kind: 'issue' }],
+    }),
+  );
+  assertTrue(
+    'create-parent-in-dependson-refused',
+    createParentDepRefusal.isError === true &&
+      /also named in this item's own "dependsOn"/.test(jsonOf(createParentDepRefusal).error),
+    JSON.stringify(createParentDepRefusal),
+  );
+  assertTrue(
+    'create-parent-in-dependson-nothing-created',
+    items.size === beforeCreateParentDepRefusal,
+    'an item was created despite the refusal',
+  );
+
+  // ===== Case 23j (#646 rework r1, Reviewer, MR !692, Critical): a parent
+  // assignment that fails for a reason OUTSIDE the up-front pre-check's own
+  // two cases — after the primary write AND the RELATED-link sync have
+  // already landed for real — must carry "linkSync" and
+  // "primaryUpdateApplied" in its own refusal, never a bare error. #92
+  // depends on #93 (linked); the proposed parent (#94) is neither in the
+  // effective dependsOn nor linked, so the pre-check itself ALLOWS this
+  // call through — the forced GraphQL refusal below is deliberately
+  // unrelated to either of the pre-check's own two cases.
+  forceNextParentAssignmentFailure = true;
+  const outsidePrecheckRes = await workItemUpdate.handler({
+    iid: 92,
+    summary: 'Outside-precheck parent-failure source (#646 r1), retitled',
+    summaryLanguage: 'en',
+    english: 'Outside-precheck parent-failure source (#646 r1), retitled',
+    dependsOn: [],
+    parent: 94,
+  });
+  // Defensive: never let an armed toggle leak into a later, unrelated case
+  // if the call refused before ever reaching the hierarchy mutation — same
+  // idiom as mangleNextIssueDescriptionRefetch's own reset after Case 9d.
+  forceNextParentAssignmentFailure = false;
+  assertTrue(
+    'outside-precheck-refused',
+    outsidePrecheckRes.isError === true,
+    JSON.stringify(outsidePrecheckRes),
+  );
+  if (outsidePrecheckRes.isError === true) {
+    const outsidePrecheckJson = jsonOf(outsidePrecheckRes);
+    assertTrue(
+      'outside-precheck-refusal-names-gitlab-reason',
+      /simulated GitLab hierarchy refusal/.test(outsidePrecheckJson.error),
+      JSON.stringify(outsidePrecheckJson),
+    );
+    assertTrue(
+      'outside-precheck-reports-primary-write-applied',
+      outsidePrecheckJson.primaryUpdateApplied === true,
+      JSON.stringify(outsidePrecheckJson),
+    );
+    assertTrue(
+      'outside-precheck-reports-link-sync',
+      outsidePrecheckJson.linkSync &&
+        JSON.stringify(outsidePrecheckJson.linkSync.removed) === JSON.stringify([93]) &&
+        outsidePrecheckJson.linkSync.added.length === 0 &&
+        outsidePrecheckJson.linkSync.failed.length === 0,
+      JSON.stringify(outsidePrecheckJson.linkSync),
+    );
+  }
+  // The refusal's own claims are backed by REAL state, not merely reported:
+  // the primary write (description) really landed, the link to #93 is
+  // really gone, and the parent was genuinely never assigned (GitLab itself
+  // refused the hierarchy mutation).
+  const getAfterOutsidePrecheck = jsonOf(await workItemGet.handler({ iid: 92 }));
+  assertTrue(
+    'outside-precheck-title-really-changed',
+    getAfterOutsidePrecheck.description &&
+      getAfterOutsidePrecheck.description.english === 'Outside-precheck parent-failure source (#646 r1), retitled',
+    JSON.stringify(getAfterOutsidePrecheck),
+  );
+  assertTrue(
+    'outside-precheck-parent-not-assigned',
+    getAfterOutsidePrecheck.parent === null,
+    JSON.stringify(getAfterOutsidePrecheck),
+  );
+  const links92AfterOutsidePrecheck = jsonOf(await workItemLinks.handler({ iid: 92 }));
+  assertTrue(
+    'outside-precheck-link-really-removed',
+    !links92AfterOutsidePrecheck.links.some((l) => l.targetIid === 93),
+    JSON.stringify(links92AfterOutsidePrecheck),
+  );
+
+  // ===== Case 23k (#646 rework r1, Architect scope decision): work_item_
+  // create's own link-creation step, forced to fail for ONE of two internal
+  // dependsOn entries — the item must still exist (never rolled back), and
+  // the result must name exactly which link landed and which failed, never
+  // a bare error naming nothing about the created item.
+  forceNextLinkFailure = true; // consumed by the FIRST link POST attempt (#20, entries[0])
+  const createItemsBefore = items.size;
+  const createPartialLinkRes = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Create with one failing link (#646 r1)',
+      dependsOn: [{ link: 20, kind: 'task' }, { link: 21, kind: 'issue' }],
+    }),
+  );
+  forceNextLinkFailure = false; // defensive, same idiom as the update-side reset above
+  assertTrue('create-partial-link-ok', createPartialLinkRes.isError === false, JSON.stringify(createPartialLinkRes));
+  assertTrue(
+    'create-partial-link-item-created',
+    items.size === createItemsBefore + 1,
+    'the item must exist despite the link failure — never rolled back',
+  );
+  if (createPartialLinkRes.isError === false) {
+    const createPartialLinkJson = jsonOf(createPartialLinkRes);
+    assertTrue(
+      'create-partial-link-reports-iid',
+      Number.isInteger(createPartialLinkJson.iid) && createPartialLinkJson.iid > 0,
+      JSON.stringify(createPartialLinkJson),
+    );
+    assertTrue(
+      'create-partial-link-reports-added',
+      createPartialLinkJson.linkSync && JSON.stringify(createPartialLinkJson.linkSync.added) === JSON.stringify([21]),
+      JSON.stringify(createPartialLinkJson.linkSync),
+    );
+    assertTrue(
+      'create-partial-link-reports-failed',
+      createPartialLinkJson.linkSync &&
+        createPartialLinkJson.linkSync.failed.length === 1 &&
+        createPartialLinkJson.linkSync.failed[0].targetIid === 20 &&
+        typeof createPartialLinkJson.linkSync.failed[0].error === 'string',
+      JSON.stringify(createPartialLinkJson.linkSync),
+    );
+    const linksAfterPartialCreate = jsonOf(await workItemLinks.handler({ iid: createPartialLinkJson.iid }));
+    assertTrue(
+      'create-partial-link-only-successful-link-visible',
+      linksAfterPartialCreate.links.length === 1 && linksAfterPartialCreate.links[0].targetIid === 21,
+      JSON.stringify(linksAfterPartialCreate),
+    );
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -1888,7 +2628,23 @@ async function main() {
       'fractional value refused before anything is created/written, and the estimate call itself failing ' +
       'after the item already exists/changed leaving the whole call successful with the failure named ' +
       'explicitly rather than swallowed or rolled back, and #582: work_item_get surfaces the current ' +
-      'assignee as {username, id} when assigned and an explicit null (never an absent key) when not)\n',
+      'assignee as {username, id} when assigned and an explicit null (never an absent key) when not, and ' +
+      '#645 (child of Issue #643): work_item_links reports no-links/divergence-in-both-directions/a ' +
+      'cross-project link excluded from divergence/an unparseable-legacy-depends-on "computable:false" report ' +
+      '(never a fabricated empty list)/a missing-item refusal, and work_item_link_remove refuses a ' +
+      'non-relates_to link_type, a nonexistent target, a target still in EITHER end\'s own depends-on ' +
+      '(forward and reverse), and an ambiguous targetIid until "targetProjectId" disambiguates it, then ' +
+      'removes a plain unlinked relates_to link for real, and #646 (child of Issue #643): work_item_update\'s ' +
+      'own RELATED-link sync on a "dependsOn" update (add for a new internal entry incl. self-heal, remove ' +
+      'for a dropped one, a stray or cross-project link never touched, a partial add/remove failure reported ' +
+      'honestly without failing the call) plus its parent pre-check (refused when still in dependsOn, refused ' +
+      'when a surviving relates_to link exists naming work_item_link_remove, and the #643 incident\'s own ' +
+      'one-call drop-dependency-and-set-parent re-plan succeeding), and work_item_create\'s sibling ' +
+      'create-time refusal for a parent also named in "dependsOn", and (#646 rework r1) a parent-assignment ' +
+      'refusal for a reason OUTSIDE the pre-check\'s own two cases still names "linkSync" and ' +
+      '"primaryUpdateApplied", backed by real already-landed state, plus work_item_create\'s own link-creation ' +
+      'step reporting a per-entry "linkSync": {added, failed} rather than a bare error, with the item never ' +
+      'rolled back on a partial link failure)\n',
   );
 }
 

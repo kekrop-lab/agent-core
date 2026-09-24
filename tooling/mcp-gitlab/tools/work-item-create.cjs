@@ -291,6 +291,39 @@
  *     place — the sweep IS the Architect applying those already-tested
  *     primitives twice, by hand, per the procedure `task-close.md` writes
  *     out in prose.
+ *
+ * PARENT-IN-DEPENDS-ON PRE-CHECK (agent-core Task #646, child of Issue
+ * #643's sibling incident): a Task created with both "parent" and a
+ * "dependsOn" naming that SAME parent is refused up front, before the item
+ * ever exists, rather than being created and then failing when
+ * `createRelatesToLinksForIids` (below) tries to link it to an item GitLab
+ * would refuse to also accept as its parent. A synchronous check against the
+ * already-validated `dependsOn` array — no GitLab lookup needed, since
+ * nothing exists yet to look up — unlike `work_item_update`'s own sibling
+ * pre-check (`work-item-update.cjs`'s own header), which also has an
+ * EXISTING RELATED link to reason about; a freshly-created item has none.
+ *
+ * HONEST-PARTIAL LINK CREATION (agent-core Task #646 rework round 1,
+ * Architect scope decision folded into the same Task as the parent
+ * pre-check above — same link surface, same doctrine): the item already
+ * exists by the point this tool creates its `relates_to` links (the create
+ * mutation, the description/label PUT, and the milestone all already
+ * landed), and is NEVER rolled back to fake atomicity if one of those link
+ * POSTs fails — the identical "never fake atomicity" doctrine the
+ * "estimate" second-request comment a few paragraphs below already states.
+ * Before this rework round, the whole-list `createRelatesToLinks` awaited
+ * every entry in one throw-on-first-failure sweep, so a single failing link
+ * POST propagated as a bare `isError:true` refusal naming nothing about the
+ * work item that had just been created, or which of its sibling links (if
+ * any) had already landed — the caller had no way to tell "nothing was
+ * created" from "the item exists but one dependency link is missing".
+ * Fixed by looping per internal entry, calling
+ * `createRelatesToLinksForIids` once per target (the SAME per-entry idiom
+ * `work_item_update`'s own RELATED-link sync already uses) rather than the
+ * whole-list `createRelatesToLinks`, and reporting the outcome as a
+ * "linkSync": {added, failed} field on the result — never a "removed" key,
+ * since nothing is ever removed at creation time (unlike
+ * `work_item_update`'s own three-key "linkSync" shape).
  */
 
 'use strict';
@@ -403,13 +436,19 @@ module.exports = {
     'hierarchy is Epic -> Issue -> Task and Epic is a Premium feature this project does not have, so an ' +
     'Issue-shaped item (a loose end filed as an Issue included, workflow.md §7) carries no hierarchy edge ' +
     'back to wherever it came from, ever; its only provenance is a plain "#N" reference named in its own ' +
-    'description. A milestone must exist and be open. Optional "estimateSeconds" (#570) sets GitLab\'s own ' +
+    'description. A milestone must exist and be open. A Task given both "parent" and a "dependsOn" naming ' +
+    'that same parent is refused up front (agent-core Task #646) — before the item exists — rather than ' +
+    'created and then failed at link creation. Creating the same-project relates_to links for "dependsOn" ' +
+    'happens AFTER the item already exists (agent-core Task #646 rework r1) and is never rolled back on a ' +
+    'partial failure: one link failing to create never hides which of its siblings landed — the result ' +
+    'carries a "linkSync": {added, failed} field whenever any link was attempted. Optional "estimateSeconds" ' +
+    '(#570) sets GitLab\'s own ' +
     'time_estimate via a SECOND, best-effort request made AFTER the item already exists (time_estimate is ' +
     'not a PUT field) — 0 clears it, a positive value sets it; a failure of that second request never rolls ' +
     'back the item and never fails this call: the returned object still carries the new item\'s iid, plus an ' +
     '"estimate" field — {ok:true, seconds, human} on success, {ok:false, requestedSeconds, error} when the ' +
     'estimate did not land — so the caller is never left unsure whether the item exists. Returns the same ' +
-    'parsed structure work_item_get returns, with that one addition.',
+    'parsed structure work_item_get returns, with those additions.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -519,6 +558,20 @@ module.exports = {
 
     if (itemType === 'Issue' && a.parent !== undefined && a.parent !== null) {
       return ctxLib.refusedResult('an Issue takes no parent (workflow.md\'s own hierarchy rule)');
+    }
+
+    // #646 (child of Issue #643): a Task's own proposed parent must not
+    // ALSO be named in its own "dependsOn" — a purely synchronous check,
+    // since a.dependsOn is already validated (dependsOnCheck above) and
+    // nothing exists yet to look up on GitLab's side.
+    if (a.parent !== undefined && a.parent !== null) {
+      const parentInternal = wi.internalDependsOnIids({ format: 'new', entries: a.dependsOn });
+      if (parentInternal.iids.includes(a.parent)) {
+        return ctxLib.refusedResult(
+          `#${a.parent} cannot be assigned as parent — it is also named in this item's own "dependsOn" (a child ` +
+            'cannot depend on its own parent Issue); drop it from "dependsOn" first',
+        );
+      }
     }
 
     // Structural-family membership is decided by ONE source, consulted here
@@ -669,12 +722,40 @@ module.exports = {
         milestoneId: a.milestoneId !== undefined && a.milestoneId !== null ? a.milestoneId : undefined,
       });
 
+      // #646 rework r1 (Architect scope decision on Task #646, same
+      // honest-partial-result doctrine as work-item-update.cjs's own
+      // "linkSync"): the item ALREADY exists by this point and is NEVER
+      // rolled back to fake atomicity (this family's standing doctrine —
+      // see the "estimate" comment a few lines below for the identical
+      // reasoning). The old `wi.createRelatesToLinks` call here awaited the
+      // WHOLE list in one throw-on-first-failure sweep, so a single failing
+      // link POST propagated as a bare refusal naming nothing about the
+      // work item that had just been created, or which of its sibling links
+      // (if any) had already landed. Looping per-entry here instead — the
+      // SAME idiom work-item-update.cjs's own link sync already uses,
+      // calling `createRelatesToLinksForIids` once per target rather than
+      // the whole-list `createRelatesToLinks` — means one failure never
+      // hides its siblings' own outcome.
+      let linkSync = null;
       if (a.dependsOn.length > 0) {
-        await wi.createRelatesToLinks(client, projectId, createResult.iid, a.dependsOn);
+        const internalIids = wi.internalDependsOnIids({ format: 'new', entries: a.dependsOn }).iids;
+        const added = [];
+        const failed = [];
+        for (const targetIid of internalIids) {
+          try {
+            // eslint-disable-next-line no-await-in-loop -- one small list per call, deliberately serial
+            await wi.createRelatesToLinksForIids(client, projectId, createResult.iid, [targetIid]);
+            added.push(targetIid);
+          } catch (e) {
+            failed.push({ targetIid, error: e instanceof Error ? e.message : String(e) });
+          }
+        }
+        linkSync = { added, failed };
       }
 
       const node = await wi.fetchWorkItemNodeByIid(client, fullPath, createResult.iid);
       const shaped = wi.shapeWorkItem(node);
+      if (linkSync) shaped.linkSync = linkSync;
 
       // #570: the estimate write is a SECOND, physically separate request
       // (time_estimate is not a PUT field — see work-items.cjs's own header
