@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -944,6 +944,17 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
      round's own output, not a reason to discard the cheaper path.
   **Blocking by default, either way:** spawn or resume, wait for the final message, then drive the next
   `status::*` transition.
+* **A dispatched execution role never ends its own turn with a background process it started still
+  running** — a pipeline watch or anything else. Its final message is its last act: whatever it started,
+  it has either waited for in the foreground or already stopped. **No pre-handoff pipeline wait is
+  required of it at all** — the merge gate checks the MR pipeline itself (`mr_merge`, §6), and the
+  Reviewer/QA sub-session sees the pipeline's own state once dispatched, so a role hands off the instant
+  its own work is pushed. A role that genuinely wants the pipeline's result before handing off uses the
+  blocking `pipeline_wait`, never a background watch — the background form (`field-notes.md` §9's third
+  shape) is the orchestrating session's own tool, for a turn that keeps working while it waits, never a
+  dispatched role's at the end of its own turn. A dispatch prompt never asks a role to wait for the MR
+  pipeline before handing off. **The Architect's own counterpart:** a returned sub-session that reports
+  background work of its own still running is stopped, not left idle.
 * **Pre-dispatch availability check.** Before dispatching to a role, call `health` on that role's own
   MCP server. A failed probe means: do not dispatch — report it instead. Partial availability is real,
   not hypothetical — a run has been measured with `architect` up and every one of the six execution-role

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1352,6 +1352,14 @@ const READ_TOOLS = [
   'release_list',
   'protected_branches_list',
   'protected_tags_list',
+  // #645 (child of Issue #643) adds work_item_links: reading an item's own
+  // RELATED links (REST GET .../issues/:iid/links) plus its divergence
+  // against "dependsOn" mutates nothing and exposes no credential — the
+  // same reasoning as work_item_get/work_item_children right above it.
+  // work_item_link_remove is NOT here (see ARCHITECT_ONLY_TOOLS below):
+  // removing a structural link is the Architect's exclusive authority,
+  // exactly like work_item_create/work_item_update.
+  'work_item_links',
 ];
 
 // Tool names deliberately absent from BOTH READ_TOOLS and every
@@ -1433,6 +1441,13 @@ const ARCHITECT_ONLY_TOOLS = [
   // #252's three read tools (work_item_get/work_item_children/work_item_list).
   'work_item_create',
   'work_item_update',
+  // #645's work_item_link_remove (child of Issue #643): removing a
+  // structural RELATED link is the same Architect-exclusive authority over
+  // a tracker item as work_item_create/work_item_update immediately above —
+  // no non-Architect role's ROLE_TOOL_MATRIX entry names it. Its own
+  // read-only sibling, work_item_links, is routed the opposite way, into
+  // READ_TOOLS above (same split as work_item_get/work_item_update's own).
+  'work_item_link_remove',
   // #256's mr_merge: merging (and the un-drafting it performs as part of the
   // same call) is the Architect's own action (workflow.md §6) — no
   // non-Architect role's ROLE_TOOL_MATRIX entry names it, mirroring how
@@ -1577,6 +1592,17 @@ const ARCHITECT_ONLY_TOOLS = [
   // same two facts. No non-Architect role's ROLE_TOOL_MATRIX entry names
   // it, and it is absent from READ_TOOLS (it is a write).
   'item_unschedule',
+  // Task #647's protected_branch_protect (child of Issue #644): the ONE
+  // create in the protected-ref family — protected_branches_list/
+  // protected_tags_list right above (READ_TOOLS) stay strictly read-only,
+  // and this tool itself is CREATE-ONLY (Issue #644's own scope decision:
+  // updating an existing rule or unprotecting stay a human's own act in the
+  // GitLab UI, never this tool's job). Same Architect-exclusive authority
+  // as every other write in this list — "the Architect is the identity
+  // that should set it (Maintainer, the owner of repository settings)"
+  // (Issue #644's own framing). No non-Architect role's ROLE_TOOL_MATRIX
+  // entry names it, and it is absent from READ_TOOLS (it is a write).
+  'protected_branch_protect',
 ];
 
 /**

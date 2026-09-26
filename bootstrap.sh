@@ -575,6 +575,24 @@ if [ -z "$LAYERS" ] && [ -f "$MANIFEST_ABS" ]; then
   [ -n "$LAYERS" ] && echo "Layer set read from $MANIFEST_REL: $LAYERS"
 fi
 
+# `# agent-layers:` (agent-core Task #652, stack/java's own consumer-side
+# sync feature — stack/java/tooling/agent-layers-sync.sh) is CONSUMER-OWNED
+# data living inside a file this script otherwise regenerates wholesale
+# below: a comma-separated groupId:artifactId list, no version, naming
+# which third-party "agent-layer" artifacts that script keeps
+# .claude/stack/<artifactId>/ in sync with. This script never computes or
+# validates it — it only has to carry it forward UNCHANGED across every
+# re-vendor, the same "read the old line before the manifest is overwritten"
+# shape --layers itself uses just above, so a consumer's own declared list
+# survives a re-sync with nothing to remember to re-type. Absent (no such
+# line, or the manifest itself does not exist yet, e.g. a first run) is not
+# an error: the feature is simply off for a consumer that has never opted
+# in, and stays off.
+AGENT_LAYERS_LINE=""
+if [ -f "$MANIFEST_ABS" ]; then
+  AGENT_LAYERS_LINE="$(awk '/^#[[:space:]]*agent-layers:/ { sub(/^#[[:space:]]*agent-layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS")"
+fi
+
 # `core` and `tooling` are NOT a choice, and the script no longer pretends they
 # are: `core` is the behavioral contract every role loads, and `tooling` is
 # what makes that contract enforceable rather than advisory — the
@@ -1476,6 +1494,15 @@ done < "$TMP_FILES.stale"
   echo "# source: $SOURCE_URL"
   echo "# tag: $TAG"
   echo "# layers: $LAYERS"
+  # Carried forward verbatim from whatever this consumer already had, never
+  # computed here — see this variable's own read comment above for why.
+  # Omitted entirely when absent/empty, exactly as it arrived: never an
+  # invented empty line, since "absent" and "empty" are the same "feature
+  # off" state this line's own consumer (agent-layers-sync.sh) also treats
+  # identically.
+  if [ -n "$AGENT_LAYERS_LINE" ]; then
+    echo "# agent-layers: $AGENT_LAYERS_LINE"
+  fi
   echo "#"
   echo "# Do not hand-edit this file — re-run bootstrap.sh to regenerate it."
   sort -k2 "$TMP_FILES.hashes"

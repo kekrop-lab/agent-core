@@ -13,6 +13,14 @@
   This pom is never built as part of a normal repo checkout: it is published only by the
   `publish-maven-parent` CI job on a vX.Y.Z tag pipeline (.gitlab-ci.yml), with `-Drevision`
   overridden to the tag's version — never bumped by hand in this file.
+
+  Also carries an OPT-IN "agent-layer" packaging profile (agent-core Task #651 / Issue #650): a
+  consumer module that sets its own <agent-layer.enabled>true</agent-layer.enabled> property builds
+  and attaches an agent-layer.zip (classifier "agent-layer", type "zip") from its own
+  src/agent-layer/ directory. Off by default — a module that never sets the property inherits this
+  profile inactive and publishes nothing extra. See stack/java/agent-layer.md for the consumer-facing
+  contract (directory layout, index.md format, the build-time sanity check, the compatibility
+  marker).
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -65,6 +73,13 @@
     <version.maven-failsafe-plugin>3.5.6</version.maven-failsafe-plugin>
     <version.jacoco-maven-plugin>0.8.15</version.jacoco-maven-plugin>
     <version.flatten-maven-plugin>1.8.0</version.flatten-maven-plugin>
+
+    <!--
+      Used only inside the "agent-layer" profile below (stack/java/agent-layer.md). Pinned here,
+      alongside the other plugin versions, so both share one place to bump.
+    -->
+    <version.gmavenplus-plugin>3.0.2</version.gmavenplus-plugin>
+    <version.groovy>5.1.3</version.groovy>
   </properties>
 
   <!--
@@ -196,4 +211,144 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!--
+      Agent-layer packaging (agent-core Task #651 / Issue #650) — opt-in via a single property, off
+      by default. Activation matches ONLY the literal value "true", so a module that never declares
+      this property (the default state) never activates this profile and publishes nothing extra.
+      Full contract: stack/java/agent-layer.md.
+
+      Deliberately a Groovy script (gmavenplus-plugin's "execute" goal) rather than an external
+      assembly descriptor: this pom publishes no resource files of its own for a descriptor to live
+      in, and rather than hand-parsing markdown in Ant XML, a short embedded script does the
+      sanity check (index.md exists, every file it names is actually present) and the zip/attach
+      step in one place. NOTE for maintainers: like the <description> above, this script must not
+      contain a literal dollar-brace sequence anywhere — Maven's own model interpolation walks this
+      plugin configuration exactly like any other pom text node, and would resolve a Groovy GString
+      "${...}" against a same-named Maven property (or silently leave it untouched) before Groovy
+      ever sees it. The script below uses plain string concatenation for this reason, not
+      interpolation.
+    -->
+    <profile>
+      <id>agent-layer</id>
+      <activation>
+        <property>
+          <name>agent-layer.enabled</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.gmavenplus</groupId>
+            <artifactId>gmavenplus-plugin</artifactId>
+            <version>${version.gmavenplus-plugin}</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.apache.groovy</groupId>
+                <artifactId>groovy</artifactId>
+                <version>${version.groovy}</version>
+              </dependency>
+            </dependencies>
+            <executions>
+              <execution>
+                <id>agent-layer-package</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>execute</goal>
+                </goals>
+                <configuration>
+                  <scripts>
+                    <script><![CDATA[
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+File sourceDir = new File(project.basedir, 'src/agent-layer')
+if (!sourceDir.isDirectory()) {
+    throw new RuntimeException('agent-layer.enabled=true but ' + sourceDir.path + ' does not exist')
+}
+File indexFile = new File(sourceDir, 'index.md')
+if (!indexFile.isFile()) {
+    throw new RuntimeException('agent-layer packaging: ' + indexFile.path + ' is missing')
+}
+
+// One pass over index.md, tracking two independent things:
+//  - every "file" column of the role table (role | file | when), skipping the header row and the
+//    "---" separator row;
+//  - every occurrence of the optional compatibility marker (stack/java/agent-layer.md,
+//    "Compatibility marker"): at most one, ANYWHERE before the role table's own header row,
+//    matching exactly "<!-- agent-core-min-version: vX.Y.Z -->" — the same vX.Y.Z form
+//    .claude/instructions.yml's own "tag:" field and every vendored file's own "VENDORED from
+//    agent-core@vX.Y.Z" header already use.
+List markerLines = []
+Set referenced = new LinkedHashSet()
+boolean tableStarted = false
+boolean markerAfterTableStarted = false
+indexFile.eachLine { line ->
+    String trimmed = line.trim()
+    if (trimmed.startsWith('<!-- agent-core-min-version:')) {
+        markerLines.add(trimmed)
+        if (tableStarted) {
+            markerAfterTableStarted = true
+        }
+    } else if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+        tableStarted = true
+        String[] cells = trimmed.substring(1, trimmed.length() - 1).split('\\|')
+        if (cells.length >= 2) {
+            String fileCell = cells[1].trim()
+            if (fileCell.length() > 0 && fileCell != 'file' && !(fileCell ==~ /-+/)) {
+                referenced.add(fileCell)
+            }
+        }
+    }
+}
+if (markerLines.size() > 1) {
+    throw new RuntimeException('agent-layer packaging: index.md declares the agent-core-min-version marker ' + markerLines.size() + ' times; at most one is allowed')
+}
+if (markerLines.size() == 1) {
+    String markerLine = markerLines[0]
+    if (!(markerLine ==~ /<!-- agent-core-min-version: v\d+\.\d+\.\d+ -->/)) {
+        throw new RuntimeException('agent-layer packaging: index.md declares a malformed agent-core-min-version marker (' + markerLine + '); expected exactly <!-- agent-core-min-version: vX.Y.Z -->')
+    }
+    if (markerAfterTableStarted) {
+        throw new RuntimeException('agent-layer packaging: the agent-core-min-version marker must appear before the role table header row, not after')
+    }
+}
+if (referenced.isEmpty()) {
+    throw new RuntimeException('agent-layer packaging: ' + indexFile.path + ' names no files in its role table')
+}
+def missing = referenced.findAll { name -> !new File(sourceDir, name).isFile() }
+if (!missing.isEmpty()) {
+    throw new RuntimeException('agent-layer packaging: index.md names file(s) not present under ' + sourceDir.path + ': ' + missing.join(', '))
+}
+
+File zipFile = new File(project.build.directory, project.build.finalName + '-agent-layer.zip')
+zipFile.parentFile.mkdirs()
+ZipOutputStream zos = new ZipOutputStream(zipFile.newOutputStream())
+try {
+    sourceDir.eachFileRecurse { f ->
+        if (f.isFile()) {
+            String relPath = sourceDir.toPath().relativize(f.toPath()).toString().replace(File.separatorChar, (char) '/')
+            zos.putNextEntry(new ZipEntry(relPath))
+            f.withInputStream { is -> zos << is }
+            zos.closeEntry()
+        }
+    }
+} finally {
+    zos.close()
+}
+
+project.attachArtifact('zip', 'agent-layer', zipFile)
+log.info('agent-layer: attached ' + zipFile.name)
+]]></script>
+                  </scripts>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

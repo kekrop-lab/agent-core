@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-dispatch-entry.cjs — `report_correct_dispatch_entry`
  * (agent-core Task #470): the ONLY way to change a `dispatches[]` entry's

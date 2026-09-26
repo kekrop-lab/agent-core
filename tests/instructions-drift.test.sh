@@ -18,6 +18,16 @@
 # must refuse loudly (a named ERROR line, non-zero exit) rather than either
 # silently reporting success or quietly falling back to a filesystem walk.
 #
+# Two further cases (agent-core Task #652) prove the guard's coexistence
+# with stack/java's own consumer-side agent-layer sync
+# (agent-layers-sync.sh, stack/java/agent-layers.md): (d) a FOREIGN
+# .claude/stack/<artifactId>/ tree that script populates for a third-party
+# library's own content — never a line the manifest lists — must stay
+# green; (e) a GENUINELY vendored .claude/stack/<name>/ layer this
+# manifest DOES list keeps the ordinary protection, proving the (d)
+# exclusion is derived dynamically per manifest, not a blanket carve-out
+# that would also hide a real orphan file under a vendored layer name.
+#
 # Every case below drives the REAL script end-to-end (`sh
 # tooling/instructions-drift.sh`, the SOURCE copy — see that script's own
 # header, "Two call sites, one file": this repository's own .claude/tooling/
@@ -204,10 +214,53 @@ FAIL [case-c: must not silently succeed]: guard reported success outside a git c
 esac
 
 # =====================================================================
+# Case (d): a FOREIGN .claude/stack/<artifactId>/ tree -- committed, but
+# never a line this manifest lists, and no stack/<name> layer of that name
+# is vendored here either (agent-core Task #652). The guard must stay
+# green: this is exactly the tree stack/java's own agent-layers-sync.sh
+# populates for a third-party library's own "agent-layer" content, and it
+# must never be mistaken for an orphan vendored file.
+# =====================================================================
+CASE_D_DIR="$WORK_DIR/case-d-foreign-stack-tree"
+build_fixture "$CASE_D_DIR"
+mkdir -p "$CASE_D_DIR/.claude/stack/somelib"
+printf '# somelib agent-layer index\n' > "$CASE_D_DIR/.claude/stack/somelib/index.md"
+git_commit "$CASE_D_DIR" "add a foreign .claude/stack/somelib/ tree (agent-layer content, never in the manifest)"
+run_guard "$CASE_D_DIR"
+assert_eq "case-d: exit code (foreign stack/<artifactId> tree present)" "0" "$GUARD_RC"
+assert_contains "case-d: success signature" "$GUARD_OUT" "OK: vendored hashes and file list match"
+
+# =====================================================================
+# Case (e): a GENUINELY vendored .claude/stack/<name>/ layer keeps the
+# ordinary protection -- proving the case (d) exclusion did not also
+# swallow real drift for a name this manifest actually lists. Two files
+# under the SAME stack/java/ directory: one listed in the manifest (must
+# stay green on its own) and one orphan sibling, tracked but never listed
+# (must still fail check 2).
+# =====================================================================
+CASE_E_DIR="$WORK_DIR/case-e-real-stack-layer-still-checked"
+build_fixture "$CASE_E_DIR"
+mkdir -p "$CASE_E_DIR/.claude/stack/java"
+printf 'a genuinely vendored stack/java file\n' > "$CASE_E_DIR/.claude/stack/java/verify.md"
+CASE_E_HASH="$(cd "$CASE_E_DIR" && sha256sum .claude/stack/java/verify.md | awk '{print $1}')"
+printf '%s  .claude/stack/java/verify.md\n' "$CASE_E_HASH" >> "$CASE_E_DIR/.claude/instructions.yml"
+git_commit "$CASE_E_DIR" "add a genuinely vendored stack/java file, listed in the manifest"
+run_guard "$CASE_E_DIR"
+assert_eq "case-e: exit code (only the listed stack/java file present)" "0" "$GUARD_RC"
+assert_contains "case-e: success signature (listed file alone)" "$GUARD_OUT" "OK: vendored hashes and file list match"
+
+printf 'an orphan stack/java file the manifest never listed\n' > "$CASE_E_DIR/.claude/stack/java/orphan.md"
+git_commit "$CASE_E_DIR" "add an orphan stack/java file, never listed in the manifest"
+run_guard "$CASE_E_DIR"
+assert_eq "case-e: exit code (orphan sibling added under the SAME genuinely-vendored name)" "1" "$GUARD_RC"
+assert_contains "case-e: file-list drift reported" "$GUARD_OUT" "ERROR: vendored file set on disk does not match"
+assert_contains "case-e: orphan path named in the diff" "$GUARD_OUT" ".claude/stack/java/orphan.md"
+
+# =====================================================================
 # Report
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout)"
+  echo "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout, green on a foreign .claude/stack/<artifactId>/ tree never listed in the manifest, and still red on a genuine orphan file under a stack/<name>/ layer name the manifest DOES list)"
   exit 0
 fi
 

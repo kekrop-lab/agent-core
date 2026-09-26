@@ -182,6 +182,14 @@ JaCoCo/flatten wiring. A consumer that needs `spring-boot-maven-plugin` (the rep
 it directly under its own `<build><plugins>`, pinned to the same Spring Boot version as the BOM import
 above — that plugin does not require `spring-boot-starter-parent` either.
 
+## Optional: publishing an agent layer
+
+This parent also carries an opt-in profile for a library that wants to ship its own
+framework-specific agent rules as a separate `agent-layer` zip artifact next to its jar — off by
+default, activated by a single property in the consumer module's own `<properties>`. See
+`agent-layer.md` for the full contract (directory layout, `index.md` format, the build-time sanity
+check, the compatibility marker); nothing here changes unless a module opts in.
+
 ## What this parent deliberately does NOT decide
 
 * No dependency versions beyond the plugin coordinates above — no logging framework, no test-library

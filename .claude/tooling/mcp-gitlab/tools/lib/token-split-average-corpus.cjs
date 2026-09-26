@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-average-corpus.cjs — the ONE shared definition of
  * "the measured token-split corpus a computed-average fill draws from" for

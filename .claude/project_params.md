@@ -1054,7 +1054,29 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "apk add --no-cache bash git coreutils >/dev/null",
       "sh tests/instructions-drift.test.sh"
     ],
-    "successSignature": "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout)"
+    "successSignature": "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout, green on a foreign .claude/stack/<artifactId>/ tree never listed in the manifest, and still red on a genuine orphan file under a stack/<name>/ layer name the manifest DOES list)"
+  },
+  {
+    "job": "agent-layers-sync-test",
+    "stage": "verify",
+    "image": "maven:3.9-eclipse-temurin-17",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/agent-layers-sync.test.sh"
+    ],
+    "successSignature": "OK: all agent-layers-sync.sh table-driven cases passed (absent/empty-list no-op, version resolved via dependency management never a pom.xml text grep, stale file removed on version bump, missing agent-layer zip is a named hard error while a sibling artifact still syncs, name collision with an agent-core stack/<name> layer refused before any resolution, --check red on drift and green in step and never writes, a REAL multi-module reactor resolves a dependency declared only in a non-last module, conflicting versions across two reactor modules is a named hard error citing both versions and modules, an artifact absent from every <dependency> at all is the named 'not a dependency of the build' hard error, resolution stays correct under a consumer's own .mvn/maven.config carrying -q and under forced -Dstyle.color=always, Maven producing no resolution data at all is its own distinct 'could not resolve dependencies' hard error never collapsed into 'not a dependency', a module with its own <build><directory> overridden to an absolute path OUTSIDE the reactor's own tree still resolves correctly with nothing leaked into that external directory, and the agent-core-min-version marker (agent-core Task #653, rework round 1) is enforced before any write in both sync and --check modes, its detection mirroring the packaging-side Groovy validator exactly (marker attempts matched only by the exact '<!-- agent-core-min-version:' line prefix never a substring anywhere in the line, and the role-table boundary matched by the same generic starts-with-'|'-ends-with-'|' shape never a literal header-text match): satisfied at an equal consumer tag, satisfied and blocked respectively at a numeric-vs-lexical v2.10.0-vs-v2.9.0 pair proving the comparison is numeric never lexical, a malformed marker missing its leading 'v', a manifest with no parsable '# tag:' line, a marker declared at/after the role table's own header row, a marker declared more than once, a version bump whose new marker the consumer no longer satisfies leaves the previously-synced directory completely untouched, --check itself goes red on a below-minimum tag and stays green once already in sync, ordinary prose merely mentioning the marker's own term is accepted as no marker at all, and a tight differently-spaced role-table header still marks the boundary so a marker declared after it is still rejected)"
+  },
+  {
+    "job": "agent-layers-bootstrap-coexistence-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/agent-layers-bootstrap-coexistence.test.sh"
+    ],
+    "successSignature": "OK: bootstrap.sh coexists with stack/java's agent-layers feature (agent-core Task #652) -- ci/agent-layers-sync.yml passes the real CI-fragment preflight, a consumer's own '# agent-layers:' line survives a re-vendor verbatim, and a foreign .claude/stack/<artifactId>/ tree it names is neither pruned nor rewritten across that same re-vendor"
   }
 ]
 ```
@@ -1439,7 +1461,7 @@ an MCP tool's own transport returns) or `"no-tool-yet"` (a plain, coverable oper
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
 * Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
-  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18, `v2.7.0` 09-23, `v2.7.1` 09-23, `v2.8.0` 09-24; the `v2.0.4` re-check was the first performed via
+  `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18, `v2.7.0` 09-23, `v2.7.1` 09-23, `v2.8.0` 09-24, `v2.9.0` 09-27; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
   **No re-check is on record for `v2.0.12`, `v2.0.13` or `v2.0.14` (Task #523).** The list above stopped
   being appended after `v2.0.11` — not because a re-check ran and went unwritten, but because nothing

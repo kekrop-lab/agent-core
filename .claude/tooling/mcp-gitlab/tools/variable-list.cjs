@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * tools/variable-list.cjs — `variable_list` (#288). Lists this project's
  * CI/CD variables. ARCHITECT-ONLY (see the file-header rationale this Task's

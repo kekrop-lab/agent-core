@@ -17,24 +17,32 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 
 ## What this layer contains
 
-Six stack-specific content files, each an instance of a portable `core/` contract for one role; two
-executable CI job fragments; plus the two plug-in files this README belongs to:
+Eight stack-specific content files, each an instance of a portable `core/` contract for one role
+(or, for `agent-layer.md`/`agent-layers.md`, of this layer's own format contract for a third-party
+library's Maven-shipped agent rules — the packaging side and the consumer-side pickup,
+respectively); three executable CI job fragments; one standalone tool script; plus the two plug-in
+files this README belongs to:
 
 | file | portable counterpart it instances |
 |---|---|
 | `testing.md` | the `qa`/`coder`/`reviewer` test-stack, unit/integration split and execution-oracle contract |
 | `build-gates.md` | the `devops`/Architect compiler-gate, surefire/failsafe and version-single-sourcing template |
 | `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint |
+| `agent-layer.md` | the `devops`/Architect contract for a library publishing its own framework-specific agent rules as a zip artifact next to its jar |
 | `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics, canonical local invocation |
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |
 | `tech-writer.md` | the `tech-writer` role's doc-comment format and contract vocabulary |
+| `agent-layers.md` | the consumer-side pickup of a third-party library's own Maven-shipped agent rules: the `# agent-layers:` manifest key, `tooling/agent-layers-sync.sh`, `ci/agent-layers-sync.yml`, and the Coder bump-then-sync rule |
 | `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
 | `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `ci/agent-layers-sync.yml` | this layer's own agent-layer drift-check job (`java-agent-layers-check`) — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `tooling/agent-layers-sync.sh` | the consumer-side sync script `agent-layers.md`/`ci/agent-layers-sync.yml` both point at — not routed through `index.md` at all (it is a script a role/CI job runs, never content a role reads for its own instructions) |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
 
-No renames: the six content files keep the names and shapes they already have (or, for `maven-parent.md`,
-the name it was created with); `index.md` only routes to them. Every `ci/*.yml` file here is additionally
+No renames: the eight content files keep the names and shapes they already have (or, for
+`maven-parent.md`, `agent-layer.md` and `agent-layers.md`, the names they were created with);
+`index.md` only routes to them. Every `ci/*.yml` file here is additionally
 discovered and spliced by `bootstrap.sh` itself (`docs/reference.md`, "The layer seam") — a mechanism
 that walks `<layer>/ci/*.yml` directly and does not go through `index.md` at all, so the `index.md` row
 for each of them is purely for a role's own reading, same as any other row.

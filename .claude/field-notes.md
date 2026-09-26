@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
@@ -566,12 +566,15 @@ occasional `glab` use alike:
     mutates anything, and it is never inserted between `mr_merge` calls — `mr_merge` already waits on its
     own legs internally. It answers the SAME `manual`/`blocked` case the same way: an immediate, distinct
     `"awaiting-action"` outcome (never folded into `"timeout"`), naming the blocking job(s).
-  * **The background process (`tooling/pipeline-wait.sh`), whose EXIT is the wake-up event** — for when
-    the agent wants to keep working while it waits (dispatching, filing, reading — the ordinary case in
-    `workflow.md` §11's round loop, where something else is almost always already in flight), and for any
-    wait longer than `pipeline_wait`'s own per-call ceiling can reach. `manual`/`blocked` is its own exit
-    code there too (5), distinct from success (0), failure (1) and timeout (2) — the identical third
-    answer, in the one shape a background script can carry it.
+  * **The background process (`tooling/pipeline-wait.sh`), whose EXIT is the wake-up event — the
+    orchestrating session's own tool, never a dispatched execution role's, and never at the end of a
+    turn** (`workflow.md` §11 owns the rule and its scope). For when the agent wants to keep working
+    while it waits (dispatching, filing, reading — the ordinary case in `workflow.md` §11's round loop,
+    where something else is almost always already in flight), and for any wait longer than
+    `pipeline_wait`'s own per-call ceiling can reach — a session that stays alive after starting it, not
+    one about to hand off. `manual`/`blocked` is its own exit code there too (5), distinct from success
+    (0), failure (1) and timeout (2) — the identical third answer, in the one shape a background script
+    can carry it.
 * **Repeat-calling is the normal mode, not an error path — meet it here, not as a fallback.** A
   `pipeline_wait` call answering `"timeout"`, or an `mr_merge` call answering `"pipeline-running"`/
   `"barrier-running"`, both mean the same thing: the pipeline is still running, here is its current state,

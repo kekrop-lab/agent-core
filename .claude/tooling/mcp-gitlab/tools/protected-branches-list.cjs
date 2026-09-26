@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branches-list.cjs — `protected_branches_list` (#430, child
  * of the #426 audit). Lists this project's protected-branch rules
@@ -20,10 +20,19 @@
  * genuinely are Architect-only (`variable_list`/`variable_get` in
  * `ARCHITECT_ONLY_TOOLS`).
  *
- * STRICTLY READ-ONLY (Task #430's own Scope line): no create/update/delete
- * for protected refs here. Changing who may push to a protected branch is a
- * security-boundary act; if it is ever wanted, it is its own Task with its
- * own argument.
+ * STRICTLY READ-ONLY FOR THIS MODULE ITSELF: it still performs no
+ * create/update/delete for a protected-branch rule. UPDATED (Task #647,
+ * child of Issue #644): the family it sits in is no longer entirely
+ * read-only — `protected_branch_protect` (Architect-only) now creates a
+ * rule (or reports the existing one unchanged, or refuses on a genuine
+ * difference); this module's own scope is unaffected by that sibling and
+ * stays list-only. Updating an EXISTING rule and unprotecting still have no
+ * tool anywhere in this family — Task #644's own scope decision, recorded
+ * on that Issue, was create-only, precisely because GitLab CE's update path
+ * is awkward and the only generic "update" (unprotect then protect) opens a
+ * window with the branch unprotected. Protected TAGS (`protected_tags_list`
+ * right beside this module) remain fully read-only, no sibling of their
+ * own.
  *
  * PAGINATION: this endpoint can return more rows than one default page
  * (#330's own reasoning, applied here identically to `milestone_list`) —
@@ -33,41 +42,27 @@
  * list, never an error — `restPaginated` already returns `[]` for a
  * genuinely empty first page (its own `isLastPage` check fires immediately),
  * so no special-casing is needed here for that shape.
+ *
+ * SHAPING EXTRACTED TO tools/lib/protected-branch-shape.cjs (Task #647): the
+ * `shapeAccessLevel`/`shapeProtectedBranch` pair used to live here alone;
+ * they now live in that shared module so `protected-branch-protect.cjs`'s
+ * own precheck can reuse the IDENTICAL reshape instead of a second,
+ * independently-maintained copy — see that module's own header.
  */
 
 'use strict';
 
 const ctxLib = require('../context.cjs');
 const { restPaginated } = require('../gitlab.cjs');
-
-// New field read here? scripts/contract-check.cjs's violationsForRest* /
-// violationsForWorkItems* must be re-derived (see that file's own header) —
-// #292.
-function shapeAccessLevel(a) {
-  return {
-    accessLevel: a.access_level,
-    accessLevelDescription: a.access_level_description,
-    userId: a.user_id,
-    groupId: a.group_id,
-  };
-}
-
-function shapeProtectedBranch(b) {
-  return {
-    id: b.id,
-    name: b.name,
-    pushAccessLevels: Array.isArray(b.push_access_levels) ? b.push_access_levels.map(shapeAccessLevel) : [],
-    mergeAccessLevels: Array.isArray(b.merge_access_levels) ? b.merge_access_levels.map(shapeAccessLevel) : [],
-    allowForcePush: b.allow_force_push,
-  };
-}
+const { shapeProtectedBranch } = require('./lib/protected-branch-shape.cjs');
 
 module.exports = {
   name: 'protected_branches_list',
   description:
     'Lists this project\'s protected-branch rules (GET projects/:id/protected_branches): pattern/name, ' +
     'push/merge access levels, allow_force_push. A project with none configured returns an empty list, never ' +
-    'an error. Read-only — no create/update/delete for protected refs exists in this tool family.',
+    'an error. Read-only — no update/delete for protected refs exists in this tool family; ' +
+    'protected_branch_protect (#647) is create-only.',
   inputSchema: {
     type: 'object',
     properties: {

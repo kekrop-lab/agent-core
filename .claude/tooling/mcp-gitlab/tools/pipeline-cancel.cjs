@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.7.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-cancel.cjs — `pipeline_cancel` (#361). Cancels one running
  * or stuck pipeline (`POST projects/:id/pipelines/:pipeline_id/cancel`) —
