@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.9.0 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-signal.cjs — `handoff_signal` (#253, widened by #567, and
  * by agent-core Task #568). An execution role's SINGLE tracker act per

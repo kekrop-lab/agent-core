@@ -15,20 +15,39 @@
 # unconditionally for java-verify (stack/java/README.md, "JAVA_VERIFY_IMAGE
 # is not optional"), and this job needs nothing beyond the same JDK+Maven
 # toolchain (mvn to resolve/fetch, jar to unpack -- see the sync script's own
-# header for why `jar`, never `unzip`). GitLab Runner still resolves
-# image.name BEFORE any script: line runs (the same mechanic
-# ci/java-verify.yml's own header documents at length), so an unconfigured
-# consumer's job fails at image pull with the same self-documenting
-# placeholder error either way -- there is no route to a genuinely
-# image-free no-op for a job whose own body needs mvn/jar, and this layer
-# already accepts that exact cost for java-verify.
+# header for why `jar`, never `unzip`).
 #
-# No dedicated defaults/project-hook split (unlike ci/java-verify.yml and
-# ci/qodana.yml): this job has nothing left to parameterize once it reuses
-# JAVA_VERIFY_IMAGE and MAVEN_OPTS's own local-repo redirection -- there is
-# no second knob here worth a whole second hook-seeding mechanism for.
+# extends: [.java-verify-defaults, .java-verify-project] (agent-core Task
+# #655, parent Issue #654) -- the SAME extends: list, in the SAME order, as
+# java-verify itself (ci/java-verify.yml). Before this Task the job merely
+# referenced $JAVA_VERIFY_IMAGE without ever extending either the hidden
+# defaults job or the project-owned hook that actually supplies it, so a
+# consumer who set the image ONLY in `.java-verify-project` -- the one
+# documented route, stack/java/README.md's "Parameterizing java-verify" --
+# had it visible to java-verify but not to this job: JAVA_VERIFY_IMAGE
+# resolved to a genuinely EMPTY string here (never the placeholder
+# java-verify's own unpinned case fails on), so the job failed at the
+# in-script guard below rather than at image resolution. Extending both
+# hooks fixes this the same way java-verify is already built: the one
+# documented pin now reaches BOTH jobs, and this job also inherits whatever
+# else a consumer's own `.java-verify-project` hook adds (services:, rules:,
+# before_script:, ...) -- see stack/java/README.md's own note on this.
+# `.java-verify-defaults` itself declares only `image`/`variables`/`cache`
+# (no script:/before_script:/rules:/artifacts:), so nothing beyond those
+# three keys can ever reach this job through this extends: -- see
+# ci/java-verify.yml's own header for the full, live-measured extends: merge
+# semantics this relies on (a job's own key wins on an exact colliding path;
+# the LAST-listed extends: target wins among themselves). This job's own
+# `stage`, `cache`, `variables.MAVEN_OPTS`, `interruptible` and `script` stay
+# explicit below and win on any collision with the hidden defaults job
+# (`cache`/`variables.MAVEN_OPTS` happen to match `.java-verify-defaults`'
+# own values byte-for-byte, so keeping them here changes nothing either
+# way); the job-level `image: $JAVA_VERIFY_IMAGE` that used to sit directly
+# on this job is dropped as now fully redundant with `.java-verify-defaults`'
+# own identical `image:` key -- matching java-verify's own job body, which
+# never declares an `image:` of its own either.
 java-agent-layers-check:
-  image: $JAVA_VERIFY_IMAGE
+  extends: [.java-verify-defaults, .java-verify-project]
   stage: verify
   interruptible: true
   cache:
@@ -39,13 +58,16 @@ java-agent-layers-check:
     MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   script:
     - |
-      # In-script guard, normally UNREACHABLE for the identical reason
-      # ci/java-verify.yml's own guard is: image resolution already dies
-      # first on the never-resolvable placeholder JAVA_VERIFY_IMAGE. What it
-      # still covers: a consumer explicitly overriding it to whitespace/
-      # empty, or a runner whose image resolution behaves differently.
+      # In-script guard, now genuinely normally UNREACHABLE for the identical
+      # reason ci/java-verify.yml's own guard is: this job now extends
+      # .java-verify-defaults, whose own JAVA_VERIFY_IMAGE placeholder makes
+      # image resolution fail first, before this line ever runs, on ANY
+      # unpinned consumer. What it still covers: a consumer explicitly
+      # overriding JAVA_VERIFY_IMAGE to whitespace/empty through either
+      # parameterization channel, or a runner whose image resolution behaves
+      # differently.
       if [ -z "$JAVA_VERIFY_IMAGE" ]; then
-        echo "ERROR: JAVA_VERIFY_IMAGE is not set. See ci/java-verify.yml / stack/java/README.md, 'Parameterizing java-verify' -- this job reuses that same variable, it does not add a second one." >&2
+        echo "ERROR: JAVA_VERIFY_IMAGE is not set. Edit .gitlab-ci.yml: fill the .java-verify-project hook's variables: block, e.g. variables: {JAVA_VERIFY_IMAGE: \"maven:3.9-eclipse-temurin-17\"} (a JDK+Maven image matching this project's own maven.compiler.release; or set JAVA_VERIFY_IMAGE as a project/group CI/CD variable of the same name instead)." >&2
         exit 1
       fi
     - bash .claude/stack/java/tooling/agent-layers-sync.sh --check

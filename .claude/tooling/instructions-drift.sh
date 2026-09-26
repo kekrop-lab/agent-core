@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.8.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.9.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -132,6 +132,21 @@
 #      sweep, not reported either way). This is the one place left in this
 #      script where a new vendored command file — `core/commands/` or
 #      `tooling/commands/` gaining a file — must still be added by hand.
+#
+#      `.claude/stack/<name>/` (agent-core Task #652) is a second directory
+#      this inversion does not treat as a fixed exclude/include split either,
+#      but for the opposite reason from `.claude/commands/`: it is resolved
+#      DYNAMICALLY per path, against this run's own manifest, rather than
+#      enumerated by name. `stack/java`'s own `agent-layers-sync.sh` commits
+#      a THIRD-PARTY library's "agent-layer" content into
+#      `.claude/stack/<artifactId>/` — never a line this manifest lists — so
+#      a fixed exclude-list entry naming today's known artifact ids would go
+#      stale the moment a consumer adopts a new one. `is_project_owned()`
+#      below instead reads which `stack/<name>` prefixes the manifest
+#      ITSELF already lists (this consumer's own genuinely vendored
+#      agent-core stack layers, e.g. `java`) and excludes every OTHER
+#      `.claude/stack/<name>/` subtree from the sweep — no name to remember
+#      here either, in either direction.
 #
 # Check 1's own false-positive problem, and how it is told apart from the
 # real thing it exists to catch: on a Windows checkout with
@@ -289,6 +304,21 @@ fi
 
 awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-drift-manifest.txt
 
+# The set of .claude/stack/<name> prefixes this manifest ITSELF lists — i.e.
+# the agent-core stack/<name> layer(s) this consumer has actually vendored
+# (today, at most `java`). Derived dynamically from the manifest, never a
+# hardcoded name list (agent-core Task #652), so is_project_owned() below can
+# tell a genuinely vendored stack/<name> layer directory apart from a
+# THIRD-PARTY one: stack/java's own agent-layers-sync.sh populates
+# .claude/stack/<artifactId>/ for a library's own "agent-layer" artifact
+# (agent-core Issue #650), committed to git by the consumer per that
+# script's own contract, but never a line this manifest lists — that
+# artifactId is refused up front by that script whenever it collides with an
+# entry in this very set, which is exactly what keeps the distinction below
+# meaningful.
+grep '^\.claude/stack/' /tmp/instructions-drift-manifest.txt \
+  | awk -F/ '{ print $3 }' | sort -u > /tmp/instructions-drift-vendored-stack-layers.txt
+
 # Paths under .claude/ that must NEVER be reported as vendored, however the
 # `git ls-files` walk below enumerates the TRACKED tree. This is the "once
 # a year" side of the inversion described in the header comment above.
@@ -413,6 +443,32 @@ is_project_owned() {
     # blind inside .claude/commands/, since it only ever checked the six
     # fixed vendored names and never looked at what else the directory held).
     .claude/commands/*) return 0 ;;
+
+    # --- 5. Foreign .claude/stack/<artifactId>/ trees (agent-core Task #652) -
+    # A THIRD-PARTY library's own "agent-layer" content, synced in by
+    # stack/java's own agent-layers-sync.sh and committed by the consumer
+    # (agent-core Issue #650) — never a line THIS manifest lists (the
+    # manifest only ever lists agent-core's own core/tooling/stack/<name>
+    # layer files). Matched dynamically against the set derived just above
+    # this function, never a hardcoded artifact-id list: a
+    # .claude/stack/<name>/ path whose <name> genuinely IS one of this
+    # consumer's own vendored agent-core stack/<name> layers falls through to
+    # the ordinary INCLUSION treatment below (real drift there still fails
+    # this guard, exactly as before); any other .claude/stack/<name>/ path is
+    # foreign and excluded here. Same whole-subtree `*`-matches-`/`
+    # consideration as .claude/secrets/* and .claude/commands/* above (a
+    # deliberate whole-subtree exclusion, not a single-segment case) — this
+    # is intentional here too, since an artifactId's own zip content can
+    # nest arbitrarily deep.
+    .claude/stack/*)
+      sn="${1#.claude/stack/}"
+      sn="${sn%%/*}"
+      if [ -s /tmp/instructions-drift-vendored-stack-layers.txt ] \
+        && grep -qxF "$sn" /tmp/instructions-drift-vendored-stack-layers.txt; then
+        return 1 # a genuinely vendored agent-core stack/<name> layer -- check normally
+      fi
+      return 0 # a foreign stack/<artifactId> tree -- never reported as vendored
+      ;;
 
     *) return 1 ;;
   esac

@@ -62,6 +62,13 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
+**This hook is extended by BOTH `java-verify` AND `java-agent-layers-check`** (`ci/agent-layers-sync.yml`)
+— the same `extends: [.java-verify-defaults, .java-verify-project]`, in the same order, on both jobs.
+Anything put in this hook therefore applies to both, not only `java-verify`: a
+`services:`/`rules:`/`before_script:` entry, or an override of `image`/`variables:`/`cache:`, reaches
+`java-agent-layers-check` too, whether or not that was the intent. There is no narrower, `java-verify`-only
+hook — if a future need ever calls for one, that is a new decision, not something this hook already does.
+
 **`JAVA_VERIFY_IMAGE` is not optional — the consumer MUST set it.** This layer ships no real
 default: `.java-verify-defaults` pins `JAVA_VERIFY_IMAGE` to the placeholder string
 `"set-java-verify-image-in-your-java-verify-project-hook"` — never a real image, and never empty. Which
