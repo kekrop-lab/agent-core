@@ -55,22 +55,35 @@
 #
 # Requires: bash (arrays, `read -ra`), mvn on PATH (resolves against the
 # consumer's own repository configuration — the same access `java-verify`
-# already uses), and `jar` on PATH (this stack layer's own README already
-# lists a JDK as a prerequisite; `jar xf` needs nothing this project does not
-# already assume, unlike `unzip`, which a bare JDK image does not ship).
+# already uses), `jar` on PATH (this stack layer's own README already lists
+# a JDK as a prerequisite; `jar xf` needs nothing this project does not
+# already assume, unlike `unzip`, which a bare JDK image does not ship), and
+# `java` on PATH at JDK 11+ (for the JEP 330 single-file source-launch below —
+# the same floor stack/java/tooling/AgentLayerCheck.java itself documents).
 #
-# agent-core-min-version enforcement (agent-core Task #653): before an
-# artifact's zip is ever applied to disk (sync mode) or judged in-sync
-# (--check mode), this script reads the `<!-- agent-core-min-version:
-# vX.Y.Z -->` marker from the resolved zip's own `index.md` (format and
-# position rule: stack/java/agent-layer.md, "Compatibility marker") and, if
-# present, compares it against THIS CONSUMER's own agent-core version — the
-# `# tag:` line of $MANIFEST, the same pin tooling/instructions-drift.sh
-# already relies on. No marker at all: nothing to check. A marker whose
-# consumer tag is too low, a malformed/duplicated/misplaced marker (only
-# reachable for a layer not built through agent-core's own parent-POM
-# packaging check), or a marker present while $MANIFEST carries no parsable
-# `# tag:` line at all, are each a named hard error, never silently ignored.
+# Layer validation (agent-core Task #658, parent Issue #656, superseding Task
+# #653's own bash re-implementation below): before an artifact's zip is ever
+# applied to disk (sync mode) or judged in-sync (--check mode), this script
+# runs `.claude/stack/java/tooling/AgentLayerCheck.java` (default path,
+# overridable via --agent-layer-check) against the resolved zip's own
+# unpacked contents — the SAME single-file program the producer's own build
+# runs (stack/java/agent-layer.md), never a second, hand-ported
+# reimplementation of its parsing/validation logic. Full mode reports the
+# layer's own structural completeness (index.md present, its role table
+# names at least one file, every named file actually present) AND the
+# optional `agent-core-min-version` compatibility marker's own shape/position
+# (format and position rule: stack/java/agent-layer.md, "Compatibility
+# marker") in one pass; a failure on EITHER front is a named hard error,
+# verbatim from AgentLayerCheck.java, never silently ignored. `--marker-only`
+# mode then reports ONLY the marker's value (already known well-formed, since
+# full mode above already validated it) so this script can compare it against
+# THIS CONSUMER's own agent-core version — the `# tag:` line of $MANIFEST,
+# the same pin tooling/instructions-drift.sh already relies on — which stays
+# HERE, in this script, since it is consumer-side knowledge AgentLayerCheck.java
+# has no way to know. No marker at all: nothing further to check. A marker
+# whose required minimum this consumer's tag does not meet, or one present
+# while $MANIFEST carries no parsable `# tag:` line at all, is likewise a
+# named hard error.
 #
 # Usage: see usage() below, or run with -h/--help.
 # ---------------------------------------------------------------------------
@@ -80,6 +93,7 @@ usage() {
   cat <<'EOF'
 Usage: agent-layers-sync.sh [--check] [--manifest FILE] [--pom FILE]
                              [--target-root DIR] [--settings FILE]
+                             [--agent-layer-check FILE]
 
 Syncs every third-party "agent-layer" artifact declared on the
 `# agent-layers:` line of .claude/instructions.yml (groupId:artifactId,
@@ -98,16 +112,24 @@ pom.xml as text.
                  Default: .claude/stack
   --settings     Passed straight through to every `mvn -s <file>` call, for
                  the consumer's own repository/credential configuration.
+  --agent-layer-check
+                 Path to AgentLayerCheck.java, the shared single-file program
+                 that validates every resolved layer (agent-core Task #658).
+                 Default: .claude/stack/java/tooling/AgentLayerCheck.java
 
 Absent, or present but empty, `# agent-layers:` line: this feature is off,
 exit 0, nothing else happens.
 
 Exit: 0 when every listed artifact is in sync (or the list is absent/empty
 or the manifest itself does not exist); non-zero, naming every failing
-artifact and why, otherwise. This includes an agent-core-min-version marker
-(stack/java/agent-layer.md) whose required minimum this consumer's own
-$MANIFEST `# tag:` pin does not meet -- checked before the artifact's zip is
-ever applied to disk or judged in-sync, in both modes.
+artifact and why, otherwise. This includes a layer that fails
+AgentLayerCheck.java's own structural check (missing index.md, an empty role
+table, or a role table naming a file the zip does not actually contain) or
+its agent-core-min-version marker check (stack/java/agent-layer.md) --
+either a marker AgentLayerCheck.java itself cannot trust, or one whose
+required minimum this consumer's own $MANIFEST `# tag:` pin does not meet --
+checked before the artifact's zip is ever applied to disk or judged in-sync,
+in both modes.
 EOF
 }
 
@@ -115,6 +137,7 @@ MANIFEST=".claude/instructions.yml"
 POM="./pom.xml"
 TARGET_ROOT=".claude/stack"
 SETTINGS=""
+AGENT_LAYER_CHECK=".claude/stack/java/tooling/AgentLayerCheck.java"
 CHECK_MODE=0
 
 while [ $# -gt 0 ]; do
@@ -124,6 +147,7 @@ while [ $# -gt 0 ]; do
     --pom) POM="$2"; shift 2 ;;
     --target-root) TARGET_ROOT="$2"; shift 2 ;;
     --settings) SETTINGS="$2"; shift 2 ;;
+    --agent-layer-check) AGENT_LAYER_CHECK="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -166,7 +190,7 @@ LAYERS_RAW="$(awk '
 # once, here, regardless of whether any listed artifact actually declares an
 # agent-core-min-version marker; CONSUMER_TAG stays empty (never guessed)
 # when $MANIFEST carries no `# tag:` line at all, or one that does not match
-# the `vX.Y.Z` shape exactly -- check_min_version() below is what turns an
+# the `vX.Y.Z` shape exactly -- validate_layer() below is what turns an
 # empty value into a hard error, and only for an artifact that actually
 # needs it.
 TAG_RAW="$(awk '
@@ -261,7 +285,9 @@ fi
 
 command -v mvn >/dev/null 2>&1 || { echo "ERROR: mvn not found on PATH" >&2; exit 1; }
 command -v jar >/dev/null 2>&1 || { echo "ERROR: jar not found on PATH (this stack layer assumes a JDK -- see stack/java/README.md)" >&2; exit 1; }
+command -v java >/dev/null 2>&1 || { echo "ERROR: java not found on PATH (JDK 11+ required -- needed to run $AGENT_LAYER_CHECK, see this script's own header)" >&2; exit 1; }
 [ -f "$POM" ] || { echo "ERROR: pom not found: $POM" >&2; exit 1; }
+[ -f "$AGENT_LAYER_CHECK" ] || { echo "ERROR: AgentLayerCheck.java not found at $AGENT_LAYER_CHECK -- see --agent-layer-check" >&2; exit 1; }
 
 # One scratch directory for the WHOLE run, entirely OUTSIDE the consumer's
 # own tree, never searched into -- every reactor module's own
@@ -304,90 +330,72 @@ version_lt() {
   [ "$a_patch" -lt "$b_patch" ]
 }
 
-# check_min_version <coord> <version> <indexMdPath> — agent-core Task #653
-# (rework round 1, MR !699 review threads). Enforces the
-# `agent-core-min-version` marker (stack/java/agent-layer.md, "Compatibility
-# marker") against $CONSUMER_TAG (this consumer's own agent-core pin, Phase 0
-# above). Detection MIRRORS THE PACKAGING-SIDE VALIDATOR EXACTLY (the
-# `agent-layer-package` Groovy execution in this repository's own root
-# `pom.xml`, `indexFile.eachLine`) — same tests, same order, on purpose, so
-# there is never a case where packaging accepts a layer and this script
-# rejects it, or vice versa:
-#   * a (whitespace-trimmed) line counts as a marker ATTEMPT only when it
-#     STARTS WITH the literal `<!-- agent-core-min-version:` prefix — never
-#     a substring match anywhere in the line, so ordinary prose or an
-#     unrelated comment that merely mentions the term is never treated as a
-#     marker attempt at all (silently ignored, exactly like packaging).
-#   * the role table's own boundary is the FIRST (trimmed) line that both
-#     STARTS WITH `|` AND ENDS WITH `|` — the same generic shape packaging
-#     tests, never a literal match against the canonical
-#     `| role | file | when |` header text, so a differently-spaced header
-#     (e.g. `|role|file|when|`) still marks the boundary instead of
-#     silently disabling the position check.
-# No marker-shaped line anywhere in <indexMdPath>: nothing to check,
-# success. A marker this script cannot trust — declared more than once, or
-# (once exactly one is declared) not matching the required
-# `<!-- agent-core-min-version: vX.Y.Z -->` form exactly, or positioned
-# at/after the table boundary — is a named hard error, checked in that same
-# order packaging itself checks them (duplicate, then format, then
-# position); this can only happen for a layer not built through agent-core's
-# own parent-POM packaging check (which already rejects all three shapes
-# before publish), never silently passed through. Echoes its own ERROR
-# line(s) and returns non-zero on any violation; never aborts the whole run
-# itself — sync_one's own caller decides that, exactly like every other
-# error branch in this file.
-check_min_version() {
-  local coord="$1" version="$2" index_md="$3"
+# validate_layer <coord> <version> <layer-dir> — agent-core Task #658, parent
+# Issue #656 "Decision" point 3, superseding this script's own former
+# check_min_version() (agent-core Task #653, rework round 1) with two calls
+# into $AGENT_LAYER_CHECK -- the SAME single-file program the producer's own
+# build runs (agent-core Task #657) -- so the layer's structural/marker
+# validation lives in exactly one implementation, never twice (a Groovy
+# validator on the producer side, a hand-ported bash re-implementation of it
+# here). This script no longer parses index.md itself at all.
+#
+# Full mode validates <layer-dir>'s own structural completeness (index.md
+# present, its role table names at least one file, every named file actually
+# present under <layer-dir>) AND the optional `agent-core-min-version`
+# marker's own shape/duplication/position (stack/java/agent-layer.md,
+# "Compatibility marker") in one pass; a failure on EITHER front is a named
+# hard error, reported here verbatim from AgentLayerCheck.java's own single
+# "ERROR: ..." line. --marker-only mode then reports ONLY the marker's value
+# (already known well-formed, since full mode above already checked it) so
+# THIS function can compare it against $CONSUMER_TAG (this consumer's own
+# agent-core pin, Phase 0 above) -- that comparison is consumer-side
+# knowledge AgentLayerCheck.java has no way to perform, and stays here.
+# No marker at all (MARKER_ABSENT): nothing further to check, success.
+# Echoes its own ERROR line(s) and returns non-zero on any violation; never
+# aborts the whole run itself -- sync_one's own caller decides that, exactly
+# like every other error branch in this file.
+validate_layer() {
+  local coord="$1" version="$2" layer_dir="$3"
+  local full_out marker_out required_version
 
-  [ -f "$index_md" ] || return 0
-
-  local -a marker_lines=() marker_line_nums=()
-  local table_started=0 marker_after_table_started=0
-  local raw_line trimmed line_no=0
-
-  while IFS= read -r raw_line || [ -n "$raw_line" ]; do
-    line_no=$((line_no + 1))
-    trimmed="$(printf '%s' "$raw_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    if [[ "$trimmed" == '<!-- agent-core-min-version:'* ]]; then
-      marker_lines+=("$trimmed")
-      marker_line_nums+=("$line_no")
-      [ "$table_started" = 1 ] && marker_after_table_started=1
-    elif [[ "$trimmed" == '|'* && "$trimmed" == *'|' ]]; then
-      table_started=1
-    fi
-  done < "$index_md"
-
-  [ "${#marker_lines[@]}" -eq 0 ] && return 0
-
-  if [ "${#marker_lines[@]}" -gt 1 ]; then
-    echo "ERROR: $coord:$version -- agent-core-min-version marker declared more than once (${#marker_lines[@]}x) -- at most one is allowed (stack/java/agent-layer.md)" >&2
+  if ! full_out="$(java "$AGENT_LAYER_CHECK" "$layer_dir" 2>&1)"; then
+    # $full_out is AgentLayerCheck.java's own single "ERROR: ..." line --
+    # strip its leading "ERROR: " before re-wrapping, so the line this
+    # script prints carries exactly one "ERROR:" prefix, like every sibling
+    # hard-error branch in this file, never "ERROR: ... -- ERROR: ...".
+    echo "ERROR: $coord:$version -- ${full_out#ERROR: }" >&2
     return 1
   fi
 
-  local trimmed_marker="${marker_lines[0]}" required_version
-  if [[ "$trimmed_marker" =~ ^\<!--\ agent-core-min-version:\ v([0-9]+\.[0-9]+\.[0-9]+)\ --\>$ ]]; then
-    required_version="${BASH_REMATCH[1]}"
-  else
-    echo "ERROR: $coord:$version -- malformed agent-core-min-version marker (expected exactly '<!-- agent-core-min-version: vX.Y.Z -->'): [$trimmed_marker]" >&2
+  if ! marker_out="$(java "$AGENT_LAYER_CHECK" "$layer_dir" --marker-only 2>&1)"; then
+    # Unreachable in practice -- full mode above already validated the
+    # marker the same way -- but never assumed; report verbatim rather than
+    # swallow it (same double-prefix fix as the full-mode branch above).
+    echo "ERROR: $coord:$version -- ${marker_out#ERROR: }" >&2
     return 1
   fi
 
-  if [ "$marker_after_table_started" = 1 ]; then
-    echo "ERROR: $coord:$version -- agent-core-min-version marker declared AT OR AFTER the role table's own header row (index.md line ${marker_line_nums[0]}), in violation of stack/java/agent-layer.md's position rule: [$trimmed_marker]" >&2
-    return 1
-  fi
-
-  if [ -z "$CONSUMER_TAG" ]; then
-    echo "ERROR: $coord:$version declares agent-core-min-version v$required_version, but $MANIFEST carries no parsable '# tag:' line to compare it against -- fix the manifest (re-run bootstrap.sh, or add one by hand), then re-sync" >&2
-    return 1
-  fi
-
-  if version_lt "$CONSUMER_TAG" "$required_version"; then
-    echo "ERROR: $coord:$version requires agent-core-min-version v$required_version, but this consumer is pinned to agent-core v$CONSUMER_TAG (see $MANIFEST's own '# tag:' line) -- re-vendor agent-core to at least v$required_version, then re-sync this artifact" >&2
-    return 1
-  fi
-
-  return 0
+  case "$marker_out" in
+    MARKER_ABSENT)
+      return 0
+      ;;
+    MARKER_VERSION=*)
+      required_version="${marker_out#MARKER_VERSION=}"
+      if [ -z "$CONSUMER_TAG" ]; then
+        echo "ERROR: $coord:$version declares agent-core-min-version v$required_version, but $MANIFEST carries no parsable '# tag:' line to compare it against -- fix the manifest (re-run bootstrap.sh, or add one by hand), then re-sync" >&2
+        return 1
+      fi
+      if version_lt "$CONSUMER_TAG" "$required_version"; then
+        echo "ERROR: $coord:$version requires agent-core-min-version v$required_version, but this consumer is pinned to agent-core v$CONSUMER_TAG (see $MANIFEST's own '# tag:' line) -- re-vendor agent-core to at least v$required_version, then re-sync this artifact" >&2
+        return 1
+      fi
+      return 0
+      ;;
+    *)
+      echo "ERROR: $coord:$version -- $AGENT_LAYER_CHECK --marker-only produced unexpected output: $marker_out" >&2
+      return 1
+      ;;
+  esac
 }
 
 OVERALL_FAILED=0
@@ -549,11 +557,11 @@ sync_one() {
   ( cd "$extract_dir" && jar xf "$zip_file" )
   target_dir="$TARGET_ROOT/$artifact"
 
-  # agent-core-min-version enforcement (agent-core Task #653) -- checked
-  # BEFORE the zip's contents are ever applied to disk (sync mode) or judged
-  # in-sync (--check mode), in both modes alike, so a violation blocks the
-  # write and turns --check red without ever touching $target_dir either way.
-  if ! check_min_version "$coord" "$version" "$extract_dir/index.md"; then
+  # Layer validation (agent-core Task #658) -- checked BEFORE the zip's
+  # contents are ever applied to disk (sync mode) or judged in-sync (--check
+  # mode), in both modes alike, so a violation blocks the write and turns
+  # --check red without ever touching $target_dir either way.
+  if ! validate_layer "$coord" "$version" "$extract_dir"; then
     rm -rf "$extract_dir" "$copy_dir"
     OVERALL_FAILED=1
     return

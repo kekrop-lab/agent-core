@@ -182,13 +182,16 @@ JaCoCo/flatten wiring. A consumer that needs `spring-boot-maven-plugin` (the rep
 it directly under its own `<build><plugins>`, pinned to the same Spring Boot version as the BOM import
 above — that plugin does not require `spring-boot-starter-parent` either.
 
-## Optional: publishing an agent layer
+## Publishing an agent layer — not this parent's concern any more
 
-This parent also carries an opt-in profile for a library that wants to ship its own
-framework-specific agent rules as a separate `agent-layer` zip artifact next to its jar — off by
-default, activated by a single property in the consumer module's own `<properties>`. See
-`agent-layer.md` for the full contract (directory layout, `index.md` format, the build-time sanity
-check, the compatibility marker); nothing here changes unless a module opts in.
+A library that wants to ship its own framework-specific agent rules as a separate `agent-layer`
+zip artifact next to its jar does **not** need this parent at all: packaging that zip used to be
+an opt-in profile carried here, but that coupling forced a library
+that wants to ship a layer to also take this parent as its own `<parent>` — the wrong requirement
+for a library that is itself published and embedded elsewhere. The producer route is now entirely
+self-contained: a vendored assembly descriptor referenced by path, plus a vendored single-file
+Java check bound into the build directly, neither of which needs this pom, its registry, or its
+`<parent>` chain. See `agent-layer.md` for the full contract.
 
 ## What this parent deliberately does NOT decide
 

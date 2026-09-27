@@ -1225,6 +1225,13 @@ header_for() {
     # body).
     *.worktreeinclude) printf '# %s' "$HEADER_TEXT" ;;
     *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
+    # `.java` (stack/java/tooling/AgentLayerCheck.java, agent-core Task #657)
+    # uses the same `//` line-comment syntax as `.js`/`.cjs` above — a
+    # leading `//` line is ordinary, valid Java regardless of what follows
+    # it (a `/*` block comment, a class declaration), and does not disturb
+    # JEP 330 single-file source-launch (`java <file>.java`), which only
+    # special-cases a literal `#!` on line 1, never a `//` comment.
+    *.java) printf '// %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
     # JSON has no comment syntax at all — an empty header here is the same
     # "deliver byte-for-byte, no stamping" contract `.txt` already uses, not
@@ -1238,6 +1245,22 @@ header_for() {
     # (Task #621), so a future unhandled extension can never silently share
     # this case's correctness by accident of falling through the same path.
     *.md) printf '<!-- %s -->' "$HEADER_TEXT" ;;
+    # `.xml` (stack/java/agent-layer-assembly.xml, agent-core Task #657)
+    # DOES understand the `<!-- -->` form, unlike `.json` above — but ONLY
+    # once the header lands as the very first thing in the file, before any
+    # root element. An XML declaration (`<?xml version="1.0" ...?>`), if
+    # present, MUST be the document's own first characters — the stamping
+    # loop below always writes $HEADER on the file's own first line for a
+    # file with no shebang/frontmatter (the case every `.xml` file here
+    # falls into), so a comment stamped ahead of an existing `<?xml ...?>`
+    # declaration would push that declaration to line 2 and make the
+    # vendored copy invalid XML. The vendored `.xml` file(s) under
+    # stack/java/ are therefore written with NO XML declaration at all
+    # (legal XML — a parser defaults to version 1.0/UTF-8 when it is
+    # absent), so a leading comment is the document's first Misc production
+    # and stays perfectly valid. Never add an XML declaration back to a
+    # vendored `.xml` source file without also moving this stamping past it.
+    *.xml) printf '<!-- %s -->' "$HEADER_TEXT" ;;
     *)
       echo "warning: no header_for() case for $1 — vendored without a VENDORED header; add a case in agent-core" >&2
       printf ''

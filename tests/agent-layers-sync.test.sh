@@ -32,11 +32,14 @@
 # operate on it need the network.
 #
 # Needs on PATH, beyond every table-driven oracle in this directory's own
-# `bash`/coreutils baseline: `mvn` (the actual subject) and `jar` (a JDK
+# `bash`/coreutils baseline: `mvn` (the actual subject), `jar` (a JDK
 # tool — this stack layer already assumes a JDK, stack/java/README.md,
 # "Prerequisites"; used here ONLY to build this file's own throwaway zip/jar
 # fixtures, exactly the way the real agent-layers-sync.sh itself uses `jar
-# xf` rather than `unzip` to extract one, per that script's own header).
+# xf` rather than `unzip` to extract one, per that script's own header), and
+# `java` at JDK 11+ (agent-core Task #658 — the real script now delegates
+# every layer's own structural/marker validation to AgentLayerCheck.java,
+# run via this file's own STAMPED copy, see "Stamping" below).
 #
 # Usage: bash tests/agent-layers-sync.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -49,10 +52,15 @@ set -euo pipefail
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 SYNC_SCRIPT="$REPO_ROOT/stack/java/tooling/agent-layers-sync.sh"
+CHECK_SCRIPT="$REPO_ROOT/stack/java/tooling/AgentLayerCheck.java"
+BOOTSTRAP_SH="$REPO_ROOT/bootstrap.sh"
 
 [ -f "$SYNC_SCRIPT" ] || { echo "ERROR: sync script not found at $SYNC_SCRIPT" >&2; exit 1; }
+[ -f "$CHECK_SCRIPT" ] || { echo "ERROR: AgentLayerCheck.java not found at $CHECK_SCRIPT" >&2; exit 1; }
+[ -f "$BOOTSTRAP_SH" ] || { echo "ERROR: bootstrap.sh not found at $BOOTSTRAP_SH" >&2; exit 1; }
 command -v mvn >/dev/null 2>&1 || { echo "ERROR: mvn not found on PATH" >&2; exit 1; }
 command -v jar >/dev/null 2>&1 || { echo "ERROR: jar not found on PATH (JDK tool -- see this file's own header)" >&2; exit 1; }
+command -v java >/dev/null 2>&1 || { echo "ERROR: java not found on PATH (JDK 11+ required -- see this file's own header)" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -76,6 +84,56 @@ cat > "$SETTINGS_XML" <<EOF
   <localRepository>$M2REPO_FOR_SETTINGS</localRepository>
 </settings>
 EOF
+
+# ---------------------------------------------------------------------------
+# Stamping (agent-core Task #658) -- the real sync script now runs
+# AgentLayerCheck.java at a vendored path, and bootstrap.sh stamps a `//
+# VENDORED ...` header onto every vendored `.java` file. Exercise a STAMPED
+# copy of it, the way a real consumer's own `.claude/stack/java/tooling/
+# AgentLayerCheck.java` would actually read, never the raw source file --
+# the identical technique tests/agent-layer-packaging.test.sh already uses,
+# extracting the REAL header_for() and header-stamping block out of the REAL
+# bootstrap.sh by anchor line range, never a hand-copied lookalike.
+# ---------------------------------------------------------------------------
+HEADER_TEXT_LINE_TEXT='HEADER_TEXT="VENDORED from agent-core@$TAG — do not edit here; open a task in agent-core"'
+HEADER_TEXT_LINE_NO="$(grep -n -F -x "$HEADER_TEXT_LINE_TEXT" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
+[ -n "$HEADER_TEXT_LINE_NO" ] || { echo "ERROR: could not locate the HEADER_TEXT assignment in $BOOTSTRAP_SH — has it been reshaped?" >&2; exit 1; }
+HEADER_FOR_PART_A_FILE="$WORK_DIR/header-for-part-a.sh"
+sed -n "${HEADER_TEXT_LINE_NO}p" "$BOOTSTRAP_SH" > "$HEADER_FOR_PART_A_FILE"
+
+HEADER_FOR_START='header_for() {'
+HEADER_FOR_START_LINE="$(grep -n -F -x "$HEADER_FOR_START" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
+[ -n "$HEADER_FOR_START_LINE" ] || { echo "ERROR: could not locate header_for() in $BOOTSTRAP_SH — has it been reshaped?" >&2; exit 1; }
+HEADER_FOR_END_LINE="$(awk -v start="$HEADER_FOR_START_LINE" 'NR > start && $0 == "}" { print NR; exit }' "$BOOTSTRAP_SH")"
+[ -n "$HEADER_FOR_END_LINE" ] || { echo "ERROR: could not locate the end of header_for() in $BOOTSTRAP_SH — has it been reshaped?" >&2; exit 1; }
+HEADER_FOR_PART_B_FILE="$WORK_DIR/header-for-part-b.sh"
+sed -n "${HEADER_FOR_START_LINE},${HEADER_FOR_END_LINE}p" "$BOOTSTRAP_SH" > "$HEADER_FOR_PART_B_FILE"
+
+STAMP_START_MARK='    if [ -z "$HEADER" ]; then'
+STAMP_END_ANCHOR_MARK='    # Carry the source file'"'"'s executable bit across (the drift guard and the'
+STAMP_START_LINE="$(grep -n -F -x "$STAMP_START_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
+STAMP_END_ANCHOR_LINE="$(grep -n -F -x "$STAMP_END_ANCHOR_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
+[ -n "$STAMP_START_LINE" ] && [ -n "$STAMP_END_ANCHOR_LINE" ] || { echo "ERROR: could not locate the header-stamping block in $BOOTSTRAP_SH — has it been reshaped?" >&2; exit 1; }
+STAMP_END_LINE=$((STAMP_END_ANCHOR_LINE - 1))
+STAMP_SNIPPET_FILE="$WORK_DIR/stamp-snippet.sh"
+sed -n "${STAMP_START_LINE},${STAMP_END_LINE}p" "$BOOTSTRAP_SH" > "$STAMP_SNIPPET_FILE"
+
+STAMPED_CHECK="$WORK_DIR/AgentLayerCheck.java"
+STAMPED_HEADER="$(TAG="v9.9.9-test" bash -c '
+  set -eu
+  . "'"$HEADER_FOR_PART_A_FILE"'"
+  . "'"$HEADER_FOR_PART_B_FILE"'"
+  header_for "$1"
+' _ "stack/java/tooling/AgentLayerCheck.java")"
+(
+  SRC_PATH="stack/java/tooling/AgentLayerCheck.java"
+  RAW_TMP="$CHECK_SCRIPT"
+  HEADER="$STAMPED_HEADER"
+  DEST_ABS="$STAMPED_CHECK"
+  # shellcheck disable=SC1090
+  . "$STAMP_SNIPPET_FILE"
+)
+[ -f "$STAMPED_CHECK" ] || { echo "ERROR: stamping AgentLayerCheck.java produced no file at $STAMPED_CHECK" >&2; exit 1; }
 
 FAIL_COUNT=0
 FAILURES=""
@@ -123,13 +181,23 @@ install_lib_jar() {
 }
 
 # install_agent_layer_zip <groupId> <artifactId> <version> <indexContent>
+#                         [<extraFileName> <extraFileContent>]
 # Installs a throwaway agent-layer zip (index.md holding <indexContent>) for
 # <g:a:v> into $M2REPO, classifier `agent-layer`, type `zip` -- the Format
-# Contract agent-core Issue #650 defines.
+# Contract agent-core Issue #650 defines. The optional <extraFileName>/
+# <extraFileContent> pair (agent-core Task #658) writes a SECOND file into
+# the same zip -- needed the moment <indexContent> embeds a real role table
+# (every AgentLayerCheck.java full-mode case below does, now that the sync
+# script enforces file-completeness too): the table's own named file must
+# actually be present, or the WHOLE layer is a named hard error, never just
+# the marker.
 install_agent_layer_zip() {
-  local g="$1" a="$2" v="$3" content="$4" src zipfile
+  local g="$1" a="$2" v="$3" content="$4" extra_name="${5:-}" extra_content="${6:-}" src zipfile
   src="$(mktemp -d)"
   printf '%s\n' "$content" > "$src/index.md"
+  if [ -n "$extra_name" ]; then
+    printf '%s\n' "$extra_content" > "$src/$extra_name"
+  fi
   zipfile="$(mktemp -u).zip"
   ( cd "$src" && jar cf "$zipfile" . )
   mvn -q -B -s "$SETTINGS_XML" org.apache.maven.plugins:maven-install-plugin:install-file \
@@ -238,6 +306,7 @@ run_sync() {
     --pom "$dir/pom.xml" \
     --target-root "$dir/.claude/stack" \
     --settings "$SETTINGS_XML" \
+    --agent-layer-check "$STAMPED_CHECK" \
     "$@" 2>&1)" || RUN_RC=$?
 }
 
@@ -260,9 +329,24 @@ run_sync_from_dir() {
       --pom pom.xml \
       --target-root .claude/stack \
       --settings "$SETTINGS_XML" \
+      --agent-layer-check "$STAMPED_CHECK" \
       "$@" 2>&1
   )" || RUN_RC=$?
 }
+
+# FIXTURE_ROLE_TABLE — a minimal, genuinely valid `stack/<name>/index.md`
+# role table shape (agent-core Task #658): the real sync script now runs
+# AgentLayerCheck.java's FULL structural check (not just its marker check),
+# so every index.md fixture below that is meant to sync SUCCESSFULLY needs a
+# role table naming at least one file, and that file must actually be
+# present in the same zip -- `install_agent_layer_zip`'s own optional
+# <extraFileName>/<extraFileContent> pair supplies it. Reused verbatim by
+# every case that has no reason to test the table's own shape (that is
+# tests/agent-layer-check.test.sh's job); cases 14-25/26 below build their
+# own table variants where the table's OWN shape is what is under test.
+FIXTURE_ROLE_TABLE=$'\n\n| role | file | when |\n|---|---|---|\n| coder | info.md | always |'
+FIXTURE_ROLE_TABLE_FILE="info.md"
+FIXTURE_ROLE_TABLE_FILE_CONTENT="fixture companion file"
 
 # =====================================================================
 # Case 1: absent/empty list = no-op — three shapes, none of them may write
@@ -302,8 +386,9 @@ assert_contains "case1c: no-op message" "$RUN_OUT" "nothing to sync"
 # grep of pom.xml — see write_consumer_pom()'s own comment for the fixture
 # shape this actually tests.
 # =====================================================================
+MY_LIB_INDEX_CONTENT="my-lib agent-layer v1$FIXTURE_ROLE_TABLE"
 install_lib_jar com.example my-lib 1.0.0
-install_agent_layer_zip com.example my-lib 1.0.0 "my-lib agent-layer v1"
+install_agent_layer_zip com.example my-lib 1.0.0 "$MY_LIB_INDEX_CONTENT" "$FIXTURE_ROLE_TABLE_FILE" "$FIXTURE_ROLE_TABLE_FILE_CONTENT"
 
 CASE2_DIR="$WORK_DIR/case2-dependency-management"
 mkdir -p "$CASE2_DIR"
@@ -312,7 +397,7 @@ write_manifest "$CASE2_DIR" "com.example:my-lib" "core,tooling,stack/java"
 run_sync "$CASE2_DIR"
 assert_eq "case2: exit code" "0" "$RUN_RC"
 assert_contains "case2: resolved version named in output" "$RUN_OUT" "com.example:my-lib:1.0.0"
-assert_eq "case2: index.md content matches the version-1.0.0 zip" "my-lib agent-layer v1" "$(cat "$CASE2_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case2: index.md content matches the version-1.0.0 zip" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE2_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 
 # =====================================================================
 # Case 3: stale file removed on version change — v1's own file
@@ -321,9 +406,16 @@ assert_eq "case2: index.md content matches the version-1.0.0 zip" "my-lib agent-
 # version only), just a different managed value -- proving the resolver
 # is re-consulted on every run, never cached against the old text.
 # =====================================================================
+# Each version's own role table names ITS OWN extra file (v1-only.md /
+# v2-only.md respectively) -- already present in the same zip, so no THIRD
+# companion file is needed to satisfy AgentLayerCheck.java's full-mode
+# completeness check (agent-core Task #658).
+V1_TABLE=$'\n\n| role | file | when |\n|---|---|---|\n| coder | v1-only.md | always |'
+V2_TABLE=$'\n\n| role | file | when |\n|---|---|---|\n| coder | v2-only.md | always |'
+
 V1_SRC="$WORK_DIR/case3-v1-src"
 mkdir -p "$V1_SRC"
-printf 'v1 index\n' > "$V1_SRC/index.md"
+printf '%s\n' "v1 index$V1_TABLE" > "$V1_SRC/index.md"
 printf 'only in v1\n' > "$V1_SRC/v1-only.md"
 V1_ZIP="$WORK_DIR/case3-v1.zip"
 ( cd "$V1_SRC" && jar cf "$V1_ZIP" . )
@@ -334,7 +426,7 @@ install_lib_jar com.example stale-lib 1.0.0
 
 V2_SRC="$WORK_DIR/case3-v2-src"
 mkdir -p "$V2_SRC"
-printf 'v2 index\n' > "$V2_SRC/index.md"
+printf '%s\n' "v2 index$V2_TABLE" > "$V2_SRC/index.md"
 printf 'only in v2\n' > "$V2_SRC/v2-only.md"
 V2_ZIP="$WORK_DIR/case3-v2.zip"
 ( cd "$V2_SRC" && jar cf "$V2_ZIP" . )
@@ -380,7 +472,7 @@ assert_eq "case3b: exit code (re-sync after bump to 2.0.0)" "0" "$RUN_RC"
 assert_contains "case3b: resolved version named in output" "$RUN_OUT" "com.example:stale-lib:2.0.0"
 assert_eq "case3b: v1-only.md removed (stale)" "no" "$([ -f "$CASE3_DIR/.claude/stack/stale-lib/v1-only.md" ] && echo yes || echo no)"
 assert_eq "case3b: v2-only.md present (new)" "yes" "$([ -f "$CASE3_DIR/.claude/stack/stale-lib/v2-only.md" ] && echo yes || echo no)"
-assert_eq "case3b: index.md content updated to v2" "v2 index" "$(cat "$CASE3_DIR/.claude/stack/stale-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case3b: index.md content updated to v2" "v2 index$V2_TABLE" "$(cat "$CASE3_DIR/.claude/stack/stale-lib/index.md" 2>/dev/null || echo MISSING)"
 
 # =====================================================================
 # Case 4: missing zip = named hard error -- and independence: a second,
@@ -430,7 +522,7 @@ run_sync "$CASE4_DIR"
 assert_eq "case4: exit code (one artifact has no agent-layer zip)" "1" "$RUN_RC"
 assert_contains "case4: named hard error" "$RUN_OUT" "com.example:no-agent-layer-lib"
 assert_contains "case4: healthy sibling still synced" "$RUN_OUT" "Synced com.example:my-lib:1.0.0"
-assert_eq "case4: healthy sibling's content actually landed" "my-lib agent-layer v1" "$(cat "$CASE4_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case4: healthy sibling's content actually landed" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE4_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 
 # =====================================================================
 # Case 5: name collision with an agent-core stack/<name> layer refused —
@@ -460,7 +552,7 @@ assert_eq "case6a: exit code (real sync before checking)" "0" "$RUN_RC"
 run_sync "$CASE6_DIR" --check
 assert_eq "case6b: exit code (--check, freshly in sync)" "0" "$RUN_RC"
 assert_contains "case6b: green message" "$RUN_OUT" "OK: every agent-layer artifact"
-assert_eq "case6b: --check wrote nothing (content still the synced original)" "my-lib agent-layer v1" "$(cat "$CASE6_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case6b: --check wrote nothing (content still the synced original)" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE6_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 
 printf 'hand-edited, never synced\n' > "$CASE6_DIR/.claude/stack/my-lib/index.md"
 run_sync "$CASE6_DIR" --check
@@ -539,7 +631,7 @@ write_manifest "$CASE7_DIR" "com.example:my-lib" "core,tooling,stack/java"
 run_sync "$CASE7_DIR"
 assert_eq "case7: exit code (dependency declared only in the FIRST of three modules)" "0" "$RUN_RC"
 assert_contains "case7: resolved version named in output" "$RUN_OUT" "com.example:my-lib:1.0.0"
-assert_eq "case7: content actually landed" "my-lib agent-layer v1" "$(cat "$CASE7_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case7: content actually landed" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE7_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 assert_eq "case7: no leftover per-module output file anywhere under the reactor" "0" "$(find "$CASE7_DIR" -name '.agent-layers-dependency-list.tmp' | wc -l | tr -d '[:space:]')"
 
 # =====================================================================
@@ -710,7 +802,7 @@ write_manifest "$CASE10_DIR" "com.example:my-lib" "core,tooling,stack/java"
 run_sync_from_dir "$CASE10_DIR"
 assert_eq "case10: exit code (.mvn/maven.config carries -q)" "0" "$RUN_RC"
 assert_contains "case10: resolved version named in output" "$RUN_OUT" "com.example:my-lib:1.0.0"
-assert_eq "case10: content actually landed" "my-lib agent-layer v1" "$(cat "$CASE10_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case10: content actually landed" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE10_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 
 # =====================================================================
 # Case 11: forced ANSI colour, `-Dstyle.color=always` (Reviewer repro #2)
@@ -727,7 +819,7 @@ write_manifest "$CASE11_DIR" "com.example:my-lib" "core,tooling,stack/java"
 run_sync_from_dir "$CASE11_DIR"
 assert_eq "case11: exit code (-Dstyle.color=always via .mvn/maven.config)" "0" "$RUN_RC"
 assert_contains "case11: resolved version named in output" "$RUN_OUT" "com.example:my-lib:1.0.0"
-assert_eq "case11: content actually landed" "my-lib agent-layer v1" "$(cat "$CASE11_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case11: content actually landed" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE11_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 
 # =====================================================================
 # Case 12: Maven produced NO resolution data at all (exits 0, but writes no
@@ -760,7 +852,8 @@ RUN_OUT="$(PATH="$FAKE_MVN_DIR:$PATH" bash "$SYNC_SCRIPT" \
   --manifest "$CASE12_DIR/.claude/instructions.yml" \
   --pom "$CASE12_DIR/pom.xml" \
   --target-root "$CASE12_DIR/.claude/stack" \
-  --settings "$SETTINGS_XML" 2>&1)" || RUN_RC=$?
+  --settings "$SETTINGS_XML" \
+  --agent-layer-check "$STAMPED_CHECK" 2>&1)" || RUN_RC=$?
 assert_eq "case12: exit code (mvn exits 0 but writes no output file anywhere)" "1" "$RUN_RC"
 assert_contains "case12: distinct 'could not resolve dependencies' error" "$RUN_OUT" "could not resolve dependencies"
 case "$RUN_OUT" in
@@ -846,7 +939,7 @@ write_manifest "$CASE13_DIR" "com.example:my-lib" "core,tooling,stack/java"
 run_sync "$CASE13_DIR"
 assert_eq "case13: exit code (dependency's own module has an external <build><directory>)" "0" "$RUN_RC"
 assert_contains "case13: resolved version named in output" "$RUN_OUT" "com.example:my-lib:1.0.0"
-assert_eq "case13: content actually landed" "my-lib agent-layer v1" "$(cat "$CASE13_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case13: content actually landed" "$MY_LIB_INDEX_CONTENT" "$(cat "$CASE13_DIR/.claude/stack/my-lib/index.md" 2>/dev/null || echo MISSING)"
 assert_eq "case13: nothing leaked into the module's own external build directory" "0" "$(find "$CASE13_OUTSIDE_DIR" -type f | wc -l | tr -d '[:space:]')"
 
 # =====================================================================
@@ -861,7 +954,7 @@ MINVER_TABLE=$'\n# Minver Test Layer\n\n| role | file | when |\n|---|---|---|\n|
 
 # --- Case 14: consumer tag EQUALS the marker's required minimum ---------
 install_lib_jar com.example minver-equal 1.0.0
-install_agent_layer_zip com.example minver-equal 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-equal 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE" overview.md overview
 
 CASE14_DIR="$WORK_DIR/case14-minver-equal"
 mkdir -p "$CASE14_DIR"
@@ -875,7 +968,7 @@ assert_contains "case14: synced" "$RUN_OUT" "Synced com.example:minver-equal:1.0
 # numeric-vs-lexical pass direction: a lexical string compare would read
 # "2.10.0" < "2.9.0" (since '1' < '9') and wrongly refuse this. -----------
 install_lib_jar com.example minver-higher 1.0.0
-install_agent_layer_zip com.example minver-higher 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-higher 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE" overview.md overview
 
 CASE15_DIR="$WORK_DIR/case15-minver-higher-numeric-vs-lexical"
 mkdir -p "$CASE15_DIR"
@@ -889,7 +982,7 @@ assert_contains "case15: synced" "$RUN_OUT" "Synced com.example:minver-higher:1.
 # numeric-vs-lexical fail direction: a lexical string compare would read
 # "2.9.0" > "2.10.0" and wrongly allow this. ------------------------------
 install_lib_jar com.example minver-lower 1.0.0
-install_agent_layer_zip com.example minver-lower 1.0.0 "<!-- agent-core-min-version: v2.10.0 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-lower 1.0.0 "<!-- agent-core-min-version: v2.10.0 -->$MINVER_TABLE" overview.md overview
 
 CASE16_DIR="$WORK_DIR/case16-minver-lower-numeric-vs-lexical"
 mkdir -p "$CASE16_DIR"
@@ -903,7 +996,7 @@ assert_eq "case16: nothing written under .claude/stack/" "absent" "$([ -d "$CASE
 
 # --- Case 17: malformed marker (missing the required leading 'v') -------
 install_lib_jar com.example minver-malformed 1.0.0
-install_agent_layer_zip com.example minver-malformed 1.0.0 "<!-- agent-core-min-version: 2.9.0 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-malformed 1.0.0 "<!-- agent-core-min-version: 2.9.0 -->$MINVER_TABLE" overview.md overview
 
 CASE17_DIR="$WORK_DIR/case17-minver-malformed"
 mkdir -p "$CASE17_DIR"
@@ -917,7 +1010,7 @@ assert_eq "case17: nothing written under .claude/stack/" "absent" "$([ -d "$CASE
 # --- Case 18: manifest carries no parsable '# tag:' line while the
 # artifact declares a marker -----------------------------------------------
 install_lib_jar com.example minver-notag 1.0.0
-install_agent_layer_zip com.example minver-notag 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-notag 1.0.0 "<!-- agent-core-min-version: v2.9.0 -->$MINVER_TABLE" overview.md overview
 
 CASE18_DIR="$WORK_DIR/case18-minver-no-consumer-tag"
 mkdir -p "$CASE18_DIR"
@@ -931,7 +1024,7 @@ assert_eq "case18: nothing written under .claude/stack/" "absent" "$([ -d "$CASE
 # --- Case 19: marker declared AT/AFTER the role table's own header row --
 MINVER_AFTER_HEADER=$'# Minver After Header\n\n| role | file | when |\n|---|---|---|\n| coder | overview.md | always |\n<!-- agent-core-min-version: v2.9.0 -->'
 install_lib_jar com.example minver-afterheader 1.0.0
-install_agent_layer_zip com.example minver-afterheader 1.0.0 "$MINVER_AFTER_HEADER"
+install_agent_layer_zip com.example minver-afterheader 1.0.0 "$MINVER_AFTER_HEADER" overview.md overview
 
 CASE19_DIR="$WORK_DIR/case19-minver-after-header"
 mkdir -p "$CASE19_DIR"
@@ -939,13 +1032,13 @@ write_single_dep_consumer_pom "$CASE19_DIR" minver-afterheader 1.0.0
 write_manifest "$CASE19_DIR" "com.example:minver-afterheader" "core,tooling,stack/java" "v2.9.0"
 run_sync "$CASE19_DIR"
 assert_eq "case19: exit code (marker declared after the role table's header row)" "1" "$RUN_RC"
-assert_contains "case19: position error named" "$RUN_OUT" "AT OR AFTER the role table's own header row"
+assert_contains "case19: position error named" "$RUN_OUT" "must appear before the role table header row, not after"
 assert_eq "case19: nothing written under .claude/stack/" "absent" "$([ -d "$CASE19_DIR/.claude/stack" ] && echo present || echo absent)"
 
 # --- Case 20: marker declared more than once -----------------------------
 MINVER_DUPLICATE=$'<!-- agent-core-min-version: v2.9.0 -->\n<!-- agent-core-min-version: v2.9.0 -->'"$MINVER_TABLE"
 install_lib_jar com.example minver-duplicate 1.0.0
-install_agent_layer_zip com.example minver-duplicate 1.0.0 "$MINVER_DUPLICATE"
+install_agent_layer_zip com.example minver-duplicate 1.0.0 "$MINVER_DUPLICATE" overview.md overview
 
 CASE20_DIR="$WORK_DIR/case20-minver-duplicate"
 mkdir -p "$CASE20_DIR"
@@ -953,16 +1046,17 @@ write_single_dep_consumer_pom "$CASE20_DIR" minver-duplicate 1.0.0
 write_manifest "$CASE20_DIR" "com.example:minver-duplicate" "core,tooling,stack/java" "v2.9.0"
 run_sync "$CASE20_DIR"
 assert_eq "case20: exit code (marker declared twice)" "1" "$RUN_RC"
-assert_contains "case20: duplicate error named" "$RUN_OUT" "declared more than once"
+assert_contains "case20: duplicate error named" "$RUN_OUT" "at most one is allowed"
 assert_eq "case20: nothing written under .claude/stack/" "absent" "$([ -d "$CASE20_DIR/.claude/stack" ] && echo present || echo absent)"
 
 # --- Case 21: a version bump whose new marker the consumer no longer
 # satisfies leaves the PREVIOUSLY synced directory completely untouched --
 # never partially replaced, never removed. ---------------------------------
+MINVER_UNTOUCHED_V1_CONTENT="minver-untouched agent-layer v1 (no marker)$FIXTURE_ROLE_TABLE"
 install_lib_jar com.example minver-untouched 1.0.0
-install_agent_layer_zip com.example minver-untouched 1.0.0 "minver-untouched agent-layer v1 (no marker)"
+install_agent_layer_zip com.example minver-untouched 1.0.0 "$MINVER_UNTOUCHED_V1_CONTENT" "$FIXTURE_ROLE_TABLE_FILE" "$FIXTURE_ROLE_TABLE_FILE_CONTENT"
 install_lib_jar com.example minver-untouched 2.0.0
-install_agent_layer_zip com.example minver-untouched 2.0.0 "<!-- agent-core-min-version: v9.9.9 -->$MINVER_TABLE"
+install_agent_layer_zip com.example minver-untouched 2.0.0 "<!-- agent-core-min-version: v9.9.9 -->$MINVER_TABLE" overview.md overview
 
 CASE21_DIR="$WORK_DIR/case21-minver-untouched-on-block"
 mkdir -p "$CASE21_DIR"
@@ -970,13 +1064,13 @@ write_single_dep_consumer_pom "$CASE21_DIR" minver-untouched 1.0.0
 write_manifest "$CASE21_DIR" "com.example:minver-untouched" "core,tooling,stack/java" "v2.9.0"
 run_sync "$CASE21_DIR"
 assert_eq "case21a: exit code (initial sync at 1.0.0, no marker)" "0" "$RUN_RC"
-assert_eq "case21a: index.md content matches v1" "minver-untouched agent-layer v1 (no marker)" "$(cat "$CASE21_DIR/.claude/stack/minver-untouched/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case21a: index.md content matches v1" "$MINVER_UNTOUCHED_V1_CONTENT" "$(cat "$CASE21_DIR/.claude/stack/minver-untouched/index.md" 2>/dev/null || echo MISSING)"
 
 sed -i 's/<version>1.0.0<\/version>/<version>2.0.0<\/version>/' "$CASE21_DIR/pom.xml"
 run_sync "$CASE21_DIR"
 assert_eq "case21b: exit code (2.0.0's marker requires v9.9.9, this consumer is pinned to v2.9.0)" "1" "$RUN_RC"
 assert_contains "case21b: required version named" "$RUN_OUT" "requires agent-core-min-version v9.9.9"
-assert_eq "case21b: previously-synced index.md left COMPLETELY untouched" "minver-untouched agent-layer v1 (no marker)" "$(cat "$CASE21_DIR/.claude/stack/minver-untouched/index.md" 2>/dev/null || echo MISSING)"
+assert_eq "case21b: previously-synced index.md left COMPLETELY untouched" "$MINVER_UNTOUCHED_V1_CONTENT" "$(cat "$CASE21_DIR/.claude/stack/minver-untouched/index.md" 2>/dev/null || echo MISSING)"
 
 # --- Case 22: --check mode goes red on the SAME condition plain sync
 # blocks on (agent-core Task #653 rework round 1, MR !699 review) -- a
@@ -1007,7 +1101,7 @@ assert_contains "case23: overall green message" "$RUN_OUT" "OK: every agent-laye
 # like the packaging-side validator's own `startsWith` test. -------------
 MINVER_PROSE_MENTION=$'<!-- see docs for the agent-core-min-version format -->'"$MINVER_TABLE"
 install_lib_jar com.example minver-prose 1.0.0
-install_agent_layer_zip com.example minver-prose 1.0.0 "$MINVER_PROSE_MENTION"
+install_agent_layer_zip com.example minver-prose 1.0.0 "$MINVER_PROSE_MENTION" overview.md overview
 
 CASE24_DIR="$WORK_DIR/case24-minver-prose-mention-accepted"
 mkdir -p "$CASE24_DIR"
@@ -1025,7 +1119,7 @@ assert_contains "case24: synced" "$RUN_OUT" "Synced com.example:minver-prose:1.0
 # never fires on this spacing. --------------------------------------------
 MINVER_TIGHT_HEADER_AFTER=$'# Tight Header Test Layer\n\n|role|file|when|\n|---|---|---|\n|coder|overview.md|always|\n<!-- agent-core-min-version: v2.9.0 -->'
 install_lib_jar com.example minver-tightheader 1.0.0
-install_agent_layer_zip com.example minver-tightheader 1.0.0 "$MINVER_TIGHT_HEADER_AFTER"
+install_agent_layer_zip com.example minver-tightheader 1.0.0 "$MINVER_TIGHT_HEADER_AFTER" overview.md overview
 
 CASE25_DIR="$WORK_DIR/case25-minver-tight-header-after-rejected"
 mkdir -p "$CASE25_DIR"
@@ -1033,14 +1127,37 @@ write_single_dep_consumer_pom "$CASE25_DIR" minver-tightheader 1.0.0
 write_manifest "$CASE25_DIR" "com.example:minver-tightheader" "core,tooling,stack/java" "v2.9.0"
 run_sync "$CASE25_DIR"
 assert_eq "case25: exit code (marker after a tight, differently-spaced role-table header)" "1" "$RUN_RC"
-assert_contains "case25: position error named" "$RUN_OUT" "AT OR AFTER the role table's own header row"
+assert_contains "case25: position error named" "$RUN_OUT" "must appear before the role table header row, not after"
 assert_eq "case25: nothing written under .claude/stack/" "absent" "$([ -d "$CASE25_DIR/.claude/stack" ] && echo present || echo absent)"
+
+# =====================================================================
+# Case 26 (agent-core Task #658): a role table names a file the zip does
+# NOT actually contain -- newly rejected on the consumer side now that the
+# sync delegates FULL structural validation (not just the marker) to
+# AgentLayerCheck.java. No marker, no consumer tag needed: the structural
+# failure is reported before validate_layer() ever reaches the marker-only
+# call at all.
+# =====================================================================
+MISSING_FILE_TABLE=$'\n\n| role | file | when |\n|---|---|---|\n| coder | overview.md | always |'
+install_lib_jar com.example missing-file-lib 1.0.0
+# Deliberately no extraFileName/extraFileContent argument -- overview.md is
+# named by the table but never actually written into the zip.
+install_agent_layer_zip com.example missing-file-lib 1.0.0 "missing file layer$MISSING_FILE_TABLE"
+
+CASE26_DIR="$WORK_DIR/case26-role-table-missing-file"
+mkdir -p "$CASE26_DIR"
+write_single_dep_consumer_pom "$CASE26_DIR" missing-file-lib 1.0.0
+write_manifest "$CASE26_DIR" "com.example:missing-file-lib" "core,tooling,stack/java"
+run_sync "$CASE26_DIR"
+assert_eq "case26: exit code (role table names a file not present in the zip)" "1" "$RUN_RC"
+assert_contains "case26: named hard error" "$RUN_OUT" "names file(s) not present under"
+assert_eq "case26: nothing written under .claude/stack/" "absent" "$([ -d "$CASE26_DIR/.claude/stack" ] && echo present || echo absent)"
 
 # =====================================================================
 # Report
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all agent-layers-sync.sh table-driven cases passed (absent/empty-list no-op, version resolved via dependency management never a pom.xml text grep, stale file removed on version bump, missing agent-layer zip is a named hard error while a sibling artifact still syncs, name collision with an agent-core stack/<name> layer refused before any resolution, --check red on drift and green in step and never writes, a REAL multi-module reactor resolves a dependency declared only in a non-last module, conflicting versions across two reactor modules is a named hard error citing both versions and modules, an artifact absent from every <dependency> at all is the named 'not a dependency of the build' hard error, resolution stays correct under a consumer's own .mvn/maven.config carrying -q and under forced -Dstyle.color=always, Maven producing no resolution data at all is its own distinct 'could not resolve dependencies' hard error never collapsed into 'not a dependency', a module with its own <build><directory> overridden to an absolute path OUTSIDE the reactor's own tree still resolves correctly with nothing leaked into that external directory, and the agent-core-min-version marker (agent-core Task #653, rework round 1) is enforced before any write in both sync and --check modes, its detection mirroring the packaging-side Groovy validator exactly (marker attempts matched only by the exact '<!-- agent-core-min-version:' line prefix never a substring anywhere in the line, and the role-table boundary matched by the same generic starts-with-'|'-ends-with-'|' shape never a literal header-text match): satisfied at an equal consumer tag, satisfied and blocked respectively at a numeric-vs-lexical v2.10.0-vs-v2.9.0 pair proving the comparison is numeric never lexical, a malformed marker missing its leading 'v', a manifest with no parsable '# tag:' line, a marker declared at/after the role table's own header row, a marker declared more than once, a version bump whose new marker the consumer no longer satisfies leaves the previously-synced directory completely untouched, --check itself goes red on a below-minimum tag and stays green once already in sync, ordinary prose merely mentioning the marker's own term is accepted as no marker at all, and a tight differently-spaced role-table header still marks the boundary so a marker declared after it is still rejected)"
+  echo "OK: all agent-layers-sync.sh table-driven cases passed (absent/empty-list no-op, version resolved via dependency management never a pom.xml text grep, stale file removed on version bump, missing agent-layer zip is a named hard error while a sibling artifact still syncs, name collision with an agent-core stack/<name> layer refused before any resolution, --check red on drift and green in step and never writes, a REAL multi-module reactor resolves a dependency declared only in a non-last module, conflicting versions across two reactor modules is a named hard error citing both versions and modules, an artifact absent from every <dependency> at all is the named 'not a dependency of the build' hard error, resolution stays correct under a consumer's own .mvn/maven.config carrying -q and under forced -Dstyle.color=always, Maven producing no resolution data at all is its own distinct 'could not resolve dependencies' hard error never collapsed into 'not a dependency', a module with its own <build><directory> overridden to an absolute path OUTSIDE the reactor's own tree still resolves correctly with nothing leaked into that external directory, and every layer validation (agent-core Task #658) now runs against a REAL, ACTUALLY-STAMPED copy of the shared AgentLayerCheck.java -- the same program the producer's own build runs, never a second hand-ported bash re-implementation -- checked before any write in both sync and --check modes: full structural completeness (a role table naming a file the zip does not actually contain is a newly-rejected named hard error) AND the agent-core-min-version marker, satisfied at an equal consumer tag, satisfied and blocked respectively at a numeric-vs-lexical v2.10.0-vs-v2.9.0 pair proving the comparison stays numeric never lexical, a malformed marker missing its leading 'v', a manifest with no parsable '# tag:' line, a marker declared at/after the role table's own header row, a marker declared more than once, a version bump whose new marker the consumer no longer satisfies leaves the previously-synced directory completely untouched, --check itself goes red on a below-minimum tag and stays green once already in sync, ordinary prose merely mentioning the marker's own term is accepted as no marker at all, and a tight differently-spaced role-table header still marks the boundary so a marker declared after it is still rejected)"
   exit 0
 fi
 

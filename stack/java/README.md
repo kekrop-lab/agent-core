@@ -20,8 +20,9 @@ Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` l
 Eight stack-specific content files, each an instance of a portable `core/` contract for one role
 (or, for `agent-layer.md`/`agent-layers.md`, of this layer's own format contract for a third-party
 library's Maven-shipped agent rules — the packaging side and the consumer-side pickup,
-respectively); three executable CI job fragments; one standalone tool script; plus the two plug-in
-files this README belongs to:
+respectively); three executable CI job fragments; two standalone tool files (a script and a
+single-file Java program) plus one build resource, all three referenced by path rather than read
+as role content; plus the two plug-in files this README belongs to:
 
 | file | portable counterpart it instances |
 |---|---|
@@ -37,6 +38,8 @@ files this README belongs to:
 | `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `ci/agent-layers-sync.yml` | this layer's own agent-layer drift-check job (`java-agent-layers-check`) — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `tooling/agent-layers-sync.sh` | the consumer-side sync script `agent-layers.md`/`ci/agent-layers-sync.yml` both point at — not routed through `index.md` at all (it is a script a role/CI job runs, never content a role reads for its own instructions) |
+| `tooling/AgentLayerCheck.java` | the single-file, dependency-free build-time sanity check `agent-layer.md` (producer side) and `agent-layers.md` (consumer side) both point at BY PATH — same non-routing as `tooling/agent-layers-sync.sh` above: a program a build/script runs, never content a role reads |
+| `agent-layer-assembly.xml` | the `maven-assembly-plugin` descriptor a producer's own `pom.xml` references BY PATH (`agent-layer.md`) to attach the `agent-layer` zip — a build resource, likewise never routed through `index.md` |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
 

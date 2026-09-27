@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.9.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.9.1 — do not edit here; open a task in agent-core
 /*
  * tooling/report-completeness-oracle.cjs — Task #543, Issue #537's own
  * Definition-of-Done instrument. Answers, for every FINALIZED

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.9.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.9.1 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-list.cjs — lists pipelines (#257's own Scope line:
  * "pipeline_list, pipeline_get (id, kind, status, duration in the shape the

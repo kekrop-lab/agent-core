@@ -5,8 +5,9 @@ framework, not portable enough to belong in agent-core's own `core/`/`stack/java
 Maven artifact published alongside its jar: same `groupId:artifactId:version` as the library
 itself, classifier `agent-layer`, type `zip`, zip root shaped exactly like a `stack/<name>/index.md`
 role table. This document is the consumer-side half; the packaging side — how a library builds
-and publishes such a zip, and the opt-in switch in agent-core's own published parent POM — is
-`agent-layer.md` (singular; this file's own name is deliberately its plural sibling). What a
+and publishes such a zip, using vendored agent-core files referenced by path and no agent-core
+Maven artifact at all — is `agent-layer.md` (singular; this file's own name is deliberately its
+plural sibling). What a
 consumer of such a library needs, covered here: how to declare which artifacts to pick up, how the
 pickup actually happens, and the one rule every Coder working on this repository must follow when
 it bumps one of those dependencies.
@@ -36,7 +37,10 @@ and the CI drift check (§3 below) is a fast, no-op green.
 
 `stack/java/tooling/agent-layers-sync.sh` (vendored to
 `.claude/stack/java/tooling/agent-layers-sync.sh`) does the actual work, for every artifact named
-on the `# agent-layers:` line:
+on the `# agent-layers:` line. Needs `mvn` and `jar` on `PATH` (this stack's own JDK
+prerequisite, `README.md`), plus `java` at **JDK 11+** — the same floor `AgentLayerCheck.java`
+(`agent-layer.md`) itself requires for its JEP 330 single-file source-launch, since this script
+runs that exact file (point 5 below).
 
 1. Resolves the version **this build actually resolves** for that `groupId:artifactId` —
    dependency management, BOMs, parent and properties all included (`mvn dependency:list`
@@ -65,15 +69,26 @@ on the `# agent-layers:` line:
    agent-core `stack/<name>` layer this project already vendors (read from this project's own
    `# layers:` line — e.g. an artifact literally named `java` would collide with `stack/java`
    itself).
-5. Enforces the layer's own optional `agent-core-min-version` compatibility marker (spelling and
-   position rule: `agent-layer.md`, "Compatibility marker") against this project's own agent-core
-   pin — `.claude/instructions.yml`'s `# tag:` line — **before** applying the zip to disk (sync
-   mode) or judging it in-sync (`--check` mode), in both modes alike. No marker: nothing to check.
-   A marker whose required minimum this project's tag does not meet is a named hard error, and so
-   is a marker this script cannot trust (declared more than once, positioned after the role
-   table's own header row, or not spelled exactly right) — reachable only for a layer not built
-   through agent-core's own parent-POM packaging check, which already rejects those shapes before
-   publish.
+5. Validates the resolved layer using `.claude/stack/java/tooling/AgentLayerCheck.java` — the SAME
+   single-file program agent-core's own producer-side build runs (`agent-layer.md`), never a
+   second, hand-ported reimplementation of its parsing/validation logic: one implementation of the
+   check, not two. This gets the consumer BOTH of what that program checks:
+   * **Full structural check** — `index.md` present, its role table names at least one file, and
+     every file it names is actually present in the zip. A layer that fails this is a named hard
+     error, on the same terms as a bad marker below — never silently accepted.
+   * **The layer's own optional `agent-core-min-version` compatibility marker** (spelling and
+     position rule: `agent-layer.md`, "Compatibility marker") — its shape, duplication and
+     position are checked by `AgentLayerCheck.java` itself; a marker it cannot trust (declared
+     more than once, positioned after the role table's own header row, or not spelled exactly
+     right) is a named hard error, reported verbatim.
+
+   Both checks run **before** applying the zip to disk (sync mode) or judging it in-sync
+   (`--check` mode), in both modes alike. The sync script itself then compares the marker's own
+   value (once known well-formed) against this project's own agent-core pin —
+   `.claude/instructions.yml`'s `# tag:` line — since that comparison is this consumer's own
+   knowledge, the one thing `AgentLayerCheck.java` cannot supply on its own. No marker at all:
+   nothing further to check on that front. A marker whose required minimum this project's tag
+   does not meet is likewise a named hard error.
 
 Run it directly for a manual sync:
 
@@ -101,9 +116,10 @@ project's managed CI block like any other `stack/java/ci/*.yml` fragment): it ru
 script in `--check` mode on every pipeline, and goes red the moment a committed
 `.claude/stack/<artifactId>/` tree stops matching what its declared artifact's currently-resolved
 version actually publishes — the mechanical enforcement of the Coder rule in §4 below — **or** the
-moment a listed artifact's `agent-core-min-version` marker (§2 point 5 above) requires a higher
-agent-core pin than this project's own `.claude/instructions.yml` `# tag:` line currently carries.
-It is a fast no-op, green, whenever `# agent-layers:` is absent or empty.
+moment a listed artifact fails `AgentLayerCheck.java`'s own structural/marker validation (§2
+point 5 above), including a marker that requires a higher agent-core pin than this project's own
+`.claude/instructions.yml` `# tag:` line currently carries. It is a fast no-op, green, whenever
+`# agent-layers:` is absent or empty.
 
 ## 4. Coder rule — bump the dependency, run the sync, same commit
 
