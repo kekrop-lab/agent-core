@@ -625,11 +625,31 @@ try {
   discoverGitlabHostResult = () => ({ known: false });
 }
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'gitlab-fence', rule: 'gitlab-fence:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -930,6 +950,18 @@ function evaluateCommandString(commandText, depth, getHostResult) {
   return null;
 }
 
+// Which leg of this hook produced `verdict` — the messages are module
+// constants (or, for the curl host leg, the one remaining builder), so the
+// leg is identified by identity, never by matching message text.
+function legOf(verdict) {
+  if (verdict === GLAB_DENY_MESSAGE) return 'glab-direct';
+  if (verdict === PAT_DENY_MESSAGE) return 'pat-read';
+  if (verdict === CURL_HOST_UNKNOWN_MESSAGE) return 'curl-host-unknown';
+  if (verdict === MODULE_LOAD_FAILURE_MESSAGE) return 'module-load-failure';
+  if (commandResolve && verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE) return 'recursion-bound';
+  return 'curl-host';
+}
+
 function main() {
   let input;
   try {
@@ -945,7 +977,7 @@ function main() {
   // require time — fail CLOSED, not open, as of #276 rework r2 (see the
   // header comment, "Module load failure — fail CLOSED"): every check this
   // hook makes depends on them, so there is nothing left to verify with.
-  if (!shellTokenize || !commandResolve) return deny(MODULE_LOAD_FAILURE_MESSAGE);
+  if (!shellTokenize || !commandResolve) return deny(MODULE_LOAD_FAILURE_MESSAGE, 'module-load-failure', input);
 
   // Host discovery shells out to `git`; compute it at most once per
   // invocation, and only if a curl/wget segment actually needs it.
@@ -956,7 +988,7 @@ function main() {
   };
 
   const verdict = evaluateCommandString(command, 0, getHostResult);
-  if (verdict !== null) return deny(verdict);
+  if (verdict !== null) return deny(verdict, legOf(verdict), input);
   return allow();
 }
 

@@ -1,6 +1,8 @@
-# Decisions & History — `core/task-close.md`
+# Decisions & History — the execution report (`docs/task-report.md`)
 
-Companion to `core/task-close.md`, mirroring its structure (`core/workflow.md` §8's rule: an instruction
+Companion to `docs/task-report.md` (the file was `core/task-close.md`, a vendored Task-close procedure, until the
+close became carried by the tools; entries below that say `core/task-close.md` mean that text, which now lives in
+`docs/task-report.md` and the tools' own descriptions), mirroring its structure (`docs/instruction-authoring.md`'s rule: an instruction
 states rules, not rationale — the decisions, alternatives weighed, and history behind those values live
 here instead, per its own "task-number references" prohibition: this file is where such a number is
 appropriate and allowed). Kept apart from this directory's other, topical documents. Nothing here is

@@ -2,7 +2,7 @@
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
  * ONLY place the token-split cross-field invariants
- * (`core/task-close.md`'s own Data Principles) are enforced, because
+ * (`docs/task-report.md`'s own Data Principles) are enforced, because
  * `dispatches[]` is the only place the split lives. Architect-only — see
  * report-open.cjs's header for the permission-matrix reasoning.
  *
@@ -17,7 +17,7 @@
  * only place that ever closes it, also from the server's own clock, never
  * from a caller-supplied timestamp. **"At the moment this call is handled"
  * is a CALL-TIME stamp, not a direct observation of the sub-session's own
- * actual start** (agent-core Task #558 rework r1) — `core/task-close.md`'s
+ * actual start** (agent-core Task #558 rework r1) — `docs/task-report.md`'s
  * own "What 'server-stamped' honestly measures" paragraph states this
  * generally, with a measured real-world example; not repeated in full
  * here.
@@ -73,42 +73,33 @@ const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 // so the gap is visible immediately rather than discovered later while
 // debugging why the close-time token-split resolver fell through.
 const { deriveSessionId } = require('./lib/session-id.cjs');
+// agent-core Task #703: a counted rework round beyond the project's cap is refused here too — the same pure
+// step round-boundary.cjs runs (tools/lib/rework-cap.cjs owns the loop key, mergeOnly and overrideCap).
+const reworkCap = require('./lib/rework-cap.cjs');
+const { summarizeCap } = require('./lib/round-boundary.cjs');
 
 module.exports = {
   name: 'report_append_dispatch',
   description:
-    'Appends one dispatches[] entry (role, kind, model family+id, agent_id, session_id, token split) to a ' +
-    'Task\'s open report. "agent_id" (agent-core Task #551) is REQUIRED, not merely accepted — the ' +
-    'dispatch\'s own agent id, exactly as the spawn/resume call returned it — so report_finalize\'s resolver ' +
-    'can join this entry straight to its own local dispatch-token-journal/transcript history by key, instead ' +
-    'of reconstructing the join from the dispatch label (Issue #537). Additive and optional on the DOCUMENT ' +
-    '— a report finalized before this field existed carries none at all — but mandatory on THIS call: an ' +
-    'omitted or empty agent_id is refused. "session_id" is NO LONGER caller input at all (agent-core Task ' +
-    '#613, superseding #551\'s design): this SERVER derives it itself, from its own ' +
-    '`CLAUDE_CODE_SESSION_ID` process environment variable, never from a value a caller types by hand — a ' +
-    'harness-shaped id an orchestrator typed by hand silently broke the close-time resolver\'s agent-scoped ' +
-    'steps (#612). A caller-supplied "session_id" is still accepted on the wire (never refused — a hard ' +
-    'refusal would break the very next dispatch in a repository whose vendored instructions have not caught ' +
-    'up to this change yet) but is always IGNORED, never persisted. When the environment variable is ' +
-    'genuinely absent/empty, the persisted entry carries "session_id": null and this call\'s own result ' +
-    'carries a named "sessionIdWarning" string — never an invented value, never a refusal. The window\'s ' +
-    '"started" is stamped by THIS SERVER, from its own clock, the instant this call is ' +
-    'handled — it is never accepted as caller input (#349); the window always starts OPEN ("ended" is ' +
-    'always persisted null at append time) and report_patch_dispatch closes it later, also from the ' +
-    'server\'s own clock. The token split may be omitted/null at append time — measured after the fact and ' +
-    'merged in later via report_patch_dispatch. Refuses an unrecognized model family, a partial token ' +
-    'split, a tokens value that does not equal input+output+cache_read+cache_write, a cache_write_1h ' +
-    'greater than cache_write, a missing/empty agent_id, or an entry carrying any key other than ' +
-    'role/kind/model/agent_id/session_id plus the six token-split fields — in particular, a "started" ' +
-    'or "ended" key on the entry is refused outright as an unrecognized/forbidden key: neither may ever be ' +
-    'supplied by a caller, by design. Before appending, auto-closes any OTHER dispatches[] entry whose window ' +
-    'is still open (agent-core Task #558, absorbing #555) — from this server\'s own clock, marked ' +
-    '"autoClosed": true, never a caller-supplied timestamp; the closed seq(s), if any, come back as this ' +
-    'call\'s own "closedSeqs" (usually empty — this is a safety net for a forgotten close, not the ordinary ' +
-    'path, which stays an explicit report_patch_dispatch close:true call). Also SWEEPS every other all-null ' +
-    'dispatches[] entry on this report that has since become resolvable (agent-core Task #602) — never the ' +
-    'entry this call itself just appended, which is unmeasured by construction. Resolved entries come back ' +
-    'as "tokenSplitResolvedSeqs" ([] when none).',
+    'Appends one dispatches[] entry (role, kind, model family+id, agent_id, token split) to a Task\'s open ' +
+    'report. "agent_id" is REQUIRED: the dispatch\'s own agent id, exactly as the spawn/resume call returned ' +
+    'it, so the token split can later be joined to its transcript. "session_id" is derived by this server from ' +
+    'its own environment; a caller-supplied one is ignored, and when the server has none the persisted ' +
+    'entry carries null and the result names a "sessionIdWarning". The window\'s "started" is stamped by this ' +
+    'server at the moment of the call and the window starts open ("started"/"ended" are never accepted from ' +
+    'a caller); report_patch_dispatch closes it later. The token split may be omitted and merged in later with ' +
+    'report_patch_dispatch. ' +
+    'Refused: an unrecognized model family, a partial token split, a tokens value that is not input+output+' +
+    'cache_read+cache_write, a cache_write_1h greater than cache_write, a missing agent_id, or any entry key ' +
+    'other than role/kind/model/agent_id/session_id and the six token-split fields. ' +
+    'Before appending, any OTHER entry whose window is still open is auto-closed from this server\'s clock ' +
+    '(marked autoClosed; its seqs come back as "closedSeqs") — a safety net for a forgotten close, not the ' +
+    'ordinary path, which is an explicit report_patch_dispatch close:true. Entries that have since become ' +
+    'measurable are resolved too ("tokenSplitResolvedSeqs"). ' +
+    'A rework entry beyond the project\'s rework cap (config key reworkCap, default 3, counted per loop and ' +
+    'implementer role) is refused naming the loop, role, count, cap and park step; "overrideCap" names the ' +
+    'user\'s park answer comment and is the explicit, recorded way past it; entry.mergeOnly:true marks a ' +
+    'rework round that only merges the default branch and is never counted.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -143,8 +134,11 @@ module.exports = {
           // never refused for an unrecognized key — see this tool's own
           // description above for the full decision record.
           session_id: { type: 'string' },
+          // #703: a rework round that only merges the default branch into the Task branch — never counted
+          // against the rework cap. Only legal with kind "rework" (validateDispatchEntry).
+          mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch (a resumed session): recorded like any round, never counted against the rework cap. Omit otherwise.' },
           // Flat, directly on the dispatch entry — never nested under a
-          // `tokens` sub-object — matching core/task-close.md's Schema Core
+          // `tokens` sub-object — matching docs/task-report.md's Schema Core
           // and the shipped kekrop-task-report-1.schema.json exactly. All
           // six absent/null together means "not measured yet".
           input: { type: ['number', 'null'] },
@@ -177,6 +171,7 @@ module.exports = {
         // this server entirely (this project's own tests do exactly that).
         additionalProperties: false,
       },
+      overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
     },
     required: ['taskIid', 'entry'],
     additionalProperties: false,
@@ -204,6 +199,16 @@ module.exports = {
     }
 
     const report = found.report;
+    // #703: the rework-cap step, before anything is closed or written.
+    const capResult = reworkCap.evaluate({
+      taskIid,
+      dispatches: report.dispatches,
+      entry,
+      overrideCap: args.overrideCap,
+      notes,
+    });
+    if (!capResult.ok) return errorResult(`${capResult.rule}: ${capResult.reason} — ${JSON.stringify(capResult)}`);
+
     // #558: auto-close any OTHER entry still open, from this server's own
     // clock, BEFORE appending the new one — see this file's own header
     // ("AUTO-CLOSES ANY DISPATCH WINDOW..."). A no-op (closedSeqs: [])
@@ -216,7 +221,9 @@ module.exports = {
     // persisted entry (Task #254 rework, review round 1). buildDispatchEntry
     // copies only the known field set, by name, with `seq` always
     // auto-assigned last-writer-wins in this function's own hands.
-    report.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, entry)]);
+    const built = buildDispatchEntry(nextSeq, entry);
+    if (capResult.capOverride) built.capOverride = capResult.capOverride;
+    report.dispatches = closedDispatches.concat([built]);
 
     // agent-core Task #613: surfaced ONCE more, here, purely for the
     // caller-visible warning — buildDispatchEntry above already derived and
@@ -266,6 +273,7 @@ module.exports = {
       closedSeqs,
       tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
       sessionIdWarning,
+      reworkCap: summarizeCap(capResult),
     });
   }),
 };

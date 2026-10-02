@@ -154,7 +154,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
 # all on the Node source below — no `$`/backtick interpretation, no
-# quoting trap (field-notes.md §3's "a python -c inside double quotes lets
+# quoting trap (the python-c-backtick hint's "a python -c inside double quotes lets
 # the shell eat backtick syntax" trap, sidestepped by never letting the
 # shell parse this text as anything but literal bytes to write to a file).
 cat > "$RUNNER" <<'NODE_EOF'

@@ -21,7 +21,7 @@
 # script — the U+00B7 MIDDLE DOT separator is spelled `·` inside the
 # JSON text, never a raw UTF-8 byte in the shell script itself, so this file
 # carries no non-ASCII byte and the payload survives whatever codepage the
-# shell happens to be running under (`field-notes.md` §2/§3).
+# shell happens to be running under (the encoding traps `after-command-hints.cjs` hints at).
 #
 # Fixtures: the eight measured drift labels named in Issue #585's own
 # description (labels this project's real transcripts actually produced
@@ -47,6 +47,18 @@ HOOK="$REPO_ROOT/tooling/hooks/dispatch-guard.cjs"
 
 [ -f "$HOOK" ] || { echo "ERROR: hook not found at $HOOK" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node is required" >&2; exit 1; }
+
+# Hermetic: leg 4 (#695) reads the project's own MCP supervisor logs. Point it
+# at an empty scratch project so these grammar/isolation cases never depend on
+# whatever servers happen to be running on the machine running them.
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/dispatch-guard.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT
+CLAUDE_PROJECT_DIR="$WORK_DIR"
+export CLAUDE_PROJECT_DIR
+unset MCP_GITLAB_LOG_DIR
+# Rule-hit journal writes (denies are journalled) stay inside the scratch dir too.
+RULE_HIT_JOURNAL_DIR="$WORK_DIR"
+export RULE_HIT_JOURNAL_DIR
 
 FAILED=0
 fail() {
@@ -200,8 +212,12 @@ run_case "subagent-type-missing/allow" \
   '{"tool_name":"Agent","tool_input":{"description":"garbage","isolation":"nope"}}' \
   allow
 
+# Leg 4 (#695) — dead/live MCP server evidence, in a Node harness (see its header).
+node "$SCRIPT_DIR/lib/dispatch-guard-liveness-cases.cjs" "$HOOK" "$REPO_ROOT/tooling/hooks/mcp-server-liveness.cjs" \
+  || fail "leg-4 liveness cases failed (details above)"
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: dispatch-guard.cjs denies a role (coder/qa/reviewer/devops/runner/tech-writer) Agent dispatch whose label misses the §11 grammar, whose label names a different role than subagent_type, or whose isolation is not exactly \"worktree\", allows every non-role subagent_type regardless of label/isolation, and fails open on every unexpected payload shape"
+echo "OK: dispatch-guard.cjs refuses a role dispatch whose MCP server is provably dead (every logged launch has no live child; any live launch, no log or an unreadable one allows), denies a role (coder/qa/reviewer/devops/runner/tech-writer) Agent dispatch whose label misses the §11 grammar, whose label names a different role than subagent_type, or whose isolation is not exactly \"worktree\", allows every non-role subagent_type regardless of label/isolation, and fails open on every unexpected payload shape"

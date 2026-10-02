@@ -66,7 +66,7 @@
  * filesystem semantics, against THAT worktree's own copy — a path THREE
  * levels deeper than the recognized shape — and fell out of "governed"
  * entirely, for every bucket, before any bucket check ever ran. This was
- * always a live gap (this project's own isolation mode is `always` — every
+ * always a live gap (this project isolates every fresh dispatch — every
  * dispatched role's own Bash calls run with a worktree cwd from the moment
  * of dispatch), but round 1's own `architect-only` bucket made it fatal
  * specifically for itself: the bucket denies exactly the invocation shape
@@ -125,15 +125,15 @@
  * script; a check keyed on it would be a permanent no-op on the exact path
  * it exists to police. This matches every other identity-signal search this
  * hook family has already run and failed (`CLAUDE_CODE_CHILD_SESSION`,
- * `CLAUDE_CODE_SESSION_ID` — see `.claude/field-notes.md` §7's own account
+ * `CLAUDE_CODE_SESSION_ID` — see `docs/decisions/field-notes.md` §7's account
  * of `checkout`/`switch`/`stash`/`reset`-denying hook's withdrawal for the
  * identical reason: neither variable, nor any `PreToolUse` payload field,
  * has ever been found to distinguish a dispatched sub-session from the
  * Architect's own interactive one). The signal that DOES hold is about
- * LOCATION, not identity: this project's own `project_params.md` §3 sets
- * isolation mode to `always`, so a fresh dispatch runs in a linked worktree
+ * LOCATION, not identity: this project isolates every
+ * fresh dispatch (`workflow.md` §11), so a fresh dispatch runs in a linked worktree
  * under `.claude/worktrees/<name>/` while the Architect's own interactive
- * session runs in the main checkout — and `.claude/field-notes.md` §7
+ * session runs in the main checkout — and `docs/tooling-authoring.md` §1
  * already establishes, independently of this Task, that a dispatched
  * sub-session's own hooks execute with `CLAUDE_PROJECT_DIR` PINNED to the
  * main checkout (never the worktree) while the Bash call's own `cwd` is the
@@ -318,11 +318,40 @@ function toNativePath(p) {
   return nativePath.toNativePath(p);
 }
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'script-allowlist-guard', rule: 'script-allowlist-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
+// The leg that produced the verdict about to be returned — set where the
+// message is built (`tag`), read by main() when it denies. A deny verdict
+// propagates straight up, so the last tag set is the verdict's own leg.
+let lastLeg = null;
+function tag(leg, message) {
+  lastLeg = leg;
+  return message;
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -364,7 +393,7 @@ const PERMITTED_BUCKETS = new Set(['agent-facing', 'hybrid']);
 const ARCHITECT_ONLY_BUCKET = 'architect-only';
 
 // The linked-worktree root every dispatched, isolated role's own cwd sits
-// under (`project_params.md` §3's isolation mode: `always`) — relative to
+// under (`workflow.md` §11: every fresh dispatch is isolated) — relative to
 // `projectDir`, never to the Bash call's own effective cwd, since the
 // question is "does this project have a worktrees tree", a repository-layout
 // fact, not a per-call one.
@@ -546,7 +575,7 @@ const VENDORED_TOOLING_PREFIX = '.claude/tooling/';
 function denyMessageFor(displayPath, bucket) {
   if (bucket === null) {
     if (displayPath.startsWith(VENDORED_TOOLING_PREFIX)) {
-      return (
+      return tag('no-marker',
         '**Blocked: `' + displayPath + '` carries no `Classified` execution-context marker this guard ' +
         'can find (or the file could not be read).** This project runs an ALLOWLIST, not a denylist ' +
         '(Task #438): a script under `tooling/`/`.claude/tooling/` may be run from an agent session only ' +
@@ -559,7 +588,7 @@ function denyMessageFor(displayPath, bucket) {
         'whether an un-vendored source copy exists to invoke meanwhile.'
       );
     }
-    return (
+    return tag('no-marker',
       '**Blocked: `' + displayPath + '` carries no `Classified` execution-context marker this guard ' +
       'can find (or the file could not be read).** This project runs an ALLOWLIST, not a denylist ' +
       '(Task #438): a script under `tooling/`/`.claude/tooling/` may be run from an agent session only ' +
@@ -569,7 +598,7 @@ function denyMessageFor(displayPath, bucket) {
       'first (Task #445\'s format) — that addition is a diff a reviewer sees, which is the whole point.'
     );
   }
-  return (
+  return tag('not-agent-facing',
     '**Blocked: `' + displayPath + '` is classified `' + bucket + '`, not `agent-facing`/`hybrid`.** ' +
     'This project runs an ALLOWLIST (Task #438): only a script whose own header states ' +
     '`Classified agent-facing` or `Classified hybrid` may be run from an agent session. `' + bucket +
@@ -588,7 +617,7 @@ function denyMessageFor(displayPath, bucket) {
  * permitted, from a different cwd, in the very same session type.
  */
 function denyMessageForArchitectOnly(displayPath) {
-  return (
+  return tag('architect-only',
     '**Blocked: `' + displayPath + '` is classified `architect-only`, and this Bash call\'s own cwd ' +
     'sits inside a linked worktree (`.claude/worktrees/...`).** This project runs an ALLOWLIST ' +
     '(Task #438); `architect-only` (Task #547) is a write-capable report-repair script that may run ' +
@@ -827,7 +856,10 @@ function main() {
   } catch {
     return allow();
   }
-  if (verdict !== null) return deny(verdict);
+  if (verdict !== null) {
+    const leg = verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE ? 'recursion-bound' : lastLeg;
+    return deny(verdict, leg, input);
+  }
   return allow();
 }
 

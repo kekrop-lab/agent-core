@@ -3,7 +3,7 @@
 Stack- and project-specific instances for the Reviewer role in **this** repo. Swap point: replace THIS
 file only on reuse — `SKILL.md` stays untouched.
 
-## Defect vocabulary here (SKILL §3)
+## Defect vocabulary here (SKILL "What to check")
 * No compiler/bytecode hazards for the Markdown/shell surface, but `tooling/mcp-gitlab/**/*.cjs` is real
   Node source with real runtime hazards to review for (unhandled rejection, a swallowed error, a tool
   module that throws instead of returning a refusal result — see `coder/project_patterns.md`'s
@@ -16,7 +16,7 @@ file only on reuse — `SKILL.md` stays untouched.
     reproducible `instructions.yml`, or that breaks the "no working-tree checkout, `git show` only"
     invariant (docs/reference.md "`bootstrap.sh` — flag reference and mechanics").
   * **A `tests/*.test.sh` change that weakens or removes coverage** rather than genuinely fixing a red
-    case — the same red-test-protection concern `coder/SKILL.md` §5 names for QA threads, applied here
+    case — the same red-test-protection concern the Coder contract's "Rework" section names for QA threads, applied here
     since QA is not dispatched in this repo (`workflow_overrides.md` §11) and the Reviewer is the only
     verification gate a test file's own correctness passes through.
   * **A new `tests/*.test.sh` file with no CI wiring** — a file matching `tests/mcp-gitlab-*.test.sh` is
@@ -29,7 +29,7 @@ file only on reuse — `SKILL.md` stays untouched.
   * Stale/contradictory documentation claims (layer seam in docs/reference.md, contribution rule in
     README.md).
 
-## Review channel — GitLab MR mechanics (SKILL §5)
+## Review channel — GitLab MR mechanics (SKILL "Threads")
 * Same self-hosted GitLab (`http://localhost:8929`), project `kekrop-lab/agent-core/instructions`
   (id `3`). **Driven through the `mcp-gitlab-reviewer` MCP server** (`.mcp.json`, `tooling/mcp-gitlab/`),
   never through a hand-assembled `glab`/`curl` call — the same server this project authors for its own
@@ -74,10 +74,8 @@ file only on reuse — `SKILL.md` stays untouched.
   has no row there, or a row reading `not-closed`, is exactly this check's own finding — open it (§4/§5),
   naming the exact obligation and why no tool available to the role covers it.
 
-## Where the workflow contract lives (SKILL §7 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
-  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
-  `.claude/project_params.md` (its values). The mechanics `reviewer/SKILL.md` §7 sends you to are task
-  branches §4, `handoff::done` §3, and the MR review flow with the `review::approved` sign-off §6 —
-  note `workflow_overrides.md` §6: there is no QA verify pass here, so the merge gate is pipeline +
+## Repository facts
+* The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
+  Architect's and a human's reference, not a start read. The fact that survives for you:
+  `workflow_overrides.md` §6 — there is no QA verify pass here, so the merge gate is pipeline +
   `review::approved` + zero unresolved threads.

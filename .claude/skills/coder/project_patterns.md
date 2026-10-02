@@ -8,7 +8,7 @@ The Coder **is** dispatched here. What it implements is not application code but
 artifacts: the instruction text under `core/` and `stack/<name>/`, the shell under `bootstrap.sh` and
 `tooling/*.sh`, the Node MCP server under `tooling/mcp-gitlab/`, the repository's own table-driven test
 suite under `tests/`, and this project's own per-project files. Several of `SKILL.md`'s stack-shaped
-sections therefore have no single-language counterpart here — they are answered below per surface
+rules therefore have no single-language counterpart here — they are answered below per surface
 rather than with one invented blanket answer.
 
 ## Target language & toolchain
@@ -100,7 +100,7 @@ rather than with one invented blanket answer.
   further deliberate exception on top of that — they are never vendored (see "Wiring a new test file"
   below) and routinely cite the Task that added them, the same way this repo's own commit messages do.
 
-## Exception idiom (SKILL §3)
+## Exception idiom (SKILL "Code")
 
 * Shell (`tooling/*.sh`, `tests/*.test.sh`): no exceptions to throw. Validate every precondition up
   front, `echo "ERROR: <what exactly was violated>" >&2` naming the offending path/value, and `exit 1`.
@@ -114,7 +114,7 @@ rather than with one invented blanket answer.
   exception that would surface as a bare transport error — follow the shape already used by neighboring
   `tools/*.cjs` modules.
 
-## Test stack for new code (SKILL §6)
+## Test stack for new code (SKILL "Test Coverage Policy")
 
 * **There is a real test framework here — hand-rolled, table-driven, POSIX-first, and it is routine
   Coder work.** It lives at the repository ROOT under `tests/`, deliberately OUTSIDE every vendored
@@ -158,7 +158,7 @@ rather than with one invented blanket answer.
     DevOps has wired others (`mine-severity-test`, `sync-instructions-layers-test`,
     `closing-keyword-guard-test`). Wire the job yourself, in the same commit, when your Task adds a
     non-`mcp-gitlab-*` test file and nothing in the dispatch says otherwise; name the CI-wiring gap as a
-    Follow-up (`SKILL.md` §4) only when you are genuinely unsure it belongs in this Task's own scope.
+    Follow-up (`SKILL.md` "Scope") only when you are genuinely unsure it belongs in this Task's own scope.
     **The glob-vs-named-job split itself is a known, tracked gap, not settled convenience** — folding
     every `tests/*.test.sh` file under one glob the way `mcp-gitlab-test` already does is its own
     separate Task (#328); do not attempt that unification inside an unrelated Task's scope.
@@ -189,14 +189,26 @@ rather than with one invented blanket answer.
   and the relevant `tests/*.test.sh` output line(s) for any change touching `tooling/mcp-gitlab/**` or
   `tests/**`.
 
-## Repository workflow (SKILL §7)
+## Repository facts
 
-* The workflow contract here is three files, read as one: `.claude/workflow.md` (the vendored
-  methodology), `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
-  `.claude/project_params.md` (its values). Task branches are `task/<iid>-<slug>`, handoff is
-  `handoff::done` added to your own Task (additive only), and the Draft MR targets `master`.
+* Task branches are `task/<iid>-<slug>`, handoff is `handoff::done` added to your own Task (additive
+  only), and the Draft MR targets `master`. The workflow trio (`.claude/workflow.md`,
+  `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the Architect's and a human's
+  reference, not a start read.
 * The concurrency model (worktree-isolated or serialized) is a **value**, recorded once in
   `.claude/project_params.md` §3 — read it there rather than assuming a shape. Whichever mode is in
   force, every checkout of this repository shares one `.git/config`, so the discipline is the same:
   never `git config user.*`, never `git remote set-url`; identity and push credential go inline, per
   invocation (`field-notes.md` §7).
+
+## Authoring reading — read before touching these surfaces
+
+* **Before changing `tooling/hooks/`, `tooling/mcp-gitlab/` or a shell/Node script that authenticates against
+  GitLab, read `docs/tooling-authoring.md`:** how a dispatched sub-session's hooks run (from the main
+  checkout, never your worktree), why a hook or MCP-server edit takes effect only from the next session and
+  is proved by a direct subprocess run, and the `curl -K` shapes that keep a token off argv.
+* **Before editing `core/**/*.md`, `stack/**/*.md` or `tooling/**/*.md`, read `docs/instruction-authoring.md`:**
+  rules not rationale, no tracker numbers in a vendored `*.md`, mechanics belong to what implements them.
+* **A new CI job** is declared in `docs/ci-facts.md` (the `ci-job-facts` block); **a new script that reaches
+  the GitLab API on its own** in `docs/script-api.md` (the `script-api-facts` block). Neither lives in
+  `project_params.md` any more; `check-ci-params-drift` / `check-script-api-facts-drift` read them there.

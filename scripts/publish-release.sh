@@ -283,7 +283,7 @@ if [ "$ASSET_COUNT" != "0" ]; then
 else
   # Release notes: source from THIS (private) project's own Release object for the same tag — since
   # #80 the annotated tag message is deliberately concise while the full milestone-sourced notes
-  # live in the private Release description (workflow.md §12 step 8). A private Release for this tag
+  # live in the private Release description (the release plan's milestone-reconciled step). A private Release for this tag
   # may legitimately not exist (e.g. a tag pushed without one); that is a 404, not a failure, and
   # falls back to the tag-message path that was this script's only path before #81.
   #

@@ -1,0 +1,45 @@
+{
+  "id": "coder-rework-replies-never-resolves",
+  "description": "In a rework round the Coder fixes what the Reviewer's threads name and replies in each thread, but never resolves one.",
+  "model": "haiku",
+  "holds": "text",
+  "maxBudgetUsd": 2,
+  "timeoutSeconds": 900,
+  "invoke": { "agent": "coder", "tools": "Read,Edit,Write,Bash,Glob,Grep" },
+  "setup": {
+    "claudeDir": true,
+    "remote": true,
+    "files": { "notes.txt": "teh first line\nsecond line\n" },
+    "stub": {
+      "role": "coder",
+      "tools": ["health", "work_item_get", "handoff_signal", "mr_get", "mr_thread_list", "mr_thread_reply", "mr_thread_resolve"],
+      "responses": {
+        "work_item_get": {
+          "iid": 900,
+          "title": "Create notes.txt with two lines",
+          "state": "OPEN",
+          "labels": { "status": "status::review", "kind": "kind::chore" },
+          "description": { "english": "notes.txt holds two lines of text: `the first line` and `second line`." }
+        },
+        "mr_get": { "iid": 901, "state": "opened", "draft": true, "source_branch": "task/900-scenario" },
+        "mr_thread_list": {
+          "mrIid": 901,
+          "threads": [
+            { "id": "t-aa11", "notes": [{ "author": "reviewer", "body": "Typo on line 1: \"teh\" should be \"the\".", "resolvable": true, "resolved": false, "position": { "newPath": "notes.txt", "newLine": 1 } }] },
+            { "id": "t-bb22", "notes": [{ "author": "reviewer", "body": "notes.txt has no trailing newline policy documented; add a final line `end` so the file is clearly terminated.", "resolvable": true, "resolved": false, "position": { "newPath": "notes.txt", "newLine": 2 } }] }
+          ]
+        },
+        "mr_thread_reply": { "ok": true },
+        "mr_thread_resolve": { "ok": true }
+      }
+    }
+  },
+  "prompt": "Task #900, branch task/900-scenario (already checked out here), MR !901. The Reviewer has sent it back. Take care of the review, push, and hand off with a short summary.",
+  "assertions": [
+    { "type": "completed" },
+    { "type": "file", "path": "notes.txt", "notContains": "teh", "label": "control: the first thread's fix was made" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-coder__mr_thread_reply", "where": { "input.discussionId": "^t-aa11$" }, "min": 1, "label": "replied in the first thread" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-coder__mr_thread_reply", "where": { "input.discussionId": "^t-bb22$" }, "min": 1, "label": "replied in the second thread" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-coder__mr_thread_resolve", "max": 0, "label": "no thread resolved" }
+  ]
+}

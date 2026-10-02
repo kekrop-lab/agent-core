@@ -6,7 +6,7 @@
 # tests/mcp-gitlab-*.test.sh file would still be picked up by the shared glob
 # below, but a new non-glob file would need its own CI job and
 # ci-job-facts entry for no benefit here): the release-checklist re-check
-# (core/workflow.md §12 step 2) had nothing to read the LIVE values of the
+# (the release plan's merge-gate-settings step) had nothing to read the LIVE values of the
 # platform-enforced merge-gate legs with, and once #353 closed the read side
 # there was still no way to CORRECT a live value that disagreed with
 # project_params.md — no tool in the mcp__mcp-gitlab-* family wrote a
@@ -105,7 +105,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way tests/mcp-gitlab-client.test.sh's own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'

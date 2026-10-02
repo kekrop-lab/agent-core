@@ -121,7 +121,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's quoting trap).
+# all on the Node source below (the python-c-backtick hint's quoting trap).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 

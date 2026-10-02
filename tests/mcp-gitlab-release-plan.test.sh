@@ -1,0 +1,597 @@
+#!/bin/sh
+# ---------------------------------------------------------------------------
+# Oracle for tooling/mcp-gitlab/tools/release-plan.cjs and its two libs,
+# tools/lib/release-plan-steps.cjs (the step list + the "releasePlan" config
+# validation) and tools/lib/release-plan-checks.cjs (the host reads) — Task
+# #705, child of Issue #701: the release checklist as a read-only tool.
+# Deliberately at the repository ROOT, outside every vendored layer; nothing
+# here is added to .claude/instructions.yml. Runs against the WORKING TREE
+# copies, never a vendored one.
+#
+# Self-contained: no real network call and no real token. A stub HTTP server
+# (loopback, ephemeral port, Node's stdlib `http`) answers in the REAL GitLab
+# CE response shapes (the fields the readers use as CE sends them, an `X-Next-Page` header on every list,
+# 404 bodies for absent branches/tags/releases, `refs/merge-requests/<iid>/head`
+# refs on merge-request pipelines, a raw text body for repository files) and
+# records every request: the tool must send GETs only. The plan is built from
+# THIS repository's own declared config (.claude/mcp-gitlab-config.json), so
+# the file is validated and its steps are exercised by the same run.
+#
+# Picked up by the shared mcp-gitlab-test CI job via its
+# tests/mcp-gitlab-*.test.sh glob.
+#
+# Cases:
+#   1. Nothing exists: the milestone's open items are listed as the first
+#      pending step; steps declared not-applicable say so with the reason; the
+#      order is the built-in order with this repository's steps in place.
+#   2. Manual steps: reported "manual" until confirmed; confirming a
+#      non-manual step is reported ignored; NO step becomes done by implication
+#      (a cut branch, a merged release MR or a tag leave earlier manual steps manual).
+#   3. Release branch: README / adoption-notes / settings / pipeline checks,
+#      including a pipeline for an older commit being ignored.
+#   4. Release MR open (Draft) -> merged with the branch deleted; a
+#      project-declared pipeline-job check reads the MR pipeline's job.
+#   5. Tag without Release, lightweight tag, tag + Release; the tag pipeline;
+#      the project-declared mr-merged step; the finished plan names no next step.
+#   6. Project variations: not-applicable, added steps (after/before/end),
+#      move, expectedSettings drift, "explain".
+#   7. A GitLab failure degrades one step to manual, never the whole call.
+#   8. Config validation refuses each kind of malformed "releasePlan", and
+#      accepts this repository's own.
+#   9. The tool handler (refusals, Architect-only permission) and read-only.
+#
+# Usage: sh tests/mcp-gitlab-release-plan.test.sh
+# Exit: 0 and a single OK line on a clean run; a failure lists every failed
+# case and exits non-zero.
+# ---------------------------------------------------------------------------
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$SCRIPT_DIR/.."
+MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab"
+
+[ -d "$MCP_DIR/tools" ] || { echo "ERROR: tools directory not found at $MCP_DIR/tools" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
+
+WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/mcp-gitlab-release-plan-test.$$)"
+[ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+RUNNER="$WORK_DIR/run.cjs"
+
+cat > "$RUNNER" <<'NODE_EOF'
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const mcpDir = process.env.MCP_DIR;
+const workDir = process.env.WORK_DIR;
+const repoRoot = process.env.REPO_ROOT;
+
+let failCount = 0;
+const failures = [];
+function fail(label, detail) {
+  failCount += 1;
+  failures.push('FAIL [' + label + ']: ' + detail);
+}
+function assertTrue(label, cond, detail) {
+  if (!cond) fail(label, detail || 'assertion failed');
+}
+function assertEq(label, actual, expected) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    fail(label, 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+  }
+}
+
+const VERSION = '2.11.0';
+const TAG = 'v2.11.0';
+const BRANCH = 'chore/release-v2.11.0';
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const OLD_SHA = '0000111122223333444455556666777788889999';
+const MERGE_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
+
+// ---- the fake GitLab CE, in the real response shapes ---------------------------------------------------
+const requestLog = []; // { method, path, query }
+let failReleaseWith500 = false;
+let failProjectWith500 = false;
+
+function emptyWorld() {
+  return {
+    milestones: [],
+    milestoneItems: {},
+    branches: {},
+    tags: {},
+    releases: {},
+    files: {}, // "<path>@<ref>" -> text
+    pipelines: [],
+    mrs: [],
+    mrPipelines: {}, // mr iid -> pipelines
+    jobs: {}, // pipeline id -> jobs
+    project: {
+      id: 1,
+      name: 'instructions',
+      default_branch: 'master',
+      merge_method: 'merge',
+      squash_option: 'default_off',
+      remove_source_branch_after_merge: true,
+      only_allow_merge_if_pipeline_succeeds: true,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+      archived: false,
+    },
+  };
+}
+let world = emptyWorld();
+
+function milestone(state) {
+  return {
+    id: 187, iid: 87, project_id: 1, title: TAG, description: '', state,
+    created_at: '2026-09-20T08:00:00.000Z', updated_at: '2026-09-20T08:00:00.000Z',
+    due_date: null, start_date: null, expired: false, web_url: 'http://gitlab/kekrop-lab/p/-/milestones/87',
+  };
+}
+function issue(iid, state) {
+  return {
+    id: 5000 + iid, iid, project_id: 1, title: 'item ' + iid, state, issue_type: 'task', type: 'TASK',
+    labels: [], web_url: 'http://gitlab/kekrop-lab/p/-/issues/' + iid,
+  };
+}
+function branch(name, sha) {
+  return {
+    name, merged: false, protected: false, default: false, developers_can_push: false, developers_can_merge: false,
+    can_push: true, web_url: 'http://gitlab/kekrop-lab/p/-/tree/' + name,
+    commit: { id: sha, short_id: sha.slice(0, 8), title: 'head', message: 'head\n', author_name: 'a', created_at: '2026-09-28T10:00:00.000Z', parent_ids: [] },
+  };
+}
+function tag(name, message, sha) {
+  return {
+    // CE: an annotated tag's `target` is the tag OBJECT's sha (not the commit's); a lightweight tag has message null.
+    name, message, target: message ? 'ab' + sha.slice(2) : sha, protected: false, release: null,
+    commit: { id: sha, short_id: sha.slice(0, 8), title: 'x', created_at: '2026-09-28T10:00:00.000Z', parent_ids: [] },
+  };
+}
+function release(name, description) {
+  return { tag_name: name, name, description, created_at: '2026-09-28T10:05:00.000Z', released_at: '2026-09-28T10:05:00.000Z', upcoming_release: false };
+}
+function pipeline(id, status, ref, sha, source) {
+  return {
+    id, iid: id - 100, project_id: 1, status, source: source || 'push', ref, sha,
+    created_at: '2026-09-28T10:00:00.000Z', updated_at: '2026-09-28T10:10:00.000Z',
+    web_url: 'http://gitlab/kekrop-lab/p/-/pipelines/' + id,
+  };
+}
+function job(id, name, status) {
+  return { id, name, status, stage: 'verify', allow_failure: false, created_at: '2026-09-28T10:00:00.000Z', web_url: 'http://gitlab/kekrop-lab/p/-/jobs/' + id };
+}
+function mr(iid, state, source, target, draft) {
+  return {
+    id: 9000 + iid, iid, project_id: 1, title: 'Release', state, draft: !!draft, source_branch: source, target_branch: target,
+    merged_at: state === 'merged' ? '2026-09-28T11:00:00.000Z' : null, web_url: 'http://gitlab/kekrop-lab/p/-/merge_requests/' + iid,
+  };
+}
+
+const server = http.createServer((req, res) => {
+  req.on('data', () => {});
+  req.on('end', () => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const p = u.pathname;
+    const q = {};
+    u.searchParams.forEach((v, k) => { q[k] = v; });
+    requestLog.push({ method: req.method, path: p, query: q });
+
+    const json = (status, payload) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(payload));
+    };
+    const list = (rows) => {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'X-Next-Page': '', 'X-Page': '1', 'X-Per-Page': '20', 'X-Total': String(rows.length) });
+      res.end(JSON.stringify(rows));
+    };
+    const base = '/api/v4/projects/1';
+    let m;
+
+    if (req.method === 'GET' && p === base) return failProjectWith500 ? json(500, { message: '500 Internal Server Error' }) : json(200, world.project);
+    if (req.method === 'GET' && p === base + '/milestones') return list(world.milestones.filter((x) => !q.title || x.title === q.title));
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/milestones\/(\d+)\/issues$/))) return list(world.milestoneItems[m[1]] || []);
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/repository\/branches\/([^/]+)$/))) {
+      const b = world.branches[decodeURIComponent(m[1])];
+      return b ? json(200, b) : json(404, { message: '404 Branch Not Found' });
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/repository\/tags\/([^/]+)$/))) {
+      const t = world.tags[decodeURIComponent(m[1])];
+      return t ? json(200, t) : json(404, { message: '404 Tag Not Found' });
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/releases\/([^/]+)$/))) {
+      if (failReleaseWith500) return json(500, { message: '500 Internal Server Error' });
+      const r = world.releases[decodeURIComponent(m[1])];
+      return r ? json(200, r) : json(404, { message: '404 Not Found' });
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/repository\/files\/([^/]+)\/raw$/))) {
+      const key = decodeURIComponent(m[1]) + '@' + q.ref;
+      if (Object.prototype.hasOwnProperty.call(world.files, key)) {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end(world.files[key]);
+      }
+      return json(404, { message: '404 File Not Found' });
+    }
+    if (req.method === 'GET' && p === base + '/pipelines') return list(world.pipelines.filter((x) => !q.ref || x.ref === q.ref).sort((a, b) => b.id - a.id));
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/pipelines\/(\d+)\/jobs$/))) return list(world.jobs[m[1]] || []);
+    if (req.method === 'GET' && p === base + '/merge_requests') {
+      return list(world.mrs.filter((x) => (!q.source_branch || x.source_branch === q.source_branch) && (!q.state || q.state === 'all' || x.state === q.state)).sort((a, b) => b.iid - a.iid));
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/merge_requests\/(\d+)\/pipelines$/))) return list(world.mrPipelines[m[1]] || []);
+    return json(404, { message: 'not found in stub: ' + req.method + ' ' + p });
+  });
+});
+
+function listen() {
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+}
+
+function stateOf(plan, id) {
+  const s = plan.steps.find((x) => x.id === id);
+  return s ? s.state : '<absent>';
+}
+function stepOf(plan, id) {
+  return plan.steps.find((x) => x.id === id);
+}
+
+async function main() {
+  const port = await listen();
+  const secretsDir = path.join(workDir, 'secrets');
+  fs.mkdirSync(secretsDir, { recursive: true });
+  fs.writeFileSync(path.join(secretsDir, 'architect.pat'), 'test-stub-token-1234567890\n', 'utf8');
+  process.env.MCP_GITLAB_HOST = 'http://127.0.0.1:' + port;
+  process.env.MCP_GITLAB_ROLE = 'architect';
+  process.env.MCP_GITLAB_PROJECT_ID = '1';
+  process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+
+  // This repository's own declared config, with the host/id swapped for the stub's (the validator accepts any).
+  const repoConfig = JSON.parse(fs.readFileSync(path.join(repoRoot, '.claude', 'mcp-gitlab-config.json'), 'utf8'));
+  const configFile = path.join(workDir, 'mcp-gitlab-config.json');
+  fs.writeFileSync(configFile, JSON.stringify(Object.assign({}, repoConfig, { host: process.env.MCP_GITLAB_HOST, projectId: 1 })), 'utf8');
+  process.env.MCP_GITLAB_PROJECT_CONFIG = configFile;
+
+  const ctxLib = require(path.join(mcpDir, 'context.cjs'));
+  const policy = require(path.join(mcpDir, 'policy.cjs'));
+  const { buildPlan } = require(path.join(mcpDir, 'tools', 'lib', 'release-plan-checks.cjs'));
+  const steps = require(path.join(mcpDir, 'tools', 'lib', 'release-plan-steps.cjs'));
+  const tool = require(path.join(mcpDir, 'tools', 'release-plan.cjs'));
+  ctxLib.loadAndCacheProjectConfig();
+  const { client, projectId } = ctxLib.getClient();
+
+  const RP = repoConfig.releasePlan;
+  const plan = (over) => buildPlan(Object.assign({ client, projectId, version: VERSION, defaultBranch: 'master', releasePlan: RP }, over || {}));
+
+  assertEq('tool-name', tool.name, 'release_plan');
+
+  // =====================================================================
+  // Case 1: nothing exists but a milestone with open items.
+  // =====================================================================
+  world = emptyWorld();
+  world.milestones = [milestone('active')];
+  world.milestoneItems['187'] = [issue(701, 'opened'), issue(702, 'closed')];
+  let p1 = await plan();
+  assertEq('c1-order', p1.steps.map((s) => s.id), [
+    'milestone-work-complete', 'findings-read', 'rule-hit-report', 'cut-branch', 'docs-actualized', 'merge-gate-settings',
+    'version-file', 'release-verification', 'assemble-cores', 'behavioural-pre-release', 'expensive-tier', 'adoption-notes',
+    'release-mr-merged', 'revendor-rehearsal', 'local-contract-check', 'milestone-reconciled', 'release-notes',
+    'tag-and-release', 'publish', 'revendor',
+  ]);
+  assertEq('c1-milestone', stateOf(p1, 'milestone-work-complete'), 'pending');
+  assertTrue('c1-milestone-evidence', /#701/.test(stepOf(p1, 'milestone-work-complete').evidence) && !/#702/.test(stepOf(p1, 'milestone-work-complete').evidence), stepOf(p1, 'milestone-work-complete').evidence);
+  assertEq('c1-version-file-na', stateOf(p1, 'version-file'), 'not-applicable');
+  assertTrue('c1-na-reason', /annotated git tag/.test(stepOf(p1, 'version-file').evidence), stepOf(p1, 'version-file').evidence);
+  assertEq('c1-settings-match', stateOf(p1, 'merge-gate-settings'), 'done');
+  assertEq('c1-cut-branch', stateOf(p1, 'cut-branch'), 'pending');
+  assertEq('c1-tag', stateOf(p1, 'tag-and-release'), 'pending');
+  assertEq('c1-next-id', p1.next.id, 'milestone-work-complete');
+  assertTrue('c1-next-action', p1.nextAction.indexOf('Step 1 "milestone-work-complete":') === 0 && /v2\.11\.0/.test(p1.nextAction), p1.nextAction);
+  assertTrue('c1-instruction-only-on-next', p1.steps.every((s) => s.instruction === undefined), 'a step carried its instruction without "explain"');
+  assertEq('c1-summary', p1.summary, { done: 1, pending: 9, manual: 8, 'not-applicable': 2 });
+  assertTrue('c1-get-only', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent: ' + JSON.stringify(requestLog.filter((r) => r.method !== 'GET')));
+
+  // =====================================================================
+  // Case 2: milestone clean — manual steps and `confirmed`.
+  // =====================================================================
+  // Every manual step of this repository's plan, for "confirm everything except the step under test".
+  const MAN = ['findings-read', 'rule-hit-report', 'docs-actualized', 'assemble-cores', 'behavioural-pre-release', 'adoption-notes', 'local-contract-check', 'release-notes'];
+  const but = (...ids) => MAN.filter((x) => !ids.includes(x));
+  world.milestoneItems['187'] = [issue(701, 'closed'), issue(702, 'closed')];
+  let p2 = await plan();
+  assertEq('c2-milestone-done', stateOf(p2, 'milestone-work-complete'), 'done');
+  assertEq('c2-next-manual', [p2.next.id, p2.next.state], ['findings-read', 'manual']);
+  assertTrue('c2-manual-suffix', /confirmed/.test(p2.nextAction), p2.nextAction);
+  let p2b = await plan({ confirmed: ['findings-read'] });
+  assertEq('c2-confirmed-done', stateOf(p2b, 'findings-read'), 'done');
+  assertEq('c2-next-after-confirm', p2b.next.id, 'rule-hit-report');
+  let p2c = await plan({ confirmed: ['findings-read', 'rule-hit-report', 'milestone-work-complete'] });
+  assertEq('c2-next-cut-branch', p2c.next.id, 'cut-branch');
+  assertEq('c2-ignored-non-manual', (p2c.ignoredConfirmations || []).map((x) => x.id), ['milestone-work-complete']);
+
+  // =====================================================================
+  // Case 3: release branch exists.
+  // =====================================================================
+  world.branches[BRANCH] = branch(BRANCH, HEAD);
+  world.files['README.md@' + BRANCH] = '# Instructions\nVendor with TAG=v2.10.0\n';
+  world.pipelines = [pipeline(301, 'success', BRANCH, OLD_SHA, 'push'), pipeline(302, 'running', BRANCH, HEAD, 'push')];
+  let p3 = await plan();
+  assertEq('c3-cut-branch-done', stateOf(p3, 'cut-branch'), 'done');
+  // No implication between steps: the branch being cut says nothing about the read that precedes the cut.
+  assertEq('c3-findings-read-stays-manual-after-cut', stateOf(p3, 'findings-read'), 'manual');
+  assertEq('c3-docs-manual-no-version', stateOf(p3, 'docs-actualized'), 'manual');
+  assertTrue('c3-docs-evidence', /does not mention 2\.11\.0/.test(stepOf(p3, 'docs-actualized').evidence), stepOf(p3, 'docs-actualized').evidence);
+  assertEq('c3-expensive-running-for-head', stateOf(p3, 'expensive-tier'), 'pending');
+  assertTrue('c3-expensive-evidence', /#302/.test(stepOf(p3, 'expensive-tier').evidence) && /running/.test(stepOf(p3, 'expensive-tier').evidence), stepOf(p3, 'expensive-tier').evidence);
+  // The head-commit filter: a pipeline of an OLDER commit with a HIGHER id must not be read as the head's.
+  world.pipelines = [pipeline(399, 'success', BRANCH, OLD_SHA, 'push'), pipeline(302, 'running', BRANCH, HEAD, 'push')];
+  p3 = await plan();
+  assertTrue('c3-old-commit-higher-id-ignored', stateOf(p3, 'expensive-tier') === 'pending' && /#302/.test(stepOf(p3, 'expensive-tier').evidence), stepOf(p3, 'expensive-tier').evidence);
+  // ... and with NO pipeline for the head commit at all, an old commit's green pipeline is not the answer.
+  world.pipelines = [pipeline(399, 'success', BRANCH, OLD_SHA, 'push')];
+  p3 = await plan();
+  assertTrue('c3-no-pipeline-for-head', stateOf(p3, 'expensive-tier') === 'pending' && /no pipeline exists for head commit/.test(stepOf(p3, 'expensive-tier').evidence), stepOf(p3, 'expensive-tier').evidence);
+  // The same filter on the release MR's own pipelines.
+  world.pipelines = [];
+  world.mrs = [mr(9, 'opened', BRANCH, 'master', false)];
+  world.mrPipelines['9'] = [pipeline(500, 'success', 'refs/merge-requests/9/head', OLD_SHA, 'merge_request_event'), pipeline(400, 'failed', 'refs/merge-requests/9/head', HEAD, 'merge_request_event')];
+  p3 = await plan();
+  assertTrue('c3-mr-pipeline-old-commit-ignored', stateOf(p3, 'expensive-tier') === 'pending' && /#400/.test(stepOf(p3, 'expensive-tier').evidence) && /failed/.test(stepOf(p3, 'expensive-tier').evidence), stepOf(p3, 'expensive-tier').evidence);
+  world.mrs = [];
+  world.mrPipelines = {};
+  world.files['README.md@' + BRANCH] = '# Instructions\nVendor with TAG=v2.11.0\n';
+  world.pipelines = [pipeline(301, 'success', BRANCH, OLD_SHA, 'push'), pipeline(302, 'success', BRANCH, HEAD, 'push')];
+  p3 = await plan({ confirmed: but('adoption-notes') });
+  assertEq('c3-docs-done', stateOf(p3, 'docs-actualized'), 'done');
+  assertEq('c3-expensive-done', stateOf(p3, 'expensive-tier'), 'done');
+  assertEq('c3-adoption-manual', stateOf(p3, 'adoption-notes'), 'manual');
+  assertEq('c3-next-adoption', p3.next.id, 'adoption-notes');
+  // The adoption file's existence is evidence only: still manual, and the instruction names the undercount check.
+  world.files['adoption/v2.11.0.md@' + BRANCH] = '## One section out of eighteen recorded entries\n';
+  p3 = await plan({ confirmed: but('adoption-notes') });
+  assertEq('c3-adoption-file-not-done', stateOf(p3, 'adoption-notes'), 'manual');
+  assertTrue('c3-adoption-evidence', /adoption\/v2\.11\.0\.md exists/.test(stepOf(p3, 'adoption-notes').evidence), stepOf(p3, 'adoption-notes').evidence);
+  assertTrue('c3-adoption-instruction', /milestone-reconcile-adoption\.sh/.test(p3.next.instruction) && /undercount/.test(p3.next.instruction), p3.next.instruction);
+  p3 = await plan({ confirmed: MAN });
+  assertEq('c3-adoption-confirmed', stateOf(p3, 'adoption-notes'), 'done');
+  assertEq('c3-next-release-mr', p3.next.id, 'release-mr-merged');
+  // A pipeline failing for the head commit is pending with no wait instruction.
+  world.pipelines = [pipeline(303, 'failed', BRANCH, HEAD, 'push')];
+  p3 = await plan();
+  assertEq('c3-failed-pending', stateOf(p3, 'expensive-tier'), 'pending');
+  world.pipelines = [pipeline(304, 'manual', BRANCH, HEAD, 'push')];
+  const pManual = await plan({ explain: ['expensive-tier'] });
+  assertTrue('c3-manual-pipeline', /job_play/.test(stepOf(pManual, 'expensive-tier').instruction), 'a pipeline resting in manual must point at job_play');
+  world.pipelines = [pipeline(305, 'success', BRANCH, HEAD, 'push')];
+
+  // =====================================================================
+  // Case 4: release MR open (Draft), then merged with the branch deleted.
+  // =====================================================================
+  world.mrs = [mr(9, 'opened', BRANCH, 'master', true)];
+  world.mrPipelines['9'] = [pipeline(310, 'success', 'refs/merge-requests/9/head', HEAD, 'merge_request_event')];
+  world.jobs['310'] = [job(1, 'assemble-cores', 'success'), job(2, 'revendor-rehearsal', 'success')];
+  let p4 = await plan();
+  assertEq('c4-mr-open-pending', stateOf(p4, 'release-mr-merged'), 'pending');
+  assertTrue('c4-mr-draft', /!9 is open \(Draft\)/.test(stepOf(p4, 'release-mr-merged').evidence), stepOf(p4, 'release-mr-merged').evidence);
+  world.mrs = [mr(9, 'merged', BRANCH, 'master', false)];
+  delete world.branches[BRANCH];
+  world.pipelines = [];
+  let p4b = await plan();
+  assertEq('c4-merged-done', stateOf(p4b, 'release-mr-merged'), 'done');
+  assertEq('c4-cut-branch-after-merge', stateOf(p4b, 'cut-branch'), 'done');
+  assertEq('c4-expensive-after-merge', stateOf(p4b, 'expensive-tier'), 'done');
+  // A merged release MR proves nothing about the manual steps before it.
+  for (const id of ['findings-read', 'assemble-cores', 'behavioural-pre-release', 'local-contract-check', 'release-notes']) {
+    assertEq('c4-manual-stays-manual-' + id, stateOf(p4b, id), 'manual');
+  }
+  assertEq('c4-rehearsal-job-from-mr-pipeline', stateOf(p4b, 'revendor-rehearsal'), 'done');
+  assertTrue('c4-rehearsal-evidence', /#310/.test(stepOf(p4b, 'revendor-rehearsal').evidence), stepOf(p4b, 'revendor-rehearsal').evidence);
+  p4b = await plan({ confirmed: but('local-contract-check') });
+  assertEq('c4-next-local-contract', [p4b.next.id, p4b.next.state], ['local-contract-check', 'manual']);
+  world.jobs['310'] = [job(1, 'assemble-cores', 'success'), job(2, 'revendor-rehearsal', 'failed')];
+  p4b = await plan();
+  assertEq('c4-rehearsal-red', stateOf(p4b, 'revendor-rehearsal'), 'pending');
+  world.jobs['310'] = [job(1, 'assemble-cores', 'success')];
+  p4b = await plan();
+  assertTrue('c4-rehearsal-absent', stateOf(p4b, 'revendor-rehearsal') === 'pending' && /absent/.test(stepOf(p4b, 'revendor-rehearsal').evidence), stepOf(p4b, 'revendor-rehearsal').evidence);
+  world.jobs['310'] = [job(1, 'assemble-cores', 'success'), job(2, 'revendor-rehearsal', 'success')];
+
+  // =====================================================================
+  // Case 5: milestone close, tag/Release, tag pipeline, re-vendor.
+  // =====================================================================
+  let p5 = await plan({ confirmed: MAN });
+  assertEq('c5-next-milestone', p5.next.id, 'milestone-reconciled');
+  world.milestones = [milestone('closed')];
+  p5 = await plan({ confirmed: but('release-notes') });
+  assertEq('c5-next-notes', [p5.next.id, p5.next.state], ['release-notes', 'manual']);
+  p5 = await plan({ confirmed: MAN });
+  assertEq('c5-next-tag', p5.next.id, 'tag-and-release');
+  assertTrue('c5-tag-instruction', /release_create/.test(p5.next.instruction) && /ref master/.test(p5.next.instruction) && /v2\.11\.0/.test(p5.next.instruction), p5.next.instruction);
+  world.tags[TAG] = tag(TAG, '', MERGE_SHA);
+  world.tags[TAG].message = null; // lightweight: GitLab answers null
+  world.releases[TAG] = release(TAG, 'notes');
+  p5 = await plan({ confirmed: MAN });
+  assertTrue('c5-lightweight', stateOf(p5, 'tag-and-release') === 'pending' && /lightweight/.test(stepOf(p5, 'tag-and-release').evidence), JSON.stringify(stepOf(p5, 'tag-and-release')));
+  world.tags[TAG] = tag(TAG, 'v2.11.0 release', MERGE_SHA);
+  delete world.releases[TAG];
+  p5 = await plan({ confirmed: MAN });
+  assertTrue('c5-tag-without-release', stateOf(p5, 'tag-and-release') === 'pending' && /attachToExistingTag/.test(p5.next.instruction), p5.nextAction);
+  world.releases[TAG] = release(TAG, 'Release notes body');
+  // Tag and Release exist, the README on the tag does NOT carry the version: nothing turns that into done.
+  world.files['README.md@' + TAG] = '# Instructions\nVendor with TAG=v2.10.0\n';
+  p5 = await plan();
+  assertEq('c5-tag-release-done', stateOf(p5, 'tag-and-release'), 'done');
+  assertEq('c5-readme-without-version-stays-manual-after-tag', stateOf(p5, 'docs-actualized'), 'manual');
+  assertEq('c5-notes-stay-manual-after-tag', stateOf(p5, 'release-notes'), 'manual');
+  world.files['README.md@' + TAG] = '# Instructions\nVendor with TAG=v2.11.0\n';
+  p5 = await plan({ confirmed: MAN });
+  assertEq('c5-next-publish', [p5.next.id, p5.next.state], ['publish', 'pending']);
+  world.pipelines = [pipeline(320, 'running', TAG, MERGE_SHA, 'push')];
+  p5 = await plan({ confirmed: MAN });
+  assertTrue('c5-publish-running', /pipeline_wait/.test(p5.next.instruction) && /320/.test(p5.next.instruction), p5.next.instruction);
+  world.pipelines = [pipeline(320, 'success', TAG, MERGE_SHA, 'push')];
+  p5 = await plan({ confirmed: MAN });
+  assertEq('c5-next-revendor', p5.next.id, 'revendor');
+  assertTrue('c5-revendor-none', /no merge request from chore\/agent-core-v2\.11\.0/.test(stepOf(p5, 'revendor').evidence), stepOf(p5, 'revendor').evidence);
+  world.mrs.push(mr(12, 'opened', 'chore/agent-core-v2.11.0', 'master', false));
+  p5 = await plan({ confirmed: MAN });
+  assertTrue('c5-revendor-open', /open, not merged/.test(stepOf(p5, 'revendor').evidence), stepOf(p5, 'revendor').evidence);
+  world.mrs = world.mrs.map((x) => (x.iid === 12 ? mr(12, 'merged', 'chore/agent-core-v2.11.0', 'master', false) : x));
+  p5 = await plan({ confirmed: MAN });
+  assertEq('c5-complete-next', p5.next, null);
+  assertTrue('c5-complete-text', /complete/.test(p5.nextAction), p5.nextAction);
+  assertEq('c5-complete-no-pending', [p5.summary.pending, p5.summary.manual], [0, 0]);
+  // Without the caller's confirmations the same finished world is NOT complete.
+  p5 = await plan();
+  assertTrue('c5-not-complete-unconfirmed', p5.next !== null && !/complete/.test(p5.nextAction) && p5.summary.manual > 0, JSON.stringify(p5.summary));
+
+  // =====================================================================
+  // Case 6: project variations (a plain config, not this repository's).
+  // =====================================================================
+  world = emptyWorld();
+  world.milestones = [milestone('active')];
+  world.milestoneItems['187'] = [];
+  const variant = {
+    notApplicable: { publish: 'nothing is published', 'adoption-notes': 'no adoption channel' },
+    steps: [
+      { id: 'smoke', title: 'Smoke test', instruction: 'Run the smoke test on {branch}.', after: 'cut-branch' },
+      { id: 'sign-off', title: 'Legal sign-off', instruction: 'Get sign-off for {tag}.', before: 'tag-and-release' },
+      { id: 'announce', title: 'Announce', instruction: 'Announce {version}.' },
+    ],
+    move: [{ id: 'release-notes', before: 'milestone-reconciled' }],
+    expectedSettings: { mergeMethod: 'ff', onlyAllowMergeIfPipelineSucceeds: true },
+  };
+  let p6 = await plan({ releasePlan: variant });
+  assertEq('c6-order', p6.steps.map((s) => s.id), [
+    'milestone-work-complete', 'findings-read', 'cut-branch', 'smoke', 'docs-actualized', 'merge-gate-settings', 'version-file',
+    'release-verification', 'expensive-tier', 'adoption-notes', 'release-mr-merged', 'release-notes', 'milestone-reconciled',
+    'sign-off', 'tag-and-release', 'publish', 'announce',
+  ]);
+  assertEq('c6-publish-na', stateOf(p6, 'publish'), 'not-applicable');
+  assertEq('c6-adoption-na', stateOf(p6, 'adoption-notes'), 'not-applicable');
+  assertEq('c6-added-manual', stateOf(p6, 'smoke'), 'manual');
+  assertTrue('c6-settings-drift', stateOf(p6, 'merge-gate-settings') === 'pending' && /mergeMethod expected "ff", host answers "merge"/.test(stepOf(p6, 'merge-gate-settings').evidence), stepOf(p6, 'merge-gate-settings').evidence);
+  assertTrue('c6-added-instruction-expanded', (await plan({ releasePlan: variant, explain: ['smoke', 'announce'] })).steps.filter((s) => s.instruction).map((s) => s.instruction).join('|') === 'Run the smoke test on chore/release-v2.11.0.|Announce 2.11.0.', 'placeholders not expanded');
+  let p6b = await plan({ releasePlan: {} });
+  assertTrue('c6-no-expected-manual-with-live', stateOf(p6b, 'merge-gate-settings') === 'manual' && /"mergeMethod":"merge"/.test(stepOf(p6b, 'merge-gate-settings').evidence), stepOf(p6b, 'merge-gate-settings').evidence);
+  assertEq('c6-all-builtin-without-config', p6b.steps.map((s) => s.id), steps.BUILTIN_STEP_IDS);
+  let threw = null;
+  try { await plan({ confirmed: ['no-such-step'] }); } catch (e) { threw = e.message; }
+  assertTrue('c6-unknown-confirmed', threw && /^release_plan names unknown step id\(s\) "no-such-step"/.test(threw), String(threw));
+  threw = null;
+  try { await plan({ version: '2.11' }); } catch (e) { threw = e.message; }
+  assertTrue('c6-bad-version', threw && /^release_plan requires "version"/.test(threw), String(threw));
+  assertEq('c6-version-with-v', (await plan({ version: 'v2.11.0' })).tag, 'v2.11.0');
+
+  // =====================================================================
+  // Case 7: one failing read degrades one step to manual.
+  // =====================================================================
+  failReleaseWith500 = true;
+  world.tags[TAG] = tag(TAG, 'v2.11.0 release', MERGE_SHA);
+  let p7 = await plan();
+  failReleaseWith500 = false;
+  assertTrue('c7-degraded', stateOf(p7, 'tag-and-release') === 'manual' && /could not be checked/.test(stepOf(p7, 'tag-and-release').evidence), JSON.stringify(stepOf(p7, 'tag-and-release')));
+  assertEq('c7-others-checked', stateOf(p7, 'milestone-work-complete'), 'done');
+  // A failed read of the project settings leaves merge-gate-settings manual even when everything after it is
+  // done: a read failure is never turned into done, by implication or otherwise.
+  world.releases[TAG] = release(TAG, 'Release notes body');
+  world.mrs = [mr(9, 'merged', BRANCH, 'master', false)];
+  world.milestones = [milestone('closed')];
+  failProjectWith500 = true;
+  let p7b = await plan({ releasePlan: { expectedSettings: { mergeMethod: 'merge' } } });
+  failProjectWith500 = false;
+  assertEq('c7-tag-release-done', stateOf(p7b, 'tag-and-release'), 'done');
+  assertTrue('c7-settings-read-failure-stays-manual', stateOf(p7b, 'merge-gate-settings') === 'manual' && /could not be checked/.test(stepOf(p7b, 'merge-gate-settings').evidence), JSON.stringify(stepOf(p7b, 'merge-gate-settings')));
+
+  // =====================================================================
+  // Case 8: config validation.
+  // =====================================================================
+  const withRp = (rp) => Object.assign({}, repoConfig, { releasePlan: rp });
+  assertTrue('c8-repo-config-valid', policy.validateProjectConfig(repoConfig).ok === true, JSON.stringify(policy.validateProjectConfig(repoConfig)));
+  const bad = [
+    ['unknown-key', { nope: 1 }, /not a recognized key/],
+    ['not-object', [], /must be an object/],
+    ['na-unknown-id', { notApplicable: { 'no-such': 'x' } }, /unknown step id "no-such"/],
+    ['na-empty-reason', { notApplicable: { publish: '' } }, /non-empty reason/],
+    ['step-duplicate-id', { steps: [{ id: 'publish', title: 't', instruction: 'i' }] }, /duplicates an existing step id/],
+    ['step-bad-id', { steps: [{ id: 'Bad Id', title: 't', instruction: 'i' }] }, /kebab-case/],
+    ['step-both-positions', { steps: [{ id: 'x', title: 't', instruction: 'i', after: 'publish', before: 'publish' }] }, /both "after" and "before"/],
+    ['step-unknown-anchor', { steps: [{ id: 'x', title: 't', instruction: 'i', after: 'ghost' }] }, /unknown step "ghost"/],
+    ['step-missing-instruction', { steps: [{ id: 'x', title: 't' }] }, /instruction must be a non-empty/],
+    ['step-bad-check-kind', { steps: [{ id: 'x', title: 't', instruction: 'i', check: { kind: 'magic' } }] }, /check\.kind must be one of/],
+    ['step-check-missing-job', { steps: [{ id: 'x', title: 't', instruction: 'i', check: { kind: 'pipeline-job' } }] }, /check\.job/],
+    ['step-check-stray-key', { steps: [{ id: 'x', title: 't', instruction: 'i', check: { kind: 'mr-merged', sourceBranch: 'b', job: 'j' } }] }, /not a recognized key for kind mr-merged/],
+    ['placeholder-typo', { steps: [{ id: 'x', title: 't', instruction: 'Do it for {tg}.' }] }, /unknown placeholder \{tg\}/],
+    ['move-unknown', { move: [{ id: 'ghost', after: 'publish' }] }, /unknown step id/],
+    ['move-no-position', { move: [{ id: 'publish' }] }, /exactly one of/],
+    ['settings-bad-key', { expectedSettings: { mergeMode: 'merge' } }, /not a recognized setting/],
+    ['settings-bad-method', { expectedSettings: { mergeMethod: 'squash' } }, /mergeMethod/],
+    ['settings-bad-bool', { expectedSettings: { onlyAllowMergeIfPipelineSucceeds: 'yes' } }, /must be a boolean/],
+    ['adoption-path-empty', { adoptionNotesPath: ' ' }, /non-empty path template/],
+  ];
+  for (const [name, rp, re] of bad) {
+    const r = policy.validateProjectConfig(withRp(rp));
+    assertTrue('c8-' + name, r.ok === false && re.test(r.reason || ''), JSON.stringify(r));
+  }
+  const good = [
+    ['absent', undefined],
+    ['null', null],
+    ['empty', {}],
+    ['template-shape', { _comment: 'x', notApplicable: {}, steps: [] }],
+    ['literal-braces', { steps: [{ id: 'x', title: 't', instruction: 'Run ${VERSION_FILE} and post {"a": 1} for {tag}.' }] }],
+  ];
+  for (const [name, rp] of good) {
+    const cfg = Object.assign({}, repoConfig);
+    if (rp === undefined) delete cfg.releasePlan; else cfg.releasePlan = rp;
+    assertTrue('c8-ok-' + name, policy.validateProjectConfig(cfg).ok === true, JSON.stringify(policy.validateProjectConfig(cfg)));
+  }
+  const template = JSON.parse(fs.readFileSync(path.join(repoRoot, 'core', 'templates', 'mcp-gitlab-config.json'), 'utf8'));
+  assertEq('c8-template-block-valid', steps.validateReleasePlanConfig(template.releasePlan), null);
+
+  // =====================================================================
+  // Case 9: the handler, and Architect-only permission.
+  // =====================================================================
+  world = emptyWorld();
+  world.milestones = [milestone('active')];
+  const before = requestLog.length;
+  let h = await tool.handler({ version: '' });
+  assertTrue('c9-empty-version-refused', h.isError === true && requestLog.length === before, JSON.stringify(h));
+  h = await tool.handler({ version: 'banana' });
+  assertTrue('c9-bad-version-refused', h.isError === true && /X\.Y\.Z/.test(h.content[0].text), JSON.stringify(h));
+  h = await tool.handler({ version: VERSION, confirmed: ['ghost'] });
+  assertTrue('c9-unknown-confirmed-refused', h.isError === true && /ghost/.test(h.content[0].text), JSON.stringify(h));
+  h = await tool.handler({ version: VERSION });
+  assertTrue('c9-handler-ok', h.isError === false, JSON.stringify(h));
+  const hp = JSON.parse(h.content[0].text);
+  assertEq('c9-handler-uses-config', hp.steps.map((s) => s.id).includes('revendor'), true);
+  assertEq('c9-handler-default-branch', hp.defaultBranch, 'master');
+  assertEq('c9-architect-allowed', policy.checkToolPermission('architect', 'release_plan', {}).ok, true);
+  for (const role of ['coder', 'reviewer', 'qa', 'devops', 'tech-writer', 'runner']) {
+    assertEq('c9-' + role + '-refused', policy.checkToolPermission(role, 'release_plan', {}).ok, false);
+  }
+  assertTrue('c9-all-requests-get', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent');
+
+  server.close();
+  if (failCount > 0) {
+    process.stderr.write(failures.join('\n') + '\n');
+    process.stderr.write('ERROR: ' + failCount + ' failing case(s)\n');
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    'OK: all mcp-gitlab-release-plan.test.sh cases passed (every step state and the next action through nine host worlds in ' +
+      'the real GitLab shapes, manual/confirmed rules with no implication between steps, the head-commit filter, project-declared added/removed/reordered steps and checks, ' +
+      'a failing read degrading one step, releasePlan config validation, handler refusals, Architect-only, GET-only)\n',
+  );
+}
+
+main().catch((e) => {
+  process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
+  process.exit(1); // the stub server would otherwise keep the process alive
+});
+NODE_EOF
+
+MCP_DIR="$MCP_DIR" WORK_DIR="$WORK_DIR" REPO_ROOT="$REPO_ROOT" node "$RUNNER"

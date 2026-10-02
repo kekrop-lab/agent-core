@@ -35,8 +35,8 @@
 # The first `-c credential.helper=` resets whatever helper list is already
 # configured (Git Credential Manager on a Git-for-Windows install is the
 # common case, but any pre-existing entry can intercept the request first
-# and answer with its own stored credential instead — see
-# core/field-notes.md §7) so THIS helper is the only one consulted for that
+# and answer with its own stored credential instead — the push guard's
+# refusal prints the exact command) so THIS helper is the only one consulted for that
 # one process; nothing is written to any config file either way.
 #
 # READ-ONLY, ON PURPOSE. This is a view onto an existing secret, never a
@@ -56,7 +56,8 @@
 # that were rejected.
 #
 # Classified agent-facing, Task #445 — every role's own documented push
-# recipe (field-notes.md §7, identical for every role); never run by CI,
+# recipe (printed by push-credential-guard's refusal, identical for every
+# role); never run by CI,
 # never a human-only step. See docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
 set -eu

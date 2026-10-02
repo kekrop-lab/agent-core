@@ -7,7 +7,7 @@
  * false`), which is currently carried forward from cut to cut by
  * recollection because no tool could re-read it since the `glab` channel
  * closed. `project_settings_get` (#353) deliberately does not cover this —
- * it reads only the merge-gate/branch settings §12 step 2 names
+ * it reads only the merge-gate/branch settings the release plan's merge-gate-settings step names
  * (`merge_method`, the `only_allow_merge_if_*` flags, `default_branch`), not
  * protected-ref rules, a separate GitLab surface entirely.
  *

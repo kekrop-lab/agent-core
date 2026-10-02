@@ -57,14 +57,16 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
 ### The layer seam, in a few lines
 
 * **`core/`** — project-agnostic, stack-agnostic behavior: the manifesto, the seven roles' `SKILL.md`,
-  the dispatch loaders, the workflow methodology, the module-lifecycle model, the field notes, the
+  the dispatch loaders, the workflow methodology, the field notes, the
   fill-in templates, the human gate commands. Copied verbatim into every consumer.
 * **`tooling/`** — the executable layer: the drift guard, the CI sync button and its slash-command
   counterpart, the tracker-label provisioner, the Claude Code hooks. Vendored unconditionally, like
   `core/`: the hooks are what mechanically enforce the contract `core/` writes down, and everything in
   chapters 3 and 4 assumes it.
-* **`stack/<name>/`** — stack-specific facts that are still project-agnostic. The
-  only layer there is anything to choose: `--layers` selects these and nothing else.
+* **`stack/<name>/`** — facts that are still project-agnostic but apply only to some projects: a stack
+  (`stack/java`), the opt-in module lifecycle (`stack/modules`, for a project whose source tree has
+  modules) or the opt-in documentation contract (`stack/docs`, a checked fact format for `docs/` with a
+  blocking CI job — selecting it means migrating `docs/` in the same merge request). The only layers there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
   your identities. Those live in files the consumer owns, described below and detailed in
   [`docs/reference.md`](docs/reference.md#the-layer-seam-which-files-are-mine).
@@ -75,8 +77,8 @@ After [chapter 2](#2-getting-to-a-working-setup), your repository contains three
 
 | Kind | Where | Who owns it |
 |---|---|---|
-| **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/module-lifecycle.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, ... | agent-core; updates by re-vendoring |
-| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.worktreeinclude`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md`, `.claude/skills/*/project_patterns.md` | you |
+| **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, ... | agent-core; updates by re-vendoring |
+| **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.worktreeinclude`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md` (only with the `modules` layer), `.claude/docs-facts.json` (only with the `docs` layer), `.claude/skills/*/project_patterns.md` | you |
 | **Yours from the start** — `bootstrap.sh` never creates or touches them | `.claude/agent_config.md`, `.claude/secrets/`, your own slash commands | you |
 
 Two contracts ship as a **vendored half plus a project-owned half**, and it is worth learning the shape
@@ -85,7 +87,7 @@ once, because both halves are read as one document:
 | | vendored (drift-guarded) | project-owned (seeded once, yours after that) |
 |---|---|---|
 | workflow methodology | `.claude/workflow.md` §1-§12 | `.claude/workflow_overrides.md` |
-| module lifecycle (Part 3) | `.claude/module-lifecycle.md` §0-§5 | `.claude/module-lifecycle_overrides.md` |
+| module lifecycle (only with the `modules` layer) | `.claude/stack/modules/` role files, rules tagged §0-§5 | `.claude/module-lifecycle_overrides.md` |
 | your coordinates | — | `.claude/project_params.md` |
 
 **Precedence is absolute: the project-owned file always wins**, replacing the vendored section of the
@@ -175,7 +177,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.10.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.11.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -339,7 +341,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — fifteen hook entries pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — seventeen hook entries (the two GitLab fences only where `.mcp.json` is committed) pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
@@ -382,12 +384,27 @@ is a hard fail-stop: a role that needs a value still in `<...>` form halts with
 `project parameters not configured: <which value>` rather than guess. A guessed host or project id
 produces confident, wrong, hard-to-undo actions against a real tracker.
 
+**Merge-gate settings (§5 "Merge strategy").** Wherever the host can block a merge on a gate leg by
+configuration, turn it on — a leg left to a human remembering is the unmeasurable gate `workflow.md` §5
+warns against. The two project settings are `only_allow_merge_if_pipeline_succeeds` and
+`only_allow_merge_if_all_discussions_are_resolved` (the precondition for an MR's own
+`blocking_discussions_resolved` field to be truthful at all — with it off that field always reads `true`,
+so the `mr_discussions`/`mr_merge` tools count threads directly instead of trusting it). **Recommended
+default: both ON** — the accepted cost is that a single unresolved thread blocks the merge outright, and a
+sub-session that ends its turn without resolving its own thread leaves a merge the Architect must clear
+deliberately. Every leg ends in one of three recorded states in §5: **host-enforced**, **not enforceable,
+hence checked by hand**, or **deliberately off, with its reason** — a project leaving either setting off
+records that deviation and its reason there. `/onboard` reads the live settings and asks you to confirm;
+re-check them against what the host actually answers at every release cut (`workflow.md` §12) — a stale
+"on" is worse than no record. The merge method (merge commit vs. squash) and whether GitLab deletes the
+source branch on merge are the same section's other two facts.
+
 Not everything is due at once — the file states a deadline per section:
 
 | Section | Due |
 |---|---|
 | §1 tracker & repository coordinates (host, full path, numeric id, default branch) | **before you dispatch any role** |
-| §7 agent identities (the table every `agents/<role>.md` loader reads — Step 7) | **before you dispatch any role** |
+| §7 agent identities (the table every `agents/<role>.md` loader names for the commit identity pair) | **before you dispatch any role** |
 | §6 document set of record | before the first planning pass |
 | §4 quality gate commands | before the first commit ("this project has no gate" is a legitimate answer; an invented command is not) |
 | §9 release & versioning | before the first release |
@@ -412,8 +429,8 @@ choice for the §7 row above: fill a single row now and see Step 7 for provision
 Delete nothing: an empty section reads as "unanswered".
 
 Its two companions need no work unless your project genuinely deviates. `.claude/workflow_overrides.md`
-ships filled with "no deviations"; `.claude/module-lifecycle_overrides.md` ships filled for a project
-**with** modules — if yours has none, that is the one-line §0 override described in Step 6 below. When
+ships filled with "no deviations"; `.claude/module-lifecycle_overrides.md` exists only when you selected
+the opt-in `modules` layer (Step 6 below) and ships filled with "no deviations" too. When
 you do write an override, number its section by the vendored section it replaces, and say *why*: a
 deviation without a reason is indistinguishable from a mistake, and the next reader will "fix" it.
 
@@ -438,16 +455,69 @@ fixed. What is left is answering what each one asks.
 
 On `.claude/AGENTS.md`, there is one obligation left, and the script's own "seeded" message names it:
 **answer Part 2 §1** (domain, stack) — nothing else can write that for you. Everything else in Part 2
-ships filled with the answer that is correct by default, and Parts 1 and 3 are the vendored contract,
+ships filled with the answer that is correct by default, and Part 1 is the vendored contract,
 not yours to touch. No fail-stop guards this file — an unanswered §1 stops nothing and silently lets
 every role guess your domain, which is worse than a halt. Answer it before you dispatch anything.
 
-**If your project has no modules**, `.claude/AGENTS.md` offers the one documented deviation from that
-shape: drop the `@module-lifecycle.md` import and keep only `@module-lifecycle_overrides.md`, whose
-one-line §0 ("not applicable") is then the whole of Part 3. Take it in full — the file names every line
-that asserts the two-file import (its opening paragraph, the two module-lifecycle rows of the routing
-table, the Part 3 lead-in), and each one has to be adjusted with it or the file describes a Part 3 you no
-longer have.
+**If your project has modules** — parts of the source tree built, tested, reviewed and declared done as a
+whole — select the opt-in `modules` layer: add `stack/modules` to `--layers` (`--layers
+core,tooling,stack/modules`). Its role files reach exactly the roles that need them, nothing in
+`.claude/AGENTS.md` changes, and the sync seeds `.claude/module-lifecycle_overrides.md` (see
+`stack/modules/README.md` in the agent-core source). **If it has none,** select nothing: no module,
+freeze or review-closure text reaches any session. Declare `"noModules": true` in
+`.claude/mcp-gitlab-config.json`, so `label_create` refuses a `module::*` label.
+
+**If your `docs/` is written for agents and you want it checked mechanically** — kept as small,
+ID-addressed facts with dependencies, requirement-to-test coverage and an exact list of what a change
+affects — select the opt-in `docs` layer. If not, select nothing: no file, hook, CI job or config from
+it reaches you. The normative contract is `stack/docs/docs-facts.md` (vendored to
+`.claude/stack/docs/docs-facts.md`); this section says how to adopt the layer, not what the format is.
+
+* **Selecting it, and what must land in the same merge request.** Add `stack/docs` to `--layers`
+  (`--layers core,tooling,stack/docs`, plus any layer you already select) and sync. **The CI check is
+  blocking from the first pipeline — there is no report-only mode — so one merge request carries all of
+  this:** the layer itself; your existing `docs/` migrated into the fact format (a Tech-Writer pass
+  guided by the contract); `testPaths` set in `.claude/docs-facts.json` to where your tests live (empty
+  by default on purpose, since the layer guesses no test layout); and the first lock, written by
+  `node .claude/stack/docs/tooling/docs-facts.cjs init`, then `check` run until it is clean. A pipeline
+  of a project that selected the layer without migrating is red by design. Your `.gitlab-ci.yml` must
+  have a `verify` stage, because the job runs there.
+* **What appears in your repository.** (1) The contract, the checker script and the hook, vendored under
+  `.claude/stack/docs/` (drift-guarded, never hand-edited). (2) A blocking CI job `docs-facts-check`
+  in the managed block of `.gitlab-ci.yml`, which runs `check` on every pipeline; it is regenerated by
+  every sync and gone when the layer is deselected. (3) A `PostToolUse` impact hook on
+  `Edit`/`Write`/`MultiEdit`, wired into `.claude/settings.json`: after an agent edits a governed docs
+  file it delivers the `impact` parcel (what is now stale, with before and after text); it never blocks.
+  (4) `.claude/docs-facts.json`, the project config — **seeded once with the contract defaults, yours
+  after that**, never overwritten by a later sync. The lock `docs/facts.lock` is written by the script
+  only, never by hand.
+* **The script commands.** Run from the repository root:
+  `node .claude/stack/docs/tooling/docs-facts.cjs <command>`; exit 0 on success, 1 on findings or a
+  refusal, 2 on a usage error.
+  * `check` — the whole corpus, blocking, changes nothing: this is what CI runs.
+  * `impact` — prints the parcel of everything stale or orphaned and what the edit changed; changes nothing.
+  * `accept <ID...>` — after you reviewed the listed items, re-records them in the lock.
+  * `init` — writes the first lock from the corpus as it stands; run once, at adoption.
+  * `scopes` — lists the consistency-check scopes (folder, file, fact and pack counts).
+  * `pack <scope> [--part N]` — prints one consistency pack: the scope's facts plus the facts around them.
+  * `translate-plan <lang>` — lists the facts to translate and the translated ones to drop or move; changes nothing.
+  * `translate-apply <lang> <file>` — records a translated batch (JSON) into the generated translation tree; never touches the lock.
+* **The working loop** (contract §10): edit the docs, read the parcel the hook delivers, review each
+  listed item, `accept` the reviewed IDs, repeat until `impact` is empty.
+* **Two optional, on-demand steps** — neither gates a pipeline, and the layer never forces either into
+  your release plan; adding them there is your own choice. **Consistency check** (contract §13): the
+  Architect runs `scopes`, dispatches one Reviewer per scope and part, each reads one `pack` and posts
+  contradictions as comments on a carrier Task; run any subset, or every scope before a release.
+  **Translation** (contract §14): a generated copy of the facts in another language, for humans only,
+  refreshed incrementally by the Tech-Writer with `translate-plan` and `translate-apply`; `check` and
+  the hook ignore the translation tree.
+* **The honest limits.** `check` guarantees no dependent is skipped, not that an `accept` was a genuine
+  review — every accept is a lock-file diff, reviewed in the merge request like any other change. The
+  consistency check compares only facts within one scope or linked by a `depends` path (and only the
+  capped context around a pack), so a contradiction between unrelated scopes is not found; it is
+  advisory. The translation is for humans only: agents never read it as a source, hand edits to it are
+  overwritten, and an error in it is fixed in the English fact. Full details: `stack/docs/README.md`
+  and `stack/docs/docs-facts.md` in the agent-core source.
 
 The root `CLAUDE.md` needs no answer at all: it is the fixed two-line import (`# <project> — Project
 Memory` + `@.claude/AGENTS.md`, the project name taken from your target directory) that is what actually
@@ -560,6 +630,15 @@ actually git-ignored and refuses outright if not (a warning would not be enough 
 .claude` is what leaks a live token). On an instance where you have no admin rights at all — the common
 case on gitlab.com — the script proves that up front and prints the identical per-identity recipe by
 hand instead of failing partway through; see its own header for the full account.
+
+**Why not give execution roles a higher project role.** Managing a project's CI/CD variables sits above
+an execution identity's project role (Developer), whatever its token scope; the Architect, with its own
+more-privileged identity, performs it. Provisioning execution roles at a level that clears this wall is
+rejected on purpose: GitLab CE has no "manage CI/CD variables" permission separable from Maintainer, which
+also grants push/merge to protected branches — raising a role would silently turn a platform-enforced
+merge-gate leg back into human discipline, and would grant standing read access to every masked variable
+(the value-read endpoint is gated at the same level; masking only affects job-log output, not API reads).
+Record the project role each user actually has in `project_params.md` §7.
 
 **Seats are the practical argument for starting solo.** On a hosted GitLab.com free-tier group every
 member counts against the plan's seat limit, so six per-role bot users spend six seats before a line of
@@ -785,8 +864,8 @@ it reports correctly.
 A `PreToolUse` hook (`session-hygiene.cjs`, matched on the `Skill` tool) **denies the tool call
 outright** — not a warning — the moment a session already carrying one role's banner is asked to act as
 a different role. One session = one role (`manifesto.md` §8); role handoff goes through a tracker Task,
-never by switching role mid-chat. The second SessionStart hook simply prints which role is the default
-interactive one.
+never by switching role mid-chat. The default interactive role (Architect) is not a hook: it is the output style
+`architect`, part of the main session's system prompt.
 
 ### A tokenless `glab` call is blocked
 

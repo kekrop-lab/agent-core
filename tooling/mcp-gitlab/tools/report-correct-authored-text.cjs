@@ -17,7 +17,7 @@
  * A DISTINCT tool from `report_correct_mined_fields`, deliberately, not an
  * extension of it — see `tools/lib/report-schema.cjs`'s own decision
  * record on `applyAuthoredTextCorrection` for the full reasoning. In short:
- * `core/task-close.md`'s Data Principles justify a MINED field's
+ * `docs/task-report.md`'s Data Principles justify a MINED field's
  * correction path on the ground that it is a computation over already-
  * immutable tracker history, re-runnable to the same answer at any later
  * time. `adoptionEntryText`/`followUpsText` are not that — they are

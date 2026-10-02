@@ -218,11 +218,31 @@ const RECURSION_BOUND_DENY_MESSAGE = commandResolve
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const GITLAB_TOKEN_ASSIGN_RE = /^GITLAB_TOKEN=/;
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'glab-identity', rule: 'glab-identity:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -370,7 +390,7 @@ function main() {
 
   const verdict = commandNeedsDenial(command, 0);
   if (!verdict) return allow();
-  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE);
+  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
 
   return deny(
     '**Blocked: `glab` call with no inline `GITLAB_TOKEN`.** Every `glab` invocation that can ' +
@@ -383,6 +403,8 @@ function main() {
       '`GITLAB_TOKEN=... glab ...` (see `docs/gitlab-field-lessons.md`, `.claude/workflow.md` §9). ' +
       'Token-free forms that never reach the API — `glab --version`, `glab --help`/`-h`, ' +
       '`glab config get ...` — are allowed without one; nothing else is.',
+    'inline-token-missing',
+    input,
   );
 }
 

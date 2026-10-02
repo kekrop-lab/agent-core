@@ -77,15 +77,22 @@ file only on reuse — `SKILL.md` stays untouched.
   stage `publish`), never per ordinary MR — `scripts/**` and this job's CI wiring are DevOps's/the
   Architect's surface, not the Coder's (`coder/project_patterns.md`'s "Off-limits").
 
-## Release / version-bump recipe (SKILL §6)
+## Release / version-bump recipe (SKILL "Release and versioning")
 * N/A — no `${revision}`/build-file version to bump. A "release" here is a `git tag`, driven by the
   Architect (`architect/project_patterns.md`); DevOps has no build-config step in that flow.
 
-## Where the workflow contract lives (SKILL §5/§6 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
-  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
-  `.claude/project_params.md` (its values). The mechanics `devops/SKILL.md` §5/§6 send you looking
-  for — task branches, `handoff::done`, the MR flow, the proof of work this project demands — are
-  §4/§3/§6/§5 there, with the gate commands in `project_params.md` §4 and the scoped-gate deviation in
-  `workflow_overrides.md` §5. See also `README.md` "Contribution rule" for what is specific to this
-  repo.
+## Repository facts
+* The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
+  Architect's and a human's reference, not a start read. Facts that survive for you: the gate commands are
+  in `project_params.md` §4, the scoped-gate deviation in `workflow_overrides.md` §5; see also `README.md`
+  "Contribution rule" for what is specific to this repo.
+
+## Authoring reading and declared facts
+
+* **Before changing `tooling/hooks/`, `tooling/mcp-gitlab/` or a script that authenticates against GitLab,
+  read `docs/tooling-authoring.md`** (hooks run from the main checkout in a dispatched session; a hook or
+  MCP-server edit takes effect from the next session; the `curl -K` shapes that keep a token off argv).
+* **A CI job's declared facts** (`stage`, `image`, `installs`, `rules`, `command`, `successSignature`) live in
+  `docs/ci-facts.md`, **a script's declared GitLab-API reach** in `docs/script-api.md` — both split out of
+  `project_params.md` §4. Add or change the entry in the same commit as the job or script; the
+  `check-ci-params-drift` and `check-script-api-facts-drift` jobs compare them against the real tree.

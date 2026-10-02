@@ -50,7 +50,7 @@
  *     divergence note above).
  *   - Task (any status::* label): milestone cleared; `status::*` is left
  *     completely untouched — a Task pulled from a milestone while still at
- *     `status::impl` is still in flight, and workflow.md §12 step 8's own
+ *     `status::impl` is still in flight, and the release plan's milestone-reconciled step's own
  *     reconciliation explicitly needs to sweep a milestone off a Task that
  *     did not ship ("removed outright, or moved to the next milestone if
  *     still open") without touching its stage.
@@ -148,7 +148,7 @@ module.exports = {
       'issue::planned has its milestone cleared AND moves to issue::backlog, together; an Issue at issue::backlog ' +
       'has its milestone cleared only (the classifier is already correct); an Issue at issue::resolved is refused ' +
       '(terminal state, no back edge exists or is ever added); a Task has its milestone cleared and status::* is ' +
-      "left completely untouched (workflow.md §12 step 8's own reconciliation sweep). Self-verifies against " +
+      "left completely untouched (the release plan's milestone-reconciled step's own reconciliation sweep). Self-verifies against " +
       "GitLab's own live PUT response (never merely trusts the documented milestone_id: 0 \"clear\" mechanic) and " +
       'refuses with a verification error if the milestone is still present afterward. Architect-only.',
   inputSchema: {
@@ -181,7 +181,7 @@ module.exports = {
 
       if (typeName === 'Task') {
         // ---- Task arm: milestone cleared, status::* never touched (see
-        // file header — workflow.md §12 step 8's own reconciliation sweep).
+        // file header — the release plan's milestone-reconciled step's own reconciliation sweep).
         const patched = await wi.patchIssue(client, projectId, a.iid, { milestoneId: 0 });
         assertMilestoneCleared(patched, a.iid);
 

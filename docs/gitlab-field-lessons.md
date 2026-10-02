@@ -69,7 +69,7 @@ rewrites it live — is not a shell recipe and did not move here: it still lives
   first — a bareword `-f l=$it.l` expands only `$it` and appends the literal `.l`.
 
 (The partial-mojibake repair rule — never blanket-repair a whole string with one round-trip — is lore,
-not a `glab` mechanic, and did not move here: it still lives in `core/field-notes.md` §2.)
+not a `glab` mechanic, and did not move here: it now lives in the `mojibake-roundtrip` row of `tooling/hooks/after-command-hints.cjs`.)
 
 ## Inline (positioned) MR discussion threads — the proven byte-safe recipe
 

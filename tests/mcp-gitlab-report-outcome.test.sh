@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the `outcome` field report_finalize gained under #347 —
-# core/task-close.md's write side of "a Task can ship a decision instead of
+# docs/task-report.md's write side of "a Task can ship a decision instead of
 # a diff" (the concrete case: #339, a disproved hypothesis, code.commits: 0,
 # branch deleted, MR !375 never merged). Same shape and spirit as
 # tests/mcp-gitlab-report.test.sh, deliberately a SEPARATE file rather than
@@ -71,7 +71,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way tests/mcp-gitlab-report.test.sh's
 # own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'

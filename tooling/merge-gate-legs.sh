@@ -6,13 +6,13 @@
 # role remembering to check by hand). Read-only: GET requests only, never
 # writes anything on the host or in this working copy.
 #
-# Why this exists: core/workflow.md §6 ("Let the platform enforce what it
-# can") *recommends* a posture and names two concrete GitLab project
+# Why this exists: the merge-gate posture (README Step 5, "Merge-gate settings")
+# recommends a posture and names two concrete GitLab project
 # settings for it, but a recommendation is not a check — a project's own
 # project_params.md ("Merge strategy") *records* which legs are enforced,
 # and that record can silently drift out of sync the moment someone flips a
 # project setting on the host without also updating the file (the exact
-# trap core/workflow.md §12 step 2 re-checks by hand at every release cut).
+# trap the release plan's merge-gate-settings step re-checks by hand at every release cut).
 # This script is the mechanical half of that re-check: it reads the live
 # state directly from the host, on demand, instead of trusting the record.
 #
@@ -83,7 +83,7 @@
 #     CI-wireable exit-code contract (see "Exit code" below) — none of which
 #     a `project_settings_get`/`protected_branches_list` caller gets for free
 #     from the raw fields/rows alone; the comment at `project_settings_get`'s
-#     own definition documents the same "core/workflow.md §12 step 2" caller
+#     own definition documents the same "the release plan's merge-gate-settings step" caller
 #     this script serves, for the three legs it CAN answer (1, 2, 4) — this
 #     script remains the only source for the leg-3 classification and
 #     `--accept-discipline` reconciliation, and for the interpreted,

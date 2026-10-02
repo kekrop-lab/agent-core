@@ -128,7 +128,7 @@ export MCP_GITLAB_PROJECT_CONFIG
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way tests/mcp-gitlab-client.test.sh's own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -258,6 +258,10 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
   process.env.MCP_GITLAB_REPO_LABEL = 'repo::agent-core';
+  // #684: label_create now reads the project config (a module::* name is
+  // checked against "noModules"), cached once per process like the server's
+  // own main() does at startup.
+  require(path.join(path.dirname(labelsModulePath), 'context.cjs')).loadAndCacheProjectConfig();
   const baseArgs = {};
 
   const totalMandatory = labels.mandatoryLabelSpecs().length;
@@ -471,7 +475,8 @@ async function main() {
   // ---- Case 4: no delete/rename tool exists — checked against the -------
   // ---- SERVER'S OWN advertised tool list, never a runtime error ---------
   const listRequest = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n';
-  const spawned = spawnSync(process.execPath, [serverPath], { input: listRequest, encoding: 'utf8' });
+  // tools/list is role-filtered (#731); this case scans the WHOLE registry, which only the full-access architect is served.
+  const spawned = spawnSync(process.execPath, [serverPath], { input: listRequest, encoding: 'utf8', env: Object.assign({}, process.env, { MCP_GITLAB_ROLE: 'architect' }) });
   assertTrue('server-subprocess-clean-exit', spawned.status === 0, 'server.cjs exited ' + spawned.status + ', stderr: ' + spawned.stderr);
   let toolsListFrame = null;
   try {

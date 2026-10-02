@@ -42,7 +42,7 @@ time:
   findings and a Coder's replies to them persist across however many rework rounds a Task needs; a finding
   raised in round 1 is still there, unresolved until its own author resolves it, for a Coder dispatched
   fresh in round 3 with no other memory of round 1 at all.
-* **The execution report** (`kekrop-task-report/1`, `task-close.md`) — the `dispatches[]` array, the mined
+* **The execution report** (`kekrop-task-report/1`, `docs/task-report.md`) — the `dispatches[]` array, the mined
   route/timing/review/qa/pipelines/code fields, the adoption entry and follow-ups — is the one place a
   Task's own history (who worked it, how long, how many rounds, what shipped) is recorded as structured,
   later-queryable fact rather than something reconstructed from a session's own fading memory. Everything

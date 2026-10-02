@@ -20,7 +20,7 @@ legitimate — and they say different things, so pick the true one, not the conv
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Defect vocabulary (SKILL §3 — what to hunt for on THIS stack)
+## Defect vocabulary (SKILL "What to check" — what to hunt for on THIS stack)
 
 The concrete failure classes a review here must look for. Be specific; a generic list produces
 generic reviews.
@@ -30,11 +30,11 @@ generic reviews.
 * `<e.g. swallowed exceptions, catch-and-log without rethrow>`
 * `<...>`
 
-## Performance-critical paths (SKILL §3)
+## Performance-critical paths (SKILL "What to check")
 
 * `<path / class / call site>` — `<the constraint that must hold, e.g. no allocation in this loop>`
 
-## Canonical GOOD vs BAD feedback (SKILL §4)
+## Canonical GOOD vs BAD feedback (SKILL "Threads")
 
 * **BAD:** `<a vague finding phrased on this stack — "improve naming here">`
 * **GOOD:** `<the same finding done right: names the exact symbol, the exact violated rule with its
@@ -45,10 +45,9 @@ generic reviews.
 * Findings are **inline threads** on the Task's MR, created via the `mr_thread_create` MCP tool — it
   positions the note and verifies its type comes back `DiffNote` itself; a role never composes the
   `position` object or a `glab`/`curl` call by hand.
-* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): the canonical form is
+* **Severity thread-tags** (mined by `report_finalize` at Task close): the canonical form is
   `[Severity: Blocker | Critical | Major | Minor]`; the bare `[Blocker]` / `[Critical]` / `[Major]` /
   `[Minor]` form mines to the same bucket. `<confirm which form this project's Reviewer actually
   emits>`.
 * Non-blocking observation: open the thread AND immediately self-resolve it, marked non-blocking.
 * Sign-off: `review::approved` on the **MR** (`.claude/workflow.md` §6).
-* Module lifecycle: `<how AGENTS.md Part 3 narrows the mandate on a Frozen module in this project>`.

@@ -42,7 +42,7 @@
  * measured as follows, from inside this dispatched sub-session (a
  * genuinely-restarted top-level session, which could exercise this tool
  * live through the approved MCP channel, was not available to this Coder —
- * `field-notes.md` §12's own restart trap: a tool this Task itself just
+ * `docs/tooling-authoring.md` §3's own restart trap: a tool this Task itself just
  * added is invisible to the ALREADY-RUNNING server process backing this
  * session, so this tool could not be invoked through that channel to
  * observe the harness's own client-side behaviour end to end):
@@ -272,37 +272,23 @@ function isPositiveInt(v) {
 module.exports = {
   name: 'pipeline_wait',
   description:
+    'A job stuck in "running" with a climbing duration says nothing by itself — check the job\'s own process ' +
+    'and resource use, not the clock or its trace; a truncated download is the same stall in terminal form. ' +
+    'Compare with a known-good pipeline and check whether the change touches what the job exercises; if ' +
+    'neither points at the change, say plainly it is infrastructure, then cancel superseded pipelines ' +
+    '(pipeline_cancel/job_cancel, Architect-only) instead of retrying in a loop. ' +
     'Waits for one pipeline to reach a terminal status — for a pipeline where the wait IS the point, not a ' +
     'step toward a merge (a release/tag pipeline, someone else\'s pipeline, CI findings on a branch you are ' +
-    'not merging). NOT for the mr_merge loop: mr_merge itself waits on its own pipeline-status and declared-' +
-    'barrier-jobs legs, so a caller merging repeat-calls mr_merge between attempts, never this tool — if you ' +
-    'are about to merge, use mr_merge, not this wait. Resolves the pipeline ' +
-    'either by numeric "pipelineId" or as one MR\'s own head pipeline ("mrIid" — read ONCE at the start, never ' +
-    're-resolved mid-wait; refuses an MR carrying no head pipeline at all) — exactly one of the two is ' +
-    'required. REPEAT-CALLING IS THE NORMAL MODE, not a fallback: every outcome — a terminal status, a ' +
-    'graceful "timeout", or (only above this tool\'s own cap) a harness-side abort this tool refuses to let ' +
-    'you reach — leaves you awake and mid-turn, never silently stalled. "outcome": "timeout" means the ' +
-    'pipeline is genuinely still running (or "delayed" — see "statusGroup"), here is its current state, call ' +
-    'again with the SAME pipelineId — never "the wait failed". A pipeline resting in GitLab\'s "manual" or ' +
-    '"blocked" status (agent-core Task #638) is a DISTINCT, IMMEDIATE outcome, "awaiting-action" — never ' +
-    'folded into "timeout": that pipeline has finished everything it will ever do on its own and needs a ' +
-    'deliberate act, not more waiting; the result names the blocking job(s) in "waitingJobs" (null when that ' +
-    'extra read failed). The returned pipelineId/status/statusGroup/elapsedSeconds/pollCount/webUrl are enough to decide ' +
-    'whether to call again or escalate (a pollCount/status that never changes while elapsedSeconds keeps ' +
-    'climbing across repeat calls is a pipeline that looks stuck, not merely slow) — no separate pipeline_get ' +
-    'is needed between calls. Mirrors tooling/pipeline-wait.sh\'s own tested semantics — the SAME five-group ' +
-    'classification (success; failed/canceled/skipped; awaiting-action: manual/blocked, terminal; delayed: ' +
-    'scheduled/waiting_for_resource, still waited on; running: everything else) — rather ' +
-    'than inventing a second dialect; that script still exists for a wait longer than this tool\'s own ' +
-    'timeout ceiling can reach, or for an agent that wants to keep working while it waits. ' +
-    `"timeoutSeconds" defaults to ${DEFAULT_TIMEOUT_SECONDS} and is refused above ${MAX_TIMEOUT_SECONDS} — a ` +
-    'measured harness ceiling (a hard, non-extendable ~60-second default per-"tools/call" timeout this ' +
-    'project\'s own .mcp.json does not override), documented in full in this module\'s own header; a longer ' +
-    'wait needs tooling/pipeline-wait.sh instead. Each poll sleep is clamped to whatever time is actually left ' +
-    'before the deadline, so a call can never outlive its own "timeoutSeconds" by more than one status read, ' +
-    'whatever "pollIntervalSeconds" (default ' +
-    `${DEFAULT_POLL_INTERVAL_SECONDS}) is requested — no upper bound of its own is needed. Never merges, ` +
-    'retries, cancels, or mutates the tracker in any way.',
+    'not merging). NOT for the mr_merge loop: mr_merge waits on its own, so when you are about to merge, ' +
+    'repeat-call mr_merge, never this tool. Pass exactly one of "pipelineId" or "mrIid" (that MR\'s head ' +
+    'pipeline, resolved once at the start). ' +
+    `"timeoutSeconds" defaults to ${DEFAULT_TIMEOUT_SECONDS} and is refused above ${MAX_TIMEOUT_SECONDS}; ` +
+    `"pollIntervalSeconds" defaults to ${DEFAULT_POLL_INTERVAL_SECONDS}. A longer wait needs ` +
+    'tooling/pipeline-wait.sh. Repeat-calling is the normal mode: the result carries "outcome" (a terminal ' +
+    'status, "timeout" while it is still running or delayed, or "awaiting-action" for a manual/blocked ' +
+    'pipeline that needs a deliberate act, not more waiting) plus pipelineId, status, statusGroup, ' +
+    'elapsedSeconds, pollCount and webUrl, and a "nextStep" saying what to do for the last two outcomes. ' +
+    'Never merges, retries, cancels, or mutates the tracker in any way.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -387,7 +373,20 @@ module.exports = {
       const deadlineMs = Date.now() + timeoutSeconds * 1000;
       const waited = await pipelinePoll.waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds });
 
-      return ctxLib.textResult(Object.assign({}, waited, { timeoutSeconds, pollIntervalSeconds }));
+      // The guidance bound to a specific outcome lives in the result, where the caller reads it when it applies,
+      // not in the tool description.
+      const extra = { timeoutSeconds, pollIntervalSeconds };
+      if (waited.outcome === 'timeout') {
+        extra.nextStep =
+          `Still ${waited.status}, not a failed wait: call pipeline_wait again with pipelineId ${waited.pipelineId}. ` +
+          'A status and pollCount that never change while elapsedSeconds keeps climbing across repeat calls is a ' +
+          'pipeline that looks stuck, not merely slow: escalate instead of waiting again. No separate pipeline_get is needed between calls.';
+      } else if (waited.outcome === 'awaiting-action') {
+        extra.nextStep =
+          `Pipeline ${waited.pipelineId} is "${waited.status}": it has finished everything it will do on its own, so more ` +
+          'waiting changes nothing. Play the blocking job(s) named in waitingJobs (null when that read failed), then wait again.';
+      }
+      return ctxLib.textResult(Object.assign({}, waited, extra));
     });
   },
 };

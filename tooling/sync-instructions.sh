@@ -230,7 +230,7 @@
 # scratch GitLab issue was created through this exact idiom with a
 # description carrying an em dash and Cyrillic text, fetched back and
 # decoded explicitly as UTF-8
-# (field-notes.md §3 — never trust a terminal's own rendering of the
+# (the after-command-hints.cjs curl-pipe-python-stdin hint — never trust a terminal's own rendering of the
 # round-trip), matched the original byte-for-byte, and the scratch issue was
 # then deleted.
 #
@@ -905,6 +905,34 @@ ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGI
   $0 == b { flag = 1 }
 ')"
 
+# apply.sh's restart notice (its header, step 7): printed only when the sync
+# changed the vendored MCP server, hooks or settings.json — files a running
+# session never re-reads. Scraped the same way as the adoption block and
+# carried into the bump-MR description so whoever merges it sees it. The text
+# is apply.sh's own generated prose plus repository paths, never a third
+# party's note body, so it is spliced verbatim. Empty = nothing to say.
+RESTART_NOTICE_BEGIN_MARKER="=== agent-core restart notice ==="
+RESTART_NOTICE_END_MARKER="=== end agent-core restart notice ==="
+# Function form so tests/sync-restart-notice.test.sh can extract and run the
+# real scrape/composition rather than a copy.
+scrape_restart_block() {
+  printf '%s\n' "$1" | awk -v b="$RESTART_NOTICE_BEGIN_MARKER" -v e="$RESTART_NOTICE_END_MARKER" '
+    $0 == e { flag = 0 }
+    flag { print }
+    $0 == b { flag = 1 }
+  '
+}
+# $1 = description so far, $2 = scraped block; prints the description with the
+# restart section appended, or $1 unchanged when the block is empty.
+append_restart_section() {
+  if [ -n "$2" ]; then
+    printf '%s\n\n## Restart the Claude Code session after merging\n%s\n' "$1" "$2"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+RESTART_BLOCK="$(scrape_restart_block "$APPLY_OUTPUT")"
+
 AFTER_SHA="$(git rev-parse --verify "refs/heads/$BRANCH")"
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -951,6 +979,10 @@ MR_DESC="$(printf '%s\n' \
 if [ -n "$ADOPTION_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$(build_adoption_section "$ADOPTION_BLOCK" "$SOURCE_URL")")"
 fi
+
+# RESTART_BLOCK is empty unless the sync changed server/hook/settings files
+# (see its scrape above) — silent otherwise, like the blocks around it.
+MR_DESC="$(append_restart_section "$MR_DESC" "$RESTART_BLOCK")"
 
 # NEW_LAYERS_BLOCK (Task #139) is empty when discover_new_layers() printed no
 # markers at all (no usable baseline, or nothing new in range) — same silent
@@ -1010,7 +1042,7 @@ assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 # x86_64-w64-mingw32), a scratch GitLab issue was created through this exact
 # node-JSON + `curl --data-binary @-` shape with a description carrying an em
 # dash and Cyrillic text, fetched back and decoded explicitly as UTF-8
-# (field-notes.md §3), matched byte-for-byte, then the scratch issue was
+# (the same hint), matched byte-for-byte, then the scratch issue was
 # deleted (Task #147).
 echo "== opening bump-MR $BRANCH -> $CI_DEFAULT_BRANCH =="
 MR_BODY_JSON="$(printf '%s' "$MR_DESC" \

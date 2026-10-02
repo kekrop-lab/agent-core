@@ -108,7 +108,7 @@ shape.
 ## dispatches kind — the rule, and why three of eight stay unrepaired
 
 Issue 459 named eight retired, out-of-enum kind values found group-wide: resume, verify, recheck,
-qa-rework, fix, followup, verify-fix, reverify. core/task-close.md's own "Recorded live" section states
+qa-rework, fix, followup, verify-fix, reverify. docs/task-report.md's own "Recorded live" section states
 the field's actual semantics precisely: at dispatch time the Architect records whether a dispatch is a
 Task's first (initial) or "an initial dispatch plus one or more reworks" — there is no third category
 the field was ever designed to hold; a rework round is dispatched under a "rework round N" label, and
@@ -290,7 +290,7 @@ that actually gates a live write, not the only thing standing between a bug and 
 ## What stays permanently out of reach, on purpose
 
 started/ended are never read, referenced, or touched by the repair mode, under any flag, at any point.
-core/task-close.md's own argument — a dispatch window is an eyewitness fact about an instant that can
+docs/task-report.md's own argument — a dispatch window is an eyewitness fact about an instant that can
 never be genuinely remeasured once missed — is accepted in full here and is not eroded by this Task's
 proximity to the rest of dispatches[]; nothing about this Task's own reasoning (a closed, mechanical
 decode of two categorical fields) extends to a temporal fact with no closed vocabulary to decode it

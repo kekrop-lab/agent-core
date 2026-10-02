@@ -256,9 +256,9 @@ run_case "multi-hop-require-chain-clears" "$C5_DIR/settings.json" "$C5_DIR/hooks
 
 # =====================================================================
 # Case 6 — a non-.cjs file (e.g. a plain text file a "cat" command reads,
-# the shape architect-default.txt actually is) is checked the same way as
-# any other referenced path: present on disk clears it, with no require()
-# scan attempted against it (it is never treated as a Node module).
+# the shape a text payload has) is checked the same way as any other
+# referenced path: present on disk clears it, with no require() scan attempted
+# against it, since it is never treated as a Node module.
 # =====================================================================
 C6_DIR="$WORK_DIR/case6"
 mkdir -p "$C6_DIR/hooks"
@@ -502,10 +502,79 @@ run_case "zero-refs-either-anchor-still-fails-never-vacuous" \
   "FOUND: orphan_on_disk	orphaned-by-total-wiring-loss.cjs"
 
 # =====================================================================
+# Cases 18-20 (#744) — the GitLab fence hooks are wired by bootstrap.sh only when the project's
+# committed .mcp.json names a determinable host. Fixtures: a hooks dir holding the REAL
+# gitlab-host-discovery.cjs (the predicate the tool must reuse, not re-implement), two fence files
+# that require it (as the real ones do), plus a scratch git repo as --project-dir.
+# =====================================================================
+fence_fixture() {
+  FF_DIR="$1"
+  mkdir -p "$FF_DIR/hooks" "$FF_DIR/project"
+  cp "$REPO_ROOT/tooling/hooks/gitlab-host-discovery.cjs" "$FF_DIR/hooks/gitlab-host-discovery.cjs"
+  printf "require('./gitlab-host-discovery.cjs');\n" > "$FF_DIR/hooks/gitlab-fence.cjs"
+  printf "require('./gitlab-host-discovery.cjs');\n" > "$FF_DIR/hooks/gitlab-secrets-file-fence.cjs"
+  : > "$FF_DIR/hooks/alpha.cjs"
+  cat > "$FF_DIR/settings.json" <<'EOF'
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/alpha.cjs\"" } ] }
+    ]
+  }
+}
+EOF
+  ( cd "$FF_DIR/project" && git -c init.defaultBranch=main init -q )
+}
+
+# run_case_proj <name> <fixture-dir> <expected-rc> <pattern...>
+run_case_proj() {
+  RP_NAME="$1"
+  RP_DIR="$2"
+  RP_EXPECT_RC="$3"
+  shift 3
+
+  RP_RC=0
+  RP_OUT="$(node "$SCRIPT" --settings "$RP_DIR/settings.json" --hooks-dir "$RP_DIR/hooks" --project-dir "$RP_DIR/project" 2>&1)" || RP_RC=$?
+
+  assert_eq "$RP_NAME: exit code" "$RP_EXPECT_RC" "$RP_RC"
+
+  for RP_PATTERN in "$@"; do
+    assert_output "$RP_NAME: output" "$RP_PATTERN" "$RP_OUT"
+  done
+}
+
+# Case 18 — no committed .mcp.json: both fence hooks vendored and unwired is the EXPECTED state
+# (bootstrap.sh does not arm them); the discovery helper they require is not an orphan either.
+C18_DIR="$WORK_DIR/case18"
+fence_fixture "$C18_DIR"
+run_case_proj "no-mcp-json-unwired-fence-hooks-expected" "$C18_DIR" 0 \
+  "RE:^OK: 1 hook path\(s\) referenced"
+
+# Case 19 — a committed .mcp.json naming exactly one host arms the fence: the same unwired files are
+# now a real defect (bootstrap should have wired them).
+C19_DIR="$WORK_DIR/case19"
+fence_fixture "$C19_DIR"
+cat > "$C19_DIR/project/.mcp.json" <<'EOF'
+{ "mcpServers": { "mcp-gitlab-coder": { "command": "node", "env": { "MCP_GITLAB_HOST": "https://gitlab.example.test" } } } }
+EOF
+( cd "$C19_DIR/project" && git add .mcp.json && git -c user.name=t -c user.email=t@t.invalid commit -q -m mcp )
+run_case_proj "host-naming-mcp-json-unwired-fence-hooks-fail" "$C19_DIR" 1 \
+  "FOUND: orphan_on_disk	gitlab-fence.cjs" \
+  "FOUND: orphan_on_disk	gitlab-secrets-file-fence.cjs"
+
+# Case 20 — the exemption is exactly the two fence files: with no .mcp.json, any other unwired file
+# is still an orphan.
+C20_DIR="$WORK_DIR/case20"
+fence_fixture "$C20_DIR"
+: > "$C20_DIR/hooks/stray.cjs"
+run_case_proj "no-mcp-json-other-orphan-still-fails" "$C20_DIR" 1 \
+  "FOUND: orphan_on_disk	stray.cjs"
+
+# =====================================================================
 # Summary
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all check-hooks-wired.cjs table-driven cases passed (clean-tree + missing-reference + orphan + required-helper + multi-hop + non-cjs + unmatcher-shaped-key + both-directions + dedup + malformed-json + missing-hooks-dir + source-mode clean-pass/missing/orphan + source-mode leftover-vendored-ref missing/resolves + zero-refs-either-anchor never vacuous)"
+  echo "OK: all check-hooks-wired.cjs table-driven cases passed (clean-tree + missing-reference + orphan + required-helper + multi-hop + non-cjs + unmatcher-shaped-key + both-directions + dedup + malformed-json + missing-hooks-dir + source-mode clean-pass/missing/orphan + source-mode leftover-vendored-ref missing/resolves + zero-refs-either-anchor never vacuous + gitlab fence hooks unwired without/with a host-naming .mcp.json)"
   exit 0
 fi
 

@@ -1,8 +1,7 @@
 # agent-core Guidelines
 
 This file is the **always-loaded contract** and the project entry point. It imports the portable
-behavioral core (`manifesto.md`, inlined as **Part 1**) and this repository's module-lifecycle override
-(`module-lifecycle_overrides.md`, inlined as **Part 3**), and itself holds this project's context
+behavioral core (`manifesto.md`, inlined as **Part 1**) and itself holds this project's context
 (**Part 2**).
 
 **This repo is its own first consumer (dogfood, #9).** `agent-core/instructions` is the **source** of
@@ -22,12 +21,12 @@ recursive by construction, and deliberately so:
   "Contribution rule".
 * **Project-specific, rewritten per project** — this file's own project context (Part 2), every role's
   `project_patterns.md`, and the project-owned halves of the two vendored seams (`workflow_overrides.md`
-  + `project_params.md`, §2 below; `module-lifecycle_overrides.md`, Part 3 — see §4), plus the
+  + `project_params.md`, §2 below; `module-lifecycle_overrides.md` — see §4), plus the
   git-ignored `agent_config.md`, stay per-project; they are never vendored, even though "the project"
   and "the vendoring source" happen to be the same repository here.
 
-`stack/<name>/` layers (e.g. `stack/java/`) are NOT selected for this repo's own `.claude/` — this is
-a markdown + bash project, no stack layer applies.
+`stack/<name>/` layers (`stack/java/`, and the opt-in `stack/modules/`) are NOT selected for this
+repo's own `.claude/` — this is a markdown + bash project with no modules, no layer applies.
 
 ## Document Map & Rule Routing
 
@@ -35,8 +34,7 @@ a markdown + bash project, no stack layer applies.
 |---|---|
 | AI behavior / process (how the agent works) | `manifesto.md` — Part 1 (imported here) |
 | Global invariant (applies to this whole repo) | `AGENTS.md` Part 2 §1 |
-| Module lifecycle & review-closure process | `module-lifecycle.md` §0-§5 — vendored |
-| A deviation from that model | `module-lifecycle_overrides.md`, numbered by the section it replaces — it always wins. Here: §0, "no modules — not applicable" (Part 3) |
+| Module lifecycle (opt-in `stack/modules` layer — not selected here) | `module-lifecycle_overrides.md`, §0: "no modules — not applicable" (not imported; a record) |
 | Workflow methodology (taxonomy, lifecycle, gates, dispatch, release) | `workflow.md` §1-§12 — vendored |
 | A deviation from that methodology | `workflow_overrides.md`, numbered by the section it replaces — it always wins |
 | A project coordinate (host, id, labels, gate commands, identities) | `project_params.md` — a `<...>` left unfilled there is a HALT |
@@ -145,20 +143,11 @@ a markdown + bash project, no stack layer applies.
   SKILL.md "Project Patterns" fail-stop HALTs a role on a missing or empty `project_patterns.md`: an
   explicit stub is the only way to record "not used here" without blocking the role.
 
-**4. Module lifecycle (Part 3) — the second vendored seam**
-* Part 3 has the same shape as the workflow contract (§2): a **vendored** model,
-  `.claude/module-lifecycle.md` §0-§5 — the Active/Frozen lifecycle and the Bucket A / Bucket B
-  review-closure rules — plus this repo's **project-owned** deviations,
-  `.claude/module-lifecycle_overrides.md`, which always win, section by section, and are numbered by the
-  vendored section they replace. The override is a filled-in worked example of
-  `core/templates/module-lifecycle_overrides.md`, seeded in a consumer by `bootstrap.sh`.
+**4. Module lifecycle — an opt-in layer this repository does not select**
+* The module lifecycle (Active/Frozen, Bucket A / Bucket B review closure) is the opt-in `stack/modules`
+  layer, selected through `--layers` by a consumer whose source tree has modules; a project without
+  modules receives no module text at all. Nothing of it is imported here.
 * **This repository's answer is one line: §0 — not applicable, there are no modules here.** Nothing is
-  ever frozen, no reviewer mandate is narrowed, no `module::*` label exists. The hand-written
-  "not applicable" stub that used to be `.claude/module-lifecycle.md` is gone; that answer is now an
-  override of a real model rather than a document of its own.
-* **Only the override below is imported as Part 3** — the vendored model is read from
-  `.claude/module-lifecycle.md`, not inlined here.
-
----
-
-@module-lifecycle_overrides.md
+  ever frozen, no reviewer mandate is narrowed, no `module::*` label exists. That answer is recorded in
+  `.claude/module-lifecycle_overrides.md` (project-owned, not imported) and by `"noModules": true` in
+  `.claude/mcp-gitlab-config.json`; do not select the layer for this repository.

@@ -22,6 +22,9 @@
 #   1. mr_create: draft enforced even when the caller asks otherwise
 #      (draft:false, an unprefixed title) — the stub still stores/returns a
 #      "Draft: "-prefixed title and draft:true.
+#   (#692: mr_create/mr_update also refuse a non-Latin-script letter in the
+#   title/description, incl. a carried-over untouched field; accept
+#   non-ASCII punctuation and Latin diacritics.)
 #   2. mr_create: refuses a closing keyword in the title, and separately in
 #      the description's "why" part — never reaching the stub's POST.
 #   3. mr_create: refuses a sourceBranch matching neither the task- nor the
@@ -108,7 +111,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way every other tests/mcp-gitlab-*.test.sh runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -556,6 +559,56 @@ async function main() {
   assertTrue('create-no-mr-created-on-nul-refusal', mrs.size === mrCountBeforeNulCase, 'a refused NUL create still created an MR');
 
   // =====================================================================
+  // Case 3c (#692): MR title/description are English — a letter of a
+  // non-Latin script refuses BOTH tools; punctuation/symbols/diacritics do
+  // not. The non-ASCII test text is built with String.fromCodePoint, so these
+  // cases do not depend on file-encoding handling.
+  // =====================================================================
+  const cp = (...codes) => String.fromCodePoint(...codes);
+  const CYR_TITLE = cp(0x414, 0x43e, 0x431) + ' mr tools'; // Cyrillic letters
+  const CYR_WHY = 'Why: ' + cp(0x43f, 0x43e, 0x447, 0x435, 0x43c, 0x443) + '.'; // Cyrillic letters
+  const mrCountBeforeLatinCase = mrs.size;
+  const cyrTitleCreate = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: CYR_TITLE,
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-refuses-non-latin-title', cyrTitleCreate.isError === true, JSON.stringify(cyrTitleCreate));
+  assertTrue(
+    'create-non-latin-title-message',
+    /MR title and description are English; no MR is created or changed/.test(cyrTitleCreate.content[0].text) &&
+      /U\+0414/.test(cyrTitleCreate.content[0].text) &&
+      /title/.test(cyrTitleCreate.content[0].text),
+    cyrTitleCreate.content[0].text,
+  );
+  const cyrDescCreate = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Add mr tools',
+      description: { why: CYR_WHY },
+    }),
+  );
+  assertTrue('create-refuses-non-latin-description', cyrDescCreate.isError === true, JSON.stringify(cyrDescCreate));
+  assertTrue('create-non-latin-description-code-point', /U\+043F/.test(cyrDescCreate.content[0].text), cyrDescCreate.content[0].text);
+  assertTrue('create-no-mr-created-on-non-latin-refusal', mrs.size === mrCountBeforeLatinCase, 'a refused non-Latin create still created an MR');
+
+  // Punctuation, symbols and a Latin letter with a diacritic are NOT refused
+  // (em-dash, curly quotes, arrow, multiplication sign, "naive" with a diaeresis).
+  const punctCreate = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Add mr tools ' + cp(0x2014) + ' ' + cp(0x201c) + 'quoted' + cp(0x201d),
+      description: { why: 'Arrow ' + cp(0x2192) + ' and 2 ' + cp(0xd7) + ' 3, na' + cp(0xef) + 've caf' + cp(0xe9) + '.' },
+    }),
+  );
+  assertTrue('create-accepts-non-ascii-punctuation-and-diacritics', punctCreate.isError === false, JSON.stringify(punctCreate));
+
+  // =====================================================================
   // Case 4: mr_update — content-only success, and closing-keyword refusal
   // checked against the FINAL combined title+description either way.
   // =====================================================================
@@ -594,6 +647,49 @@ async function main() {
   const updateNulRes = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Bad' + NUL + 'title' }));
   assertTrue('update-refuses-nul-title', updateNulRes.isError === true, JSON.stringify(updateNulRes));
   assertTrue('update-nul-not-persisted', mrs.get(mrIid).title === beforeNulTitleUpdate, 'a refused NUL title update still changed the stub');
+
+  // Case 4a (#692): mr_update refuses a non-Latin letter in the new title or
+  // description, and — like the closing-keyword check — in the field this
+  // call does NOT change (carried over from the current MR).
+  const beforeLatinUpdate = { title: mrs.get(mrIid).title, description: mrs.get(mrIid).description };
+  const updCyrTitle = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: CYR_TITLE }));
+  assertTrue('update-refuses-non-latin-title', updCyrTitle.isError === true, JSON.stringify(updCyrTitle));
+  assertTrue(
+    'update-non-latin-title-message',
+    /MR title and description are English; no MR is created or changed/.test(updCyrTitle.content[0].text) &&
+      /U\+0414/.test(updCyrTitle.content[0].text),
+    updCyrTitle.content[0].text,
+  );
+  const updCyrDesc = await mrUpdate.handler(Object.assign({}, base, { mrIid, description: { why: CYR_WHY } }));
+  assertTrue('update-refuses-non-latin-description', updCyrDesc.isError === true, JSON.stringify(updCyrDesc));
+  assertTrue(
+    'update-non-latin-not-persisted',
+    mrs.get(mrIid).title === beforeLatinUpdate.title && mrs.get(mrIid).description === beforeLatinUpdate.description,
+    'a refused non-Latin update still changed the stub',
+  );
+  const updPunct = await mrUpdate.handler(
+    Object.assign({}, base, { mrIid, title: 'Update ' + cp(0x2014) + ' na' + cp(0xef) + 've ' + cp(0x2192) + ' ok', description: { why: 'Fine ' + cp(0x201c) + 'quotes' + cp(0x201d) + ' ' + cp(0xd7) + ' 2.' } }),
+  );
+  assertTrue('update-accepts-non-ascii-punctuation-and-diacritics', updPunct.isError === false, JSON.stringify(updPunct));
+  // Untouched-field carry-over: the stored description is made non-Latin
+  // out-of-band; a title-only update must still be refused.
+  const savedDescription = mrs.get(mrIid).description;
+  mrs.get(mrIid).description = CYR_WHY;
+  const updCarryOver = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Plain English title' }));
+  assertTrue('update-refuses-carried-over-non-latin-description', updCarryOver.isError === true, JSON.stringify(updCarryOver));
+  assertTrue(
+    'update-carried-over-message-names-stored-field-and-fix',
+    /stored description \(which you did not send in this call\)/.test(updCarryOver.content[0].text) &&
+      /pass a corrected description in this same call/.test(updCarryOver.content[0].text) &&
+      /^ERROR: mr_update refused: \(english-only\) MR title and description are English; no MR is created or changed\./.test(updCarryOver.content[0].text),
+    updCarryOver.content[0].text,
+  );
+  assertTrue(
+    'update-sent-field-message-has-no-stored-wording',
+    !/stored/.test(updCyrTitle.content[0].text) && /Rewrite the title in English/.test(updCyrTitle.content[0].text),
+    updCyrTitle.content[0].text,
+  );
+  mrs.get(mrIid).description = savedDescription;
 
   // =====================================================================
   // Case 4b (#282): a COMBINED title+description update now verifies BOTH

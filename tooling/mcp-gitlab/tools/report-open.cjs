@@ -1,8 +1,8 @@
 /*
  * tools/report-open.cjs — `report_open`: creates the draft execution-report
- * comment on a Task at its first dispatch (#254, `core/task-close.md`'s
+ * comment on a Task at its first dispatch (#254, `docs/task-report.md`'s
  * "Recorded live" principle). Architect-only per this Task's own reading of
- * `core/task-close.md` (the report's live-recorded fields are "known only to
+ * `docs/task-report.md` (the report's live-recorded fields are "known only to
  * the orchestrating Architect at dispatch time") — see this Task's own
  * dispatch summary for the permission-matrix consequence of that reading.
  *
@@ -33,7 +33,7 @@
  * genuine redo may have cut a fresh branch) and returns it, `reused: true`,
  * rather than ever minting a second note. Nothing is ever deleted by this
  * path, so the hard constraint this Task inherits from #510/
- * `core/task-close.md`'s Data Principles — a draft's own live-recorded
+ * `docs/task-report.md`'s Data Principles — a draft's own live-recorded
  * `dispatches[]` windows (`started`/`ended` are eyewitness facts, never
  * recomputable) must never be silently dropped — holds by construction: the
  * SAME note, dispatches and all, is simply handed back, never replaced.

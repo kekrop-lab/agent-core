@@ -13,7 +13,7 @@
 # vendored one.
 #
 # WHY TWO SEPARATE `node` PROCESSES, EACH WITH AN EXPLICITLY CONTROLLED
-# ENVIRONMENT, RATHER THAN ONE IN-PROCESS RUN (field-notes.md §12; this
+# ENVIRONMENT, RATHER THAN ONE IN-PROCESS RUN (docs/tooling-authoring.md §3; this
 # Task's own dispatch note 2 — "invoke the handler/validation code as a
 # subprocess with a controlled environment, table-driven"): `deriveSessionId()`
 # reads `process.env.CLAUDE_CODE_SESSION_ID` once, exactly the way the real
@@ -36,12 +36,12 @@
 # reason tests/*-guard.test.sh already uses it: a change to these modules is
 # proven by running THEM, not by trusting a live MCP server process that
 # would still be running the OLD, pre-change code (`require()`-caching,
-# field-notes.md §12) even after this file lands.
+# docs/tooling-authoring.md §3) even after this file lands.
 #
 # Picked up by the shared mcp-gitlab-test CI job's own
 # `for t in tests/mcp-gitlab-*.test.sh` loop (.gitlab-ci.yml) — this file's
 # own name matches that glob, so it runs on the next MR pipeline with NO
-# `.gitlab-ci.yml` edit and no new entry in `.claude/project_params.md` §4's
+# `.gitlab-ci.yml` edit and no new entry in `docs/ci-facts.md`'s
 # own ci-job-facts block: that shared job's own script text is unchanged
 # (still the same fixed for-loop), so `scripts/check-ci-params-drift.cjs`
 # has nothing new to compare against (`.claude/skills/coder/
@@ -107,7 +107,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way every sibling mcp-gitlab-*.test.sh
 # runner already is).
 cat > "$RUNNER" <<'NODE_EOF'

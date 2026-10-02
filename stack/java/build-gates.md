@@ -50,7 +50,7 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   for the full reasoning): (1) the release branch's own push pipeline — fires at cut time, before any MR
   exists, giving the release lead time to absorb findings; (2) that release branch's merge-request
   pipeline to the default branch — the one that `only_allow_merge_if_pipeline_succeeds` gates the merge
-  on; (3) the release tag's own pipeline — where publish/deploy runs (workflow.md §12 step 10), so a red
+  on; (3) the release tag's own pipeline — where publish/deploy runs (the release plan's publish step), so a red
   expensive-tier result blocks shipping by gating the publish/deploy job's `needs:`. Case 3 is not
   redundant with case 2: the default branch can move between the release MR landing and the tag being cut,
   so other merges can ship in that window without running through this job unless case 3 exists. An
@@ -62,7 +62,7 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   This leaves a recoverable but visible state: "tag cut, nothing published". Recovery requires fixing the
   underlying issue and committing that fix to the release branch. Re-using the same tag requires either
   force-pushing the tag or deleting it, both of which are destructive operations needing explicit
-  authorization (`manifesto.md` §7, "Commit & Push Discipline"); they are not routine steps of this gate.
+  authorization (the `git-bans-guard` hook blocks a force-push); they are not routine steps of this gate.
   The authorized paths are: (1) get explicit authorization, push a fix commit to the release branch
   normally, then force-push (or delete and re-create) the tag to point at the new commit, and re-cut the
   tag pipeline — or (2) leave this tag as a stopped state and cut the next tag at your next release cycle
@@ -223,7 +223,7 @@ hold.
 
 ## Post-tag obligation (bound to `workflow.md` §12, not a numbered step there)
 
-* Once `workflow.md` §12 step 7 (the tag) exists — cut from a commit that already dropped the
+* Once the release plan's tag-and-release step (the tag) exists — cut from a commit that already dropped the
   `-SNAPSHOT` suffix, per the convention above — set the trunk's `<revision>` to the next
   `X.Y.Z-SNAPSHOT`: one patch above the version just tagged, unless a different next bump was already
   agreed. This is what puts the trunk back into development and restores the distinguishability the
@@ -235,7 +235,7 @@ hold.
   §4), and this obligation creates no exception to it. DevOps implements the `<revision>` bump on that
   branch, pushes it, and hands off — same as any other change (`workflow.md` §6); DevOps does not touch
   the default branch. The Architect then merges that branch back onto the default branch, exactly as
-  `workflow.md` §12 assigns the rest of that checklist and as `core/skills/devops/SKILL.md` §5-§6 bar an
+  `workflow.md` §12 assigns the rest of that checklist and as `core/skills/devops/SKILL.md` ("Scope", "Release and versioning") bar an
   execution role from the default branch in general.
 * **Deliberately not a numbered step in `core/workflow.md` §12 itself:** a consumer with no build
   system has no trunk version to bump, and that portable checklist must not grow a step most projects

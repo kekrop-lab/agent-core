@@ -145,6 +145,32 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/after-command-hints.cjs\"",
+            "statusMessage": "after-command-hints (git-action hints: push after commit, own-branch reminder, placeholder-worktree recipe, failure causes, shell-trap hints)"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/after-command-hints.cjs\"",
+            "statusMessage": "after-command-hints (git-action hints: push after commit, own-branch reminder, placeholder-worktree recipe, failure causes, shell-trap hints)"
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [
@@ -163,7 +189,7 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "cat \"$CLAUDE_PROJECT_DIR/tooling/hooks/architect-default.txt\"",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/core/output-styles/architect.md\"",
             "statusMessage": "Default interactive role: Architect"
           }
         ]
@@ -176,6 +202,17 @@
             "shell": "bash",
             "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/version-check.cjs\"",
             "statusMessage": "agent-core version check"
+          }
+        ]
+      },
+      {
+        "matcher": "startup|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/parked-tasks.cjs\"",
+            "statusMessage": "Parked Tasks check"
           }
         ]
       }

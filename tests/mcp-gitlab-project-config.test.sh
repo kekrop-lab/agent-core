@@ -362,6 +362,65 @@ assert_contains "barrier present but not an object at all: refused" "not-object-
 assert_contains "barrier.jobs present but not an array: refused" "jobs-not-array-ok=false" "$BARRIER_SHAPES_OUT"
 
 # =====================================================================
+# Scenario 0c — policy.cjs's own validateProjectConfig(), the three close
+# blocks "reworkCap", "testsAdded" and "closeSteps" (agent-core Task #702,
+# read by tools/lib/close-config.cjs). Each is optional exactly like "naming"
+# and "barrier"; a malformed value is refused at startup naming the key.
+# =====================================================================
+
+CLOSE_BLOCKS_OUT="$(node -e '
+  const policy = require(process.argv[1]);
+  const base = {
+    schema: "kekrop-mcp-gitlab-config/1",
+    host: "http://example.invalid",
+    projectPath: "group/project",
+    projectId: 42,
+    defaultBranch: "main",
+    labels: { repo: "repo::example" },
+    roles: { coder: { username: "probe-coder", patFile: ".claude/secrets/gitlab/coder.pat" } },
+  };
+  // [label, extra keys, expected ok, fragment the refusal reason must carry]
+  const cases = [
+    ["rework-absent", {}, true, ""],
+    ["rework-null", { reworkCap: null }, true, ""],
+    ["rework-empty", { reworkCap: {} }, true, ""],
+    ["rework-both", { reworkCap: { review: 3, qa: 5 } }, true, ""],
+    ["rework-comment-key-tolerated", { reworkCap: { _comment: "x", review: 2 } }, true, ""],
+    ["rework-not-object", { reworkCap: 3 }, false, "reworkCap"],
+    ["rework-zero", { reworkCap: { review: 0 } }, false, "reworkCap.review"],
+    ["rework-string", { reworkCap: { qa: "3" } }, false, "reworkCap.qa"],
+    ["rework-fraction", { reworkCap: { review: 2.5 } }, false, "reworkCap.review"],
+    ["tests-fixed-zero", { testsAdded: { fixed: 0 } }, true, ""],
+    ["tests-pattern", { testsAdded: { pattern: "^\\s*it\\(" } }, true, ""],
+    ["tests-pattern-paths", { testsAdded: { pattern: "it", paths: "^tests/" } }, true, ""],
+    ["tests-undeclared-empty", { testsAdded: {} }, true, ""],
+    ["tests-not-object", { testsAdded: 0 }, false, "testsAdded"],
+    ["tests-both", { testsAdded: { fixed: 0, pattern: "it" } }, false, "both"],
+    ["tests-negative", { testsAdded: { fixed: -1 } }, false, "testsAdded.fixed"],
+    ["tests-fixed-string", { testsAdded: { fixed: "0" } }, false, "testsAdded.fixed"],
+    ["tests-bad-regex", { testsAdded: { pattern: "(" } }, false, "testsAdded.pattern"],
+    ["tests-blank-pattern", { testsAdded: { pattern: "  " } }, false, "testsAdded.pattern"],
+    ["tests-bad-paths-regex", { testsAdded: { pattern: "it", paths: "[" } }, false, "testsAdded.paths"],
+    ["tests-paths-without-pattern", { testsAdded: { fixed: 0, paths: "^tests/" } }, false, "paths"],
+    ["steps-absent-arrays", { closeSteps: {} }, true, ""],
+    ["steps-populated", { closeSteps: { afterFinalize: ["a"], afterClose: ["b", "c"] } }, true, ""],
+    ["steps-not-object", { closeSteps: ["a"] }, false, "closeSteps"],
+    ["steps-not-array", { closeSteps: { afterClose: "b" } }, false, "closeSteps.afterClose"],
+    ["steps-blank-entry", { closeSteps: { afterFinalize: ["a", " "] } }, false, "closeSteps.afterFinalize[1]"],
+  ];
+  for (const [label, extra, expectOk, fragment] of cases) {
+    const r = policy.validateProjectConfig(Object.assign({}, base, extra));
+    const good = r.ok === expectOk && (expectOk || String(r.reason).includes(fragment));
+    console.log((good ? "PASS " : "FAIL ") + label + (good ? "" : " ok=" + r.ok + " reason=" + r.reason));
+  }
+' "$POLICY_CJS")"
+
+CLOSE_BLOCKS_FAILS="$(printf '%s\n' "$CLOSE_BLOCKS_OUT" | grep '^FAIL' || true)"
+CLOSE_BLOCKS_PASSES="$(printf '%s\n' "$CLOSE_BLOCKS_OUT" | grep -c '^PASS' || true)"
+assert_eq "close blocks (reworkCap/testsAdded/closeSteps): no case failed" "" "$CLOSE_BLOCKS_FAILS"
+assert_eq "close blocks (reworkCap/testsAdded/closeSteps): every one of the 26 cases ran" "26" "$CLOSE_BLOCKS_PASSES"
+
+# =====================================================================
 # Scenario 1 — context.cjs's own API, one Node harness, no subprocess
 # per branch (a fresh `node -e` per branch instead, since the cache is
 # process-lifetime and each branch needs its own fresh process).
@@ -650,4 +709,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-project-config.test.sh cases passed (policy.cjs validateProjectConfig: \"naming\" is optional — absent/null/{}/populated all accepted, malformed extra-branches and a non-object naming still refused (#579) / \"barrier\" is optional the same way — absent/null/{}/empty-jobs/populated all accepted, a blank or duplicate job name and a non-array/non-object shape still refused (#624) / the full loader accepts a config with no naming key at all / context.cjs loadAndCacheProjectConfig/getProjectConfig: present+cached / absent+blank both now FATAL naming the env var and default path / invalid throws (missing file, bad JSON, schema-invalid) / the REAL seeded-but-blank template throws naming its own offending placeholder field / pre-load fail-stop + real server.cjs: present config reachable from a live tool handler / absent now fails startup loudly (Task #578) / invalid config fails startup loudly (schema-invalid, not-valid-JSON and the real seeded-but-blank template))"
+echo "OK: all mcp-gitlab-project-config.test.sh cases passed (policy.cjs validateProjectConfig: \"naming\" is optional — absent/null/{}/populated all accepted, malformed extra-branches and a non-object naming still refused (#579) / \"barrier\" is optional the same way — absent/null/{}/empty-jobs/populated all accepted, a blank or duplicate job name and a non-array/non-object shape still refused (#624) / the close blocks "reworkCap"/"testsAdded"/"closeSteps" are optional and a malformed value is refused naming the key (#702) / the full loader accepts a config with no naming key at all / context.cjs loadAndCacheProjectConfig/getProjectConfig: present+cached / absent+blank both now FATAL naming the env var and default path / invalid throws (missing file, bad JSON, schema-invalid) / the REAL seeded-but-blank template throws naming its own offending placeholder field / pre-load fail-stop + real server.cjs: present config reachable from a live tool handler / absent now fails startup loudly (Task #578) / invalid config fails startup loudly (schema-invalid, not-valid-JSON and the real seeded-but-blank template))"

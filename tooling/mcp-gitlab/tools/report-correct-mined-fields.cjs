@@ -24,7 +24,7 @@
  * computation over already-immutable tracker history that can be re-run
  * correctly at any later time, so correcting one is not a second guess
  * about what happened, it is re-applying the same deterministic mining
- * procedure `core/task-close.md` already documents.
+ * procedure `docs/task-report.md` already documents.
  *
  * ONLY EVER APPLIES TO AN ALREADY-FINALIZED REPORT. A report still in
  * draft has no need for this tool at all — its mined fields are not yet

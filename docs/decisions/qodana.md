@@ -1,6 +1,6 @@
 # Decisions & History — `stack/java/qodana.md`
 
-Companion to `stack/java/qodana.md`, mirroring its structure (`core/workflow.md` §8's rule: an
+Companion to `stack/java/qodana.md`, mirroring its structure (`docs/instruction-authoring.md`'s rule: an
 instruction states rules, not rationale — the decisions, alternatives weighed, and history behind those
 values live here instead, per its own "task-number references" prohibition: this file is where such a
 number is appropriate and allowed). Kept apart from this directory's other, topical documents. Nothing

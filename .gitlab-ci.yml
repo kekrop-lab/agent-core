@@ -402,6 +402,27 @@ version-check-test:
   script:
     - sh tests/version-check.test.sh
 
+# parked-tasks-test (Task #694) — runs the table-driven oracle
+# (tests/parked-tasks.test.sh) for tooling/hooks/parked-tasks.cjs, the
+# SessionStart hook that lists parked Tasks. It drives the REAL hook under
+# `node` against a stub HTTP server on loopback and a throwaway git
+# repository (the hook reads host/project id from the committed .mcp.json),
+# never a real GitLab or token. The repository's OWN test file, run from the
+# working tree like its siblings. Needs Node and a real `git` on PATH, both
+# already on `agent-core-ci:1`.
+parked-tasks-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/parked-tasks.test.sh
+
 # worktree-isolation-guard-test (#356) — runs the table-driven oracle for
 # tooling/hooks/worktree-isolation-guard.cjs (tests/worktree-isolation-guard.test.sh,
 # added by #356 — the PreToolUse Bash hook that denies a dispatched
@@ -620,7 +641,7 @@ mine-severity-test:
 
 # tooling/milestone-reconcile-outcome.cjs (tests/milestone-reconcile-outcome.test.sh,
 # added by #347 — the "milestoned but not merged" four-rule decision
-# core/workflow.md §12 step 8 documents: a Task can close with a real
+# the release plan's milestone-reconciled step documents: a Task can close with a real
 # decision instead of a diff (#339's disproved hypothesis) and this module
 # is what tells that apart from a genuine reconciliation failure, mined from
 # the Task's own finalized execution report). Same rationale as
@@ -728,8 +749,8 @@ milestone-reconcile-ancestry-test:
 # check-status-transitions-test (#240) — runs the table-driven oracle for
 # tooling/check-status-transitions.cjs (tests/check-status-transitions.test.sh,
 # added by #233, the mechanical checker that reads a Task's
-# resource_label_events against core/workflow.md §3's "Allowed transitions"
-# table) on every merge-request pipeline, so the oracle actually burns
+# resource_label_events against the status graph in
+# tooling/check-status-transitions.cjs) on every merge-request pipeline, so the oracle actually burns
 # rather than sitting unexecuted — same rationale as mine-severity-test
 # above, modeled on it directly. This is the repository's OWN test file, at
 # the repository root, not a vendored artifact — same as its siblings,
@@ -759,7 +780,7 @@ check-status-transitions-test:
 
 # mode-detector-parentless-task-test (#572) — runs the table-driven oracle
 # (tests/mode-detector-parentless-task.test.sh) that mines the "Task mode"
-# bullet out of core/commands/dispatch.md and core/commands/turnkey.md and
+# bullet out of the Architect core (core/skills/architect/SKILL.md) and
 # simulates the detector it describes, proving a parentless Task at
 # status::ready classifies as Task mode rather than HALT, on every
 # merge-request pipeline, so the oracle actually burns rather than sitting
@@ -767,7 +788,7 @@ check-status-transitions-test:
 # modeled on it directly. This is the repository's OWN test file, at the
 # repository root, not a vendored artifact — same as its siblings, there is
 # no `.claude/` counterpart to prefer, so this job runs the working-tree
-# copies of both command files directly. Needs Node (the oracle mines and
+# copy of the core directly. Needs Node (the oracle mines and
 # simulates via a `node -e` snippet) — already present on `agent-core-ci:1`,
 # the same image check-status-transitions-test also runs on, no per-job
 # `apk add` needed. The test is self-contained: no token, no network, no
@@ -850,7 +871,7 @@ report-completeness-oracle-test:
 # mine-dispatch-tokens-test (#246) — runs the table-driven oracle for
 # tooling/mine-dispatch-tokens.cjs (tests/mine-dispatch-tokens.test.sh,
 # added by #246, the per-dispatch token-split miner behind the
-# dispatches[] token fields core/task-close.md's schema gained at #245) on
+# dispatches[] token fields docs/task-report.md's schema gained at #245) on
 # every merge-request pipeline, so the oracle actually burns rather than
 # sitting unexecuted — same rationale as mine-severity-test above, modeled
 # on it directly. This is the repository's OWN test file, at the
@@ -971,6 +992,27 @@ subagent-token-journal-hook-test:
       - tests/.markers/
   script:
     - sh tests/subagent-token-journal-hook.test.sh
+
+# rule-hit-journal-test (#719) — runs the oracle for the rule-hit journal
+# (tests/rule-hit-journal.test.sh): the shared writer
+# tooling/rule-hit-journal.cjs (shape, no secret/command text, fail-safe),
+# its wiring into the real hooks under tooling/hooks/ and into the real
+# tooling/mcp-gitlab/server.cjs, the rule registry, the refusal-text rule
+# extractor and the report tooling/rule-hit-report.cjs. Every journal write
+# lands under this file's own scratch WORK_DIR. Needs Node only — already on
+# `agent-core-ci:1`; no token, no network, no GitLab API call.
+rule-hit-journal-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/rule-hit-journal.test.sh
 
 # backfill-dispatch-tokens-test (#247) — runs the table-driven oracle for
 # tooling/backfill-dispatch-tokens.cjs (tests/backfill-dispatch-tokens.test.sh,
@@ -1106,6 +1148,59 @@ sync-instructions-layers-test:
       - tests/.markers/
   script:
     - bash tests/sync-instructions-layers.test.sh
+
+# restart-notice-test (#706) — runs tests/sync-restart-notice.test.sh: the
+# real tooling/apply.sh against scratch repos (bootstrap.sh stubbed) must print
+# the "restart the session" notice only when the sync changed the MCP server,
+# hooks or settings.json, and sync-instructions.sh's scrape must carry it into
+# the bump-MR description. Needs bash + git (both in agent-core-ci:1); no
+# network, no secret, no Node.
+restart-notice-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/sync-restart-notice.test.sh
+
+# docs-facts-test (#738) — runs tests/docs-facts.test.sh: the REAL stack/docs/tooling/docs-facts.cjs
+# against scratch fixture repositories (every `check` failure class red then green, the staleness
+# chain, lock format, accept/init, coverage, impact before/after text via a scratch git repo).
+# Needs Node and git, both already in agent-core-ci:1; no network, no secret.
+docs-facts-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/docs-facts.test.sh
+
+# docs-facts-impact-hook-test (#739) — runs tests/docs-facts-impact-hook.test.sh: the REAL
+# stack/docs/tooling/hooks/docs-facts-impact.cjs fed PostToolUse-shaped stdin JSON against scratch
+# fixture repositories (silent / parcel delivered / script failure reported, never blocking).
+# Needs Node only, already in agent-core-ci:1; no network, no secret.
+docs-facts-impact-hook-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/docs-facts-impact-hook.test.sh
 
 # shipped-commands-vs-hooks-test (#315) — runs the table-driven oracle for
 # the seam between the shipped command files (core/commands/*.md,
@@ -1301,6 +1396,27 @@ check-shared-checkout-test:
   script:
     - sh tests/check-shared-checkout.test.sh
 
+# task-cleanup-test (#690) — runs the table-driven oracle for
+# tooling/task-cleanup.sh (tests/task-cleanup.test.sh, the once-per-close
+# worktree/branch cleanup the Architect runs) on every merge-request
+# pipeline, so the oracle actually burns rather than sitting unexecuted —
+# same rationale as check-shared-checkout-test above, modeled on it. The
+# repository's OWN test file, run from the working tree. Needs `git` only
+# (every case builds a bare origin, a clone and linked worktrees under
+# mktemp -d); no Node, no network, no token, no secret.
+task-cleanup-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/task-cleanup.test.sh
+
 # pipeline-wait-test (#497) — runs the table-driven oracle for
 # tooling/pipeline-wait.sh (tests/pipeline-wait.test.sh, added by #497, the
 # pipeline-wait script that gives a live agent a wake-up source between
@@ -1490,6 +1606,25 @@ bootstrap-gitignore-block-test:
       - tests/.markers/
   script:
     - bash tests/bootstrap-gitignore-block.test.sh
+
+# bootstrap-output-style-test (#728) — runs the oracle (tests/bootstrap-output-style.test.sh) for how
+# bootstrap.sh delivers the Architect core as an output style: a REAL end-to-end run (--tag HEAD against this
+# checkout) into scratch targets, pinning that "outputStyle" is set only when absent, an existing "architect"
+# is untouched, another style is never overwritten and ends the run with a loud warning, and a legacy
+# SessionStart entry that printed the old payload is removed. Needs bash, git and node (agent-core-ci:1); no
+# token, no network beyond the local --source read.
+bootstrap-output-style-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-output-style.test.sh
 
 # bootstrap-worktreeinclude-seed-test (#400) — runs the table-driven oracle
 # (tests/bootstrap-worktreeinclude-seed.test.sh) for bootstrap.sh's seeding of
@@ -1758,6 +1893,55 @@ check-tests-wired-test:
   script:
     - sh tests/check-tests-wired.test.sh
 
+# behavioural-runner-test (#718) — runs the OFFLINE oracle for the behavioural
+# scenario runner's own logic (scripts/behavioural/: transcript parsing,
+# assertion evaluation, report rendering, the stub MCP server, the scratch
+# fixture) via tests/behavioural-runner.test.sh, and validates every shipped
+# scenario file (a typo found here costs nothing; found after a paid run it
+# wastes the run). It starts NO `claude` session and spends nothing: the real
+# headless runs cost money and are a manual pre-release step documented in
+# docs/behavioural-tests.md, deliberately not a pipeline job. The repository's
+# OWN test file at the repository root, not a vendored artifact, so this runs
+# the working-tree copy; sources tests/lib/mark-ran.sh like every sibling, hence
+# the markers artifacts stanza. Needs Node and the VCS client, both already on
+# `agent-core-ci:1` (the fixture builds a small scratch repository); no token,
+# no network, no secret.
+behavioural-runner-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/behavioural-runner.test.sh
+    - node scripts/behavioural/run.cjs --validate
+
+# measure-start-context-test (#722) — runs the OFFLINE oracle for scripts/measure-start-context.cjs, the
+# start-context measurement of the instruction review (per role: first-call context and the instruction text
+# read before work, before and after the cores), via tests/measure-start-context.test.sh: a hand-built
+# transcript with known token numbers, the baseline walk and its filters, the table join, the scratch trees and
+# the CLI refusals. It starts NO `claude` session, reads none of the real ~/.claude transcripts and spends
+# nothing: the paid headless runs are a manual pre-release step. The repository's OWN test file at the
+# repository root, not a vendored artifact, so this runs the working-tree copy; sources tests/lib/mark-ran.sh
+# like every sibling, hence the markers artifacts stanza. Needs Node only, already on `agent-core-ci:1`; no
+# token, no network, no secret.
+measure-start-context-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/measure-start-context.test.sh
+
 # check-contract-coverage (#329) — the mechanical answer to the defect that
 # Task's own origin caught (Coder, MR !361, during the #326 run): #326 added
 # `tools/pipeline-jobs.cjs` over a genuine new REST-reading path (`GET
@@ -1809,12 +1993,12 @@ check-contract-coverage-test:
     - sh tests/check-contract-coverage.test.sh
 
 # check-ci-params-drift (#340) — the mechanical check, over the REAL working tree, that every
-# .claude/project_params.md §4 "ci-job-facts" entry matches the .gitlab-ci.yml job it names: stage,
+# docs/ci-facts.md "ci-job-facts" entry matches the .gitlab-ci.yml job it names: stage,
 # image, installs, rules, command and (where declared) successSignature, read as DECLARED FIELDS from
 # one fenced JSON block, never inferred from surrounding prose — see scripts/check-ci-params-drift.cjs's
 # own header for the full model and why #331's own prose-scanning predecessor was dropped rather than
 # kept as a fallback. Runs node scripts/check-ci-params-drift.cjs with no flags, which reads
-# .gitlab-ci.yml and .claude/project_params.md from the cwd. Needs Node — already present on
+# .gitlab-ci.yml and docs/ci-facts.md from the cwd. Needs Node — already present on
 # agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only files
 # already in the working tree.
 check-ci-params-drift:
@@ -1832,8 +2016,8 @@ check-ci-params-drift:
 # sibling -test job in this file, modeled directly on check-contract-coverage-test just above. This is
 # the repository's OWN test file, at the repository root, not a vendored artifact — same as its
 # siblings, there is no .claude/ counterpart to prefer, so this job runs the working-tree copy
-# directly, against SYNTHETIC .gitlab-ci.yml/project_params.md fixtures the oracle builds itself under
-# a scratch mktemp -d directory (via --gitlab-ci/--project-params/--repo-root) — never this
+# directly, against SYNTHETIC .gitlab-ci.yml/ci-facts.md fixtures the oracle builds itself under
+# a scratch mktemp -d directory (via --gitlab-ci/--ci-facts/--repo-root) — never this
 # repository's own real files (the check-ci-params-drift job just above is the one that runs the real
 # script against the real tree). Needs Node — already present on agent-core-ci:1, no per-job apk add;
 # no git, no token, no network, no secret.
@@ -1852,11 +2036,11 @@ check-ci-params-drift-test:
 
 # check-script-api-facts-drift (#439) — the mechanical check, over the REAL working tree, that every
 # script under tooling/ or scripts/ reaching this project's own GitLab API on its own (never through the
-# MCP server) has a matching .claude/project_params.md "script-api-facts" entry: execution context
+# MCP server) has a matching docs/script-api.md "script-api-facts" entry: execution context
 # (cross-checked against the file's own #445 Classified marker for a tooling/ entry), endpoints, credential,
 # and why no MCP tool covers it — read as DECLARED FIELDS from one fenced JSON block, never inferred from
 # surrounding prose, same model as check-ci-params-drift just above. Runs node
-# scripts/check-script-api-facts-drift.cjs with no flags, which reads .claude/project_params.md from the
+# scripts/check-script-api-facts-drift.cjs with no flags, which reads docs/script-api.md from the
 # cwd and sweeps tooling/*.sh|*.cjs + scripts/*.sh|*.cjs (root level only) itself. Needs Node — already
 # present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only
 # files already in the working tree.
@@ -1875,8 +2059,8 @@ check-script-api-facts-drift:
 # every sibling -test job in this file, modeled directly on check-ci-params-drift-test just above. This is
 # the repository's OWN test file, at the repository root, not a vendored artifact — same as its siblings,
 # there is no .claude/ counterpart to prefer, so this job runs the working-tree copy directly, against
-# SYNTHETIC project_params.md/tooling//scripts/ fixtures the oracle builds itself under a scratch mktemp -d
-# directory (via --project-params/--repo-root) — never this repository's own real files (the
+# SYNTHETIC script-api.md/tooling//scripts/ fixtures the oracle builds itself under a scratch mktemp -d
+# directory (via --script-api/--repo-root) — never this repository's own real files (the
 # check-script-api-facts-drift job just above is the one that runs the real script against the real tree).
 # Needs Node — already present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no
 # secret.
@@ -1980,6 +2164,80 @@ check-default-output-paths-test:
       - tests/.markers/
   script:
     - sh tests/check-default-output-paths.test.sh
+
+# assemble-cores (#713) — regenerates every assembled role core (core/agents/<role>.md and the Architect's
+# output style core/output-styles/architect.md) from its sources (core/skills/<role>/SKILL.md +
+# scripts/agent-heads/) IN MEMORY and fails when a committed output differs, so a source edit without
+# reassembly cannot reach a release. Needs Node only (already on agent-core-ci:1); reads the working tree,
+# writes nothing.
+assemble-cores:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node scripts/assemble-cores.cjs --check
+
+# assemble-cores-test (#713) — the table-driven oracle for scripts/assemble-cores.cjs, run against
+# scratch copies of the sources; same shape as every sibling -test job.
+assemble-cores-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/assemble-cores.test.sh
+
+# check-core-budget (#714) — a size ceiling for every core this repository ships (the universal core and
+# each role's freshly assembled core): fails when one exceeds its number in scripts/core-budgets.json, so
+# the cores cannot silently regrow. Since #723 the same job also budgets the tools/list payload per role, one
+# tool description and one hook hint/refusal text. Raising a number is an explicit edit in the same MR, except
+# the tool-description limit: it is 2048 because that is where Claude Code truncates a description (the tail is
+# silently lost), so the number is not ours to raise, and it has no named exceptions — an over-long description
+# fails the job and is shortened, never excused. Node only,
+# already on agent-core-ci:1; reads the working tree, writes nothing.
+check-core-budget:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node scripts/check-core-budget.cjs
+
+# check-core-reads (#714) — fails when a core (universal core, any role's assembled core, the Architect
+# payload) instructs a voluntary file read, except lines allowlisted WITH a reason in
+# scripts/core-read-allowlist.json. Node only; reads the working tree, writes nothing.
+check-core-reads:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node scripts/check-core-reads.cjs
+
+# check-core-limits-test (#714) — the table-driven oracle for the two checks above, run against scratch
+# copies of the core sources (over budget, planted read instruction, allowlisted, stale entry); same
+# shape as every sibling -test job.
+check-core-limits-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/check-core-limits.test.sh
 
 # check-hooks-wired — proves that every hook path .claude/settings.json's own
 # "command" strings name actually exists under its OWN anchor's real hooks
@@ -2186,7 +2444,7 @@ revendor-rehearsal:
     - sh .claude/tooling/instructions-drift.sh
     - node .claude/tooling/check-hooks-wired.cjs
 
-# check-task-numbers — the mechanical guard behind core/workflow.md §8's
+# check-task-numbers — the mechanical guard behind docs/instruction-authoring.md's
 # "a vendored instruction file carries no task-number references" rule: runs
 # the REAL guard, scripts/check-task-numbers.sh (never vendored — same
 # tier as scripts/check-ci-params-drift.cjs and scripts/check-contract-
@@ -2385,6 +2643,45 @@ agent-layers-bootstrap-coexistence-test:
   script:
     - bash tests/agent-layers-bootstrap-coexistence.test.sh
 
+# bootstrap-modules-layer-test (agent-core Task #729) — runs the table-driven
+# oracle for the opt-in `stack/modules` layer and bootstrap.sh's own
+# module-lifecycle state check (tests/bootstrap-modules-layer.test.sh) on every
+# merge-request pipeline: the warning's decision table against the real function
+# text, plus three real `bootstrap.sh --tag HEAD` runs against scratch targets.
+# `agent-core-ci:1`, same as agent-layers-bootstrap-coexistence-test — needs
+# only git/bash/node, no network.
+bootstrap-modules-layer-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-modules-layer.test.sh
+
+# bootstrap-docs-layer-test (#740) — runs tests/bootstrap-docs-layer.test.sh on every
+# merge-request pipeline: real `bootstrap.sh --tag HEAD` runs against scratch consumers prove the
+# opt-in `stack/docs` layer vendors its files, wires its PostToolUse hook and its blocking
+# docs-facts-check job, seeds .claude/docs-facts.json once, and removes job and hook on deselect;
+# plus the job's own command red on an empty docs/ and green after init, and check-hooks-wired
+# over a stack-layer hook. `agent-core-ci:1` carries git/bash/node; no network.
+bootstrap-docs-layer-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-docs-layer.test.sh
+
 # agent-layers-ci-extends-test (agent-core Task #655, parent Issue #654) —
 # runs the structural oracle for stack/java/ci/agent-layers-sync.yml's own
 # `extends:` (tests/agent-layers-ci-extends.test.sh) on every merge-request
@@ -2443,9 +2740,32 @@ push-credential-guard-test:
   script:
     - sh tests/push-credential-guard.test.sh
 
+# after-command-hints-test (#698) — runs the table-driven oracle for
+# tooling/hooks/after-command-hints.cjs (tests/after-command-hints.test.sh,
+# added by #698 — the one shared PostToolUse/PostToolUseFailure hint hook:
+# a table of rows, each a hint handed to the agent after a matching call, and
+# nothing at all when no row matches) on every merge-request pipeline, so the
+# oracle actually burns rather than sitting unexecuted — same rationale as
+# its sibling push-credential-guard-test just above, modeled on it directly.
+# The repository's OWN test file at the repository root, not a vendored
+# artifact — it runs the working-tree copy of the hook directly. Needs only
+# Node, already present on `agent-core-ci:1`; no git, no token, no network.
+after-command-hints-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/after-command-hints.test.sh
+
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.9.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.10.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

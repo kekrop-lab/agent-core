@@ -7,7 +7,7 @@
 # as its sibling oracles in this family: at the repository ROOT, outside
 # every vendored layer, driving WORKING TREE copies as real subprocesses —
 # never through any already-running session's own MCP connection
-# (field-notes.md §12).
+# (docs/tooling-authoring.md §3).
 #
 # Scenarios:
 #   1. UNIT LEVEL — call-journal.cjs's own record()/journalFilePath():

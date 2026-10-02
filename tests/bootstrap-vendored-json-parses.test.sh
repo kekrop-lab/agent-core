@@ -187,6 +187,19 @@ if [ "$JSON_COUNT" -eq 0 ]; then
     "found ZERO .json files under $TARGET after a real bootstrap.sh run — a check that can pass by looking at nothing proves nothing"
 fi
 
+# Task #694: the parked-tasks SessionStart hook is wired on exactly the
+# `startup|clear` matcher in its OWN group (after /clear the parked list is
+# gone from context, and an answer may have arrived since startup; `compact`
+# fires mid-task and must stay out).
+WIRED_MATCHER="$(node -e '
+const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const g = ((s.hooks || {}).SessionStart || []).filter((x) => (x.hooks || []).some((h) => String(h.command).includes("parked-tasks.cjs")));
+process.stdout.write(g.length === 1 && g[0].hooks.length === 1 ? String(g[0].matcher) : "NOT-ONE-OWN-GROUP:" + g.length);
+' "$TARGET/.claude/settings.json" 2>&1 || true)"
+if [ "$WIRED_MATCHER" != "startup|clear" ]; then
+  fail "parked-tasks.cjs is wired on SessionStart startup|clear in its own group" "found: $WIRED_MATCHER"
+fi
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""

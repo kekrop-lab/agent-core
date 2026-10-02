@@ -8,7 +8,7 @@
 //
 // PROBLEM. A kekrop-task-report/1 report comment is a Markdown note whose
 // fenced ```json block carries the report GitLab tracker mining consumes.
-// core/task-close.md is explicit that this block holds MACHINE DATA
+// docs/task-report.md is explicit that this block holds MACHINE DATA
 // ONLY — nothing else belongs inside the fence. In practice, an
 // already-finalized report can carry content the schema
 // (`.claude/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`)
@@ -652,7 +652,7 @@
 //
 
 // `started`/`ended` are never read, referenced, or touched by this mode,
-// under any flag, at any point — `core/task-close.md`'s own "no repair path
+// under any flag, at any point — `docs/task-report.md`'s own "no repair path
 // at all" argument (an eyewitness timestamp is not recomputable) stays
 // permanently true, unaffected by anything above.
 //
@@ -806,7 +806,7 @@
 // --key or with a --key outside SCOPED_DECIDED_REMOVE_KEYS, --help).
 //
 // Classified architect-only, Task #547 -- narrowed from agent-facing (Task
-// #445): this is a WRITE-capable report-maintenance tool (task-close.md)
+// #445): this is a WRITE-capable report-maintenance tool
 // and must run only from the Architect's own interactive, main-checkout
 // session, never from a dispatched sub-session's isolated worktree; carries
 // the same architect.pat/agent.pat resolution as the release-checklist

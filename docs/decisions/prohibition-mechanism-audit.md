@@ -2,7 +2,7 @@
 
 Companion decision record for Task #420 (Issue #412's first move). Not tied to one vendored file's own
 structure — it sweeps five surfaces at once (`core/workflow.md`, `core/field-notes.md`,
-`core/task-close.md`, `core/module-lifecycle.md`, every role `core/skills/*/SKILL.md`) against the
+`docs/task-report.md`, `core/module-lifecycle.md`, every role `core/skills/*/SKILL.md`) against the
 mechanism inventory built from `tooling/hooks/*.cjs`, `tooling/mcp-gitlab/policy.cjs` +
 `tooling/mcp-gitlab/tools/*.cjs`, `MCP_GITLAB_PROJECT_ID` pinning, `tooling/instructions-drift.sh`, and
 the gating CI jobs in `.gitlab-ci.yml`. No file under `core/`, `stack/` or `tooling/` was modified to
@@ -86,7 +86,7 @@ Verdict shorthand: **MECH** = mechanism-enforced (mechanism named); **PARTIAL** 
 
 Each of the five surfaces was read **end-to-end, section by section, in the file's own heading order**
 (`grep -nE "^## " <file>` lists that order for `core/workflow.md` and `core/field-notes.md`; the same
-walk was done by hand for `core/task-close.md`, `core/module-lifecycle.md` and each `core/skills/*/SKILL.md`,
+walk was done by hand for `docs/task-report.md`, `core/module-lifecycle.md` and each `core/skills/*/SKILL.md`,
 which carry shorter or numbered-list structure instead of `##` headings throughout). Inside every section,
 every sentence stating a restriction, an exclusivity claim, or an outright ban was extracted as a row
 candidate — using a fixed anchor-term checklist as a **first-pass flag, not the enumeration method itself**:
@@ -133,7 +133,7 @@ claim that no such case could ever exist in a future revision of these files.
 |---|---|---|
 | §1 | Local edits to this vendored file are prohibited | **MECH** — `vendored-file-write-fence.cjs` denies the `Write`/`Edit` before it lands; `instructions-drift` CI job (Part D) is the boundary that catches any edit landing anyway (e.g. via a raw filesystem write outside the harness's own tools). |
 | §2 | Renumber/remove a section of this file — don't | **NONE** — prose convention only. |
-| §2 | "An agent MUST NOT invent [a `module::`] one" | **MECH** — `label_create` (and `work_item_create`'s label-setting) is absent from every execution role's `ROLE_TOOL_MATRIX` entry (Part B); an execution role cannot create *any* label, `module::` included. Not a `module::`-specific check — a blanket one. |
+| §2 | "An agent MUST NOT invent [a `module::`] one" | **MECH** — `label_create` (and `work_item_create`'s label-setting) is absent from every execution role's `ROLE_TOOL_MATRIX` entry (Part B); an execution role cannot create *any* label, `module::` included. Additionally, `label_create` refuses a `module::*` name where the project config declares `"noModules": true`. |
 | §2 | An Issue carries exactly one `issue::` label at a time | **MECH** — `validateStatusTransition`/`ISSUE_GRAPH` + the coupled remove-old/add-new request `status_transition` performs (Part B). |
 | §3 | Every execution role is read-only on the tracker except adding `handoff::done` | **MECH** — `ROLE_TOOL_MATRIX` default-deny (Part B). |
 | §3 | A `status::*` transition not on the table is inadmissible | **MECH** — `TASK_GRAPH`/`validateStatusTransition` (Part B). |
@@ -162,7 +162,7 @@ claim that no such case could ever exist in a future revision of these files.
 | §7 | An opaque `depends-on` reference carries no comma inside a token | **MECH** — `validateDependsOnEntry` requires a non-empty string (shape only, not a comma-count rule per se — but a comma inside the token would simply be swallowed as ordinary string content, not split; the "no comma" instruction is about how a human/agent *writes* the field, not something the validator separately polices). Downgraded to **PARTIAL** — the schema prevents free prose, but does not specifically reject a comma inside one opaque token. |
 | §7 | Follow-up: "no invented label" | **NONE** — `label_add`/`label_create`'s structural-family guard covers `status::`/`issue::`/`kind::`/`repo::`/`blocked`/`handoff::`/`review::`/`qa::`, never `module::` or any other project-defined vocabulary; nothing stops inventing a *new* label name outright at the tool level (label_create only validates the naming *pattern*, e.g. rejecting a structural-family collision, never "is this label actually needed"). |
 | §7 | Who creates a follow-up: the Architect, never the execution role | **MECH** — same as the "creation authority" row above. |
-| §8 | A durable document / vendored instruction file carries no task-number references | **MECH** — `check-task-numbers` CI job (Part E), scoped to `*.md` under `core/`/`stack/`/`tooling/`. |
+| §8 | A durable document / vendored instruction file carries no task-number references | **MECH** — `check-task-numbers` CI job (Part E; the rule itself is now written up in `docs/instruction-authoring.md`), scoped to `*.md` under `core/`/`stack/`/`tooling/`. |
 | §9 | `glab auth login` / `glab config set token` never run from an automated session | **MECH on this repo** — `gitlab-fence.cjs` denies every `glab` call outright (armed here). **Would be PARTIAL/NONE** on a project that vendors `tooling` without adopting the MCP server: `glab-identity.cjs` alone does not distinguish these destructive subcommands from an ordinary read (see Part A). |
 | §9 | Never fall back further than the shared `agent.pat` to the ambient `glab` config | **NONE** — no hook inspects which credential path a role actually used; this is the loader's own written fail-stop discipline. |
 | §10 | (Every hook's own "denies ..." line) | **MECH** — already the text's own correct self-description; cross-checked against Part A above and found accurate in every particular, with the two nuances already called out here (the `git config user.*` retroactive-only catch, and the worktree-scoped carve-out on `worktree-isolation-guard.cjs`). |
@@ -193,7 +193,7 @@ claim that no such case could ever exist in a future revision of these files.
 | §10 | Scope `find` explicitly; never a bare `/` | **MECH** — `bash-host-guard.cjs` (Part A), Windows-only. |
 | §11 | "Never assert the MCP channel is down without having measured it" | **NONE** — a reasoning discipline, not something a hook can check. |
 
-### `core/task-close.md`
+### `docs/task-report.md`
 
 | Section | Prohibition (paraphrased) | Verdict |
 |---|---|---|
@@ -202,7 +202,7 @@ claim that no such case could ever exist in a future revision of these files.
 | Data Principles | Finalizing "REQUIRES an explicit mined-fields answer — never an omitted one" | **MECH** — `report_finalize` refuses an omitted or empty `fields` argument (Part B). |
 | Data Principles | `outcome` only ever alongside `code.commits === 0` | **MECH** — `report_finalize` refuses an `outcome` when `code.commits` is not exactly `0` (Part B). |
 | Worktree Cleanup | "Never `--force`, and never remove a worktree that does not meet BOTH properties" | **NONE** — the two-property check (HEAD landed, tree clean) is Architect judgment over `git worktree list` output, not a script or hook. |
-| Blocked-Label Sweep | The sweep never removes `blocked` on account of an opaque reference; never re-adds it over a deliberate hand-clear | **NONE** — no script performs this sweep mechanically (unlike `tooling/milestone-reconcile.sh` for step 8); it is a manual, two-query Architect procedure with no automated guard against getting the conditional wrong. |
+| Blocked Label at Close | A close never removes `blocked` on account of an opaque reference; never re-adds it over a deliberate hand-clear | **MECH** — `item_close` clears `blocked` only on dependents whose bare-iid dependencies are all closed and which name no opaque reference; `work_item_update` never removes it while an opaque reference is named and re-adds it only for a newly named one. |
 | Parent-Issue Closure Sweep | "Never a full-set label replacement" | **MECH** — no MCP tool in this family exposes a full `labels=` replace at all; every label-mutating tool is add/remove-specific by construction (Part B). |
 
 ### `core/module-lifecycle.md`
@@ -215,7 +215,7 @@ repository's own mechanism inventory is what any consumer adopting the model wou
 |---|---|---|
 | header | Local edits to this vendored file are prohibited | **MECH** — identical mechanism to `workflow.md` §1 (`vendored-file-write-fence.cjs` + `instructions-drift`). |
 | header | Do not renumber/remove a section | **NONE**. |
-| §1 | "An agent MUST NOT invent a `module::*` label" | **MECH** — same blanket mechanism as `workflow.md` §2's identical rule: `label_create` absent from every execution role's `ROLE_TOOL_MATRIX` entry (Part B) — not a `module::`-specific check. |
+| §1 | "An agent MUST NOT invent a `module::*` label" | **MECH** — two mechanisms: `label_create` is absent from every execution role's `ROLE_TOOL_MATRIX` entry (Part B), and `label_create` itself now refuses a `module::*` name when the project config declares `"noModules": true` (this repository does) — a `module::`-specific check. |
 | §3 | "A module with no oracle cannot be frozen" | **NONE** — no script verifies oracle existence before a freeze is declared; the freeze is a recorded Architect decision with no gate checking its own entry criteria. |
 | §3 | "No open Bucket-B item silently survives a freeze" | **NONE** — no script cross-checks the freeze proposal against an open-thread count. |
 | §4 | "A reviewer MUST NOT re-report a finding already present in the module's ledger... while it is Frozen" | **NONE** — no tool cross-checks a new MR thread against a ledger file; this is Reviewer discipline. |
@@ -225,9 +225,8 @@ repository's own mechanism inventory is what any consumer adopting the model wou
 **General observation for this file specifically:** since this repository carries no `module::*` label at
 all (§0 override), essentially none of §1-§5's own machinery (the ledger, the freeze criteria, the
 Bucket A/B closure rule) has *any* mechanical counterpart in this codebase's tooling — the one partial
-exception is the label-creation restriction, which piggybacks on the same blanket "execution role cannot
-create any label" mechanism the taxonomy rule in `workflow.md` §2 already relies on, not a `module::`-aware
-check of its own.
+exception is the label-creation restriction: the blanket "execution role cannot create any label"
+mechanism, plus `label_create`'s own `module::*` refusal where the config declares `"noModules": true`.
 
 ### `core/skills/*/SKILL.md`
 

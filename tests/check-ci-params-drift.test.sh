@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Table-driven oracle for scripts/check-ci-params-drift.cjs — see #340 and
 # its own origin, #331. #331 shipped a same-named predecessor that read
-# .claude/project_params.md §4's own PROSE and classified every `apk add`/
+# docs/ci-facts.md's own PROSE and classified every `apk add`/
 # `alpine:3.20` mention in it as a "live claim" or a "corrective disclaimer"
 # by syntactic heuristics (balanced parens, a negation phrase, a fixed
 # lookback window in its first version). Two rework rounds on MR !372 each
@@ -22,7 +22,7 @@
 # WHAT "STRUCTURALLY IMPOSSIBLE" MEANS HERE, AND HOW THIS FILE PROVES IT.
 # The new checker (scripts/check-ci-params-drift.cjs) has NO prose-reading
 # path at all — it parses exactly one fenced ```ci-job-facts block and
-# nothing else in project_params.md, ever. There is therefore no window to
+# nothing else in ci-facts.md, ever. There is therefore no window to
 # size, no parenthesis to balance, no trigger phrase to negate, and no
 # disclaimer construct to smuggle a second claim inside — none of those
 # concepts exist anywhere in the new model, not "a version that handles
@@ -39,9 +39,9 @@
 # opposed to "not currently unhandled".
 #
 # Every case below drives the REAL script end-to-end via
-# --gitlab-ci/--project-params/--repo-root, against synthetic fixtures
+# --gitlab-ci/--ci-facts/--repo-root, against synthetic fixtures
 # built fresh per case under a scratch WORK_DIR — never this repository's
-# own real .gitlab-ci.yml/.claude/project_params.md (the check-ci-params-
+# own real .gitlab-ci.yml/docs/ci-facts.md (the check-ci-params-
 # drift CI job is the one that runs the real script against the real
 # tree).
 #
@@ -119,14 +119,14 @@ FAIL [$ANC_LABEL]: expected output to NOT contain [$ANC_NEEDLE]
 
 # run_checker <case-dir>
 # Runs the real script against <case-dir>/.gitlab-ci.yml and
-# <case-dir>/project_params.md, with --repo-root <case-dir>. Sets
+# <case-dir>/ci-facts.md, with --repo-root <case-dir>. Sets
 # RUN_RC and RUN_OUT (combined stdout+stderr).
 run_checker() {
   RC_DIR="$1"
   RUN_RC=0
   RUN_OUT="$(node "$SCRIPT" \
     --gitlab-ci "$RC_DIR/.gitlab-ci.yml" \
-    --project-params "$RC_DIR/project_params.md" \
+    --ci-facts "$RC_DIR/ci-facts.md" \
     --repo-root "$RC_DIR" 2>&1)" || RUN_RC=$?
 }
 
@@ -151,7 +151,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ## 4. Quality gate commands
 
 Some ordinary prose that is never read by the checker.
@@ -203,7 +203,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -243,7 +243,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -293,7 +293,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -334,7 +334,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -372,7 +372,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -414,7 +414,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -470,7 +470,7 @@ default-job:
   script:
     - echo default
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   { "job": "tag-job", "stage": "publish", "image": "alpine:3.20", "installs": [], "rules": "tag", "command": ["echo tag"], "successSignature": null },
@@ -505,7 +505,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -546,7 +546,7 @@ loop-job:
         sh "$t"
       done
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -582,7 +582,7 @@ loop-job:
         sh "$t"
       done
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -624,7 +624,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -660,7 +660,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -693,7 +693,7 @@ node-job:
   script:
     - node scripts/foo.cjs
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   {
@@ -733,7 +733,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   { "job": "sample-job", "stage": "verify", "image": "agent-core-ci:1", "installs": [], "rules": "mr", "command": ["sh tests/sample.test.sh"], "successSignature": null },
@@ -759,7 +759,7 @@ sample-job:
   script:
     - sh tests/sample.test.sh
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 [
   { "job": "sample-job", "stage": "verify", "image": "agent-core-ci:1", "rules": "mr", "command": ["sh tests/sample.test.sh"], "successSignature": null }
@@ -787,7 +787,7 @@ sample-job:
   script:
     - echo hi
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 Just prose. No fenced block of any kind here.
 EOF
 run_checker "$CASE_DIR"
@@ -806,7 +806,7 @@ sample-job:
   script:
     - echo hi
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 []
 ```
@@ -831,7 +831,7 @@ sample-job:
   script:
     - echo hi
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 ```ci-job-facts
 { this is not valid JSON
 ```
@@ -869,7 +869,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 (corrected per #328 rework round 1: this bullet previously and incorrectly claimed `apk add --no-cache nodejs` on a bare `alpine:3.20` base — the job's own body never ran that, and every sibling bullet/comment that cites "the same way `mine-severity-test` already does" was quoting this same wrong claim, needed since a prior rework round, filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler filler)
 
 ```ci-job-facts
@@ -910,7 +910,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 (corrected per #328 rework round 1: this bullet previously and incorrectly claimed apk add --no-cache curl on a bare alpine:3.20 base — the job's own body never ran that, and this job ALSO genuinely runs apk add --no-cache curl right now, unclosed paren never lets this sentence end
 
 ```ci-job-facts
@@ -952,7 +952,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 It is not accurate to claim there is no per-job apk add anywhere in this
 document's own history — several jobs used to run one before being fixed.
 
@@ -994,7 +994,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 (corrected per #328: this bullet previously claimed `apk add --no-cache curl` on a bare alpine:3.20 base — the job's own body never ran that; also note `apk add --no-cache wget` is used instead now, a genuinely live fact hiding in this same parenthetical)
 
 ```ci-job-facts
@@ -1037,7 +1037,7 @@ cat > "$CASE_DIR/tests/sample.test.sh" <<'EOF'
 #!/bin/sh
 echo "OK: sample.test.sh cases passed"
 EOF
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/ci-facts.md" <<'EOF'
 (corrected per #328 rework round 1: this bullet previously and incorrectly claimed apk add --no-cache nodejs on a bare alpine:3.20 base — the job's own body never ran that (unclosed paren on purpose, also apk add --no-cache wget is not real either
 
 It is not accurate to claim there is no per-job apk add in this project's own history.

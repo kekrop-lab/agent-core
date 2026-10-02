@@ -28,7 +28,7 @@
 # already uses) drives the REAL `item_close` handler against an injected
 # report note reproducing #509's exact shape, then again once repaired.
 # Invoked directly under `node`/`sh`, never through the harness's own MCP
-# tool dispatch (.claude/field-notes.md §12 — a live MCP server process
+# tool dispatch (docs/tooling-authoring.md §3 — a live MCP server process
 # caches its tool modules at startup, so exercising the CHANGE this way
 # would silently prove nothing about code edited after that process last
 # started).
@@ -82,7 +82,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way every sibling oracle's own runner
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'

@@ -261,6 +261,25 @@ function formatCheckedAt(checkedAt) {
   return checkedAt;
 }
 
+// Rule-hit journal (#719): one line per firing, fail-safe — a journal failure
+// (or a missing module) never changes this hook's output.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'version-check', rule: 'version-check:' + rule, kind: 'hint', payload });
+    }
+  } catch {
+    // never let journaling affect the output
+  }
+}
+
 /**
  * Emits the warning on both SessionStart channels. `cachedCheckedAt` is null
  * for a live answer (no cache marker in the message) or the cache's own
@@ -274,6 +293,7 @@ function emitWarning(pinnedTag, latest, cachedCheckedAt) {
   const message =
     `WARN agent-core: pinned ${pinnedTag}, latest ${latest}${cachedSuffix} — run /sync-instructions, ` +
     `or press the manual sync-instructions CI job`;
+  recordRuleHit('pin-behind-latest');
   process.stdout.write(
     JSON.stringify({
       systemMessage: message,

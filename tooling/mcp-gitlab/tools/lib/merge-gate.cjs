@@ -58,6 +58,7 @@ const { fetchAllPages, countUnresolvedDiscussions, checkClosingKeywordsInCommits
 const { checkClosingKeywords } = require('./closing-keywords.cjs');
 const policy = require('../../policy.cjs');
 const pipelinePoll = require('./pipeline-poll.cjs');
+const docFirst = require('./doc-first-gate.cjs');
 
 const SHA_RE = /^[0-9a-f]{40}$/i;
 
@@ -229,6 +230,141 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
       pollCount: waited.pollCount,
       webUrl: waited.webUrl,
     },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// leg: executed test count (#662, child of Issue #661) — the MR head
+// pipeline vs. the target branch's latest SUCCESSFUL pipeline, both read off
+// GitLab's own pipeline `test_report_summary` (`total.count`). A green
+// pipeline proves the tests that ran passed, never that the tests which
+// should have run did run: a changed discovery pattern, a moved directory or
+// a skipped module can make tests silently vanish while every role reports
+// green.
+//
+// OUTCOMES, never collapsed:
+//   * measured, MR count >= target count             -> pass, both counts stated
+//   * measured, MR count <  target count, declared   -> pass, both counts + the declared reason
+//   * measured, MR count <  target count, undeclared -> FAIL, rule "test-count"
+//   * either side not measurable                     -> "not-applicable" (never
+//     a silent pass, never a block), the reason naming exactly which side/why
+//
+// "Not measurable" is deliberately broad, because this leg must be
+// non-breaking by construction for a project that emits no JUnit report at
+// all (this repository's own shell tests, a stack/java consumer that has not
+// enabled the optional `reports: junit:` hook): head pipeline missing or not
+// yet green, the summary request failing (404 / expired report), a summary
+// without an integer `total.count`, a count of 0 (GitLab answers 0, never an
+// error, when no report was uploaded — "no report" and "zero tests" are
+// indistinguishable on this endpoint, so 0 is treated as "no report"), no
+// successful pipeline on the target branch yet.
+// ---------------------------------------------------------------------------
+
+/**
+ * The ONE machine-matchable declaration spelling: a line of the MR
+ * description starting with `Tests-removed:` followed by a non-empty reason.
+ * Case-insensitive on the key, one line, never inferred from prose.
+ */
+const TEST_COUNT_DECLARATION_RE = /^[ \t]*Tests-removed:[ \t]*(\S.*?)[ \t]*$/im;
+
+/** Returns the declared reason (trimmed) from an MR description, or null when none is declared. */
+function parseTestRemovalDeclaration(description) {
+  if (typeof description !== 'string') return null;
+  const m = TEST_COUNT_DECLARATION_RE.exec(description.replace(/\r\n/g, '\n'));
+  return m ? m[1] : null;
+}
+
+function notMeasurable(reason, extra) {
+  return notApplicable('test-count', `test count not measurable: ${reason}`, Object.assign({ measurable: false }, extra || {}));
+}
+
+/** Reads one pipeline's total executed test count. Resolves `{count}` (a positive integer) or `{reason}` (why it is not measurable) — never throws on an HTTP error. */
+async function readTestCount(client, projectId, pipelineId, what) {
+  let summary;
+  try {
+    const res = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}/test_report_summary`),
+    });
+    summary = res.json;
+  } catch (err) {
+    return { reason: `${what} pipeline #${pipelineId}'s test_report_summary could not be read (${err.message})` };
+  }
+  const total = summary && typeof summary === 'object' ? summary.total : null;
+  const count = total && typeof total === 'object' ? total.count : undefined;
+  if (!Number.isInteger(count) || count < 0) {
+    return { reason: `${what} pipeline #${pipelineId}'s test_report_summary carries no integer total.count (got ${JSON.stringify(count)})` };
+  }
+  if (count === 0) {
+    return { reason: `${what} pipeline #${pipelineId} reports 0 tests — no JUnit test report was uploaded, or it has expired` };
+  }
+  return { count };
+}
+
+/**
+ * `pipeline` is the MR's head pipeline `{id, status}` — `status` must be the
+ * CURRENT one (mr_merge passes the status its own wait just observed, never
+ * the possibly stale value from the first MR read). A pipeline that is not
+ * yet "success" has no final report, so it is "not measurable", never compared.
+ */
+async function evaluateTestCountLeg({ client, projectId, mr, pipeline, mrIid }) {
+  if (!pipeline || typeof pipeline !== 'object' || !pipeline.id) {
+    return notMeasurable(`MR !${mrIid} has no head pipeline reported`);
+  }
+  if (pipeline.status !== 'success') {
+    return notMeasurable(
+      `MR !${mrIid}'s head pipeline #${pipeline.id} is "${pipeline.status}", not "success" — its test report is not final`,
+      { mrPipelineId: pipeline.id },
+    );
+  }
+  const mine = await readTestCount(client, projectId, pipeline.id, 'MR head');
+  if (mine.reason) return notMeasurable(mine.reason, { mrPipelineId: pipeline.id });
+
+  const targetBranch = mr && typeof mr.target_branch === 'string' ? mr.target_branch : '';
+  if (targetBranch === '') {
+    return notMeasurable(`MR !${mrIid} reports no target_branch`, { mrTestCount: mine.count, mrPipelineId: pipeline.id });
+  }
+  let targetPipelines;
+  try {
+    const res = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, '/pipelines'),
+      query: { ref: targetBranch, status: 'success', per_page: 1 },
+    });
+    targetPipelines = res.json;
+  } catch (err) {
+    return notMeasurable(
+      `the latest pipeline on target branch "${targetBranch}" could not be listed (${err.message})`,
+      { mrTestCount: mine.count, mrPipelineId: pipeline.id },
+    );
+  }
+  if (!Array.isArray(targetPipelines) || targetPipelines.length === 0 || !targetPipelines[0] || !targetPipelines[0].id) {
+    return notMeasurable(
+      `target branch "${targetBranch}" has no successful pipeline to compare against`,
+      { mrTestCount: mine.count, mrPipelineId: pipeline.id },
+    );
+  }
+  const targetPipelineId = targetPipelines[0].id;
+  const theirs = await readTestCount(client, projectId, targetPipelineId, `target branch "${targetBranch}"`);
+  if (theirs.reason) {
+    return notMeasurable(theirs.reason, { mrTestCount: mine.count, mrPipelineId: pipeline.id, targetPipelineId });
+  }
+
+  const counts = {
+    mrTestCount: mine.count, targetTestCount: theirs.count, mrPipelineId: pipeline.id, targetPipelineId, targetBranch,
+  };
+  if (mine.count >= theirs.count) return ok('test-count', counts);
+
+  const declaredReason = parseTestRemovalDeclaration(mr && mr.description);
+  if (declaredReason !== null) return ok('test-count', Object.assign({ declaredReason }, counts));
+
+  return fail(
+    'test-count',
+    `MR !${mrIid}'s head pipeline #${pipeline.id} executed ${mine.count} test(s), fewer than the ${theirs.count} the latest ` +
+      `successful pipeline #${targetPipelineId} on "${targetBranch}" executed — tests may have silently stopped running. ` +
+      'If the removal is deliberate, declare it with one line in the MR description: "Tests-removed: <reason>"; ' +
+      'otherwise find out why they vanished.',
+    counts,
   );
 }
 
@@ -469,7 +605,7 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
       return fail(
         'barrier-running',
         `MR !${mrIid}'s declared barrier job(s) ${running.map((r) => JSON.stringify(r.name)).join(', ')} are still ` +
-          `running on pipeline #${pipeline.id} — not a failure, just not finished yet.`,
+          `running on pipeline #${pipeline.id} — not a failure, just not finished yet; call mr_merge again once they finish.`,
         { pipelineId: pipeline.id, running },
       );
     }
@@ -702,6 +838,96 @@ async function evaluateClosingKeywordLeg({ client, basePath, mr, mrIid }) {
 }
 
 // ---------------------------------------------------------------------------
+// leg: the source branch must still carry the target branch's CURRENT tip
+// (agent-core Task #693, child of Issue #687). A green pipeline attests to
+// the tree it ran on, not to the tree that results once the target has moved
+// past it — two branches can each be green and merge cleanly while the
+// COMBINATION never built. On GitLab CE (no merged-results pipelines / merge
+// trains) nothing else enforces this, and it cannot be a CI job (a job
+// attests when it ran and is stale the instant a later merge lands), so it
+// is checked here, at merge time, by the merging role. A consumer on a host
+// that DOES offer merged-results pipelines has no config switch to skip this
+// leg today (the project-config shape carries no such key; none is invented
+// here) — the leg stays correct there too, since a branch that already
+// carries the tip simply passes.
+//
+// Mechanics (shapes measured live, never guessed): GET
+// .../repository/branches/<target> -> `commit.id` is the target's current
+// tip; GET .../repository/compare?from=<source head>&to=<tip> -> `commits` is
+// what the tip has that the source head lacks (oldest-first; EMPTY means the
+// tip is an ancestor of the source head). Only emptiness is read, so a
+// truncated list cannot flip the verdict. Any API failure or unexpected
+// shape REFUSES — never a silent pass: an unverifiable currency claim is
+// exactly the hole this leg exists to close. Read-only, so it is safe in
+// mr_merge_checks's dry run; mr_merge runs it BEFORE the barrier leg (which
+// plays an expensive CI job) and long before un-drafting/merging.
+// ---------------------------------------------------------------------------
+
+async function evaluateBranchCurrencyLeg({ client, projectId, mr, mrIid }) {
+  const target = mr.target_branch;
+  const headSha = mr.sha;
+  if (typeof target !== 'string' || target === '') {
+    return fail('branch-currency', `MR !${mrIid} reports no "target_branch" — cannot check the source branch carries its tip.`);
+  }
+  if (typeof headSha !== 'string' || !SHA_RE.test(headSha)) {
+    // Not a silent pass: the separate `sha` leg refuses this very MR on the
+    // same defect in BOTH callers, so nothing can merge; reported
+    // not-applicable here only so that leg keeps its own rule name.
+    return notApplicable(
+      'branch-currency',
+      `MR !${mrIid}'s own "sha" is missing or not a full 40-character sha (${JSON.stringify(headSha)}) — the "sha" leg ` +
+        'refuses this MR on its own; currency cannot be checked without it.',
+    );
+  }
+  let tipSha;
+  try {
+    const res = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, `/repository/branches/${encodeURIComponent(target)}`),
+    });
+    tipSha = res.json && res.json.commit && res.json.commit.id;
+  } catch (err) {
+    return fail('branch-currency', `could not read the current tip of target branch "${target}" for MR !${mrIid}: ${err.message}`);
+  }
+  if (typeof tipSha !== 'string' || !SHA_RE.test(tipSha)) {
+    return fail(
+      'branch-currency',
+      `target branch "${target}" reported no usable tip commit id (${JSON.stringify(tipSha)}) — refusing rather than assuming the branch is current.`,
+    );
+  }
+  let commits;
+  try {
+    const res = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, '/repository/compare'),
+      query: { from: headSha, to: tipSha },
+    });
+    commits = res.json && res.json.commits;
+  } catch (err) {
+    return fail(
+      'branch-currency',
+      `could not compare MR !${mrIid}'s head ${headSha} against the tip ${tipSha} of "${target}": ${err.message}`,
+    );
+  }
+  if (!Array.isArray(commits)) {
+    return fail(
+      'branch-currency',
+      `repository/compare returned no "commits" array for ${headSha}..${tipSha} — refusing rather than assuming the branch is current.`,
+    );
+  }
+  if (commits.length > 0) {
+    return fail(
+      'branch-currency',
+      `MR !${mrIid}'s source head ${headSha} does not contain the current tip ${tipSha} of "${target}" ` +
+        '(the target has commits the branch lacks) — a green pipeline on this branch does not attest to the tree that would result. ' +
+        `Merge "${target}" into the source branch, wait for the new pipeline, then call mr_merge again.`,
+      { sourceHeadSha: headSha, targetTipSha: tipSha, targetBranch: target },
+    );
+  }
+  return ok('branch-currency', { sourceHeadSha: headSha, targetTipSha: tipSha });
+}
+
+// ---------------------------------------------------------------------------
 // leg: explicit full 40-character sha, read from the MR itself
 // ---------------------------------------------------------------------------
 
@@ -725,10 +951,16 @@ module.exports = {
   evaluatePipelineExistsLeg,
   evaluatePipelineStatusLeg,
   evaluatePipelineStatusLegWait,
+  TEST_COUNT_DECLARATION_RE,
+  parseTestRemovalDeclaration,
+  evaluateTestCountLeg,
   evaluateBarrierLeg,
   evaluateApprovalLeg,
   evaluateNotApplicableDiffLeg,
   evaluateUnresolvedThreadsLeg,
   evaluateClosingKeywordLeg,
   evaluateShaLeg,
+  evaluateBranchCurrencyLeg,
+  // Doc-first legs (Task #749): all six legs in one call, see doc-first-gate.cjs's own header.
+  evaluateDocFirstLegs: docFirst.evaluateDocFirstLegs,
 };

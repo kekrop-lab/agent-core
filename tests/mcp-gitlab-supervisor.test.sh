@@ -6,7 +6,7 @@
 # `node server.cjs` directly. Same shape and spirit as
 # tests/mcp-gitlab-server.test.sh: at the repository ROOT, outside every
 # vendored layer, driving the WORKING TREE copy of `supervisor.cjs` as a
-# real subprocess — field-notes.md §12's own reason this has to be a fresh
+# real subprocess — docs/tooling-authoring.md §3's own reason this has to be a fresh
 # subprocess rather than a call through any already-running session's MCP
 # connection ("build the oracle to invoke the wrapper ... directly as
 # subprocesses").

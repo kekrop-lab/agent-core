@@ -83,11 +83,11 @@ separated" below)
 | Script | Evidence |
 |---|---|
 | `git-credential-agent.sh` | Every role's own documented push recipe (`AGENTS.md`-vendored agent-def "Push credential" step, every role identically). |
-| `merge-gate-legs.sh` | Release-checklist step 2's mechanical re-check (`core/workflow.md` §12); kept over the narrower `project_settings_get` MCP tool per #435 for the leg-by-leg ENFORCED/DISCIPLINE-ONLY classification, `--accept-discipline` reconciliation and CI-wireable exit code no MCP tool performs — leg 3's own raw branch-protection read gained an MCP counterpart since, `protected_branches_list` (#430), which this script's own header now cites; `architect.pat`/`agent.pat` local-slash-command resolution (own header, "Credentials"). |
-| `milestone-reconcile.sh`, `milestone-reconcile-adoption.sh` | Release-checklist steps 7/8 (`core/workflow.md` §12, `core/task-close.md`); same `architect.pat`/`agent.pat` resolution, explicitly named "the local slash-command path" in both headers. |
+| `merge-gate-legs.sh` | The release plan's `merge-gate-settings` mechanical re-check (`core/workflow.md` §12); kept over the narrower `project_settings_get` MCP tool per #435 for the leg-by-leg ENFORCED/DISCIPLINE-ONLY classification, `--accept-discipline` reconciliation and CI-wireable exit code no MCP tool performs — leg 3's own raw branch-protection read gained an MCP counterpart since, `protected_branches_list` (#430), which this script's own header now cites; `architect.pat`/`agent.pat` local-slash-command resolution (own header, "Credentials"). |
+| `milestone-reconcile.sh`, `milestone-reconcile-adoption.sh` | The release plan's `milestone-reconciled` and `adoption-notes` steps (`core/workflow.md` §12, `docs/task-report.md`); same `architect.pat`/`agent.pat` resolution, explicitly named "the local slash-command path" in both headers. |
 | `milestone-reconcile-outcome.cjs`, `milestone-reconcile-adoption-outcome.cjs` | Pure logic siblings of the two scripts above — never invoked standalone with GitLab access, always fed data the `.sh` sibling already fetched. Travel with their `.sh` sibling. |
 | `check-status-transitions.cjs` | The Architect's own mechanical check for `core/workflow.md` §3's status-transition table; pure local JSON tool (caller fetches `resource_label_events`, script reports); not wired into any CI job. |
-| `mine-severity.cjs`, `mine-dispatch-tokens.cjs`, `report-schema-normalize.cjs` | Architect's own report-mining/maintenance tools (`core/task-close.md`); pure local JSON processors; `report-schema-normalize.cjs` carries the same `architect.pat`/`agent.pat` resolution as the release-checklist scripts above. |
+| `mine-severity.cjs`, `mine-dispatch-tokens.cjs`, `report-schema-normalize.cjs` | Architect's own report-mining/maintenance tools (`docs/task-report.md`); pure local JSON processors; `report-schema-normalize.cjs` carries the same `architect.pat`/`agent.pat` resolution as the release-checklist scripts above. |
 
 ### Vendoring engine (neither bucket in the ordinary sense — the machinery the two entry points above run on top of; deliberately excluded from this split, same treatment #437 already gives `sync-instructions.sh`)
 
@@ -303,14 +303,14 @@ path it was meant to police — worse than no check at all, since it would read 
 exist. This is not a one-off surprise: it is the same shape of finding this hook family has already hit
 twice before, for the identical underlying reason — `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_SESSION_ID`
 were BOTH tried and disproven for a DIFFERENT guard (the `checkout`/`switch`/`stash`/`reset`-denying hook,
-withdrawn for exactly this reason — see `.claude/field-notes.md` §7's own account). No environment
+withdrawn for exactly this reason — see `docs/decisions/field-notes.md` §7's account). No environment
 variable, and no `PreToolUse` payload field, has ever been found to distinguish a dispatched sub-session
 from the Architect's own interactive one. Identity is simply not a signal this harness exposes to a hook.
 
 **What was chosen instead, and why it holds.** The signal that DOES hold is about LOCATION, not identity.
 `project_params.md` §3 sets this project's own isolation mode to `always`: every dispatch, solo or
 concurrent, gets its own linked git worktree under `.claude/worktrees/<name>/`, while the Architect's own
-interactive session runs in the main checkout. `.claude/field-notes.md` §7 already establishes,
+interactive session runs in the main checkout. `docs/tooling-authoring.md` §1 already establishes,
 independently of this Task, that a dispatched sub-session's own hooks execute with `CLAUDE_PROJECT_DIR`
 PINNED to the main checkout (never the worktree) while the Bash tool call's own `cwd` is the worktree.
 `path.relative(<projectDir>/.claude/worktrees, cwd)` therefore correctly classifies the main-checkout
@@ -334,7 +334,7 @@ hole in its own threat model — a guard that reads as complete when it is parti
 (`CLASSIFIED_MARKER_RE`, `ARCHITECT_ONLY_BUCKET`, `isInsideWorktreesTree()`, a dedicated deny message);
 the five files above had their own header markers narrowed from `agent-facing` to `architect-only`, Task
 #547 cited as the classification's new provenance; `scripts/check-script-api-facts-drift.cjs`'s own
-`MARKER_CONTEXTS`/`CLASSIFIED_RE` and `.claude/project_params.md`'s own `script-api-facts` declarations
+`MARKER_CONTEXTS`/`CLASSIFIED_RE` and `docs/script-api.md` declarations
 for the same five files were updated in the same commit so the cross-check between the header and the
 declaration keeps agreeing. `tests/script-allowlist-guard.test.sh` gained a dedicated case group proving
 the DENY fires for a worktree cwd and the ALLOW still holds for the main-checkout root, a plain

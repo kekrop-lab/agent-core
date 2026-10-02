@@ -178,7 +178,7 @@
 #      closing (state_event: close) together, adding none. Issue arm: adding
 #      issue::resolved AND removing the prior issue::* classifier AND
 #      closing, together — a genuinely different, addition-based terminal
-#      step (task-close.md's Parent-Issue Closure Sweep), not the same
+#      step (the former close procedure's Parent-Issue Closure Sweep), not the same
 #      operation as the Task arm. Also: refused on an already-closed Task
 #      and on an Issue already carrying issue::resolved (nothing mutated
 #      either way).
@@ -261,7 +261,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way every sibling oracle's own runner
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -608,7 +608,7 @@ items.get(63).labels = new Set(['kind::chore', 'repo::agent-core']); // item_clo
 seed(64, 'Task', 'item_reopen: still open', ['kind::chore', 'status::impl', 'repo::agent-core'], dependsOnDescription([]));
 
 // item_close/item_reopen Issue arm fixtures (#270 rework r1, Architect scope
-// extension — task-close.md's "Parent-Issue Closure Sweep"): an Issue's own
+// extension — the former close procedure's "Parent-Issue Closure Sweep"): an Issue's own
 // terminal label, issue::resolved, is REACHED and KEPT (never removed) at
 // close, unlike a Task's removal-only terminal step — these fixtures prove
 // that distinct shape end-to-end, not merely that policy.cjs's graph agrees
@@ -624,9 +624,9 @@ seed(65, 'Issue', 'item_close: Issue already resolved (terminal, no legal edge)'
 seed(68, 'Task', 'item_close: handoff::done sweep (#302 gap 2)', ['kind::chore', 'status::review', 'repo::agent-core', 'handoff::done'], dependsOnDescription([]));
 
 // item_close Parent-Issue Closure Sweep fixtures (#468): the DETECTION half
-// task-close.md's own procedure used to leave to the Architect's memory,
+// the former close procedure's own procedure used to leave to the Architect's memory,
 // now performed by item_close itself when the closed item is a Task. Three
-// cases, matching task-close.md's own three outcomes exactly:
+// cases, matching the former close procedure's own three outcomes exactly:
 //   - no parent — covered by reusing fixture #60 above (its own assertion
 //     below checks the result carries no "parent" key at all).
 //   - parent still has another open child — fixtures 110-112.
@@ -1747,7 +1747,11 @@ async function main() {
   if (q2pStep4Result.spentTime.windows && q2pStep4Result.spentTime.windows.length === 2) {
     const [w1, w2] = q2pStep4Result.spentTime.windows;
     assertEq('q2p-step4-seq1-first', w1.seq, 1);
-    assertTrue('q2p-step4-seq1-unconfirmed', w1.unconfirmed === true && w1.attempted === false, JSON.stringify(w1));
+    // Task #674: the park-resume's round-boundary close stamps `autoClosed`,
+    // and an autoClosed window is skipped as late-closed BEFORE the
+    // label-event reconciliation is ever reached — still never re-billed,
+    // which is what this case pins (exactly the late-closed skip).
+    assertTrue('q2p-step4-seq1-late-closed-skipped', w1.lateClosed === true && w1.unconfirmed !== true && w1.attempted === false, JSON.stringify(w1));
     assertEq('q2p-step4-seq2-second', w2.seq, 2);
     assertTrue('q2p-step4-seq2-logged', w2.logged === true && w2.attempted === true, JSON.stringify(w2));
   }
@@ -2371,7 +2375,7 @@ async function main() {
   assertTrue('item-close-status-label-gone', !items.get(60).labels.has('status::impl'), Array.from(items.get(60).labels).join(','));
   // Parent-Issue Closure Sweep, no-parent case (#468): fixture #60 has no
   // parent at all — the result must carry NO "parent" key, not a "parent:
-  // null" that a caller would have to learn to ignore (task-close.md's own
+  // null" that a caller would have to learn to ignore (the former close procedure's own
   // words: "means this step does nothing — silently").
   assertTrue(
     'item-close-no-parent-no-noise',

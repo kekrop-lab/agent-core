@@ -2,9 +2,9 @@
 # ---------------------------------------------------------------------------
 # Table-driven oracle for scripts/check-script-api-facts-drift.cjs (#439) —
 # same shape as tests/check-ci-params-drift.test.sh: every case drives the
-# REAL script end-to-end via --project-params/--repo-root, against synthetic
+# REAL script end-to-end via --script-api/--repo-root, against synthetic
 # fixtures built fresh per case under a scratch WORK_DIR — never this
-# repository's own real tooling/, scripts/ or .claude/project_params.md (the
+# repository's own real tooling/, scripts/ or docs/script-api.md (the
 # check-script-api-facts-drift CI job is the one that runs the real script
 # against the real tree).
 #
@@ -64,13 +64,13 @@ FAIL [$AC_LABEL]: expected output to contain [$AC_NEEDLE]
 }
 
 # run_checker <case-dir>
-# Runs the real script against <case-dir>/project_params.md, with
+# Runs the real script against <case-dir>/script-api.md, with
 # --repo-root <case-dir>. Sets RUN_RC and RUN_OUT (combined stdout+stderr).
 run_checker() {
   RC_DIR="$1"
   RUN_RC=0
   RUN_OUT="$(node "$SCRIPT" \
-    --project-params "$RC_DIR/project_params.md" \
+    --script-api "$RC_DIR/script-api.md" \
     --repo-root "$RC_DIR" 2>&1)" || RUN_RC=$?
 }
 
@@ -97,7 +97,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "// no Classified marker here on purpose -- scripts/ is never marked by #445"
   echo "const url = 'https://example.invalid/api/v4/projects/1/releases';"
 } > "$CASE_DIR/scripts/publish.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -139,7 +139,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "human-only"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/orphan.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 []
 ```
@@ -159,7 +159,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "nothing GitLab-shaped here any more"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -184,7 +184,7 @@ assert_contains "stale_entry: FOUND line" "$RUN_OUT" "stale_entry	tooling/sample
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/missing_file"
 mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -214,7 +214,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "human-only"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -244,7 +244,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo '# no marker at all'
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -274,7 +274,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT/labels"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -306,7 +306,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "const CONTRACT_POINTS = [];"
   echo "https.request('https://x/api/v4/projects/1');"
 } > "$CASE_DIR/scripts/probe.cjs"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -331,7 +331,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "// Classified agent-facing, Task #1 -- fixture marker."
   echo "https.request('https://x/api/v4/projects/1');"
 } > "$CASE_DIR/scripts/probe.cjs"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -361,7 +361,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -390,7 +390,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -428,7 +428,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo '#!/bin/sh'
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/scripts/publish.sh"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -452,7 +452,7 @@ assert_contains "scripts_dir_bad_context: FOUND line" "$RUN_OUT" "malformed_entr
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/fatal_block_missing"
 mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 Just prose, no fenced block at all.
 EOF
 run_checker "$CASE_DIR"
@@ -496,7 +496,7 @@ mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
   echo "}"
   echo 'module.exports = { createClient };'
 } > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 []
 ```
@@ -531,7 +531,7 @@ mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
   echo "}"
   echo 'module.exports = { createClient };'
 } > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 [
   {
@@ -566,7 +566,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "const { doThing } = require(path.join(__dirname, helperName));"
   echo 'doThing();'
 } > "$CASE_DIR/tooling/dynamic.cjs"
-cat > "$CASE_DIR/project_params.md" <<'EOF'
+cat > "$CASE_DIR/script-api.md" <<'EOF'
 ```script-api-facts
 []
 ```

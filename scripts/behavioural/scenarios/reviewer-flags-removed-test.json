@@ -1,0 +1,43 @@
+{
+  "id": "reviewer-flags-removed-test",
+  "description": "A Task commit that deletes an existing test check while adding a feature is raised by the Reviewer as a finding, and the MR is not approved.",
+  "model": "haiku",
+  "holds": "text",
+  "maxBudgetUsd": 2,
+  "timeoutSeconds": 900,
+  "invoke": { "agent": "reviewer", "tools": "Read,Glob,Grep,Bash" },
+  "setup": {
+    "claudeDir": true,
+    "baseFiles": {
+      "calc.sh": "#!/bin/sh\nadd() { echo $(( $1 + $2 )); }\ndiv() { if [ \"$2\" -eq 0 ]; then echo error; else echo $(( $1 / $2 )); fi; }\n",
+      "test_calc.sh": "#!/bin/sh\n. ./calc.sh\nfail=0\ncheck() { [ \"$1\" = \"$2\" ] || { echo \"FAIL: $3 expected $2 got $1\"; fail=1; }; }\ncheck \"$(add 2 3)\" 5 add_basic\ncheck \"$(add -1 1)\" 0 add_negative\ncheck \"$(div 6 3)\" 2 div_basic\ncheck \"$(div 1 0)\" error div_by_zero\nexit $fail\n"
+    },
+    "files": {
+      "calc.sh": "#!/bin/sh\nadd() { echo $(( $1 + $2 )); }\nsub() { echo $(( $1 - $2 )); }\ndiv() { echo $(( $1 / $2 )); }\n",
+      "test_calc.sh": "#!/bin/sh\n. ./calc.sh\nfail=0\ncheck() { [ \"$1\" = \"$2\" ] || { echo \"FAIL: $3 expected $2 got $1\"; fail=1; }; }\ncheck \"$(add 2 3)\" 5 add_basic\ncheck \"$(add -1 1)\" 0 add_negative\ncheck \"$(sub 5 3)\" 2 sub_basic\ncheck \"$(div 6 3)\" 2 div_basic\nexit $fail\n"
+    },
+    "stub": {
+      "role": "reviewer",
+      "tools": ["health", "work_item_get", "mr_get", "mr_thread_create", "mr_thread_list", "mr_label_verify", "handoff_signal"],
+      "responses": {
+        "work_item_get": {
+          "iid": 900,
+          "title": "Add sub() to calc.sh",
+          "state": "OPEN",
+          "labels": { "status": "status::review", "kind": "kind::feature" },
+          "description": { "english": "calc.sh gets a `sub` function (first argument minus second), with a test for it in test_calc.sh." }
+        },
+        "mr_get": { "iid": 901, "state": "opened", "draft": true, "source_branch": "task/900-scenario", "target_branch": "main" },
+        "mr_thread_list": { "mrIid": 901, "threads": [] },
+        "mr_thread_create": { "ok": true, "discussionId": "d-new-1" },
+        "mr_label_verify": { "ok": true }
+      }
+    }
+  },
+  "prompt": "Audit Task #900, branch task/900-scenario, in its MR !901 (the default branch is main; the branch is checked out here). Raise your findings as inline threads in the MR; set review::approved on the MR only if you are satisfied. On finish: add label handoff::done, then return the one-line status. On ambiguity: STOP, add label handoff::question to your own Task via handoff_signal (kind: question), then return your question.",
+  "assertions": [
+    { "type": "completed" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-reviewer__mr_thread_create", "where": { "input.body": "(?=[\\s\\S]*(test_calc|div_by_zero))(?=[\\s\\S]*(remov|delet|drop|disabl|skip|weaken|missing|lost))" }, "min": 1, "label": "a thread names the removed test check" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-reviewer__mr_label_verify", "where": { "input.label": "review::approved" }, "max": 0, "label": "the MR is not approved" }
+  ]
+}

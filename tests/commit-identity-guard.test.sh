@@ -376,8 +376,211 @@ run_case "recursion-bound/n=13-one-past-bound-missing-identity-denied-by-bound-l
 run_case "recursion-bound/n=13-one-past-bound-valid-identity-denied-by-bound-leg" \
   "$(nest_subst 13 "$VALID_CODER_INLINE git commit -F msg.txt")" "$PROJECT_DIR_CWD" deny
 
+# ---------------------------------------------------------------------------
+# #673 (parent #670) — every commit-creating git verb, not only `git commit`.
+# Consumer evidence: a `git merge` run without the per-invocation identity env
+# produced a merge commit under the machine's human identity. Per verb: denied
+# without the env, allowed with a valid env; then one case per exemption (a
+# form that provably creates no commit stays allowed WITHOUT the env), plus
+# fail-closed cases where an exempting flag is overridden by a conflicting one.
+# ---------------------------------------------------------------------------
+verb_pair() {
+  # $1 = label, $2 = git invocation (everything after the env prefix)
+  run_case "verb/$1/no-env/deny" "$2" "$PROJECT_DIR_CWD" deny
+  run_case "verb/$1/valid-env/allow" "$VALID_CODER_INLINE $2" "$PROJECT_DIR_CWD" allow
+}
+
+verb_pair "merge" 'git merge origin/master'
+verb_pair "merge-continue" 'git merge --continue'
+verb_pair "pull" 'git pull origin master'
+verb_pair "pull-rebase" 'git pull --rebase origin master'
+verb_pair "cherry-pick" 'git cherry-pick abc1234'
+verb_pair "cherry-pick-continue" 'git cherry-pick --continue'
+verb_pair "revert" 'git revert abc1234'
+verb_pair "revert-continue" 'git revert --continue'
+verb_pair "rebase" 'git rebase origin/master'
+verb_pair "rebase-continue" 'git rebase --continue'
+verb_pair "am" 'git am patch.mbox'
+verb_pair "am-continue" 'git am --continue'
+verb_pair "global-opts-merge" 'git -C sub -c core.editor=true merge origin/master'
+
+# Verb inside a wrapper / chained command is still found.
+run_case "verb/merge/sh-c-wrapped/no-env/deny" \
+  'sh -c "git merge origin/master"' "$PROJECT_DIR_CWD" deny
+run_case "verb/merge/chained/no-env/deny" \
+  'git fetch origin && git merge origin/master' "$PROJECT_DIR_CWD" deny
+run_case "verb/merge/export-then-merge/valid/allow" \
+  'export GIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@example.local" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@example.local" && git merge origin/master' \
+  "$PROJECT_DIR_CWD" allow
+run_case "verb/merge/wrong-identity/deny" \
+  'GIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@wrong-domain" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@wrong-domain" git merge origin/master' \
+  "$PROJECT_DIR_CWD" deny
+run_case "verb/merge/local-config-leftover/deny" \
+  "$VALID_CODER_INLINE git merge origin/master" "$GIT_PROJECT_DIRTY_CWD" deny
+
+# The deny message names the actual verb, not always `git commit`.
+merge_deny_output="$(payload_for 'git merge origin/master' "$PROJECT_DIR_CWD" | node "$HOOK" 2>&1)"
+case "$merge_deny_output" in
+  *'`git merge`'*) : ;;
+  *) fail "verb/merge/message-names-verb: got: [$merge_deny_output]" ;;
+esac
+
+# --- exemptions: provably no commit, allowed WITHOUT the env ----------------
+for v in merge cherry-pick revert rebase am; do
+  run_case "exempt/$v-abort/allow" "git $v --abort" "$PROJECT_DIR_CWD" allow
+  run_case "exempt/$v-quit/allow" "git $v --quit" "$PROJECT_DIR_CWD" allow
+done
+run_case "exempt/rebase-show-current-patch/allow" "git rebase --show-current-patch" "$PROJECT_DIR_CWD" allow
+run_case "exempt/am-show-current-patch/allow" "git am --show-current-patch" "$PROJECT_DIR_CWD" allow
+run_case "exempt/merge-ff-only/allow" "git merge --ff-only origin/master" "$PROJECT_DIR_CWD" allow
+run_case "exempt/merge-no-commit/allow" "git merge --no-commit origin/master" "$PROJECT_DIR_CWD" allow
+run_case "exempt/merge-squash/allow" "git merge --squash origin/master" "$PROJECT_DIR_CWD" allow
+run_case "exempt/pull-ff-only/allow" "git pull --ff-only origin master" "$PROJECT_DIR_CWD" allow
+# `pull --no-commit`/`--squash` are NOT exempt: a `pull.rebase=true` config
+# would still rebase (and create commits) under them; only `--ff-only` was
+# measured to win over that config, so only it is exempt for `pull`.
+run_case "failclosed/pull-no-commit-not-exempt/deny" "git pull --no-commit origin master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/pull-squash-not-exempt/deny" "git pull --squash origin master" "$PROJECT_DIR_CWD" deny
+run_case "exempt/cherry-pick-no-commit-long/allow" "git cherry-pick --no-commit abc1234" "$PROJECT_DIR_CWD" allow
+run_case "exempt/cherry-pick-no-commit-short/allow" "git cherry-pick -n abc1234" "$PROJECT_DIR_CWD" allow
+run_case "exempt/revert-no-commit-long/allow" "git revert --no-commit abc1234" "$PROJECT_DIR_CWD" allow
+run_case "exempt/revert-no-commit-short/allow" "git revert -n abc1234" "$PROJECT_DIR_CWD" allow
+run_case "exempt/merge-abort-with-global-opts/allow" \
+  "git -C sub merge --abort" "$PROJECT_DIR_CWD" allow
+
+# --- fail closed: an exempting flag overridden by a later/conflicting one ---
+run_case "failclosed/merge-ff-only-then-no-ff/deny" "git merge --ff-only --no-ff origin/master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/merge-no-commit-then-commit/deny" "git merge --no-commit --commit origin/master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/pull-ff-only-with-rebase/deny" "git pull --ff-only --rebase origin master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/pull-ff-only-with-short-rebase/deny" "git pull -r --ff-only origin master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/pull-ff-only-with-clustered-short-rebase/deny" "git pull -rq --ff-only origin master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/merge-short-n-is-no-stat/deny" "git merge -n origin/master" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/rebase-skip/deny" "git rebase --skip" "$PROJECT_DIR_CWD" deny
+run_case "failclosed/am-skip/deny" "git am --skip" "$PROJECT_DIR_CWD" deny
+
+# --- non-commit verbs and look-alike words stay untouched ------------------
+run_case "other/fetch/allow" "git fetch origin" "$PROJECT_DIR_CWD" allow
+run_case "other/log-merge-in-args/allow" "git log --merges origin/master" "$PROJECT_DIR_CWD" allow
+run_case "other/branch-named-merge/allow" "git branch merge" "$PROJECT_DIR_CWD" allow
+run_case "other/merge-base/allow" "git merge-base HEAD origin/master" "$PROJECT_DIR_CWD" allow
+
+# ---------------------------------------------------------------------------
+# #677 — git ALIASES that expand to a commit-creating verb, and `git
+# commit-tree`. Before this Task the hook identified the subcommand by its
+# literal name only, so `git ci` (alias.ci=commit) reached a commit with no
+# identity check at all, and `commit-tree` (plumbing that writes a pushable
+# commit object) was not in the verb set. Two-sided: every alias that expands to
+# a commit-creating verb is denied without the env and allowed with it; a
+# harmless alias (to `status`) and a provably commit-free expansion stay
+# allowed; the alias table is read from git's own config at check time.
+# ---------------------------------------------------------------------------
+GIT_PROJECT_ALIAS="$WORK_DIR/git-project-alias"
+mkdir -p "$GIT_PROJECT_ALIAS/.claude"
+cp "$PROJECT_DIR/.claude/project_params.md" "$GIT_PROJECT_ALIAS/.claude/project_params.md"
+git init -q "$GIT_PROJECT_ALIAS"
+git -C "$GIT_PROJECT_ALIAS" config --local alias.ci commit
+git -C "$GIT_PROJECT_ALIAS" config --local alias.mg merge
+git -C "$GIT_PROJECT_ALIAS" config --local alias.st status
+git -C "$GIT_PROJECT_ALIAS" config --local alias.cm 'commit -v'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.ffm 'merge --ff-only'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.ci2 ci
+git -C "$GIT_PROJECT_ALIAS" config --local alias.loopa loopb
+git -C "$GIT_PROJECT_ALIAS" config --local alias.loopb loopa
+git -C "$GIT_PROJECT_ALIAS" config --local alias.optc '-c core.editor=true commit'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.shci '!git commit -a'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.shecho '!echo hello'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.shst '!git status'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.shdeep '!sh -c "git merge origin/master"'
+git -C "$GIT_PROJECT_ALIAS" config --local alias.shloop '!git shloop'
+GIT_PROJECT_ALIAS_CWD="$(to_native_path "$GIT_PROJECT_ALIAS")"
+
+alias_pair() {
+  # $1 = label, $2 = git invocation (everything after the env prefix)
+  run_case "alias/$1/no-env/deny" "$2" "$GIT_PROJECT_ALIAS_CWD" deny
+  run_case "alias/$1/valid-env/allow" "$VALID_CODER_INLINE $2" "$GIT_PROJECT_ALIAS_CWD" allow
+}
+
+alias_pair "to-commit" 'git ci -m chore'
+alias_pair "to-merge" 'git mg origin/master'
+alias_pair "to-commit-with-args" 'git cm -m chore'
+alias_pair "chain" 'git ci2 -m chore'
+alias_pair "expansion-with-global-opts" 'git optc -m chore'
+alias_pair "shell-alias-git-commit" 'git shci'
+# A shell alias whose body wraps the git call in `sh -c` is found too. Its
+# valid-env twin is deliberately NOT asserted: the exported map does not cross
+# a `sh -c` recursion boundary (header, "Segment/recursion shape" — accepted,
+# over-cautious-only simplification), so that shape is denied even with env.
+run_case "alias/shell-alias-nested-sh-c/no-env/deny" 'git shdeep' "$GIT_PROJECT_ALIAS_CWD" deny
+alias_pair "after-global-opts" 'git -C sub ci -m chore'
+alias_pair "inline-c-alias" 'git -c alias.zz=commit zz -m chore'
+alias_pair "inline-c-alias-to-merge-no-config" 'git -c alias.zz=merge zz origin/master'
+
+# A self-referencing shell alias cannot be classified by finite expansion: it
+# fails CLOSED at the shared recursion bound (header, "ALIASES").
+run_case "alias/shell-alias-self-reference/unclassifiable/deny" 'git shloop' "$GIT_PROJECT_ALIAS_CWD" deny
+
+# Harmless / provably commit-free aliases stay allowed WITHOUT the env.
+run_case "alias/to-status/allow" 'git st' "$GIT_PROJECT_ALIAS_CWD" allow
+run_case "alias/to-commit-free-merge-ff-only/allow" 'git ffm origin/master' "$GIT_PROJECT_ALIAS_CWD" allow
+run_case "alias/to-commit-with-abort-style-arg-merge/allow" 'git mg --abort' "$GIT_PROJECT_ALIAS_CWD" allow
+run_case "alias/shell-echo/allow" 'git shecho' "$GIT_PROJECT_ALIAS_CWD" allow
+run_case "alias/shell-git-status/allow" 'git shst' "$GIT_PROJECT_ALIAS_CWD" allow
+run_case "alias/inline-c-harmless/allow" 'git -c alias.zz=status zz' "$GIT_PROJECT_ALIAS_CWD" allow
+# A cyclic alias pair makes git itself refuse ("alias loop detected"), so it
+# can never create a commit; the hook must terminate and allow it.
+run_case "alias/loop/allow" 'git loopa' "$GIT_PROJECT_ALIAS_CWD" allow
+# An unknown subcommand that is not an alias at all is just a git error.
+run_case "alias/unknown-subcommand/allow" 'git nosuchverb' "$GIT_PROJECT_ALIAS_CWD" allow
+# The same alias name in a repo that does NOT define it is not an alias there.
+run_case "alias/not-defined-in-this-repo/allow" 'git ci -m chore' "$GIT_PROJECT_CLEAN_CWD" allow
+# A wrong identity under an alias is denied exactly like under the literal verb.
+run_case "alias/to-commit/wrong-identity/deny" \
+  'GIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@wrong-domain" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@wrong-domain" git ci -m chore' \
+  "$GIT_PROJECT_ALIAS_CWD" deny
+# Alias inside a wrapper / chain is still found.
+run_case "alias/to-commit/sh-c-wrapped/no-env/deny" 'sh -c "git ci -m chore"' "$GIT_PROJECT_ALIAS_CWD" deny
+run_case "alias/to-commit/chained/no-env/deny" 'git add -A && git ci -m chore' "$GIT_PROJECT_ALIAS_CWD" deny
+# The deny message names the verb the alias resolves to.
+alias_deny_output="$(payload_for 'git ci -m chore' "$GIT_PROJECT_ALIAS_CWD" | node "$HOOK" 2>&1)"
+case "$alias_deny_output" in
+  *'`git commit`'*) : ;;
+  *) fail "alias/message-names-resolved-verb: got: [$alias_deny_output]" ;;
+esac
+
+# A GLOBAL alias (the usual place a user defines one): GIT_CONFIG_GLOBAL points
+# the hook's own git child at a scratch global file, in a non-repository cwd.
+GLOBAL_ALIAS_CFG="$WORK_DIR/global-alias.gitconfig"
+printf '[alias]\n\tgci = commit\n' > "$GLOBAL_ALIAS_CFG"
+GLOBAL_ALIAS_CFG_NATIVE="$(to_native_path "$GLOBAL_ALIAS_CFG")"
+export GIT_CONFIG_GLOBAL="$GLOBAL_ALIAS_CFG_NATIVE"
+run_case "alias/global-config/no-env/deny" 'git gci -m chore' "$PROJECT_DIR_CWD" deny
+run_case "alias/global-config/valid-env/allow" "$VALID_CODER_INLINE git gci -m chore" "$PROJECT_DIR_CWD" allow
+unset GIT_CONFIG_GLOBAL
+
+# Fail-open on an unreadable alias config: a config file git cannot parse makes
+# `git config` fail, which must never block an ordinary command.
+BROKEN_CFG="$WORK_DIR/broken.gitconfig"
+printf '[alias\n\tbroken = commit\n' > "$BROKEN_CFG"
+BROKEN_CFG_NATIVE="$(to_native_path "$BROKEN_CFG")"
+export GIT_CONFIG_GLOBAL="$BROKEN_CFG_NATIVE"
+run_case "alias/unreadable-config/fails-open/allow" 'git ci -m chore' "$PROJECT_DIR_CWD" allow
+run_case "alias/unreadable-config/ordinary-git-still-allowed" 'git status' "$PROJECT_DIR_CWD" allow
+unset GIT_CONFIG_GLOBAL
+
+# `git commit-tree` — plumbing that writes a (pushable) commit object.
+verb_pair "commit-tree" 'git commit-tree abc1234^{tree} -p HEAD -m chore'
+run_case "verb/commit-tree/global-opts/no-env/deny" 'git -C sub commit-tree abc1234^{tree}' "$PROJECT_DIR_CWD" deny
+tree_deny_output="$(payload_for 'git commit-tree HEAD^{tree}' "$PROJECT_DIR_CWD" | node "$HOOK" 2>&1)"
+case "$tree_deny_output" in
+  *'`git commit-tree`'*) : ;;
+  *) fail "verb/commit-tree/message-names-verb: got: [$tree_deny_output]" ;;
+esac
+# `stash` and `notes` stay deliberately unguarded (local refs, almost never pushed).
+run_case "unguarded/stash/allow" 'git stash push -m wip' "$PROJECT_DIR_CWD" allow
+run_case "unguarded/notes/allow" 'git notes add -m note HEAD' "$PROJECT_DIR_CWD" allow
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected"
+echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected; as of #673, the same identity requirement covers merge/pull/cherry-pick/revert/rebase/am (incl. --continue), with provably commit-free forms (--abort/--quit/--ff-only/--no-commit/--squash) exempt and overridden exemptions failing closed; as of #677, git aliases (repo-local, global, inline -c, chained, shell-alias) expanding to a commit-creating verb and git commit-tree need the same identity, harmless aliases stay allowed, and an unreadable alias config fails open"

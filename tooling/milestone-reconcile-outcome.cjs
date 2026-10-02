@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * tooling/milestone-reconcile-outcome.cjs — the four-rule decision
- * (core/workflow.md §12 step 8, #347) `milestone-reconcile.sh` applies to
+ * (the release plan's milestone-reconciled step, #347) `milestone-reconcile.sh` applies to
  * each item in ITS OWN "milestoned but not merged" bucket, plus the report
  * extraction that decision's two inputs come from.
  *
@@ -31,12 +31,12 @@
  *   with a numeric `commits` — every other case (no report at all, a report
  *   still `draft: true`, a finalized report with `code: null` or no `code`
  *   key) reads as `commits: null`, "unknown", never guessed at as zero
- *   (`core/task-close.md`'s own zero-hallucination stance, applied here to a
+ *   (`docs/task-report.md`'s own zero-hallucination stance, applied here to a
  *   READER of the schema rather than a writer of it). `outcome` is the
  *   report's own `outcome` field verbatim, or `null` when absent/not set.
  *
  *   classifyItem(facts, mergedIidsInRange) — applies the four rules
- *   `core/workflow.md` §12 step 8 documents (this Task's own architecture
+ *   the release plan's milestone-reconciled step documents (this Task's own architecture
  *   decision, #347):
  *     1. commits > 0                         -> block (no matching merge —
  *        strictly stronger than the pre-#347 behaviour, which never checked

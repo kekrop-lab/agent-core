@@ -34,7 +34,7 @@
 #   4. A finalized report with an empty-string adoptionEntryText -> "missing"
 #      (an empty string is not a recorded "no", it is nothing at all).
 #   5. A finalized report recording the negative-answer sentinel, exactly
-#      the task-close.md worked example ("no adoption entry: internal
+#      the former close procedure's worked example ("no adoption entry: internal
 #      refactor, no consumer-facing knob introduced") -> "no-entry-needed".
 #   6. The sentinel match is case-insensitive and prefix-only, never a
 #      mid-sentence substring match: "No Adoption Entry: ..." (different
@@ -90,7 +90,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node
-# source (field-notes.md §3's "a python -c inside double quotes eats
+# source (the python-c-backtick hint's "a python -c inside double quotes eats
 # backtick syntax" trap — sidestepped the same way every other node-runner
 # test file in this repository already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -244,7 +244,7 @@ const factsEmpty = extractAdoptionFacts([reportNote(1, FINALIZED_EMPTY_STRING)])
 const cEmpty = classifyAdoption(factsEmpty);
 assertEq('empty-string-is-missing', cEmpty.bucket, 'missing');
 
-// 5. Exact task-close.md worked-example sentinel.
+// 5. Exact worked-example sentinel.
 const cNoEntry = classifyAdoption(factsNoEntry);
 assertEq('sentinel-is-no-entry-needed', cNoEntry.bucket, 'no-entry-needed');
 assertEq('sentinel-reason-is-trimmed-text', cNoEntry.reason, FINALIZED_NO_ENTRY.adoptionEntryText);

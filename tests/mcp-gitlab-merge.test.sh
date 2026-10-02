@@ -164,7 +164,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way every other tests/mcp-gitlab-*.test.sh runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -248,6 +248,7 @@ function baseMr(iid, overrides) {
       // field) — every case that means to exercise the exemption overrides
       // it explicitly to a chore/agent-core-vX.Y.Z value.
       source_branch: 'task/256-mr-merge',
+      target_branch: 'main',
       labels: ['review::approved'],
       head_pipeline: { id: 500 + iid, status: 'success' },
       sha: FULL_SHA,
@@ -271,6 +272,44 @@ function baseMr(iid, overrides) {
   return mr;
 }
 
+// #693: branch-currency leg stubs. The TARGET BRANCH NAME selects the scenario
+// (MRs share one FULL_SHA, so a per-MR key is not possible on the compare
+// side): "main" = up to date; "behind-main" = the target has a commit the
+// source lacks; "api-fail-main" = branches GET answers 500; "cmp-fail-main"
+// = compare answers 500; "cmp-shape-main" = compare answers a body with no
+// commits array; "tip-shape-main" = branches answers no commit id.
+// Shapes measured live (branch_get / branch_compare against this project).
+const CURRENCY_TIPS = {
+  main: '1111111111111111111111111111111111111111',
+  'behind-main': '2222222222222222222222222222222222222222',
+  'cmp-fail-main': '3333333333333333333333333333333333333333',
+  'cmp-shape-main': '4444444444444444444444444444444444444444',
+};
+const currencyCompareCalls = []; // {from, to} of every currency compare the stub answered
+
+function currencyStub(pathname, urlObj, method, json) {
+  const brMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/repository/branches/([^/]+)$'));
+  if (brMatch && method === 'GET') {
+    const name = decodeURIComponent(brMatch[1]);
+    if (name === 'api-fail-main') return json(500, { message: 'stub: branches failure' }) || true;
+    if (name === 'tip-shape-main') return json(200, { name, commit: {} }) || true;
+    if (CURRENCY_TIPS[name]) return json(200, { name, protected: true, default: true, commit: { id: CURRENCY_TIPS[name] } }) || true;
+    return json(404, { message: 'stub: unknown branch ' + name }) || true;
+  }
+  if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && method === 'GET') {
+    const from = urlObj.searchParams.get('from');
+    const to = urlObj.searchParams.get('to');
+    if (Object.values(CURRENCY_TIPS).includes(to)) {
+      currencyCompareCalls.push({ from, to });
+      if (to === CURRENCY_TIPS['cmp-fail-main']) return json(500, { message: 'stub: compare failure' }) || true;
+      if (to === CURRENCY_TIPS['cmp-shape-main']) return json(200, { diffs: [] }) || true;
+      if (to === CURRENCY_TIPS['behind-main']) return json(200, { commits: [{ id: to }], diffs: [] }) || true;
+      return json(200, { commits: [], diffs: [] }) || true;
+    }
+  }
+  return false;
+}
+
 const server = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
@@ -291,6 +330,8 @@ const server = http.createServer((req, res) => {
       res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
+
+    if (currencyStub(pathname, urlObj, method, json)) return;
 
     const mergeMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/merge$'));
     if (mergeMatch && method === 'PUT') {
@@ -825,6 +866,57 @@ async function main() {
     assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
   }
 
+  // =====================================================================
+  // #693: branch-currency leg — the source branch must contain the target
+  // branch's CURRENT tip. The stub answers in the real measured shapes
+  // (branches/<name> -> commit.id; compare?from=<head>&to=<tip> -> commits).
+  // =====================================================================
+
+  // Case 56: up to date (compare answers an EMPTY commits list) -> merges.
+  // The currency compare must be asked about THIS MR's own head sha and the
+  // target's tip — never a base/head pair.
+  baseMr(56, { draft: false });
+  currencyCompareCalls.length = 0;
+  const currentRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 56, requireQaPassed: false }));
+  assertTrue('currency-up-to-date-ok', currentRes.isError === false, JSON.stringify(currentRes));
+  assertTrue('currency-up-to-date-merged', mergeCalledByMr.get(56) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(56));
+  assertTrue(
+    'currency-compare-asked-head-vs-tip',
+    currencyCompareCalls.length === 1 && currencyCompareCalls[0].from === FULL_SHA && currencyCompareCalls[0].to === CURRENCY_TIPS.main,
+    JSON.stringify(currencyCompareCalls),
+  );
+
+  // Case 57: behind (the target has a commit the branch lacks) -> refused,
+  // distinct rule "branch-currency", naming BOTH shas and the fix, and
+  // non-mutating (a Draft MR is not un-drafted either).
+  baseMr(57, { target_branch: 'behind-main' });
+  const behindRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 57, requireQaPassed: false }));
+  const behindText = behindRes.content[0].text;
+  assertTrue('currency-behind-refused', behindRes.isError === true, JSON.stringify(behindRes));
+  assertTrue('currency-behind-names-rule', /\(branch-currency\)/.test(behindText), behindText);
+  assertTrue('currency-behind-names-source-sha', behindText.includes(FULL_SHA), behindText);
+  assertTrue('currency-behind-names-tip-sha', behindText.includes(CURRENCY_TIPS['behind-main']), behindText);
+  assertTrue('currency-behind-names-fix', /Merge "behind-main" into the source branch.*call mr_merge again/.test(behindText), behindText);
+  assertTrue('currency-behind-no-merge', (mergeCalledByMr.get(57) || 0) === 0, 'merge endpoint was called');
+  assertTrue('currency-behind-no-undraft', (putCalledByMr.get(57) || 0) === 0, 'content-update PUT was called');
+
+  // Cases 58-61: every way the check itself can fail REFUSES — an
+  // unverifiable currency claim never passes silently.
+  const apiFailCases = [
+    [58, 'api-fail-main', 'branches-api-failure'],
+    [59, 'cmp-fail-main', 'compare-api-failure'],
+    [60, 'cmp-shape-main', 'compare-no-commits-array'],
+    [61, 'tip-shape-main', 'branches-no-tip-id'],
+  ];
+  for (const [iid, target, label] of apiFailCases) {
+    baseMr(iid, { target_branch: target });
+    const r = await mrMerge.handler(Object.assign({}, base, { mrIid: iid, requireQaPassed: false }));
+    assertTrue('currency-' + label + '-refused', r.isError === true, JSON.stringify(r));
+    assertTrue('currency-' + label + '-names-rule', /\(branch-currency\)/.test(r.content[0].text), r.content[0].text);
+    assertTrue('currency-' + label + '-no-merge', (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called');
+    assertTrue('currency-' + label + '-no-undraft', (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called');
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -1066,6 +1158,7 @@ function resetMr() {
     state: 'opened',
     draft: false,
     source_branch: 'task/900-barrier-probe',
+    target_branch: 'main',
     labels: ['review::approved'],
     sha: FULL_SHA,
     blocking_discussions_resolved: true,
@@ -1074,6 +1167,44 @@ function resetMr() {
   };
   mergeCallCount = 0;
   discussionBodies = [];
+}
+
+// #693: branch-currency leg stubs. The TARGET BRANCH NAME selects the scenario
+// (MRs share one FULL_SHA, so a per-MR key is not possible on the compare
+// side): "main" = up to date; "behind-main" = the target has a commit the
+// source lacks; "api-fail-main" = branches GET answers 500; "cmp-fail-main"
+// = compare answers 500; "cmp-shape-main" = compare answers a body with no
+// commits array; "tip-shape-main" = branches answers no commit id.
+// Shapes measured live (branch_get / branch_compare against this project).
+const CURRENCY_TIPS = {
+  main: '1111111111111111111111111111111111111111',
+  'behind-main': '2222222222222222222222222222222222222222',
+  'cmp-fail-main': '3333333333333333333333333333333333333333',
+  'cmp-shape-main': '4444444444444444444444444444444444444444',
+};
+const currencyCompareCalls = []; // {from, to} of every currency compare the stub answered
+
+function currencyStub(pathname, urlObj, method, json) {
+  const brMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/repository/branches/([^/]+)$'));
+  if (brMatch && method === 'GET') {
+    const name = decodeURIComponent(brMatch[1]);
+    if (name === 'api-fail-main') return json(500, { message: 'stub: branches failure' }) || true;
+    if (name === 'tip-shape-main') return json(200, { name, commit: {} }) || true;
+    if (CURRENCY_TIPS[name]) return json(200, { name, protected: true, default: true, commit: { id: CURRENCY_TIPS[name] } }) || true;
+    return json(404, { message: 'stub: unknown branch ' + name }) || true;
+  }
+  if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && method === 'GET') {
+    const from = urlObj.searchParams.get('from');
+    const to = urlObj.searchParams.get('to');
+    if (Object.values(CURRENCY_TIPS).includes(to)) {
+      currencyCompareCalls.push({ from, to });
+      if (to === CURRENCY_TIPS['cmp-fail-main']) return json(500, { message: 'stub: compare failure' }) || true;
+      if (to === CURRENCY_TIPS['cmp-shape-main']) return json(200, { diffs: [] }) || true;
+      if (to === CURRENCY_TIPS['behind-main']) return json(200, { commits: [{ id: to }], diffs: [] }) || true;
+      return json(200, { commits: [], diffs: [] }) || true;
+    }
+  }
+  return false;
 }
 
 const server = http.createServer((req, res) => {
@@ -1096,6 +1227,8 @@ const server = http.createServer((req, res) => {
       res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
+
+    if (currencyStub(pathname, urlObj, method, json)) return;
 
     if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
       return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
@@ -1260,6 +1393,20 @@ async function main() {
   assertTrue('barrier-failed-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
 
   // =====================================================================
+  // #693: a branch that does not carry the target's tip is refused BEFORE
+  // the barrier leg — the expensive declared job is never played for it.
+  // =====================================================================
+  resetMr();
+  mrState.target_branch = 'behind-main';
+  resetPipeline('manual', { 'barrier-a': 'manual', 'barrier-b': 'success' });
+  playCallCount = 0;
+  const staleBarrierRes = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue('currency-before-barrier-refused', staleBarrierRes.isError === true, JSON.stringify(staleBarrierRes));
+  assertTrue('currency-before-barrier-rule', /\(branch-currency\)/.test(staleBarrierRes.content[0].text), staleBarrierRes.content[0].text);
+  assertTrue('currency-before-barrier-never-played', playCallCount === 0, 'play call count: ' + playCallCount);
+  assertTrue('currency-before-barrier-no-merge', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
+
+  // =====================================================================
   // Case 35: phase 1 -> phase 2 across repeated calls, single manual job.
   // =====================================================================
   resetMr();
@@ -1290,6 +1437,7 @@ async function main() {
   assertTrue('barrier-running-refused', stillRunningRes.isError === true, JSON.stringify(stillRunningRes));
   assertTrue('barrier-running-names-rule', /\(barrier-running\)/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
   assertTrue('barrier-running-names-job', /barrier-a/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
+  assertTrue('barrier-running-says-call-again', /call mr_merge again/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
   assertTrue('barrier-running-not-replayed', playCallCount === 1, 'play call count: ' + playCallCount);
   assertTrue('barrier-running-non-mutating', mergeCallCount === 0, 'merge call count: ' + mergeCallCount);
   assertTrue('barrier-running-never-awaiting-action', !/\(pipeline-awaiting-action\)/.test(stillRunningRes.content[0].text), stillRunningRes.content[0].text);
@@ -1701,6 +1849,7 @@ function resetMr(overrides) {
       state: 'opened',
       draft: true,
       source_branch: 'task/901-checks-probe',
+      target_branch: 'main',
       labels: [],
       sha: FULL_SHA,
       blocking_discussions_resolved: true,
@@ -1713,6 +1862,44 @@ function resetMr(overrides) {
   putCallCount = 0;
   playCallCount = 0;
   discussionBodies = [];
+}
+
+// #693: branch-currency leg stubs. The TARGET BRANCH NAME selects the scenario
+// (MRs share one FULL_SHA, so a per-MR key is not possible on the compare
+// side): "main" = up to date; "behind-main" = the target has a commit the
+// source lacks; "api-fail-main" = branches GET answers 500; "cmp-fail-main"
+// = compare answers 500; "cmp-shape-main" = compare answers a body with no
+// commits array; "tip-shape-main" = branches answers no commit id.
+// Shapes measured live (branch_get / branch_compare against this project).
+const CURRENCY_TIPS = {
+  main: '1111111111111111111111111111111111111111',
+  'behind-main': '2222222222222222222222222222222222222222',
+  'cmp-fail-main': '3333333333333333333333333333333333333333',
+  'cmp-shape-main': '4444444444444444444444444444444444444444',
+};
+const currencyCompareCalls = []; // {from, to} of every currency compare the stub answered
+
+function currencyStub(pathname, urlObj, method, json) {
+  const brMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/repository/branches/([^/]+)$'));
+  if (brMatch && method === 'GET') {
+    const name = decodeURIComponent(brMatch[1]);
+    if (name === 'api-fail-main') return json(500, { message: 'stub: branches failure' }) || true;
+    if (name === 'tip-shape-main') return json(200, { name, commit: {} }) || true;
+    if (CURRENCY_TIPS[name]) return json(200, { name, protected: true, default: true, commit: { id: CURRENCY_TIPS[name] } }) || true;
+    return json(404, { message: 'stub: unknown branch ' + name }) || true;
+  }
+  if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && method === 'GET') {
+    const from = urlObj.searchParams.get('from');
+    const to = urlObj.searchParams.get('to');
+    if (Object.values(CURRENCY_TIPS).includes(to)) {
+      currencyCompareCalls.push({ from, to });
+      if (to === CURRENCY_TIPS['cmp-fail-main']) return json(500, { message: 'stub: compare failure' }) || true;
+      if (to === CURRENCY_TIPS['cmp-shape-main']) return json(200, { diffs: [] }) || true;
+      if (to === CURRENCY_TIPS['behind-main']) return json(200, { commits: [{ id: to }], diffs: [] }) || true;
+      return json(200, { commits: [], diffs: [] }) || true;
+    }
+  }
+  return false;
 }
 
 const server = http.createServer((req, res) => {
@@ -1735,6 +1922,8 @@ const server = http.createServer((req, res) => {
       res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));
       res.end(JSON.stringify(obj));
     }
+
+    if (currencyStub(pathname, urlObj, method, json)) return;
 
     if (pathname === '/api/graphql' && method === 'POST') {
       if (graphqlShouldFail) return json(500, { message: 'stub: graphql transport failure' });
@@ -1953,6 +2142,25 @@ async function main() {
   assertTrue('dry-run-non-boolean-throws', dryRunStringThrew === true, 'evaluateBarrierLeg() did not throw when "dryRun" was a non-boolean truthy value');
 
   // =====================================================================
+  // #693: mr_merge_checks reports the branch-currency leg — "pass" when the
+  // branch carries the tip (case 41's fixture, asserted here), "fail" with
+  // both shas when behind — and stays read-only either way.
+  // =====================================================================
+  assertTrue('currency-checks-pass-row', legByName(report41, 'branch-currency').status === 'pass', JSON.stringify(legByName(report41, 'branch-currency')));
+  resetMr({ labels: ['review::approved'], target_branch: 'behind-main' });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  const checksBehind = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const reportBehind = JSON.parse(checksBehind.content[0].text);
+  const currencyBehindLeg = legByName(reportBehind, 'branch-currency');
+  assertTrue('currency-checks-behind-fail', currencyBehindLeg.status === 'fail' && currencyBehindLeg.rule === 'branch-currency', JSON.stringify(currencyBehindLeg));
+  assertTrue(
+    'currency-checks-behind-names-shas',
+    currencyBehindLeg.reason.includes(FULL_SHA) && currencyBehindLeg.reason.includes(CURRENCY_TIPS['behind-main']),
+    JSON.stringify(currencyBehindLeg),
+  );
+  assertTrue('currency-checks-behind-non-mutating', mergeCallCount === 0 && putCallCount === 0 && playCallCount === 0, 'mutation counts');
+
+  // =====================================================================
   // Case 43: barrier declared, a job sitting "manual" (playable) — the
   // "barrier" leg reports "fail" (rule "barrier-not-started"), and the play
   // endpoint is NEVER called.
@@ -2025,7 +2233,7 @@ async function main() {
   const report47 = JSON.parse(checksRes47.content[0].text);
   assertTrue('host-unavailable-available-false', report47.host.available === false, JSON.stringify(report47.host));
   assertTrue('host-unavailable-error-non-empty', typeof report47.host.error === 'string' && report47.host.error.length > 0, JSON.stringify(report47.host));
-  assertTrue('host-unavailable-legs-still-full', report47.legs.length === 8, JSON.stringify(report47.legs));
+  assertTrue('host-unavailable-legs-still-full', report47.legs.length === 16, JSON.stringify(report47.legs));
   graphqlShouldFail = false;
 
   // =====================================================================

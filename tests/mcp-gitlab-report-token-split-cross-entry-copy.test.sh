@@ -136,7 +136,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way this family's other runners are).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';

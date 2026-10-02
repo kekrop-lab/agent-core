@@ -2,7 +2,7 @@
 
 This directory is the second, structured channel for telling a consumer what a release of this
 repository asks of it — next to, and deliberately narrower than, the prose release notes GitLab
-records as the tag's Release object (`workflow.md` §12 step 8). Where release notes are prose for a
+records as the tag's Release object (the release plan's `release-notes` step). Where release notes are prose for a
 human reader, an adoption entry is written to be read equally by a human and by an agent: one item,
 one fixed shape, no inference required to tell "must act" from "safe to skip".
 
@@ -40,7 +40,7 @@ question on its own:
   create, a setting to flip. Phrased as something the reader actually does, not as a restatement of
   "what appeared". **Where the only way to act on it is to run something, this field carries that
   command itself, verbatim and ready to paste** — never a description the reader has to turn back into
-  an invocation (`workflow.md` §12 step 8 and `task-close.md`'s adoption-entry section state the same
+  an invocation (the release plan's `adoption-notes` step and the `adoptionEntryText` parameter of `report_finalize` state the same
   requirement for the entry this field belongs to). An entry that says a new capability is available and
   stops there has not told the reader what to decide; it has only told them something happened.
 * **What happens if it is ignored** — load-bearing, never omitted. This is what separates "must act"
@@ -67,7 +67,7 @@ both humans and agents across every consumer, not a user-facing chat surface sub
 **In the BODY of an entry** — the four fields listed under "Shape of a file" above — the rule is
 absolute: an entry never names an internal tracker item there — no bare `#<iid>`, no issue/task link,
 no "shipped across #N and #M" footer. Same rule, and the same reason, as the sibling release-notes
-artifact (`workflow.md` §12 step 8, "no tracker iid links (the items are internal to this tracker)"):
+artifact (the release plan's `release-notes` step, "no tracker iid links (the items are internal to this tracker)"):
 this project's tracker is local-only and not mirrored to the public repository every consumer clones,
 so a tracker reference in the body is a dangling link to a reader who is not this project's own
 Architect. State the originating mechanism in plain prose instead (a file path, a job name, a hook

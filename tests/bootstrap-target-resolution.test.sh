@@ -96,6 +96,8 @@ DEEP_EQUAL_SRC="$REPO_ROOT/tooling/deep-equal.cjs"
 
 [ -f "$BOOTSTRAP_SH" ] || { echo "ERROR: bootstrap.sh not found at $BOOTSTRAP_SH" >&2; exit 1; }
 [ -f "$GITLAB_HOST_DISCOVERY_SRC" ] || { echo "ERROR: gitlab-host-discovery.cjs not found at $GITLAB_HOST_DISCOVERY_SRC" >&2; exit 1; }
+RELEASE_PLAN_STEPS_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
+[ -f "$RELEASE_PLAN_STEPS_SRC" ] || { echo "ERROR: release-plan-steps.cjs not found at $RELEASE_PLAN_STEPS_SRC" >&2; exit 1; }
 [ -f "$MCP_GITLAB_POLICY_SRC" ] || { echo "ERROR: policy.cjs not found at $MCP_GITLAB_POLICY_SRC" >&2; exit 1; }
 [ -f "$CHECK_STATUS_TRANSITIONS_SRC" ] || { echo "ERROR: check-status-transitions.cjs not found at $CHECK_STATUS_TRANSITIONS_SRC" >&2; exit 1; }
 [ -f "$DEEP_EQUAL_SRC" ] || { echo "ERROR: deep-equal.cjs not found at $DEEP_EQUAL_SRC" >&2; exit 1; }
@@ -233,6 +235,9 @@ make_git_target() {
   if [ "$copy_policy" = "yes" ]; then
     cp "$MCP_GITLAB_POLICY_SRC" "$dir/.claude/tooling/mcp-gitlab/policy.cjs"
     cp "$CHECK_STATUS_TRANSITIONS_SRC" "$dir/.claude/tooling/check-status-transitions.cjs"
+    # policy.cjs also require()s tools/lib/release-plan-steps.cjs at load; a real bootstrap run vendors it.
+    mkdir -p "$dir/.claude/tooling/mcp-gitlab/tools/lib"
+    cp "$RELEASE_PLAN_STEPS_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
   fi
   if [ -n "$mcp_json" ]; then
     printf '%s' "$mcp_json" > "$dir/.mcp.json"
@@ -767,6 +772,32 @@ for (const g of data.hooks.PreToolUse) for (const h of g.hooks) if (h.command.in
 assert_not_contains "repointed: the co-existing ALREADY-canonical hook (glab-identity.cjs) still gets refreshed" \
   "WRONG" "$REPOINTED_GLAB_STATUS_AFTER"
 
+# --- Task #698: after-command-hints.cjs is wired under BOTH failure-capable
+# events (a failed Bash call reaches a hook as PostToolUseFailure or as a
+# PostToolUse with a non-zero exit code, depending on the harness version) —
+# a typo in either event key would silently leave one leg unwired. Reads the
+# settings.json the ARMED case above already wrote.
+for EVENT in PostToolUse PostToolUseFailure; do
+  EVENT_HIT="$(node -e '
+const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const groups = (data.hooks && data.hooks[process.argv[2]]) || [];
+for (const g of groups) for (const h of g.hooks) if (h.command.includes("after-command-hints.cjs")) console.log(g.matcher);
+' "$WORK_DIR/settings-armed.json" "$EVENT")"
+  assert_contains "after-command-hints.cjs wired under $EVENT on the Bash matcher" "Bash" "$EVENT_HIT"
+  # Task #700: the shell-trap rows also apply to PowerShell commands.
+  assert_contains "after-command-hints.cjs wired under $EVENT on the PowerShell matcher too" "PowerShell" "$EVENT_HIT"
+done
+
+# --- Task #744: subagent-token-journal.cjs is wired as a SubagentStop hook on the canonical
+# vendored path (it was vendored but never wired before; check-hooks-wired reported an orphan).
+SUBAGENT_JOURNAL_HITS="$(node -e '
+const data = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const groups = (data.hooks && data.hooks.SubagentStop) || [];
+for (const g of groups) for (const h of g.hooks) if (h.command.includes("subagent-token-journal.cjs")) console.log(h.command);
+' "$WORK_DIR/settings-armed.json")"
+assert_contains "subagent-token-journal.cjs wired under SubagentStop on the canonical vendored path" \
+  ".claude/tooling/hooks/subagent-token-journal.cjs" "$SUBAGENT_JOURNAL_HITS"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -774,4 +805,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched + #405 a non-canonically-repointed hook (array-shaped and subagentStatusLine alike) survives a re-vendor byte-identical and is named in a summary line, while a co-existing already-canonical hook in the SAME run still gets refreshed)"
+echo "OK: all bootstrap-target-resolution table-driven cases passed (TARGET canonicalization: . / ../x / absolute + arming-check outcomes: ARMED / NOT wired / ARMING CHECK FAILED / DISARMED + exit status: zero for genuine negatives, non-zero for check-could-not-run + reuse: same target/settings.json, second-call ARMING CHECK FAILED via the unchanged-detection early-exit path + #301 MCP-approval sibling: ARMED writes all 7 mcp-gitlab-<role> names / NOT wired / DISARMED removes them / shares the fence's shared-check-failed outcome / its OWN distinct ARMING CHECK FAILED when policy.cjs alone is missing + #303 value-level settings.json comparison: hand-formatted-but-equivalent (4-space, reversed key order) survives untouched / a consumer's own unrelated key survives and does not itself trip changed-detection / a genuine value change is still detected and lands byte-identical to the canonical output / not-valid-JSON still refuses and exits non-zero, file untouched + #698 after-command-hints.cjs wired under both PostToolUse and PostToolUseFailure + #405 a non-canonically-repointed hook (array-shaped and subagentStatusLine alike) survives a re-vendor byte-identical and is named in a summary line, while a co-existing already-canonical hook in the SAME run still gets refreshed)"

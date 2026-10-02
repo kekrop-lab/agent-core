@@ -2,8 +2,8 @@
 /*
  * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
  * Denies a resolved `git push` invocation unless its own command line
- * carries BOTH halves of the read-only credential-helper recipe
- * `core/field-notes.md` §7 documents: a leading `-c credential.helper=`
+ * carries BOTH halves of the read-only credential-helper recipe (the one
+ * its own deny message prints): a leading `-c credential.helper=`
  * reset (empty value), THEN a `-c credential.helper='!...'` entry naming a
  * PAT file. This is the fix for Issue #448: a dispatched role ran a
  * bare `git push origin HEAD:<branch>`, the ambient Git Credential Manager
@@ -144,7 +144,7 @@
  * VERBATIM from the actual invocation being denied (so the remedy targets
  * the same remote/refspec the blocked command already named), and the
  * helper script path uses the portable, vendored form every role's own
- * `core/agents/<role>.md` "Push credential" step already teaches
+ * `core/agents/<role>.md` repository-rules step already teaches
  * (`.claude/tooling/git-credential-agent.sh`) — the one concrete piece this
  * hook genuinely cannot resolve on the caller's behalf is the remote's own
  * host, left as the documented `<host>[:<port>]` placeholder (resolving it
@@ -185,9 +185,19 @@
  * Removing the recursion would close the false positive by reopening the
  * real hole it exists to close (a genuine push smuggled inside a heredoc,
  * never inspected), so the fix lives in HOW a document gets authored, not
- * in this hook: `core/field-notes.md` §7 records the rule (a document is
- * written with the `Edit`/`Write` tool, never through a Bash heredoc) and
- * the two-step route for a role whose tool allowlist has no `Write`.
+ * in this hook: the deny message itself carries the rule when the refused
+ * push sits inside a heredoc body (Task #698 — a document is written with
+ * the `Edit`/`Write` tool, never through a Bash heredoc, and the two-step
+ * route for a role whose tool allowlist has no `Write`).
+ *
+ * THE DENY MESSAGE IS THE ONE HOME OF THE PUSH RECIPES (Task #698). It
+ * carries, where relevant to the refused command: how to resolve the
+ * secrets directory from a worktree, the complete push command, the
+ * placeholder-branch route (no explicit refspec on the refused push), and
+ * the heredoc-authoring rule (refused text inside a heredoc body). The
+ * instruction text no longer repeats them; the failure side of a push (a
+ * credential helper intercepting, a prefix assignment not expanding) is
+ * `after-command-hints.cjs`'s, a sibling hook that runs AFTER the command.
  *
  * Known, accepted gaps (documented, not silently uncovered) — the same
  * bounded, best-effort direction every sibling in this hook family already
@@ -235,11 +245,40 @@ try {
   activeRoleLib = null;
 }
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'push-credential-guard', rule: 'push-credential-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
+// The leg that produced the verdict about to be returned — set where the
+// message is built (`tag`), read by main() when it denies. A deny verdict
+// propagates straight up, so the last tag set is the verdict's own leg.
+let lastLeg = null;
+function tag(leg, message) {
+  lastLeg = leg;
+  return message;
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -354,15 +393,51 @@ function readyToPasteCommand(role, pushArgs) {
   };
 }
 
-function missingRecipeMessage(problem, role, pushArgs) {
-  const { resolveCmd, pushCmd } = readyToPasteCommand(role, pushArgs);
+/**
+ * Placeholder-branch route (Task #698; a worktree on a harness-named
+ * `worktree-agent-<id>` branch while the Task branch is held by another
+ * worktree). Printed only when the refused push carries no explicit
+ * `<src>:<dst>` refspec — a push that already names one is past this trap.
+ * A bare push from the local branch this route creates refuses client-side
+ * under push.default=simple (local and upstream names differ), which is why
+ * the refspec is mandatory.
+ */
+function placeholderBranchNote(pushArgs) {
+  if (pushArgs.some((a) => typeof a === 'string' && a.includes(':'))) return '';
   return (
+    ' If your worktree sits on a placeholder branch (`worktree-agent-<id>`) rather than the Task ' +
+    'branch, the Task branch is held by another worktree and a plain `git push` refuses client-side ' +
+    '(push.default=simple: local and upstream branch names differ): run `git fetch origin <task-branch>`, ' +
+    'then `git checkout -b <local-name> origin/<task-branch>`, and confirm `git rev-parse HEAD` equals ' +
+    '`git rev-parse origin/<task-branch>` before any work (a mismatch means someone else pushed: STOP, ' +
+    'never rebase past it); commit there and push by explicit refspec `HEAD:<task-branch>` with the command ' +
+    'above — never a bare `git push`, and never reach into the other worktree.'
+  );
+}
+
+/**
+ * Printed only when the refused push sits inside a here-doc body (Task
+ * #698): a document that merely QUOTES a push recipe is read as a real push
+ * (the recursion into every here-doc body is the point of the check —
+ * without it a genuine push could hide there — and quoted text cannot be
+ * told apart from a command).
+ */
+const HEREDOC_NOTE =
+  ' The refused text sits inside a here-doc body: a document that merely quotes a push recipe is ' +
+  'denied the same way. Write such a document with the `Edit`/`Write` tool, never through a Bash ' +
+  'here-doc; with no `Write` tool, create the file empty with a command that carries no push text ' +
+  '(`: > path/to/file.md`), then fill it with `Edit`.';
+
+function missingRecipeMessage(problem, ctx, pushArgs) {
+  const role = ctx.role;
+  const { resolveCmd, pushCmd } = readyToPasteCommand(role, pushArgs);
+  return tag('missing-recipe',
     '**Blocked: `git push` with no explicit credential configuration** (Issue #448 — a dispatched ' +
     "role's bare push falls through to the ambient credential manager and lands under a DIFFERENT " +
     'agent user\'s identity, silently: the push succeeds, the commits are correctly authored, and the ' +
     'only trace is the MR\'s "added N commits" system-note byline — no error, no red pipeline).** ' +
     'Every `git push` must carry BOTH halves of the read-only credential-helper recipe ' +
-    '(`core/field-notes.md` §7) on the SAME command line: a leading `-c credential.helper=` reset ' +
+    'on the SAME command line: a leading `-c credential.helper=` reset ' +
     '(empty value), THEN a `-c credential.helper=\'!...\'` entry naming your own PAT file. Problem: ' +
     problem +
     '. Ready to paste, as TWO SEPARATE commands — never combine them into one, a worktree-isolation ' +
@@ -371,7 +446,13 @@ function missingRecipeMessage(problem, role, pushArgs) {
     resolveCmd +
     '` and take its PARENT directory as `<checkout-root>`; (2) then run `' +
     pushCmd +
-    '` with `<checkout-root>` replaced by that literal path.'
+    '` with `<checkout-root>` replaced by that literal path. Spell every path as a plain literal — ' +
+    'never a shell variable and never a command substitution anywhere in the push command (this guard ' +
+    'reads the literal `credential.helper=!` text of the command line, and a variable hides it). ' +
+    "`<host>[:<port>]` is the `origin` remote's own host without the scheme; if your own PAT file does " +
+    "not exist, retry once with `agent.pat` in the same directory — never another role's file." +
+    placeholderBranchNote(pushArgs) +
+    (ctx.inHeredoc ? HEREDOC_NOTE : '')
   );
 }
 
@@ -381,7 +462,7 @@ function missingRecipeMessage(problem, role, pushArgs) {
  * when this is not a `push` invocation, or when it is and this guard's
  * check (header comment, "RECIPE COMPLETENESS") passes.
  */
-function checkGitInvocation(gitArgs, role) {
+function checkGitInvocation(gitArgs, ctx) {
   const { cValues, subIdx } = collectGlobalDashC(gitArgs);
   const subcommand = gitArgs[subIdx];
   if (subcommand !== 'push') return null;
@@ -396,17 +477,17 @@ function checkGitInvocation(gitArgs, role) {
     return missingRecipeMessage(
       'no leading `-c credential.helper=` reset and no `-c credential.helper=\'!...\'` entry found ' +
         'at all',
-      role,
+      ctx,
       pushArgs,
     );
   }
   if (resetIdx === -1) {
-    return missingRecipeMessage('no leading `-c credential.helper=` reset found', role, pushArgs);
+    return missingRecipeMessage('no leading `-c credential.helper=` reset found', ctx, pushArgs);
   }
   if (helperIdx === -1) {
     return missingRecipeMessage(
       'no `-c credential.helper=\'!...\'` entry naming a PAT file found',
-      role,
+      ctx,
       pushArgs,
     );
   }
@@ -414,7 +495,7 @@ function checkGitInvocation(gitArgs, role) {
     return missingRecipeMessage(
       'the `-c credential.helper=` reset must come BEFORE the `-c credential.helper=\'!...\'` entry, ' +
         'not after',
-      role,
+      ctx,
       pushArgs,
     );
   }
@@ -429,13 +510,13 @@ function checkGitInvocation(gitArgs, role) {
  * `git-bans-guard.cjs`'s own `checkSegment()` — see this file's own header,
  * "Segment/recursion shape".
  */
-function checkSegment(segment, depth, role) {
+function checkSegment(segment, depth, ctx) {
   const { command, args } = commandResolve.resolveCommand(segment);
   if (command === null) return null;
   const base = shellTokenize.commandBasename(command);
 
   if (base === 'git') {
-    const verdict = checkGitInvocation(args, role);
+    const verdict = checkGitInvocation(args, ctx);
     if (verdict !== null) return verdict;
   }
 
@@ -443,7 +524,7 @@ function checkSegment(segment, depth, role) {
     const cIdx = commandResolve.findShellDashC(args);
     if (cIdx !== -1 && cIdx + 1 < args.length) {
       if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
-      const nested = evaluateCommandString(args[cIdx + 1], depth + 1, role);
+      const nested = evaluateCommandString(args[cIdx + 1], depth + 1, ctx);
       if (nested !== null) return nested;
     }
   }
@@ -452,7 +533,7 @@ function checkSegment(segment, depth, role) {
     const evalString = commandResolve.evalOperandString(args);
     if (evalString !== null) {
       if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
-      const nested = evaluateCommandString(evalString, depth + 1, role);
+      const nested = evaluateCommandString(evalString, depth + 1, ctx);
       if (nested !== null) return nested;
     }
   }
@@ -461,11 +542,11 @@ function checkSegment(segment, depth, role) {
 }
 
 /** Evaluates one command-line string, top-level or a `-c`/`eval` recursion. */
-function evaluateCommandString(commandText, depth, role) {
+function evaluateCommandString(commandText, depth, ctx) {
   const tokens = shellTokenize.tokenize(commandText);
   const segments = shellTokenize.groupSegments(tokens);
   for (const segment of segments) {
-    const verdict = checkSegment(segment, depth, role);
+    const verdict = checkSegment(segment, depth, ctx);
     if (verdict !== null) return verdict;
   }
 
@@ -478,11 +559,11 @@ function evaluateCommandString(commandText, depth, role) {
   if (substitutions.length > 0 || heredocs.length > 0) {
     if (depth >= commandResolve.MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
     for (const body of substitutions) {
-      const verdict = evaluateCommandString(body, depth + 1, role);
+      const verdict = evaluateCommandString(body, depth + 1, ctx);
       if (verdict !== null) return verdict;
     }
     for (const heredoc of heredocs) {
-      const verdict = evaluateCommandString(heredoc.body, depth + 1, role);
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, Object.assign({}, ctx, { inHeredoc: true }));
       if (verdict !== null) return verdict;
     }
   }
@@ -516,11 +597,14 @@ function main() {
 
   let verdict;
   try {
-    verdict = evaluateCommandString(command, 0, role);
+    verdict = evaluateCommandString(command, 0, { role, inHeredoc: false });
   } catch {
     return allow();
   }
-  if (verdict !== null) return deny(verdict);
+  if (verdict !== null) {
+    const leg = verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE ? 'recursion-bound' : lastLeg;
+    return deny(verdict, leg, input);
+  }
   return allow();
 }
 

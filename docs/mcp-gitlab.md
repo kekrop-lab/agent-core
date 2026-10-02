@@ -45,7 +45,7 @@ git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/ins
 
 (`--mcp-host`/`--mcp-project-id` take no trailing `/api` on the host, matching `project_params.md` §1's
 own "GitLab host" row.) Three further flags round out an entry's `env`: `--mcp-repo-label repo::<name>`
-(`project_params.md` §2/§7's `repo::*` marker), `--mcp-secrets-dir <path>` (only needed to override
+(the project's `repo::*` marker; agent identities are `project_params.md` §7), `--mcp-secrets-dir <path>` (only needed to override
 the default `.claude/secrets/gitlab`, relative to the launching session's own project root — see "Where
 the server reads its PAT from" below), and `--mcp-project-config <path>` (the path to this project's own
 machine-readable config file — see "Project config file" below). Unlike the other two, `--mcp-project-config`
@@ -115,8 +115,7 @@ project-scoped MCP server a session has never been told to approve shows as `⏸
 never connected to — every `mcp__mcp-gitlab-<role>__*` tool is simply absent, not merely erroring. This
 is normally closed by an interactive human dialog the first time a server is used; a **dispatched
 sub-session has no way to answer that dialog**, so an unapproved server means the role can do nothing
-through its only GitLab channel at all (`field-notes.md` §11's own account of the symptom and the
-mechanics behind it — read that first if this is a live incident, not this section).
+through its only GitLab channel at all (the mechanics behind it are this section).
 
 **Two separate, independently-required things, established empirically rather than assumed:**
 
@@ -139,7 +138,7 @@ mechanics behind it — read that first if this is a live incident, not this sec
 
 **Why the committed file, not `.claude/settings.local.json`:** both were measured to work identically
 once workspace trust holds, and so were both `enabledMcpjsonServers` (explicit) and
-`enableAllProjectMcpServers` (blanket) — see `field-notes.md` §11 for the measurement. The committed,
+`enableAllProjectMcpServers` (blanket) — measured directly (`claude mcp list`, cross-checked with a real `claude -p` tool call), never assumed. The committed,
 explicit form is used because it is the only one of the four that reaches a consumer through
 `bootstrap.sh` and survives a fresh clone: this project's own doctrine is that nothing widens silently,
 and a blanket flag would auto-approve whatever a future `.mcp.json` entry adds, unreviewed.
@@ -150,6 +149,27 @@ session's own project directory, never from whatever working directory a dispatc
 sub-session; a linked worktree carries no settings/trust state of its own to seed (`field-notes.md` §7
 already documents everything else about that gap). Establish trust once, in the project's own top-level
 checkout, before the first dispatch — never inside a worktree.
+
+**Measured details behind the two gates** (moved here from `field-notes.md` §11, which is no longer
+loaded every session):
+
+* **Workspace trust** is `hasTrustDialogAccepted` on the directory's own entry in the user's global
+  `~/.claude.json` project cache. **No committed file can seed it**, and non-interactive `-p` mode does
+  NOT auto-grant it (the CLI's help text says the trust dialog is "skipped" there — skipped means silently
+  treated as untrusted, not silently accepted). An otherwise-correct `enabledMcpjsonServers` list stayed
+  `⏸ Pending approval` until trust was independently true.
+* **Server pre-approval** is an `enabledMcpjsonServers` array (explicit, by name) or an
+  `enableAllProjectMcpServers: true` flag (blanket). Once trust holds, both keys and both settings files
+  (committed `.claude/settings.json`, git-ignored `.claude/settings.local.json`) work identically —
+  measured across all four combinations. Before trust, none of the four does anything.
+* **The sub-session shares the outer session's connections.** A linked worktree carries no entry of its
+  own in `~/.claude.json` and no `settings.local.json` (git-ignored files are never materialized there),
+  yet a role dispatched into it reaches the MCP tools once the outer session's project directory is
+  trusted and has a server list. Do not copy settings files into a worktree; there is nothing there to
+  seed.
+* **Where the fix lives:** `bootstrap.sh` writes the pre-approval half (above); the trust half stays one
+  interactive step per machine — and `/onboard` checks the connection and names whichever half is
+  missing.
 
 ## Role resolution — fixed at launch, never a call argument
 
@@ -206,7 +226,7 @@ start until the config is filled in. The two decisions now in force:
    past this without noticing.
 2. **Present-but-invalid is fatal.** A config file that fails `loadProjectConfig`'s own
    `validateProjectConfig` (unreadable, unparsable, or schema-invalid — a required string/number field
-   missing or the wrong shape, `roles`/`labels`/`naming`/`barrier` not objects, a malformed
+   missing or the wrong shape, `roles`/`labels`/`naming`/`barrier`/`workItems` not objects, a malformed
    `naming["extra-branches"]` regex source, or a `barrier.jobs` entry that is not a non-empty, distinct
    job-name string) means someone wrote one and got it wrong: the server fails
    startup the same way, naming the offending field. **A freshly-seeded, still-blank template (every
@@ -217,19 +237,31 @@ start until the config is filled in. The two decisions now in force:
 
 **What the file actually carries** (`policy.cjs`'s own `validateProjectConfig`): `schema` (must equal the
 tag above), `host`/`projectPath`/`defaultBranch` (non-empty strings), `projectId` (a positive integer),
-`labels` (an object), `roles` (an object — `role -> {username, patFile}`, the mapping the assignee work
-`#566`/`#577` needs), `naming` (an object; its only currently-checked key is the OPTIONAL
-`naming["extra-branches"]` array `validateBranchName` already consults, #312), and `barrier` (an object;
+`labels` (an object), `roles` (an object — `role -> {username, patFile}` plus an OPTIONAL `email`, the role's commit email — only the doc-first merge gate reads it, for `roles["tech-writer"]` — the mapping the assignee work
+`#566`/`#577` needs), `naming` (an object; its currently-checked keys are the OPTIONAL
+`naming["extra-branches"]` array `validateBranchName` already consults, #312, and the OPTIONAL
+`naming["pre-release-tag"]` regex-source string `tag_create` consults for release-candidate tags, #721), and `barrier` (an object;
 its only currently-checked key is the OPTIONAL `barrier.jobs` array of CI job names, agent-core Task
 #624 — declaring one or more here makes `mr_merge` check each named job's own individual status in the
 MR's head pipeline before merging, playing an unplayed one and posting an MR thread naming a failed one;
 see `tooling/mcp-gitlab/tools/mr-merge.cjs`'s own header for the full mechanics. `mr_merge_checks`
 (agent-core Task #630) reads the identical `barrier.jobs` config through the SAME shared evaluator,
 `tools/lib/merge-gate.cjs`, but never plays a job or posts a thread — see that tool's own entry above).
-Both `naming` and
-`barrier` are entirely OPTIONAL — absent, `null` or `{}` all mean "declares nothing here" — and nothing
-beyond shape is enforced for either: this loader is not itself a second copy of the label/identity
-vocabulary, only a machine-readable statement of it.
+`workItems` (an object, agent-core Task #688; OPTIONAL like `naming` and `barrier`) carries two keys:
+`usesMilestones` (boolean; `true` makes `work_item_create` refuse an item carrying neither `milestoneId`
+nor the explicit `noMilestone: true`, a `follow-up` Task exempt — default `false`) and `completionHeadings`
+(a non-empty array of distinct heading strings; default `["Done when", "Oracle"]` — the headings under which
+a Task's English body must state its completion condition, enforced by `work_item_create` and by
+`work_item_update` when the description changes; an Issue is never checked). The same two tools also
+compare `summaryLanguage` with the project's `communication_language` and, for Russian, require a Cyrillic
+letter in the summary — see `tooling/mcp-gitlab/tools/lib/work-item-checks.cjs`'s own header for all three
+rules. `noModules` (an OPTIONAL boolean, agent-core Task #684 — `true` declares that this project has no
+module map, and `label_create` then refuses any `module::*` name, case-insensitively, with no network
+call; `false`, `null` or absent means undeclared, so `module::*` is allowed as before). Every one of these blocks is entirely OPTIONAL — absent, `null` or `{}` all mean "declares nothing here" — and nothing
+beyond shape is enforced for most of them: this loader is not itself a second copy of the label/identity
+vocabulary, only a machine-readable statement of it. Three further optional blocks — `reworkCap`,
+`testsAdded` and `closeSteps` (agent-core Task #702) — feed the Task-close tools; they are described under
+"Close-time configuration and derivations" below.
 
 **`bootstrap.sh` wires `MCP_GITLAB_PROJECT_CONFIG` UNCONDITIONALLY, on every generated/refreshed entry, no
 flag required.** Omitted, `--mcp-project-config` defaults to `.claude/mcp-gitlab-config.json` — the same
@@ -250,6 +282,96 @@ CI only at the next deliberate self-re-vendor to v2.1.0) — so filling it in an
 session is a **manual, post-merge step**, recorded in the `.gitignore` entry itself (which names this Task
 and the exact removal condition: the v2.1.0 self-re-vendor, at which point the file becomes tracked like
 it is in any other consumer).
+
+## Close-time configuration and derivations (Task #702)
+
+Closing a Task is carried by the tools, not by a document the Architect reads first. Three optional blocks of
+the project config file above feed it; `tools/lib/close-config.cjs` owns their meaning and `policy.cjs`'s
+`validateProjectConfig` refuses a malformed one at startup, naming the key. Each block is absent, `null` or
+an object with unknown keys (such as `_comment`) tolerated.
+
+| Key | Meaning | Undeclared |
+|---|---|---|
+| `reworkCap`: `{"review": n, "qa": n}` | The project's rework cap — the number of Coder<->Reviewer / Coder<->QA rounds tolerated before a park. `report_finalize` writes it onto `review.cap` / `qa.cap`; the dispatch tools (`status_transition`, `handoff_accept`, `report_append_dispatch`) refuse a rework round beyond it, counted per (loop, implementer role) with the same value for each role (the loop key, `mergeOnly` for a pure master-merge round and the recorded `overrideCap` way past the cap are in the header of `tooling/mcp-gitlab/tools/lib/rework-cap.cjs` and in `docs/task-report.md`, "`mergeOnly` and `capOverride`"). **This key is the single source of a project's cap**: anything else that needs the cap reads it here. | the vendored default, `3` |
+| `testsAdded`: `{"fixed": n}` or `{"pattern": "<regex>", "paths": "<regex>"}` | How `code.tests_added` is derived. `fixed`: always `n` (a project with no discrete test methods declares `0`). `pattern`: the number of lines ADDED by the merge request's diff (the text after the leading `+`; file headers, removed and context lines never count) matching the regex, only in files whose new path matches the optional `paths` regex. | `report_finalize` still requires the caller's number (`code-tests-added-required`) |
+| `closeSteps`: `{"afterFinalize": [...], "afterClose": [...]}` | Further close steps the project runs; plain strings (e.g. the exact command), named verbatim in the `nextSteps` of `report_finalize` / `item_close` after the tool's own next step. | none |
+
+**What `report_finalize` derives** — the call needs only `taskIid`, `adoptionEntryText` and `followUpsText`:
+
+* **`mr`**, when omitted: the merge request whose source branch is the branch the report records. Exactly one
+  => it, if it is merged (finalize runs after `mr_merge`; a lone closed or opened one is refused as `mr-not-merged`). Several with exactly one merged (a branch reopened after an abandoned MR) => the merged one. Several
+  otherwise, or none, or a report that records no branch => refused naming every candidate (`mr-ambiguous` /
+  `mr-not-resolvable`) and pointing at the explicit argument. An explicit `mr` — an integer, or `null` for a
+  decision-only Task — always wins and is never listed as derived.
+* **`review.cap` / `qa.cap`**: `reworkCap` when declared (AUTHORITATIVE over a caller-supplied
+  `fields.review.cap` / `fields.qa.cap`, which stays accepted for backward compatibility); else the caller's
+  value; else `3`. A role never dispatched keeps a `null` section — no cap is invented.
+* **`code.tests_added`**: `testsAdded` when declared (authoritative over a caller's); else the caller's, else the
+  named refusal. A `pattern` rule over a diff GitLab sent no body for (`collapsed` / `too_large`) inside the
+  counted paths is refused (`tests-added-unmeasurable`), never undercounted.
+* The result's `derived` lists each value taken from somewhere other than the caller — `{field, value, from}` —
+  so the source of every number is on the record.
+* **Order of the close lives in the results.** `report_finalize` returns `nextSteps` naming `item_close`;
+  `item_close` returns `nextSteps` naming `sh .claude/tooling/task-cleanup.sh <branch> [<worktree-path>]` (when
+  the Task had a branch; with the finished-session assertion naming the branch makes, and "a stop is relayed,
+  never forced"), each followed by the project's declared `closeSteps`.
+* **The two judgment answers' rules** (what an adoption entry is and when "no adoption entry: <reason>" applies;
+  what counts as a follow-up and that an explicit "no follow-ups" is an answer) are the parameter descriptions
+  of `adoptionEntryText` / `followUpsText` / `followUps`, and a missing answer's refusal says what to write.
+
+The execution-report schema prose and the data principles behind it are in `docs/task-report.md`.
+
+## Release plan — the release checklist as a tool (Task #705)
+
+`release_plan` (Architect-only, read-only, stateless) replaces the checklist `core/workflow.md` §12 used to
+carry as prose. Input: `version` (`X.Y.Z` or `vX.Y.Z`), optional `confirmed` (ids of manual steps the caller
+has done) and `explain` (ids whose instruction text to include). Output: every step with `state` (`done` /
+`pending` / `manual` / `not-applicable`) and one line of `evidence`, a `summary` count, and the **next action**
+as one instruction (`next`, `nextAction`) — the first step that is `pending` or `manual`; the tool never
+mutates anything and keeps nothing between calls. A step it cannot verify is `manual`, never guessed `done`;
+a GitLab failure while checking one step degrades that step to `manual` with the failure as evidence. The
+steps and their instruction texts live in `tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs` (the former
+checklist, moved), the host reads in `.../release-plan-checks.cjs`.
+
+| # | Step id | How it is known |
+|---|---|---|
+| 1 | `milestone-work-complete` | check: milestone `v<X.Y.Z>` exists and none of its items is open |
+| 2 | `findings-read` | manual (recurring-findings read; never blocks the cut) |
+| 3 | `cut-branch` | check: `chore/release-v<X.Y.Z>` exists (or its release MR is merged / the tag exists) |
+| 4 | `docs-actualized` | check where it can: README on the release branch mentions the version; otherwise manual |
+| 5 | `merge-gate-settings` | check against the declared `expectedSettings`; with none declared, manual with the live values as evidence |
+| 6 | `version-file` | manual (DevOps) |
+| 7 | `release-verification` | manual (DevOps reports the proof) |
+| 8 | `expensive-tier` | check: the newest pipeline of the release branch (branch pipelines plus the release MR's pipelines) for its head commit is `success`; running / awaiting-action get their own instruction |
+| 9 | `adoption-notes` | manual always: the declared `adoptionNotesPath` file's existence is only evidence, the instruction names the `milestone-reconcile-adoption.sh` undercount check, to be confirmed once run |
+| 10 | `release-mr-merged` | check: an MR from the release branch into the default branch is merged |
+| 11 | `milestone-reconciled` | check: the milestone is closed (`milestone_close` refuses with open items; the reconcile script is the instruction) |
+| 12 | `release-notes` | manual (Tech-Writer drafts, Architect reviews) |
+| 13 | `tag-and-release` | check: an annotated tag AND its Release object exist (created together by `release_create`) |
+| 14 | `publish` | check: the newest pipeline on the tag is `success` |
+
+**State comes only from a step's own check or from `confirmed`.** There is no implication between steps: a manual step
+stays `manual` until the caller confirms it, a checked step whose read failed stays `manual`, and nothing is ever
+reported `done` because a later step is done (the host orders none of them). **`confirmed`** is the caller's word for
+a manual step on that call only (the tool keeps no record; the Architect's run-state file holds what it has done).
+The release is reported complete only when no step is `pending` or `manual`.
+
+**A project declares its differences in its own config, not in vendored text** — the optional `releasePlan`
+block of the project config file above, validated at server startup (an unknown key, step id or placeholder
+fails the server, naming it):
+
+| Key | Meaning |
+|---|---|
+| `notApplicable`: `{"<step id>": "<reason>"}` | a built-in or added step this project does not run, with the reason (reported `not-applicable`) |
+| `steps`: `[{"id", "title", "instruction", "after"` or `"before": "<id>", "check"}]` | an added step; placed at the end without `after`/`before`. `check` is optional: `{"kind":"pipeline-job","job":"<CI job>","ref":"<ref>"}` (the newest pipeline of `ref` — default the release branch — that contains the job; its status must be `success`) or `{"kind":"mr-merged","sourceBranch":"<branch>"}`; without one the step is manual |
+| `move`: `[{"id", "after"` or `"before": "<id>"}]` | a reordered step (applied after the inserts) |
+| `adoptionNotesPath`: `"adoption/{tag}.md"` | where the adoption notes live (the `adoption-notes` step checks it) |
+| `expectedSettings`: `{"mergeMethod", "squashOption", "removeSourceBranchAfterMerge", "onlyAllowMergeIfPipelineSucceeds", "onlyAllowMergeIfAllDiscussionsAreResolved"}` | the five project settings the `merge-gate-settings` step compares to the host |
+
+Strings may use `{version}`, `{tag}`, `{branch}` (the release branch) and `{default}`. This repository's own
+block (steps 6-7 not applicable; the rule-hit report, `assemble-cores`, the behavioural pre-release run, the
+`revendor-rehearsal` job and the local `contract-check` as preconditions; the re-vendor after the tag; tag
+and Release together by construction) is in `.claude/mcp-gitlab-config.json`.
 
 ## Where the server reads its PAT from, and what a worktree needs
 
@@ -287,10 +409,10 @@ The **shell/`git push` path** needs the identical fix for a different reason: `g
 carve-out (below), so a `git push` routed through the read-only credential helper (`field-notes.md` §7)
 was never actually blocked by the armed fence — but it still needed a `<pat-file>` argument, and the
 prior instruction assumed a worktree-local copy that no longer exists. Each role's own
-`core/agents/<role>.md` fail-stop and push-credential steps now compute the same main-checkout secrets
-directory themselves, the same way, via the identical `git rev-parse` call (a `git` command, so
+`core/agents/<role>.md` fail-stop step points at the main checkout's secrets directory, and the push guard's refusal prints how to compute it
+(the identical `git rev-parse` call, a `git` command, so
 composing the resulting path into the credential-helper's own `-c credential.helper=...` argument is
-fence-permitted regardless of what that argument names) — see `field-notes.md` §7 for the shared recipe.
+fence-permitted regardless of what that argument names) — see `field-notes.md` §7 for the mechanics.
 `project_params.md` §3 records the current state of both paths; it no longer instructs any `cp`/`mv` of
 `.claude/secrets/` into a worktree at all.
 
@@ -314,12 +436,11 @@ closing that path is the fence below (#259).
 `tooling/mcp-gitlab/server.cjs` loads every tool module once at process startup via `require()` and
 caches them in memory for the process's lifetime. Every tool call uses that same cached registry; there
 is no hot-reload or file watch. **When a re-vendor lands a tool fix — a bug correction, a policy change,
-a new refusal — the running server process still has the old, pre-vendor code.** Both conditions must
-hold before the fix takes effect: the re-vendor has landed in `.claude/`, and the session has been
-restarted so the server reloads its modules. The failure mode is silent: a consumer syncs, sees the new
-code in `.claude/`, reasonably expects new behaviour, and gets the old one with no signal explaining why.
-It affects every tool in the family, not only the one that prompted this — a policy change, a new
-refusal, a fixed bug, all stay inert until restart.
+a new refusal — the running server process still has the old, pre-vendor code until the top-level
+session is exited and started again.** The sync no longer leaves that silent: `tooling/apply.sh` ends its
+output with a "RESTART THE CLAUDE CODE SESSION" notice listing the changed server/hook/`settings.json`/`.mcp.json`
+files whenever the sync touched any, and the CI sync job carries the same notice into the bump-MR
+description.
 
 ## Argument validation — a tool's `inputSchema` is enforced, not just documentation (#304)
 
@@ -525,7 +646,7 @@ The manual path costs a human's attention per use, which is the correct price fo
 neither the MCP nor a declared script covers — and the pressure that gets the missing tool added, rather
 than routed around. **This is not the only route past the fence, only the only agent-composed one** — the
 declared script channel is routine, not a last resort: two of this project's own release-checklist steps
-(`workflow.md` §12, steps 2 and 8, via `tooling/merge-gate-legs.sh` and `tooling/milestone-reconcile.sh`)
+(the plan's `merge-gate-settings` and `milestone-reconciled` steps, via `tooling/merge-gate-legs.sh` and `tooling/milestone-reconcile.sh`)
 go through it as a matter of course. See the next paragraph for the boundary that actually governs it.
 
 **The hooks above are a helpful early error message, not the real boundary, for the CI-only/hybrid
@@ -586,7 +707,13 @@ one — #302 — since nothing else can remove it once the item is closed; the I
 label, so it has nothing to sweep. The Task arm ALSO refuses to close (#486) when the Task carries no
 `kekrop-task-report/1` report at all, when that report is still a draft, when it fails the shipped
 schema, or when it fails the finalized completeness profile — naming the missing step or field path;
-the Issue arm is untouched by this gate);
+the Issue arm is untouched by this gate). BOTH arms also clear `blocked` on the dependents the close
+unblocks (#689): dependents are found by listing the open items labelled `blocked` and keeping those
+whose `depends-on` names the closed iid (not by a link walk); one is cleared only when every bare-iid
+dependency is now closed and it names no opaque reference (such an item is reported under `kept`, its
+hand-clear stays with `item_unblock`). The result carries `dependents: {cleared, kept, failed}`, or
+`{error}` when the list could not be read, and a Task whose close also closes its parent Issue carries the
+same field under `parent.dependents`; none of it ever fails the close itself;
 `work_item_migrate_legacy` (one-off dry-run/real-run migration of the legacy `depends-on` prose format to
 `kekrop-depends-on/1` on currently-open items only).
 
@@ -615,7 +742,9 @@ their REST plumbing (`shapeIssueLink`/`fetchIssueLinks`/`deleteIssueLink`/`inter
 (agent-core Task #646, above).
 
 **Label operations:** `label_add` / `label_remove` (individual labels on work items); `label_create` (one new,
-non-structural user label — refuses a structural-family name or a name collision; no delete/rename tool
+non-structural user label — refuses a structural-family name, a name collision, and a `module::*` name when
+the project config declares `"noModules": true`; its description carries the rule that a label is created only
+after the user agreed to that specific label; no delete/rename tool
 exists, both would corrupt or rewrite label history); `labels_ensure` (project-level label definitions);
 `label_events` (read work item's label history).
 
@@ -655,7 +784,12 @@ leg's own "still running" bucket waits the same way, on the same call-wide budge
 NARROWS this: a head pipeline resting in `manual`/`blocked` (the `awaiting-action` group,
 `tools/lib/pipeline-poll.cjs`'s own five-group classification) is NEVER waited on — it refuses
 IMMEDIATELY, a DISTINCT rule `"pipeline-awaiting-action"`, naming the blocking job(s), since a pipeline
-parked there will never move on its own);
+parked there will never move on its own; agent-core Task #693 adds a branch-currency leg, rule
+`"branch-currency"`: the source branch must contain the target branch's current tip, read through the
+repository branches and compare endpoints — a stale branch refuses naming both SHAs and the fix (merge
+the target into the source branch, wait for the new pipeline, call `mr_merge` again), before any barrier
+job is played and before un-drafting; an API failure refuses, never passes; no config switch skips it —
+on a host with merged-results pipelines it simply passes);
 `mr_merge_checks` (agent-core Task #630, child of Issue #628 — READ_TOOLS, unlike `mr_merge` itself: a
 read-only dry run of the SAME gate `mr_merge` enforces, sharing its decision logic one-for-one via
 `tools/lib/merge-gate.cjs` rather than a second, independently-written copy. Evaluates every leg — MR
@@ -669,7 +803,7 @@ non-waiting siblings of both the pipeline-status and declared-barrier-jobs legs,
 that started blocking would no longer be a dry run (agent-core Task #638: it DOES make one extra,
 non-mutating jobs-list read when the pipeline itself sits in the `awaiting-action` group, so it reports
 the SAME `"pipeline-awaiting-action"` rule and blocking job(s) `mr_merge` itself would refuse on, without
-ever waiting). Also folds in GitLab's OWN mergeability-check list
+ever waiting). **Doc-first legs** (agent-core Task #749, `tools/lib/doc-first-gate.cjs`, evaluated by BOTH tools through `merge-gate.cjs`'s `evaluateDocFirstLegs`; the contract is `stack/docs/docs-facts.md` §15.5/§15.6): six rows (`doc-first-branch`, `-code-needs-docs`, `-facts-first`, `-author`, `-req-coverage`, `-bug-evidence`), all `not-applicable` unless `.claude/docs-facts.json` exists at the MR head (a project that did not select the stack/docs layer — this repository included — sees only not-applicable rows); a config read that fails other than with a 404 fails closed as `doc-first-inputs`. The Task kind comes from the `kind::` label of the Task named by a `task/<iid>-...` source branch; a declared non-task branch (`policy.validateBranchName`'s release/re-vendor/`naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::`, is refused. The Tech-Writer's commit email is read from the project config's optional `roles["tech-writer"].email` (the value `project_params.md` records for the role), never hardcoded; absent while a fact-file commit exists refuses naming that key. Also folds in GitLab's OWN mergeability-check list
 (`MergeRequest.mergeabilityChecks`, GraphQL, UPPER_SNAKE_CASE identifiers, statuses
 `SUCCESS`/`CHECKING`/`FAILED`/`INACTIVE`/`WARNING` — the shape agent-core Task #629 measured live against
 this instance) as its own separate, clearly-labelled `host` section, rendered verbatim, never merged
@@ -710,7 +844,14 @@ the GitLab UI. `pushAccessLevel`/`mergeAccessLevel` accept only GitLab's three p
 one, `30` Developers + Maintainers, `40` Maintainers), refused by name for anything else; `allowForcePush`
 defaults to `false` when omitted, never silently `true`.
 
-**Tag and release operations:** `tag_create`, `tag_delete`; `release_create` (#561: always sends a
+**Tag and release operations:** `tag_create` (accepts a final `vX.Y.Z` or a release-candidate
+`vX.Y.Z-rc.N`, N an integer from 1; the result names the kind, `release` or `pre-release`. A project may
+replace the default rc pattern `^v\d+\.\d+\.\d+-rc\.[1-9]\d*$` with its own regex source under
+`naming["pre-release-tag"]` in `.claude/mcp-gitlab-config.json`; a malformed value fails server startup,
+naming the key. An rc tag starts the project's tag pipeline, e.g. a test-stand deploy, and is not a release
+cut: the final tag and its Release are created only on the user's release decision), `tag_delete` (no
+naming rule, so it also deletes a mistaken rc tag); `release_create` (final `vX.Y.Z` only — an rc name is
+refused with a pointer to `tag_create`; #561: always sends a
 non-empty `tag_message` — GitLab mints a LIGHTWEIGHT tag otherwise — defaulting to the effective release
 title (`name` when non-empty, else `tagName`) when the optional `tagMessage` input is omitted; an
 explicitly-passed empty/whitespace-only `tagMessage` is refused up front, no network call. After the
@@ -837,7 +978,7 @@ Maintainer, not a bad token (`field-notes.md` §6).
 off `GET /projects/:id` (`merge_method`, `squash_option`, `remove_source_branch_after_merge`,
 `only_allow_merge_if_pipeline_succeeds`, `only_allow_merge_if_all_discussions_are_resolved`, plus
 `default_branch`), never the whole project object — the platform-enforced merge-gate/branch settings
-`core/workflow.md` §12 step 2 re-checks against `project_params.md` at every release cut. Takes no
+the release plan's merge-gate-settings step re-checks against `project_params.md` at every release cut. Takes no
 arguments at all (host/project come from the session's own context, #258); a deliberately narrow,
 single-purpose read, never a generic "GET any project field" pass-through — the fence's own doctrine is
 that a missing operation is a missing TOOL, never grounds to open a general channel (#248/#259).
@@ -848,6 +989,28 @@ sent, an unrecognized key is refused, and GitLab's own vocabulary is validated b
 the settings once before the write and once after, and reports success from that read-back — never from
 the write request's own status code alone; a field that fails to land is refused, naming the
 before/requested/after values.
+
+**Time-tracking operations (Task #675, Architect-only):** `time_tracking_get` reads a Task's billed time —
+`timeStats` (`timeEstimateSeconds`, `totalSpentSeconds`) plus every individual timelog entry (`id` numeric,
+`gid`, author `username`, signed `seconds` — a subtraction is a negative entry — `spentAt`, `summary`,
+`noteId`); takes `taskIid` only and is read-only. `time_tracking_correct` corrects it in exactly one of two
+ways per call: `deleteTimelogId` deletes one entry by the numeric `id` the getter lists (an id that is not
+one of THIS Task's own entries is refused before any write), or `adjustSeconds` adds a signed, non-zero
+amount of seconds as a new entry with an optional `summary` (a subtraction larger than the current total is
+refused before any write). **Every write is verified by read-back, never by the write's own status:** the
+tool reads the Task's time tracking before and after and reports success only when the read-back shows
+exactly the expected change (the entry gone and the total/count moved by exactly that entry; or exactly one
+new entry carrying the sent seconds/summary and the total moved by exactly that amount). Anything else is a
+refused result naming both totals — never reported as success; a concurrent billing by someone else between
+the two reads would surface the same way. Which GitLab API does what was measured live on this CE instance
+(19.2.0), not assumed: REST has no list or delete for individual timelogs (`.../timelogs` and
+`.../spent_time` are 404; only the totals-only `time_stats` exists), so listing and deleting go through
+GraphQL (`Issue.timelogs`, `timelogDelete`), while a signed adjustment goes through REST `add_spent_time`
+with an explicit `"<N>s"` duration because GraphQL `timelogCreate` refuses a negative amount. The full
+record is in the header of `tools/lib/time-tracking.cjs`; the live read shape is pinned by the
+`graphql-time-tracking` point in `scripts/contract-check.cjs`. This is the correction path for a Task whose
+time was over-billed; a `/spend` quick action posted through `comment_post` is not one, since nothing there
+confirms the effect.
 
 **Cross-project operations (Architect-only):** `sibling_issue_create` — the one cross-project WRITE
 `core/workflow.md` §7 grants: files a NEW Issue in a DIFFERENT project's tracker, named by full path
@@ -914,9 +1077,11 @@ PLUS `finalizeUpperBound: true` (a NEW, distinct marker from the plain `autoClos
 guess), then finalization proceeds; the bounded `seq`(s), if any, come back in the tool's own result field
 `zeroedSeqs` (name kept from #352, meaning updated) — #352, superseding #302's MR !331 review round 1
 original refusal, whose underlying reason (once `draft` flips to `false`, `report_patch_dispatch` refuses
-forever on that entry) still holds and is recorded in `core/task-close.md`, only the response changed from
-a refusal to an automatic, visibly-marked close; #344: `fields` is REQUIRED — the mined-field object; an omitted
-argument or an empty object are both refused, never silently accepted as "nothing to mine" — and so,
+forever on that entry) still holds and is recorded in `docs/task-report.md`, only the response changed from
+a refusal to an automatic, visibly-marked close; #344: `fields` was REQUIRED — the mined-field object; an omitted
+argument or an empty object were both refused, never silently accepted as "nothing to mine" (agent-core Task #702
+made `fields` OPTIONAL: everything it carried is now derived from the project config or still refused by name, see
+"Close-time configuration and derivations" above; a SUPPLIED empty object is still refused) — and so,
 since #478, is the literal string `"none"` that #344 used to accept as that escape: mining is
 unconditional now, so there is no longer a Task that argument can honestly declare has nothing to mine;
 agent-core Issue #606 / Task #607: `code.tests_added` — the one `code` sub-field mining never computes at
@@ -952,7 +1117,7 @@ field touched — never a silent overwrite; refuses against a report still in dr
 above, for `adoptionEntryText`/`followUpsText`/`followUps` specifically: `adoptionEntryText`/`followUpsText`
 are authored prose and `followUps` is their structured sibling (a list, not prose) — none of the three is
 a mined computation over tracker history, so they get their own tool rather than stretching the "mined
-fields" one to cover them — see `core/task-close.md`'s Data Principles, and its own `followUps` decision
+fields" one to cover them — see `docs/task-report.md`'s Data Principles, and its own `followUps` decision
 record, for the reasoning. Appends to the SAME `corrections` array, the
 same `{at, reason, fields: {from, to}}` shape, via the same shared write mechanism; refuses against a
 report still in draft, a missing/empty `reason`, or a `fields` object that is missing, empty, or names a
@@ -999,7 +1164,7 @@ one of them after finalize. A stricter completeness bar on top of that — `revi
 undispatched, `mr` null only when `outcome` is present, the token-split presence rule — is deliberately a
 CLOSE-time gate ONLY, not a write-time one (so `report_correct_mined_fields`'s own interim-then-fix
 workflow keeps working): `item_close`'s own Task arm is the one place it runs, refusing to close a Task
-whose report is missing, still a draft, shape-invalid, or incomplete — see `core/task-close.md`'s
+whose report is missing, still a draft, shape-invalid, or incomplete — see `docs/task-report.md`'s
 "Completeness at close" for the full decision record.
 
 Validation rules and the access-control matrix (which roles may call which tools, boundary checks on
@@ -1011,13 +1176,13 @@ path consulted it, so this section previously overstated the point by conflating
 here" with "the rules are enforced here".
 
 **What is NOT covered by a tool (#439).** The families above are the covered surface; the answer to "what
-still is not" lives in `.claude/project_params.md`'s own `script-api-facts` fenced block, not here — a
+still is not" lives in `docs/script-api.md` fenced block, not here — a
 declared, mechanically-checked row per script under `tooling/`/`scripts/` that reaches this project's own
 GitLab API directly, naming the endpoints, the credential, and WHY no tool covers it (a structural reason
 that will never change, or a genuine gap another Task is tracking). `scripts/check-script-api-facts-drift.cjs`
 fails the pipeline the moment a script starts reaching the API without a matching entry, or an existing
 entry's declared execution context drifts from that script's own `Classified` header marker (#445) — see
-that checker's own header for the full model, never restated here (`core/workflow.md` §8).
+that checker's own header for the full model, never restated here (`docs/instruction-authoring.md`).
 
 ## Lifetime and recovery
 
@@ -1060,6 +1225,19 @@ even when nothing crashes: no record of which tool ran, with what outcome, or wh
    per-role permission gate refusing before the handler ever ran), `"error"` (a transport-level JSON-RPC
    error: unknown tool name, malformed `tools/call` params, an unrecognized/unset `MCP_GITLAB_ROLE`, a
    schema-validation failure, or a handler that threw).
+
+**A third stream, shared with the hooks: the rule-hit journal (Task #719).** Every refusal this server hands
+back — a handler's own, the per-role permission gate's (`permission-denied`), the schema check's
+(`schema-invalid`) — also appends one line to `rule-hits.jsonl`, written by `tooling/rule-hit-journal.cjs`
+(the same module every hook under `tooling/hooks/` writes through, so one report covers both). The rule id is
+`<tool>:<rule>`; the rule name is read back out of the refusal text the tool already produced
+(`tooling/mcp-gitlab/refusal-rule.cjs` — four existing shapes, `unclassified` when none matches), so a tool
+that already names its rule needs no change. A line carries only allowlisted tokens (`schema`, `ts`, `rule`,
+`source`, `kind`, `role`, `agent_id`, `session_id`) — never the arguments, the refusal text or anything a
+secret could ride in — and a write failure never changes a response. Unlike the two streams above, its
+directory is the MAIN checkout's `.claude/logs/` even from a dispatched worktree (override:
+`RULE_HIT_JOURNAL_DIR`), so one project's hits are not fragmented per worktree. `node
+tooling/rule-hit-report.cjs` prints hit counts, a block of protective rules (secrets, identity, destructive git, vendored writes) kept regardless of their hits, a "review" list of procedural rules with no hits, and repeat hits per session. The review list is printed only when the journal spans at least `--min-days` days between its first and last line (default 30); the header states the period covered and that rules held only by instruction text are not in the report.
 
 **Where the files live (a project coordinate, `project_params.md`).** Default:
 `.claude/logs/mcp-gitlab/`, relative to this process's own `cwd()` — the identical resolution base

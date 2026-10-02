@@ -653,7 +653,7 @@ check('unrecognized-role-never-reaches-the-handler', (bogusRoleResult.stdout || 
 // the thread-authorship fixture server started above. Reviewer/QA each
 // resolving their OWN thread is allowed and actually reaches the stub
 // handler; each resolving the OTHER role's thread is refused before the
-// handler ever runs (SKILL.md §5/§6's "never resolve a ... thread —
+// handler ever runs (the Coder contract's "never resolve a thread" rule —
 // resolution is the Reviewer's/QA's own verification act", now backed by a
 // real server-side check rather than discipline alone).
 const FIXTURE_ENV = {
@@ -794,6 +794,93 @@ FAIL [permission-gate-harness]: harness exited non-zero (see PASS/FAIL lines pri
 fi
 
 # =====================================================================
+# 4b. TASK #731 — "tools/list" serves each role ONLY the tools it may
+#     call (policy.permittedToolsFor), against the REAL tools directory
+#     and the REAL policy.cjs. Per role: listed set == permitted set
+#     (the architect: every tool module). A non-permitted tool is still a
+#     real tool on "tools/call" (a permission refusal, never "unknown
+#     tool"), and an unset role is a fail-stop, never "list everything".
+# =====================================================================
+
+cat > "$WORK_DIR/list-harness.cjs" <<'LISTEOF'
+'use strict';
+const { spawnSync } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const serverPath = process.argv[2];
+const policy = require(path.join(path.dirname(serverPath), 'policy.cjs'));
+const toolsDir = path.join(path.dirname(serverPath), 'tools');
+
+let failCount = 0;
+function check(label, cond, detail) {
+  console.log((cond ? 'PASS' : 'FAIL') + ' ' + label + (cond || !detail ? '' : ' :: ' + detail));
+  if (!cond) failCount++;
+}
+
+// Every tool module the real server registers (same shape test server.cjs applies).
+const allNames = fs
+  .readdirSync(toolsDir)
+  .filter((n) => n.endsWith('.cjs'))
+  .map((n) => require(path.join(toolsDir, n)))
+  .filter((m) => m && typeof m.name === 'string' && typeof m.description === 'string' && m.inputSchema)
+  .map((m) => m.name);
+
+function run(role, requests) {
+  const env = Object.assign({}, process.env);
+  delete env.MCP_GITLAB_ROLE;
+  if (role !== null) env.MCP_GITLAB_ROLE = role;
+  const input = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
+  const res = spawnSync(process.execPath, [serverPath], { input, encoding: 'utf8', env });
+  return res.stdout.split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
+}
+
+const listReq = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+for (const role of policy.ROLES) {
+  const frames = run(role, [listReq]);
+  const listed = frames[0].result.tools.map((t) => t.name).sort();
+  const permitted = policy.permittedToolsFor(role);
+  const expected = (permitted.includes('*') ? allNames : permitted).slice().sort();
+  check('list-' + role + '-equals-permitted-set', JSON.stringify(listed) === JSON.stringify(expected),
+    'listed ' + listed.length + ' vs expected ' + expected.length + '; extra=' + JSON.stringify(listed.filter((n) => !expected.includes(n))) + ' missing=' + JSON.stringify(expected.filter((n) => !listed.includes(n))));
+  check('list-' + role + '-nonempty', listed.length > 0);
+  if (!permitted.includes('*')) check('list-' + role + '-narrower-than-registry', listed.length < allNames.length);
+}
+
+// A non-permitted real tool: absent from the coder's list, but a permission refusal (not "unknown tool") on call.
+const coderFrames = run('coder', [
+  listReq,
+  { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'mr_merge', arguments: { mrIid: 1, requireQaPassed: false } } },
+]);
+check('coder-list-omits-mr-merge', !coderFrames[0].result.tools.some((t) => t.name === 'mr_merge'));
+check(
+  'coder-call-of-unlisted-real-tool-is-permission-refusal',
+  Boolean(coderFrames[1].result && coderFrames[1].result.isError === true && !coderFrames[1].error),
+  JSON.stringify(coderFrames[1]).slice(0, 300),
+);
+
+// No role at all: an error frame naming the variable, never the full list.
+const noRole = run(null, [listReq]);
+check('list-without-role-is-error-frame', Boolean(noRole[0].error && /MCP_GITLAB_ROLE/.test(noRole[0].error.message) && !noRole[0].result));
+
+if (failCount > 0) process.exit(1);
+console.log('LIST-HARNESS-ALL-PASS');
+LISTEOF
+
+set +e
+LIST_OUTPUT="$(node "$WORK_DIR/list-harness.cjs" "$SERVER" 2>&1)"
+LIST_EXIT=$?
+set -e
+
+printf '%s\n' "$LIST_OUTPUT"
+
+if [ "$LIST_EXIT" -ne 0 ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [tools-list-per-role-harness]: harness exited non-zero (see PASS/FAIL lines printed above)"
+fi
+
+# =====================================================================
 # 5. TASK #553 — an orderly stdin close journals a distinct "disconnect"
 #    outcome. Piping a finite input through `node "$SERVER"` closes stdin
 #    at EOF the instant the pipe's writer (this shell's own `printf`) is
@@ -837,4 +924,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration + per-role permission gate + stdin-close disconnect journaling)"
+echo "OK: all mcp-gitlab-server.test.sh cases passed (handshake + tools/list + call + refusal + malformed frame + stdout-protocol-only + missing/invalid configuration + per-role permission gate + per-role tools/list + stdin-close disconnect journaling)"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/milestone-reconcile-outcome.cjs — the
-# four-rule "milestoned but not merged" decision core/workflow.md §12 step 8
+# four-rule "milestoned but not merged" decision the release plan's milestone-reconciled step
 # documents and tooling/milestone-reconcile.sh applies (#347): a Task can
 # close with a decision instead of a diff (the concrete case that motivated
 # this: #339, a disproved hypothesis, code.commits: 0, branch deleted, MR
@@ -83,7 +83,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node
-# source (field-notes.md §3's "a python -c inside double quotes eats
+# source (the python-c-backtick hint's "a python -c inside double quotes eats
 # backtick syntax" trap — sidestepped the same way every other node-runner
 # test file in this repository already is).
 cat > "$RUNNER" <<'NODE_EOF'

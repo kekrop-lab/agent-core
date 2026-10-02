@@ -32,7 +32,7 @@
  *           *.cjs` module
  *   path  - required, and ONLY present, when kind is "script": the file's
  *           own repo-relative path (e.g. "tooling/post-mr-note.sh"),
- *           exactly the same identifier `.claude/project_params.md`'s own
+ *           exactly the same identifier `docs/script-api.md`'s own
  *           `script-api-facts` block already declares it under
  * This checker parses THIS BLOCK ONLY. There is no secondary path that
  * reads the surrounding markdown prose, before or after the block, under
@@ -59,7 +59,7 @@
  *     exported `listCandidateFiles()` + `detectApiReaching()` exactly as
  *     that script's own CLI does — never a second, independently
  *     maintained heuristic that could quietly diverge from the one
- *     `.claude/project_params.md`'s own `script-api-facts` block is already
+ *     `docs/script-api.md`'s own `script-api-facts` block is already
  *     mechanically checked against. A script whose own require()-graph
  *     reach is ambiguous (that sibling's own `unresolvable_require_target`
  *     finding) is excluded from the "real" set here, on purpose — it is
@@ -80,7 +80,7 @@
  * repository's script-api-facts sweep against THIS file, exactly the cost
  * that sweep's own header names, as a hypothetical, for scripts/
  * install.sh.in. This file has its own script-api-facts entry in
- * .claude/project_params.md §4 recording exactly this — a declared,
+ * docs/script-api.md recording exactly this — a declared,
  * accepted false positive, never a real endpoint.
  *
  * WHAT THIS SCRIPT MECHANICALLY VERIFIES:
@@ -105,7 +105,7 @@
  *     correct. The reverse pass (docs/mcp-coverage-matrix.md §6 — "a tool
  *     with no rule") stays a human, judgement-driven audit; nothing here
  *     replaces it.
- *   - `.claude/project_params.md`'s own `script-api-facts` declaration
+ *   - `docs/script-api.md`'s own `script-api-facts` declaration
  *     itself — this script trusts `check-script-api-facts-drift.cjs`'s own
  *     sweep of the real tree, not that document; the sibling CI job already
  *     keeps that document honest against the same tree.

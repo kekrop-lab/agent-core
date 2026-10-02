@@ -14,6 +14,32 @@
  * AFTER the commit already exists; this hook is the third, cheapest leg,
  * sitting before it.
  *
+ * THREE MORE REFUSALS, SAME HOOK (#691) — why this hook and not a sibling:
+ * the three rules below are about the very same thing this hook already
+ * parses, the statically-known message text of a `git commit` (same
+ * tokenizer, same wrapper resolution, same `-F <file>`/here-doc
+ * resolution), so a sibling hook would re-derive all of that a second time.
+ * They previously lived only as prose (`workflow.md` §5, `manifesto.md` §7,
+ * `field-notes.md` §8); the refusal text now carries them. Every one of the
+ * three is answered by the same fix, which the denial text states: write the
+ * message in English to a file and run `git commit -F <file>`.
+ *   - A message with a letter of a non-Latin script (Cyrillic, CJK, Greek,
+ *     ...) — commit messages are English-only. Decided by Unicode script, not
+ *     "non-ASCII": an em-dash, curly quotes or a diacritic Latin letter are
+ *     fine. The test is the shared `../mcp-gitlab/tools/lib/non-latin-script.cjs`
+ *     (also used by `mr_create`/`mr_update`, #692). Applied to `-m` text, to a
+ *     `-F <file>` file read from disk, and to a heredoc-fed `-F` body alike.
+ *   - A PowerShell here-string (`-m @'...'@` / `-m @"..."@`): through the POSIX
+ *     Bash tool it silently yields a wrong subject (the literal `@` markers
+ *     stay in the message). Recognized as an inline value that opens with `@`
+ *     and ends with `@`, each on its own line, which is what the tokenizer
+ *     leaves of that shape.
+ *   - `-F -` / `--file=-` / `-F-` (message from stdin): this hook cannot see
+ *     the eventual stdin, and the form is unreliable in this environment.
+ * The script leg fails OPEN when its own library is missing (as the
+ * closing-keyword leg already did); the here-string and `-F -` legs need
+ * nothing beyond the tokenizer and so always run.
+ *
  * WHY A PreToolUse HOOK — the decision `.claude/project_params.md` §8
  * records in full; summarized here because this is "where the mechanism is
  * defined" (this Task's own "Done when"): the Task's other two candidates
@@ -285,10 +311,8 @@
  *      the drive-letter fallback is left unchanged and resolved
  *      (successfully or not) as literal text.
  *      `-F -` (read the message from stdin) is never read — this hook does
- *      not have the eventual `git commit` process's own stdin, and per
- *      `.claude/field-notes.md` §8 that form is independently documented as
- *      unreliable in this environment anyway, so it is essentially dead
- *      code here in practice, not a live bypass. A `-F <file>` naming a
+ *      not have the eventual `git commit` process's own stdin — and since
+ *      #691 it is refused outright (see "THREE MORE REFUSALS" above). A `-F <file>` naming a
  *      path this hook cannot resolve, cannot match to a here-doc in the
  *      same command string, AND cannot read from disk either (including a
  *      genuinely absent, unrelated file, or one outside the recognized
@@ -342,7 +366,7 @@
  * set in a DIFFERENT, earlier command this hook cannot see), or a genuinely
  * pre-existing file — falls through to the disk-read fallback exactly as
  * before this Task. Every OTHER documented fail-open case in this header
- * (`-F -`, a path outside the tree, the interactive editor) is
+ * (a path outside the tree, the interactive editor; `-F -` is no longer one of them, refused since #691) is
  * DELIBERATELY untouched by this Task — see this Task's own "Done when".
  *   4. `--amend` combined with `-m`/`-F`/`-am` above is covered exactly like
  *      any other commit carrying one of those flags — the new text overrides
@@ -535,11 +559,40 @@ try {
   closingKeywords = null;
 }
 
+// #691 — the shared non-Latin-script test (see its own header; also used by
+// `mr_create`/`mr_update`). Missing library: that one leg fails open.
+let nonLatinScript;
+try {
+  nonLatinScript = require(path.join('..', 'mcp-gitlab', 'tools', 'lib', 'non-latin-script.cjs'));
+} catch {
+  nonLatinScript = null;
+}
+
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'commit-message-guard', rule: 'commit-message-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -809,6 +862,41 @@ function denyMessage(hitLine, source) {
   );
 }
 
+// #691 — one fix for all three new refusals, stated in each denial.
+const WRITE_TO_FILE_FIX =
+  'Write the commit message in English to a file (for example with a heredoc), then run ' +
+  '`git commit -F <file>`.';
+
+function nonLatinDenyMessage(hit, source) {
+  const where =
+    source === 'file'
+      ? 'the message file passed via `-F`/`--file`'
+      : source === 'heredoc'
+        ? 'the here-doc body that populates the `-F` message file'
+        : 'the `-m`/`--message` text';
+  return (
+    '**Blocked: `git commit` message is not English.** Commit messages are English-only ' +
+    '(project language contract); found a non-Latin-script letter ' + hit.char + ' (' + hit.codePoint +
+    ') on line ' + hit.line + ' of ' + where + ': ' + hit.lineText.trim() + '. Punctuation such as an ' +
+    'em-dash is fine; only letters of another script are refused. ' + WRITE_TO_FILE_FIX
+  );
+}
+
+const HERE_STRING_DENY_MESSAGE =
+  '**Blocked: `git commit` message passed as a PowerShell here-string (an @-quote block).** ' +
+  'Through the POSIX Bash tool the here-string markers are not interpreted and the commit gets a wrong ' +
+  'subject (a literal `@` line). ' + WRITE_TO_FILE_FIX;
+
+const STDIN_FILE_DENY_MESSAGE =
+  '**Blocked: `git commit -F -` (message from stdin).** The form fails in this environment and this ' +
+  'check cannot see what would be piped in. ' + WRITE_TO_FILE_FIX;
+
+// A here-string value as the tokenizer leaves it: opens with `@` and ends
+// with `@`, each separated from the body by a line break.
+function isHereStringValue(value) {
+  return typeof value === 'string' && /^@[\r\n]/.test(value) && /[\r\n]@$/.test(value);
+}
+
 // #276 rework r2 — see the header comment, "Module load failure — fail
 // CLOSED", and the require block above.
 const MODULE_LOAD_FAILURE_MESSAGE =
@@ -1010,16 +1098,9 @@ function main() {
   // even after that strip, stays allowed — this hook was never going to
   // deny it anyway, module or no module.
   if (!shellTokenize || !commandResolve) {
-    if (/\bcommit\b/.test(stripQuotesForDegradedScan(command))) return deny(MODULE_LOAD_FAILURE_MESSAGE);
+    if (/\bcommit\b/.test(stripQuotesForDegradedScan(command))) return deny(MODULE_LOAD_FAILURE_MESSAGE, 'module-load-failure', input);
     return allow();
   }
-
-  // closingKeywords missing (or `closing-keyword-guard.sh` itself missing/
-  // malformed) is a SEPARATE, unchanged case — see the header comment,
-  // "Fail-open on every unexpected path": the keyword-derivation failure
-  // this covers is not what this rework was asked to close, and is already
-  // covered by the two after-commit channels (`mr_merge`, the CI job).
-  if (!closingKeywords) return allow();
 
   const cwdInput =
     (typeof input.cwd === 'string' && input.cwd !== '' && input.cwd) ||
@@ -1040,10 +1121,27 @@ function main() {
   // (no directly-visible `git commit` at all, only a wrapper nested past
   // the bound) must still deny, not fall through as "no messages found".
   if (allMessages.some((frag) => frag.source === 'recursion-bound')) {
-    return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE);
+    return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
   }
 
   if (allMessages.length === 0) return allow();
+
+  // #691 — the three language/form refusals run first and need no
+  // closing-keyword machinery (see the header comment).
+  for (const frag of allMessages) {
+    if (frag.source === 'file' && frag.value === '-') return deny(STDIN_FILE_DENY_MESSAGE, 'stdin-message-file', input);
+    if (frag.source === 'inline' && isHereStringValue(frag.value)) return deny(HERE_STRING_DENY_MESSAGE, 'here-string-message', input);
+    if (!nonLatinScript) continue;
+    const msgText =
+      frag.source === 'inline' || frag.source === 'heredoc' ? frag.value : readMessageFile(frag.value, cwdInput);
+    if (msgText === null || msgText === undefined) continue;
+    const hit = nonLatinScript.findNonLatinLetter(msgText);
+    if (hit) return deny(nonLatinDenyMessage(hit, frag.source), 'non-latin-message', input);
+  }
+
+  // closingKeywords missing: the closing-keyword leg alone is skipped
+  // (header comment, "Fail-open on every unexpected path").
+  if (!closingKeywords) return allow();
 
   let regex;
   try {
@@ -1065,7 +1163,7 @@ function main() {
     // Scanned RAW — no masking of any kind (see the header comment, "NO
     // MASKING", for why the former backtick-span exemption was removed).
     const hit = closingKeywords.findHit(regex, text);
-    if (hit) return deny(denyMessage(hit, frag.source));
+    if (hit) return deny(denyMessage(hit, frag.source), 'closing-keyword', input);
   }
 
   return allow();

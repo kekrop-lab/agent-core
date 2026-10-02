@@ -151,11 +151,31 @@ const RECURSION_BOUND_DENY_MESSAGE = commandResolve
   : '**Blocked: this command nests deeper than this guard can inspect.** Simplify the command, or ' +
     'run it yourself, unwrapped, in your own terminal.';
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'bash-host-guard', rule: 'bash-host-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -219,7 +239,7 @@ const DENY_MESSAGE =
   'search path instead: `find /c/dev/<project> -name "*.md"` (or wherever the actual target lives), ' +
   'or use `rg --files` / the Glob and Grep tools, which never touch the registry mapping. If a genuinely ' +
   'wide search is unavoidable, bound it with `timeout` so a runaway walk cannot outlive the session. ' +
-  'See `.claude/field-notes.md` §10 for the full account.';
+  'See `.claude/field-notes.md` §10.';
 
 /**
  * Evaluates ONE command-line STRING (the top-level `tool_input.command`, or
@@ -301,8 +321,8 @@ function main() {
   if (!shellTokenize) return allow();
 
   const verdict = commandNeedsDenial(command, 0);
-  if (verdict === 'match') return deny(DENY_MESSAGE);
-  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE);
+  if (verdict === 'match') return deny(DENY_MESSAGE, 'unscoped-find', input);
+  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
 
   return allow();
 }

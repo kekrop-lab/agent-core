@@ -35,7 +35,7 @@
  *       question pass as reconciled.
  *     * "no-entry-needed" — the recorded text itself is the project's own
  *       documented negative-answer sentinel, a leading "no adoption entry"
- *       (case-insensitive prefix match — `task-close.md`'s own worked
+ *       (case-insensitive prefix match — the former close procedure's own worked
  *       example: "no adoption entry: internal refactor, no consumer-facing
  *       knob introduced"; `report-finalize.cjs`'s own tool-schema
  *       description names the identical phrase). A Task recording this

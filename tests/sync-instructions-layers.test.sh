@@ -64,8 +64,8 @@
 #      fresh shallow clone of a tag, not a local working copy with untracked
 #      cruft in it.
 #
-# The expected set of genuine, deliberately-adopted layers (today: just
-# `stack/java`, no standalone top-level layer) is a LITERAL in this file,
+# The expected set of genuine, deliberately-adopted layers (today:
+# `stack/docs`, `stack/java` and `stack/modules`, no standalone top-level layer) is a LITERAL in this file,
 # by design — see EXPECTED_GENUINE_LAYERS below. It is never derived from
 # discover_layers()'s own output or from the live repository: a new
 # top-level directory must fail this oracle the moment it lands, until a
@@ -144,7 +144,7 @@ CLOSING_KEYWORDS_LIB="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/closing-keywords.c
 # The literal, human-maintained answer to "what is a genuine layer today" —
 # deliberately NOT derived from discover_layers()'s own output. Space
 # separated for cheap membership tests below.
-EXPECTED_GENUINE_LAYERS="stack/java"
+EXPECTED_GENUINE_LAYERS="stack/docs stack/java stack/modules"
 
 FAIL_COUNT=0
 FAILURES=""

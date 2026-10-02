@@ -35,11 +35,10 @@
 #      ('#' for shell, '//' for JS, HTML comment for markdown) and goes after
 #      a shebang or a markdown frontmatter block when there is one — a
 #      vendored script must stay executable. One carve-out: `.txt` hook
-#      payloads (e.g. tooling/hooks/architect-default.txt) get NO header at
-#      all — that content is read verbatim into a live session (a
-#      SessionStart hook's stdout), so any header text would leak into the
-#      visible transcript, and there is no comment syntax for plain text that
-#      stays invisible there. Nothing is lost: the file is still hashed as-is
+#      payloads get NO header at all — that content is read verbatim into a
+#      live session (a hook's stdout), so any header text would leak into
+#      the visible transcript, and there is no comment syntax for plain text
+#      that stays invisible there. Nothing is lost: the file is still hashed as-is
 #      into the manifest below and still tracked by the drift guard; the
 #      header was informational only. The executable bit itself is
 #      carried both ways: a filesystem `chmod +x` (for a `core.filemode=true`
@@ -66,7 +65,7 @@
 #      the block survive byte-for-byte, never renormalized (see
 #      wire_gitattributes() for the exact content and the *.bat-line
 #      per-target measurement). A THIRD agent-core MANAGED BLOCK, same
-#      discipline again, seeds <target>/.gitignore with THREE entries:
+#      discipline again, seeds <target>/.gitignore with SIX entries:
 #      `.claude/worktrees/` (Task #616, Issue #615: the Claude Code harness
 #      materializes one linked git worktree per dispatched sub-session there,
 #      throwaway per-checkout state that must never be committed);
@@ -76,7 +75,11 @@
 #      never committed); and `.claude/.version-check-cache.json.*.tmp`
 #      (Task #637 rework round 1: that same hook's own leftover atomic-write
 #      temp file on the rare path where its own best-effort cleanup could not
-#      run either — see wire_gitignore()).
+#      run either — see wire_gitignore()); plus, so the repository's own
+#      "never commit these" rule is true in a consumer rather than merely
+#      stated (Task #685, Issue #682): `temp_md/` (agent scratch/run state),
+#      `.claude/secrets/` (per-role PAT files) and `.claude/agent_config.md`
+#      (machine-local agent configuration).
 #      The main managed block: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
 #      carrying the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
@@ -115,8 +118,11 @@
 #      on every run) and prunes its vendored `ci/*.yml` files for free too
 #      (step 3's ordinary stale-file removal, same as any other file of a
 #      dropped layer — no special-cased code needed for either), plus
-#      the nine hook entries in <target>/.claude/settings.json pointing at the
-#      vendored .claude/tooling/hooks/ scripts — EXCEPT gitlab-fence.cjs and
+#      the hook entries in <target>/.claude/settings.json pointing at the
+#      vendored .claude/tooling/hooks/ scripts — plus, only while the opt-in
+#      `stack/docs` layer's vendored hook file is on disk, its PostToolUse
+#      docs-facts-impact.cjs entry (under .claude/stack/docs/tooling/hooks/,
+#      removed again when the layer is deselected) — EXCEPT gitlab-fence.cjs and
 #      its file-tool sibling gitlab-secrets-file-fence.cjs (#273), which are
 #      wired only when the target itself has a committed .mcp.json
 #      at its own git HEAD naming a determinable GitLab host (i.e. has
@@ -139,7 +145,7 @@
 #      decision for the target directory, which no file can seed) — PLUS the
 #      top-level
 #      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the nine hook entries,
+#      subagent-status-line.cjs renderer, same as the hook entries,
 #      unless the consumer has already pointed that key at a command of its
 #      own — that customization is left untouched), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
@@ -156,10 +162,12 @@
 #      (sync-instructions is the one deliberate
 #      exception: pressing that manual button does fetch agent-core over the
 #      network, by design — that is the whole point of the button.)
-#   5. Seeds the PROJECT-OWNED files of the vendored seams — the three seam
-#      files <target>/.claude/workflow_overrides.md,
-#      <target>/.claude/project_params.md and
-#      <target>/.claude/module-lifecycle_overrides.md, one
+#   5. Seeds the PROJECT-OWNED files of the vendored seams — the seam files
+#      <target>/.claude/workflow_overrides.md and
+#      <target>/.claude/project_params.md (plus
+#      <target>/.claude/module-lifecycle_overrides.md, only when the opt-in
+#      `stack/modules` layer is selected, and <target>/.claude/docs-facts.json,
+#      only when the opt-in `stack/docs` layer is selected), one
 #      <target>/.claude/skills/<role>/project_patterns.md per role,
 #      <target>/.claude/AGENTS.md (from its own just-vendored template, same
 #      never-overwrite contract, its fill-in preamble stripped the same way a
@@ -167,8 +175,8 @@
 #      "@.claude/AGENTS.md" import — written directly, there is no template for
 #      it) — but ONLY when a given destination does not already exist. They
 #      are the project-side halves of the workflow seam (vendored half:
-#      .claude/workflow.md), of the module-lifecycle seam (vendored half:
-#      .claude/module-lifecycle.md), of each role's own contract (vendored
+#      .claude/workflow.md), of the `stack/modules` layer's override seam
+#      (vendored half: .claude/stack/modules/), of each role's own contract (vendored
 #      half: .claude/skills/<role>/SKILL.md), and of the always-loaded contract
 #      itself (AGENTS.md, loaded by CLAUDE.md, imports the vendored
 #      manifesto.md as its Part 1), so: never overwritten (a re-sync must not
@@ -177,9 +185,9 @@
 #      instructions.yml, and therefore deliberately OUTSIDE the drift guard —
 #      a consumer editing them must not turn its own pipeline red. Seeding is
 #      what makes onboarding "one command and a working methodology": after a
-#      first run the consumer already has the methodology, the
-#      module-lifecycle model, every role's patterns file plus their filled
-#      "no deviations" overrides, and a loadable AGENTS.md/CLAUDE.md pair, and
+#      first run the consumer already has the methodology, every role's
+#      patterns file plus the filled "no deviations" overrides, and a loadable
+#      AGENTS.md/CLAUDE.md pair, and
 #      the only files left to answer are the parameters one, each role's
 #      project_patterns.md, and AGENTS.md's Part 2 §1 (domain, stack) — CLAUDE.md
 #      needs no answer at all.
@@ -1269,7 +1277,7 @@ header_for() {
 }
 
 TMP_FILES="$(mktemp)"
-trap 'rm -f "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale"' EXIT
+trap 'rm -f "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale" "$TMP_FILES.stylenote"' EXIT
 
 # The file list recorded by the PREVIOUS sync (empty on a first run). After
 # vendoring, anything listed here that the new set no longer contains is a file
@@ -1977,7 +1985,7 @@ wire_gitattributes() {
 # marker, not by guessing at content) and re-appends a freshly generated one,
 # exactly like wire_gitattributes() does for .gitattributes.
 #
-# Block content, three entries. `.claude/worktrees/` — the Claude Code harness
+# Block content, six entries. `.claude/worktrees/` — the Claude Code harness
 # materializes one linked git worktree there per dispatched sub-session, under
 # `isolation: "worktree"` (workflow.md §11's isolation default; see
 # field-notes.md §7 for the underlying mechanics). That directory is
@@ -1997,6 +2005,13 @@ wire_gitattributes() {
 # own best-effort cleanup could not run either (e.g. the process was killed
 # mid-write); the hook cleans this up itself whenever it can, this entry is
 # only the backstop.
+# `temp_md/`, `.claude/secrets/` and `.claude/agent_config.md` (Task #685,
+# Issue #682) — the three paths the instructions forbid committing: agent
+# scratch/run state, the per-role PAT files, and the machine-local agent
+# configuration. Previously this was only a sentence of prose in workflow.md;
+# nothing made it true in a consumer, so a consumer whose own .gitignore
+# lacked them could commit a credential. Seeding them here, in the same
+# managed block, makes the rule mechanical on every bootstrap/sync run.
 wire_gitignore() {
   local gitignore_abs="$TARGET/.gitignore"
   local remainder new_file
@@ -2043,6 +2058,12 @@ wire_gitignore() {
     echo "# best-effort cleaned up by the hook itself, but never relied on."
     echo ".claude/version-check-cache.json"
     echo ".claude/.version-check-cache.json.*.tmp"
+    echo "#"
+    echo "# Never committed: agent scratch/run state, the per-role GitLab PAT"
+    echo "# files, and the machine-local agent configuration."
+    echo "temp_md/"
+    echo ".claude/secrets/"
+    echo ".claude/agent_config.md"
     echo "$GITIGNORE_END"
   } > "$new_file"
 
@@ -2081,6 +2102,8 @@ const fs = require('fs');
 const path = require('path');
 const file = process.argv[2];
 const targetDir = process.argv[3];
+// Optional: a file this script writes the end-of-run warning into; bootstrap.sh prints it last.
+const noteFile = process.argv[4] || '';
 
 const PRE_TOOL_USE = {
   type: 'command',
@@ -2088,17 +2111,46 @@ const PRE_TOOL_USE = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/session-hygiene.cjs"',
   statusMessage: 'Session-hygiene guard (one session = one role)',
 };
-const SESSION_START = {
-  type: 'command',
-  shell: 'bash',
-  command: 'cat "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/architect-default.txt"',
-  statusMessage: 'Default interactive role: Architect',
-};
+// The Architect core is no longer a hook: it is the output style named below, selected through the
+// settings.json "outputStyle" key. A hook command that still prints the old payload is removed on re-sync.
+// Only the exact commands ever shipped are retired — never a substring match, because the style path lives
+// in the consumer's own namespace and a consumer hook may legitimately mention it: (1) the old payload
+// entry, `cat` of architect-default.txt under the vendored or source hooks directory; (2) the stand-in
+// that prints the style SOURCE file (a project keeping its own copy until it can vendor it) — once the
+// style is vendored and selected, that hook would deliver the core twice.
+const RETIRED_ARCHITECT_HOOK_COMMANDS = [
+  /^cat "\$CLAUDE_PROJECT_DIR\/(\.claude\/)?tooling\/hooks\/architect-default\.txt"$/,
+  /^cat "\$CLAUDE_PROJECT_DIR\/core\/output-styles\/architect\.md"$/,
+];
+function isRetiredArchitectHook(h) {
+  return !!h && typeof h.command === 'string' && RETIRED_ARCHITECT_HOOK_COMMANDS.some((re) => re.test(h.command.trim()));
+}
+// Same pruning rule as removeMarker(): a group left empty by the removal goes too; a group holding anything
+// else keeps it.
+function removeRetiredArchitectHook(groups) {
+  let removed = false;
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const g = groups[i];
+    if (!g || !Array.isArray(g.hooks)) continue;
+    const kept = g.hooks.filter((h) => !isRetiredArchitectHook(h));
+    if (kept.length !== g.hooks.length) removed = true;
+    g.hooks = kept;
+    if (g.hooks.length === 0) groups.splice(i, 1);
+  }
+  return removed;
+}
+const ARCHITECT_OUTPUT_STYLE = 'architect';
 const VERSION_CHECK = {
   type: 'command',
   shell: 'bash',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/version-check.cjs"',
   statusMessage: 'agent-core version check',
+};
+const PARKED_TASKS = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/parked-tasks.cjs"',
+  statusMessage: 'Parked Tasks check',
 };
 const GLAB_IDENTITY = {
   type: 'command',
@@ -2210,6 +2262,32 @@ const PUSH_CREDENTIAL_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/push-credential-guard.cjs"',
   statusMessage: 'push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)',
 };
+// after-command-hints.cjs (#698) — the one shared after-command hint hook,
+// wired UNCONDITIONALLY, same reasoning as the guards above (it reads only
+// the finished tool call's own payload, never a glab/curl/secrets-path
+// concern). Registered ONCE here and under TWO events: a failed Bash call
+// reaches a hook as PostToolUseFailure or as a PostToolUse carrying a
+// non-zero exit code depending on the harness version, and the hook reads
+// whichever arrived (its own header, "FAILURE DETECTION"). Later hints are
+// rows in that hook's own table, never a new entry here. Matcher
+// `Bash|PowerShell` (#700): the shell-trap rows also apply to PowerShell commands.
+const AFTER_COMMAND_HINTS = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/after-command-hints.cjs"',
+  statusMessage: 'after-command-hints (git-action hints: push after commit, own-branch reminder, placeholder-worktree recipe, failure causes, shell-trap hints)',
+};
+// subagent-token-journal.cjs (#539, wired for consumers by #744) — a SubagentStop hook, wired
+// UNCONDITIONALLY like the guards above: it only appends the finished dispatch's own token split
+// to a local journal and never fails a dispatch, so it has no MCP-adoption condition. Before #744 it
+// was vendored with the `tooling` layer but never wired, so a consumer silently lacked the journal
+// (report_finalize fell back to transcripts) and check-hooks-wired reported it an orphan.
+const SUBAGENT_TOKEN_JOURNAL = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-token-journal.cjs"',
+  statusMessage: "subagent-token-journal (append this dispatch's own token split to the local durable journal; never fails a dispatch)",
+};
 // dispatch-guard.cjs (#586) — wired UNCONDITIONALLY, same reasoning as
 // WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE above:
 // it has nothing to do with MCP adoption either way (it reads only the
@@ -2245,7 +2323,7 @@ const GITLAB_SECRETS_FILE_FENCE = {
 // Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
 // key (like `statusLine`), not an array a consumer could have several of.
 // Matched by the same "does the command mention our script" marker used for
-// the nine hook entries above, so a consumer's own unrelated customization
+// the hook entries above, so a consumer's own unrelated customization
 // (a command that does NOT mention subagent-status-line.cjs) survives a
 // re-vendor untouched — only a key that is absent, or already points at OUR
 // script, gets (re)written to the canonical value below.
@@ -2253,6 +2331,20 @@ const SUBAGENT_STATUS_LINE_MARKER = 'subagent-status-line.cjs';
 const SUBAGENT_STATUS_LINE = {
   type: 'command',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs"',
+};
+
+// docs-facts-impact.cjs — the PostToolUse hook of the opt-in `stack/docs` layer. Unlike every
+// hook above it is vendored under the LAYER's own tree (.claude/stack/docs/tooling/hooks/), not
+// .claude/tooling/hooks/, so it carries its own canonical prefix (see upsert()'s `prefix`
+// argument) and is armed or removed by whether that vendored file is on disk — the layer's
+// selection, already applied by this run's copy and stale-file removal steps.
+const DOCS_FACTS_IMPACT_MARKER = 'docs-facts-impact.cjs';
+const DOCS_FACTS_IMPACT_PREFIX = '.claude/stack/docs/tooling/hooks/';
+const DOCS_FACTS_IMPACT = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/' + DOCS_FACTS_IMPACT_PREFIX + DOCS_FACTS_IMPACT_MARKER + '"',
+  statusMessage: 'docs-facts-impact (after a docs edit, deliver what the edit made stale)',
 };
 
 function group(hooks, key) {
@@ -2299,12 +2391,13 @@ const nonCanonicalHooksLeftUntouched = [];
  * before) — "genuinely absent, wire it" and "present at a non-canonical
  * path, leave it" are two different findings, never conflated.
  */
-function upsert(groups, marker, canonical, matcher) {
+function upsert(groups, marker, canonical, matcher, prefix) {
+  const canonicalPrefix = prefix === undefined ? CANONICAL_HOOK_PREFIX : prefix;
   for (const g of groups) {
     if (!g || !Array.isArray(g.hooks)) continue;
     for (const h of g.hooks) {
       if (h && typeof h.command === 'string' && h.command.includes(marker)) {
-        if (h.command.includes(CANONICAL_HOOK_PREFIX + marker)) {
+        if (h.command.includes(canonicalPrefix + marker)) {
           Object.assign(h, canonical);
           if (matcher !== undefined) g.matcher = matcher;
         } else {
@@ -2370,7 +2463,7 @@ function removeMarker(groups, marker) {
  * reason — it has no replacement of its own either, beyond the same
  * `tooling/mcp-gitlab/` adoption. Wiring either hook unconditionally, the
  * same way as the other five (session-hygiene, glab-identity,
- * bash-host-guard, architect-default, version-check — none of which
+ * bash-host-guard, version-check — none of which
  * depends on a replacement the consumer might not have adopted
  * yet), would arm a fence over operations with no replacement for a
  * consumer that has re-vendored the `tooling` layer but not yet adopted the
@@ -2513,7 +2606,7 @@ if (data === null || typeof data !== 'object' || Array.isArray(data)) {
 }
 if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) data.hooks = {};
 
-// Snapshot the hooks section before the nine upserts below, so the final log
+// Snapshot the hooks section before the upserts below, so the final log
 // line can say the truth: whether any hook entry actually changed, as
 // opposed to only the notification keys further down (see the hooksChanged
 // comparison at the bottom of this script).
@@ -2530,6 +2623,9 @@ upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORE
 upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'push-credential-guard.cjs', PUSH_CREDENTIAL_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'dispatch-guard.cjs', DISPATCH_GUARD, 'Agent');
+upsert(group(data.hooks, 'SubagentStop'), 'subagent-token-journal.cjs', SUBAGENT_TOKEN_JOURNAL);
+upsert(group(data.hooks, 'PostToolUse'), 'after-command-hints.cjs', AFTER_COMMAND_HINTS, 'Bash|PowerShell');
+upsert(group(data.hooks, 'PostToolUseFailure'), 'after-command-hints.cjs', AFTER_COMMAND_HINTS, 'Bash|PowerShell');
 
 // gitlab-fence.cjs: wired conditionally — see mcpJsonCommitted()'s own
 // header comment for the full rationale. Armed (upserted, canonicalized
@@ -2630,8 +2726,31 @@ if (mcpJsonResult.ran && approvalRolesOk) {
   if (data.enabledMcpjsonServers.length === 0) delete data.enabledMcpjsonServers;
 }
 
-upsert(group(data.hooks, 'SessionStart'), 'architect-default.txt', SESSION_START, undefined);
+// The retired Architect-core SessionStart entry (it printed the assembled core, and carried no matcher so it
+// also re-fired after a compaction) is removed: the core now reaches the main session as the output style
+// set below, so a surviving entry would print a payload file this release no longer vendors. Only the exact
+// shipped commands match (see isRetiredArchitectHook); every OTHER SessionStart entry is untouched.
+const retiredArchitectHookRemoved = removeRetiredArchitectHook(group(data.hooks, 'SessionStart'));
+
+// docs-facts impact hook of the opt-in stack/docs layer: wired exactly when the layer's vendored
+// hook file is present in the target (this run's copy step wrote it, or its stale-file removal
+// pruned it), removed otherwise — so deselecting the layer un-wires it on the same run. A hook
+// repointed by the project to another path is left untouched, like every hook above (upsert()).
+const docsFactsHookVendored = fs.existsSync(path.join(targetDir, DOCS_FACTS_IMPACT_PREFIX + DOCS_FACTS_IMPACT_MARKER));
+let docsFactsHookRemoved = false;
+if (docsFactsHookVendored) {
+  upsert(group(data.hooks, 'PostToolUse'), DOCS_FACTS_IMPACT_MARKER, DOCS_FACTS_IMPACT, 'Edit|Write|MultiEdit', DOCS_FACTS_IMPACT_PREFIX);
+} else {
+  // PostToolUse is never left empty by this: after-command-hints.cjs is always wired there above.
+  docsFactsHookRemoved = removeMarker(group(data.hooks, 'PostToolUse'), DOCS_FACTS_IMPACT_MARKER);
+}
+if (docsFactsHookVendored) {
+  console.log('docs-facts impact hook (stack/docs): wired as a PostToolUse hook on Edit|Write|MultiEdit');
+} else if (docsFactsHookRemoved) {
+  console.log('docs-facts impact hook (stack/docs): layer not selected — previously-wired entry removed');
+}
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
+upsert(group(data.hooks, 'SessionStart'), 'parked-tasks.cjs', PARKED_TASKS, 'startup|clear');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
 // subagentStatusLine: same canonicalize-in-place contract as the hook
@@ -2716,6 +2835,38 @@ for (const key of Object.keys(MODEL_DEFAULT)) {
     data[key] = MODEL_DEFAULT[key];
     modelAdded.push(key);
   }
+}
+
+// Output style: the Architect core is delivered as the output style "architect" (vendored to
+// .claude/output-styles/architect.md), selected by this key. Same absent-key-only contract as the model and
+// notification keys — an existing value is the consumer's own choice and is NEVER overwritten. Only one output
+// style can be active in a session, so a different value means the Architect core is not active here; that
+// is reported loudly at the very end of the run (noteFile), not buried among the wiring lines.
+let outputStyleAdded = false;
+let outputStyleConflict = null;
+if (!('outputStyle' in data)) {
+  data.outputStyle = ARCHITECT_OUTPUT_STYLE;
+  outputStyleAdded = true;
+} else if (data.outputStyle !== ARCHITECT_OUTPUT_STYLE) {
+  outputStyleConflict = data.outputStyle;
+}
+if (outputStyleConflict !== null && noteFile) {
+  fs.writeFileSync(
+    noteFile,
+    [
+      'WARNING: the Architect core is NOT active in this project.',
+      '  .claude/settings.json sets "outputStyle": ' + JSON.stringify(outputStyleConflict) + '. Claude Code runs exactly one output style',
+      '  per session, and agent-core delivers the Architect contract as the output style "' + ARCHITECT_OUTPUT_STYLE + '"',
+      '  (.claude/output-styles/' + ARCHITECT_OUTPUT_STYLE + '.md), so it cannot run alongside yours. Your value was left untouched.',
+      '  Choose one:',
+      '  1. Switch: set "outputStyle": "' + ARCHITECT_OUTPUT_STYLE + '" in .claude/settings.json (your own style then stops being active).',
+      '  2. Keep your own style: create a project-owned output style (e.g. .claude/output-styles/<your-name>.md, with',
+      '     keep-coding-instructions: true) holding your style text followed by the body of',
+      '     .claude/output-styles/' + ARCHITECT_OUTPUT_STYLE + '.md, and keep "outputStyle" pointing at it. Re-copy that body after a sync',
+      '     that changes it. Until you choose, the main session runs WITHOUT the Architect contract.',
+      '',
+    ].join('\n'),
+  );
 }
 
 // gitlab-fence arm/skip/disarm/failed-check is reported unconditionally,
@@ -2836,6 +2987,14 @@ if (!mcpJsonResult.ran) {
   );
 }
 
+// Reported on every run, including the value-unchanged early exit below, like the fence lines above.
+if (retiredArchitectHookRemoved) {
+  console.log(
+    'hook wiring: removed the SessionStart entry that printed the Architect core — it is now the output ' +
+      'style "' + ARCHITECT_OUTPUT_STYLE + '" (settings.json "outputStyle")',
+  );
+}
+
 // Deep-value equality, not JSON.stringify(data, null, 2) === original text.
 // A hand-formatted .claude/settings.json (different indentation, different
 // key order, but every value identical) never matches JSON.stringify's own
@@ -2946,8 +3105,14 @@ if (notifAdded.length > 0) {
 if (modelAdded.length > 0) {
   console.log('model default: set ' + modelAdded.join(', ') + ' to "opus" (key was absent)');
 }
+if (outputStyleAdded) {
+  console.log(
+    'output style: set "outputStyle" to "' + ARCHITECT_OUTPUT_STYLE + '" (key was absent) — the Architect core is the main session\'s system prompt',
+  );
+}
 NODE_EOF
-  node "$merge_js" "$settings_abs" "$TARGET"
+  : > "$TMP_FILES.stylenote"
+  node "$merge_js" "$settings_abs" "$TARGET" "$TMP_FILES.stylenote"
   rm -f "$merge_js"
 }
 
@@ -2959,9 +3124,10 @@ wire_settings_json
 # ---------------------------------------------------------------------------
 # Step 5 — seed the project-owned halves of the vendored seams.
 #
-# .claude/workflow.md, .claude/module-lifecycle.md and every
+# .claude/workflow.md, the `stack/modules` layer's role files and every
 # .claude/skills/<role>/SKILL.md (all vendored above) carry the portable
-# methodology, the portable Active/Frozen model and each role's portable
+# methodology, the portable module lifecycle (only when that layer is
+# selected) and each role's portable
 # behavior contract; the files seeded here carry what is true only about THIS
 # project — its deviations, its coordinates, and each role's project-specific
 # instances. They are created from the templates just vendored to
@@ -2975,18 +3141,13 @@ wire_settings_json
 # and left byte-for-byte alone — which also keeps a re-sync at the same tag a
 # no-op here, like everywhere else in this script.
 #
-# MIGRATION, one-time, for a consumer that predates the module-lifecycle seam:
-# that rule does NOT protect a hand-written .claude/module-lifecycle.md (the
-# usual shape being a "no modules here" stub). It is a VENDORED path now, so
-# the copy step above replaces it silently, and this step then seeds an
-# overrides file that ships asserting the project HAS modules — Part 3 flips
-# to its opposite with nothing reporting it. The dangerous half is that
-# semantic flip, not the text: the old file is still in git. So carry the old
-# answer into .claude/module-lifecycle_overrides.md §0 BEFORE re-syncing; the
-# seeded template says the same thing at the top of its own body. A skip-if-
-# exists guard is deliberately NOT added: it would make the manifest hash the
-# consumer's own text and leave the drift guard green on content that is not
-# the tag's — a worse failure than the overwrite it prevents.
+# MIGRATION, one-time, for a consumer synced before the module lifecycle
+# became the opt-in `stack/modules` layer: the vendored
+# .claude/module-lifecycle.md is pruned as a stale vendored file, so the
+# `@module-lifecycle.md` import in the consumer's own AGENTS.md dangles and
+# the module rules silently stop reaching any role. The module-lifecycle state
+# check at the very end of this script (warn_modules_layer_state) reports
+# both halves loudly; nothing here edits the consumer's AGENTS.md.
 # ---------------------------------------------------------------------------
 #
 # The third argument is the tail of the "seeded" message for THIS function's
@@ -3034,8 +3195,18 @@ seed_project_file ".claude/templates/workflow_overrides.md" ".claude/workflow_ov
   'ships filled with "no deviations" — edit it only where this project genuinely differs'
 seed_project_file ".claude/templates/project_params.md" ".claude/project_params.md" \
   'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
-seed_project_file ".claude/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
-  'ships filled for a project WITH modules — if this one has none, say so in its one-line §0 override'
+# The module-lifecycle override file ships inside the opt-in `stack/modules`
+# layer, so it is seeded only when that layer is selected: without the layer
+# the template is not on disk and seed_project_file() returns without a word.
+seed_project_file ".claude/stack/modules/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
+  'ships filled with "no deviations" — edit it only where this project genuinely differs from the modules layer'
+# The docs layer's project config ships inside the opt-in `stack/docs` layer, so it is seeded only
+# when that layer is selected (no template on disk otherwise). It carries the contract's own
+# defaults and is project-owned from the first run: never overwritten, never listed in the drift
+# manifest. The layer's CI job is blocking from the first pipeline, so set `testPaths` and
+# migrate `docs/` in the same merge request.
+seed_project_file ".claude/stack/docs/templates/docs-facts.json" ".claude/docs-facts.json" \
+  'seeded with the contract defaults — set testPaths for this project, and migrate docs/ (docs-facts.cjs init) in the same merge request: the docs-facts-check CI job is blocking from the first pipeline. Also set roles["tech-writer"].email in .claude/mcp-gitlab-config.json (the Tech-Writer commit email from project_params.md): the merge gate refuses a fact-file commit without it'
 # .claude/mcp-gitlab-config.json (Task #565, mandatory since Task #578) —
 # policy.cjs's own PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired at server
 # startup by context.cjs's loadAndCacheProjectConfig(). Ships blank (every
@@ -3497,3 +3668,110 @@ MCP_NODE_EOF
 }
 
 wire_mcp_json
+
+# The one warning a consumer must not miss: printed after every wiring line, in the end-of-run block (before
+# the module-layer notice below, which stays the script's last statement). Written by wire_settings_json's merge step only when the consumer's own "outputStyle" is
+# something other than the Architect style (an absent key or the Architect style leaves the file empty).
+if [ -s "$TMP_FILES.stylenote" ]; then
+  echo
+  cat "$TMP_FILES.stylenote"
+  # tooling/apply.sh names a file here to repeat every end-of-run warning as its own final output.
+  if [ -n "${AGENT_CORE_WARNINGS_FILE:-}" ]; then cat "$TMP_FILES.stylenote" >> "$AGENT_CORE_WARNINGS_FILE"; fi
+fi
+
+# ---------------------------------------------------------------------------
+# Last step — module-lifecycle state check. Self-contained on purpose: it reads
+# only $TARGET, $LAYERS and $TAG, defines one function and calls it once, so it
+# can be merged beside any other end-of-run notice without touching either.
+#
+# The module lifecycle is the opt-in `stack/modules` layer. Two silent failures
+# are possible for a consumer that predates it, and both are reported here,
+# loudly, on stderr (never a non-zero exit — the vendoring itself succeeded):
+#   1. SIGNS OF MODULES WITHOUT THE LAYER. The project's own files still say it
+#      has modules — a module-lifecycle_overrides.md with no active `## 0.`
+#      "not applicable" section (the old default asserted modules), or a filled
+#      "## Module map" in the Architect's project_patterns.md — but the layer is
+#      not in --layers, so no role receives a single module rule. Silenced by an
+#      explicit `"noModules": true` in .claude/mcp-gitlab-config.json (the
+#      project's own declaration beats an inferred sign).
+#   2. A DANGLING IMPORT. .claude/AGENTS.md still @-imports module-lifecycle.md,
+#      which is no longer vendored (pruned as stale): the import loads nothing.
+# Detection is by heuristic text reads, never a parse of prose: a false positive
+# costs one warning, a false negative costs the silence this step exists to end.
+# ---------------------------------------------------------------------------
+warn_modules_layer_state() {
+  local agents_abs="$TARGET/.claude/AGENTS.md"
+  local override_abs="$TARGET/.claude/module-lifecycle_overrides.md"
+  local patterns_abs="$TARGET/.claude/skills/architect/project_patterns.md"
+  local config_abs="$TARGET/.claude/mcp-gitlab-config.json"
+  local signs="" layer_selected=0 no_modules=0
+
+  case ",$LAYERS," in *,stack/modules,*) layer_selected=1 ;; esac
+
+  # 2. dangling import — relevant whether or not the layer is selected.
+  if [ -f "$agents_abs" ] && [ ! -f "$TARGET/.claude/module-lifecycle.md" ] \
+     && grep -Eq '^@module-lifecycle\.md[[:space:]]*$' "$agents_abs"; then
+    {
+      echo ""
+      echo "WARNING: .claude/AGENTS.md still imports @module-lifecycle.md, which is no longer vendored."
+      echo "  The import loads nothing. Remove the @module-lifecycle.md and @module-lifecycle_overrides.md lines from"
+      echo "  .claude/AGENTS.md, with the Part 3 lead-in and the two module-lifecycle rows of its routing table."
+      echo "  The module rules now come from the opt-in stack/modules layer (see .claude/stack/modules/README.md"
+      echo "  when the layer is selected)."
+    } | tee -a "${AGENT_CORE_WARNINGS_FILE:-/dev/null}" >&2
+  fi
+
+  # 1. signs of modules without the layer.
+  [ "$layer_selected" -eq 0 ] || return 0
+  if [ -f "$config_abs" ] && grep -Eq '^[[:space:]]*"noModules"[[:space:]]*:[[:space:]]*true' "$config_abs"; then
+    no_modules=1
+  fi
+  [ "$no_modules" -eq 0 ] || return 0
+
+  # An override file with no ACTIVE (outside an HTML comment) `## 0.` section
+  # still asserts what the old seeded default asserted: the project has modules.
+  if [ -f "$override_abs" ] && ! awk '
+      { line = $0; out = ""
+        while (length(line) > 0) {
+          if (in_c) { i = index(line, "-->"); if (i == 0) { line = "" } else { line = substr(line, i + 3); in_c = 0 } }
+          else { i = index(line, "<!--"); if (i == 0) { out = out line; line = "" } else { out = out substr(line, 1, i - 1); line = substr(line, i + 4); in_c = 1 } }
+        }
+        if (out ~ /^##[[:space:]]+0\./) found = 1
+      }
+      END { exit(found ? 0 : 1) }' "$override_abs"; then
+    signs="$signs
+  - .claude/module-lifecycle_overrides.md exists and declares no active \"## 0.\" not-applicable section"
+  fi
+
+  # A filled module map: a bullet under "## Module map" with no <...> placeholder left in it.
+  if [ -f "$patterns_abs" ] && awk '
+      /^##[[:space:]]+Module map[[:space:]]*$/ { in_map = 1; next }
+      /^##[[:space:]]/ { in_map = 0 }
+      in_map && /^[[:space:]]*[*-][[:space:]]/ && $0 !~ /<[^>]*>/ { found = 1 }
+      END { exit(found ? 0 : 1) }' "$patterns_abs"; then
+    signs="$signs
+  - .claude/skills/architect/project_patterns.md carries a filled \"Module map\""
+  fi
+
+  [ -n "$signs" ] || return 0
+  {
+    echo ""
+    echo "================================================================================"
+    echo "WARNING: this project shows signs of modules, but the module rules are NOT active."
+    echo "================================================================================"
+    echo "Signs found:$signs"
+    echo ""
+    echo "The module lifecycle (one change = one module, Frozen modules, Bucket A / Bucket B review"
+    echo "closure, the module map and module::* labels) is the opt-in stack/modules layer. It is not"
+    echo "in this run's layers [$LAYERS], so no role receives any of it."
+    echo ""
+    echo "To activate it, re-run with the layer added:"
+    echo "  --layers $LAYERS,stack/modules   (tag $TAG)"
+    echo ""
+    echo "If this project has no modules, declare it instead: set \"noModules\": true in"
+    echo ".claude/mcp-gitlab-config.json (this warning then stops)."
+    echo "================================================================================"
+  } | tee -a "${AGENT_CORE_WARNINGS_FILE:-/dev/null}" >&2
+}
+
+warn_modules_layer_state

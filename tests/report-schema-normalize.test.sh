@@ -63,7 +63,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap). TARGET_PATH/
 # WORK_DIR are handed in via environment variables instead. The real schema
 # object comes from TARGET's own `BASE_SCHEMA` export (#488) -- required

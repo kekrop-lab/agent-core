@@ -1,6 +1,6 @@
 # Decisions & History — `.claude/project_params.md`
 
-Companion to `.claude/project_params.md`, mirroring its structure (`core/workflow.md` §8's rule: an
+Companion to `.claude/project_params.md`, mirroring its structure (`docs/instruction-authoring.md`'s rule: an
 instruction states rules, not rationale — the decisions, alternatives weighed, and history behind those
 values live here instead). Kept apart from this directory's other, topical documents. Nothing here is
 read by any checker; a stale note here blocks no pipeline.
@@ -19,7 +19,7 @@ longer carries a kind the vendored model dropped, or contradicts it with a termi
 
 Task numbers and a one-line why, for orientation only — nothing here is compared to `.gitlab-ci.yml` by
 anything; a stale note here blocks no pipeline, which is why the checkable facts live in
-`project_params.md` §4's `ci-job-facts` block instead of here.
+`docs/ci-facts.md`'s `ci-job-facts` block instead of here.
 
 ### Why the `ci-job-facts` format exists (Task #340)
 
@@ -58,7 +58,7 @@ every read/compute-only job at all.
   body is ever read as instructions.
 * `mine-severity-test` (#220, matcher #219) — oracle for `tooling/mine-severity.cjs`.
 * `milestone-reconcile-outcome-test` (#347) — oracle for `tooling/milestone-reconcile-outcome.cjs` (the
-  "milestoned but not merged" decision rules `workflow.md` §12 step 8 applies, concrete case #339).
+  "milestoned but not merged" decision rules the release plan's `milestone-reconciled` step applies, concrete case #339).
 * `check-status-transitions-test` (#240, checker #233) — oracle for `check-status-transitions.cjs`.
 * `mine-dispatch-tokens-test` (#246) — oracle for `mine-dispatch-tokens.cjs`, against synthetic fixtures.
 * `backfill-dispatch-tokens-test` (#247) — oracle for `backfill-dispatch-tokens.cjs`, offline mode only.
@@ -175,7 +175,7 @@ the keyword rule (never a second hand-copied vocabulary). Wired **unconditionall
 * **What it does NOT catch** (`commit-message-guard.cjs`'s own header carries the authoritative
   account): `-C`/`--reuse-message`, `-c`/`--reedit-message`, `--fixup` (reuse/edit an EXISTING message,
   not text typed fresh); `--amend` with no message flag or a bare `git commit` (hands off to an
-  interactive editor); `-F -` (stdin); a `-F <file>` created later in the SAME command string; a bundled
+  interactive editor); a `-F <file>` created later in the SAME command string; a bundled
   short option other than the special-cased `-am`; an unrecognized global-option shape; `find ... -exec
   git commit ... \;`; an unrecognized process launcher (`setsid`, `ionice`, `chrt`, `flock`, `stdbuf`,
   `su -c`, `sudo`, `doas`, `script -c`, `unbuffer`, GNU `parallel`, `watch`) and `env -S`'s
@@ -313,7 +313,7 @@ list`, cross-checked with a real `claude -p` call):
   FAILED` every run, with its own distinct failure case for a `policy.cjs` load failure.
 * **What no file can do:** every `ARMED` run prints that the operator must still separately run `claude`
   interactively in the target directory at least once, before the first dispatched sub-session, and
-  accept its trust prompt (`docs/mcp-gitlab.md` "Approval"; `field-notes.md` §11).
+  accept its trust prompt (`docs/mcp-gitlab.md` "Approval").
 * **Rehearsed end-to-end (Task #301):** a throwaway repo, bootstrapped from a real tag, confirmed `NOT
   wired` before `.mcp.json` was committed, `ARMED` (all 7 names) after, idempotent on a third run, an
   unrelated existing entry preserved, `DISARMED` (only the 7 names removed) once `.mcp.json` left HEAD

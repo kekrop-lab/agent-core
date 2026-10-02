@@ -1,7 +1,6 @@
 # Git-ignored files a freshly created worktree needs but does not get from `git worktree add`
 # (tracked content only). Claude Code copies every entry listed here into a new worktree at
-# creation time — verified empirically on this machine (#393; format and mechanics recorded in
-# core/field-notes.md §7). Never list `.claude/secrets/` here: a role resolves its own PAT from
-# the main checkout through `git` instead (#272) — see field-notes.md §7 for why.
+# creation time — verified empirically on this machine (#393). Never list `.claude/secrets/` here:
+# a role resolves its own PAT from the main checkout through `git` instead (#272).
 
 .claude/agent_config.md

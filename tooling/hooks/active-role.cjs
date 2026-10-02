@@ -66,7 +66,7 @@
  * if a future caller wants an "execution role" predicate — see that hook's
  * own header for why a transcript-banner-based one is the wrong tool for
  * that job in the first place, and reconsider from the `CLAUDE_CODE_CHILD_SESSION`
- * environment signal (`core/field-notes.md` §7; used directly by that hook,
+ * environment signal (`docs/tooling-authoring.md` §1; used directly by that hook,
  * not through this module) instead.
  */
 

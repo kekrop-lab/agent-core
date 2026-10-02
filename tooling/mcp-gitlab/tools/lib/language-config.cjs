@@ -1,15 +1,12 @@
 /*
  * tools/lib/language-config.cjs — resolves this project's own
  * `communication_language` (manifesto.md §0, `.claude/agent_config.md`) for
- * the one caller that needs to read it programmatically today:
- * status-transition.cjs's Issue-intake language-block gate (#323). No other
- * tool in this family reads this file today — `work-item-create.cjs`'s own
- * header comment explains why it deliberately does not (a vendored,
- * portable module reaching into a project's git-ignored, machine-local
- * config is a boundary that module drew on purpose, for a different check
- * than this one). This module crosses that boundary on purpose, for this
- * one gate only, because #323's own Task text requires reading the value at
- * call time rather than trusting a caller-supplied claim.
+ * the callers that need to read it programmatically: status-transition.cjs's
+ * Issue-intake language-block gate (#323), and work_item_create/
+ * work_item_update's summary-language check (#688, via
+ * tools/lib/work-item-checks.cjs). This module crosses the vendored-portable-
+ * module / local-config-file boundary on purpose, because those checks must
+ * read the value at call time rather than trust a caller-supplied claim.
  *
  * Lives under tools/lib/, not tools/ itself, for the same reason every
  * sibling helper here does: server.cjs auto-discovers every `*.cjs` file

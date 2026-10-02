@@ -58,7 +58,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way every other tests/mcp-gitlab-*.test.sh runner already is).
 cat > "$RUNNER" <<'NODE_EOF'

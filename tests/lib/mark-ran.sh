@@ -51,3 +51,11 @@
 MARK_RAN_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/.markers"
 mkdir -p "$MARK_RAN_DIR" 2>/dev/null || true
 : > "$MARK_RAN_DIR/$(basename -- "$0")" 2>/dev/null || true
+
+# Rule-hit journal (Task #719): a test run fires hooks and tool refusals on
+# purpose, and every test file sources this one, so redirect the journal for
+# the whole suite here — a developer's local run must never write its
+# synthetic denials into the real journal that tooling/rule-hit-report.cjs
+# reads. A test that exercises the journal itself sets its own directory.
+RULE_HIT_JOURNAL_DIR="${RULE_HIT_JOURNAL_DIR:-${TMPDIR:-/tmp}/agent-core-rule-hit-journal-tests}"
+export RULE_HIT_JOURNAL_DIR

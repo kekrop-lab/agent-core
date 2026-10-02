@@ -90,7 +90,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way every sibling oracle's own runner
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -349,6 +349,28 @@ async function main() {
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
   process.env.MCP_GITLAB_REPO_LABEL = 'repo::agent-core';
 
+  // #688: work_item_update now reads the project's communication_language
+  // (an absent file = English, independent of this machine's real
+  // .claude/agent_config.md) and its cached project config.
+  process.env.MCP_GITLAB_AGENT_CONFIG = path.join(workDir, 'agent-config-absent.md');
+  const legacyProjectConfigPath = path.join(workDir, 'legacy-project-config.json');
+  fs.writeFileSync(
+    legacyProjectConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'kekrop-lab/agent-core/instructions',
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: 'repo::agent-core' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = legacyProjectConfigPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
   // ===== Case 1: each legacy shape reads back without error/fabrication ==
   const getNone = jsonOf(await workItemGet.handler({ iid: 101 }));
   assertTrue('none-format', getNone.dependsOn.format === 'legacy-none', JSON.stringify(getNone.dependsOn));
@@ -386,7 +408,7 @@ async function main() {
     iid: 102,
     summary: 'Резюме list upgraded',
     summaryLanguage: 'ru',
-    english: 'English body list upgraded',
+    english: 'English body list upgraded\n\n## Done when\n\nThe item is upgraded.',
     dependsOn: [{ link: 10, kind: 'task' }, { link: 20, kind: 'issue' }],
   });
   assertTrue('update-upgrades-ok', updateRes.isError === false, JSON.stringify(updateRes));

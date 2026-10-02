@@ -3,8 +3,7 @@
  * "three owned operations" alongside item_block/item_unblock and
  * handoff_accept). Advances a Task's status:: label or an Issue's issue::
  * label along the graph of its OWN type (`policy.cjs`'s TASK_GRAPH /
- * ISSUE_GRAPH — workflow.md §3's "Allowed transitions" and §2's "Issue
- * status lifecycle", never redefined here).
+ * ISSUE_GRAPH — the status tables live there, never redefined here).
  *
  * SINGLE-REQUEST COUPLING IS THE WHOLE POINT (workflow.md §3: "these are
  * applied as one request ... so no window exists in which the item carries
@@ -123,6 +122,21 @@
  * and never gates a Task move that is not entering a dispatchable stage
  * (e.g. `status::backlog` -> `status::planning`, or any close/park move).
  *
+ * ADMISSIBILITY GATE ON A TASK'S FIRST START (#704): a Task leaving
+ * `status::planning`/`status::ready` into a dispatchable stage is refused
+ * when it carries `blocked`, has a bare-iid dependency still open, or its
+ * depends-on is unreadable/absent — the rule workflow.md §11 used to state
+ * as prose. Opaque references are judged by the label alone, no cross-
+ * project call. Later stage moves of an already-started Task are not
+ * gated. The decision lives in `tools/lib/admissibility.cjs` (its header
+ * says why), runs before the round-declaration gate, and is its own step.
+ *
+ * REWORK CAP (#703): a declared `dispatch` that is a counted rework round is refused once the loop holds the
+ * project's cap of rounds, naming the count, the cap and the park step; `overrideCap` is the explicit, recorded
+ * way past it after the user answered. The step lives in `tools/lib/rework-cap.cjs` (its header owns the loop
+ * key and the `mergeOnly` flag for pure master-merge rounds) and runs inside `round-boundary.cjs`'s `openRound`,
+ * after the open-report check and before any write, so a refused round leaves report and label alone.
+ *
  * THE RESIDUAL GAP THIS GATE DOES NOT CLOSE, STATED PLAINLY: an ADDITIONAL
  * round of the SAME stage (a second Coder rework pass, with no status
  * change to hang a declaration on) is not forced through this gate at all
@@ -140,6 +154,8 @@ const wi = require('../work-items.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
+const admissibility = require('./lib/admissibility.cjs');
+const reworkCap = require('./lib/rework-cap.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
 const HANDOFF_QUESTION = 'handoff::question';
@@ -147,28 +163,25 @@ const HANDOFF_QUESTION = 'handoff::question';
 module.exports = {
   name: 'status_transition',
   description:
-    "Advances a Task's status:: or an Issue's issue:: label along its own type's graph (policy.cjs's " +
-    'TASK_GRAPH/ISSUE_GRAPH), validated against the item\'s ACTUAL current label (never a caller-supplied ' +
-    '"from"). Applied as ONE request — add the new label and remove the old one together — so no window exists ' +
-    'in which the item carries two statuses or none. A refusal names the current state, the requested one, and ' +
-    'what is reachable from here. Never closes an item — "to" is required and non-empty; closing and its ' +
-    "consequences are the work-item family's own, separate operation. An Issue leaving its entry state is " +
-    "additionally refused when this project's communication_language resolves to non-English and its " +
-    'description still carries no language summary block — add one via work_item_update first. Resuming a Task ' +
-    'out of status::awaiting-answer also removes handoff::answered in that SAME request, whether or not it was ' +
-    'actually present. Every Task move through this tool also removes handoff::question in that SAME request ' +
-    '(#567), whether or not it was actually present — the coupled removal for both of that label\'s legitimate ' +
-    'next moves (into the park, or into the next dispatch). Entering a dispatchable status:: (agent-core Task ' +
-    '#558) requires exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an open ' +
-    'report (refuses naming report_open otherwise) — see this module\'s own header. The assignee is DERIVED ' +
-    'automatically (agent-core Task #566) from that same declaration, or set to the Architect for a park move — ' +
-    'there is no assignee argument to pass; see tools/lib/assignee.cjs. The result names the assignee this same ' +
-    'call just derived (agent-core Task #582): {outcome, role, username, id} — outcome is "set" (resolved and ' +
-    'applied), "untouched" (no role derived: a non-dispatchable, non-park move), or "role-not-configured" (a role ' +
-    'was derived but the project config names no username for it) — never collapsed into one indistinguishable ' +
-    'null. Entering a dispatchable status also SWEEPS every all-null dispatches[] entry on this report that has ' +
-    'since become resolvable (agent-core Task #602) — the resolved seq(s), if any, come back as ' +
-    '"tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable).',
+    "Advances a Task's status:: or an Issue's issue:: label along that type's graph, validated against the " +
+    'item\'s ACTUAL current label (there is no "from" argument), as ONE request that adds the new label and ' +
+    'removes the old one. A refusal names the current state, the requested one and what is reachable from ' +
+    'here. Call with iid and "to"; it never closes an item (closing is item_close). Resuming a Task out of ' +
+    'status::awaiting-answer needs "parkedFrom" (the status it was parked from). Every Task move also removes ' +
+    'handoff::question (and handoff::answered when resuming from the park) in the same request, whether or not ' +
+    'it was present. An Issue leaving its entry state is refused while the project communication_language is ' +
+    'non-English and its description has no language summary block: add one with work_item_update first. ' +
+    'Entering a dispatchable status:: requires exactly one of "dispatch" (who is being dispatched) or "notDispatching" (why nobody is), and the Task must already carry an ' +
+    'open report (the refusal names report_open). The assignee is derived from that declaration; there is no assignee argument, and the result names it as ' +
+    '{outcome, role, username, id} with outcome "set", "untouched" or "role-not-configured". Opening a round ' +
+    'also resolves entries that have since become measurable ("tokenSplitResolvedSeqs"). ' +
+    'A Task\'s FIRST start (leaving status::planning or status::ready into a dispatchable status::) is refused ' +
+    'while the Task carries "blocked", while a bare-iid dependency in its depends-on is still open (each is ' +
+    'named), or when its depends-on is unreadable or absent; an opaque reference is judged by the label alone. ' +
+    'A rework "dispatch" beyond the project\'s rework cap (config key reworkCap, default 3, counted per loop ' +
+    'and implementer role) is refused naming loop, role, count, cap and park step; "overrideCap" names the ' +
+    'user\'s park answer comment and is the recorded way past it; "dispatch.mergeOnly" marks a round that only ' +
+    'merges the default branch and is never counted.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -182,6 +195,7 @@ module.exports = {
       },
       dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
       notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
+      overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
     },
     required: ['iid', 'to'],
     additionalProperties: false,
@@ -242,6 +256,15 @@ module.exports = {
         }
       }
 
+      // ---- Admissibility gate (#704 — see file header). A separately named
+      // step, run BEFORE the round-declaration gate below so a refused start
+      // never reaches that gate's report write. A sibling pre-dispatch check
+      // composes as another step next to this one.
+      if (admissibility.appliesTo({ itemType, from: currentStatus, to: a.to })) {
+        const admissible = await admissibility.check(client, projectId, a.iid, node);
+        if (!admissible.ok) return ctxLib.refusedResult(admissible.reason, admissible);
+      }
+
       // ---- Round-declaration gate into a dispatchable stage (#558 — see
       // file header). Runs AFTER graph legality (and the language gate)
       // have already passed, BEFORE the coupled label PUT below — so a
@@ -259,11 +282,15 @@ module.exports = {
       // unavailable — echoed back the same "automatic but never silent"
       // way as tokenSplitResolvedSeqs.
       let sessionIdWarning = null;
+      let reworkCapEcho = null;
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
-        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck);
+        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, undefined, {
+          overrideCap: a.overrideCap,
+        });
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
+        reworkCapEcho = openResult.reworkCap || null;
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
         sessionIdWarning = openResult.sessionIdWarning || null;
       }
@@ -311,6 +338,7 @@ module.exports = {
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
         sessionIdWarning,
+        reworkCap: reworkCapEcho,
       });
     });
   },

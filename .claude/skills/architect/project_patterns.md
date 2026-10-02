@@ -34,37 +34,29 @@ stays untouched.
   `${revision}`/Maven mechanics apply (no build system here) — the "release" IS the git tag on
   `master`.
 
-## No modules here (Part 3)
-* Part 3 is the same two-file seam as the workflow contract: the vendored model
-  `.claude/module-lifecycle.md` §0-§5 plus this repo's `.claude/module-lifecycle_overrides.md`, whose
-  entire content is a §0 override — **not applicable, no modules**. Do not apply the Active/Frozen
-  model or the Bucket A / Bucket B narrowing here; there is nothing to freeze, and no freeze can
-  therefore be a release trigger (`SKILL.md` §7) in this repo.
+## No modules here
+* The module lifecycle is the opt-in `stack/modules` layer, which this repo does not select; its
+  `.claude/module-lifecycle_overrides.md` (not imported) records a §0 override — **not applicable, no
+  modules**. Do not apply the Active/Frozen model or the Bucket A / Bucket B narrowing here; there is
+  nothing to freeze, and no freeze can therefore be a release trigger (`SKILL.md` §7) in this repo.
 
-## Task-close procedure (#11, re-vendored #12) — adopts the vendored `.claude/task-close.md` by pointer
-* Single source of truth for the execution-report mechanics is now the vendored `.claude/task-close.md`
-  (source `core/task-close.md`, tag `v1.7.0`) — read it there, do not restate the schema here. Before
-  the #12 re-vendor this pointed at the `docs/repo_rules.md` §6 of the consumer this pattern was extracted
-  from; that document never moved, `.claude/task-close.md` is simply the portable text §6 was itself
-  sourced from, now vendored directly into this repo's own workspace. This repo (project id `3`)
-  adopts it as-is, with only the deltas below.
-* **Live-recorded at first dispatch.** At a Task's first dispatch, the Architect creates a draft comment
-  on the Task, schema `kekrop-task-report/1`, `"draft": true`, carrying the `dispatches` list; every
-  subsequent dispatch appends an entry (edit-in-place via the notes API) — same mechanic as
-  `.claude/task-close.md`.
-* **Finalized at close.** When the Task closes, the Architect mines the remaining fields (MR
-  discussions, pipelines, branch diff, `resource_label_events`) exactly per `.claude/task-close.md`,
-  fills them into the same comment, and flips `"draft": false`.
-* **Delta 1 — no dashboard-rebuild-trigger step.** The vendored procedure's closing step ("fire the
-  dashboard rebuild") does **not** apply here: superseded by the #10 in-page button model — the
-  dashboard rebuild is triggered from a button on the dashboard page itself, not by the close procedure.
-  Task-close in this repo ends at the `"draft": false` flip; there is no further pipeline step.
-* **Delta 2 — no backfill.** Reports start with #11 itself — the adopting Task already carries a
-  live-recorded draft (created at its first dispatch) and closes with the first finalized report in
-  this repo. #9 and everything closed earlier stays without one — no backfill (user-decided,
-  2026-08-01), matching the vendored procedure's own "no backfill" stance.
-* **Delta 3 — `code.tests_added` counting rule (agent-core Issue #606 / Task #607).** `report_finalize`
-  requires `fields.code.tests_added` at every finalize whose `code` section is non-null — this
-  repository's own counting rule is **always `0`**: its tests are hand-rolled `tests/*.test.sh` shell
-  scripts, never suites of discrete test methods, so there is no "test method" unit to count at all.
-  Pass `0` at every finalize call in this repo; there is no case where a different number is correct.
+## Task close (#11, #12) — carried by the tools since #702
+* The close is carried by the tools: `report_finalize` mines and derives the report, `item_close` closes the
+  Task, and each result names the next step; the rules of the two answers only the Architect gives are the
+  parameter descriptions of `report_finalize`. The report schema and the data principles behind it are tool
+  documentation (`docs/task-report.md` in this repository's source tree), not something to read at a close.
+  (Until the re-vendor that follows #702 lands, the vendored `.claude/task-close.md` and the vendored
+  `/close` text still describe the old procedure; where they disagree with a tool's own result or parameter
+  description, the tool wins.) This repo (project id `3`) adopts it as-is, with only what is stated below.
+* **Live-recorded at first dispatch, finalized at close** — the mechanic is the tools' own (`report_open`,
+  the dispatch declaration on the status transition, `report_finalize`); nothing to restate here.
+* **This repository's close values are configuration, not prose:** `.claude/mcp-gitlab-config.json` declares
+  `reworkCap` (`{"review": 3, "qa": 3}` — the vendored default, declared explicitly so the cap has one named
+  source) and `testsAdded` (`{"fixed": 0}`: its tests are hand-rolled `tests/*.test.sh` shell scripts, never
+  suites of discrete test methods, so there is no "test method" unit to count and no case where a different
+  number is correct — `report_finalize` derives `code.tests_added` as `0` itself) and no `closeSteps`.
+* **Former deltas, and why they are gone.** *No dashboard-rebuild step* (the dashboard rebuild is triggered from
+  a button on the dashboard page itself, #10): no longer a delta — the close tools trigger no rebuild and this
+  repo declares no `closeSteps`, so nothing here needs saying. *No backfill* (reports start with #11; earlier
+  Tasks stay without one, user-decided 2026-08-01): no longer a delta here either — `docs/task-report.md`
+  states the no-backfill stance for every consumer.

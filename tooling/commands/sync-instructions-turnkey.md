@@ -38,8 +38,8 @@ what it requires from the session running this command.
 Read `.claude/commands/sync-instructions.md` and execute its bash block **exactly as written** —
 including passing `$ARGUMENTS` straight through as the optional tag override, and every precondition it
 states (clean working tree, a resolvable token, etc.). **Do not copy that block into this file** — a
-second copy is a second thing to fix. This is the same pointer-composition `/turnkey` uses for `/close`
-(`core/commands/turnkey.md`: "read `.claude/commands/close.md` ... and follow its steps").
+second copy is a second thing to fix. A step is defined once and referenced, as every gate command
+points at the Architect core instead of repeating it.
 
 Note the tag Step A actually synced to (`TAG` below): either `$ARGUMENTS` verbatim, if you passed one,
 or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
@@ -177,9 +177,9 @@ layer after all — declining it now does not foreclose adopting it in a later, 
 ### Results
 
 * **Merged** — the working copy is back on the default branch, up to date, with the merged
-  `chore/agent-core-<tag>` branch deleted both locally and remotely. **MCP tool changes require a
-  session restart:** any fix to `.claude/tooling/mcp-gitlab/` that just merged will land inert until
-  the session (and its MCP server process) restarts and reloads the modules (see `field-notes.md` §12).
+  `chore/agent-core-<tag>` branch deleted both locally and remotely. **If the sync output or the MR
+  description carried a "RESTART THE CLAUDE CODE SESSION" notice** (MCP server, hooks, `settings.json` or `.mcp.json`
+  changed), exit this session and start a new one before relying on the new behaviour.
 * **Refused, pipeline not yet green** — `mr_merge` merges synchronously against an already-green
   pipeline; it has no `merge_when_pipeline_succeeds` equivalent to queue behind. Re-run Step C later
   (or just re-invoke this command) once the MR's pipeline has finished.

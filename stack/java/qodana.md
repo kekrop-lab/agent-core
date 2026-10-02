@@ -1,7 +1,7 @@
 # Java Stack — Running Qodana Locally via Docker on Windows
 
-Stack-specific instance of the IDE-inspection gate that fires at the release checkpoint (workflow.md
-§12 step 5). Which Qodana linter image, its baseline, and the known-noise triage list stay
+Stack-specific instance of the IDE-inspection gate that fires at the release checkpoint (the release
+plan's expensive-tier step). Which Qodana linter image, its baseline, and the known-noise triage list stay
 project-specific, in the consumer's own docs — this file carries only the Docker-on-Windows mechanics
 that trip up any Java-stack consumer running the same recipe.
 
@@ -104,7 +104,7 @@ threads it through the CI job, if you need to reproduce a deferral locally.
 
 The release branch is long-lived while hardening — bug-fix Tasks branch from it and target it (not the
 default branch), its pipeline re-runs on every such merge, and findings are triaged on the release run
-itself (workflow.md §12 step 5). The expensive tier runs on three pipelines by design:
+itself (the release plan's expensive-tier step). The expensive tier runs on three pipelines by design:
 
 1. **Release branch push** — fires the moment the branch is cut, before a release MR exists, giving you
    time to absorb initial findings before opening it.

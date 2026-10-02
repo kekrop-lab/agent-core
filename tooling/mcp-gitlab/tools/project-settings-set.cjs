@@ -2,7 +2,7 @@
  * tools/project-settings-set.cjs — `project_settings_set` (#627, child of
  * Issue #626). The write counterpart `project_settings_get.cjs` never had:
  * that tool can read a project's own live merge-gate/branch settings, but
- * nothing in this family could CORRECT one — `core/workflow.md` §12 step 2
+ * nothing in this family could CORRECT one — the release plan's merge-gate-settings step
  * had a re-check with no repair path when the live value disagreed with
  * `project_params.md`, and the concrete blocker this Task exists to close
  * is `only_allow_merge_if_pipeline_succeeds` needing to be turned on for

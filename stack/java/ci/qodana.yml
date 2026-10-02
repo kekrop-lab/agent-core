@@ -99,7 +99,7 @@
 # QODANA_BASELINE (see `.java-qodana-defaults`' own `variables:` block
 # below): empty by default, so an unset value omits the flag entirely and
 # nothing changes for a consumer with no baseline — the same "absent costs
-# nothing" shape as QODANA_REPORTS_PUBLIC_URL above. workflow.md §12 step 5
+# nothing" shape as QODANA_REPORTS_PUBLIC_URL above. the release plan's expensive-tier step
 # still makes deferral formal: a finding is postponed by filing a
 # `kind::bug` Task AND pointing QODANA_BASELINE at a stored SARIF/inspection
 # snapshot recording it, never by merging past a red pipeline. A consumer
@@ -291,8 +291,8 @@ java-qodana:
     # only_allow_merge_if_pipeline_succeeds can key the release MR's merge
     # gate on.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
-    # Case 3: the tag pipeline itself — where publish/deploy (workflow.md
-    # §12 step 10) actually runs, and the one of the three that is NOT
+    # Case 3: the tag pipeline itself — where publish/deploy (the release
+    # plan's publish step) actually runs, and the one of the three that is NOT
     # necessarily re-verifying the same tree the other two already checked
     # (see the header's "Accepted triple run" paragraph for why). This is
     # what gives the publish/deploy step's own `needs:` on this job a

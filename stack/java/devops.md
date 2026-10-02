@@ -1,7 +1,7 @@
 # Java Stack — DevOps Role Specifics (Build Tool & Responsibility Isolation)
 
 Stack-specific instance of the `devops` role's build-tool facts and file-ownership boundary
-(`core/skills/devops/SKILL.md` §"Your Goal" and §1, which stay stack-neutral). The `devops` role reaches
+(`core/skills/devops/SKILL.md` "Scope", which stays stack-neutral). The `devops` role reaches
 this file through this layer's `index.md` (see `README.md` here); project-specific detail (which build
 tool this particular reactor uses, its exact module layout) stays in the consumer's own
 `project_patterns.md` — this file carries only the Java-stack-generic facts.
@@ -14,11 +14,11 @@ tool this particular reactor uses, its exact module layout) stays in the consume
 * Maven's build-configuration file is the **`pom.xml`** (root and, in a multi-module reactor, per
   module); Gradle's is **`build.gradle`** (or `build.gradle.kts`) plus `settings.gradle`.
 
-## Responsibility isolation (DevOps role, `SKILL.md` §1)
+## Responsibility isolation (DevOps role, `SKILL.md` "Scope")
 
 * The application's business-logic source files on a Java-stack project are its **`.java`** (and, if
   the project also uses Kotlin on the JVM, **`.kt`**) files — these remain off-limits to the DevOps
-  role exactly as `SKILL.md` §1 states generically.
+  role exactly as `SKILL.md` "Scope" states generically.
 * The DevOps role's infrastructure/configuration surface on a Java-stack project is EXCLUSIVELY:
   `pom.xml` / `build.gradle` (+ `build.gradle.kts`, `settings.gradle`), `Dockerfile`, the project's CI
   pipeline definitions (this GitLab-based toolchain's `.gitlab-ci.yml` — NOT `.github/workflows/*.yml`,

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for scripts/check-task-numbers.sh — the mechanical
-# guard behind core/workflow.md §8's "a vendored instruction file carries no
+# guard behind docs/instruction-authoring.md's "a vendored instruction file carries no
 # task-number references" rule.
 #
 # Deliberately at the repository ROOT, outside every vendored layer (core/,

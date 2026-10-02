@@ -1,4 +1,21 @@
 /*
+ * AGENT-CORE TASK #674 (Issue #671, Ask item 1) — TWO CHANGES TO THE
+ * BILLING BELOW, WHICH THE ROUND-BY-ROUND ACCOUNT FURTHER DOWN DOES NOT YET
+ * REFLECT. (1) A CLOSED candidate is "already billed" when a
+ * `handoff::question`/`handoff::done` add BY THIS ROLE exists at or after the
+ * window's `started` — no longer only inside its `[started, ended]` span: a
+ * signal bills every unmarked window of its role that exists when it lands,
+ * so it can land after the window it billed has closed, and the old
+ * span-bounded test then billed that window a second time (measured: one
+ * window, three bills). Why this evidence source, and why it is scoped to
+ * the role: `tools/lib/label-event-reconcile.cjs`'s own header. The
+ * still-open incremental path is unchanged. (2) A CLOSED candidate marked
+ * `closeDelayed` (any cause) or `autoClosed` is skipped with a recorded
+ * reason (`lateClosed: true` on its `spentTime.windows[]` entry), never
+ * billed at its wall-clock span — no measured active duration exists to bill
+ * instead. The never-throws doctrine is untouched: both are reported in the
+ * result, never thrown into the coupled handoff act.
+ *
  * tools/handoff-signal.cjs — `handoff_signal` (#253, widened by #567, and
  * by agent-core Task #568). An execution role's SINGLE tracker act per
  * dispatch (workflow.md §3): ADDS exactly one of two labels to its own
@@ -264,7 +281,7 @@
  * `handoff_signal` at all, never that the named `taskIid` is the caller's
  * own — this handler is called with WHATEVER `taskIid` the caller supplies,
  * targeting ANY Task. "Own Task only" is enforced solely by the acting
- * role's own discipline (SKILL.md §7: "add ... to your OWN Task"), backed by
+ * role's own discipline (its contract's "add handoff::done to your own Task"), backed by
  * the Architect's own `handoff_accept` review before ever advancing status —
  * not by this tool or the layer in front of it, and not because nobody
  * built that yet: there is nothing here for the server to check the claim
@@ -286,7 +303,15 @@ const {
 // resource_label_events reconciliation close-time-backfill.cjs already
 // performs, shared via tools/lib/label-event-reconcile.cjs rather than a
 // second scheme — see recordSpentTime()'s own doc comment below.
-const { fetchLabelAddTimestamps, hasLabelEventWithin, latestLabelEventSince } = require('./lib/label-event-reconcile.cjs');
+const {
+  fetchLabelAddEvents,
+  hasSignalByRoleSince,
+  configuredUsernameForRole,
+  latestLabelEventSince,
+} = require('./lib/label-event-reconcile.cjs');
+// agent-core Task #674: a window closed late is skipped, never billed at its
+// wall-clock span — the same predicate close-time-backfill.cjs uses.
+const { lateCloseReason } = require('./lib/window-usability.cjs');
 // agent-core Task #602: every report-touching call also sweeps dispatches[]'s
 // own all-null entries — see tools/lib/token-split-resolve.cjs's own header
 // for the full design record, and `sweepAndPersistTokenSplit()`'s own doc
@@ -345,7 +370,11 @@ const FALLBACK_KIND = 'done';
  * plain object, so a metric this role could not measure never turns an
  * otherwise-successful handoff signal into a refused call.
  */
-async function recordSpentTime(client, projectId, taskIid, role, reconcileTimestamps) {
+async function recordSpentTime(client, projectId, taskIid, role, reconcileEvents) {
+  // Task #674: the snapshot now carries each row's acting user
+  // (`fetchLabelAddEvents`); the still-open path below only ever needs the
+  // timestamps, the closed path needs the whole role-scoped event.
+  const reconcileTimestamps = reconcileEvents === null ? null : reconcileEvents.map((e) => e.createdAt);
   let notes;
   try {
     notes = await listNotes(client, projectId, taskIid);
@@ -431,6 +460,23 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileTimest
         });
         continue;
       }
+      // agent-core Task #674: a window closed LATE (closeDelayed, any cause,
+      // or autoClosed) is never billed at its wall-clock span — skipped
+      // with a recorded reason, the same mechanism close-time-backfill.cjs
+      // uses (`lateCloseReason`, window-usability.cjs). Checked before the
+      // reconciliation below: whether or not it was ever billed, this role's
+      // own signal must not bill that span.
+      const lateReason = lateCloseReason(entry);
+      if (lateReason !== null) {
+        windows.push({
+          seq: entry.seq,
+          backfilled: true,
+          attempted: false,
+          lateClosed: true,
+          reason: `${lateReason} — not billed at its wall-clock span (no measured active duration exists to bill instead)`,
+        });
+        continue;
+      }
       // ROUND 3: an entry the Architect already marked
       // "timeLogAttemptFailed" (report-schema.cjs — via handoff_accept's
       // own "failedWindows" argument, sourced from a PAST signal's own
@@ -463,18 +509,22 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileTimest
           });
           continue;
         }
-        if (hasLabelEventWithin(reconcileTimestamps, startedMs, endMs)) {
+        // Task #674: at-or-after `started`, NO upper bound, scoped to this
+        // role — a signal that billed this window can have landed after it
+        // closed (the #164 triple bill), and `endMs` is therefore no longer
+        // part of the test. See label-event-reconcile.cjs's own header.
+        if (hasSignalByRoleSince(reconcileEvents, startedMs, configuredUsernameForRole(role))) {
           windows.push({
             seq: entry.seq,
             backfilled: true,
             attempted: false,
             unconfirmed: true,
             reason:
-              'a handoff::question or handoff::done signal from this same role already landed inside this ' +
-              'window\'s own [started, ended] span (agent-core Task #610 rework round 1) — an earlier signal ' +
-              'already had its one chance to bill this window itself; not billed again to avoid a double ' +
-              'count, even though no "timeLogged" marker was ever placed for it (the round that closed this ' +
-              'window was not accepted via handoff_accept)',
+              'a handoff::question or handoff::done signal from this same role already landed at or after this ' +
+              'window\'s start (agent-core Task #610 rework round 1, widened by #674 to no upper bound) — an ' +
+              'earlier signal already had its one chance to bill this window itself, however late it landed; ' +
+              'not billed again to avoid a double count, even though no "timeLogged" marker was ever placed for ' +
+              'it (the round that closed this window was not accepted via handoff_accept)',
           });
           continue;
         }
@@ -606,56 +656,21 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileTimest
 module.exports = {
   name: 'handoff_signal',
   description:
-    "An execution role's single tracker act per dispatch (workflow.md §3): ADDS handoff::done " +
-    '("kind": "done", the default) or handoff::question ("kind": "question", #567 — the role is escalating an ' +
-    'ambiguity per workflow.md §11, in place of the earlier "stop and mutate nothing" text) to its own Task — ' +
-    'never removes either one, never touches any other label, and never both in one call. Idempotent: a call ' +
-    'against a Task that already carries the requested label succeeds and sends no redundant write, and writes ' +
-    'no timelog either. (The "own Task only" rule is NOT enforced by this server — neither this handler nor the ' +
-    'permission layer in front of it — because the required session-Task-identity fact cannot be supplied in a ' +
-    "single shared MCP process; it is the caller's own discipline to target only its own Task.) #568, REDESIGNED " +
-    "by agent-core Task #610: on the branch where the label is genuinely just added, this call ALSO writes one " +
-    "add_spent_time timelog per UNMARKED dispatches[] window of THIS ROLE — attributed to THIS PROCESS's own PAT " +
-    "(never an admin token) — covering not only this role's own still-open window but every earlier CLOSED " +
-    "window of its own role a past signal never reached. Never another role's window: GitLab attributes a " +
-    'timelog to the authenticated caller, and only this role\'s own entries are ever candidates; an entry already ' +
-    'carrying a "timeLogged" marker (written only by handoff_accept, at a prior accept — never by this tool) is ' +
-    'never a candidate either. THIS TOOL NEVER TOUCHES THE REPORT NOTE (Task #610 — the whole reason the ' +
-    'add_spent_time write used to fail unconditionally: that note is Architect-owned, and GitLab permits only a ' +
-    "note's own author to edit it). EVERY candidate is first reconciled against this Task's own " +
-    'resource_label_events feed for a prior "handoff::question" or "handoff::done" add of this same role — ' +
-    "evidence this role's own earlier signal already billed some or all of this window (a window closed by " +
-    'status_transition\'s park-resume, or by report_append_dispatch\'s own same-stage auto-close, carries no ' +
-    '"loggedWindows" marker of its own): an already-CLOSED candidate (Task #610 rework round 1) is left ' +
-    '"unconfirmed" rather than re-POSTed when a match lands inside its own [started, ended] span, or when that ' +
-    'feed cannot be read; a still-OPEN candidate (Task #610 rework round 2 — reachable through ' +
-    'workflow.md §11\'s own "dispatched onward without parking" branch composed with the round-loop\'s own ' +
-    '"nothing forces a second report_append_dispatch call" gap) is billed only from the LATEST such prior ' +
-    'signal forward ("incremental": true) rather than re-billing the whole span from "started" again, or is ' +
-    'likewise left "unconfirmed" when the feed cannot be read. The result\'s own "spentTime.windows[]" names, ' +
-    'per window, whether the POST was attempted and whether it landed ("logged": true), failed ("failed": ' +
-    'true, with "error"), or was left unconfirmed ("unconfirmed": true, never attempted); ' +
-    '"spentTime.loggedWindows" is the exact {seq, seconds} list handoff_accept\'s own "loggedWindows" argument ' +
-    'expects — the orchestrating session passes this straight through, unmodified, at the next accept, so the ' +
-    'Architect (who owns the report note) can place the "already logged" marker there. Agent-core Task #610 ' +
-    'rework round 3: the label PUT runs BEFORE this timelog write (reverting round 2\'s own ordering, which left ' +
-    'a retry able to double-bill when the label PUT itself failed after a successful bill) — a repeated call ' +
-    'therefore never reaches this write again at all, since the label is already present. Agent-core Task #610 ' +
-    'rework round 4 (superseding round 3\'s own clock-comparison boundary, which compared this MCP process\'s ' +
-    'own local clock against GitLab\'s own resource_label_events "created_at" — an unstated, unmeasured ' +
-    'cross-process clock-sync assumption): the reconciliation above now excludes THIS call\'s own just-added ' +
-    'label event by SNAPSHOT ORDER, never a timestamp — the feed is read once, before this call\'s own label is ' +
-    'ever added, so its own event categorically cannot be among what was read. "spentTime.failedWindows" ' +
-    'is the new {seq, reason} list naming a window whose label landed but whose own add_spent_time POST failed ' +
-    '— pass it straight through to handoff_accept\'s own new "failedWindows" argument, which marks it ' +
-    '"timeLogAttemptFailed" (never "timeLogged") so close-time-backfill.cjs\'s own reconciliation knows that ' +
-    'window\'s label event does NOT prove a bill landed, and bills it as its own marked fallback rather than ' +
-    'leaving it unconfirmed forever. A Task with no report or no unmarked window for this role is never refused ' +
-    'over it, and a write that itself fails never rolls back the label already added. Agent-core Task #602: the ' +
-    "SAME branch also sweeps every all-null dispatches[] entry on this Task's report that has since become " +
-    'resolvable, AFTER the timelog write above — the result\'s own "tokenSplitSweep" names whether a report was ' +
-    'found ("attempted"), which seq(s) it resolved ("resolvedSeqs", [] when none), and, symmetrically with ' +
-    'spentTime, never fails or blocks this call even when the report write itself fails ("persistFailed").',
+    'Before signalling "done", report proof of work in your final message: the gate command\'s result line, ' +
+    'the MR iid, the pipeline id and status, plus anything the project demands — never just "it works"; ' +
+    'with no standing gate, run the oracle the Task names, or state that none exists. Never end your turn ' +
+    'with a background process you started still running. On ambiguity signal "question", mutate nothing ' +
+    'else, and return the question in your final message. ' +
+    "An execution role's single tracker act per dispatch: ADDS handoff::done (\"kind\": \"done\", the default) " +
+    'or handoff::question ("kind": "question", escalating an ambiguity) to your own Task — never removes a ' +
+    'label, never touches any other label, never both in one call. Target only your own Task: the server does ' +
+    'not enforce that, so the discipline is yours. Idempotent: a Task that already carries the requested label ' +
+    'succeeds with no further write. ' +
+    "When the label is newly added the call also bills this role's own not-yet-billed dispatch windows as " +
+    'spent time (never another role\'s) and resolves token splits that have become measurable. Neither can ' +
+    'refuse or undo the signal: the result reports each window under "spentTime.windows[]" (logged, failed, ' +
+    'unconfirmed or skipped, with the reason) and the token-split resolution under "tokenSplitSweep", and ' +
+    '"nextSteps" says what to hand to the Architect\'s handoff_accept.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -730,7 +745,7 @@ module.exports = {
       // affected window(s) `unconfirmed`, never assumes it is safe to bill)
       // — so this read can never block, or cause a refusal of, the label
       // add that follows it.
-      const reconcileTimestamps = await fetchLabelAddTimestamps(client, projectId, a.taskIid, [
+      const reconcileEvents = await fetchLabelAddEvents(client, projectId, a.taskIid, [
         'handoff::question',
         'handoff::done',
       ]);
@@ -751,7 +766,7 @@ module.exports = {
       // own.
       let spentTime;
       try {
-        spentTime = await recordSpentTime(client, projectId, a.taskIid, role, reconcileTimestamps);
+        spentTime = await recordSpentTime(client, projectId, a.taskIid, role, reconcileEvents);
       } catch (e) {
         spentTime = { attempted: false, reason: `recordSpentTime crashed unexpectedly: ${e.message}` };
       }
@@ -760,7 +775,21 @@ module.exports = {
       // mirroring #568's own doctrine immediately above. Never blocks or
       // fails this call — see sweepAndPersistTokenSplit()'s own doc comment.
       const tokenSplitSweep = await sweepAndPersistTokenSplit(client, projectId, a.taskIid);
-      return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: false, spentTime, tokenSplitSweep });
+      // Outcome-bound guidance lives here, in the result, rather than in the tool description: the report note is
+      // Architect-owned, so only the Architect's handoff_accept can mark the windows this call billed (or failed
+      // to bill), and it needs exactly these two lists, unmodified.
+      const nextSteps = [];
+      const logged = spentTime && Array.isArray(spentTime.loggedWindows) ? spentTime.loggedWindows : [];
+      const failedWins = spentTime && Array.isArray(spentTime.failedWindows) ? spentTime.failedWindows : [];
+      if (logged.length > 0 || failedWins.length > 0) {
+        nextSteps.push(
+          'Tell the orchestrating Architect session to pass spentTime.loggedWindows as "loggedWindows" and ' +
+            'spentTime.failedWindows as "failedWindows", unmodified, to handoff_accept: this role cannot write the ' +
+            'report note, so only that call can mark these windows as billed (or as a failed bill attempt, which ' +
+            'close-time billing then retries).',
+        );
+      }
+      return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: false, spentTime, tokenSplitSweep, nextSteps });
     });
   },
 };

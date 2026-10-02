@@ -104,7 +104,7 @@ boundary — `gitlab.cjs` builds the request body in-process and sends it as JSO
 | 2.1 | Prefer a POSIX shell over PowerShell for tracker mutations | `dissolved` |
 | 2.2 | `-f field=$VAR` double-encodes non-ASCII in any shell | `dissolved` |
 | 2.3 | Large / non-ASCII bodies go through a UTF-8 no-BOM file and `-F field=@path` | `dissolved` |
-| 2.4 | A body can be **partially** mojibake; never blanket-repair a whole string | `out-of-scope` — repair lore, not an operation. Survives the cut (§8) |
+| 2.4 | A body can be **partially** mojibake; never blanket-repair a whole string | `out-of-scope` — repair lore, not an operation. Delivered since as the `mojibake-roundtrip` hint row of `tooling/hooks/after-command-hints.cjs`; the field-notes text is gone |
 | 2.5 | A CLI-output display artifact is not a storage bug | `dissolved` (the artifact is a `glab`-output pipeline) |
 
 ### §3 — Windows / PowerShell quoting and encoding traps (3 bullets)
@@ -113,9 +113,9 @@ boundary — `gitlab.cjs` builds the request body in-process and sends it as JSO
 
 | # | Rule | Verdict |
 |---|---|---|
-| 3.1 | PowerShell native-arg quoting breaks `-f`/`-F`; `Out-File -Encoding utf8` writes a BOM | mixed — the `-f`/`-F` half is `dissolved`; the BOM half applies to any file an agent writes: `out-of-scope`, survives |
-| 3.2 | `curl \| python -c` on Windows decodes via the locale codepage | `out-of-scope` — applies to any read-modify-write an agent does. Survives |
-| 3.3 | A `python -c "..."` inside double quotes lets the shell eat backticks | `out-of-scope` — general Bash-tool mechanics. Survives |
+| 3.1 | PowerShell native-arg quoting breaks `-f`/`-F`; `Out-File -Encoding utf8` writes a BOM | mixed — the `-f`/`-F` half is `dissolved`; the BOM half applies to any file an agent writes: `out-of-scope`; delivered since as the `ps-out-file-utf8-bom` hint row of `tooling/hooks/after-command-hints.cjs`, the field-notes text is gone |
+| 3.2 | `curl \| python -c` on Windows decodes via the locale codepage | `out-of-scope` — applies to any read-modify-write an agent does. Delivered since as the `curl-pipe-python-stdin` hint row of `tooling/hooks/after-command-hints.cjs`; the field-notes text is gone |
+| 3.3 | A `python -c "..."` inside double quotes lets the shell eat backticks | `out-of-scope` — general Bash-tool mechanics. Delivered since as the `python-c-backtick` hint row of `tooling/hooks/after-command-hints.cjs`; the field-notes text is gone |
 
 ### §4 — inline MR discussion threads, the byte-safe recipe (5 invariants)
 
@@ -350,9 +350,9 @@ it fails silently — #275's lesson, now for the third time.
 
 | rule | source | tool | verdict |
 |---|---|---|---|
-| MR titles and descriptions are **English-only** | `workflow.md` §6 | `mr_create`, `mr_update` | `not-closed` — no check exists. Arguably unenforceable mechanically; then it belongs in the detector column, not the boundary one (#281) |
+| MR titles and descriptions are **English-only** | `workflow.md` §6 | `mr_create`, `mr_update` | `closed` (#692) — both tools refuse a title/description carrying a letter of a non-Latin script (`checkEnglishOnly`, the same Unicode-script definition as the commit-message hook, #691); the sentence itself is gone from `workflow.md` §6. Test: `tests/mcp-gitlab-mr.test.sh` |
 | A task branch's `<iid>` must name a real Task | `workflow.md` §4 | `branch_create` validates the **pattern** only (`validateTaskBranch`), never that the iid exists | `not-closed`, minor |
-| A description opens with the communication-language summary block | `workflow.md` §2/§7 | `work_item_create` **requires** `summary` + `summaryLanguage` + `english` | `closed` structurally — the server cannot verify the summary is actually in that language, and does not claim to |
+| A description opens with the communication-language summary block | `workflow.md` §2/§7 | `work_item_create` **requires** `summary` + `summaryLanguage` + `english` | `closed` — since #688 `summaryLanguage` is also compared with the project's `communication_language` and a Russian project's summary must contain a Cyrillic letter; for any other non-English language only the language code is compared, so the server still cannot verify the summary is actually written in it |
 | `mr_discussions` is deliberately unable to read `blocking_discussions_resolved` | `field-notes.md` §5 | `mr_discussions` never fetches the MR resource | `closed` — a rule enforced by construction. The model to copy |
 | Notes pagination beyond 100 | `tools/lib/notes.cjs` header | `listNotes` fetches one page | `out-of-scope`, self-declared. Named here so #284 does not rediscover it |
 
@@ -450,7 +450,7 @@ three files (`agents/<role>.md` + `SKILL.md` + `project_patterns.md`):
 
 Per #279's decision, `glab` shell recipes are **not deleted** — they move to **one file under `docs/`,
 unmaintained, never loaded by an agent**. That file must carry: `field-notes.md` §1.7 and §2.4 (label
-history, mojibake repair), §3's general shell/encoding traps if they are not kept in place, the
+history, mojibake repair), §3's general shell/encoding traps (the §2.4 and §3 text has since moved into the hint rows of `tooling/hooks/after-command-hints.cjs`), the
 `post-mr-note.sh` five-invariant recipe as the human escape hatch, and the `glab` / `curl` forms
 `workflow.md` §3 currently retains as "historical context for humans".
 
@@ -753,7 +753,7 @@ stale; it is 53" was itself already stale the moment a 54th tool shipped) — a 
 standing check behind it. This section replaces the count with a set, checked by
 `scripts/check-mcp-coverage-matrix-drift.cjs` on every merge-request pipeline: every tool this server
 currently registers (`tooling/mcp-gitlab/tools/*.cjs`) and every script that reaches this project's own
-GitLab API directly (the same real set `.claude/project_params.md`'s own `script-api-facts` block is
+GitLab API directly (the same real set `docs/script-api.md` block is
 already mechanically checked against, `scripts/check-script-api-facts-drift.cjs`) must appear below, or
 the pipeline goes red. **Adding a new tool, or a new GitLab-reaching script, without adding its own row
 here is the intended failure mode, not a defect** — see that checker's own header for the full model
@@ -826,6 +826,7 @@ reason still holds; those stay the human, judgement-driven audits §6 and `scrip
   {"kind": "tool", "name": "release_delete"},
   {"kind": "tool", "name": "release_get"},
   {"kind": "tool", "name": "release_list"},
+  {"kind": "tool", "name": "release_plan"},
   {"kind": "tool", "name": "release_update"},
   {"kind": "tool", "name": "report_append_dispatch"},
   {"kind": "tool", "name": "report_correct_authored_text"},
@@ -840,6 +841,8 @@ reason still holds; those stay the human, judgement-driven audits §6 and `scrip
   {"kind": "tool", "name": "status_transition"},
   {"kind": "tool", "name": "tag_create"},
   {"kind": "tool", "name": "tag_delete"},
+  {"kind": "tool", "name": "time_tracking_correct"},
+  {"kind": "tool", "name": "time_tracking_get"},
   {"kind": "tool", "name": "variable_get"},
   {"kind": "tool", "name": "variable_list"},
   {"kind": "tool", "name": "variable_set"},

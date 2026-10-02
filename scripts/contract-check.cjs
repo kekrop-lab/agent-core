@@ -1337,6 +1337,106 @@ function violationsForMergeabilityChecks(body) {
   return out;
 }
 
+// `comment_post` command-only create response (agent-core Task #678, the
+// follow-up of #676) — MEASURED live against this instance (GitLab CE,
+// localhost:8929, 2026-10-01; Task #678's own comments 44019 and 44021): a
+// create-note POST whose body is a quick action and nothing else answers HTTP
+// 202 Accepted with a JSON object {commands_changes: object (EMPTY when the
+// command could not apply), summary: array of strings} and NO `id`/`body`/
+// `note` key, so no note exists. The tool surfaces that as {noteCreated:
+// false, statusCode, responseBody} (responseBody = the raw text).
+// SELF-TEST-ONLY BY DESIGN: reproducing it live needs a POST, and this
+// script's own "No mutation, ever" rule (header) forbids one against the real
+// tracker — even a /subscribe-then-restore round trip would post to a real
+// item and flip its subscription state on every run. The measured shape is
+// therefore locked offline only, like every other mutation response here.
+/** comment_post's {noteCreated:false,...} result — tests/mcp-gitlab-report.test.sh's own comment_post no-id stub stands in for this (a mutation, so named in NOT_COVERED, never live). */
+function violationsForCommentPostCommandOnly(result) {
+  if (!result || typeof result !== 'object') return ['comment-post-command-only: result is not an object'];
+  const out = [];
+  if (result.noteCreated !== false) out.push(`comment-post-command-only: noteCreated must be exactly false, got ${JSON.stringify(result.noteCreated)}`);
+  if (result.statusCode !== 202) out.push(`comment-post-command-only: statusCode must be 202 (Accepted), got ${JSON.stringify(result.statusCode)}`);
+  if (typeof result.responseBody !== 'string') {
+    out.push('comment-post-command-only: responseBody must be the raw response text (a string)');
+    return out;
+  }
+  let parsed;
+  try { parsed = JSON.parse(result.responseBody); } catch (e) {
+    return out.concat(`comment-post-command-only: responseBody is not JSON: ${e.message}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return out.concat('comment-post-command-only: responseBody must be a JSON object');
+  }
+  if (!parsed.commands_changes || typeof parsed.commands_changes !== 'object' || Array.isArray(parsed.commands_changes)) {
+    out.push(`comment-post-command-only: commands_changes must be an object (empty when the command could not apply), got ${JSON.stringify(parsed.commands_changes)}`);
+  }
+  if (!Array.isArray(parsed.summary) || !parsed.summary.every((x) => typeof x === 'string')) {
+    out.push(`comment-post-command-only: summary must be an array of strings, got ${JSON.stringify(parsed.summary)}`);
+  }
+  for (const k of ['id', 'body', 'note']) {
+    if (Object.prototype.hasOwnProperty.call(parsed, k)) out.push(`comment-post-command-only: unexpected "${k}" key — a command-only create carries no note, the noteCreated:false branch would be wrong`);
+  }
+  return out;
+}
+
+// GraphQL `project.issue(iid).timelogs` + time_stats (agent-core Task #675,
+// child of Issue #671) — the shape tools/lib/time-tracking.cjs's
+// TIME_TRACKING_QUERY reads, measured live against this instance (GitLab
+// 19.2.0 CE) when the Task was written: timeEstimate/totalTimeSpent are Int
+// seconds; Timelog.timeSpent is an Int and NEGATIVE for a subtraction;
+// Timelog.id is a "gid://gitlab/Timelog/<n>" gid (the tool derives the numeric
+// id from it); summary/user/note are nullable; the connection's count is an
+// Int while totalSpentTime is a STRING of digits (sic) — the very
+// REST/GraphQL/string-vs-number vocabulary class of #286.
+const TIMELOG_GID_RE = /^gid:\/\/gitlab\/Timelog\/[1-9][0-9]*$/;
+
+/** GraphQL `Issue.timelogs`/time_stats — tests/mcp-gitlab-time-tracking.test.sh's own stub server (its /api/graphql read handler) stands in for this. */
+function violationsForGraphqlTimeTracking(body) {
+  const issue = body && body.data && body.data.project && body.data.project.issue;
+  if (!issue) return ['graphql-time-tracking: missing .data.project.issue'];
+  const out = [];
+  if (typeof issue.id !== 'string' || !/^gid:\/\/gitlab\/Issue\/[1-9][0-9]*$/.test(issue.id)) {
+    out.push(`graphql-time-tracking: issue.id must be a "gid://gitlab/Issue/<n>" gid, got ${JSON.stringify(issue.id)}`);
+  }
+  if (typeof issue.iid !== 'string' || !/^[1-9][0-9]*$/.test(issue.iid)) {
+    out.push(`graphql-time-tracking: issue.iid must be a numeric STRING (the tool does Number(issue.iid)), got ${JSON.stringify(issue.iid)}`);
+  }
+  for (const f of ['timeEstimate', 'totalTimeSpent']) {
+    if (!Number.isInteger(issue[f])) out.push(`graphql-time-tracking: issue.${f} must be an integer (seconds), got ${JSON.stringify(issue[f])}`);
+  }
+  const conn = issue.timelogs;
+  if (!conn || !Array.isArray(conn.nodes)) {
+    out.push('graphql-time-tracking: missing issue.timelogs.nodes array');
+    return out;
+  }
+  if (!conn.pageInfo || typeof conn.pageInfo.hasNextPage !== 'boolean') {
+    out.push('graphql-time-tracking: issue.timelogs.pageInfo.hasNextPage must be a boolean (the tool paginates on it)');
+  } else if (conn.pageInfo.endCursor !== null && typeof conn.pageInfo.endCursor !== 'string') {
+    out.push(`graphql-time-tracking: pageInfo.endCursor must be a string or null, got ${JSON.stringify(conn.pageInfo.endCursor)}`);
+  }
+  for (const n of conn.nodes) {
+    if (!n || typeof n.id !== 'string' || !TIMELOG_GID_RE.test(n.id)) {
+      out.push(`graphql-time-tracking: timelog id must be a "gid://gitlab/Timelog/<n>" gid, got ${JSON.stringify(n && n.id)}`);
+    }
+    if (!n || !Number.isInteger(n.timeSpent)) {
+      out.push(`graphql-time-tracking: timelog timeSpent must be an integer (signed seconds), got ${JSON.stringify(n && n.timeSpent)}`);
+    }
+    if (!n || typeof n.spentAt !== 'string' || n.spentAt === '') {
+      out.push(`graphql-time-tracking: timelog spentAt must be a non-empty string, got ${JSON.stringify(n && n.spentAt)}`);
+    }
+    if (n && n.summary !== null && typeof n.summary !== 'string') {
+      out.push(`graphql-time-tracking: timelog summary must be a string or null, got ${JSON.stringify(n.summary)}`);
+    }
+    if (n && n.user !== null && !(n.user && typeof n.user.username === 'string')) {
+      out.push(`graphql-time-tracking: timelog user must be null or {username: string}, got ${JSON.stringify(n.user)}`);
+    }
+    if (n && n.note !== null && !(n.note && typeof n.note.id === 'string')) {
+      out.push(`graphql-time-tracking: timelog note must be null or {id: string}, got ${JSON.stringify(n.note)}`);
+    }
+  }
+  return out;
+}
+
 /** GraphQL `workItemTypes` — tests/mcp-gitlab-status.test.sh's TYPE_GIDS and tests/mcp-gitlab-work-items.test.sh's own workItemTypes stub both stand in for this. */
 function violationsForWorkItemTypesResponse(body) {
   const nodes = body && body.data && body.data.project && body.data.project.workItemTypes && body.data.project.workItemTypes.nodes;
@@ -2012,6 +2112,15 @@ function violationsForRestMergeRequest(obj) {
  * Live-checked directly (project 3, 30 most recent MRs): source_branch and
  * target_branch are present on every LIST entry, same as draft/state/
  * labels/web_url already established at r1.
+ *
+ * TASK #702 — also stands for `tools/lib/close-config.cjs`'s
+ * `resolveMrFromBranch` (what `report_finalize` calls to find a Task's MR
+ * when `mr` is omitted): it lists `GET /projects/:id/merge_requests` with
+ * `source_branch=<branch>&state=all` and reads `iid`, `state` and
+ * `source_branch` off each entry — a SUBSET of what is checked below, so no
+ * new field and no new assertion. (`state=all` is GitLab's own documented
+ * filter value; tests/mcp-gitlab-report-finalize-derive.test.sh's stub
+ * honours both filters the way GitLab does.)
  */
 function violationsForRestMergeRequestListEntry(obj) {
   const out = [];
@@ -2204,6 +2313,47 @@ function violationsForRestPipelineJob(obj) {
   if (!obj || !isNonEmptyString(obj.web_url)) out.push('pipeline_job: missing/invalid web_url');
   if (!obj || typeof obj.allow_failure !== 'boolean') {
     out.push(`pipeline_job: missing/invalid boolean allow_failure — got ${JSON.stringify(obj && obj.allow_failure)}`);
+  }
+  return out;
+}
+
+/**
+ * REST GET /projects/:id/pipelines/:pipeline_id/test_report_summary — TASK
+ * #662 (child of Issue #661), the executed-test-count merge-gate leg
+ * (`tools/lib/merge-gate.cjs`'s `evaluateTestCountLeg()`, read by both
+ * mr-merge.cjs and mr-merge-checks.cjs; the same leg's `GET .../pipelines`
+ * target-branch lookup is the already-covered `rest-pipeline` LIST shape,
+ * and it reads only `id` off it). The leg destructures ONE field,
+ * `total.count`, and its not-measurable decision hinges on GitLab's answer
+ * for a pipeline that uploaded NO JUnit report being an HTTP 200 with an
+ * all-zero `total` (count 0) and an empty `test_suites` — never a 404. A
+ * fake that answered that case any other way would make every "no report"
+ * test in tests/mcp-gitlab-merge-test-count.test.sh a lie, so the numeric
+ * members of `total` and the `test_suites` array are checked, not just
+ * `count`.
+ */
+function violationsForRestTestReportSummary(obj) {
+  const out = [];
+  const total = obj && obj.total;
+  if (!total || typeof total !== 'object') {
+    out.push(`test_report_summary: missing/invalid total object — got ${JSON.stringify(total)}`);
+  } else {
+    if (!Number.isInteger(total.count) || total.count < 0) {
+      out.push(`test_report_summary: total.count is not a non-negative integer — got ${JSON.stringify(total.count)}`);
+    }
+    for (const k of ['success', 'failed', 'skipped', 'error']) {
+      if (!Number.isInteger(total[k]) || total[k] < 0) {
+        out.push(`test_report_summary: total.${k} is not a non-negative integer — got ${JSON.stringify(total[k])}`);
+      }
+    }
+    if (typeof total.time !== 'number') {
+      out.push(`test_report_summary: total.time is not a number — got ${JSON.stringify(total.time)}`);
+    }
+  }
+  if (!obj || !Array.isArray(obj.test_suites)) {
+    out.push(`test_report_summary: missing/invalid test_suites array — got ${JSON.stringify(obj && obj.test_suites)}`);
+  } else if (total && total.count === 0 && obj.test_suites.length !== 0) {
+    out.push('test_report_summary: total.count is 0 but test_suites is not empty');
   }
   return out;
 }
@@ -2730,7 +2880,7 @@ function listSubdirs(dirPath) {
  * Best-effort local search for ONE real sub-agent transcript file carrying
  * at least one usage-bearing message, under `~/.claude/projects` — this
  * MACHINE's own local Claude Code transcript history, genuinely absent in a
- * CI job's own container filesystem (core/task-close.md's own "Recorded
+ * CI job's own container filesystem (docs/task-report.md's own "Recorded
  * live" section). Returns `{found: false, reason}` when the directory does
  * not exist at all, or exists but nothing usable was found within the
  * bounded walk; `{found: true, filePath, messages}` otherwise, `messages`
@@ -2936,6 +3086,117 @@ const BAD_WORK_ITEM_NODE_ASSIGNEE_BAD_ID = withWidget(GOOD_WORK_ITEM_NODE, 'assi
 });
 
 const SELF_TEST_CASES = [
+  // agent-core Task #678 — violationsForCommentPostCommandOnly (measured shape; self-test-only).
+  {
+    name: 'commentPostCommandOnly-good-applied',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: '{"commands_changes":{"subscription_event":"subscribe"},"summary":["Subscribed to notifications."]}' },
+    expectClean: true,
+  },
+  {
+    name: 'commentPostCommandOnly-good-not-applied',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: '{"commands_changes":{},"summary":["Could not apply subscribe command."]}' },
+    expectClean: true,
+  },
+  {
+    name: 'commentPostCommandOnly-bad-status-201',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 201, responseBody: '{"commands_changes":{},"summary":[]}' },
+    expectClean: false,
+    mustMention: 'statusCode must be 202',
+  },
+  {
+    name: 'commentPostCommandOnly-bad-commands-changes-array',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: '{"commands_changes":[],"summary":["x"]}' },
+    expectClean: false,
+    mustMention: 'commands_changes must be an object',
+  },
+  {
+    name: 'commentPostCommandOnly-bad-summary-string',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: '{"commands_changes":{},"summary":"Subscribed."}' },
+    expectClean: false,
+    mustMention: 'summary must be an array of strings',
+  },
+  {
+    name: 'commentPostCommandOnly-bad-carries-id',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: '{"id":5,"commands_changes":{},"summary":[]}' },
+    expectClean: false,
+    mustMention: 'unexpected "id" key',
+  },
+  {
+    name: 'commentPostCommandOnly-bad-not-json',
+    fn: violationsForCommentPostCommandOnly,
+    input: { noteCreated: false, statusCode: 202, responseBody: 'Accepted' },
+    expectClean: false,
+    mustMention: 'not JSON',
+  },
+  // agent-core Task #675 — violationsForGraphqlTimeTracking.
+  {
+    name: 'graphqlTimeTracking-good',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: {
+      id: 'gid://gitlab/Issue/2077', iid: '675', timeEstimate: 0, totalTimeSpent: 30,
+      timelogs: { count: 2, totalSpentTime: '30', pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+        { id: 'gid://gitlab/Timelog/2049', timeSpent: 60, spentAt: '2026-10-01T05:30:00Z', summary: 'a', user: { username: 'kekrop-coder' }, note: null },
+        { id: 'gid://gitlab/Timelog/2050', timeSpent: -30, spentAt: '2026-10-01T05:31:00Z', summary: null, user: null, note: { id: 'gid://gitlab/Note/9' } },
+      ] },
+    } } } },
+    expectClean: true,
+  },
+  {
+    name: 'graphqlTimeTracking-good-empty-timelogs',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: {
+      id: 'gid://gitlab/Issue/2077', iid: '675', timeEstimate: 0, totalTimeSpent: 0,
+      timelogs: { count: 0, totalSpentTime: '0', pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+    } } } },
+    expectClean: true,
+  },
+  {
+    name: 'graphqlTimeTracking-missing-issue',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: null } } },
+    expectClean: false,
+    mustMention: 'missing',
+  },
+  {
+    name: 'graphqlTimeTracking-bad-timelog-id-not-a-gid',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: {
+      id: 'gid://gitlab/Issue/2077', iid: '675', timeEstimate: 0, totalTimeSpent: 60,
+      timelogs: { count: 1, totalSpentTime: '60', pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+        { id: 2049, timeSpent: 60, spentAt: '2026-10-01T05:30:00Z', summary: null, user: null, note: null },
+      ] },
+    } } } },
+    expectClean: false,
+    mustMention: 'gid',
+  },
+  {
+    name: 'graphqlTimeTracking-bad-seconds-as-string-and-iid-as-number',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: {
+      id: 'gid://gitlab/Issue/2077', iid: 675, timeEstimate: 0, totalTimeSpent: '60',
+      timelogs: { count: 1, totalSpentTime: '60', pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+        { id: 'gid://gitlab/Timelog/2049', timeSpent: '60', spentAt: '2026-10-01T05:30:00Z', summary: null, user: null, note: null },
+      ] },
+    } } } },
+    expectClean: false,
+    mustMention: 'integer',
+  },
+  {
+    name: 'graphqlTimeTracking-bad-missing-page-info',
+    fn: violationsForGraphqlTimeTracking,
+    input: { data: { project: { issue: {
+      id: 'gid://gitlab/Issue/2077', iid: '675', timeEstimate: 0, totalTimeSpent: 0,
+      timelogs: { nodes: [] },
+    } } } },
+    expectClean: false,
+    mustMention: 'hasNextPage',
+  },
   // agent-core Task #630 (child of Issue #628) — the 9 offline self-test
   // cases carried over from the now-retired scripts/mergeability-check-probe.cjs
   // (Task #629), re-targeted at violationsForMergeabilityChecks() rather than
@@ -3709,6 +3970,45 @@ const SELF_TEST_CASES = [
     expectClean: true,
   },
   {
+    // TASK #662 — the "report present" body tests/mcp-gitlab-merge-test-count.test.sh's own stub returns.
+    name: 'restTestReportSummary-good-with-report',
+    fn: violationsForRestTestReportSummary,
+    input: {
+      total: { time: 1.5, count: 100, success: 98, failed: 1, skipped: 1, error: 0, suite_error: null },
+      test_suites: [{ name: 'rspec', total_time: 1.5, total_count: 100, success_count: 98, failed_count: 1, skipped_count: 1, error_count: 0, build_ids: [1], suite_error: null }],
+    },
+    expectClean: true,
+  },
+  {
+    // TASK #662 — the "no report uploaded" body: HTTP 200, all-zero total, empty suites.
+    name: 'restTestReportSummary-good-no-report-all-zero',
+    fn: violationsForRestTestReportSummary,
+    input: { total: { time: 0, count: 0, success: 0, failed: 0, skipped: 0, error: 0, suite_error: null }, test_suites: [] },
+    expectClean: true,
+  },
+  {
+    // TASK #662 — a fake that carried the count under a different key (the #286 class).
+    name: 'restTestReportSummary-bad-662-count-missing',
+    fn: violationsForRestTestReportSummary,
+    input: { total: { time: 0, total: 5, success: 5, failed: 0, skipped: 0, error: 0 }, test_suites: [] },
+    expectClean: false,
+    mustMention: 'total.count',
+  },
+  {
+    name: 'restTestReportSummary-bad-662-count-as-string',
+    fn: violationsForRestTestReportSummary,
+    input: { total: { time: 0, count: '5', success: 5, failed: 0, skipped: 0, error: 0 }, test_suites: [] },
+    expectClean: false,
+    mustMention: 'total.count',
+  },
+  {
+    name: 'restTestReportSummary-bad-662-no-total',
+    fn: violationsForRestTestReportSummary,
+    input: { test_suites: [] },
+    expectClean: false,
+    mustMention: 'total object',
+  },
+  {
     name: 'restPipelineJob-bad-329-missing-name-stage-weburl',
     fn: violationsForRestPipelineJob,
     input: { id: 5001, status: 'success', duration: 12.5 },
@@ -4306,7 +4606,8 @@ const MR_DISCUSSIONS_DISCOVERY_WINDOW = 20;
 // point must never emit (see standsFor on the entry below).
 const JOB_DISCOVERY_WINDOW = 20;
 
-function buildContractPoints(workItemsSource, mergeabilityChecksSource) {
+function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrackingSource) {
+  const TIME_TRACKING_QUERY = extractBacktickConst(timeTrackingSource, 'TIME_TRACKING_QUERY');
   const WORK_ITEM_TYPE_IDS_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_TYPE_IDS_QUERY');
   const WORK_ITEM_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_QUERY');
   const MERGEABILITY_CHECKS_QUERY = extractBacktickConst(mergeabilityChecksSource, 'MERGEABILITY_CHECKS_QUERY');
@@ -4331,6 +4632,36 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource) {
         const iid = String(issues[0].iid);
         const body = await graphql(host, token, WORK_ITEM_QUERY, { fullPath: project, iids: [iid] });
         return { evidence: body, violations: violationsForWorkItemsResponse(body) };
+      },
+    },
+    {
+      // agent-core Task #675 (child of Issue #671) — time_tracking_get /
+      // time_tracking_correct's own GraphQL read, via
+      // tools/lib/time-tracking.cjs's TIME_TRACKING_QUERY (read off that
+      // file's own source by extractBacktickConst — never a second,
+      // hand-typed copy of the live query). Discovery: the most recently
+      // updated issues/tasks (a bounded window), preferring one that already
+      // carries a timelog so the per-ENTRY shape is exercised live too; when
+      // none in the window has any, the first one is still checked (the
+      // time_stats half and the empty connection shape).
+      name: 'graphql-time-tracking',
+      standsFor: 'tests/mcp-gitlab-time-tracking.test.sh\'s own stub server (its /api/graphql timelogs read handler).',
+      run: async (host, token, project) => {
+        const issues = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues?per_page=20&order_by=updated_at&sort=desc`);
+        if (!Array.isArray(issues) || issues.length === 0) {
+          return { evidence: null, violations: ['graphql-time-tracking: SKIPPED — project has no issues/tasks to discover an iid from'] };
+        }
+        let chosen = null;
+        for (const issue of issues) {
+          const body = await graphql(host, token, TIME_TRACKING_QUERY, { fullPath: project, iid: String(issue.iid), after: null });
+          if (chosen === null) chosen = body;
+          const nodes = body && body.data && body.data.project && body.data.project.issue && body.data.project.issue.timelogs && body.data.project.issue.timelogs.nodes;
+          if (Array.isArray(nodes) && nodes.length > 0) {
+            chosen = body;
+            break;
+          }
+        }
+        return { evidence: chosen, violations: violationsForGraphqlTimeTracking(chosen) };
       },
     },
     {
@@ -4490,6 +4821,29 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource) {
           };
         }
         return { evidence: jobs[0], violations: violationsForRestPipelineJob(jobs[0]) };
+      },
+    },
+    {
+      // TASK #662 — the executed-test-count merge-gate leg's own read,
+      // `GET .../pipelines/:pipeline_id/test_report_summary`. Discovery is
+      // the newest pipeline (never a hardcoded id), the same way
+      // rest-pipeline-jobs above discovers its own. This project's own
+      // pipelines emit no JUnit report, so the body checked live is
+      // normally the "no report" one (HTTP 200, all-zero total) — exactly
+      // the answer the leg's "not measurable" decision rests on; a 404
+      // here would be a violation, since the leg and its fake both
+      // document 200 for that case.
+      name: 'rest-test-report-summary',
+      standsFor:
+        'tests/mcp-gitlab-merge-test-count.test.sh (its own `GET .../pipelines/:pipeline_id/test_report_summary` ' +
+        'stub, read by tools/lib/merge-gate.cjs\'s evaluateTestCountLeg(): `total.count`).',
+      run: async (host, token, project) => {
+        const pipelines = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines?per_page=1`);
+        if (!Array.isArray(pipelines) || pipelines.length === 0) {
+          return { evidence: null, violations: ['rest-test-report-summary: SKIPPED — project has no pipelines to discover an id from'] };
+        }
+        const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipelines[0].id}/test_report_summary`);
+        return { evidence: body, violations: violationsForRestTestReportSummary(body) };
       },
     },
     {
@@ -4837,7 +5191,7 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource) {
 // ---------------------------------------------------------------------------
 
 const NOT_COVERED = [
-  { file: 'tests/mcp-gitlab-client.test.sh', endpoints: 'POST/GET .../notes (comment create/read); GET /api/v4/whoami-echo (an identity probe this stub invents, not a real GitLab endpoint)' },
+  { file: 'tests/mcp-gitlab-client.test.sh', endpoints: 'POST/GET .../notes (comment create/read; the command-only create response, HTTP 202 {commands_changes, summary}, is shape-locked OFFLINE ONLY by violationsForCommentPostCommandOnly, never live: it is a POST, TASK #678); GET /api/v4/whoami-echo (an identity probe this stub invents, not a real GitLab endpoint)' },
   { file: 'tests/mcp-gitlab-identity.test.sh', endpoints: 'GET .../issues/:iid/notes' },
   {
     // TASK #329 finding 3 (this file's own header) — added after #289's
@@ -4890,6 +5244,15 @@ const NOT_COVERED = [
       'own barrier-leg mutations, stay a mutation squarely inside this file\'s own "no mutation, ever" boundary)',
   },
   {
+    file: 'tests/mcp-gitlab-merge-test-count.test.sh',
+    endpoints:
+      'GET .../pipelines/:pipeline_id/test_report_summary — CHECKED live by the rest-test-report-summary ' +
+      'contract point above (TASK #662), not excluded; GET .../pipelines?ref=&status=success&per_page=1 — the ' +
+      'target-branch baseline lookup, reading only `id` off the entry, the already-checked rest-pipeline LIST ' +
+      'shape; the stub also answers the same MR GET/PUT/merge, discussions and commits shapes ' +
+      'tests/mcp-gitlab-merge.test.sh above already accounts for.',
+  },
+  {
     file: 'tests/mcp-gitlab-misc.test.sh',
     endpoints:
       'POST/DELETE .../repository/branches; GET .../repository/compare (its own reader: branch-compare.cjs, ' +
@@ -4926,7 +5289,7 @@ const NOT_COVERED = [
       'GET .../protected_tags (its own reader: protected-tags-list.cjs, TASK #430) — same reasoning as ' +
       'label-events.cjs\'s own NOT_COVERED entry above: a genuine read, no CONTRACT_POINTS live check added ' +
       'yet. Task #430\'s own report records why: the tool modules land here but cannot be exercised through ' +
-      'this repository\'s own MCP server in the SAME session that wrote them (field-notes.md §12\'s ' +
+      'this repository\'s own MCP server in the SAME session that wrote them (docs/tooling-authoring.md §3\'s ' +
       'require()-cache/restart requirement) — a live comparison against project_params.md §9\'s hand-carried ' +
       'push_access_levels/merge_access_levels/allow_force_push and create_access_levels facts is therefore ' +
       "left PENDING for whoever next runs contract-check.cjs live against this project, not performed here " +
@@ -5002,7 +5365,7 @@ const NOT_COVERED = [
       'mutation, squarely inside this file\'s own "no mutation, ever" boundary). The GET is a genuine read with no ' +
       'live CONTRACT_POINTS check added yet — same reasoning as protected_branches_list/protected_tags_list\'s own ' +
       'entry above (Task #430): the tool modules land here but cannot be exercised through this repository\'s own ' +
-      'MCP server in the SAME session that wrote them (field-notes.md §12\'s require()-cache/restart requirement) ' +
+      'MCP server in the SAME session that wrote them (docs/tooling-authoring.md §3\'s require()-cache/restart requirement) ' +
       '— a live comparison against a real relates_to link\'s own {iid, project_id, title, state, issue_link_id, ' +
       'link_type} shape is therefore left PENDING for whoever next runs contract-check.cjs live against this ' +
       'project, not performed here on an unverified reading.',
@@ -5036,6 +5399,34 @@ const NOT_COVERED = [
       'never touching anything sensitive it does not have to. Own readers (TASK #338): variable-get.cjs and ' +
       'variable-list.cjs read the two GET endpoints named above; variable-set.cjs makes the identical ' +
       'existence-probe GET as its own first step, same endpoint, same role floor, same reasoning.',
+  },
+  {
+    // Task #705 — release_plan's own fake. Reader: tools/lib/release-plan-checks.cjs (the READ half of
+    // release_plan; tools/release-plan.cjs itself reads nothing directly).
+    file: 'tests/mcp-gitlab-release-plan.test.sh',
+    endpoints:
+      'GET .../milestones?title= and .../milestones/:id/issues, GET .../repository/branches/:name, ' +
+      '.../repository/tags/:name and .../repository/files/:path/raw, GET .../releases/:tag_name, GET ' +
+      '.../pipelines?ref=, .../pipelines/:id/jobs, .../merge_requests?source_branch=&state= and ' +
+      '.../merge_requests/:iid/pipelines, GET .../ (project settings) — all read-only, every one a shape ' +
+      'another reader already pins live (milestone-list/-items, branch-get, release-get, pipeline-list/-jobs, ' +
+      'mr-list, project-settings-get); the fake there is written in the real CE shapes from those same ' +
+      'fields, but release-plan-checks.cjs reads a different subset (the pipeline `sha`/`ref`/`source`, the ' +
+      'merge request `target_branch`/`draft`, the tag `message`, the raw file text) that no live check here ' +
+      'compares yet — left PENDING for whoever next runs contract-check.cjs live, not asserted on an ' +
+      'unverified reading.',
+  },
+  {
+    // Task #749 — the doc-first merge-gate legs' own fake. Reader: tools/lib/doc-first-gate.cjs.
+    file: 'tests/mcp-gitlab-doc-first-gate.test.sh',
+    endpoints:
+      'GET .../repository/files/:path/raw?ref= (the docs-facts config and the lock, at the MR head and base; a 404 ' +
+      'means absent), GET .../merge_requests/:iid/commits (author_email, parent_ids), GET .../repository/commits/:sha/diff, ' +
+      'GET .../repository/compare (diffs) and GET .../issues/:iid (labels) — all read-only, each one a shape another ' +
+      'reader already pins live (the closing-keyword commits read of mr_merge, branch-compare, work-item-get); doc-first-gate.cjs ' +
+      'reads a different subset (the commit `author_email`/`parent_ids`, the per-commit diff paths, the raw file text) that ' +
+      'no live check here compares yet — left PENDING for whoever next runs contract-check.cjs live, not asserted on an ' +
+      'unverified reading.',
   },
 ];
 
@@ -5140,7 +5531,9 @@ async function main() {
   const workItemsSource = fs.readFileSync(workItemsSourcePath, 'utf8');
   const mergeabilityChecksSourcePath = path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'tools', 'lib', 'mergeability-checks.cjs');
   const mergeabilityChecksSource = fs.readFileSync(mergeabilityChecksSourcePath, 'utf8');
-  const contractPoints = buildContractPoints(workItemsSource, mergeabilityChecksSource);
+  const timeTrackingSourcePath = path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'tools', 'lib', 'time-tracking.cjs');
+  const timeTrackingSource = fs.readFileSync(timeTrackingSourcePath, 'utf8');
+  const contractPoints = buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrackingSource);
 
   process.stdout.write(`\n=== contract-check: live, against ${opts.host} (project ${opts.project}) ===\n`);
   let anyFail = false;
@@ -5196,6 +5589,7 @@ module.exports = {
   violationsForWorkItemTypesResponse,
   violationsForWorkItemsResponse,
   violationsForMergeabilityChecks,
+  violationsForGraphqlTimeTracking,
   violationsForRestProject,
   violationsForRestProjectSettings,
   violationsForRestIssue,
@@ -5204,6 +5598,7 @@ module.exports = {
   violationsForRestPipeline,
   violationsForRestPipelineListEntry,
   violationsForRestPipelineJob,
+  violationsForRestTestReportSummary,
   violationsForRestMilestone,
   violationsForRestBranch,
   violationsForRestRelease,

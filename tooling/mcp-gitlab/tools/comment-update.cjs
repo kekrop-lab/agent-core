@@ -9,7 +9,7 @@
  * is" comment left the actual overwrite unguarded: `report_append_dispatch`/
  * `report_finalize` own the report note, and `park_ask`/`park_answer` own a
  * park note, exclusively — these are the Task's own telemetry and its
- * question/answer trace (`core/task-close.md`, `workflow.md` §11), not
+ * question/answer trace (`docs/task-report.md`, `workflow.md` §11), not
  * ordinary comments, and free text overwriting either has no recovery path.
  * Architect-only — see report-open.cjs's header for the permission-matrix
  * reasoning this shares with every other tool in this family.

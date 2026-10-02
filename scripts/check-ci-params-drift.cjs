@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * scripts/check-ci-params-drift.cjs — Task #340: a mechanical check that
- * .claude/project_params.md §4's own per-job facts match the jobs
+ * docs/ci-facts.md's own per-job facts match the jobs
  * .gitlab-ci.yml actually defines, reading DECLARED FIELDS ONLY — never a
  * word of surrounding prose.
  *
@@ -159,7 +159,7 @@
  * Usage:
  *   node scripts/check-ci-params-drift.cjs
  *     [--gitlab-ci <path>]       default: .gitlab-ci.yml under the cwd
- *     [--project-params <path>] default: .claude/project_params.md under cwd
+ *     [--ci-facts <path>] default: docs/ci-facts.md under cwd
  *     [--repo-root <path>]      default: the cwd — where a successSignature
  *                                check resolves a `tests/...`/`.claude/...`
  *                                script path from
@@ -453,7 +453,7 @@ function parseGitlabCi(rawText) {
 }
 
 /* ---------------------------------------------------------------------- *
- * project_params.md §4 extraction — the "ci-job-facts" fenced block ONLY.
+ * ci-facts.md extraction — the "ci-job-facts" fenced block ONLY.
  * ---------------------------------------------------------------------- */
 
 const FENCE_OPEN = '```ci-job-facts';
@@ -473,7 +473,7 @@ function parseManifest(rawText) {
     if (lines[i].trim() === FENCE_OPEN) openIdx.push(i);
   }
   if (openIdx.length === 0) {
-    return { ok: false, fatal: `no ${FENCE_OPEN} block found in project_params.md` };
+    return { ok: false, fatal: `no ${FENCE_OPEN} block found in ci-facts.md` };
   }
   if (openIdx.length > 1) {
     return {
@@ -670,14 +670,14 @@ function main() {
   if (argv.includes('-h') || argv.includes('--help')) usage();
 
   let gitlabCiPath = path.join(process.cwd(), '.gitlab-ci.yml');
-  let projectParamsPath = path.join(process.cwd(), '.claude', 'project_params.md');
+  let ciFactsPath = path.join(process.cwd(), 'docs', 'ci-facts.md');
   let repoRoot = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--gitlab-ci') {
       gitlabCiPath = argv[++i];
-    } else if (argv[i] === '--project-params') {
-      projectParamsPath = argv[++i];
+    } else if (argv[i] === '--ci-facts') {
+      ciFactsPath = argv[++i];
     } else if (argv[i] === '--repo-root') {
       repoRoot = argv[++i];
     } else {
@@ -690,13 +690,13 @@ function main() {
     process.stderr.write(`ERROR: .gitlab-ci.yml not found at ${gitlabCiPath}\n`);
     process.exit(2);
   }
-  if (!fs.existsSync(projectParamsPath)) {
-    process.stderr.write(`ERROR: project_params.md not found at ${projectParamsPath}\n`);
+  if (!fs.existsSync(ciFactsPath)) {
+    process.stderr.write(`ERROR: ci-facts.md not found at ${ciFactsPath}\n`);
     process.exit(2);
   }
 
   const realJobs = parseGitlabCi(fs.readFileSync(gitlabCiPath, 'utf8'));
-  const manifest = parseManifest(fs.readFileSync(projectParamsPath, 'utf8'));
+  const manifest = parseManifest(fs.readFileSync(ciFactsPath, 'utf8'));
 
   if (!manifest.ok) {
     process.stderr.write(`ERROR: ${manifest.fatal}\n`);

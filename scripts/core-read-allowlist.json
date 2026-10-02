@@ -1,0 +1,22 @@
+[
+  {
+    "cores": ["universal"],
+    "line": "* Every role reads its own `.claude/skills/<role>/project_patterns.md`",
+    "reason": "Universal-core statement of the same permanent pointer to the consumer's own project_patterns.md."
+  },
+  {
+    "cores": ["architect", "coder", "devops", "qa", "reviewer", "runner", "tech-writer"],
+    "line": "* Read the `project_patterns.md` in this role's skill directory",
+    "reason": "Pointer to the CONSUMER's own project_patterns.md. Their text is deliberately not assembled into the core (it cannot be known here); this one step is permanent."
+  },
+  {
+    "cores": ["architect", "coder", "devops", "qa", "reviewer", "runner", "tech-writer"],
+    "line": "* Check every `.claude/stack/*/index.md` for a row naming your role",
+    "reason": "Pointer to the CONSUMER's own vendored stack layer index (.claude/stack/*/index.md), which this repository cannot assemble in. Stays until the stack layer is delivered some other way; then delete this entry."
+  },
+  {
+    "cores": ["devops"],
+    "line": "read `.claude/publish-layout.md`",
+    "reason": "On-demand pointer (only when writing a report-publishing CI job) to the publish-layout contract vendored in the consumer; the contract's rules are summarised on the same line, the full text is read only for that job."
+  }
+]

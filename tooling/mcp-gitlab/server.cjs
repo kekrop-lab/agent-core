@@ -26,7 +26,8 @@
  *
  *   - "initialize": returns this server's protocol/version/capabilities,
  *     plus the standard "instructions" slot (#414).
- *   - "tools/list": returns every tool currently registered.
+ *   - "tools/list": returns the registered tools this process's own role may call (every one, for the
+ *     full-access Architect).
  *   - "tools/call": invokes one registered tool by name with its arguments.
  *
  * A JSON-RPC message with no "id" is a NOTIFICATION (e.g. the
@@ -234,6 +235,17 @@ const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.c
 const policy = require('./policy.cjs');
 const ctxLib = require('./context.cjs');
 const callJournal = require('./call-journal.cjs');
+const { ruleFromReason } = require('./refusal-rule.cjs');
+
+// Rule-hit journal (Task #719): one line per refused call, under a stable
+// rule id `<tool>:<rule>`. Loaded defensively — a missing module (a partial
+// vendoring) must never take the server down, exactly like the call journal.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
 
 // Task #553 — this process's own start time, so the stdin-close journal
 // entry (main()'s rl.on('close', ...) below) can report how long this
@@ -368,9 +380,18 @@ function loadTools(toolsDir) {
   return registry;
 }
 
-/** Builds the "tools/list" result, sorted by name for determinism. */
-function toolsListResult(registry) {
-  const tools = [...registry.values()]
+/**
+ * Builds the "tools/list" result, sorted by name for determinism, restricted to the tools `role` may call
+ * (`policy.permittedToolsFor`; `['*']` — the Architect — keeps the whole registry). Why filter at all: a
+ * Claude Code agent whose `tools:` names this server but not ToolSearch loads the FULL description and
+ * schema of every tool the server lists into context on every model call, so listing tools a role can only
+ * ever be refused costs it tokens for nothing (#731). "tools/call" is unchanged: the registry stays whole
+ * there, so a non-permitted-but-real tool is still a permission refusal, never "unknown tool".
+ */
+function toolsListResult(registry, role) {
+  const permitted = policy.permittedToolsFor(role);
+  const visible = permitted.includes('*') ? [...registry.values()] : [...registry.values()].filter((t) => permitted.includes(t.name));
+  const tools = visible
     .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { tools };
@@ -575,7 +596,7 @@ async function handleToolsCall(registry, id, params) {
   // (this Task's "a logging failure must never take the server down").
   const journalStartedAt = Date.now();
   const journalRole = typeof process.env.MCP_GITLAB_ROLE === 'string' ? process.env.MCP_GITLAB_ROLE : null;
-  function journal(toolName, outcome, reason) {
+  function journal(toolName, outcome, reason, ruleLeg) {
     callJournal.record({
       tool: toolName || null,
       role: journalRole,
@@ -583,6 +604,23 @@ async function handleToolsCall(registry, id, params) {
       reason: reason || null,
       durationMs: Date.now() - journalStartedAt,
     });
+    // A refusal the caller ran into is a rule hit. `ruleLeg` names the
+    // server-side gate that refused (permission, schema); a handler's own
+    // refusal is read back out of its text. Only the rule NAME is journaled.
+    // Never throws, never changes the response.
+    try {
+      if (ruleHitJournal && toolName && (ruleLeg || outcome === 'refusal')) {
+        ruleHitJournal.record({
+          source: toolName,
+          rule: `${toolName}:${ruleLeg || ruleFromReason(reason, toolName)}`,
+          kind: 'refusal',
+          role: journalRole ? journalRole.toLowerCase() : null,
+          sessionId: process.env.CLAUDE_CODE_SESSION_ID,
+        });
+      }
+    } catch {
+      // by contract: journaling never affects a verdict
+    }
   }
 
   if (!params || typeof params !== 'object' || typeof params.name !== 'string') {
@@ -640,7 +678,7 @@ async function handleToolsCall(registry, id, params) {
   const context = tool.name === 'mr_thread_resolve' ? await resolveThreadAuthorRoleContext(role, args) : {};
   const permission = policy.checkToolPermission(role, tool.name, args, context);
   if (!permission.ok) {
-    journal(tool.name, 'refusal', permission.reason);
+    journal(tool.name, 'refusal', permission.reason, 'permission-denied');
     writeFrame(resultFrame(id, permissionRefusedToolResult(permission)));
     return;
   }
@@ -660,7 +698,7 @@ async function handleToolsCall(registry, id, params) {
   // tools/lib/report-schema.cjs's own header.
   const validation = validateToolArgs(tool, args);
   if (!validation.ok) {
-    journal(tool.name, 'error', validation.message);
+    journal(tool.name, 'error', validation.message, 'schema-invalid');
     writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, validation.message));
     return;
   }
@@ -706,7 +744,18 @@ function handleMessage(registry, msg) {
       if (hasId) handleInitialize(msg.id);
       return;
     case 'tools/list':
-      if (hasId) writeFrame(resultFrame(msg.id, toolsListResult(registry)));
+      if (hasId) {
+        // Same fail-stop as the "tools/call" gate: an unset/unrecognized role is a deployment problem, never
+        // an implicit "list everything".
+        let listRole;
+        try {
+          listRole = resolveCallerRole();
+        } catch (err) {
+          writeFrame(errorFrame(msg.id, RPC_ERROR.INTERNAL_ERROR, err.message));
+          return;
+        }
+        writeFrame(resultFrame(msg.id, toolsListResult(registry, listRole)));
+      }
       return;
     case 'tools/call':
       if (hasId) {

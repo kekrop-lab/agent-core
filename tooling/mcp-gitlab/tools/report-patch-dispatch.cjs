@@ -1,6 +1,6 @@
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
- * of `core/task-close.md`'s two-beat scheme (#302 gap 1). Patches ONE
+ * of `docs/task-report.md`'s two-beat scheme (#302 gap 1). Patches ONE
  * already-appended `dispatches[]` entry, identified by its own `seq`
  * (assigned by `report-append-dispatch.cjs` when the entry was first
  * created) — never appends a new entry, and never touches
@@ -138,28 +138,20 @@ const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 module.exports = {
   name: 'report_patch_dispatch',
   description:
-    'Patches ONE already-appended dispatches[] entry, identified by its own "seq" — closing its window ' +
-    'and/or merging in the measured token split. Never creates a new entry, and never touches ' +
-    'role/kind/model/started/seq, which stay exactly as report_append_dispatch first recorded them live. ' +
-    'The window is closed by passing "close: true" — this server stamps the actual "ended" timestamp ' +
-    'itself, from its own clock, the instant this call is handled; "ended" is never accepted as caller ' +
-    'input at all (#349). A "close: true" call may ALSO carry "closeDelayed", an object naming the CAUSE ' +
-    `a close was late (${JSON.stringify(CLOSE_DELAYED_CAUSES)}) plus a mandatory non-empty "reason" ` +
-    '(#485, superseding the narrower "outageDelayed" string) — never a timestamp, never accepted without ' +
-    '"close: true" in the same call, and "started"/"ended" stay exactly as server-stamped either way: this ' +
-    'marker makes the resulting window READABLE AS UNRELIABLE, it never makes it editable. Refuses an ' +
-    'unknown seq, a patch carrying any key other than "close", "closeDelayed" or the six token-split fields ' +
-    '(role/kind/model/started/ended/seq included — "ended" specifically, since it is never caller input any ' +
-    'more), a patch that sets neither "close: true" nor a full token split, "closeDelayed" without "close: ' +
-    'true" in the same call, a "closeDelayed" with an unrecognized "cause", a missing/blank "reason", or an ' +
-    'unknown key inside "closeDelayed" itself, a partial token split, a tokens value that does not equal ' +
-    'input+output+cache_read+cache_write, a cache_write_1h greater than cache_write, or "close: true" at ' +
-    'all once the entry already carries a non-null "ended" (naming the existing value): a closed window is ' +
-    'never reopened or moved by a later patch. "started" itself stays permanently uncorrectable — see this ' +
-    'file\'s own header for why that is still coherent now that neither tool ever accepts a caller-supplied ' +
-    'timestamp at all. Also SWEEPS every all-null dispatches[] entry on this report that has since become ' +
-    'resolvable (agent-core Task #602), most usefully the entry this very call just closed. Resolved entries ' +
-    'come back as "tokenSplitResolvedSeqs" ([] when none).',
+    'Patches ONE already-appended dispatches[] entry, identified by its "seq": closes its window and/or ' +
+    'merges in the measured token split. Never creates an entry and never touches role/kind/model/started/seq. ' +
+    'Close the window with "close: true"; the server stamps "ended" from its own clock ("ended" is never ' +
+    'accepted from a caller). A close may also carry "closeDelayed": {cause, reason}, where cause is one of ' +
+    '"channel-outage", "orchestrator-delay", "other" and reason is a non-empty explanation; it marks the window ' +
+    'as an unreliable measurement and never edits a timestamp. The token split is all six fields together ' +
+    '(input, output, cache_read, cache_write, cache_write_1h, tokens), with tokens equal to input+output+' +
+    'cache_read+cache_write and cache_write_1h not above cache_write; a partial split is refused. ' +
+    'Refused: an unknown seq; any patch key other than "close", "closeDelayed" and the six token-split fields; ' +
+    'a patch with neither "close: true" nor a full token split; "closeDelayed" without "close: true"; a ' +
+    'closeDelayed with an unrecognized cause, a blank reason or an unknown key; "close: true" on an entry ' +
+    'whose window is already closed (a closed window is never reopened or moved). ' +
+    'The call also resolves other entries that have since become measurable, most usefully the one just ' +
+    'closed; they come back as "tokenSplitResolvedSeqs" ([] when none).',
   inputSchema: {
     type: 'object',
     properties: {

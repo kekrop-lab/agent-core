@@ -38,7 +38,7 @@
 # (tools/lib/token-split-resolve.cjs's own override contract) — never the
 # real local machine's own transcript history. Invoked directly under
 # `node`/`sh`, never through the harness's own MCP tool dispatch
-# (.claude/field-notes.md §12 — a live MCP server process caches its tool
+# (docs/tooling-authoring.md §3 — a live MCP server process caches its tool
 # modules at startup, so exercising the CHANGE this way would silently
 # prove nothing about code edited after that process last started).
 #
@@ -146,7 +146,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way tests/mcp-gitlab-report.test.sh's
 # own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -890,7 +890,7 @@ async function main() {
         kind: 'initial',
         model: { family: 'sonnet', id: 'sonnet-5' },
         // No agent_id/session_id keys at all -- additive/optional on the
-        // document (this file's own header, and core/task-close.md).
+        // document (this file's own header, and docs/task-report.md).
         started: '2026-09-06T09:59:00.000Z',
         ended: '2026-09-06T10:00:00.000Z',
         input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,

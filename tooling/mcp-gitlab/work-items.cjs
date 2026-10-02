@@ -386,11 +386,16 @@ async function findUnresolvedInternalDependsOn(client, projectId, dependsOnList)
  * shape `findUnresolvedInternalDependsOn` returns (entries whose GET
  * 404'd); `closedInternalIids` is every internal entry's `link` whose
  * GitLab `state` reads "closed" — exactly the second argument
- * `policy.deriveBlocked` expects.
+ * `policy.deriveBlocked` expects. `details` (#704) is the same lookup's
+ * per-entry `{link, state, title}` for every entry that DID resolve (REST
+ * vocabulary: "opened"/"closed"), so a caller that must NAME an open
+ * dependency (status_transition's admissibility refusal) needs no second
+ * round of GETs.
  */
 async function checkInternalDependsOnState(client, projectId, dependsOnList) {
   const unresolved = [];
   const closedInternalIids = [];
+  const details = [];
   for (const entry of dependsOnList) {
     if (!entry || entry.kind === 'external') continue;
     let json;
@@ -406,8 +411,9 @@ async function checkInternalDependsOnState(client, projectId, dependsOnList) {
       throw e;
     }
     if (json && json.state === 'closed') closedInternalIids.push(entry.link);
+    details.push({ link: entry.link, state: json && json.state, title: json && json.title });
   }
-  return { unresolved, closedInternalIids };
+  return { unresolved, closedInternalIids, details };
 }
 
 /**

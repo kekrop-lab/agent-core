@@ -1,8 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
-# release checklist's step 7 (core/workflow.md §12): the version milestone's
-# item set must match git truth, in both directions, before step 8 may treat
+# release plan's milestone-reconciled step (core/workflow.md §12): the version milestone's
+# item set must match git truth, in both directions, before the release notes may treat
 # the milestone's closed items as "the complete and exact content of the
 # release, by construction". Nothing enforced that before this script: an
 # incomplete milestone looked exactly like a complete one, and the omission
@@ -28,7 +28,7 @@
 #     script ships to every consumer must not depend on it. A merged MR exists
 #     under every strategy; its landing commit does not depend on how the
 #     subject line of any commit happens to be worded.
-#     **Why two target branches, not one:** core/workflow.md §12 step 5's
+#     **Why two target branches, not one:** the release plan's expensive-tier step's
 #     "fix now" bucket prescribes fixing a release-checkpoint finding "on a
 #     branch cut from the release branch ... and merged back into it" — that
 #     Task's MR therefore targets the release branch, never the default
@@ -105,7 +105,7 @@
 #   * "milestoned but not merged" — a Task carrying the milestone with no
 #     matching landing commit in the range (a plan hypothesis, workflow.md
 #     §12, that did not ship and must be removed or moved to the next
-#     milestone) — narrowed since #347 (core/workflow.md §12 step 8): a Task
+#     milestone) — narrowed since #347 (the release plan's milestone-reconciled step): a Task
 #     can also land here because it shipped a DECISION instead of a diff
 #     (the motivating case, #339 — a disproved hypothesis, code.commits: 0,
 #     branch deleted, MR never merged), which is a correct outcome, not a
@@ -190,7 +190,7 @@
 # EXCEPT: node (#347) — required only when the raw "milestoned but not
 # merged" bucket is non-empty, to classify each iid's own finalized
 # execution report (tooling/milestone-reconcile-outcome.cjs) against
-# core/workflow.md §12 step 8's four rules. That parsing is real, nested,
+# the release plan's milestone-reconciled step's four rules. That parsing is real, nested,
 # escaped JSON markdown text — genuinely not the flat shape every other
 # REST/GraphQL response this script reads already is — so it is handed to
 # Node rather than attempted with grep/sed/awk alone. A run whose raw bucket
@@ -343,7 +343,7 @@
 # failure.
 #
 # Classified agent-facing, Task #445 — the Architect's own release-checklist
-# step 7 (workflow.md §12, task-close.md); architect.pat/agent.pat local
+# step 7 (workflow.md §12); architect.pat/agent.pat local
 # slash-command resolution above; not wired into any CI job. See
 # docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------
@@ -354,7 +354,7 @@ usage() {
 }
 
 # Resolved once, at the top, so the four-rule "milestoned but not merged"
-# classification below (#347, core/workflow.md §12 step 8) can find its own
+# classification below (#347, the release plan's milestone-reconciled step) can find its own
 # Node module regardless of the caller's cwd. tooling/milestone-reconcile.sh
 # and tooling/mcp-gitlab/ ship in the same vendored layer (both under
 # tooling/), so this sibling path is always available wherever this script
@@ -736,7 +736,7 @@ mr_field_sha() {
   printf '%s' "$1" | grep -oE "\"$2\":\"[0-9a-f]+\"" | head -1 | sed "s/^\"$2\":\"//; s/\"\$//"
 }
 
-# #347, core/workflow.md §12 step 8: fetches Task $1's notes (REST
+# #347, the release plan's milestone-reconciled step: fetches Task $1's notes (REST
 # projects/:id/issues/:iid/notes, paginated) and writes them as ONE valid
 # JSON array to $NOTES_FILE. A Task's kekrop-task-report/1 report note is
 # edited IN PLACE at its original creation position, so it can sit anywhere
@@ -834,7 +834,7 @@ fi
 # shared $GIT_IIDS_FILE / $EXCLUDED_FILE / $UNATTRIBUTABLE_FILE. Called once
 # per landing surface this script treats as git truth — see the header
 # comment's "Why two target branches, not one" for why a release-checkpoint
-# fix (core/workflow.md §12 step 5) needs a second call site here, targeting
+# fix (the release plan's expensive-tier step) needs a second call site here, targeting
 # the release branch, alongside the original call targeting the default
 # branch.
 enumerate_merged_mrs() {
@@ -924,7 +924,7 @@ echo "== enumerating merged MRs targeting '$TARGET_BRANCH' (REST, paginated) and
 enumerate_merged_mrs "$TARGET_BRANCH"
 
 if [ -n "$RELEASE_BRANCH" ]; then
-  echo "== enumerating merged MRs targeting the release branch '$RELEASE_BRANCH' (REST, paginated) — core/workflow.md §12 step 5's release-checkpoint-fix path lands a Task's MR here, not on '$TARGET_BRANCH' =="
+  echo "== enumerating merged MRs targeting the release branch '$RELEASE_BRANCH' (REST, paginated) — the release plan's expensive-tier step's release-checkpoint-fix path lands a Task's MR here, not on '$TARGET_BRANCH' =="
   enumerate_merged_mrs "$RELEASE_BRANCH"
 else
   echo "== --release-branch is explicitly empty — skipping the release-branch enumeration =="
@@ -937,7 +937,7 @@ MILESTONED_UNMERGED_FILE="$WORK_DIR/milestoned-unmerged.txt"
 comm -23 "$GIT_IIDS_FILE" "$MILESTONE_IIDS_FILE" > "$MERGED_UNMILESTONED_FILE"
 comm -13 "$GIT_IIDS_FILE" "$MILESTONE_IIDS_FILE" > "$MILESTONED_UNMERGED_FILE"
 
-# #347, core/workflow.md §12 step 8: every item landing in the RAW
+# #347, the release plan's milestone-reconciled step: every item landing in the RAW
 # "milestoned but not merged" bucket above is no longer blocking by default
 # — a closed Task can correctly carry NO matching landing commit here when
 # it shipped a DECISION instead of a diff (the motivating case: #339, a
@@ -992,7 +992,7 @@ else
 fi
 
 echo
-echo "== milestoned but not merged — carry the $MILESTONE milestone with no matching Task landing commit in $PREV_TAG..$RELEASE_REF, AND whose own finalized execution report does not account for the missing diff (core/workflow.md §12 step 8's four rules — a positive code.commits with nothing merged, code.commits: 0 with no recorded outcome, or an outcome: absorbed naming an iid that itself did not merge in this same range) =="
+echo "== milestoned but not merged — carry the $MILESTONE milestone with no matching Task landing commit in $PREV_TAG..$RELEASE_REF, AND whose own finalized execution report does not account for the missing diff (the release plan's milestone-reconciled step's four rules — a positive code.commits with nothing merged, code.commits: 0 with no recorded outcome, or an outcome: absorbed naming an iid that itself did not merge in this same range) =="
 if [ -s "$BLOCKED_MILESTONED_UNMERGED_FILE" ]; then
   sed 's/^/  /' "$BLOCKED_MILESTONED_UNMERGED_FILE"
 else
@@ -1008,7 +1008,7 @@ else
 fi
 
 echo
-echo "== no-diff decisions — milestoned Tasks with code.commits: 0 and a recorded outcome (core/workflow.md §12 step 8, #347); informational only, NEVER blocks. core/workflow.md §12 step 9 collects this exact list rather than inferring a no-diff decision from an empty diff =="
+echo "== no-diff decisions — milestoned Tasks with code.commits: 0 and a recorded outcome (the release plan's milestone-reconciled step, #347); informational only, NEVER blocks. the release plan's release-notes step collects this exact list rather than inferring a no-diff decision from an empty diff =="
 if [ -s "$NO_DIFF_DECISIONS_FILE" ]; then
   sed 's/^/  /' "$NO_DIFF_DECISIONS_FILE"
 else

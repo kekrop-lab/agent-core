@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.9.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-persist.cjs — `persistReport`, the ONE chokepoint every
  * report write path goes through (agent-core Task #486, pinned decision 2:

@@ -90,9 +90,10 @@
  * the item type itself already disqualifies the request.
  *
  * A sixth invariant — §7's "four constraints" bullet "no invented label"
- * (a `module::*`, or a `kind::*` the project does not already carry, stays
- * the user's call exactly as §2/§3 already say; a follow-up that would need
- * one is described in prose instead) — was omitted from this header
+ * (a new user label — a `module::*` where the project uses the opt-in
+ * `modules` layer — or a `kind::*` the project does not already carry, stays
+ * the user's call, carried by `label_create`'s own description; a follow-up
+ * that would need one is described in prose instead) — was omitted from this header
  * entirely until #269 rework round 2 named the gap. It splits into two
  * halves that land in DIFFERENT buckets, not one:
  *   - The `kind::*` half needs no separate check here, the same way the
@@ -123,19 +124,16 @@
  *
  *     There is a second, independent reason this tool must not harden that
  *     into a check even if it could: whether `module::*` is legitimate AT
- *     ALL is itself a per-consumer policy fact, not a portable one — THIS
- *     project bans it outright (`.claude/workflow_overrides.md` §2: "none
- *     exist, and none may be invented"; `.claude/module-lifecycle_overrides.md`
- *     §0: "no modules here"), while mcp-gitlab itself ships as generic,
- *     portable `tooling/` to other consumers (see
+ *     ALL is itself a per-consumer policy fact, not a portable one —
+ *     mcp-gitlab ships as generic, portable `tooling/` to consumers (see
  *     `tools/lib/closing-keywords.cjs`'s own header for that vendoring
- *     shape) whose own `module-lifecycle_overrides.md` may legitimately use
- *     `module::*` routinely. A single hard-coded rule here would be wrong
- *     for one side or the other. This invariant therefore belongs one
- *     layer up — the project's own `workflow_overrides.md`/
- *     `module-lifecycle_overrides.md` plus the Architect's own creation
- *     judgment against them — and stays enforced there, by not calling this
- *     tool with an uninvented label in the first place, exactly as §7's own
+ *     shape), some of which use `module::*` routinely. A project with no
+ *     modules says so in its own config (`"noModules": true`,
+ *     docs/mcp-gitlab.md) and `label_create` refuses a `module::*` name
+ *     there. This tool cannot check it: it only ATTACHES labels that
+ *     already exist, never creates one, so the refusal at creation is the
+ *     one place the declaration bites. Whether a given item should carry a
+ *     `module::*` stays the Architect's own judgment, exactly as §7's own
  *     text already says ("stays the user's call").
  *
  * `blocked` (#324, workflow.md §7's "Creation-time consequence"): derived
@@ -216,13 +214,27 @@
  *     Task's own "proven against the live instance" done-when; the first
  *     Architect-authored Issue-shaped loose end this tool actually creates
  *     is the real proof.
+ *   - #688: three content checks, owned by tools/lib/work-item-checks.cjs
+ *     (its header has the rules) and tested in tests/mcp-gitlab-work-item-
+ *     checks.test.sh plus the exemption cases in tests/mcp-gitlab-work-
+ *     items.test.sh: (a) the summary against the project's own
+ *     `communication_language` (read at call time via language-config.cjs —
+ *     the earlier belief that this vendored module could not read it was
+ *     wrong; status_transition already did): language-code match for every
+ *     non-English language, plus a script check for the languages that
+ *     have a table row (today `ru`); (b) a milestone where the project
+ *     declares `workItems.usesMilestones` — `milestoneId` or the explicit
+ *     `noMilestone: true`, a follow-up Task exempt; (c) a Task's
+ *     completion-condition section ("Done when"/"Oracle" by default). An
+ *     Issue is not checked for (c); a follow-up Task is exempt from (b)
+ *     only.
  *
  * EXPLICITLY UNENFORCEABLE HERE (named, not silently absent):
  *   - §3/§7 "who is calling" (creation authority is the Architect's
  *     alone; a follow-up's own "who creates one" is the same fact) — not
  *     readable from this call's own arguments; already named above (the
  *     fifth invariant).
- *   - §2/§7 `module::*` — whether a `module::*` label is pre-existing or
+ *   - §7 user labels (`module::*` under the `modules` layer) — whether a `module::*` label is pre-existing or
  *     being invented, and whether the project even permits the family at
  *     all, is project-state/project-policy this call cannot read; already
  *     named above (the sixth invariant, module:: half).
@@ -233,23 +245,6 @@
  *     moment of creation, not about this call's arguments; already named
  *     above (the third invariant). This tool enforces only what §7 itself
  *     leaves mechanical: the named dependency must resolve to a real item.
- *   - §2 the description-language header block (when this project's
- *     `communication_language` resolves to non-English, every description
- *     opens with a summary block in that language) — `renderDescription`
- *     renders whatever `summaryLanguage` the caller supplies faithfully,
- *     but nothing here can check that value against the project's actual
- *     `communication_language`: that setting lives in the git-ignored,
- *     local `.claude/agent_config.md`, which this portable, vendored
- *     `tooling/` module never reads (the same vendoring boundary the
- *     `module::*` reasoning above already draws between project policy
- *     and portable code). Getting `summaryLanguage` right stays the
- *     calling Architect's own responsibility.
- *   - §7 "every created item carries a mandatory milestone value" where
- *     the project uses milestones at all — WHETHER a given project uses
- *     milestones is a `project_params.md` fact ("none: this project cuts
- *     no releases" is an explicit, legitimate answer there), not GitLab
- *     state this call could probe for; a missing `milestoneId` is
- *     therefore never refused here, on either side of that project fact.
  *   - §7 the cross-project tracker boundary — not applicable to this
  *     call at all, in either direction: `work_item_create` has no
  *     cross-project argument and only ever addresses the single project
@@ -275,22 +270,12 @@
  *   - §2 the mandatory-per-project `repo::<...>` backfill on a Task that
  *     predates the marker, and §7's "recorded at the source, collected
  *     later" (a Task's closing report records its own follow-ups) are
- *     both facts about EXISTING items / a DIFFERENT tool's (`task-close.md`)
+ *     both facts about EXISTING items / a DIFFERENT tool's (the former close procedure)
  *     own bookkeeping, not this call's own creation-time behaviour.
- *   - §3's Blocked-Label Sweep (`task-close.md`) — the removal-side half
- *     `blocked`'s own Task text flags as "inside the audit's reach" — is a
- *     manual, two-direction Architect AUDIT PROCEDURE run at Task close
- *     (`core/task-close.md`'s own text), not a single mechanical operation
- *     any one tool performs end-to-end: it is carried out BY the Architect
- *     USING the general-purpose `item_block`/`item_unblock`/
- *     `work_item_list` tools already covered by their own test files
- *     (tests/mcp-gitlab-status.test.sh; item_block's idempotency is also
- *     exercised directly against a #324-derived-blocked item in
- *     tests/mcp-gitlab-work-items.test.sh). There is no dedicated
- *     "sweep" tool or function to be enforced-but-untested in the first
- *     place — the sweep IS the Architect applying those already-tested
- *     primitives twice, by hand, per the procedure `task-close.md` writes
- *     out in prose.
+ *   - The removal side of `blocked` at Task/Issue close is `item_close`'s own
+ *     dependent clearing (#689, tests/mcp-gitlab-item-close-dependents.test.sh),
+ *     and a `depends-on` edit re-derives it in `work_item_update` — this tool
+ *     only ever derives it at creation.
  *
  * PARENT-IN-DEPENDS-ON PRE-CHECK (agent-core Task #646, child of Issue
  * #643's sibling incident): a Task created with both "parent" and a
@@ -333,6 +318,8 @@ const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const { FOLLOW_UP_LABEL, structuralFamilyOf } = require('./lib/user-label-guard.cjs');
 const { buildHitRegex } = require('./lib/closing-keywords.cjs');
+const checks = require('./lib/work-item-checks.cjs');
+const languageConfig = require('./lib/language-config.cjs');
 
 // A bare "#<digits>" reference — workflow.md §7's "plain `#N` reference".
 // Deliberately NARROWER than closing-keyword-guard.sh's own REF_RE (which
@@ -429,26 +416,23 @@ function hasPlainOriginReference(text) {
 module.exports = {
   name: 'work_item_create',
   description:
-    'Creates a Task or Issue with every required field validated up front: type, kind::, the entry status ' +
-    'of that type\'s own graph, depends-on (array, possibly empty — never omitted), and a two-part ' +
-    'description (English body + communication-language summary). repo::* is set by the server, never ' +
-    'accepted as input. A Task\'s parent may only be an Issue; an Issue takes NO parent at all — the ' +
-    'hierarchy is Epic -> Issue -> Task and Epic is a Premium feature this project does not have, so an ' +
-    'Issue-shaped item (a loose end filed as an Issue included, workflow.md §7) carries no hierarchy edge ' +
-    'back to wherever it came from, ever; its only provenance is a plain "#N" reference named in its own ' +
-    'description. A milestone must exist and be open. A Task given both "parent" and a "dependsOn" naming ' +
-    'that same parent is refused up front (agent-core Task #646) — before the item exists — rather than ' +
-    'created and then failed at link creation. Creating the same-project relates_to links for "dependsOn" ' +
-    'happens AFTER the item already exists (agent-core Task #646 rework r1) and is never rolled back on a ' +
-    'partial failure: one link failing to create never hides which of its siblings landed — the result ' +
-    'carries a "linkSync": {added, failed} field whenever any link was attempted. Optional "estimateSeconds" ' +
-    '(#570) sets GitLab\'s own ' +
-    'time_estimate via a SECOND, best-effort request made AFTER the item already exists (time_estimate is ' +
-    'not a PUT field) — 0 clears it, a positive value sets it; a failure of that second request never rolls ' +
-    'back the item and never fails this call: the returned object still carries the new item\'s iid, plus an ' +
-    '"estimate" field — {ok:true, seconds, human} on success, {ok:false, requestedSeconds, error} when the ' +
-    'estimate did not land — so the caller is never left unsure whether the item exists. Returns the same ' +
-    'parsed structure work_item_get returns, with those additions.',
+    'Creates a Task or Issue, every required field validated up front: type, kind::, the entry status of that ' +
+    'type\'s own graph, depends-on (an array, possibly empty, never omitted) and a two-part description ' +
+    '(English body + communication-language summary). repo::* is set by the server, never accepted as input. ' +
+    'A Task\'s parent may only be an Issue; an Issue takes NO parent at all (there are no Epics), so a loose ' +
+    'end filed as an Issue names its origin only as a plain "#N" reference in its own description. A ' +
+    'milestone must exist and be open; where the project declares it uses milestones, a create without ' +
+    '"milestoneId" is refused unless it passes "noMilestone": true or is a follow-up Task. Where the project ' +
+    'communication_language is not English, "summaryLanguage" must match it (a Cyrillic summary for Russian). A ' +
+    'Task English body must carry a completion-condition section (a "Done when" or "Oracle" heading by ' +
+    'default); an Issue is not checked. A Task given both "parent" and a "dependsOn" naming that same parent ' +
+    'is refused before it exists. Every refusal says what to pass instead. ' +
+    'The same-project relates_to links for "dependsOn" are created after the item exists and are never ' +
+    'rolled back: the result carries "linkSync" {added, failed} whenever any was attempted. Optional ' +
+    '"estimateSeconds" (0 clears) is applied by a second, best-effort request after the item exists; ' +
+    'its failure never rolls back the item, and the result still carries the new iid plus "estimate" ' +
+    '({ok:true, seconds, human} or {ok:false, requestedSeconds, error}). Returns the work_item_get ' +
+    'structure plus those additions.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -484,7 +468,18 @@ module.exports = {
       summaryLanguage: { type: 'string', description: 'e.g. "en", "ru".' },
       english: { type: 'string', description: 'The English body.' },
       parent: { type: 'integer', description: 'Optional parent Issue iid (Task only — an Issue takes no parent).' },
-      milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
+      milestoneId: {
+        type: 'integer',
+        description:
+          'Numeric milestone id (not iid) — must exist and be open. Required when the project declares it uses ' +
+          'milestones (give this or "noMilestone"), except on a follow-up Task.',
+      },
+      noMilestone: {
+        type: 'boolean',
+        description:
+          'true = this item deliberately carries no milestone (a backlog item or a pure tracker chore). Only ' +
+          'meaningful where the project requires one; never together with "milestoneId".',
+      },
       estimateSeconds: {
         type: 'integer',
         description:
@@ -555,6 +550,23 @@ module.exports = {
       dependsOn: a.dependsOn,
     });
     if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
+
+    // #688: the description's content checks (tools/lib/work-item-checks.cjs
+    // owns the rules): the summary against this project's own
+    // communication_language, and a Task's completion-condition section.
+    // Both run before anything is created.
+    const settings = checks.resolveSettings(ctxLib.getProjectConfig());
+    const languageCheck = checks.checkSummaryLanguage(
+      { summary: a.summary, summaryLanguage: a.summaryLanguage },
+      languageConfig.resolveCommunicationLanguage(),
+    );
+    if (!languageCheck.ok) return ctxLib.refusedResult(languageCheck.reason, languageCheck);
+    const conditionCheck = checks.checkCompletionCondition({
+      itemType,
+      english: a.english,
+      headings: settings.completionHeadings,
+    });
+    if (!conditionCheck.ok) return ctxLib.refusedResult(conditionCheck.reason, conditionCheck);
 
     if (itemType === 'Issue' && a.parent !== undefined && a.parent !== null) {
       return ctxLib.refusedResult('an Issue takes no parent (workflow.md\'s own hierarchy rule)');
@@ -643,6 +655,18 @@ module.exports = {
         );
       }
     }
+
+    // #688: milestone presence where the project declares it uses them. Runs
+    // after the follow-up block above so a follow-up's own refusals (which
+    // name the marker) win, and the follow-up exemption is read from the same
+    // label list.
+    const milestonePresence = checks.checkMilestone({
+      usesMilestones: settings.usesMilestones,
+      milestoneId: a.milestoneId,
+      noMilestone: a.noMilestone,
+      isFollowUp: extraLabels.includes(FOLLOW_UP_LABEL),
+    });
+    if (!milestonePresence.ok) return ctxLib.refusedResult(milestonePresence.reason, milestonePresence);
 
     return ctxLib.asToolResult(async () => {
       const { client, projectId, repoLabel } = ctxLib.getClient();

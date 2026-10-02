@@ -97,14 +97,14 @@ honestly rather than asserted:
 * `report-schema-normalize.cjs`'s `--host` flag was added 2026-08-31 (`git log -S "'--host'"`,
   commit `1f21f16`) and `backfill-dispatch-tokens.cjs`'s 2026-08-22 (commit `09ed3e3`) — both **before
   Issue #480 existed** (2026-09-03). These are pre-existing, already-declared general maintenance
-  tools (`project_params.md`'s own `script-api-facts` entries for both, `reasonKind:
+  tools (`docs/script-api.md`'s own `script-api-facts` entries for both, `reasonKind:
   no-tool-possible`, unchanged by this Task), not something the override created. Whether their
   standing cross-project reach is itself something this project wants is a question that predates
   this Task and is out of its scope to relitigate.
 * `remine-report-fields.cjs` is different, and is named here as a genuine finding rather than
   quietly kept: it was added on 2026-09-04 (commit `aadecd3`, Task #493), and its own header says
   outright — "this script is meant to be run against any of them via `--host`/`--project`, never
-  hardcoded to this one." It is declared in `project_params.md` (`reasonKind: no-tool-possible`,
+  hardcoded to this one." It is declared in `docs/script-api.md` (`reasonKind: no-tool-possible`,
   same `architect.pat`→`agent.pat` credential as above) and it was actually exercised, under this
   override, to write into three sibling projects' trackers
   (`docs/group-remine-report-fields-run.md`: `kekrop-framework/back/core`, `dnd-helper/back/core`,

@@ -57,7 +57,7 @@
  * `server.cjs` — exercising a deliberate exit code, a deliberate
  * self-signal, or a stderr line carrying a synthetic secret, none of which
  * the real server can be made to do on demand without a live GitLab call
- * (`field-notes.md` §12: a running session's own MCP connection cannot be
+ * (`docs/tooling-authoring.md` §3: a running session's own MCP connection cannot be
  * used to prove this file works at all — it has to be driven as a fresh
  * subprocess, exactly the way `tests/mcp-gitlab-supervisor.test.sh` does).
  * Left unset, this wrapper always spawns `server.cjs` sitting next to it.

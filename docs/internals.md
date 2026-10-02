@@ -21,8 +21,8 @@ correct now that that file is gone, Task #140 — see the "worked example" parag
 list works this way in general), `//` for
 JavaScript — and placed after a shebang line or a markdown frontmatter block when there is one, so a
 vendored script stays executable and a vendored `SKILL.md` keeps its frontmatter first. One carve-out: a
-`.txt` hook payload (e.g. `tooling/hooks/architect-default.txt`) gets no header at all, because that file
-is read verbatim into a live session's stdout (a SessionStart hook) and there is no plain-text comment
+`.txt` hook payload gets no header at all, because that file
+is read verbatim into a live session's stdout (a hook) and there is no plain-text comment
 syntax that would stay invisible there — it is still hashed as-is into the manifest and stays covered by
 the drift guard, so nothing is lost; the header was informational only.
 

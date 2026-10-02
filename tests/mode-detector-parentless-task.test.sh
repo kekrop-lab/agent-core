@@ -1,7 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Test oracle for #572: the mode detector in core/commands/dispatch.md and
-# core/commands/turnkey.md must classify a work item into Issue mode / Task
+# Test oracle for #572: the mode detector in the Architect core
+# (core/skills/architect/SKILL.md; the four gate command files are pointers to
+# it since #717) must classify a work item into Issue mode / Task
 # mode / HALT purely from its LABELS (`issue::*` / `status::*`) — a parent
 # must never be part of that decision. Task #383 made a Task's parent
 # optional (shipped v2.0.10); the detector's "Task mode" bullet in both files
@@ -20,14 +21,13 @@
 # currently broken (a parentless Task at status::ready). This fails red
 # against the pre-#572 text (the parentless-Task case classifies as HALT
 # instead of Task mode) and green once the parent clause is removed from the
-# bullet in both files.
+# bullet in the core.
 #
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
 # tooling/, stack/*) — consumers vendor the command files, never this
 # repository's test of their own internal consistency; nothing here is added
 # to .claude/instructions.yml and the drift manifest does not grow. Runs
-# against the WORKING TREE copies of core/commands/dispatch.md and
-# core/commands/turnkey.md. Self-contained: no token, no network, no GitLab
+# against the WORKING TREE copy of core/skills/architect/SKILL.md. Self-contained: no token, no network, no GitLab
 # API call.
 #
 # Usage: sh tests/mode-detector-parentless-task.test.sh
@@ -43,11 +43,9 @@ set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
-DISPATCH_MD="$REPO_ROOT/core/commands/dispatch.md"
-TURNKEY_MD="$REPO_ROOT/core/commands/turnkey.md"
+CORE_MD="$REPO_ROOT/core/skills/architect/SKILL.md"
 
-[ -f "$DISPATCH_MD" ] || { echo "ERROR: file not found at $DISPATCH_MD" >&2; exit 1; }
-[ -f "$TURNKEY_MD" ] || { echo "ERROR: file not found at $TURNKEY_MD" >&2; exit 1; }
+[ -f "$CORE_MD" ] || { echo "ERROR: file not found at $CORE_MD" >&2; exit 1; }
 
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 
@@ -90,11 +88,12 @@ mine_and_classify() {
       process.stderr.write("ERROR: no Task-mode bullet found in " + mdFile + "\n");
       process.exit(2);
     }
-    // The clause between the opening "* the item carries" and the arrow
-    // ("→") is the whole rule this bullet states — mine whether IT
+    // The clause from the `status::*` label to the arrow ("→") that follows it
+    // is the whole rule this bullet states for Task mode — mine whether IT
     // mentions a parent, never a hand-copied assumption of the answer.
-    const arrowIdx = taskModeLine.indexOf("→");
-    const clause = arrowIdx >= 0 ? taskModeLine.slice(0, arrowIdx) : taskModeLine;
+    const statusIdx = taskModeLine.indexOf("status::*");
+    const arrowIdx = taskModeLine.indexOf("→", statusIdx);
+    const clause = arrowIdx >= 0 ? taskModeLine.slice(statusIdx, arrowIdx) : taskModeLine.slice(statusIdx);
     const requiresParent = /parent/i.test(clause);
 
     const hasIssueLabel = hasIssue === "1";
@@ -114,7 +113,7 @@ mine_and_classify() {
   ' "$1" "$2" "$3" "$4"
 }
 
-for MDFILE in "$DISPATCH_MD" "$TURNKEY_MD"; do
+for MDFILE in "$CORE_MD"; do
   NAME="$(basename "$MDFILE")"
 
   # The exact shape #572 reports broken: a standalone (parentless) Task
@@ -142,12 +141,16 @@ for MDFILE in "$DISPATCH_MD" "$TURNKEY_MD"; do
   assert_eq "$NAME: both labels" "HALT-both" "$RESULT"
 done
 
-# Cross-file consistency: both files must state literally the same Task-mode
-# bullet — "one consistent detector", per #572's "Done when" list — not two
-# differently-worded rules that happen to agree on today's test scenarios.
-DISPATCH_BULLET="$(grep -F 'Task mode' "$DISPATCH_MD" | grep -F 'status::' | head -n1)"
-TURNKEY_BULLET="$(grep -F 'Task mode' "$TURNKEY_MD" | grep -F 'status::' | head -n1)"
-assert_eq "Task-mode bullet text matches between dispatch.md and turnkey.md" "$DISPATCH_BULLET" "$TURNKEY_BULLET"
+# One detector, one place: the four gate command files are pointers to the core and
+# must not carry a second copy of the rule (two copies are how the parent clause
+# survived in one file the last time it was fixed).
+for CMD in dispatch turnkey close release-turnkey; do
+  if grep -q -F "Task mode" "$REPO_ROOT/core/commands/$CMD.md"; then
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [$CMD.md]: carries its own Task-mode detector; it must point at the core instead"
+  fi
+done
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
@@ -156,4 +159,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: dispatch.md and turnkey.md detect a parentless status::ready Task as Task mode, never HALT (5 scenario(s) x 2 file(s), plus cross-file consistency)"
+echo "OK: the Architect core detects a parentless status::ready Task as Task mode, never HALT (5 scenario(s), plus no second detector in the 4 gate command files)"

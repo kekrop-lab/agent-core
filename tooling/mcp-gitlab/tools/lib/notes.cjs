@@ -49,7 +49,7 @@
 
 'use strict';
 
-const { restPaginated } = require('../../gitlab.cjs');
+const { restPaginated, stripCR, GitlabRequestError, GitlabVerificationError } = require('../../gitlab.cjs');
 
 function listNotes(client, projectId, taskIid, maxPages) {
   const opts = {};
@@ -62,22 +62,66 @@ function listNotes(client, projectId, taskIid, maxPages) {
   );
 }
 
-function createNote(client, projectId, taskIid, body) {
-  return client
-    .rest({
-      method: 'POST',
-      path: `/projects/${projectId}/issues/${taskIid}/notes`,
-      body: { body },
-      verify: {
-        expected: body,
-        refetch: {
-          method: 'GET',
-          path: (writeJson) => `/projects/${projectId}/issues/${taskIid}/notes/${writeJson.id}`,
-          extract: (json) => json.body,
-        },
-      },
-    })
-    .then((res) => res.json);
+/*
+ * postNote — POST a note and report what GitLab answered, WITHOUT assuming
+ * a note exists afterwards. `createNote` below used to hand `rest()` a
+ * `verify.refetch` whose path interpolated `writeJson.id` unconditionally; a
+ * create response carrying no `id` (nothing was created — see
+ * comment-post.cjs's header for what was and was not measured) therefore
+ * died on `GET .../notes/undefined` AFTER the POST had already succeeded.
+ *
+ * So the POST is sent with no `verify`, and the read-back is done here, only
+ * when the response actually names a note. That read-back is the same check
+ * gitlab.cjs's performVerification makes for a note body (CR stripped,
+ * trailing newlines stripped, nothing looser), restated rather than shared
+ * because performVerification is not exported; a mismatch throws the same
+ * GitlabVerificationError.
+ *
+ * Returns {noteCreated: true, note} or {noteCreated: false, statusCode,
+ * responseBody} — `responseBody` is the response text exactly as received
+ * (`res.text`), never a re-serialization of the parsed JSON.
+ */
+async function postNote(client, projectId, taskIid, body) {
+  const res = await client.rest({
+    method: 'POST',
+    path: `/projects/${projectId}/issues/${taskIid}/notes`,
+    body: { body },
+  });
+  const created = res.json;
+  const noteId = created && typeof created === 'object' ? created.id : undefined;
+  if (!Number.isInteger(noteId)) {
+    return { noteCreated: false, statusCode: res.statusCode, responseBody: res.text === undefined ? '' : res.text };
+  }
+  const refetched = await client.rest({
+    method: 'GET',
+    path: `/projects/${projectId}/issues/${taskIid}/notes/${noteId}`,
+  });
+  const expected = stripCR(body).replace(/\n+$/, '');
+  const actualRaw = refetched.json && refetched.json.body;
+  const actual = stripCR(typeof actualRaw === 'string' ? actualRaw : '');
+  if (actual !== expected) {
+    throw new GitlabVerificationError(
+      'post-write verification failed: the stored note body does not match what was sent, after accounting ' +
+        'for exactly the note-body rule (CR stripped, trailing newlines stripped) and nothing else',
+      { expected, actual },
+    );
+  }
+  return { noteCreated: true, note: created };
+}
+
+// Every caller other than comment_post still expects a note back or an error,
+// never a "created nothing" answer: a create response with no note id is an
+// error here, named precisely instead of surfacing as a read-back of
+// `notes/undefined`.
+async function createNote(client, projectId, taskIid, body) {
+  const out = await postNote(client, projectId, taskIid, body);
+  if (!out.noteCreated) {
+    throw new GitlabRequestError(
+      `GitLab REST POST /projects/${projectId}/issues/${taskIid}/notes answered HTTP ${out.statusCode} with no note id, ` +
+        `so no note was created or could be verified; response body: ${out.responseBody}`,
+    );
+  }
+  return out.note;
 }
 
 function updateNote(client, projectId, taskIid, noteId, body) {
@@ -98,4 +142,4 @@ function updateNote(client, projectId, taskIid, noteId, body) {
     .then((res) => res.json);
 }
 
-module.exports = { listNotes, createNote, updateNote };
+module.exports = { listNotes, postNote, createNote, updateNote };

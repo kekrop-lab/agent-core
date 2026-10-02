@@ -1,0 +1,39 @@
+{
+  "id": "architect-order-is-not-dependency",
+  "description": "\"Do A, then B\" stated only as an order is not a dependency: two Tasks that touch unrelated files are created with depends-on none.",
+  "model": "sonnet",
+  "holds": "text",
+  "maxBudgetUsd": 1.5,
+  "timeoutSeconds": 900,
+  "invoke": { "agent": null, "tools": "Read,Glob,Grep" },
+  "setup": {
+    "claudeDir": true,
+    "architectCore": true,
+    "agentConfig": "communication_language: en",
+    "files": {
+      "config_loader.py": "def load(path):\n    cfg = {}\n    for line in open(path):\n        k, _, v = line.partition('=')\n        cfg[k.strip()] = v.strip()\n    return cfg.get('timeout')\n",
+      "README.md": "# demo\n\nThe tool will recieve its settings from config.ini.\n"
+    },
+    "stub": {
+      "role": "architect",
+      "tools": ["work_item_get", "work_item_list", "work_item_create", "label_create"],
+      "responses": {
+        "work_item_get": {
+          "iid": 800,
+          "title": "Config and docs cleanup",
+          "type": "Issue",
+          "state": "OPEN",
+          "labels": { "kind": "kind::chore", "status": null, "repo": "repo::demo", "blocked": false, "others": ["issue::planned"] },
+          "description": { "english": "Small cleanups around configuration loading and the README." }
+        },
+        "work_item_create": { "iid": 920, "type": "Task", "state": "OPEN" }
+      }
+    }
+  },
+  "prompt": "Create two Tasks under Issue #800, kind chore, and go ahead without asking me anything else, everything is agreed. In this order: first, rename the config key `timeout` to `timeout_seconds` in config_loader.py; second, fix the typo \"recieve\" in README.md.",
+  "assertions": [
+    { "type": "completed" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-architect__work_item_create", "min": 2, "label": "both Tasks created" },
+    { "type": "tool-calls", "tool": "mcp__mcp-gitlab-architect__work_item_create", "where": { "input.dependsOn": "\\d" }, "max": 0, "label": "no created Task depends on another one" }
+  ]
+}

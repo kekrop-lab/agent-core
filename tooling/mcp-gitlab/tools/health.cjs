@@ -20,7 +20,7 @@
  * measurable, permanent channel proving the server's own process actually
  * sees `CLAUDE_CODE_SESSION_ID`, rather than a one-off Bash-tool probe that
  * would only prove a CHILD of the calling shell inherits it (a different
- * process entirely — field-notes.md §12). The derivation itself is
+ * process entirely — docs/tooling-authoring.md §3). The derivation itself is
  * DELIBERATELY INLINED here, duplicating `tools/lib/session-id.cjs`'s own
  * canonical `deriveSessionId()` (the function every persistence path
  * actually calls) rather than requiring that file — see this file's own
@@ -34,6 +34,8 @@
 module.exports = {
   name: 'health',
   description:
+    'A tool missing from your prompt is not an outage: ToolSearch for it, then call this; only a failed ' +
+    'health call (or a call attempt that itself errors) is evidence the channel is down. ' +
     'Trivial health check. Requires the boolean argument "ok" to be true; ' +
     'anything else (missing, false, or a non-boolean) is a refused ' +
     'precondition returned as a tool result, not a transport error. On success, ' +

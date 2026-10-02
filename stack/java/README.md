@@ -2,8 +2,8 @@
 
 **Not auto-read.** This file is for the person deciding whether to vendor `stack/java` into a
 consumer, not for a role at work time — a role reads `index.md` (the machine-facing routing table)
-and the individual `*.md` files it points at instead. See `core/skills/<role>/SKILL.md` §"Project
-Patterns" for the generic, stack-agnostic auto-read rule that makes `index.md` load.
+and the individual `*.md` files it points at instead. See each execution role's `core/skills/<role>/SKILL.md` "Start" section (the Architect's keeps "Project
+Patterns") for the generic, stack-agnostic auto-read rule that makes `index.md` load.
 
 ## Prerequisites this stack assumes
 
@@ -148,6 +148,10 @@ The `when: always` is **critical**: the vendored job body declares no `when:`, s
 therefore publishes nothing when the job fails, exactly when the Tests tab is most useful. `when: always`
 uploads the JUnit report regardless of job status. `expire_in:` is a sibling key in the same `artifacts:`
 mapping and merges in the same way — you can set your own retention window.
+
+Enabling this `reports: junit:` hook also switches on the executed-test-count leg of `mr_merge` /
+`mr_merge_checks`: an MR whose pipeline runs fewer tests than the target branch's is refused unless its
+description declares the removal (`Tests-removed: <reason>`).
 
 **The hook's name is part of this layer's contract.** `java-verify.yml`'s own extends: list names it
 literally, `.java-verify-project`; renaming it in a future edit here detaches every consumer that has

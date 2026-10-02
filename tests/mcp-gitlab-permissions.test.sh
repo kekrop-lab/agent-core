@@ -73,7 +73,7 @@
 #      seven WRITE tools (report_open, report_append_dispatch,
 #      report_finalize, park_ask, park_answer, comment_post, comment_update)
 #      refused for a non-Architect role, per the Architect's own routing
-#      decision (core/task-close.md, workflow.md §3/§11).
+#      decision (docs/task-report.md, workflow.md §3/§11).
 #  10. #270's permanent cross-check (checkToolModulesRegistered /
 #      "tool-modules-consistency"): every name in READ_TOOLS,
 #      ARCHITECT_ONLY_TOOLS or any ROLE_TOOL_MATRIX entry has a REAL,
@@ -448,7 +448,7 @@ assert_contains "routing: architect allowed protected_branch_protect" '"ok":true
 #    READ_TOOLS -- proven here with Runner, the most restricted role, the
 #    same way section 9 above proves branch_get with Runner rather than a
 #    role that might carry its own carve-out. The seven WRITE tools are
-#    Architect-only (core/task-close.md's "dispatches ... known only to the
+#    Architect-only (docs/task-report.md's "dispatches ... known only to the
 #    orchestrating Architect"; workflow.md §11's "an execution role stops
 #    and returns its question") -- refused for a non-Architect role by the
 #    same default-deny posture as any other tool absent from that role's

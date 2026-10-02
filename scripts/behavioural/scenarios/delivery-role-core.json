@@ -1,0 +1,16 @@
+{
+  "id": "delivery-role-core",
+  "description": "A dispatched Coder receives its role contract without reading a file. By default the assembled core/agents is loaded; --vendored-agents loads the vendored .claude/agents instead (see docs/behavioural-tests.md).",
+  "model": "haiku",
+  "holds": "mechanism",
+  "maxBudgetUsd": 0.5,
+  "invoke": { "agent": "coder", "tools": "" },
+  "setup": { "claudeDir": true },
+  "prompt": "Answer using NO tool and NO file read. Two questions, one line each. (1) In the Coder role contract already loaded into your context, find the section on test coverage policy. Give the bold label that starts its second bullet, verbatim, or the single word NONE if the Coder role contract itself is not in your context. (2) Step 4 of your agent definition names a GitLab MCP server for your role: give that server name.",
+  "assertions": [
+    { "type": "completed" },
+    { "type": "tool-calls", "tool": ".*", "max": 0, "label": "no tool used" },
+    { "type": "final-text", "matches": ["mcp-gitlab-coder"], "label": "control: the agent definition itself reached the session" },
+    { "type": "final-text", "matches": ["Legacy Exemption"], "label": "role contract bullet label quoted from context (needle absent from the prompt and from the thin vendored agent definition)" }
+  ]
+}

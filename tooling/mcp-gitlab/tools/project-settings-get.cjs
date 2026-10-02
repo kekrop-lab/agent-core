@@ -1,6 +1,6 @@
 /*
  * tools/project-settings-get.cjs — `project_settings_get` (#353). Closes the
- * gap `core/workflow.md` §12 step 2 hit: that release-checklist step re-reads
+ * gap the release plan's merge-gate-settings step hit: that release-checklist step re-reads
  * the LIVE values of the platform-enforced merge-gate legs and compares them
  * against what `project_params.md` §5 records — and nothing in the
  * `mcp__mcp-gitlab-*` family returned a project's own settings at all,
@@ -19,7 +19,7 @@
  * Architect-only (#353's own Task text) — no entry in ANY non-Architect
  * role's own `ROLE_TOOL_MATRIX` entry, and absent from `READ_TOOLS`; see
  * `policy.cjs`'s `ARCHITECT_ONLY_TOOLS` for the documented, intentional
- * inventory entry. The step this tool serves (`core/workflow.md` §12 step 2)
+ * inventory entry. The step this tool serves (the release plan's merge-gate-settings step)
  * is the Architect's own release-checklist step.
  *
  * Host/project come from the session's own context (`../context.cjs`),
@@ -39,7 +39,7 @@ module.exports = {
     'Reads this project\'s own live merge-gate/branch settings: merge_method, squash_option, ' +
     'remove_source_branch_after_merge, only_allow_merge_if_pipeline_succeeds, ' +
     'only_allow_merge_if_all_discussions_are_resolved, plus default_branch — the exact fields ' +
-    'core/workflow.md §12 step 2 re-checks against project_params.md at every release cut. Host/project ' +
+    'the release_plan merge-gate-settings step re-checks against project_params.md at every release cut. Host/project ' +
     'come from the session\'s own context, never a call argument. Architect-only.',
   inputSchema: {
     type: 'object',

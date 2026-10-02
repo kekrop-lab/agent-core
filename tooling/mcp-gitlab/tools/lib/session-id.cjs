@@ -32,7 +32,7 @@
  * empty `CLAUDE_CODE_SESSION_ID` returns `sessionId: null` plus a named,
  * human-readable `warning` string — the honest "not measured" case,
  * mirroring how an unmeasured token split stays `null` rather than a guess
- * (`core/task-close.md`'s own Data Principles).
+ * (`docs/task-report.md`'s own Data Principles).
  *
  * `../health.cjs` carries its OWN, separately maintained inline copy of
  * this exact derivation — deliberately, not an oversight: that file's own

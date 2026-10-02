@@ -11,6 +11,6 @@ mechanical check is executed by DevOps/Runner as part of their own work, not by 
 If a genuine need for QA-shaped work arises here in the future (e.g. testing `bootstrap.sh` against
 adversarial/edge-case inputs), revisit this stub explicitly rather than silently routing it elsewhere.
 The workflow mechanics that would apply then are the ordinary ones in this repo's own workflow
-contract — `.claude/workflow.md` plus `.claude/workflow_overrides.md` and `.claude/project_params.md`
-(`qa/SKILL.md` §7). `status::verify` and `qa::passed` exist on the tracker but have never been used
+contract — `.claude/workflow.md` plus `.claude/workflow_overrides.md` and `.claude/project_params.md`.
+`status::verify` and `qa::passed` exist on the tracker but have never been used
 here, exactly because this role is not dispatched (`workflow_overrides.md` §11).

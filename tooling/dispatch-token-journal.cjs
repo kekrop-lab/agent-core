@@ -47,7 +47,7 @@
  * `<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl`, where
  * `<project-dir>` is the SAME `~/.claude/projects/<sanitized-checkout-path>`
  * directory the TOP-LEVEL session (never the dispatched sub-session's own
- * worktree) already owns — see `core/field-notes.md` §7's own account of why
+ * worktree) already owns — see `docs/tooling-authoring.md` §1's own account of why
  * a dispatched sub-session's hooks and transcripts alike are anchored to the
  * top-level session's own project directory, not to whatever worktree a
  * dispatch prompt hands the sub-session. `journalPathForTranscript()` below

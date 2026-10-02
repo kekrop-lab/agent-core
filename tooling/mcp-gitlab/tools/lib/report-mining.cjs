@@ -1,7 +1,7 @@
 /*
  * tools/lib/report-mining.cjs — `report_finalize`'s own in-process mining of
  * the GitLab-side fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`),
- * Task #477. Withdraws `core/task-close.md`'s former "`report_finalize`
+ * Task #477. Withdraws `docs/task-report.md`'s former "`report_finalize`
  * validates the mined fields ... it does not repair or coerce what it is
  * given" principle for exactly these six fields — see
  * `docs/decisions/task-close.md` for the decision record (why it held while
@@ -84,34 +84,37 @@
  * validators treat every mined sub-key as optional; only an explicit `null`
  * is refused, never an absent key), so omitting it is a valid, honest
  * report, never a guessed one:
- *   - `code.tests_added` — `core/task-close.md` defines it only as
- *     "net-new test methods, a mechanical count off the diff", with no
- *     portable definition of "test method" for a shell/CommonJS project
- *     whose own test files (`tests/*.test.sh`) are single hand-rolled
- *     scripts, not suites of discrete methods. Inventing a heuristic here
- *     would be exactly the guessed fact `AGENTS.md` Part 1 §3 forbids.
+ *   - `code.tests_added` — no portable definition of "test method" exists
+ *     for a shell/CommonJS project whose own test files (`tests/*.test.sh`)
+ *     are single hand-rolled scripts, not suites of discrete methods.
+ *     Inventing a heuristic here would be exactly the guessed fact
+ *     `AGENTS.md` Part 1 §3 forbids. Since Task #702 a project that DOES
+ *     have a rule declares it in its config (`testsAdded`, see
+ *     `tools/lib/close-config.cjs`) and `report_finalize` hands `mineReportFields`
+ *     the resulting counter as `opts.deriveTestsAdded` — the rule is the
+ *     project's, never this module's; with none declared the field stays
+ *     unmined here exactly as before.
  *   - `review.rounds[].rejected` / `qa.rounds[].bugs` / `qa.rounds[].red_tests`
- *     — nowhere in `core/task-close.md`, this schema, or this repository's
+ *     — nowhere in `docs/task-report.md`, this schema, or this repository's
  *     own history is there a mechanical definition of what makes a thread
  *     "rejected", or what distinguishes a QA "bug" from a plain thread, or
  *     what a "red test" is at the GitLab-data level. `round`/`threads`/
  *     `by_severity` ARE mechanically defined (severity thread-tag
- *     conventions, `core/task-close.md`'s own "Mined at close" bullet) and
+ *     conventions, `docs/task-report.md`'s own "Mined at close" bullet) and
  *     are mined; these three are not, and are left absent.
- *   - `review.cap`/`qa.cap` — this project's configured rework-cap policy
- *     constant (`core/workflow.md`: "Rework cap = 3 rounds ... a different
- *     cap is recorded in project_params.md") is prose in a project's own
- *     docs, not a GitLab-side fact this server can read at all. Left for the
- *     caller's own `fields.review.cap`/`fields.qa.cap`, passed through
- *     unchanged by `report-finalize.cjs` — see that file's own comment on
- *     the merge.
+ *   - `review.cap`/`qa.cap` — this project's rework-cap policy constant is
+ *     not a GitLab-side fact this server can read from the tracker. Since
+ *     Task #702 it is the `reworkCap` key of the project's own config file
+ *     (default 3), applied by `report-finalize.cjs` via
+ *     `tools/lib/close-config.cjs` — see that file's own comment on the
+ *     merge.
  *
  * `timing.closed` AND A STILL-OPEN STATUS SEGMENT ARE NOW BOTH MINED —
  * Task #478, withdrawing the two bullets that used to stand here (see git
  * history on this file for their original text). At the moment
- * `report_finalize` runs, the Task is USUALLY still open (`commands/
- * close.md` finalizes the report at step 3, one step before `item_close`
- * actually closes the Task at step 5) — there is genuinely no "closed" fact
+ * `report_finalize` runs, the Task is USUALLY still open (the close procedure
+ * finalizes the report one step before `item_close` actually closes the
+ * Task) — there is genuinely no "closed" fact
  * to READ yet in that ordinary case. Leaving the field absent forever
  * because of that was the wrong trade: `mineReportFields` below now reads
  * the Task item's own REST `state`/`closed_at` (`GET /projects/:id/
@@ -120,7 +123,7 @@
  * running after item_close — a repair/correction context, or any consumer
  * whose own close procedure orders the two steps the other way), otherwise
  * this call's own clock, `new Date().toISOString()`. The two differ only by
- * the few seconds between `commands/close.md`'s step 3 and step 5 — an
+ * the few seconds between `report_finalize` and `item_close` — an
  * accuracy trade explicitly accepted over leaving the field permanently
  * unknowable (`docs/decisions/task-close.md` carries the full record,
  * including the empirical evidence for what filled `closed` on this
@@ -274,7 +277,7 @@ function mineTiming(events, closedAt) {
 
 /**
  * One round per LIVE `dispatches[]` entry of the given `role`, in the order
- * they were dispatched — `core/task-close.md`'s own "one round per dispatch
+ * they were dispatched — `docs/task-report.md`'s own "one round per dispatch
  * window, never a total", and its own carve-out: a window that is a
  * GUESSED bound (`tools/lib/report-schema.cjs`'s own `isGuessedBoundEntry`
  * — the current `finalizeUpperBound: true` shape, or the legacy
@@ -451,7 +454,7 @@ function diffBodyOmitted(d) {
  * contributes nothing — it belongs to no subdirectory "module"). Always
  * returns a shaped object, `commits: 0` and all-empty when the two refs
  * compare equal — a real, mineable fact (`report_finalize`'s own `outcome`
- * argument, `core/task-close.md`'s "a Task can ship a decision instead of a
+ * argument, `docs/task-report.md`'s "a Task can ship a decision instead of a
  * diff", is validated against exactly this `code.commits === 0` case),
  * never omitted the way `review`/`qa` are when a whole role was never
  * dispatched.
@@ -537,6 +540,10 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   const branch = opts && opts.branch;
   const mrIid = opts && opts.mr;
   const dispatches = (opts && opts.dispatches) || [];
+  // Task #702: optional `(diffs) => number` the caller supplies when this project DECLARES a tests_added rule
+  // (tools/lib/close-config.cjs); its result lands on `code.tests_added`. Absent => `tests_added` stays unmined,
+  // exactly as before (the header's "does not mine" list).
+  const deriveTestsAdded = opts && typeof opts.deriveTestsAdded === 'function' ? opts.deriveTestsAdded : null;
 
   const labelEvents = await restPaginated(client, `/projects/${projectId}/issues/${taskIid}/resource_label_events`);
   const route = mineRoute(labelEvents);
@@ -638,7 +645,7 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   // own iid, nothing from the merge request resource itself.
   //
   // A Task with no MR at all (`mr: null` — the outcome-without-diff case,
-  // `core/task-close.md`'s "a Task can ship a decision instead of a diff")
+  // `docs/task-report.md`'s "a Task can ship a decision instead of a diff")
   // has no MR-scoped diffs/commits endpoint to reach for, so it keeps the
   // ORIGINAL branch-name-based `/repository/compare`, against the project's
   // own default branch — `code.commits` is still mined as a real 0 rather
@@ -662,6 +669,9 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   // produces below. This is the fix `item_close`'s own report-completeness
   // gate needed to ever finalize a decision-only Task's report at all.
   let code = branch ? null : mineCode(null);
+  // No branch => no diff => the declared rule is evaluated over an empty diff (a real 0 for a pattern rule, the
+  // fixed number for a fixed one).
+  if (!branch && deriveTestsAdded) code.tests_added = deriveTestsAdded([]);
   if (branch) {
     if (mrIid) {
       let diffs;
@@ -682,6 +692,7 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
         throw e;
       }
       code = mineCode({ commits, diffs });
+      if (deriveTestsAdded) code.tests_added = deriveTestsAdded(diffs);
     } else {
       const projectRes = await client.rest({ method: 'GET', path: `/projects/${projectId}` });
       const fromRef = projectRes.json && projectRes.json.default_branch;
@@ -693,6 +704,7 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
             query: { from: fromRef, to: branch },
           });
           code = mineCode(cmpRes.json);
+          if (deriveTestsAdded) code.tests_added = deriveTestsAdded((cmpRes.json && cmpRes.json.diffs) || []);
         } catch (e) {
           // Same 404-only distinction as the MR path above.
           if (e instanceof GitlabRequestError && e.statusCode === 404) {

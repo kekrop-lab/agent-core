@@ -178,7 +178,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Written via a single-quoted heredoc so the shell performs NO expansion at
-# all on the Node source below (field-notes.md §3's "a python -c inside
+# all on the Node source below (the python-c-backtick hint's "a python -c inside
 # double quotes lets the shell eat backtick syntax" trap, sidestepped the
 # same way tests/mcp-gitlab-client.test.sh's own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -1377,6 +1377,12 @@ async function main() {
       parsed.outcome === 'timeout' && parsed.status === 'running',
       'pipeline_wait did not report a distinct timeout outcome for a pipeline that never leaves running: ' + pw202Res.content[0].text,
     );
+    // #753: the outcome-bound guidance lives in the result, not in the (length-capped) tool description.
+    assertTrue(
+      'pipeline_wait-timeout-nextstep',
+      typeof parsed.nextStep === 'string' && parsed.nextStep.includes('call pipeline_wait again with pipelineId 202') && parsed.nextStep.includes('looks stuck'),
+      'pipeline_wait timeout result carries no nextStep telling the caller to call again / how to spot a stuck pipeline: ' + pw202Res.content[0].text,
+    );
   }
 
   // #633 rework r2 (Critical): a pollIntervalSeconds FAR larger than
@@ -1490,6 +1496,11 @@ async function main() {
       'pipeline_wait-awaiting-action-manual-names-job',
       Array.isArray(jobNames) && jobNames.indexOf('deploy-prod') !== -1 && jobNames.indexOf('unit-tests') === -1,
       'pipeline_wait did not name exactly the blocking job: ' + pw203Res.content[0].text,
+    );
+    assertTrue(
+      'pipeline_wait-awaiting-action-nextstep',
+      typeof parsed.nextStep === 'string' && parsed.nextStep.includes('more waiting changes nothing') && parsed.nextStep.includes('waitingJobs'),
+      'pipeline_wait awaiting-action result carries no nextStep saying a deliberate act, not more waiting, is needed: ' + pw203Res.content[0].text,
     );
   }
 

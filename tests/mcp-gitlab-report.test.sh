@@ -267,7 +267,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way tests/mcp-gitlab-client.test.sh's
 # own runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -432,6 +432,16 @@ function labelsFor(taskIid) {
 // blip) — WITHOUT ever touching park_answer.cjs's own request path. Reset
 // to false the moment it fires, so it never leaks into a later case.
 let failNextLabelPatch = false;
+
+// Task #676: a one-shot switch letting Case 9b simulate a create response
+// that carries NO note id (what a command-only body is suspected to produce:
+// GitLab applies the quick action and creates no note). When set to a string,
+// the next POST to a Task's notes endpoint answers 201 with exactly that raw
+// text (never re-serialized, so verbatim-ness is observable) and stores no
+// note. notesRequestLog records every request this stub saw on a notes
+// endpoint, so the case can assert that no read-back GET followed.
+let rawNextNotePost = null;
+const notesRequestLog = [];
 
 // Task #604: report_finalize's own close-time backfill now issues
 // add_spent_time POSTs too (tools/lib/close-time-backfill.cjs) — this stub
@@ -647,6 +657,7 @@ const server = http.createServer((req, res) => {
     const taskIid = notesBaseMatch[1];
     const notes = notesFor(taskIid);
 
+    notesRequestLog.push(req.method + ' ' + pathname);
     if (!notesBaseMatch[2]) {
       if (req.method === 'GET') {
         // TASK #343: every report/park tool's own note-lookup goes through
@@ -654,6 +665,13 @@ const server = http.createServer((req, res) => {
         // fetchAllPages/restPaginated — now reading X-Next-Page rather than
         // the response's own length to decide "last page".
         send(200, notes, { 'X-Next-Page': '' });
+        return;
+      }
+      if (req.method === 'POST' && rawNextNotePost !== null) {
+        const raw = rawNextNotePost;
+        rawNextNotePost = null;
+        res.writeHead(202, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(raw);
         return;
       }
       if (req.method === 'POST') {
@@ -1438,15 +1456,16 @@ async function main() {
   const reportBeforeFinalize = JSON.parse((await reportGet.handler({ taskIid: TASK_IID })).content[0].text).report;
   const dispatchCountBeforeFinalize = reportBeforeFinalize.dispatches.length;
 
-  // ===== Case 16 (#344): finalize refuses when "fields" is omitted entirely
-  // (agent-core Task #333's own close: a malformed call dropped this
-  // argument and report_finalize accepted it anyway, flipping draft:false
-  // with every mined field left null — indistinguishable from a genuine
-  // "nothing to mine"). Mutation-proof: this assertion goes RED if
-  // `refuseFieldsRequired`'s check is removed from report-schema.cjs's
-  // `validateMinedFields` — the call would then flip to isError:false and
-  // (once adoption/follow-ups are also supplied, as they are here)
-  // silently finalize with route/timing/review/qa/pipelines/code all null.
+  // ===== Case 16 (#344, reshaped by #702): finalize with "fields" omitted entirely
+  // and NO testsAdded rule declared (agent-core Task #333's own close: a
+  // malformed call dropped this argument and report_finalize accepted it
+  // anyway, flipping draft:false with every mined field left null). Since
+  // #702 omitting "fields" is legitimate — everything it carried is derived
+  // from the project config — but the one value with no derivation here,
+  // code.tests_added, is still REQUIRED by name, so the #333 defect stays
+  // unrepresentable: a call that told the tool nothing about tests still
+  // refuses. Mutation-proof: goes RED if validateTestsAddedRequired stops
+  // refusing an absent value.
   const finalizeFieldsOmitted = await reportFinalize.handler({
     taskIid: TASK_IID,
     mr: 7,
@@ -1456,7 +1475,7 @@ async function main() {
   });
   assertTrue(
     'finalize-fields-omitted-refused',
-    finalizeFieldsOmitted.isError === true && /mined-fields-required/.test(finalizeFieldsOmitted.content[0].text),
+    finalizeFieldsOmitted.isError === true && /code-tests-added-required/.test(finalizeFieldsOmitted.content[0].text),
     JSON.stringify(finalizeFieldsOmitted),
   );
   // The refused call must not have mutated draft/mr at all.
@@ -1534,6 +1553,11 @@ async function main() {
     JSON.stringify(finalizeOkParsed),
   );
   assertTrue(
+    'finalize-none-open-notes-empty',
+    Array.isArray(finalizeOkParsed.notes) && finalizeOkParsed.notes.length === 0,
+    JSON.stringify(finalizeOkParsed.notes),
+  );
+  assertTrue(
     'finalize-none-open-no-autoclosed-entries',
     finalizeOkParsed.report.dispatches.every((d) => d.autoClosed === undefined),
     JSON.stringify(finalizeOkParsed.report.dispatches),
@@ -1578,7 +1602,8 @@ async function main() {
   assertEq(
     'report-get-after-finalize-review-mined',
     JSON.stringify(parsedAfterFinalize.report.review),
-    JSON.stringify({ rounds: [{ round: 1, threads: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }] }),
+    // cap: 3 -- the vendored default (#702: no reworkCap declared, no caller value)
+    JSON.stringify({ rounds: [{ round: 1, threads: 0, by_severity: { blocker: 0, critical: 0, major: 0, minor: 0 } }], cap: 3 }),
   );
   assertEq('report-get-after-finalize-pipelines-mined', JSON.stringify(parsedAfterFinalize.report.pipelines), JSON.stringify([]));
   assertEq(
@@ -1727,6 +1752,26 @@ async function main() {
     JSON.stringify(conversation2),
   );
 
+  // ===== Case 9b (#676): a successful create response with no note id =====
+  // Raw text deliberately carries spacing JSON.stringify would not produce,
+  // so only a verbatim pass-through can satisfy the equality below.
+  const NO_ID_RAW = '{"commands_changes":{"subscription_event":"subscribe"},"summary":["Subscribed to notifications."]}';
+  rawNextNotePost = NO_ID_RAW;
+  const notesRequestsBefore = notesRequestLog.length;
+  const noIdRes = await commentPost.handler({ taskIid: TASK_IID, text: '/subscribe' });
+  assertTrue('comment-post-no-id-not-an-error', noIdRes.isError === false, JSON.stringify(noIdRes));
+  const noIdOut = noIdRes.isError === false ? JSON.parse(noIdRes.content[0].text) : {};
+  assertEq('comment-post-no-id-note-created-false', noIdOut.noteCreated, false);
+  assertEq('comment-post-no-id-http-status', noIdOut.statusCode, 202);
+  assertEq('comment-post-no-id-raw-body-verbatim', noIdOut.responseBody, NO_ID_RAW);
+  assertTrue('comment-post-no-id-no-note-id-key', !('noteId' in noIdOut), JSON.stringify(noIdOut));
+  assertEq(
+    'comment-post-no-id-exactly-one-request-no-readback',
+    JSON.stringify(notesRequestLog.slice(notesRequestsBefore)),
+    JSON.stringify(['POST /api/v4/projects/' + PROJECT_ID + '/issues/' + TASK_IID + '/notes']),
+  );
+  assertEq('comment-post-no-id-stored-nothing', rawNextNotePost, null);
+
   // ===== Case 14 (#321): report_finalize validates `fields` mined shapes ==
   // Cross-check against the schema FILE itself, not a restated hand list:
   // report-schema.cjs's own MINED_FIELDS export must name exactly the
@@ -1779,8 +1824,9 @@ async function main() {
     JSON.stringify(emptyFieldsRes),
   );
 
-  // (#344) fields omitted entirely (the actual #333 defect shape) is
-  // likewise refused before ever reaching the report lookup.
+  // (#344, reshaped by #702) fields omitted entirely is no longer refused for
+  // being omitted: it now reaches the report lookup, and refuses there for
+  // DUMMY_TASK_IID having no report.
   const omittedFieldsRes = await reportFinalize.handler({
     taskIid: DUMMY_TASK_IID,
     mr: null,
@@ -1788,8 +1834,8 @@ async function main() {
     followUpsText: 'no follow-ups',
   });
   assertTrue(
-    'fields-omitted-refused-before-report-lookup',
-    omittedFieldsRes.isError === true && /mined-fields-required/.test(omittedFieldsRes.content[0].text),
+    'fields-omitted-reaches-report-lookup',
+    omittedFieldsRes.isError === true && /report-not-open/.test(omittedFieldsRes.content[0].text),
     JSON.stringify(omittedFieldsRes),
   );
 
@@ -2407,7 +2453,7 @@ async function main() {
     'Documents the new `report_get` fields in adoption/v2.0.4.md.\n\n' +
     'Second paragraph: **bold** text and a colon: like this.';
   const proseFollowUpsText =
-    'Follow-up: reconcile core/task-close.md wording (tracked separately).\n\n' + 'Second line here too.';
+    'Follow-up: reconcile docs/task-report.md wording (tracked separately).\n\n' + 'Second line here too.';
 
   const finalizeProseTask = await reportFinalize.handler({
     taskIid: PROSE_TASK_IID,
@@ -2646,6 +2692,14 @@ async function main() {
   assertTrue('sweep-one-finalize-ok', sweepOneRes.isError === false, JSON.stringify(sweepOneRes));
   const sweepOneParsed = JSON.parse(sweepOneRes.content[0].text);
   assertEq('sweep-one-zeroed-seqs', JSON.stringify(sweepOneParsed.zeroedSeqs), JSON.stringify([1]));
+  // #753: the explanation of the sweep left the (length-capped) tool description and lives in the result's "notes".
+  assertTrue(
+    'sweep-one-notes-explain-the-sweep',
+    Array.isArray(sweepOneParsed.notes) && sweepOneParsed.notes.length === 1 &&
+      sweepOneParsed.notes[0].includes('seq(s) 1') && sweepOneParsed.notes[0].includes('upper bound') &&
+      sweepOneParsed.notes[0].includes('finalizeUpperBound') && sweepOneParsed.notes[0].includes('never billed'),
+    JSON.stringify(sweepOneParsed.notes),
+  );
   const sweepOneEntry = sweepOneParsed.report.dispatches.find((d) => d.seq === 1);
   // #558: "ended" is now THIS call's own clock (an upper bound), never
   // equal to "started" — checked as a real, recent timestamp instead.

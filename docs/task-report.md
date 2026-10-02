@@ -1,14 +1,21 @@
-# Task-Close Procedure & Execution Report
+# Execution Report — Schema & Data Principles
 
-Portable, cross-stack procedure for closing a Task and minting its structured execution report.
-Every consumer of this stack observes the same reporting schema and mined-data mechanics; this file
-exists so the schema and rationale are not re-defined per project.
+Tool documentation for whoever changes or audits the execution-report tools (`report_open`,
+`report_append_dispatch`, `report_patch_dispatch`, `report_finalize`, the `report_correct_*` family,
+`report_get`, `item_close`): the `kekrop-task-report/1` schema in prose and the data principles behind it.
+It is not read by the Architect who closes a Task. The close itself is carried by the tools: the order of
+the steps is named in the result of each (`report_finalize` names `item_close`; `item_close` names the
+cleanup script), the two judgment answers are written under the parameter descriptions of
+`report_finalize`, and the values that used to be typed by hand (merge request, rework caps,
+`code.tests_added`) are derived from the project's config — see `docs/mcp-gitlab.md`, "Close-time
+configuration and derivations". The last section here records where each block of the former close
+procedure went.
 
-Project facts (tracker host, project ids, label ids, severity thread-tag wiring) never belong here
-— they live in each consumer's own `project_patterns.md` (for role-specific bindings, e.g., the
-Reviewer and QA thread-tag severity conventions), in `.claude/project_params.md` (for the tracker's
-coordinates and label vocabulary) and in `.claude/workflow.md` §2/§3 (for the taxonomy and status
-lifecycle themselves). Everything below is true regardless of which project you are working in.
+Project facts (tracker host, project ids, label ids, severity thread-tag wiring) never belong in the
+tools' text — they live in each consumer's own `project_patterns.md` (for role-specific bindings, e.g.,
+the Reviewer and QA thread-tag severity conventions), in `.claude/project_params.md` (for the tracker's
+coordinates and label vocabulary), in the project's config file (`.claude/mcp-gitlab-config.json`) and in
+`.claude/workflow.md` §2/§3 (for the taxonomy and status lifecycle themselves).
 
 ## Overview
 
@@ -189,8 +196,8 @@ unconditionally — a caller reads `legacyAnswersUnrecoverable` rather than havi
 distinction from the raw note body.
 
 **`adoptionEntryText`/`followUpsText` — ordinary fields, not a surrounding prose paragraph.**
-Both are `null`/absent until `report_finalize` runs (it requires both, non-empty, every time — see the Adoption-Entry / Follow-Ups Recording sections
-below), then persist as plain strings inside this same fence, escaped exactly like any other string
+Both are `null`/absent until `report_finalize` runs (it requires both, non-empty, every time — the rule for each answer is written into that parameter's own
+description in `report_finalize`), then persist as plain strings inside this same fence, escaped exactly like any other string
 value here. `report_finalize` still renders a matching prose paragraph beside the fence too, but that
 rendering is write-only, for a human skimming the comment — nothing ever parses it back out again; a
 consumer reads the two answers back from these two fields alone. This replaced an earlier design that
@@ -203,8 +210,7 @@ proven mathematically indistinguishable from a different, legitimate report (see
 and correctly write no code at all — see `docs/decisions/task-close.md`'s "Schema Core" section for the
 motivating case. `code.commits: 0` on its own reads identically to a
 mid-cycle milestone assignment that simply never shipped — a mistake the reconciliation guard
-(`tooling/milestone-reconcile.sh`, this file's own "Per-Project Parameters" pointer to
-`core/workflow.md` §12 step 8) exists to catch. `outcome` is what tells the two apart, **mechanically**,
+(`tooling/milestone-reconcile.sh`, the release plan's milestone-reconciled step) exists to catch. `outcome` is what tells the two apart, **mechanically**,
 from the Task's own finalized report — never a label (an `absorbed` outcome carries the absorbing
 Task's own iid, and a label per iid is not an option) and never a status (this project's own status
 family is single-valued, states a pipeline POSITION rather than an end REASON, and — where the project
@@ -277,6 +283,23 @@ the fuller account. A report finalized BEFORE this field existed may still carry
 (`autoClosed: true`, `ended === started`, no `finalizeUpperBound` at all) — existing reports are never
 rewritten, this is a going-forward change only. A mining consumer excludes any entry carrying this flag
 from duration statistics, exactly as it already excluded the old zero-length shape.
+
+**`dispatches[]` entry `mergeOnly` and `capOverride` (rework cap).** Both additive and optional, present-only
+shapes like `autoClosed` above; a report written before them carries neither and changes meaning in nothing.
+The dispatch tools count the Task's recorded rework rounds and refuse one beyond the project's cap
+(`tools/lib/rework-cap.cjs`, whose header is the full rule). A *counted round* is a `kind: "rework"` entry
+whose role is not `reviewer`/`qa` (a re-verification entry is the loop's other half, never a round) and which
+is not `mergeOnly`; it joins the loop of the verifier that most recently precedes it (`reviewer` -> `review`,
+`qa` -> `qa`, none -> `pipeline`, on the `review` cap) and is counted against its own `role` within that loop:
+the cap is checked per (loop, implementer role), so a Tech-Writer's rounds never spend the Coder's budget (same
+cap value for each role; a single-implementer Task counts as before). **`mergeOnly: true`** — accepted only together with
+`kind: "rework"` — marks a round that only merged the default branch into the Task branch (a resumed
+session); it is recorded and timed like any other and never consumes the cap. The `kind` enum is not
+widened. **`capOverride`** is server-built, never caller input: it appears on the one entry a caller let
+through beyond the cap with `overrideCap {answerNoteId, grantRounds?}`, naming the park-answer comment
+(`park_answer`; a missing comment or one that is not a park answer is refused), how many beyond-cap rounds
+that answer authorises in total (default 1), the loop, the implementer role, that role's counted rounds before it and the cap in force. A
+fix the Architect makes itself, with no dispatch, leaves no entry and is not seen by the tools.
 
 **`dispatches[]` entry `closeDelayed`.** Additive and optional, the same shape as `autoClosed` above —
 absent on every entry whose close was never delayed. A late close inflates the honestly server-stamped
@@ -397,9 +420,16 @@ once the escalation is resolved and the round moves on) already posted `add_spen
 signal's own candidate list cannot tell that shape apart from the genuinely un-billed one (a dispatch that
 died before ever signalling at all) by the marker alone — both read as "closed, unmarked". The fix: before
 billing an already-CLOSED candidate, check the Task's own label-event history for a prior end-of-dispatch
-signal from this same role landing inside that window's own span, and leave the window **unconfirmed**
-— never billed — when one is found, or when that history cannot be read at all. Only a window with
-no such signal in its own history is genuinely safe to bill. This reconciliation runs in exactly this one
+signal from this same role landing at or after that window's own recorded start — with no upper bound,
+because a role's signal bills every unmarked window of its own role that exists when it lands, so the
+signal that billed a window can arrive after the window has already closed, and a test bounded by the
+window's own span would miss it and bill the window a second time — and leave the window
+**unconfirmed** — never billed — when one is found, or when that history cannot be read at all. The
+evidence is scoped to the window's own role (another role's signal never billed it); a signal whose
+actor is unknown, or a role with no configured identity, counts as evidence for every role, and where
+every role shares one account the scoping degrades to "any signal", leaving a dead window unconfirmed
+rather than risking a double bill. Only a window with no such signal in its own history is genuinely
+safe to bill. This reconciliation runs in exactly this one
 shape wherever a CLOSED, unmarked candidate is about to be billed — the role's own end-of-dispatch signal
 applies it to its own backfill candidates; the fallback below applies the identical technique a second
 time, independently, for windows that never reach a role-side signal at all before the Task closes. **A
@@ -435,8 +465,9 @@ ever act on a given handoff — the process making that decision can die, or a T
 close without an intervening acceptance step at all — so a CLOSED window can reach the Task's own close
 still unmarked either way: genuinely never billed by any identity, or billed by its own role with the
 confirmation step simply never having run. These two are told apart, not guessed at, at close time, the
-same way and for the same reason as above: a window whose own label-event history shows the role's
-end-of-dispatch signal already landed inside that window's own span is left **unconfirmed** — its time
+same way and for the same reason as above: a window whose own label-event history shows that role's
+end-of-dispatch signal (a question or a done signal) already landed at or after the window's own start —
+the same role-scoped, upper-unbounded test as above — is left **unconfirmed** — its time
 stays honestly unwritten rather than risking a second `add_spent_time` call for a window already billed —
 while a window with no such signal at all is genuinely a confirmed dead end, and is written, under the
 CLOSING identity's own credential, as a marked fallback: the timelog's own human-readable text says
@@ -451,10 +482,18 @@ result — a stated, accepted trade, not an oversight — while the Task's own T
 correct either way; the real executing role is never lost, it stays on the entry itself. Never guessing
 when neither shape above can be established with confidence is the same direction this whole mechanism
 already takes: an honest gap is preferred over a risked double count. **What "time spent" measures either
-way is wall-clock, not effort:** every figure this marker ever records is a dispatch window's own
-`started`..`ended` span — queue time and any parked interval included, never only the time actually spent
-working — so a project reading GitLab's own time-tracking totals off a Task should record that definition
-somewhere a tracker reader meets it, not only where a reader of this code would.
+way is wall-clock, not effort — for a window closed on time:** every figure this marker ever records is a
+dispatch window's own `started`..`ended` span — queue time and any parked interval included, never only
+the time actually spent working — so a project reading GitLab's own time-tracking totals off a Task should
+record that definition somewhere a tracker reader meets it, not only where a reader of this code would.
+**A window closed late is never billed at that span at all.** A window marked as closed late (the
+close-delayed marker, any cause) or auto-closed (stamped by the server at a round boundary or at finalize,
+not by the work stopping) has an `ended` that records when something finally noticed, not when the work
+stopped; billing it would book the delay as work. Both the role-side signal and the close-time fallback
+skip such a window, naming it in their own result as late-closed with the reason, and writing nothing — no
+measured active-duration source exists to bill instead, so skipping is chosen over guessing a shorter
+span. This also narrows what the close-time fallback can recover: a round-boundary auto-close is no longer
+a candidate, leaving a window closed by an explicit, undelayed close whose role never signalled.
 
 ## Data Principles
 
@@ -502,8 +541,11 @@ is either **mined at close** or **recorded live**, never both, and never guessed
     refusal, never a silently missing key, because "nobody counted" is no longer a representable
     state — the caller counts the test methods the diff adds and passes that number, or passes `0` when
     the project has none. **Which counting rule to apply is a per-project fact, never a portable one** —
-    each consumer records its own rule in its own `project_patterns.md` (agent-core's own rule, always
-    `0`, lives in `.claude/skills/architect/project_patterns.md`). `report_correct_mined_fields` remains
+    a project declares its own in its machine-readable config
+    (`testsAdded`: a fixed number, or a pattern counted over the merge request's added diff lines — `docs/mcp-gitlab.md`,
+    "Close-time configuration and derivations"), and `report_finalize` then derives the value itself, authoritative over
+    a caller's; a project that declares nothing keeps passing the number by hand (agent-core's own declaration is
+    `{"fixed": 0}`). `report_correct_mined_fields` remains
     the path for fixing an already-finalized report's `tests_added` after the fact — this stays
     unchanged.
   * Task's `resource_label_events` (status-change timestamps) → `route`, `stage_seconds` and
@@ -775,8 +817,8 @@ is either **mined at close** or **recorded live**, never both, and never guessed
   entirely undeclared. This is the accepted cost of leaving the status graph unchanged (no
   `status::impl -> status::impl` self-edge — GitLab emits no `resource_label_event` for a label added
   again onto an item that already carries it, so a self-edge round would be invisible to every miner that
-  reads `route` from the event feed — and no round modelled as a separate entity, which would change a
-  vendored transition table every consumer, not only this one, would then carry): smaller than what it
+  reads `route` from the event feed — and no round modelled as a separate entity, which would change the
+  status graph every consumer, not only this one, would then carry): smaller than what it
   buys — an empty `dispatches[]` and an unclosed window both become impossible — but real, and never to
   be described as closed.
 
@@ -887,7 +929,7 @@ the only writer.
   because a mined value is a recomputable COMPUTATION over tracker history — the reasoning laid out in
   the bullet above. That reasoning does not carry over to these two fields at all: neither is computed
   from tracker history, both are AUTHORED PROSE the Architect writes at close time (see the
-  Adoption-Entry Recording and Follow-Ups Recording sections below), from knowledge — the Coder's
+  parameter descriptions of `report_finalize` for the rule of each), from knowledge — the Coder's
   summary, the MR description, the Reviewer's own threads — that still exists after the fact.
   Correcting one is not re-running a computation, it is rewriting a sentence: a different kind of fact,
   correctable for a different reason. The permanence argument that keeps `dispatches[]`'s
@@ -903,263 +945,22 @@ the only writer.
   This tool, too, applies only to an already-finalized report — a report still open has both answers
   supplied fresh by `report_finalize` itself.
 
-* **The close does NOT trigger any dashboard rebuild.** Posting the finalized report is the last step
-  of the close. Dashboard and reporting tooling mine the reports on their own schedule/trigger,
-  independently of this procedure.
+* **The close tools trigger no dashboard rebuild.** Posting the finalized report is not followed by any
+  tool-side step. Dashboard and reporting tooling mine the reports on their own schedule/trigger. A
+  project that does want a step after finalize or after the close declares it under `closeSteps` in its
+  config, and the result of `report_finalize` / `item_close` then names it after the tool's own next step.
 
-## Adoption-Entry Recording (Part of Every Task Close)
+## Where the former close procedure went
 
-Where a project keeps a per-release adoption-notes channel (`workflow.md` §12's adoption-notes-assembly
-bullet — one file per release naming what that release asks a consumer to decide, distinct from the prose
-release notes; a project that keeps no such channel has nothing to record here and skips this section
-silently, same as a project with no version file skips a checklist step it does not need), closing a Task
-asks one more question before the JSON report is finalized: **did this Task introduce a consumer-facing
-knob** — a value to set, a hook to fill in, a default that changed under a consumer, i.e. does a consumer
-now face a choice they did not face before, or a default that changed under them? The answer, either way,
-is recorded in the closing comment itself — as an ordinary field (`adoptionEntryText`) INSIDE the JSON
-fence, exactly like every other report field, never a surrounding prose paragraph parsed back out of the
-comment — **because this is where the knowledge actually exists**: the release checklist's
-adoption-notes-assembly bullet (`workflow.md` §12) later **collects** this answer across every Task closed
-by the time the release branch's own pipeline goes green, it never re-derives it from a
-diff or a tracker title — collection, not archaeology, is only possible if the answer is already written
-down here, at the one moment someone actually knows it. **A consumer that vendors the `tooling` layer
-reads this recorded answer back through `report_get`'s own `adoptionEntryText` field** (see
-`docs/decisions/task-close.md`'s "Adoption-Entry Recording" section for the two-step history behind how
-this became genuinely readable back at all). `report_get`
-returns the answer unconditionally, `null` before the report is finalized. A consumer that closes Tasks
-by some other means keeps the same guarantee by whatever mechanism records and re-reads that same
-comment — the requirement is that a recorded answer be genuinely readable back, not merely written once.
-A report already written the old way (the answer as a prose paragraph, absent from the fence) predates
-this field's own move inside the JSON fence and belongs to this project's own report history from
-before that change — `scripts/` has never been vendored to any consumer, so migrating such a report
-was always a one-off procedure run once, directly against this project's own already-existing reports,
-never a capability a consumer had or needs. The small legacy shape that migration genuinely could not
-recover is marked `legacyAnswersUnrecoverable: true` rather than left silently unmigrated — see this
-section's own `legacyAnswersUnrecoverable` entry above.
+The close procedure used to be a document the Architect read at every close. Each block now lives where
+it is used:
 
-* **If yes,** the closing comment carries the entry text itself, already in the project's own fixed shape
-  for such entries (typically: what appeared / who it concerns / what to decide / what happens if it is
-  ignored) — drafted from whatever already documents the knob (the Coder's summary, the MR description,
-  the Reviewer's approval thread), not invented fresh from a stale diff at release time, and not left as a
-  title for the release step to expand later. **Where "what to decide" is only actionable by running
-  something, that field carries the command itself, verbatim and ready to run — never a description of
-  it** (the same requirement `workflow.md` §12's adoption-notes-assembly bullet states for the release
-  step's own collected entries): a field that says a new capability is available and leaves the reader to
-  reconstruct the invocation has not been written, it has been announced.
-* **If no,** the closing comment states so explicitly, in one line, with the reason (e.g. "no adoption
-  entry: internal refactor, no consumer-facing knob introduced"). An omitted line reads as "not checked",
-  not as "not needed" — the negative answer is written down exactly like the positive one, or the release
-  step cannot tell a deliberate "none" from a skipped check.
-* A Task with no merged MR — a pure tracker chore — carries neither line: the same rule as the milestone
-  assignment it also skips (`workflow.md` §12), since nothing shipped for a consumer to face a choice
-  about.
-
-This is a **separate artifact from the JSON schema above by design, not an omission from it**: the schema
-is mined mechanically and holds only raw counts and per-event records (Data Principles, above); an
-adoption entry is authored prose, and the schema's raw-first principle does not apply to it — the same
-distinction the release checklist draws between the two artifacts it produces (`workflow.md` §12): release
-notes are prose for a reader about what changed, an adoption entry is a decision a consumer must make.
-
-## Follow-Ups Recording (Part of Every Task Close)
-
-Closing a Task, the Architect records the loose ends the Task produced during its run — every item
-created directly, mid-run, via `workflow.md` §7's fork (a child Task parented to the source Task's own
-Issue, a `follow-up` Task, or a new Issue — see that section for which of the three a given loose end
-takes) and naming this Task as their origin. The answer, either way, is
-recorded in the closing comment itself — as an ordinary field (`followUpsText`) INSIDE the JSON fence,
-next to the adoption-entry field above (see that section's own account of why) — the same
-reasoning applies verbatim: the knowledge belongs to the Task that hit the loose end, and the run-end
-collection (`workflow.md` §11) or a later release pass only **collects** what is written down here, it
-never re-derives a follow-up list from a diff or the tracker's creation log. **A consumer that vendors
-the `tooling` layer reads it back the same way the adoption-entry answer above is** — through
-`report_get`'s own `followUpsText` field, `null` before the report is finalized.
-
-* **If at least one loose end was created,** the closing comment lists each by iid, a one-line subject,
-  and which of the three §7 shapes it took (child Task, `follow-up` Task, or new Issue).
-* **If none was created,** the closing comment states so explicitly, in one line (e.g. "no follow-ups").
-  An omitted line reads as "not checked", not as "none created" — the negative answer is written down
-  exactly like the positive one, the same explicit-none rule the adoption-entry answer above already
-  follows, or a later collection pass cannot tell a deliberate "none" from a skipped check.
-* A Task with no dispatched execution role — a pure tracker chore closed by the Architect alone — carries
-  no line either way: there was no run in which a loose end could have surfaced.
-
-## Worktree Cleanup (Part of Every Task Close)
-
-The local worktree half of branch cleanup (`.claude/workflow.md` §4: remove the worktree first, then
-`git branch -d`, never `-D`, with `git fetch --prune` first where a stale remote-tracking ref blocks
-the delete) needs an **object to act on** — and neither the Task's branch name nor a path recorded at
-dispatch is a reliable one. A harness that materializes a worktree under `isolation: "worktree"` may
-check it out on a placeholder branch of its own naming, never the Task branch itself, when the Task
-branch is already held by another worktree (`field-notes.md` §7) — so a Task's own worktree cannot be
-located by branch name at all — and its path is not knowable at the moment the dispatch call is made,
-so recording it then is not available either.
-
-**Identification needs THREE properties, all holding together — never two, and the first is not
-observable from git at all:**
-
-1. **The worktree's own sub-session is confirmed finished** — known only to the session actually
-   closing the Task, from the Task's own tracker state (`handoff::done` observed, its work already
-   pushed) and the Architect's own certainty that this worktree is not about to be reused for a rework
-   round in place (`field-notes.md` §7). **This is the primary gate, never a caveat bolted onto the
-   two git properties below.** A worktree whose sub-session has simply not committed anything YET
-   satisfies both of those trivially: its HEAD is the default branch's own tip as of worktree creation
-   (an ancestor by construction) and its tree is clean until the agent starts writing. Measured, not
-   hypothetical: closing one Task, two still-running Coder worktrees dispatched for two other,
-   unrelated Tasks both sat at a HEAD that became an ancestor of `master` the instant that Task's own
-   merge landed, tree still clean — both satisfied properties 2 and 3 below while their sub-sessions
-   were actively working. Only a missing property-1 confirmation stops that removal; nothing in
-   properties 2/3 alone does.
-   **Do not substitute a mechanical proxy for this knowledge.** `git worktree list --porcelain` marks a
-   live harness worktree `locked <reason>` (`field-notes.md` §7) — but this was checked empirically,
-   against a live dispatched worktree, rather than assumed from harness documentation, and it does
-   **not** reliably track sub-session liveness: a Task's own worktree, genuinely still open with no `handoff::done` yet, was
-   observed carrying no `locked` annotation at all, and the `pid` a `locked` reason records was the
-   SAME across two distinct concurrently-dispatched worktrees, not a per-sub-session value. `locked`'s
-   absence must therefore never be read as "safe to remove" — property 1 stays a fact only the closing
-   session itself holds, not a `git worktree list` field.
-2. its HEAD commit is already an ancestor of the default branch (its work has landed) —
-   `git merge-base --is-ancestor <worktree HEAD> <default branch>` exiting 0, with the HEAD taken from
-   `git worktree list --porcelain`'s own HEAD field; and
-3. its own working tree is clean (`git status --porcelain`, run inside it, reports nothing).
-
-Properties 2 and 3 are observable from git alone and independent of whatever the harness happened to
-name the worktree or its branch — but on their own they identify a worktree that COULD be the one
-already confirmed finished under property 1, never a substitute for confirming it.
-
-* **Never `--force`, and never remove a worktree that does not meet ALL THREE properties.** A worktree
-  whose sub-session is not confirmed finished, whose HEAD has not landed on the default branch, or that
-  carries uncommitted changes, is **left in place** and reported by path — it may hold unrecovered or
-  still-in-progress work. `git worktree remove` already refuses uncommitted changes on its own; this
-  rule never papers over that refusal by forcing it.
-* **A worktree meeting ALL THREE properties can still refuse removal — `locked`, inherited from the
-  harness, is a reachable state on its own and is handled the same way as any other refusal: still no
-  `--force`.** Measured, not hypothetical: at a separate, already-closed Task's own worktree cleanup,
-  its worktree was clean, HEAD `256bbf4` an ancestor of `master`, and its Coder sub-session had already
-  returned and the Task was closed — every property held — yet `git worktree remove` refused outright:
-  `fatal: cannot remove a locked working tree, lock reason: claude agent agent-a0e284a0941cd1dc8 (pid
-  27032)`. Leave it in place and report it
-  by path exactly as for any other unremovable worktree, with a note that the lock is the harness's own
-  bookkeeping rather than a sign of unfinished work — and that the harness has been observed removing
-  such worktrees itself with no further action needed (both Reviewer worktrees from this same run
-  vanished on their own).
-* **The removal order itself is unchanged** — `.claude/workflow.md` §4 already states it in full;
-  follow it as written, including the `git fetch --prune` step where a stale remote-tracking ref blocks
-  the delete.
-* **Verifiable, not aspirational.** After the Task closes, the Architect re-reads `git worktree list`
-  and confirms it names no linked worktree meeting ALL THREE properties (2 and 3, AND ALSO confirmed
-  finished under property 1) — the worktree that should have been removed and was not — and reports
-  that check as part of the close, not merely performs the removal once and assumes it stuck. **This is
-  a direct generalisation of the original two-property check, never its inversion:** a worktree meeting
-  properties 2 and 3 while property 1 is NOT yet confirmed is exactly the legitimate case this Task
-  protects (a genuinely concurrent Task's own worktree, landed and clean but not yet finished) and MUST
-  remain unreported by this check — reporting it would fail every ordinary parallel dispatch and would,
-  in effect, re-impose the unsafe two-property rule this Task withdraws. **A worktree already identified
-  and reported under the `locked` bullet above is not a failure of this check** — it met all three
-  properties and was already handled there; this step asks for nothing beyond the same by-path report
-  that bullet already prescribes, not a second, alarmed one.
-* **No standalone sweep.** This check and the removal it may trigger are the Architect's own step, at
-  the point a Task actually closes — never a background sweep script polling `git worktree list` on its
-  own schedule. Property 1 is exactly why: only the session actually closing a Task knows a given
-  worktree's sub-session is truly done and not about to be reused for a rework round in place
-  (`field-notes.md` §7); a background sweep would have to reinvent that same check — and no mechanical
-  `git worktree list` field stands in for it, `locked` included (property 1 above) — or risk removing a
-  worktree still in use. Nothing under `tooling/` is added for this.
-
-## Blocked-Label Sweep (Part of Every Task Close)
-
-Closing a Task, the Architect audits `blocked` in **both directions**, each its own single global
-query — neither walk follows a link graph, and neither depends on remembering which item to start the
-walk from:
-
-* **Stuck-label skew.** Query every **open** item carrying the `blocked` label (exact query per the
-  consumer's `.claude/project_params.md` label vocabulary, e.g., `state=opened&labels=blocked`) and
-  re-read each one's `depends-on:` field in the description; remove `blocked` from an item only where
-  **every** referenced **bare iid** is now closed **and** the item names **no opaque reference**
-  (`.claude/workflow.md` §7). The sweep never removes the label on account of an opaque reference — it
-  cannot know whether that upstream has actually shipped, and guessing would silently mark a live
-  cross-project dependency resolved.
-* **Missing-label skew.** Query every **open** item with no label filter — a label-scoped query cannot
-  see this skew by construction — and read its `depends-on:` field; where at least one referenced
-  **bare iid** is still open and the item does not already carry `blocked`, add the label (§3, §7 of
-  `.claude/workflow.md`). This is the skew a stuck-label-only sweep leaves invisible: an item whose
-  `blocked` was never applied at creation has no label for a label-scoped query to find. **Consider only
-  bare iids here.** TRAP: an open item that names an opaque reference and carries no `blocked` label is
-  **not** a skew — it is the Architect having cleared it deliberately (`.claude/workflow.md` §3's
-  hand-clear). A sweep that re-added the label there would undo that manual clear on every subsequent
-  Task close, which is the same class of silent erasure this Task exists to remove, only mirrored.
-
-This traversal is **link-discipline-independent and self-auditing on the bare-iid half of both skews**:
-an open item still carrying `blocked` whose bare-iid dependencies are all closed and which names no
-opaque reference, or an open item with a live bare-iid dependency and no `blocked` label, is by
-definition a procedure violation, not a lookup miss. The global-query form removes the dependence on
-remembering to start the walk from the right node, in either direction. **The opaque half is not covered
-by this general invariant:** an open item that names an opaque reference and carries no `blocked` label
-is never itself a procedure violation by this sentence's logic — whether it is a genuine skew or the
-Architect's deliberate hand-clear is exactly what the Missing-label skew's TRAP paragraph above already
-distinguishes, not something this closing sentence re-derives.
-
-## Parent-Issue Closure Sweep (Part of Every Task Close)
-
-Closing a Task means checking whether it was its parent Issue's **last open child** and, if so, closing
-that Issue too — through the same coupled classifier transition described below.
-
-**This DETECTION is mechanized, not a step performed from memory.** A consumer that vendors the
-`tooling` layer gets it built into `item_close` itself: closing a Task through that tool reads the
-parent's remaining children and acts on the three outcomes below in the same request, with no separate
-step for the Architect to remember to run afterward. A consumer that closes Tasks by some other means
-performs the same check by hand, at the same point in the procedure, following the same three rules.
-
-* **Children are enumerated via the hierarchy widget, never REST `issues/<iid>/links`** — the REST
-  link endpoint returns only `RELATED` links, never hierarchy children.
-* **A Task with no parent means this step does nothing — silently.** That is the ordinary outcome for
-  most Task closes, and it must stay silent: a line stating "checked, no parent" on every single close
-  would be exactly the kind of noise nobody reads, trained to be ignored the same way any other
-  always-fires notice is.
-* **A parent that still has open children left is checked and reported, not passed over in total
-  silence.** Nothing is done to the parent, but the close report (or the tool's own result, where the
-  detection is mechanized) names what is still open — a checked-and-clean fact is worth stating exactly
-  because the alternative, a step that silently does nothing whether it ran or not, is what let this
-  sweep go missing unnoticed in the first place.
-* **Where the parent DOES close, that closure is reported explicitly, never folded silently into the
-  Task's own closure.** Closing an Issue is an event, not a side effect of closing one of its Tasks —
-  and the closing report (or the tool's own result) states it as its own fact.
-* **The label mutation is the same coupled remove+advance `.claude/workflow.md` §3's Task handoff
-  mechanic already prescribes for a status-family transition**, applied to the Issue's `issue::*`
-  family instead of a Task's `status::*` family: one call naming both a `remove_labels` value that is
-  the Issue's prior `issue::*` classifier and an `add_labels` value of `issue::resolved`. **This is not
-  the additive-only rule getting in the way:** that rule (`.claude/workflow.md` §3) forbids a full-set
-  `labels=` replacement, which silently clobbers every other label already on the item — it does not
-  forbid an explicit `remove_labels` naming exactly the classifier being superseded, which is exactly
-  what a status-family transition needs. Adding `issue::resolved` without removing the Issue's prior
-  `issue::backlog` / `issue::planned` leaves the Issue carrying two `issue::*` labels at once — the
-  "exactly one `issue::*` per Issue" structural rule violated one Issue at a time. A consumer whose
-  `item_close` performs the detection reuses the SAME coupled transition its own direct Issue-close arm
-  already implements, rather than a second implementation of the same call.
-
-This sweep runs on **every** Task close, regardless of which gate closed it (`/close` or `/turnkey`) or
-which argument shape that gate was given — it is a step of the close procedure itself, not a behaviour
-owned by any one gate or mode. A gate's own file states only that it authorizes this consequence; the
-mechanics live here, once.
-
-## Per-Project Parameters
-
-The following are defined in each consumer's own documentation, not here:
-
-* **Tracker project ID and host** — the GitLab instance and project where Tasks live
-  (`.claude/project_params.md`).
-* **Severity thread-tag wiring** — which of the canonical `[Severity: Blocker | Critical | Major |
-  Minor]` and bare `[Blocker]` / `[Critical]` / `[Major]` / `[Minor]` (optionally `[bug]`-prefixed for
-  QA) forms a project's roles actually emit in MR discussion threads. A consumer pins the form its
-  roles write, but mining accepts either shape — the binding narrows what is written, it does not
-  define what is accepted. Pinned in the Reviewer and QA `project_patterns.md` respectively.
-* **Route and status taxonomy** — the ordered stages a Task traverses (`status::*` labels, allowed
-  transitions), documented in `.claude/workflow.md` §3 plus any deviation in
-  `.claude/workflow_overrides.md`.
-* **Dashboard and reporting specifics** — whether a separate dashboard rebuild step exists, where
-  reports are rendered, and any delta from this portable procedure (e.g., additional fields mined
-  for that project's own reporting needs).
-
-The portable procedure assumes a dispatcher (orchestrating Architect session) that tracks dispatch
-moments and creates/updates the draft report comment live; a consumer that deviates from this (e.g.,
-a manual-only workflow) records the delta and any gaps as `null` fields in the report per the
-zero-hallucination principle.
+| Former block | Now |
+|---|---|
+| Overview, Schema Core, Data Principles | this file |
+| Adoption-Entry Recording | the `adoptionEntryText` parameter description of `report_finalize` |
+| Follow-Ups Recording | the `followUpsText` / `followUps` parameter descriptions of `report_finalize` |
+| Worktree Cleanup | `tooling/task-cleanup.sh` (its header) and the `nextSteps` of `item_close` |
+| Blocked Label at Close | `item_close` (it clears `blocked` on the dependents the close unblocks and reports what it cleared and kept) |
+| Parent-Issue Closure Sweep | `item_close` (it closes the parent Issue when the Task was the last open child and reports it) |
+| Per-Project Parameters | the project's config: `reworkCap`, `testsAdded`, `closeSteps`; severity thread-tag bindings stay in the Reviewer and QA `project_patterns.md` |

@@ -2,7 +2,7 @@
 /*
  * scripts/check-script-api-facts-drift.cjs — Task #439: a mechanical check
  * that every script reaching the GitLab API on its own (never through the
- * MCP server, `docs/mcp-gitlab.md`) is DECLARED, in `.claude/project_params.md`'s
+ * MCP server, `docs/mcp-gitlab.md`) is DECLARED, in `docs/script-api.md`'s
  * own `script-api-facts` fenced block, and that the declaration has not
  * drifted from what the file itself now says. Modeled directly on
  * `scripts/check-ci-params-drift.cjs` (the `ci-job-facts` block, DECLARED
@@ -23,7 +23,7 @@
  * point").
  *
  * THE DECLARATION MODEL: FIELDS, NEVER PROSE — NO FALLBACK, mirroring
- * check-ci-params-drift.cjs exactly. `.claude/project_params.md` carries
+ * check-ci-params-drift.cjs exactly. `docs/script-api.md` carries
  * exactly one fenced block, opened with the literal fence line
  * ```script-api-facts
  * and closed with a bare ``` — containing a JSON array, one object per
@@ -257,7 +257,7 @@
  *
  * Usage:
  *   node scripts/check-script-api-facts-drift.cjs
- *     [--project-params <path>]  default: .claude/project_params.md under cwd
+ *     [--script-api <path>]  default: docs/script-api.md under cwd
  *     [--repo-root <path>]       default: cwd
  *   Run from the repository root with no flags for the real check the
  *   check-script-api-facts-drift CI job runs. The flags exist so
@@ -720,7 +720,7 @@ function detectApiReaching(fileTexts, repoRoot) {
 }
 
 /* ---------------------------------------------------------------------- *
- * project_params.md §4 extraction — the "script-api-facts" fenced block
+ * script-api.md extraction — the "script-api-facts" fenced block
  * ONLY, same fence-parsing shape as check-ci-params-drift.cjs's own
  * parseManifest().
  * ---------------------------------------------------------------------- */
@@ -740,7 +740,7 @@ function parseManifest(rawText) {
     if (lines[i].trim() === FENCE_OPEN) openIdx.push(i);
   }
   if (openIdx.length === 0) {
-    return { ok: false, fatal: `no ${FENCE_OPEN} block found in project_params.md` };
+    return { ok: false, fatal: `no ${FENCE_OPEN} block found in script-api.md` };
   }
   if (openIdx.length > 1) {
     return { ok: false, fatal: `${openIdx.length} ${FENCE_OPEN} blocks found — exactly one is required` };
@@ -943,12 +943,12 @@ function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage();
 
-  let projectParamsPath = path.join(process.cwd(), '.claude', 'project_params.md');
+  let scriptApiPath = path.join(process.cwd(), 'docs', 'script-api.md');
   let repoRoot = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--project-params') {
-      projectParamsPath = argv[++i];
+    if (argv[i] === '--script-api') {
+      scriptApiPath = argv[++i];
     } else if (argv[i] === '--repo-root') {
       repoRoot = argv[++i];
     } else {
@@ -957,12 +957,12 @@ function main() {
     }
   }
 
-  if (!fs.existsSync(projectParamsPath)) {
-    process.stderr.write(`ERROR: project_params.md not found at ${projectParamsPath}\n`);
+  if (!fs.existsSync(scriptApiPath)) {
+    process.stderr.write(`ERROR: script-api.md not found at ${scriptApiPath}\n`);
     process.exit(2);
   }
 
-  const manifest = parseManifest(fs.readFileSync(projectParamsPath, 'utf8'));
+  const manifest = parseManifest(fs.readFileSync(scriptApiPath, 'utf8'));
   if (!manifest.ok) {
     process.stderr.write(`ERROR: ${manifest.fatal}\n`);
     process.exit(2);

@@ -122,7 +122,7 @@ directly: tasks 4, 5, 6, 14, 16, 24, 32, 34, 36, 37, 38, 39, 53-63, 77, 80-83, 9
 independently corroborated — see S2's own caveat before treating it as settled.** **This is one bulk
 write event**, roughly 6.5 hours before the `kekrop-task-report/1` schema was ever committed (`2241b1c`,
 author date `2026-08-22T21:54:17Z`) — every report it touched was necessarily written against **no
-schema at all**, since none existed yet. The illustrative "Schema Core" in `core/task-close.md` itself
+schema at all**, since none existed yet. The illustrative "Schema Core" in `docs/task-report.md` itself
 carried a matching bug at that exact moment: it showed `"model": "sonnet"` (a bare string) until
 `d02d3ff` (same rollout, `2026-08-22T22:31:26Z`) corrected it to `{"family": "sonnet", "id": "..."}` —
 consistent with whatever process performed this bulk write following the *same* pre-correction

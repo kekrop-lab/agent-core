@@ -57,12 +57,12 @@
  *   as a Follow-up rather than closed here: building one is outside this
  *   Task's own scope, which is documenting the existing failure honestly,
  *   not adding new tool surface.)
- *   DETECTION on the `recordedFromChat: true` path specifically: `workflow.md`
- *   §11's session-start awareness pass ordinarily leans on "the parked
+ *   DETECTION on the `recordedFromChat: true` path specifically: the
+ *   `parked-tasks.cjs` SessionStart hook ordinarily leans on "the parked
  *   Task's newest comment is from a non-agent author" to catch a forgotten
  *   label even without this tool's help — but that check is worthless here,
  *   because a chat-transcribed answer's note is authored by the Architect's
- *   own agent identity, never the user's. The pass instead has to look for
+ *   own agent identity, never the user's. The hook therefore also looks for
  *   its OWN schema: a Task's newest comment parses as a `kekrop-task-park/1`
  *   answer (any author) while `handoff::answered` is absent — that pattern
  *   is this failure's actual signature, independent of who posted the note.
@@ -124,6 +124,8 @@ const HANDOFF_ANSWERED = 'handoff::answered';
 module.exports = {
   name: 'park_answer',
   description:
+    'Record a chat answer here BEFORE acting on it in any way — the tracker, not the transcript, is the ' +
+    'source of truth. ' +
     'Posts the kekrop-task-park/1 answer comment on a Task, then adds handoff::answered — the direction signal ' +
     'read against status::awaiting-answer, modelled on handoff::done. These are two sequential HTTP calls, not ' +
     'one atomic request: if the label add fails after the note has posted, this call returns isError:true so the ' +

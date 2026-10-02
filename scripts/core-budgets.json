@@ -1,0 +1,29 @@
+{
+  "tokenRatio": 4,
+  "budgets": {
+    "universal": 8435,
+    "architect": 19815,
+    "coder": 8350,
+    "devops": 7600,
+    "qa": 8550,
+    "reviewer": 8600,
+    "runner": 4750,
+    "tech-writer": 7850
+  },
+  "toolPayloads": {
+    "served": 112440,
+    "coder": 26140,
+    "devops": 26140,
+    "tech-writer": 26140,
+    "reviewer": 25821,
+    "qa": 25821,
+    "runner": 20308
+  },
+  "maxToolDescription": 2048,
+  "maxHookText": 1000,
+  "namedHookTexts": {
+    "push-credential-guard.cjs: **Blocked: `git push` with no explicit credential configurat": 1361,
+    "commit-message-guard.cjs: **Blocked: `git commit` message carries a closing-keyword re": 1106,
+    "commit-identity-guard.cjs: **Blocked:": 1099
+  }
+}

@@ -134,7 +134,7 @@ RUNNER_ABSENT="$WORK_DIR/run-absent.cjs"
 # ===========================================================================
 # Shared stub-server builder — a factory both runner scripts require(), so
 # neither one duplicates the HTTP fixture. Single-quoted heredoc: the shell
-# performs NO expansion on this Node source (field-notes.md §3's "a python -c
+# performs NO expansion on this Node source (the python-c-backtick hint's "a python -c
 # inside double quotes eats backtick syntax" trap, sidestepped the same way
 # every sibling oracle's own runner already is).
 # ===========================================================================
@@ -169,7 +169,9 @@ function buildStub({ projectId, fullPath, renderReportComment }) {
       type,
       title,
       state: 'opened',
-      description: '',
+      // #704: a Task's first start now needs a readable depends-on; an
+      // explicit empty list is the "depends on nothing" shape.
+      description: 'fixture\n\n```kekrop-depends-on/1\n[]\n```',
       labels: new Set(labels),
       // agent-core Task #582: the assignee this stub's own PUT handler
       // stores whenever a request body carries "assignee_ids" — null means
@@ -710,6 +712,13 @@ async function main() {
   assertEq('role-not-configured-echo-role', roleNotConfiguredJson.assignee && roleNotConfiguredJson.assignee.role, 'devops');
   assertEq('role-not-configured-echo-username', roleNotConfiguredJson.assignee && roleNotConfiguredJson.assignee.username, null);
   assertEq('role-not-configured-echo-id', roleNotConfiguredJson.assignee && roleNotConfiguredJson.assignee.id, null);
+  // #753: what this outcome means moved out of the (length-capped) tool description into the result itself.
+  assertTrue(
+    'role-not-configured-echo-note',
+    !!roleNotConfiguredJson.assignee && typeof roleNotConfiguredJson.assignee.note === 'string' &&
+      roleNotConfiguredJson.assignee.note.includes('names no username') && roleNotConfiguredJson.assignee.note.includes('"devops"'),
+    JSON.stringify(roleNotConfiguredJson.assignee),
+  );
   const get308 = jsonOf(await workItemGet.handler({ iid: 308 }));
   assertEq('role-not-configured-readback-assignee-null', get308.assignee, null);
 

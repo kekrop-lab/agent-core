@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/mine-dispatch-tokens.cjs — see #246 (the
 # miner) and #245 (the dispatches[] token-field schema in
-# core/task-close.md this miner feeds). Same shape and spirit as
+# docs/task-report.md this miner feeds). Same shape and spirit as
 # tests/mine-severity.test.sh (#219): mining is a mechanical tool, this
 # oracle is what lets it stay that way.
 #

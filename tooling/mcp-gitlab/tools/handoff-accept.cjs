@@ -183,6 +183,7 @@ const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const gitlab = require('../gitlab.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
+const reworkCap = require('./lib/rework-cap.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
 const { markLoggedWindowsAndPersist } = require('./lib/logged-windows.cjs');
 
@@ -278,33 +279,23 @@ async function fetchHandoffSignalTimestamp(client, projectId, iid, labelName) {
 module.exports = {
   name: 'handoff_accept',
   description:
-    "The Architect's coupled handoff-acceptance act (workflow.md §3): removes handoff::done AND advances " +
-    'status::* in ONE request — refuses to do either half alone, so no window exists where the Task carries ' +
-    'both labels or neither. Refuses when the Task does not carry handoff::done at all (nothing to accept), or ' +
-    "when the requested transition is not legal from its current status (policy.cjs's TASK_GRAPH). Task only — " +
-    'an Issue carries no handoff::done. Also clears handoff::question on the SAME PUT, unconditionally, whether ' +
-    'or not it was actually present (#567 — closes the composed case status_transition\'s own coupled removal ' +
-    'cannot reach on its own; see this module\'s own header). Advancing INTO a dispatchable status:: (agent-core ' +
-    'Task #558) requires exactly one of "dispatch"/"notDispatching", and requires the Task to already carry an ' +
-    'open report (refuses naming report_open otherwise) — see this module\'s own header. The assignee is DERIVED ' +
-    'automatically (agent-core Task #566) from that same declaration — there is no assignee argument to pass; ' +
-    'see tools/lib/assignee.cjs. The result names the assignee this same call just derived (agent-core Task ' +
-    '#582): {outcome, role, username, id} — outcome is "set" (resolved and applied), "untouched" (no role ' +
-    'derived: a non-dispatchable, non-park move), or "role-not-configured" (a role was derived but the project ' +
-    'config names no username for it) — never collapsed into one indistinguishable null. Advancing into a ' +
-    'dispatchable status also SWEEPS every all-null dispatches[] entry on this report that has since become ' +
-    'resolvable (agent-core Task #602, via the same round-open write) — the resolved seq(s), if any, come back ' +
-    'as "tokenSplitResolvedSeqs" ([] when this move did not open a round at all, or nothing was resolvable). ' +
-    'Optional "loggedWindows" (agent-core Task #610) — {seq, seconds} pairs straight off the just-signalling ' +
-    'role\'s own handoff_signal result ("spentTime.loggedWindows") — places the "timeLogged" marker for each on ' +
-    "the report note this call already owns, since the role itself no longer writes to that note at all (the " +
-    'whole reason its own add_spent_time write used to 403 unconditionally). Optional "failedWindows" ' +
-    '(agent-core Task #610 rework round 3) — {seq, reason} pairs straight off the same result\'s own ' +
-    '"spentTime.failedWindows" (a window whose label landed but whose own add_spent_time POST failed) — places ' +
-    'the DISTINCT "timeLogAttemptFailed" marker for each, in the SAME persist call, so close-time-backfill.cjs\'s ' +
-    'own resource_label_events reconciliation does not mistake that window\'s genuine label event for proof a ' +
-    'bill landed. Reported back as "timeLogMarking" ({attempted, marked, skipped, markedFailed, skippedFailed}); ' +
-    'never blocks or rolls back the coupled acceptance on a marker-write failure.',
+    "The Architect's coupled handoff-acceptance act: removes handoff::done AND advances status::* in ONE " +
+    'request, so the Task never carries both labels or neither. Call with iid and "to" (the status:: label to ' +
+    'advance to; "parkedFrom" too when resuming from status::awaiting-answer). Task only. Refused when the ' +
+    'Task does not carry handoff::done (nothing to accept) or the requested transition is not legal from its ' +
+    'current status. handoff::question is cleared in the same request, whether or not it was present. ' +
+    'Advancing INTO a dispatchable status:: requires exactly one of "dispatch" (who is being dispatched) or ' +
+    '"notDispatching" (why nobody is), and the Task must already carry an open report (the refusal names ' +
+    'report_open). The assignee is derived from that declaration; there is no assignee argument, and the result ' +
+    'names it as {outcome, role, username, id} (outcome "set", "untouched" or "role-not-configured"). ' +
+    'A declared rework "dispatch" beyond the rework cap (counted per loop and implementer role) is refused as in ' +
+    'status_transition, and handoff::done stays untouched; "overrideCap" is the recorded way past it, and ' +
+    '"dispatch.mergeOnly" marks a round that only merges the default branch and is never counted. ' +
+    'Pass "loggedWindows" and "failedWindows" straight from the signalling role\'s handoff_signal result ' +
+    '(spentTime.loggedWindows / spentTime.failedWindows), unmodified, so the billing markers are placed on the ' +
+    'report note; the outcome is reported as "timeLogMarking" and a marker failure never blocks or rolls back ' +
+    'the acceptance. Opening a round also resolves entries that have since become measurable ' +
+    '("tokenSplitResolvedSeqs").',
   inputSchema: {
     type: 'object',
     properties: {
@@ -318,6 +309,7 @@ module.exports = {
       },
       dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
       notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
+      overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
       loggedWindows: LOGGED_WINDOWS_SCHEMA,
       failedWindows: FAILED_WINDOWS_SCHEMA,
     },
@@ -372,6 +364,7 @@ module.exports = {
       // result below can echo back what the round-open's own sweep
       // resolved, whether or not this acceptance actually opened a round.
       let tokenSplitResolvedSeqs = [];
+      let reworkCapEcho = null;
       // agent-core Task #613: null unless this acceptance actually opens a
       // real dispatch AND this server's own CLAUDE_CODE_SESSION_ID was
       // unavailable — echoed back the same "automatic but never silent" way.
@@ -390,7 +383,9 @@ module.exports = {
         // auto-closes. Never blocks this call on a read failure — see this
         // file's own header and fetchHandoffSignalTimestamp's own comment.
         const endedFromSignal = await fetchHandoffSignalTimestamp(client, projectId, a.iid, HANDOFF_LABEL);
-        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, endedFromSignal);
+        const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, endedFromSignal, {
+          overrideCap: a.overrideCap,
+        });
         if (!openResult.ok) {
           return ctxLib.refusedResult(
             `${openResult.reason} — refusing the whole coupled action: handoff::done stays untouched too`,
@@ -401,6 +396,7 @@ module.exports = {
         // dispatches[]'s all-null entries as part of this SAME persist —
         // see tools/lib/token-split-resolve.cjs's own header.
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
+        reworkCapEcho = openResult.reworkCap || null;
         sessionIdWarning = openResult.sessionIdWarning || null;
       }
 
@@ -447,6 +443,7 @@ module.exports = {
         handoffAccepted: true,
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
+        reworkCap: reworkCapEcho,
         sessionIdWarning,
         timeLogMarking,
       });

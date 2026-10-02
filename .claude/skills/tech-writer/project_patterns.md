@@ -3,7 +3,7 @@
 Stack- and project-specific instances for the Tech-Writer role in **this** repo. Swap point: replace
 THIS file only on reuse — `SKILL.md` stays untouched.
 
-## Doc-comment format (SKILL §1)
+## Doc-comment format (SKILL "Scope")
 * N/A — no source code with doc comments in the framework sense. Prose lives in `README.md`, the
   `core/skills/<role>/SKILL.md` files, `core/agents/<role>.md`, and `stack/<name>/*.md`.
 
@@ -19,7 +19,7 @@ THIS file only on reuse — `SKILL.md` stays untouched.
 * `stack/<name>/*.md` — stack-specific instruction facts (e.g. `stack/java/testing.md`,
   `stack/java/build-gates.md`).
 
-## Standing duties beyond in-code docs (SKILL §0 note)
+## Standing duties beyond in-code docs (SKILL "Scope")
 * **Release-notes assembly (the release-notes step of `workflow.md` §12).** At every release cut, this
   role is dispatched to assemble the release notes for `v<X.Y.Z>` from the version milestone's closed
   items (the source is the Architect's milestone-reconciliation sweep that precedes release notes in
@@ -37,16 +37,14 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   Architect reviews the draft and records it as the GitLab Release on the tag (this host has one); the
   annotated tag message itself stays a concise one-liner with the SemVer rationale.
 
-## Anti-hallucination example (SKILL §4)
+## Anti-hallucination example (SKILL "Content")
 * If a role's `SKILL.md` describes a mechanic (e.g. a hook, a CI job) that a given consumer has not
   actually wired yet, say so plainly rather than asserting it is active everywhere. Do not claim a
   layer is "used by every consumer" without checking each consumer's own manifest/CI.
 
-## Where the workflow contract lives (SKILL §6 pointer)
-* Three files, read as one: `.claude/workflow.md` (the vendored methodology),
-  `.claude/workflow_overrides.md` (this repo's deviations, which always win) and
-  `.claude/project_params.md` (its values). The mechanics `tech-writer/SKILL.md` §6 sends you to are
-  task branches §4, `handoff::done` §3 and the MR flow §6. The **document set of record you are
+## Repository facts
+* The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
+  Architect's and a human's reference, not a start read. The **document set of record you are
   maintaining** is named in `project_params.md` §6, and the release checklist whose "actualize every
-  version-referencing document" step is your surface is `workflow.md` §12 plus
-  `workflow_overrides.md` §12.
+  version-referencing document" step is your surface is the `release_plan` tool's `docs-actualized` step (`workflow.md` §12; this repo's steps are in the `releasePlan` of `.claude/mcp-gitlab-config.json`, with
+  the reasons in `workflow_overrides.md` §12).

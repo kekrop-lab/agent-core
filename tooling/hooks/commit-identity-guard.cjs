@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /*
- * commit-identity-guard — a PreToolUse hook on the Bash tool (#376). It
- * denies a `git commit` invocation whose statically-known
+ * commit-identity-guard — a PreToolUse hook on the Bash tool (#376, widened
+ * from `git commit` alone to every commit-creating git verb by #673 — see
+ * "VERB SET" below). It denies a `git commit` (or other commit-creating verb)
+ * invocation whose statically-known
  * `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/
  * `GIT_COMMITTER_EMAIL` env vars are missing, or present but not a
  * username/email pair actually recorded in `.claude/project_params.md` §7's
@@ -12,6 +14,72 @@
  * kekrop-lab` instead of `@kekrop.local` landing as commit af6ef89, and a
  * separate Coder-caught `@users.noreply.localhost` slip on #372 — caught by a
  * human or by the agent itself after the fact, never by a mechanism).
+ *
+ * VERB SET (#670/#673) — not only `git commit`. Every git subcommand that can
+ * record a commit needs the same per-invocation identity: `commit`, `merge`
+ * (incl. `--continue`), `pull` (merge or rebase mode), `cherry-pick`,
+ * `revert`, `rebase` (incl. `pull --rebase`) and `am`, each incl.
+ * `--continue`. Consumer evidence: a dispatched Coder ran `git merge
+ * origin/master` without the env and the merge commit (dnd-helper-back
+ * 6af5185) landed under the machine's human identity, because this hook only
+ * looked at `git commit`. Everything below ("WHAT IS CHECKED", the WIDENING
+ * leg, the recursion/export handling) applies to every verb in the set
+ * unchanged; the deny message names the actual verb.
+ *
+ * EXEMPTIONS — forms that PROVABLY create no commit stay allowed without the
+ * env (`createsNoCommit()`); anything not listed fails CLOSED:
+ *   - `--abort`, `--quit` (merge/cherry-pick/revert/rebase/am): they discard
+ *     or forget in-progress state and record nothing.
+ *   - `--show-current-patch` (rebase/am): a read-only inspection.
+ *   - `merge --ff-only`, `pull --ff-only`: either fast-forwards (no new
+ *     commit) or refuses. Measured: `--ff-only` wins over a `pull.rebase=true`
+ *     config, so it is safe for `pull` as well.
+ *   - `merge --no-commit`, `merge --squash`: stop before the commit by
+ *     definition. NOT exempt for `pull` — a `pull.rebase` config would still
+ *     rebase and commit, which the command text alone cannot rule out.
+ *   - `cherry-pick`/`revert` `--no-commit` and a bare `-n`: index/worktree
+ *     only. (`-n` means `--no-stat` for merge/pull, so it exempts nothing there.)
+ *   - Every merge/pull exemption is VOIDED by a flag that can undo it:
+ *     `--no-ff`, `--ff`, `--commit`, `--rebase[=...]`, or a short cluster
+ *     containing `r` (`-r`, `-rq`) — fail closed, never a false allow.
+ *   - Deliberately NOT exempt: `--skip` (rebase/am/cherry-pick/revert resume
+ *     the sequence and can commit the next step), `--continue`, `--edit-todo`,
+ *     `--dry-run`-style forms, and any other flag nobody proved commit-free.
+ * Global options this hook does not recognize remain the same accepted gap
+ * `git commit` always had.
+ *
+ * ALIASES (#677) — a git alias is resolved from git's own config at check time,
+ * so `git ci` (alias.ci=commit) is judged exactly like `git commit`:
+ *   - SOURCE: ONE bounded (`GIT_CONFIG_TIMEOUT_MS`) `git config -z
+ *     --get-regexp '^alias\.'` per hook run, read lazily (only when a git
+ *     subcommand is not already a covered verb), cached for that run. It is the
+ *     merged repo-local + global + system view, i.e. what `git <alias>` itself
+ *     expands. An inline `git -c alias.x=... x` is honoured and wins, as in git.
+ *   - EXPANSION: followed through alias-to-alias chains (a cycle is dropped —
+ *     git itself refuses an alias loop, so it can never commit), with the
+ *     expansion's own words + the invocation's arguments judged by the same
+ *     verb set and `createsNoCommit()` exemptions as a literal verb. A name that
+ *     is already a covered verb is never looked up (git ignores an alias that
+ *     shadows a built-in). Harmless aliases (e.g. to `status`) stay allowed.
+ *   - SHELL ALIASES (`!cmd`): the body is re-scanned as a command string, with
+ *     the aliased invocation's own env carried in (git runs it as a child), so
+ *     `!git commit -a` needs the identity and `!echo hi` does not. A body this
+ *     hook cannot finish classifying — one that nests/recurses past
+ *     `MAX_RECURSION_DEPTH`, e.g. a self-referencing alias — fails CLOSED (the
+ *     shared recursion-bound deny): requiring the env is the safe direction. An
+ *     opaque script (`!./hook.sh`) is not looked into; that is an accepted gap,
+ *     the same one `sh script.sh` has.
+ *   - FAILURE POSTURE: a failure to read the alias config (git missing, an
+ *     unparsable config file, timeout, not a repository) yields "no aliases
+ *     known" and the command is judged on its literal words — it never blocks
+ *     an ordinary command. An alias that exists only in a config this process
+ *     cannot see (e.g. one defined behind `git -C other-dir`) is an accepted gap.
+ *
+ * ALIASES AND VERBS LEFT UNGUARDED (#677): `commit-tree` IS in the verb set
+ * (plumbing that writes a pushable commit object). `stash` and `notes` are
+ * deliberately NOT: they write local refs (`refs/stash`, `refs/notes/*`) that
+ * are almost never pushed, so a misattributed object there rarely reaches the
+ * remote; guarding them would deny routine, harmless use.
  *
  * WHY A PreToolUse HOOK, NOT A CI JOB — the decision `.claude/project_params.md`
  * §8 records in full; summarized here because this is "where the mechanism
@@ -83,9 +151,10 @@
  * once at load time, so a table edit takes effect on the very next `git
  * commit` with no hook restart needed (there is no cache here for
  * `.claude/tooling/mcp-gitlab/server.cjs`'s own `require()`-cache caveat,
- * `.claude/field-notes.md` §12, to apply to).
+ * `docs/tooling-authoring.md` §3, to apply to).
  *
- * WHAT IS CHECKED, per recognized `git commit` occurrence: all four vars
+ * WHAT IS CHECKED, per recognized `git commit` (or other commit-creating
+ * verb, see VERB SET) occurrence: all four vars
  * must be present (a role never relies on an ambient/global git identity —
  * `git config user.*` is itself prohibited in a shared checkout,
  * `.claude/field-notes.md` §7 — so "missing" is exactly as real a hazard as
@@ -263,11 +332,31 @@ const IDENTITY_VARS = new Set([
   'GIT_COMMITTER_EMAIL',
 ]);
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'commit-identity-guard', rule: 'commit-identity-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -435,20 +524,83 @@ function localConfigIdentityProblems(nativeCwd) {
   return problems;
 }
 
+// Every git subcommand that can create a commit (#670/#673) — see the header
+// comment, "VERB SET". `commit` itself is never exempted.
+// `commit-tree` (#677) is plumbing that writes a commit object directly — the
+// object is pushable once a ref points at it, so it needs the same identity.
+// `stash` and `notes` are deliberately NOT here — see the header, "ALIASES AND
+// VERBS LEFT UNGUARDED".
+const COMMIT_CREATING_VERBS = new Set([
+  'commit',
+  'commit-tree',
+  'merge',
+  'pull',
+  'cherry-pick',
+  'revert',
+  'rebase',
+  'am',
+]);
+
+// Per-hook-invocation context for alias resolution (#677): the checkout the
+// hook payload ran against, and a lazily-read, cached `alias.*` table. Set once
+// by `main()` before any segment is inspected; the hook is a one-shot process,
+// so a module-level value cannot leak between commands.
+const aliasContext = { cwd: null, table: undefined };
+
 /**
- * Resolves the index, among `gitArgs` (the words after the `git` token
- * itself), past `git`'s own GLOBAL options up to and including the literal
- * word `commit` — returns `true` when reached, `false` otherwise. Mirrors
- * `commit-message-guard.cjs`'s own `findCommitArgs()` global-option skip
- * exactly (deliberately narrow, fails open — i.e. "not a commit" — on any
- * global-option shape it does not recognize), but this hook only needs the
- * boolean, never `commit`'s own argument list.
+ * Reads every `alias.<name>` entry visible to git from the hook's checkout
+ * (repo-local, global and system scope merged — the same view `git <alias>`
+ * itself uses) as a `Map<lowercased name, expansion>`, ONCE per hook run,
+ * through ONE bounded `git config` child. Any failure — git missing, a config
+ * file git cannot parse, a timeout, not a repository (global config is still
+ * read there) — yields an EMPTY map, i.e. "no aliases known": an unreadable
+ * alias config must never block an ordinary command (header, "ALIASES").
  */
-function hasCommitSubcommand(gitArgs) {
+function getAliasTable() {
+  if (aliasContext.table !== undefined) return aliasContext.table;
+  const table = new Map();
+  aliasContext.table = table;
+  if (aliasContext.cwd === null) return table;
+  try {
+    const out = execFileSync('git', ['-C', aliasContext.cwd, 'config', '-z', '--get-regexp', '^alias\\.'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: GIT_CONFIG_TIMEOUT_MS,
+    }).toString();
+    // `-z`: each entry is `key\nvalue\0`, so a value may itself span lines.
+    for (const entry of out.split('\0')) {
+      const nl = entry.indexOf('\n');
+      if (nl === -1) continue; // a valueless `[alias] x` key expands to nothing usable
+      const name = entry.slice('alias.'.length, nl).toLowerCase();
+      if (name !== '') table.set(name, entry.slice(nl + 1));
+    }
+  } catch {
+    // fail open: keep whatever (nothing) was collected
+  }
+  return table;
+}
+
+/**
+ * Splits `gitArgs` (the words after the `git` token) into git's own GLOBAL
+ * options and the subcommand word: `{sub, rest, inlineAliases}` where
+ * `inlineAliases` holds every `-c alias.<name>=<expansion>` seen among the
+ * global options (an inline alias wins over the config table, as in git
+ * itself). Returns `null` when there is no subcommand word at all. Mirrors
+ * `commit-message-guard.cjs`'s own `findCommitArgs()` global-option skip
+ * (deliberately narrow; an unrecognized global-option shape just means "not a
+ * covered verb"). `-C <dir>` is skipped, not followed: aliases are resolved
+ * against the hook's own checkout (accepted gap, header "ALIASES").
+ */
+function splitGlobalOptions(gitArgs) {
+  const inlineAliases = new Map();
   let i = 0;
   while (i < gitArgs.length) {
     const t = gitArgs[i];
     if (t === '-C' || t === '-c') {
+      if (t === '-c' && i + 1 < gitArgs.length) {
+        const kv = gitArgs[i + 1];
+        const eq = kv.indexOf('=');
+        if (eq > 0 && /^alias\./i.test(kv)) inlineAliases.set(kv.slice('alias.'.length, eq).toLowerCase(), kv.slice(eq + 1));
+      }
       i += 2;
       continue;
     }
@@ -462,17 +614,119 @@ function hasCommitSubcommand(gitArgs) {
     }
     break;
   }
-  return i < gitArgs.length && gitArgs[i] === 'commit';
+  if (i >= gitArgs.length) return null;
+  return { sub: gitArgs[i], rest: gitArgs.slice(i + 1), inlineAliases };
 }
 
 /**
- * Recognizes `git [<global opts>] commit [<args>]` at the start of `tokens`
- * (one already-tokenized segment) and, when it matches, returns this
- * segment's OWN leading `NAME=value` identity-var assignments (captured
- * BEFORE `command-resolve.cjs`'s own wrapper resolution runs, since that
- * resolution discards assignment values — see the header comment,
- * "Reused, never restated"). Returns `null` when the segment does not
- * resolve to a `git commit` invocation at all.
+ * Expands `sub` through git aliases (#677) until it names a commit-creating
+ * verb. Returns `{verb, rest, via}` (`via` = the first alias name followed),
+ * `{shell, via}` for a `!`-prefixed shell alias (the caller re-scans its body
+ * as a command string), or `null` when `sub` is not an alias at all, is a
+ * harmless one, or the chain loops (git itself refuses an alias loop, so it
+ * can never create a commit). A name that is already a covered verb is never
+ * looked up — git ignores an alias that shadows a built-in.
+ */
+function resolveAliasChain(sub, rest, inlineAliases) {
+  const seen = new Set();
+  let via = null;
+  let current = sub;
+  let args = rest;
+  for (;;) {
+    if (COMMIT_CREATING_VERBS.has(current)) return via === null ? null : { verb: current, rest: args, via };
+    const key = current.toLowerCase();
+    if (seen.has(key)) return null;
+    seen.add(key);
+    const expansion = inlineAliases.has(key) ? inlineAliases.get(key) : getAliasTable().get(key);
+    if (expansion === undefined) return null;
+    if (via === null) via = current;
+    if (expansion.startsWith('!')) return { shell: expansion.slice(1), via };
+    const words = shellTokenize.groupSegments(shellTokenize.tokenize(expansion))[0] || [];
+    const next = splitGlobalOptions(words);
+    if (next === null) return null;
+    for (const [k, v] of next.inlineAliases) inlineAliases.set(k, v);
+    current = next.sub;
+    args = next.rest.concat(args);
+  }
+}
+
+/**
+ * True when `args` (the words after the verb) prove the invocation creates no
+ * commit — see the header comment, "EXEMPTIONS", for the reason behind each
+ * rule. Fails CLOSED (returns `false`, i.e. "still needs the identity env")
+ * for any form not listed, and for any listed form that also carries a flag
+ * which could override it.
+ */
+function createsNoCommit(verb, args) {
+  if (verb === 'commit') return false;
+  const has = (t) => args.includes(t);
+
+  // Aborting/quitting/inspecting an in-progress operation never records a
+  // commit. `pull` has no such forms; `--skip` is deliberately NOT here (it
+  // resumes the sequence and can commit the next step).
+  if (verb !== 'pull' && (has('--abort') || has('--quit'))) return true;
+  if ((verb === 'rebase' || verb === 'am') && has('--show-current-patch')) return true;
+
+  // cherry-pick/revert: `--no-commit`/`-n` applies changes to the index only.
+  // (`-n` is the long-standing short form there; for merge/pull `-n` means
+  // `--no-stat`, so the short form is honoured for these two verbs only, and
+  // only as a bare token — never inside a flag cluster.)
+  if ((verb === 'cherry-pick' || verb === 'revert') && (has('--no-commit') || has('-n'))) return true;
+
+  if (verb === 'merge' || verb === 'pull') {
+    // A flag that can re-enable a merge commit or switch `pull` to rebase
+    // mode voids every exemption below. A short-flag cluster containing `r`
+    // (`-rq`) is treated as `--rebase` — over-cautious, never a false allow.
+    const overrides = args.some(
+      (t) =>
+        t === '--no-ff' ||
+        t === '--ff' ||
+        t === '--commit' ||
+        t === '--rebase' ||
+        t.startsWith('--rebase=') ||
+        /^-[A-Za-z]*r[A-Za-z]*$/.test(t),
+    );
+    if (overrides) return false;
+    // `--ff-only` either fast-forwards or aborts (measured to also win over a
+    // `pull.rebase=true` config, so it holds for `pull` too).
+    if (has('--ff-only')) return true;
+    // `--no-commit`/`--squash` stop short of the commit for `merge` itself.
+    // NOT honoured for `pull`: a `pull.rebase` config would still rebase and
+    // commit under them, and that cannot be ruled out from the command text.
+    if (verb === 'merge' && (has('--no-commit') || has('--squash'))) return true;
+  }
+  return false;
+}
+
+/**
+ * Resolves the index, among `gitArgs` (the words after the `git` token
+ * itself), past `git`'s own GLOBAL options to the subcommand word. Returns
+ * `{verb, rest}` when that word is one of `COMMIT_CREATING_VERBS`, else
+ * `null`. Mirrors `commit-message-guard.cjs`'s own `findCommitArgs()`
+ * global-option skip exactly (deliberately narrow, fails open — i.e. "not a
+ * covered verb" — on any global-option shape it does not recognize).
+ */
+function findCommitCreatingVerb(gitArgs) {
+  const split = splitGlobalOptions(gitArgs);
+  if (split === null) return null;
+  if (COMMIT_CREATING_VERBS.has(split.sub)) return { verb: split.sub, rest: split.rest, via: null };
+  // Not a covered verb by name: it may still be an alias (#677) — only
+  // consulted here, so a literal covered verb never pays for a config read.
+  const resolved = resolveAliasChain(split.sub, split.rest, split.inlineAliases);
+  if (resolved === null) return null;
+  if (resolved.shell !== undefined) return { shell: resolved.shell, via: resolved.via };
+  return { verb: resolved.verb, rest: resolved.rest, via: resolved.via };
+}
+
+/**
+ * Recognizes `git [<global opts>] <commit-creating verb> [<args>]` at the
+ * start of `tokens` (one already-tokenized segment) and, when it matches and
+ * is not a provably commit-free form, returns the verb and this segment's OWN
+ * leading `NAME=value` identity-var assignments (captured BEFORE
+ * `command-resolve.cjs`'s own wrapper resolution runs, since that resolution
+ * discards assignment values — see the header comment, "Reused, never
+ * restated"). Returns `null` when the segment does not resolve to such an
+ * invocation at all.
  */
 function resolveGitCommitSegment(tokens) {
   if (!commandResolve || !shellTokenize) return null;
@@ -492,14 +746,20 @@ function resolveGitCommitSegment(tokens) {
   const { command, args } = commandResolve.resolveCommand(rest);
   if (command === null) return null;
   if (shellTokenize.commandBasename(command) !== 'git') return null;
-  if (!hasCommitSubcommand(args)) return null;
+  const found = findCommitCreatingVerb(args);
+  if (!found) return null;
+  // A shell alias (`!...`): its body is a command string the CALLER re-scans,
+  // carrying this segment's env (header, "ALIASES").
+  if (found.shell !== undefined) return { assignments, shell: found.shell, via: found.via };
+  if (createsNoCommit(found.verb, found.rest)) return null;
 
-  return { assignments };
+  return { assignments, verb: found.verb, via: found.via };
 }
 
 /**
  * Walks every segment of `commandText`, collecting one `Map` (of whichever
  * of the four identity vars were determinable) per recognized `git commit`
+ * (or other commit-creating verb, see VERB SET)
  * occurrence — directly, or nested inside a `sh -c`/`eval` wrapper's own
  * inner string, a `$(...)`/backtick substitution body, or a here-doc BODY
  * (#397), recursively, up to `MAX_RECURSION_DEPTH` — see the header
@@ -513,10 +773,13 @@ function resolveGitCommitSegment(tokens) {
  * bound — fail CLOSED, not open", for the full decision this replaces the
  * prior fail-open-at-the-bound posture with).
  */
-function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlags) {
+function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlags, inheritedEnv) {
   const tokens = shellTokenize.tokenize(commandText);
   const segments = shellTokenize.groupSegments(tokens);
-  const exportedMap = new Map();
+  // `inheritedEnv` is only ever passed for a shell-alias body (#677): git runs
+  // it as a child of the aliased invocation, which carries that invocation's
+  // own env. Every other recursion boundary starts empty (header).
+  const exportedMap = new Map(inheritedEnv || []);
 
   for (const segment of segments) {
     if (segment.length > 0 && segment[0] === 'export') {
@@ -535,7 +798,18 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlag
     if (resolved) {
       const effective = new Map(exportedMap);
       for (const [k, v] of resolved.assignments) effective.set(k, v);
-      outOccurrences.push(effective);
+      if (resolved.shell !== undefined) {
+        // Shell alias: classify by what its body runs. A body that records no
+        // commit is allowed; one that nests past the bound fails CLOSED via the
+        // same `truncated` flag every other recursion leg uses.
+        if (depth >= commandResolve.MAX_RECURSION_DEPTH) {
+          outFlags.truncated = true;
+        } else {
+          collectGitCommitOccurrences(resolved.shell, depth + 1, outOccurrences, outFlags, effective);
+        }
+        continue;
+      }
+      outOccurrences.push({ env: effective, verb: resolved.verb, via: resolved.via });
       continue;
     }
 
@@ -586,17 +860,22 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlag
 }
 
 function denyMessage(problems, occurrence) {
-  const g = (name) => occurrence.get(name) || '<unset>';
+  const g = (name) => occurrence.env.get(name) || '<unset>';
+  const verbTag = '`git ' + occurrence.verb + '`' + (occurrence.via ? ' (via git alias `' + occurrence.via + '`)' : '');
   const found =
     `AUTHOR_NAME=${g('GIT_AUTHOR_NAME')} AUTHOR_EMAIL=${g('GIT_AUTHOR_EMAIL')} ` +
     `COMMITTER_NAME=${g('GIT_COMMITTER_NAME')} COMMITTER_EMAIL=${g('GIT_COMMITTER_EMAIL')}`;
   return (
-    "**Blocked: `git commit` identity does not match this project's recorded role table, or the " +
+    '**Blocked: ' +
+    verbTag +
+    " identity does not match this project's recorded role table, or the " +
     'checkout itself carries a repository-local identity.** ' +
     'This project never sets `git config user.*` (a shared `.git/config` across every worktree, ' +
     '`.claude/field-notes.md` §7) — commit identity comes ONLY from `GIT_AUTHOR_NAME`/' +
     '`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL`, exported (or prefixed) inline ' +
-    'in the SAME command string as this `git commit`, set to the exact username/email pair ' +
+    'in the SAME command string as this ' +
+    verbTag +
+    ' (every git verb that can create a commit is covered, not only `git commit`), set to the exact username/email pair ' +
     'recorded for your role in `.claude/project_params.md` §7. A spoiled attribution, once pushed, ' +
     'is repairable only by a force-push the release checklist does not itself authorize. ' +
     'Problem(s): ' +
@@ -629,6 +908,12 @@ function main() {
   // narrower fail-CLOSED leg for the identical case.
   if (!shellTokenize || !commandResolve) return allow();
 
+  const cwdInput =
+    (typeof input.cwd === 'string' && input.cwd !== '' && input.cwd) ||
+    process.env.CLAUDE_PROJECT_DIR ||
+    process.cwd();
+  aliasContext.cwd = toNativePath(cwdInput);
+
   const occurrences = [];
   const recursionFlags = { truncated: false };
   try {
@@ -643,14 +928,9 @@ function main() {
   // identity hiding in there, so it denies BEFORE the "no occurrences
   // found" shortcut immediately below, regardless of what (if anything)
   // was actually found elsewhere in the command.
-  if (recursionFlags.truncated) return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE);
+  if (recursionFlags.truncated) return deny(commandResolve.RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
 
   if (occurrences.length === 0) return allow();
-
-  const cwdInput =
-    (typeof input.cwd === 'string' && input.cwd !== '' && input.cwd) ||
-    process.env.CLAUDE_PROJECT_DIR ||
-    process.cwd();
 
   // WIDENED LEG (header comment, "WIDENING") — deliberately evaluated BEFORE
   // (and independently of) the identity-table load below: it fires purely
@@ -669,27 +949,27 @@ function main() {
     const problems = [...localConfigProblemStrings];
 
     if (!tableUsable) {
-      if (problems.length > 0) return deny(denyMessage(problems, occ));
+      if (problems.length > 0) return deny(denyMessage(problems, occ), 'identity-mismatch', input);
       continue;
     }
 
-    const authorName = occ.get('GIT_AUTHOR_NAME');
-    const authorEmail = occ.get('GIT_AUTHOR_EMAIL');
+    const authorName = occ.env.get('GIT_AUTHOR_NAME');
+    const authorEmail = occ.env.get('GIT_AUTHOR_EMAIL');
     if (!authorName || !authorEmail) {
       problems.push('GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL not both set inline');
     } else if (!pairIsValid(table, authorName, authorEmail)) {
       problems.push(`author ${authorName} <${authorEmail}> does not match any recorded role identity`);
     }
 
-    const committerName = occ.get('GIT_COMMITTER_NAME');
-    const committerEmail = occ.get('GIT_COMMITTER_EMAIL');
+    const committerName = occ.env.get('GIT_COMMITTER_NAME');
+    const committerEmail = occ.env.get('GIT_COMMITTER_EMAIL');
     if (!committerName || !committerEmail) {
       problems.push('GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL not both set inline');
     } else if (!pairIsValid(table, committerName, committerEmail)) {
       problems.push(`committer ${committerName} <${committerEmail}> does not match any recorded role identity`);
     }
 
-    if (problems.length > 0) return deny(denyMessage(problems, occ));
+    if (problems.length > 0) return deny(denyMessage(problems, occ), 'identity-mismatch', input);
   }
 
   return allow();

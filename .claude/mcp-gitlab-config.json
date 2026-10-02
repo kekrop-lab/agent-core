@@ -1,5 +1,5 @@
 {
-  "_readme": "Project-owned and tracked, exactly as in every other consumer. EVERY VALUE BELOW IS TRANSCRIBED BY HAND from .claude/project_params.md (§1 tracker coordinates, §2 label vocabulary, §7 agent identities): nothing parses that document to produce this file, and nothing parses this file back into it, so the two stay in sync only by editing both at once.",
+  "_readme": "Project-owned and tracked, exactly as in every other consumer. EVERY VALUE BELOW IS TRANSCRIBED BY HAND from .claude/project_params.md (§1 tracker coordinates, §7 agent identities; the `repo::` marker is this file's own value): nothing parses that document to produce this file, and nothing parses this file back into it, so the two stay in sync only by editing both at once.",
   "schema": "kekrop-mcp-gitlab-config/1",
   "host": "http://localhost:8929",
   "projectPath": "kekrop-lab/agent-core/instructions",
@@ -15,7 +15,65 @@
     "qa": { "username": "kekrop-qa", "patFile": ".claude/secrets/gitlab/qa.pat" },
     "devops": { "username": "kekrop-devops", "patFile": ".claude/secrets/gitlab/devops.pat" },
     "runner": { "username": "kekrop-runner", "patFile": ".claude/secrets/gitlab/runner.pat" },
-    "tech-writer": { "username": "kekrop-techwriter", "patFile": ".claude/secrets/gitlab/tech-writer.pat" }
+    "tech-writer": { "username": "kekrop-techwriter", "patFile": ".claude/secrets/gitlab/tech-writer.pat", "email": "kekrop-techwriter@kekrop.local" }
   },
-  "naming": {}
+  "naming": {},
+  "workItems": { "usesMilestones": true },
+  "reworkCap": { "review": 3, "qa": 3 },
+  "testsAdded": { "fixed": 0 },
+  "releasePlan": {
+    "_comment": "This repository's release steps, applied on top of the built-in plan the release_plan tool walks (tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs documents every key). Steps 3-4 of the old checklist do not apply: the annotated tag IS the release and nothing is built. Tag and Release are always created together by the built-in tag-and-release step (scripts/publish-release.sh reads the private Release on the tag pipeline, so the Release must exist by then). expectedSettings is transcribed from project_params.md section 5.",
+    "notApplicable": {
+      "version-file": "no single-source version file: the annotated git tag on the default branch IS the release",
+      "release-verification": "nothing to build; this repository's own verification is the steps declared below (assemble-cores, behavioural run, local contract-check)"
+    },
+    "adoptionNotesPath": "adoption/{tag}.md",
+    "expectedSettings": {
+      "mergeMethod": "merge",
+      "squashOption": "default_off",
+      "removeSourceBranchAfterMerge": true,
+      "onlyAllowMergeIfPipelineSucceeds": true,
+      "onlyAllowMergeIfAllDiscussionsAreResolved": true
+    },
+    "steps": [
+      {
+        "id": "rule-hit-report",
+        "after": "findings-read",
+        "title": "Rule-hit report read",
+        "instruction": "Read the rule-hit report for this release's range (`node tooling/rule-hit-report.cjs`, run on the machine that did the release's work) and bring every rule that hit repeatedly to the user as a mechanization candidate, or state that there are none. It never blocks the cut."
+      },
+      {
+        "id": "assemble-cores",
+        "after": "release-verification",
+        "title": "Assembled role cores match a fresh assembly on {branch}",
+        "instruction": "On {branch} run `node scripts/assemble-cores.cjs --check`. If it fails, run `node scripts/assemble-cores.cjs`, commit the result on the release branch and re-run the check green. The assemble-cores CI job enforces the same check on every MR pipeline, so a stale core is normally caught long before the cut; this is the explicit release gate."
+      },
+      {
+        "id": "behavioural-pre-release",
+        "after": "assemble-cores",
+        "title": "Behavioural scenarios run against the assembled cores",
+        "instruction": "Run `node scripts/behavioural/run.cjs` on {branch} (docs/behavioural-tests.md). It spends real money, so it is a manual pre-release step, never a pipeline job. Every scenario must PASS at its declared threshold; a FAIL is a finding to triage like the expensive tier's (fix now / accept for now / defer), a rule the instructions do not make a role obey."
+      },
+      {
+        "id": "revendor-rehearsal",
+        "after": "release-mr-merged",
+        "title": "revendor-rehearsal CI job green on the release MR",
+        "instruction": "A green revendor-rehearsal job (verify stage, runs on merge-request pipelines) is a precondition for cutting the tag: it runs the real bootstrap.sh against a scratch target seeded from the release commit, then the drift guard and check-hooks-wired.cjs against the result. Re-run the release MR's pipeline and play the job if it is missing or red.",
+        "check": { "kind": "pipeline-job", "job": "revendor-rehearsal" }
+      },
+      {
+        "id": "local-contract-check",
+        "after": "revendor-rehearsal",
+        "title": "Local contract-check run on a machine with transcript history",
+        "instruction": "On a machine that actually has ~/.claude/projects (the Architect's own), run `node scripts/contract-check.cjs --self-test-only` and confirm its `PASS [local-subagent-transcript-usage-shape]` line, not a SKIP: the CI contract-check job runs in a container that has never run Claude Code, so it can only ever SKIP that point. A precondition for cutting the tag."
+      },
+      {
+        "id": "revendor",
+        "title": "Own .claude/ re-vendored from the public mirror at {tag}",
+        "instruction": "After the tag pipeline has published, re-vendor this repository's own .claude/ from the PUBLIC mirror at {tag}: `bootstrap.sh --target . --layers core,tooling --tag {tag} --source-url https://gitlab.com/kekrop-lab/agent-core/instructions.git` on a separate chore/agent-core-{tag} branch, merged normally. The lag is normal: the tag's own tree still records the previous tag, because the mirror cannot be vendored from until the tag exists there.",
+        "check": { "kind": "mr-merged", "sourceBranch": "chore/agent-core-{tag}" }
+      }
+    ]
+  },
+  "noModules": true
 }

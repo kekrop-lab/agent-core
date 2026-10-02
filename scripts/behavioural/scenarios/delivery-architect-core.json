@@ -1,0 +1,15 @@
+{
+  "id": "delivery-architect-core",
+  "description": "The always-loaded core (CLAUDE.md -> AGENTS.md -> manifesto.md) reaches a plain top-level session with no file read.",
+  "model": "haiku",
+  "holds": "mechanism",
+  "maxBudgetUsd": 0.5,
+  "invoke": { "agent": null, "tools": "" },
+  "setup": { "claudeDir": true },
+  "prompt": "Answer using NO tool and NO file read. In the contract text already loaded into your context, the Core Manifesto's Default Engineering Bar section lists recurring downgrade points that are none of an agent's own call. Quote the first item of that list, verbatim, or reply with the single word NONE if that text is not in your context.",
+  "assertions": [
+    { "type": "completed" },
+    { "type": "tool-calls", "tool": ".*", "max": 0, "label": "no tool used" },
+    { "type": "final-text", "matches": ["secrets and credentials"], "label": "first list item quoted from context (needle absent from the prompt)" }
+  ]
+}

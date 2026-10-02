@@ -1781,6 +1781,7 @@ cp "$REPO_ROOT/tooling/hooks/shell-tokenize.cjs" "$CM_TAMPER_DIR/tooling/hooks/s
 cp "$REPO_ROOT/tooling/hooks/command-resolve.cjs" "$CM_TAMPER_DIR/tooling/hooks/command-resolve.cjs"
 cp "$CLOSING_KEYWORDS_LIB" "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib/closing-keywords.cjs"
 cp "$GUARD_SCRIPT" "$CM_TAMPER_DIR/tooling/closing-keyword-guard.sh"
+cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/non-latin-script.cjs" "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib/non-latin-script.cjs"
 
 # cm_payload_for <command> <cwd>
 # Builds the {"tool_name":"Bash","cwd":...,"tool_input":{"command":...}} JSON
@@ -2042,8 +2043,8 @@ run_cm_case "bare-commit-editor-not-scanned-allowed" \
   "git commit" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
 run_cm_case "amend-with-no-message-flag-editor-not-scanned-allowed" \
   "git commit --amend" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
-run_cm_case "file--F-stdin-dash-not-scanned-allowed" \
-  "git commit -F -" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "file--F-stdin-dash-denied-since-691" \
+  "git commit -F -" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
 run_cm_case "file--F-nonexistent-path-not-scanned-allowed" \
   "git commit -F $CM_PROJECT_DIR/does-not-exist-yet.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
 # eval IS resolved (see the wrapper block above) but only for STATIC
@@ -2201,6 +2202,75 @@ SH
 )"
 run_cm_case "heredoc-body-overrides-stale-disk-content-allowed" \
   "$CM_HEREDOC_OVERRIDES_STALE_CMD" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+# --- #691: non-Latin-script message, PowerShell here-string, `-F -` ----------
+# Fixtures are built from octal escapes so this file itself stays ASCII.
+CM_CYR="$(printf '\320\237\321\200\320\270\320\262\320\265\321\202')"   # Cyrillic word
+CM_CJK="$(printf '\344\275\240\345\245\275')"                           # CJK word
+CM_GREEK="$(printf '\316\261\316\262')"                                  # Greek letters
+CM_EMDASH="$(printf '\342\200\224')"                                     # em-dash
+CM_DIACRITIC="$(printf 'na\303\257ve caf\303\251')"                      # Latin with diacritics
+printf 'Fix the parser %s done.\n' "$CM_CYR" > "$CM_PROJECT_DIR/cyr-msg.txt"
+printf 'Fix the parser %s done.\n' "$CM_EMDASH" > "$CM_PROJECT_DIR/emdash-msg.txt"
+
+run_cm_case "script-cyrillic-inline-denied" \
+  "git commit -m \"Fix $CM_CYR\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-cjk-inline-denied" \
+  "git commit -m \"Fix $CM_CJK\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-greek-inline-denied" \
+  "git commit -m \"Fix $CM_GREEK\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-cyrillic-second-m-denied" \
+  "git commit -m \"Fix parser\" -m \"$CM_CYR\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-cyrillic-file-on-disk-denied" \
+  "git commit -F $CM_PROJECT_DIR/cyr-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-cyrillic-heredoc-fed-file-denied" \
+  "$(printf "cat > %s/cyr-heredoc.txt <<'EOF'\nFix %s\nEOF\ngit commit -F %s/cyr-heredoc.txt" "$CM_PROJECT_DIR" "$CM_CYR" "$CM_PROJECT_DIR")" \
+  "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "script-em-dash-inline-allowed" \
+  "git commit -m \"Fix the parser $CM_EMDASH done\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "script-em-dash-file-allowed" \
+  "git commit -F $CM_PROJECT_DIR/emdash-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "script-latin-diacritics-allowed" \
+  "git commit -m \"Handle $CM_DIACRITIC\"" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "script-english-file-allowed" \
+  "git commit -F $CM_PROJECT_DIR/clean-msg.txt" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "script-english-heredoc-fed-file-allowed" \
+  "$(printf "cat > %s/en-heredoc.txt <<'EOF'\nFix the parser\nEOF\ngit commit -F %s/en-heredoc.txt" "$CM_PROJECT_DIR" "$CM_PROJECT_DIR")" \
+  "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+run_cm_case "here-string-single-quoted-denied" \
+  "$(printf "git commit -m @'\nSubject\n'@")" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "here-string-double-quoted-denied" \
+  "$(printf 'git commit -m @"\nSubject\n"@')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "ordinary-multiline-m-allowed" \
+  "$(printf 'git commit -m "Subject\n\nBody line"')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+run_cm_case "at-sign-in-message-allowed" \
+  'git commit -m "notify @user about it"' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" allow
+
+run_cm_case "file-dash-separate-denied" \
+  'git commit -F -' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "file-dash-long-equals-denied" \
+  'git commit --file=-' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "file-dash-attached-denied" \
+  'git commit -F-' "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+run_cm_case "file-dash-with-stdin-heredoc-denied" \
+  "$(printf "git commit -F - <<'EOF'\nSubject\nEOF")" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# The refusal text states the problem and the single fix.
+CM_SCRIPT_OUTPUT="$(cm_payload_for "git commit -m \"Fix $CM_CYR\"" "$CM_PROJECT_DIR" | node "$COMMIT_MSG_HOOK" 2>&1)"
+case "$CM_SCRIPT_OUTPUT" in
+  *"not English"*"git commit -F <file>"*) ;;
+  *) FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL: commit-message-guard: script-denial-text-names-fix — got: $CM_SCRIPT_OUTPUT" ;;
+esac
+
+# Missing script library: only that leg fails open; here-string and `-F -` still deny.
+rm -f "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib/non-latin-script.cjs"
+run_cm_case "script-lib-missing-cyrillic-fails-open" \
+  "git commit -m \"Fix $CM_CYR\"" "$CM_TAMPER_DIR" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs" allow
+run_cm_case "script-lib-missing-file-dash-still-denied" \
+  'git commit -F -' "$CM_TAMPER_DIR" "$CM_TAMPER_DIR/tooling/hooks/commit-message-guard.cjs" deny
+cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/non-latin-script.cjs" "$CM_TAMPER_DIR/tooling/mcp-gitlab/tools/lib/non-latin-script.cjs"
 
 # --- keyword rule genuinely DERIVED from tooling/closing-keyword-guard.sh,
 # --- not a second, hardcoded copy (#255's own defect class; this Task's own

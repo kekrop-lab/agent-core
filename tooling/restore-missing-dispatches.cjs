@@ -9,7 +9,7 @@
 // WHY THIS EXISTS (agent-core Task #544 rework r1, Issue #537 item 4).
 // Investigation round 1 (docs/decisions/task-close.md's own "Task #544"
 // record) established the cause — `report_append_dispatch` was documented
-// in core/task-close.md since Task #254 but not wired into the live
+// in docs/task-report.md since Task #254 but not wired into the live
 // round-loop procedure (core/workflow.md §11) until Task #365, six days
 // later — and measured, per Task, which of the 21 zero-dispatch-but-real-
 // diff population is recoverable from surviving local transcripts:
@@ -75,7 +75,7 @@
 //      exactly the "plausible fill" this Task's own brief forbids) whose
 //      own `task` field matches a `--restore` target.
 //   3. For each target with at least one attributed dispatch: sort
-//      ascending by `started` (the ordering rule core/task-close.md names —
+//      ascending by `started` (the ordering rule docs/task-report.md names —
 //      "(role, kind, order) within the Task"), assign `seq` 1..N in that
 //      order, and resolve each entry's `model` — the one field
 //      `mine-dispatch-tokens.cjs` never reports — by reading the FIRST

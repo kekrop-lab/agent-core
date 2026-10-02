@@ -190,6 +190,17 @@
 #      assignee (status_transition/handoff_accept's own derivation) is
 #      tests/mcp-gitlab-assignee.test.sh's own surface; this file only
 #      proves the READ side against a directly-seeded fixture.
+#  21. #688: the content checks never block a legitimate create/update --
+#      every EXEMPTION is proven against the stub (the rules and their
+#      refusals are tests/mcp-gitlab-work-item-checks.test.sh's surface):
+#      with milestones required, a follow-up Task is created without one, an
+#      ordinary Task is refused (nothing created) until it carries
+#      "milestoneId" or "noMilestone": true; an Issue needs no Done-when
+#      section while a Task without one is refused (nothing created);
+#      work_item_update holds a Task's changed description to the same rule
+#      (no write sent), never an Issue's, and never a title-only update; a
+#      Russian project accepts a correct Russian summary on create and
+#      update and refuses an English one.
 #
 # Usage: sh tests/mcp-gitlab-work-items.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -216,7 +227,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 
 # Single-quoted heredoc: the shell performs NO expansion on this Node source
-# (field-notes.md §3's "a python -c inside double quotes eats backtick
+# (the python-c-backtick hint's "a python -c inside double quotes eats backtick
 # syntax" trap, sidestepped the same way every sibling oracle's own runner
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
@@ -885,6 +896,11 @@ function listen() {
   });
 }
 
+// #688: every Task body must carry a completion-condition section; this
+// suffix is appended wherever a fixture body is meant to be a valid Task body
+// (the dedicated #688 cases below build their own bodies explicitly).
+const DONE_WHEN = '\n\n## Done when\n\nThe case passes.';
+
 function validCreateArgs(overrides) {
   return Object.assign(
     {
@@ -893,9 +909,9 @@ function validCreateArgs(overrides) {
       kind: 'chore',
       status: 'status::backlog',
       dependsOn: [],
-      summary: 'English body',
+      summary: 'English body' + DONE_WHEN,
       summaryLanguage: 'en',
-      english: 'English body',
+      english: 'English body' + DONE_WHEN,
     },
     overrides,
   );
@@ -908,6 +924,39 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
   process.env.MCP_GITLAB_REPO_LABEL = REPO_LABEL;
+
+  // #688: work_item_create/work_item_update read the project's own
+  // communication_language (a deliberately ABSENT file here = English,
+  // independent of this machine's real .claude/agent_config.md) and its
+  // cached project config (`workItems`). Milestones are NOT required by
+  // default here; the #688 cases flip workItemsConfig() on explicitly.
+  const NO_AGENT_CONFIG = path.join(workDir, 'agent-config-absent.md');
+  process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
+  const workItemsProjectConfigPath = path.join(workDir, 'work-items-project-config.json');
+  fs.writeFileSync(
+    workItemsProjectConfigPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: FULL_PATH,
+      projectId: PROJECT_ID,
+      defaultBranch: 'main',
+      labels: { repo: REPO_LABEL },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = workItemsProjectConfigPath;
+  const ctxLib = require(path.join(toolsDir, '..', 'context.cjs'));
+  ctxLib.loadAndCacheProjectConfig();
+  // The cached object is returned by reference, so a case can switch the
+  // optional `workItems` block on and off without a second process.
+  function setWorkItemsConfig(block) {
+    const cfg = ctxLib.getProjectConfig();
+    if (block === undefined) delete cfg.workItems;
+    else cfg.workItems = block;
+  }
 
   // ===== Case 1: each required field missing in turn is refused =========
   const requiredFields = ['type', 'title', 'kind', 'status', 'dependsOn', 'summary', 'summaryLanguage', 'english'];
@@ -1100,8 +1149,8 @@ async function main() {
       title: 'Follow-up with a known open dependency',
       labels: ['follow-up'],
       dependsOn: [{ link: 20, kind: 'task' }],
-      summary: 'Follow-up of #123 — overlaps the file surface #20 is still editing.',
-      english: 'Follow-up of #123 — overlaps the file surface #20 is still editing.',
+      summary: 'Follow-up of #123 — overlaps the file surface #20 is still editing.' + DONE_WHEN,
+      english: 'Follow-up of #123 — overlaps the file surface #20 is still editing.' + DONE_WHEN,
     }),
   );
   assertTrue(
@@ -1141,8 +1190,8 @@ async function main() {
       title: 'Follow-up with a known, already-closed dependency',
       labels: ['follow-up'],
       dependsOn: [{ link: 22, kind: 'task' }],
-      summary: 'Follow-up of #123 — the file surface #22 was editing, now closed.',
-      english: 'Follow-up of #123 — the file surface #22 was editing, now closed.',
+      summary: 'Follow-up of #123 — the file surface #22 was editing, now closed.' + DONE_WHEN,
+      english: 'Follow-up of #123 — the file surface #22 was editing, now closed.' + DONE_WHEN,
     }),
   );
   assertTrue(
@@ -1189,8 +1238,8 @@ async function main() {
     validCreateArgs({
       title: 'Follow-up whose only reference is a closing keyword',
       labels: ['follow-up'],
-      summary: 'Fixes #123 in the payment flow.',
-      english: 'Fixes #123 in the payment flow.',
+      summary: 'Fixes #123 in the payment flow.' + DONE_WHEN,
+      english: 'Fixes #123 in the payment flow.' + DONE_WHEN,
     }),
   );
   assertTrue(
@@ -1214,8 +1263,8 @@ async function main() {
     validCreateArgs({
       title: 'A genuine follow-up',
       labels: ['follow-up'],
-      summary: 'Follow-up of #123 — a genuine unplanned addition found mid-run.',
-      english: 'Follow-up of #123 — a genuine unplanned addition found mid-run.',
+      summary: 'Follow-up of #123 — a genuine unplanned addition found mid-run.' + DONE_WHEN,
+      english: 'Follow-up of #123 — a genuine unplanned addition found mid-run.' + DONE_WHEN,
     }),
   );
   assertTrue('create-follow-up-happy-ok', followUpHappy.isError === false, JSON.stringify(followUpHappy));
@@ -1251,8 +1300,8 @@ async function main() {
     validCreateArgs({
       title: 'Follow-up whose only reference is cross-project',
       labels: ['follow-up'],
-      summary: 'Follow-up of kekrop-lab/other-project#123.',
-      english: 'Follow-up of kekrop-lab/other-project#123.',
+      summary: 'Follow-up of kekrop-lab/other-project#123.' + DONE_WHEN,
+      english: 'Follow-up of kekrop-lab/other-project#123.' + DONE_WHEN,
     }),
   );
   assertTrue(
@@ -1296,7 +1345,7 @@ async function main() {
   for (const english of followUpAcceptedShapes) {
     const beforeCount = items.size;
     const res = await workItemCreate.handler(
-      validCreateArgs({ title: 'Follow-up accepted shape: ' + english, labels: ['follow-up'], summary: english, english }),
+      validCreateArgs({ title: 'Follow-up accepted shape: ' + english, labels: ['follow-up'], summary: english + DONE_WHEN, english: english + DONE_WHEN }),
     );
     assertTrue('create-follow-up-accepted-shape-ok: ' + english, res.isError === false, JSON.stringify(res));
     if (res.isError === false) {
@@ -1323,7 +1372,7 @@ async function main() {
   for (const english of followUpRefusedShapes) {
     const beforeCount = items.size;
     const res = await workItemCreate.handler(
-      validCreateArgs({ title: 'Follow-up refused shape: ' + english, labels: ['follow-up'], summary: english, english }),
+      validCreateArgs({ title: 'Follow-up refused shape: ' + english, labels: ['follow-up'], summary: english + DONE_WHEN, english: english + DONE_WHEN }),
     );
     assertTrue(
       'create-follow-up-refused-shape-refused: ' + english,
@@ -1396,7 +1445,7 @@ async function main() {
   );
   assertTrue(
     'get-description-parts-roundtrip',
-    fetched.description.english === 'English body' && fetched.description.summaryLanguage === 'en',
+    fetched.description.english === 'English body' + DONE_WHEN && fetched.description.summaryLanguage === 'en',
     JSON.stringify(fetched),
   );
 
@@ -1477,7 +1526,7 @@ async function main() {
   // actually fires rather than only ever staying green (the whole point of
   // this Task, #286 having already shown a green suite can lie once).
   mangleNextIssueDescriptionRefetch = true;
-  const mismatchEnglish = 'Mismatch english body that the stub will corrupt on re-fetch.';
+  const mismatchEnglish = 'Mismatch english body that the stub will corrupt on re-fetch.' + DONE_WHEN;
   const descMismatchRes = await workItemUpdate.handler({
     iid: created.iid,
     summary: mismatchEnglish, // summaryLanguage "en" requires summary === english verbatim
@@ -1807,9 +1856,9 @@ async function main() {
   const beforePutCount16a = issuePutRequests.length;
   const addDepRes = await workItemUpdate.handler({
     iid: case16Created.iid,
-    summary: 'Case 16 base (#369)',
+    summary: 'Case 16 base (#369)' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Case 16 base (#369)',
+    english: 'Case 16 base (#369)' + DONE_WHEN,
     dependsOn: [{ link: 20, kind: 'task' }],
   });
   assertTrue('case16a-update-ok', addDepRes.isError === false, JSON.stringify(addDepRes));
@@ -1829,9 +1878,9 @@ async function main() {
   const beforePutCount16b = issuePutRequests.length;
   const removeDepRes = await workItemUpdate.handler({
     iid: case16Created.iid,
-    summary: 'Case 16 base (#369)',
+    summary: 'Case 16 base (#369)' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Case 16 base (#369)',
+    english: 'Case 16 base (#369)' + DONE_WHEN,
     dependsOn: [],
   });
   assertTrue('case16b-update-ok', removeDepRes.isError === false, JSON.stringify(removeDepRes));
@@ -1881,9 +1930,9 @@ async function main() {
   const beforePutCount16d = issuePutRequests.length;
   const unrelatedUpdateRes16d = await workItemUpdate.handler({
     iid: case16cCreated.iid,
-    summary: 'Case 16d external, label present (#369) - retitled',
+    summary: 'Case 16d external, label present (#369) - retitled' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Case 16d external, label present (#369) - retitled',
+    english: 'Case 16d external, label present (#369) - retitled' + DONE_WHEN,
     dependsOn: [{ link: case16cExternal, kind: 'external' }],
   });
   assertTrue('case16d-update-ok', unrelatedUpdateRes16d.isError === false, JSON.stringify(unrelatedUpdateRes16d));
@@ -1901,9 +1950,9 @@ async function main() {
   const beforePutCount16c = issuePutRequests.length;
   const unrelatedUpdateRes = await workItemUpdate.handler({
     iid: case16cCreated.iid,
-    summary: 'Case 16c external, hand-cleared (#369) - retitled',
+    summary: 'Case 16c external, hand-cleared (#369) - retitled' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Case 16c external, hand-cleared (#369) - retitled',
+    english: 'Case 16c external, hand-cleared (#369) - retitled' + DONE_WHEN,
     dependsOn: [{ link: case16cExternal, kind: 'external' }],
   });
   assertTrue('case16c-update-ok', unrelatedUpdateRes.isError === false, JSON.stringify(unrelatedUpdateRes));
@@ -1917,6 +1966,38 @@ async function main() {
       JSON.stringify(puts16c),
     );
   }
+
+  // ---- 16e (#689): an update that INTRODUCES an opaque reference the item
+  // did not name before SETS the label, exactly like creation does (a new
+  // opaque reference always counts as open). case16Created carries no
+  // dependency and no label at this point (16b cleared it).
+  const beforePutCount16e = issuePutRequests.length;
+  const addOpaqueRes = await workItemUpdate.handler({
+    iid: case16Created.iid,
+    summary: 'Case 16 base (#369)' + DONE_WHEN,
+    summaryLanguage: 'en',
+    english: 'Case 16 base (#369)' + DONE_WHEN,
+    dependsOn: [{ link: 'https://example.invalid/case-16e-new-opaque', kind: 'external' }],
+  });
+  assertTrue('case16e-update-ok', addOpaqueRes.isError === false, JSON.stringify(addOpaqueRes));
+  assertTrue('case16e-blocked-set', jsonOf(addOpaqueRes).labels.blocked === true, JSON.stringify(jsonOf(addOpaqueRes)));
+  const puts16e = issuePutRequests.slice(beforePutCount16e);
+  assertTrue(
+    'case16e-blocked-in-add-labels',
+    puts16e.length === 1 && String(puts16e[0].body.add_labels || '').split(',').includes('blocked'),
+    JSON.stringify(puts16e),
+  );
+  // ...and dropping that opaque reference again (dependsOn: []) clears it:
+  // nothing opaque is named any more, so the "never remove" guard is moot.
+  const dropOpaqueRes = await workItemUpdate.handler({
+    iid: case16Created.iid,
+    summary: 'Case 16 base (#369)' + DONE_WHEN,
+    summaryLanguage: 'en',
+    english: 'Case 16 base (#369)' + DONE_WHEN,
+    dependsOn: [],
+  });
+  assertTrue('case16e-drop-ok', dropOpaqueRes.isError === false, JSON.stringify(dropOpaqueRes));
+  assertTrue('case16e-drop-blocked-cleared', jsonOf(dropOpaqueRes).labels.blocked === false, JSON.stringify(jsonOf(dropOpaqueRes)));
 
   // ===== Case 17 (#570): work_item_create "estimateSeconds" — the optional
   // time_estimate field, set via a SECOND, physically separate request
@@ -2239,9 +2320,9 @@ async function main() {
   const linkRequestsBefore23a = linkRequests.length;
   const syncAddRes = await workItemUpdate.handler({
     iid: 60,
-    summary: 'Sync base (#646), now depends on #61',
+    summary: 'Sync base (#646), now depends on #61' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Sync base (#646), now depends on #61',
+    english: 'Sync base (#646), now depends on #61' + DONE_WHEN,
     dependsOn: [{ link: 61, kind: 'task' }, { link: 'https://example.invalid/case23a', kind: 'external' }],
   });
   assertTrue('sync-add-ok', syncAddRes.isError === false, JSON.stringify(syncAddRes));
@@ -2294,9 +2375,9 @@ async function main() {
   // (#64) and cross-project (#9001) links from 23b survive untouched.
   const syncRemoveRes = await workItemUpdate.handler({
     iid: 60,
-    summary: 'Sync base (#646), dependency dropped',
+    summary: 'Sync base (#646), dependency dropped' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Sync base (#646), dependency dropped',
+    english: 'Sync base (#646), dependency dropped' + DONE_WHEN,
     dependsOn: [],
   });
   assertTrue('sync-remove-ok', syncRemoveRes.isError === false, JSON.stringify(syncRemoveRes));
@@ -2335,9 +2416,9 @@ async function main() {
   // leaves "dependsOn" UNCHANGED from what it already was.
   const syncSelfHealRes = await workItemUpdate.handler({
     iid: 66,
-    summary: 'Self-heal base (#646), unrelated retitle',
+    summary: 'Self-heal base (#646), unrelated retitle' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Self-heal base (#646), unrelated retitle',
+    english: 'Self-heal base (#646), unrelated retitle' + DONE_WHEN,
     dependsOn: [{ link: 61, kind: 'task' }],
   });
   assertTrue('sync-self-heal-ok', syncSelfHealRes.isError === false, JSON.stringify(syncSelfHealRes));
@@ -2362,9 +2443,9 @@ async function main() {
   forceNextLinkFailure = true; // consumed by the ADD attempt (#77), which the sync always attempts first
   const syncPartialRes = await workItemUpdate.handler({
     iid: 75,
-    summary: 'Partial-failure item (#646), re-planned',
+    summary: 'Partial-failure item (#646), re-planned' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Partial-failure item (#646), re-planned',
+    english: 'Partial-failure item (#646), re-planned' + DONE_WHEN,
     dependsOn: [{ link: 77, kind: 'task' }],
   });
   // Defensive: never let an armed toggle leak into a later, unrelated case
@@ -2435,9 +2516,9 @@ async function main() {
   // sync removes the stale link before the parent assignment runs.
   const incidentRes = await workItemUpdate.handler({
     iid: 90,
-    summary: 'Incident repro base (#646), re-planned as a child',
+    summary: 'Incident repro base (#646), re-planned as a child' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Incident repro base (#646), re-planned as a child',
+    english: 'Incident repro base (#646), re-planned as a child' + DONE_WHEN,
     dependsOn: [],
     parent: 91,
   });
@@ -2493,9 +2574,9 @@ async function main() {
   forceNextParentAssignmentFailure = true;
   const outsidePrecheckRes = await workItemUpdate.handler({
     iid: 92,
-    summary: 'Outside-precheck parent-failure source (#646 r1), retitled',
+    summary: 'Outside-precheck parent-failure source (#646 r1), retitled' + DONE_WHEN,
     summaryLanguage: 'en',
-    english: 'Outside-precheck parent-failure source (#646 r1), retitled',
+    english: 'Outside-precheck parent-failure source (#646 r1), retitled' + DONE_WHEN,
     dependsOn: [],
     parent: 94,
   });
@@ -2537,7 +2618,7 @@ async function main() {
   assertTrue(
     'outside-precheck-title-really-changed',
     getAfterOutsidePrecheck.description &&
-      getAfterOutsidePrecheck.description.english === 'Outside-precheck parent-failure source (#646 r1), retitled',
+      getAfterOutsidePrecheck.description.english === 'Outside-precheck parent-failure source (#646 r1), retitled' + DONE_WHEN,
     JSON.stringify(getAfterOutsidePrecheck),
   );
   assertTrue(
@@ -2600,6 +2681,127 @@ async function main() {
     );
   }
 
+  // ===== Case 21 (#688): the content checks must never block a legitimate
+  // create/update. The refusals themselves (and every rule's edge cases) are
+  // tests/mcp-gitlab-work-item-checks.test.sh's surface; here each EXEMPTION
+  // is proven against the stub, i.e. it reaches GitLab and creates for real.
+  // The project is switched to "uses milestones" for this whole case.
+  setWorkItemsConfig({ usesMilestones: true });
+
+  // 21a. a follow-up Task carries no milestone (workflow.md §7) — and is NOT
+  // refused for the missing one although the project requires them.
+  const followUpNoMsRes = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Follow-up without a milestone (#688)',
+      labels: ['follow-up'],
+      summary: 'Follow-up of #123 — found mid-run.' + DONE_WHEN,
+      english: 'Follow-up of #123 — found mid-run.' + DONE_WHEN,
+    }),
+  );
+  assertTrue('c21a-follow-up-task-needs-no-milestone', followUpNoMsRes.isError === false, textOf(followUpNoMsRes));
+
+  // 21b. an ordinary Task without a milestone is refused (nothing created) ...
+  const countBefore21 = items.size;
+  const taskNoMsRes = await workItemCreate.handler(validCreateArgs({ title: 'Ordinary Task, no milestone (#688)' }));
+  assertTrue(
+    'c21b-task-without-milestone-refused',
+    taskNoMsRes.isError === true && /milestone-required/.test(textOf(taskNoMsRes)),
+    textOf(taskNoMsRes),
+  );
+  assertTrue('c21b-refused-create-created-nothing', items.size === countBefore21, 'items grew from ' + countBefore21 + ' to ' + items.size);
+  // ... while the milestone, or the explicit "none", lets the same create through.
+  const taskWithMsRes = await workItemCreate.handler(validCreateArgs({ title: 'Task with milestone (#688)', milestoneId: 5 }));
+  assertTrue('c21b-task-with-milestone-ok', taskWithMsRes.isError === false, textOf(taskWithMsRes));
+  const taskNoneRes = await workItemCreate.handler(validCreateArgs({ title: 'Task with explicit none (#688)', noMilestone: true }));
+  assertTrue('c21b-task-explicit-none-ok', taskNoneRes.isError === false, textOf(taskNoneRes));
+  if (taskNoneRes.isError === false) {
+    assertTrue('c21b-explicit-none-carries-no-milestone', items.get(jsonOf(taskNoneRes).iid).milestoneId === null);
+  }
+
+  // 21c. an Issue is never held to the completion-condition rule.
+  const issueNoDoneRes = await workItemCreate.handler(
+    validCreateArgs({
+      type: 'Issue',
+      status: 'issue::backlog',
+      title: 'Issue with no Done-when section (#688)',
+      summary: 'A large step, no completion section.',
+      english: 'A large step, no completion section.',
+      milestoneId: 5,
+    }),
+  );
+  assertTrue('c21c-issue-needs-no-done-when', issueNoDoneRes.isError === false, textOf(issueNoDoneRes));
+  // ... but a Task still is, and nothing is created for it.
+  const countBeforeTaskNoDone = items.size;
+  const taskNoDoneRes = await workItemCreate.handler(
+    validCreateArgs({ title: 'Task without Done-when (#688)', summary: 'x', english: 'x', milestoneId: 5 }),
+  );
+  assertTrue(
+    'c21c-task-without-done-when-refused',
+    taskNoDoneRes.isError === true && /completion-condition/.test(textOf(taskNoDoneRes)),
+    textOf(taskNoDoneRes),
+  );
+  assertTrue('c21c-refused-task-created-nothing', items.size === countBeforeTaskNoDone);
+
+  // 21d. work_item_update: a Task's description change must keep its
+  // completion condition; an Issue's never needs one; a call that changes no
+  // description is not checked at all.
+  seed(70, 'Task', 'Update subject Task (#688)', ['kind::chore', 'status::backlog', REPO_LABEL]);
+  seed(71, 'Issue', 'Update subject Issue (#688)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+  const putsBefore21d = issuePutRequests.length;
+  const updTaskNoDone = await workItemUpdate.handler({
+    iid: 70, summary: 'No section.', summaryLanguage: 'en', english: 'No section.', dependsOn: [],
+  });
+  assertTrue(
+    'c21d-update-task-without-done-when-refused',
+    updTaskNoDone.isError === true && /completion-condition/.test(textOf(updTaskNoDone)),
+    textOf(updTaskNoDone),
+  );
+  assertTrue('c21d-refused-update-sent-no-write', issuePutRequests.length === putsBefore21d);
+  const updTaskDone = await workItemUpdate.handler({
+    iid: 70, summary: 'Has it.' + DONE_WHEN, summaryLanguage: 'en', english: 'Has it.' + DONE_WHEN, dependsOn: [],
+  });
+  assertTrue('c21d-update-task-with-done-when-ok', updTaskDone.isError === false, textOf(updTaskDone));
+  const updIssueNoDone = await workItemUpdate.handler({
+    iid: 71, summary: 'No section.', summaryLanguage: 'en', english: 'No section.', dependsOn: [],
+  });
+  assertTrue('c21d-update-issue-needs-no-done-when', updIssueNoDone.isError === false, textOf(updIssueNoDone));
+  const updTitleOnly = await workItemUpdate.handler({ iid: 70, title: 'Retitled, no description part (#688)' });
+  assertTrue('c21d-title-only-update-not-checked', updTitleOnly.isError === false, textOf(updTitleOnly));
+
+  // 21e. a Russian project: a correct Russian summary creates and updates for
+  // real (the language rule must not block the legitimate case).
+  const RU_AGENT_CONFIG_688 = path.join(workDir, 'agent-config-ru-688.md');
+  fs.writeFileSync(RU_AGENT_CONFIG_688, '    communication_language: ru\n', 'utf8');
+  process.env.MCP_GITLAB_AGENT_CONFIG = RU_AGENT_CONFIG_688;
+  const ruCreateRes = await workItemCreate.handler(
+    validCreateArgs({
+      title: 'Russian-project Task (#688)',
+      summary: 'Краткое описание задачи.',
+      summaryLanguage: 'ru',
+      english: 'English body.' + DONE_WHEN,
+      milestoneId: 5,
+    }),
+  );
+  assertTrue('c21e-russian-project-correct-summary-ok', ruCreateRes.isError === false, textOf(ruCreateRes));
+  const ruWrongRes = await workItemCreate.handler(
+    validCreateArgs({ title: 'Russian-project Task, English summary (#688)', milestoneId: 5 }),
+  );
+  assertTrue(
+    'c21e-russian-project-english-summary-refused',
+    ruWrongRes.isError === true && /summary-language/.test(textOf(ruWrongRes)),
+    textOf(ruWrongRes),
+  );
+  const ruUpdateRes = await workItemUpdate.handler({
+    iid: 70,
+    summary: 'Новое краткое описание.',
+    summaryLanguage: 'ru',
+    english: 'New English body.' + DONE_WHEN,
+    dependsOn: [],
+  });
+  assertTrue('c21e-russian-project-update-ok', ruUpdateRes.isError === false, textOf(ruUpdateRes));
+  process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
+  setWorkItemsConfig(undefined);
+
   server.close();
 
   if (failCount > 0) {
@@ -2644,13 +2846,21 @@ async function main() {
       'refusal for a reason OUTSIDE the pre-check\'s own two cases still names "linkSync" and ' +
       '"primaryUpdateApplied", backed by real already-landed state, plus work_item_create\'s own link-creation ' +
       'step reporting a per-entry "linkSync": {added, failed} rather than a bare error, with the item never ' +
-      'rolled back on a partial link failure)\n',
+      'rolled back on a partial link failure), and #688: the exemptions of the content checks reach GitLab ' +
+      '(a follow-up Task without a milestone, an explicit noMilestone, an Issue without a Done-when section, a ' +
+      'title-only update, a correct Russian summary) while the same checks still refuse and create nothing)\n',
   );
 }
 
 main().catch((e) => {
   process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
+  // Show what had already failed (it is usually the cause of the crash) and
+  // close the stub server: left open, a crash here hangs the whole run
+  // instead of failing it.
+  for (const line of failures) process.stderr.write(line + '\n');
   process.exitCode = 1;
+  server.close();
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
 });
 NODE_EOF
 

@@ -15,9 +15,12 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   * `core/skills/<role>/SKILL.md` — the behavioral contract for each of the seven roles (`architect`,
     `coder`, `devops`, `qa`, `reviewer`, `runner`, `tech-writer`): *how* the role behaves, never *what*
     stack or project it works on.
-  * `core/agents/<role>.md` — thin per-role dispatch loaders (model, tool allowlist, the
-    role-load/auth boilerplate for a dispatched sub-session). The Architect is never dispatched as a
-    sub-agent, so there is no `architect.md` here.
+  * `core/agents/<role>.md` — per-role dispatch definitions (model, tool allowlist, the auth
+    boilerplate for a dispatched sub-session) **with the role's own contract assembled into the body**
+    (see "Assembled role cores" below) — a generated file, never hand-edited. The Architect is never
+    dispatched as a sub-agent, so there is no `architect.md` here; its contract arrives as the output
+    style `core/output-styles/architect.md` (vendored to `.claude/output-styles/architect.md`), generated
+    the same way.
   * `core/field-notes.md` — portable GitLab + git + Claude Code operating mechanics: git-identity and
     workdir isolation across parallel/dispatched sessions, commit-message mechanics, CI-wait discipline,
     a Windows `find`-walk trap, plus the durable GitLab knowledge no MCP tool can ever close (a label's
@@ -32,34 +35,26 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
     release checklist). Vendored to `.claude/workflow.md`, so a consumer's workflow contract updates by
     re-vendoring instead of fossilizing at whatever was hand-written on day one. It carries no project
     facts: those live in `workflow_overrides.md` and `project_params.md`.
-  * `core/module-lifecycle.md` — the portable **module lifecycle & review closure** model §0-§5 (§0
-    applicability, §1 the module map, §2 Active/Frozen, §3 freezing, §4 the Bucket A / Bucket B closure
-    rule, §5 changing a Frozen module). Vendored to `.claude/module-lifecycle.md`. The `AGENTS.md`
-    template (README Step 6) imports it and its project-owned counterpart as **Part 3** — the model, then
-    `@module-lifecycle_overrides.md`, so precedence reads in document order — which is why a consumer
-    that copied that template has both halves loaded without wiring anything. It answers exactly one
-    question — *when does review on a piece of the codebase stop?* — and a project with no modules
-    switches the whole model off with a one-line §0 override, or drops the model import entirely and
-    keeps that override as the whole of Part 3.
   * `core/templates/` — skeletons for the project-specific files the portable layer references but can
-    never ship filled in: `workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md`,
+    never ship filled in: `workflow_overrides.md`, `project_params.md`,
     `project_patterns/<role>.md` and `AGENTS.md` (→ **seeded** by `bootstrap.sh`, see below), plus
     `agent_config.md` (→ **copied by hand**, README Step 6's optional tail). They are vendored like any other
     `core/` file — so they land under `.claude/templates/` and are drift-guarded — and are meant to be
     copied/seeded out and filled in, never edited in place.
-  * `core/task-close.md` — portable Task-close procedure and structured execution report schema
-    (`kekrop-task-report/1`): raw-first data principles, mined-at-close fields (review/QA threads,
-    pipelines, code diff), recorded-live dispatch entries, and the blocked-label sweep. Project-specific
+  * (no `core/task-close.md` any more: the close is carried by the tools — `report_finalize` derives and
+    mines, `item_close` closes, each result names the next step; the execution-report schema
+    (`kekrop-task-report/1`) and its data principles are tool documentation, `docs/task-report.md`, never
+    vendored.) Project-specific
     bindings (tracker host/project id in `.claude/project_params.md`, route/status taxonomy in
-    `.claude/workflow.md` §3 plus any `workflow_overrides.md` delta) live in the consumer, while
+    `.claude/workflow.md` §3 plus any `workflow_overrides.md` delta, close values in the config file's
+    `reworkCap`/`testsAdded`/`closeSteps`) live in the consumer, while
     severity thread-tag conventions live in `project_patterns.md`.
   * `core/commands/dispatch.md`, `core/commands/close.md`, `core/commands/turnkey.md`, and
     `core/commands/release-turnkey.md` — the four human gates of the orchestrated-dispatch contract
-    (README chapter 4). They ship with `core`, not with the executable `tooling` layer, because they are
-    portable prose about how a role is dispatched, how a Task is closed, how to combine both into one
-    unpaused authorization, and how to run a whole milestone plus the `workflow.md` §12 release checklist
-    as one further-combined authorization — the same behavior contract the rest of `core/` carries, and
-    what the `manifesto.md` §1/§9 texts point at — not machinery. Landing at `.claude/commands/` uses the
+    (README chapter 4). Each is a short pointer: what a gate authorizes lives once, in the Architect core
+    (`core/skills/architect/SKILL.md`, delivered at session start), since a user asks in plain words and
+    never types the command. They ship with `core`, not with the executable `tooling` layer, because they are
+    portable prose, not machinery. Landing at `.claude/commands/` uses the
     ordinary `core/*` prefix-strip mapping, the same one every other `core/` file uses — no separate
     carve-out is needed for these, unlike `tooling/commands/sync-instructions.md` and
     `tooling/commands/sync-instructions-turnkey.md` below.
@@ -102,12 +97,19 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   `docs/mcp-gitlab.md`), its file-tool sibling `gitlab-secrets-file-fence.cjs` (#273 — PreToolUse on
   `Read`/`Write`/`Edit`/`Glob`/`Grep`, closing the same secrets-path property on the tools
   `gitlab-fence.cjs`'s own `Bash` matcher cannot see, wired on the same adopted-`tooling/mcp-gitlab/`
-  condition), the `architect-default.txt`
-  SessionStart text, the `version-check.cjs` SessionStart pin-vs-latest warning, and
+  condition), the `version-check.cjs` SessionStart pin-vs-latest warning, the `parked-tasks.cjs`
+  SessionStart list of parked Tasks (answered first; read-only, through the Architect MCP client, fails open), and
   `subagent-status-line.cjs`, the `subagentStatusLine` renderer — role/model/effort/colored context-fill
   per dispatched subagent, zero LLM-token cost).
 * **`stack/<stack>/`** — stack-specific instruction facts, still project-agnostic. `stack/java/` today
-  (Maven/JUnit5/AssertJ conventions); other stacks land as they are onboarded. A consumer vendors
+  (Maven/JUnit5/AssertJ conventions); other stacks land as they are onboarded. `stack/modules/` is the
+  same shape but not a stack: the opt-in module lifecycle (one change = one module, Active/Frozen,
+  Bucket A / Bucket B review closure), one file per role plus a project-owned override file that always
+  wins; a project without modules never selects it and receives no module text at all. `stack/docs/` is
+  the opt-in documentation contract (a fixed fact format for `docs/`, a checker script, an impact hook,
+  and a blocking `docs-facts-check` CI job): selecting it vendors those files, wires the hook into
+  `.claude/settings.json`, seeds the project-owned `.claude/docs-facts.json` once, and adds the CI job
+  to the managed block; deselecting it removes all of that except the seeded config. A consumer vendors
   `stack/<stack>/` as its own selected layer, chosen in `--layers`, not by a pointer from a core
   `SKILL.md`: `core/` is copied verbatim into every consumer, so it cannot carry a consumer-specific
   reference without drifting. Stack-layer facts reach a role through the plug-in convention instead —
@@ -195,11 +197,62 @@ needs to install or operate a consumer, only to change `bootstrap.sh` itself.
   from the tag's own tree as above.
 * **What never lives here (by design).** Anything project-specific — the project-context part of a
   consumer's `AGENTS.md`, its `workflow_overrides.md`, `project_params.md`,
-  `module-lifecycle_overrides.md` and each role's `project_patterns.md` (all seeded once from the
+  `module-lifecycle_overrides.md` (only with the `modules` layer) and each role's `project_patterns.md` (all seeded once from the
   templates here, then owned by the consumer), the consumer's root `CLAUDE.md` (seeded too, but written
   directly — there is no `core/` template for two fixed lines), and the git-ignored `agent_config.md` —
   stays **per-project**. This repository has no opinion on a specific project's module map, tracker
   host, or release mechanics; it carries only what is true across every consumer.
+
+## Assembled role cores (#713)
+
+* **What is delivered.** Each execution role's start text — `core/agents/<role>.md`, vendored to
+  `.claude/agents/<role>.md` — already contains that role's contract (its `SKILL.md` text), so the
+  dispatched sub-session reads no role file and no `AGENTS.md` (that one arrives through `CLAUDE.md`).
+  The Architect's contract is delivered as the output style `architect` (`core/output-styles/architect.md`,
+  vendored to `.claude/output-styles/architect.md`, selected by `"outputStyle": "architect"` in the
+  consumer's `.claude/settings.json`) — see "The Architect output style" below. Measured basis: text
+  inlined in an agent-def body is delivered intact (an `@path` line there is not expanded).
+* **Sources and assembly.** Role text: `core/skills/<role>/SKILL.md` (frontmatter dropped). Loader
+  (frontmatter + identity steps): `scripts/agent-heads/<role>.md`, with one `<!-- ASSEMBLE:ROLE_CORE -->`
+  line where the role text goes; the Architect's head (output-style frontmatter plus its preface) is `scripts/agent-heads/architect-output-style.md`.
+  `node scripts/assemble-cores.cjs` rewrites the outputs; `--check` rewrites nothing and exits 1 naming
+  every stale output. Assembly happens **in this repository, before a release**; the result is committed
+  and vendored like any other file (drift guard and `instructions.yml` unchanged in kind). The
+  `assemble-cores` CI job runs `--check` on every MR pipeline, so a source edit without reassembly is red,
+  and the release checklist's verification step is the same command (`.claude/project_params.md` §9).
+* **Still read at runtime, for now.** The workflow trio (`workflow.md`, `workflow_overrides.md`,
+  `project_params.md`), `field-notes.md`, and the role's own `project_patterns.md`; the cores Tasks of
+  Issue #712 remove the first two once their rules live in the cores.
+* **Adoption note — the accepted consumer-overrides risk.** A consumer's project-owned text
+  (`project_patterns.md`, `workflow_overrides.md`, `project_params.md`) is deliberately **not** assembled
+  into the core: it stays a read step. Consequences a consumer accepts: a vendored rule in the core is
+  applied from the first token even where the project's own overrides replace it (the override is only
+  seen once the role reads it), and a consumer who grows those project-owned files pays that cost in
+  their own sessions — agent-core does not measure or bound it. Where a consumer's overrides contradict
+  a core rule, the role is still told to prefer the override once it has read it.
+
+## The Architect output style
+
+The Architect core is an **output style**, not a hook payload. Measured on Claude Code 2.1.287: a style
+with `keep-coding-instructions: true` is appended to the default system prompt (the default prompt is
+kept); it has no size cap (a hook command's output is capped at 10 000 characters, above which only a
+preview reaches the context); a spawned sub-agent does not see it; it is still in the system prompt
+after a compaction, so nothing re-injects it.
+
+* **Delivery.** `core/output-styles/architect.md` (assembled, see above) is vendored to
+  `.claude/output-styles/architect.md`. `bootstrap.sh` sets `"outputStyle": "architect"` in the
+  consumer's `.claude/settings.json` **only when the key is absent**; an existing `"architect"` and any
+  other value are left untouched.
+* **One style at a time.** A consumer that already selects a different style keeps it, and then the
+  Architect core is not active in their project. Every `bootstrap.sh` run (so also `sync-instructions` and
+  its turnkey variant) ends with a warning naming the value found and the two ways out: switch to
+  `architect`, or merge their style's text with the body of `architect.md` into a project-owned style and
+  keep selecting that one.
+* **Retired hook.** A SessionStart entry that still prints the old payload file, or one that prints the
+  style source (`.../output-styles/architect.md`, a stand-in a project may keep until it can vendor the
+  style), is removed from `settings.json` on re-sync; every other SessionStart entry stays.
+* **Restart.** The style is part of the system prompt, built once at session start, so a sync that
+  changes it prints the restart notice like a hook or settings change.
 
 ## `bootstrap.sh` — flag reference and mechanics
 
@@ -329,7 +382,8 @@ import the rest of this contract depends on:
 |---|---|---|
 | `.claude/workflow_overrides.md` | `.claude/templates/workflow_overrides.md` | ships filled with "no deviations" — edit only where this project genuinely differs |
 | `.claude/project_params.md` | `.claude/templates/project_params.md` | **open it and fill it in** (a role HALTs on a value still in `<...>` form) |
-| `.claude/module-lifecycle_overrides.md` | `.claude/templates/module-lifecycle_overrides.md` | ships filled for a project **with** modules — if this one has none, say so in its one-line §0 override |
+| `.claude/module-lifecycle_overrides.md` | `.claude/stack/modules/templates/module-lifecycle_overrides.md` | seeded only when the `stack/modules` layer is selected; ships filled with "no deviations" — edit only where this project genuinely differs |
+| `.claude/docs-facts.json` | `.claude/stack/docs/templates/docs-facts.json` | seeded only when the `stack/docs` layer is selected, with the contract defaults — set `testPaths` and migrate `docs/` in the same merge request, since the `docs-facts-check` CI job is blocking from the first pipeline |
 | `.worktreeinclude` (repository root, not under `.claude/`) | `.claude/templates/.worktreeinclude` | ships listing `.claude/agent_config.md` — add any other git-ignored project file this consumer keeps; never `.claude/secrets/` (see the seeded file's own header comment for why) |
 | `.claude/AGENTS.md` | `.claude/templates/AGENTS.md` | answer Part 2 §1 (domain, stack) — nothing else can write that for you |
 | `.claude/skills/<role>/project_patterns.md` (seven files) | `.claude/templates/project_patterns/<role>.md` | answer what it asks (fill every `<...>` placeholder, or take one of the two whole-file stock answers named in the preamble of the template) |
@@ -349,14 +403,18 @@ role-patterns or `AGENTS.md` template that is present but missing its expected p
 (H1 + `##` for a role file, a standalone `---` line for `AGENTS.md`) is likewise skipped, with a warning,
 rather than seeding a broken file that the never-overwrite rule would then lock in place.
 
-That never-overwrite rule protects only these thirteen destinations — **it does not protect a hand-written
-`.claude/module-lifecycle.md`**, which is a vendored path now and is replaced by the copy step above.
+That never-overwrite rule protects only these destinations. **A consumer synced before the module lifecycle
+became the opt-in `stack/modules` layer** has its vendored `.claude/module-lifecycle.md` pruned as stale, so
+the `@module-lifecycle.md` import in its own `.claude/AGENTS.md` dangles and loads nothing; the module-lifecycle
+state check at the end of `bootstrap.sh` warns about that import, and about a project that shows signs of
+modules while the layer is not selected (an override file with no active `## 0.` section, or a filled
+`## Module map` in the Architect's `project_patterns.md`, with `"noModules": true` not declared).
 
 **`.worktreeinclude` (#400).** A worktree gets no git-ignored files from `git worktree add` (tracked
 content only), so a role dispatched into one loses `.claude/agent_config.md` and silently falls back to
 English (`workflow.md` §11) unless something tells the harness to copy it in — this repository's own
-`.worktreeinclude` (root, not under `.claude/`; `field-notes.md` §7 has the verified format) is that
-file, and a consumer needs the identical one. It is seeded via the same `seed_project_file()`
+`.worktreeinclude` (root, not under `.claude/`; format below) is that
+file, and a consumer needs the identical one. **`bootstrap.sh` seeds it — nobody writes it by hand.** It is seeded via the same `seed_project_file()`
 never-overwrite mechanism as the three seam files above — reusing it required generalizing its header
 strip to recognize either comment form `header_for()` can stamp a template with (the `<!-- -->`
 HTML-comment the three `.md` seam files get, or the `# ` form `.worktreeinclude` gets instead, added to
@@ -368,6 +426,22 @@ edits over time, not vendored-tree metadata agent-core needs to keep resynced ac
 unimplemented for one release deliberately (#393 scoped the empirical verification and this repository's
 own file, not the consumer-facing seed; #398 was concurrently changing `bootstrap.sh` and this was not
 its Task) — closed by #400.
+
+**`.worktreeinclude` format and mechanics** (verified empirically by creating a worktree and inspecting
+it, not read from the harness's own thin documentation). A plain path list at the repository ROOT,
+copied into every worktree the harness creates. Syntax matches `.gitignore`: a `#`-prefixed line is a
+comment, a blank line is skipped, a bare glob (`*.log`) matches by name anywhere, a path ending in `/`
+copies that directory and everything under it, and a plain relative path (nesting included, e.g.
+`sub/dir/file.md`) copies that one file, creating any missing intermediate directories at the
+destination. The list is read live from the CURRENT contents of the main working tree at
+worktree-creation time — an uncommitted edit takes effect immediately, and the files it names need not
+be tracked (the point is copying git-ignored content, which has no committed version). The copy of
+`.worktreeinclude` that lands INSIDE the new worktree is an ordinary tracked file reflecting whatever
+commit the worktree is based on; it can differ from the uncommitted version read from the main tree and
+need not match it. A symlink entry, and an entry whose destination would escape the worktree through a
+committed symlink, are silently skipped. Never list the secrets directory here — a role resolves its own
+PAT from the main checkout through `git`, never through a worktree-local copy. A project without one
+must copy the git-ignored files its dispatched roles read into each worktree before dispatching.
 
 **Wiring (always, the `tooling` layer being unconditional).** After vendoring, `bootstrap.sh` connects
 the layer to the consumer, idempotently:
@@ -451,7 +525,7 @@ the layer to the consumer, idempotently:
   mechanism `.gitattributes` above already reuses from `.gitlab-ci.yml` — one stripping mechanism, not
   one per file. `wire_gitignore()` gives `bootstrap.sh` `.gitignore` handling it previously had none of
   at all.
-  * **Block content:** two entries. `.claude/worktrees/` — the Claude Code harness materializes one
+  * **Block content:** six entries. `.claude/worktrees/` — the Claude Code harness materializes one
     linked git worktree there per dispatched sub-session, under `isolation: "worktree"` (`workflow.md`
     §11's isolation default; `field-notes.md` §7 has the underlying mechanics), and it is per-checkout,
     throwaway sub-session state that must never be committed. Issue #615 measured the actual gap this
@@ -462,14 +536,17 @@ the layer to the consumer, idempotently:
     exactly this reason). `.claude/version-check-cache.json` (Task #637, Issue #635) — the
     `version-check.cjs` SessionStart hook's own per-checkout cache of the last successful agent-core
     latest-tag lookup, used to warn from cache when the live lookup itself times out; likewise
-    per-checkout, throwaway, and never committed.
+    per-checkout, throwaway, and never committed. `temp_md/`, `.claude/secrets/` and
+    `.claude/agent_config.md` (Task #685, Issue #682) — the three paths the instructions forbid
+    committing (agent scratch/run state, the per-role PAT files, the machine-local agent
+    configuration); seeding them here is what makes that rule true in a consumer.
   * **The byte-for-byte guarantee** holds identically to `.gitattributes` above: a consumer's own
     `.gitignore` entries, above the block, below it, or both at once, survive byte-for-byte —
     `wire_gitignore()` never reads, interprets or reorders consumer content, only strips its own
     previously-written block out by marker and re-appends a freshly generated one. The same
     `-v BINMODE=3` discipline applies to its own blank-line-collapsing `awk` pass, for the identical
     Windows Git-Bash gawk reason `.gitattributes` above already documents.
-* `.claude/settings.json` — fourteen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
+* `.claude/settings.json` — seventeen hook entries (PreToolUse `session-hygiene.cjs` on the `Skill` matcher;
   PreToolUse `glab-identity.cjs` on the `Bash` matcher; PreToolUse `bash-host-guard.cjs` on the `Bash`
   matcher; PreToolUse `commit-message-guard.cjs` (#276) on the `Bash` matcher — denies a `git commit`
   whose message carries a closing keyword; PreToolUse `commit-identity-guard.cjs` (#376) on the `Bash`
@@ -502,12 +579,16 @@ the layer to the consumer, idempotently:
   an `assistant` entry while that sub-session is itself running (it only appears afterward, quoted
   inside the orchestrating Architect's own completion-summary entry), so role resolution inside a
   dispatched sub-session always resolved to the Architect and denied every correctly-configured push
-  a dispatched role made; SessionStart `architect-default.txt` with no matcher; SessionStart
-  `version-check.cjs` on the `startup` matcher) pointing at the vendored `.claude/tooling/hooks/`
+  a dispatched role made, and whose deny message is the one home of the push recipes (#698); PostToolUse
+  and PostToolUseFailure `after-command-hints.cjs` (#698) on the `Bash|PowerShell` matcher — the one shared
+  after-command hint hook, a table of pattern/hint rows (a failed push's "Access denied" causes; stop and
+  report after any failed commit or push; the Windows shell traps: Out-File BOM, curl-into-python codepage, python -c backticks, whole-string mojibake repair) that hands a matching row's hint to the agent and says nothing
+  otherwise; a later hint is one more table row, never a new entry here; SessionStart
+  `version-check.cjs` on the `startup` matcher; SessionStart `parked-tasks.cjs` on `startup|clear`) pointing at the vendored `.claude/tooling/hooks/`
   paths, PLUS the top-level `subagentStatusLine`
   key (a single scalar, not a hooks array), always canonicalized to the vendored `subagent-status-line.cjs`
   renderer unless it already points at a consumer's own, unrelated command — same marker-based
-  canonicalize-in-place contract as the fourteen hook entries, just on one key instead of an array. The merge
+  canonicalize-in-place contract as the seventeen hook entries, just on one key instead of an array. The merge
   is done with `node` (a JSON parser, not `sed`) so every other key survives; an older hand-copied entry
   pointing at `.claude/hooks/…` is migrated in place rather than duplicated. The file is created if absent.
   The same writer also sets the two Claude Code notification keys, `agentPushNotifEnabled` and
@@ -515,6 +596,9 @@ the layer to the consumer, idempotently:
   is absent**; an existing value, including an explicit `false` or a non-opus model, is left untouched.
   The absent-key default pins the interactive (Architect-by-default) session to `opus` as the stack's
   cost/capability default; an explicit consumer value or a per-session `/model` override always wins.
+  It sets the top-level `outputStyle` key to `"architect"` under the same absent-key-only rule (see "The
+  Architect output style" below) and removes the SessionStart entry that used to print the Architect core
+  from any settings.json that still carries it.
 
 Both wiring writers rewrite a file only when the result actually differs, and the seeding step writes
 nothing at all once all thirteen project-owned files exist, so **a re-run at the same tag is a
@@ -672,7 +756,7 @@ differences from the button, all by design:
 
 **The turnkey sync command (`/sync-instructions-turnkey`).** Composes `/sync-instructions` by pointer —
 reads `.claude/commands/sync-instructions.md` and runs its bash block exactly as written, never a
-copied duplicate, the same composition `/turnkey` uses for `/close` (`core/commands/turnkey.md`) — then
+copied duplicate, a step defined once and referenced, never copied — then
 merges the resulting bump-MR and returns the working copy to the default branch. Three deltas from the
 plain sync command, all by design:
 
@@ -724,7 +808,7 @@ lists is non-empty (see below). A fourth, NEVER-blocking list — **no-diff deci
 "milestoned but not merged" items that shipped a decision instead of a diff (a real Task that
 investigated, concluded, and correctly wrote no code, e.g. a disproved hypothesis), classified against
 each Task's own finalized execution report by `tooling/milestone-reconcile-outcome.cjs`'s four rules
-(`workflow.md` §12 step 8, `core/task-close.md`'s `outcome` field — since `kekrop-lab/agent-core/
+(the release plan's milestone-reconciled step, the report's `outcome` field (`docs/task-report.md`) — since `kekrop-lab/agent-core/
 instructions`'s own Task #347):
 
 ```sh
@@ -744,7 +828,7 @@ as "no more pages". Git truth, by contrast, is read from the GitLab REST merge-r
 from merge-commit subject lines: it enumerates the project's merged MRs targeting the default branch
 (`--target-branch`, or the project's actual default branch when omitted) **and** the release branch this
 release was cut on (`--release-branch`, defaulting to `chore/release-<--milestone>`, `workflow.md` §4's
-pattern) — the second enumeration exists because `workflow.md` §12 step 5's "fix now" bucket prescribes
+pattern) — the second enumeration exists because the release plan's expensive-tier step's "fix now" bucket prescribes
 fixing a release-checkpoint finding on a branch merged back into the release branch, never the default
 branch: without it, such a Task's landing commit is invisible to this script and it misreports the Task as
 "milestoned but not merged" on every release that fixed anything (pass `--release-branch ""` on a project

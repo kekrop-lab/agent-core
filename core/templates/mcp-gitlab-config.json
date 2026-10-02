@@ -1,5 +1,5 @@
 {
-  "_readme": "TEMPLATE — ships blank, seeded by bootstrap.sh into .claude/mcp-gitlab-config.json when that file does not exist yet; a later re-sync never overwrites it (the copy under .claude/templates/ IS vendored — never edit that one). This file is READ whenever .mcp.json's own MCP_GITLAB_PROJECT_CONFIG env var (per server entry) names its path — and, since agent-core Task #578, bootstrap.sh wires that env var onto EVERY generated/refreshed .mcp.json entry UNCONDITIONALLY, defaulting to this exact seeded path, so a missing OR still-placeholder-carrying config is now FATAL at server startup, not tolerated (tooling/mcp-gitlab/server.cjs refuses to start; see context.cjs's own header). Every value below still in <...> placeholder form makes this file FAIL loudly the moment a server actually starts against it (policy.cjs's validateProjectConfig refuses a placeholder as a type/shape mismatch, naming the offending field) — fill in every field BEFORE the next server start, never after. EVERY VALUE HERE IS TRANSCRIBED BY HAND from .claude/project_params.md's own prose tables (§1 tracker coordinates, §2 label vocabulary, §7 agent identities) — nothing parses project_params.md to produce this file, and nothing parses this file back into project_params.md, so the two stay in sync only by a human/Architect edit to both at once, never by construction (policy.cjs's own PROJECT_CONFIG_SCHEMA header carries the identical warning).",
+  "_readme": "TEMPLATE — ships blank, seeded by bootstrap.sh into .claude/mcp-gitlab-config.json when that file does not exist yet; a later re-sync never overwrites it (the copy under .claude/templates/ IS vendored — never edit that one). This file is READ whenever .mcp.json's own MCP_GITLAB_PROJECT_CONFIG env var (per server entry) names its path — and, since agent-core Task #578, bootstrap.sh wires that env var onto EVERY generated/refreshed .mcp.json entry UNCONDITIONALLY, defaulting to this exact seeded path, so a missing OR still-placeholder-carrying config is now FATAL at server startup, not tolerated (tooling/mcp-gitlab/server.cjs refuses to start; see context.cjs's own header). Every value below still in <...> placeholder form makes this file FAIL loudly the moment a server actually starts against it (policy.cjs's validateProjectConfig refuses a placeholder as a type/shape mismatch, naming the offending field) — fill in every field BEFORE the next server start, never after. EVERY VALUE HERE IS TRANSCRIBED BY HAND from .claude/project_params.md's own prose tables (§1 tracker coordinates, §2 label vocabulary, §7 agent identities) — nothing parses project_params.md to produce this file, and nothing parses this file back into project_params.md, so the two stay in sync only by a human/Architect edit to both at once, never by construction (policy.cjs's own PROJECT_CONFIG_SCHEMA header carries the identical warning). OPTIONAL \"noModules\": set it to true when this project has no module map — label_create then refuses any module::* name (false or absent: allowed).",
   "schema": "kekrop-mcp-gitlab-config/1",
   "host": "<GitLab host base URL, no trailing /api, e.g. https://gitlab.example.com>",
   "projectPath": "<full project path, e.g. group/subgroup/project>",
@@ -18,11 +18,34 @@
     "tech-writer": { "username": "<GitLab username>", "patFile": "<path to this role's PAT file, e.g. .claude/secrets/gitlab/tech-writer.pat>" }
   },
   "naming": {
-    "_comment": "OPTIONAL. Delete this whole \"naming\" object (an empty {} is also fine) unless this project genuinely declares extra branch patterns beyond the three shipped defaults (task-branch, release-branch, the re-vendor default) — see policy.cjs's own validateBranchName header before adding one.",
+    "_comment": "OPTIONAL. Delete this whole \"naming\" object (an empty {} is also fine) unless this project genuinely declares extra branch patterns beyond the three shipped defaults (task-branch, release-branch, the re-vendor default) — see policy.cjs's own validateBranchName header before adding one. The OPTIONAL \"pre-release-tag\" key (a regex-source string, absent by default) replaces the default release-candidate tag pattern ^v\\d+\\.\\d+\\.\\d+-rc\\.[1-9]\\d*$ that tag_create accepts besides a final vX.Y.Z; add it only to use a different shape.",
     "extra-branches": []
+  },
+  "reworkCap": {
+    "_comment": "OPTIONAL. The project's rework cap: how many Coder<->Reviewer / Coder<->QA rounds each implementer role tolerates in a loop before a park. report_finalize writes these onto review.cap / qa.cap (a declared value is authoritative over a caller's), and the dispatch tools (status_transition, handoff_accept, report_append_dispatch) refuse a rework round beyond it, pointing at the park; delete this whole object and the vendored default, 3, applies. This is the single place the cap is declared — anything else that needs it reads it from here.",
+    "review": 3,
+    "qa": 3
+  },
+  "testsAdded": {
+    "_comment": "OPTIONAL. How report_finalize derives code.tests_added. Declare exactly ONE rule here: \"fixed\": <n> always records n (a project with no discrete test methods declares 0); or \"pattern\": \"<regex>\" (with an optional \"paths\": \"<regex>\") counts the ADDED lines of the merge request's diff matching the regex, only in files whose path matches \"paths\". Left with neither key, report_finalize keeps requiring the caller's own number."
+  },
+  "closeSteps": {
+    "_comment": "OPTIONAL. Further close steps this project runs, named verbatim after the tool's own next step in the result of report_finalize (afterFinalize) and item_close (afterClose). Plain strings, e.g. the exact command to run. Delete this whole object if there are none.",
+    "afterFinalize": [],
+    "afterClose": []
+  },
+  "releasePlan": {
+    "_comment": "OPTIONAL. How this project differs from the built-in release plan the release_plan tool walks (the checklist; the tool reports each step's state and the next action). Declare only what differs; delete this whole object if nothing does. \"notApplicable\": {\"<step id>\": \"<reason>\"} records a step this project does not run (built-in ids: milestone-work-complete, findings-read, cut-branch, docs-actualized, merge-gate-settings, version-file, release-verification, expensive-tier, adoption-notes, release-mr-merged, milestone-reconciled, release-notes, tag-and-release, publish). \"steps\": [{\"id\", \"title\", \"instruction\", \"after\" or \"before\": \"<step id>\", \"check\": {\"kind\": \"pipeline-job\", \"job\": \"<CI job>\"} or {\"kind\": \"mr-merged\", \"sourceBranch\": \"<branch>\"}}] adds a step (manual when it has no check; placed at the end without after/before). \"move\": [{\"id\", \"after\" or \"before\"}] reorders one. \"adoptionNotesPath\": \"adoption/{tag}.md\" names the adoption-notes file. \"expectedSettings\": {\"mergeMethod\", \"squashOption\", \"removeSourceBranchAfterMerge\", \"onlyAllowMergeIfPipelineSucceeds\", \"onlyAllowMergeIfAllDiscussionsAreResolved\"} makes the settings re-check mechanical. Strings may use {version}, {tag}, {branch} (the release branch) and {default}. A reference to an unknown step id fails the server at startup.",
+    "notApplicable": {},
+    "steps": []
   },
   "barrier": {
     "_comment": "OPTIONAL. Delete this whole \"barrier\" object (an empty {} is also fine) unless this project genuinely declares CI jobs mr_merge must check individually before merging, beyond the ordinary pipeline-green check — see tooling/mcp-gitlab/tools/mr-merge.cjs's own header before adding one.",
     "jobs": []
-  }
+  },
+  "workItems": {
+    "_comment": "OPTIONAL. \"usesMilestones\": true makes work_item_create refuse a create that carries neither \"milestoneId\" nor \"noMilestone\": true (a follow-up Task is exempt) — leave false when this project cuts no releases. \"completionHeadings\" (optional, default [\"Done when\", \"Oracle\"]) are the headings under which a Task's English body must state its completion condition. Delete this whole object (an empty {} is also fine) to take both defaults — see tooling/mcp-gitlab/tools/lib/work-item-checks.cjs's own header.",
+    "usesMilestones": false
+  },
+  "noModules": false
 }

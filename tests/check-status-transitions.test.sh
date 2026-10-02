@@ -1,8 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/check-status-transitions.cjs — see #233
-# (core/workflow.md §3's "Allowed transitions" table and the mechanical
-# checker that reads a Task's resource_label_events against it). Same shape
+# (the status graph in the checker itself and the mechanical checker that
+# reads a Task's resource_label_events against it). Same shape
 # and spirit as tests/mine-severity.test.sh: deliberately at the repository
 # ROOT, outside every vendored layer (core/, tooling/, stack/*) — consumers
 # vendor the checker, never this repository's test of it; nothing here is
@@ -136,7 +136,7 @@ run_case "illegal-backlog-to-review" '[
   {"id":1,"created_at":"2026-08-01T10:00:00.000Z","action":"add","label":{"name":"status::backlog"}},
   {"id":2,"created_at":"2026-08-01T10:05:00.000Z","action":"add","label":{"name":"status::review"}},
   {"id":3,"created_at":"2026-08-01T10:05:00.000Z","action":"remove","label":{"name":"status::backlog"}}
-]' 1 "RE:^FOUND: illegal_transition\	2\	2026-08-01T10:05:00\.000Z\	status::backlog -> status::review not in core/workflow\.md"
+]' 1 "RE:^FOUND: illegal_transition\	2\	2026-08-01T10:05:00\.000Z\	status::backlog -> status::review not in this script's ALLOWED_TRANSITIONS table"
 
 # =====================================================================
 # Park then resume to the CORRECT parked-from stage: legal.
