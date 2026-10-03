@@ -20,7 +20,7 @@ legitimate — and they say different things, so pick the true one, not the conv
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Defect vocabulary (SKILL "What to check" — what to hunt for on THIS stack)
+## Defect vocabulary (reviewer/SKILL.md#what-to-check — what to hunt for on THIS stack)
 
 The concrete failure classes a review here must look for. Be specific; a generic list produces
 generic reviews.
@@ -30,11 +30,11 @@ generic reviews.
 * `<e.g. swallowed exceptions, catch-and-log without rethrow>`
 * `<...>`
 
-## Performance-critical paths (SKILL "What to check")
+## Performance-critical paths (reviewer/SKILL.md#what-to-check)
 
 * `<path / class / call site>` — `<the constraint that must hold, e.g. no allocation in this loop>`
 
-## Canonical GOOD vs BAD feedback (SKILL "Threads")
+## Canonical GOOD vs BAD feedback (reviewer/SKILL.md#threads)
 
 * **BAD:** `<a vague finding phrased on this stack — "improve naming here">`
 * **GOOD:** `<the same finding done right: names the exact symbol, the exact violated rule with its
@@ -50,4 +50,4 @@ generic reviews.
   `[Minor]` form mines to the same bucket. `<confirm which form this project's Reviewer actually
   emits>`.
 * Non-blocking observation: open the thread AND immediately self-resolve it, marked non-blocking.
-* Sign-off: `review::approved` on the **MR** (`.claude/workflow.md` §6).
+* Sign-off: `review::approved` on the **MR** (`.claude/workflow.md#merge-gate`).

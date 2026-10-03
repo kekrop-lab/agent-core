@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/label-event-reconcile.cjs — the ONE shared reconciliation
  * primitive against a Task's `resource_label_events` feed (agent-core Task
@@ -78,7 +78,7 @@
  *   - `report_append_dispatch`'s own auto-close, for an additional round of
  *     the SAME stage (`round-boundary.cjs`'s own
  *     `autoCloseOpenWindowsForNewRound`, the one case a status transition
- *     itself cannot cover — see `core/task-close.md`'s "A round's boundaries
+ *     itself cannot cover — see `docs/task-report.md`'s "A round's boundaries
  *     are its status transitions" for why this path exists at all). Reaches
  *     the identical shape: a window closes with a real `ended`, no
  *     `handoff_accept` call anywhere in between.
@@ -181,9 +181,53 @@
  * event did not exist yet when I looked."
  */
 
+/*
+ * AGENT-CORE TASK #674 — A SIGNAL CAN LAND AFTER THE WINDOW IT BILLED HAS
+ * ALREADY CLOSED, AND A SIGNAL BELONGS TO ONE ROLE (measured at a consumer,
+ * Task #164 there: one window billed three times — by the coder's own
+ * `handoff_signal`, again by a later round's `handoff_signal`, and a third
+ * time by the Architect's close-time backfill, none of them yet preceded by
+ * a `timeLogged` marker). Every check above asked "is there a label-add
+ * event INSIDE the window's `[started, ended]` span?" — and a billing
+ * signal is not guaranteed to land inside the span of the window it bills:
+ * a role's `handoff_signal` bills EVERY unmarked window of its own role that
+ * exists at that moment, so a window that closed (a newer round opened, the
+ * Architect moved on) BEFORE the role got round to signalling is billed by a
+ * signal stamped after its `ended`. The next reader then found no event
+ * "within" the span and billed it again.
+ *
+ * THE EVIDENCE SOURCE CHOSEN, AND WHY: the same `resource_label_events`
+ * feed, with the span's upper bound removed and the actor added —
+ * `hasSignalByRoleSince`: a window is already billed when a
+ * `handoff::question`/`handoff::done` add event BY THE WINDOW'S OWN ROLE
+ * exists at or after its `started`. At-or-after-`started` is exactly the set
+ * of signals that could have billed it (a window exists in `dispatches[]`
+ * from the moment it starts), so no billing signal is missed however late it
+ * landed; and it needs no marker, so it covers precisely the gap between a
+ * role's billing and the Architect placing `timeLogged` on its next
+ * `handoff_accept` (which may never happen at all). The two alternatives
+ * were rejected on measurement: GitLab's own spent-time system note carries
+ * only the duration ("added 13h 35m of time spent"), never the window's
+ * `summary` — verified for Task #610 — and formats it in days of a
+ * configurable length, so a window cannot be told from a note by its seconds;
+ * and a GraphQL `timelogs` read has no tool-backed channel in this family.
+ * The role scoping is what keeps the evidence honest in the other direction:
+ * an unscoped "any signal after `started`" would also swallow a role's
+ * genuinely dead window whenever ANY later round signalled, ending the
+ * close-time backfill's whole purpose (a dead round another role's later
+ * round confirmed closed). An event whose actor is unknown (no `user` on the
+ * row), or a role with no configured username (an incomplete project
+ * config), is counted as evidence for every role — the direction this family
+ * always errs in, never bill twice, accept billing less. In SOLO mode (one
+ * account for every role) all roles share the one username, so the scoping
+ * degrades to "any signal" and a dead window is left `unconfirmed` rather
+ * than risk a double bill.
+ */
+
 'use strict';
 
 const { restPaginated } = require('../../gitlab.cjs');
+const ctxLib = require('../../context.cjs');
 
 /**
  * Reads every "add" event, for any label named in `labelNames`, off this
@@ -195,6 +239,17 @@ const { restPaginated } = require('../../gitlab.cjs');
  * own header for its own fail-safe direction).
  */
 async function fetchLabelAddTimestamps(client, projectId, taskIid, labelNames) {
+  const events = await fetchLabelAddEvents(client, projectId, taskIid, labelNames);
+  return events === null ? null : events.map((e) => e.createdAt);
+}
+
+/**
+ * Same read as `fetchLabelAddTimestamps`, keeping the acting user of every
+ * row (`{createdAt, username}`; `username` is `null` when the row carries no
+ * `user`) — the input `hasSignalByRoleSince` needs. Same `null`-on-failure
+ * contract, same snapshot-ordering requirement on the caller.
+ */
+async function fetchLabelAddEvents(client, projectId, taskIid, labelNames) {
   const wanted = new Set(labelNames);
   let events;
   try {
@@ -204,7 +259,42 @@ async function fetchLabelAddTimestamps(client, projectId, taskIid, labelNames) {
   }
   return (Array.isArray(events) ? events : [])
     .filter((e) => e && e.label && wanted.has(e.label.name) && e.action === 'add')
-    .map((e) => e.created_at);
+    .map((e) => ({
+      createdAt: e.created_at,
+      username: e.user && typeof e.user.username === 'string' ? e.user.username : null,
+    }));
+}
+
+/**
+ * The username this project's own config binds `role` to, or `null` when it
+ * cannot be determined (no config loaded, no entry for the role, a blank
+ * username) — every `null` makes `hasSignalByRoleSince` count any actor.
+ * Never throws: an unreadable config must never turn a metric into a
+ * refusal.
+ */
+function configuredUsernameForRole(role) {
+  try {
+    const config = ctxLib.getProjectConfig();
+    const entry = config && config.roles && config.roles[role];
+    return entry && typeof entry.username === 'string' && entry.username.trim() !== '' ? entry.username : null;
+  } catch (_ignored) {
+    return null;
+  }
+}
+
+/**
+ * True when an add event by `username` (or by an unknown actor, or any actor
+ * when `username` is `null` — see the Task #674 note above) exists at or
+ * after `startedMs`, with NO upper bound. `events` is the array
+ * `fetchLabelAddEvents` returned (never `null` here — the caller handles an
+ * unreadable feed first), fetched before the caller's own label add.
+ */
+function hasSignalByRoleSince(events, startedMs, username) {
+  return events.some((e) => {
+    const ms = Date.parse(e.createdAt);
+    if (Number.isNaN(ms) || ms < startedMs) return false;
+    return username === null || e.username === null || e.username === username;
+  });
 }
 
 /**
@@ -251,4 +341,11 @@ function latestLabelEventSince(timestamps, sinceMs) {
   return best;
 }
 
-module.exports = { fetchLabelAddTimestamps, hasLabelEventWithin, latestLabelEventSince };
+module.exports = {
+  fetchLabelAddTimestamps,
+  fetchLabelAddEvents,
+  configuredUsernameForRole,
+  hasSignalByRoleSince,
+  hasLabelEventWithin,
+  latestLabelEventSince,
+};

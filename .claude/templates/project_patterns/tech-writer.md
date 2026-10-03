@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # Tech-Writer — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -21,14 +21,14 @@ are legitimate — and they say different things, so pick the true one, not the 
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Doc-comment format (SKILL §3)
+## Doc-comment format (SKILL "Content")
 
 * Format: `<e.g. Javadoc / KDoc / TSDoc / docstrings>`
 * Tags actually used here: `<e.g. @param, @return, @throws, {@code}, {@link}>`
 * Tags deliberately NOT used: `<... and why>`
 * Line width / wrapping: `<...>`
 
-## Contract vocabulary (SKILL §2)
+## Contract vocabulary (SKILL "Content")
 
 The fixed phrases this project uses so contracts read identically everywhere:
 
@@ -38,19 +38,19 @@ The fixed phrases this project uses so contracts read identically everywhere:
 * Thread-safety: `<e.g. "not thread-safe; confine to one thread">`
 * Preconditions: `<e.g. "requires <x>; throws IllegalStateException otherwise">`
 
-## Standing duties beyond in-code docs (SKILL §0 note)
+## Standing duties beyond in-code docs (SKILL "Scope")
 
 By default this role writes **in-code documentation only**. List here any standalone documents it
 also owns — otherwise they stay out of scope. Release notes assembled at the release checklist's
-release-notes step (`workflow.md` §12) are a standing duty of this kind too, where the project runs
+release-notes step (the `release_plan` tool's `release-notes` step) are a standing duty of this kind too, where the project runs
 that step at all — see the step for the source (the version milestone's closed items), format and
 channel, and record this project's concrete format facts (layer/module grouping, language, iid-link
 policy) below. **The same step's dispatch also assembles this release's adoption-notes file, where the
 project keeps that channel** — a second, narrower artifact collected from what each closed Task already
-recorded at its own close (`task-close.md`, "Adoption-Entry Recording"), never authored fresh here; keep
+recorded at its own close (the `adoptionEntryText` answer of `report_finalize`), never authored fresh here; keep
 the two distinguishable when writing either (release notes are prose about what changed, an adoption
 entry is a decision a consumer must make). A project that skips the release-notes step entirely, recorded
-as such in `workflow_overrides.md` §12, has no such duty to add here, and the plain "none: in-code
+as such in the `releasePlan` of its MCP config, has no such duty to add here, and the plain "none: in-code
 documentation only" answer below stays honest for it.
 
 * `<e.g. README.md, docs/*.md, release notes — or "none: in-code documentation only">`

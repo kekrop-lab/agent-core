@@ -27,15 +27,12 @@
  * passed through `log-redact.cjs`'s `redactSecrets()` (Task #498's "no
  * secret ever reaches the log" requirement) and appended to this role's own
  * bounded, rotated log file (`bounded-log.cjs`, `log-paths.cjs` — same
- * rotation policy and cap `call-journal.cjs` uses, recorded in
- * `docs/mcp-gitlab.md`). `redactSecrets()` covers a secret-shaped value
+ * rotation policy and cap `call-journal.cjs` uses). `redactSecrets()` covers a secret-shaped value
  * sitting in `process.env` — this project's own PAT is never there at all
  * (`gitlab.cjs`'s "Token custody": it lives only in a closure), and is kept
  * out of a thrown error, and therefore out of this captured stderr too, by
  * that module's OWN `scrubDeep`/`scrubError` at the point the error is
- * constructed — a distinct mechanism, not this file's; see
- * `docs/mcp-gitlab.md`'s "Diagnostics" section for the exact boundary
- * between the two. The child's exit code and termination signal are
+ * constructed — a distinct mechanism, not this file's. The child's exit code and termination signal are
  * recorded there too, the moment the child actually exits — see the
  * `child.on('exit', ...)`
  * handler below. Every stderr line is ALSO mirrored to this process's own
@@ -57,7 +54,7 @@
  * `server.cjs` — exercising a deliberate exit code, a deliberate
  * self-signal, or a stderr line carrying a synthetic secret, none of which
  * the real server can be made to do on demand without a live GitLab call
- * (`docs/tooling-authoring.md` §3: a running session's own MCP connection cannot be
+ * (a running session's own MCP connection cannot be
  * used to prove this file works at all — it has to be driven as a fresh
  * subprocess, exactly the way `tests/mcp-gitlab-supervisor.test.sh` does).
  * Left unset, this wrapper always spawns `server.cjs` sitting next to it.
@@ -103,8 +100,7 @@
  *      the missing stderr line is itself evidence that crash was most
  *      likely the bare-abort shape, not the V8-detected one.
  *      `process.abort()`/CRT fail-fast bypasses Node's own OnFatalError
- *      path entirely (verified empirically, twice, on this platform — see
- *      `docs/mcp-gitlab.md`'s "A third surface" section), and a host
+ *      path entirely (verified empirically, twice, on this platform), and a host
  *      OOM-kill/SIGKILL never runs any Node handler at all either way. FOR
  *      THAT LIKELY SHAPE OF RECURRENCE, GAPS 1-2 ABOVE ARE THE ONLY
  *      GUARANTEED SURFACE — the report is a bonus for the subset of fatal

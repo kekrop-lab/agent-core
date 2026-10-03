@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * backfill-dispatch-tokens — the batch counterpart of mine-dispatch-tokens.cjs
  * (#246): walks EVERY session transcript in one or more Claude Code project
@@ -180,9 +180,9 @@
  * complete split, has a usable window, but no mined usage ever landed in
  * it, ALL SIX fields are set to `null` on that entry, REGARDLESS of what was
  * there before — including a legacy blended `tokens` estimate that predates
- * core/task-close.md's redefinition (#245): a field that silently carries
+ * docs/task-report.md's redefinition (#245): a field that silently carries
  * two incommensurable meanings across entries is worse than an honest gap
- * (AGENTS.md Part 1 §3, zero hallucination; see core/task-close.md's own
+ * (AGENTS.md Part 1 §3, zero hallucination; see docs/task-report.md's own
  * "dispatches[] token fields" section for the 23x/42x gap that redefinition
  * measured).
  *
@@ -394,7 +394,7 @@
  *
  * Classified human-only, Task #318 — no self-resolving PAT-file fallback
  * here on purpose. Unlike tooling/mine-dispatch-tokens.cjs (the per-Task,
- * per-session measuring procedure core/task-close.md names as the routine
+ * per-session measuring procedure docs/task-report.md names as the routine
  * step an Architect runs at every close, entirely local, no GitLab call and
  * no token at all), this is the BATCH counterpart: it walks the ENTIRE
  * local Claude Code project transcript directory (every session, not just
@@ -567,7 +567,7 @@ function stripTrailingNewlines(s) {
 /**
  * Runs `node mine-dispatch-tokens.cjs --session <sessionPath> --all
  * [--windows-file <windowsFilePath>]` via spawnSync (argv array, no shell —
- * immune to the quoting traps field-notes.md §3 documents for a
+ * immune to the quoting traps the after-command-hints.cjs shell-trap hints describe for a
  * shell-mediated invocation) and returns its parsed `{dispatches,
  * unattributed, unattributed_agent_ids, windowed, unbucketed,
  * unbucketed_messages, overlaps}`. `windowsFilePath` is optional — omit it

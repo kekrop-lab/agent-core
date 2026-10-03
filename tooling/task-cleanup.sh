@@ -55,7 +55,7 @@
 # 2 stopped on something unsafe (report on stdout).
 #
 # Classified agent-facing, Task #690 — run by the Architect once per Task at
-# close (the item_close next-step line, docs/task-report.md), never by CI and never
+# close (the item_close next-step line), never by CI and never
 # as a background sweep.
 # ---------------------------------------------------------------------------
 set -eu

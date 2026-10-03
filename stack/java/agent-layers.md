@@ -31,8 +31,9 @@ agent-core tag never drops or resets it; it is consumer-owned data living inside
 `bootstrap.sh` otherwise regenerates wholesale.
 
 Absent, or present but empty: this whole feature is off. Nothing else in this document applies,
-and the CI drift check (§3 below) is a fast, no-op green.
+and the CI drift check (#ci-drift-check below) is a fast, no-op green.
 
+<!-- id: sync-script -->
 ## 2. The sync script
 
 `stack/java/tooling/agent-layers-sync.sh` (vendored to
@@ -77,7 +78,7 @@ runs that exact file (point 5 below).
      every file it names is actually present in the zip. A layer that fails this is a named hard
      error, on the same terms as a bad marker below — never silently accepted.
    * **The layer's own optional `agent-core-min-version` compatibility marker** (spelling and
-     position rule: `agent-layer.md`, "Compatibility marker") — its shape, duplication and
+     position rule: `agent-layer.md#compatibility-marker`) — its shape, duplication and
      position are checked by `AgentLayerCheck.java` itself; a marker it cannot trust (declared
      more than once, positioned after the role table's own header row, or not spelled exactly
      right) is a named hard error, reported verbatim.
@@ -109,18 +110,20 @@ role's `SKILL.md` already does this, stack-agnostically), a synced-in `.claude/s
 is picked up with no further wiring: it is just another `stack/<name>` directory as far as a
 role's own auto-read rule is concerned.
 
+<!-- id: ci-drift-check -->
 ## 3. The CI drift check
 
 `stack/java/ci/agent-layers-sync.yml` ships the `java-agent-layers-check` job (spliced into this
 project's managed CI block like any other `stack/java/ci/*.yml` fragment): it runs the sync
 script in `--check` mode on every pipeline, and goes red the moment a committed
 `.claude/stack/<artifactId>/` tree stops matching what its declared artifact's currently-resolved
-version actually publishes — the mechanical enforcement of the Coder rule in §4 below — **or** the
-moment a listed artifact fails `AgentLayerCheck.java`'s own structural/marker validation (§2
+version actually publishes — the mechanical enforcement of the Coder rule in #coder-rule below — **or** the
+moment a listed artifact fails `AgentLayerCheck.java`'s own structural/marker validation (#sync-script
 point 5 above), including a marker that requires a higher agent-core pin than this project's own
 `.claude/instructions.yml` `# tag:` line currently carries. It is a fast no-op, green, whenever
 `# agent-layers:` is absent or empty.
 
+<!-- id: coder-rule -->
 ## 4. Coder rule — bump the dependency, run the sync, same commit
 
 **Bumping the version of a listed `agent-layers:` artifact — directly, or indirectly through a
@@ -128,7 +131,7 @@ BOM/parent move that changes what this build resolves for it — is accompanied,
 commit, by running `agent-layers-sync.sh` and committing whatever it changes under
 `.claude/stack/<artifactId>/`.** This is the one rule this file exists to state for the Coder
 role specifically (`stack/java/index.md` routes this file to `coder`, always): a version bump
-without the matching sync is exactly what `java-agent-layers-check` (§3) is built to catch, but
+without the matching sync is exactly what `java-agent-layers-check` (#ci-drift-check) is built to catch, but
 catching it after the fact in CI is strictly worse than never letting a mismatched commit exist
 in the first place — the review round it costs is the whole reason this rule is written down
 rather than left to the CI job alone.

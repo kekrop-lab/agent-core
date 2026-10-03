@@ -13,8 +13,7 @@
  * permits only a note's own author to edit it, so any execution role's own
  * attempt to persist a `timeLoggedPending`/`timeLogged` marker onto that
  * note is an unconditional `HTTP 403`. Measured live, twice, on this
- * project's own tracker before this Task — see this project's own
- * docs/decisions/task-close.md for the evidence. The FIX is not a smarter
+ * project's own tracker before this Task. The FIX is not a smarter
  * lock: it is to stop trying to write to a note the calling identity does
  * not own. `handoff-signal.cjs`'s own `recordSpentTime` now ONLY calls
  * `add_spent_time` under the role's own PAT and reports which window(s) it

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.
@@ -79,6 +79,18 @@
 #      this task's own) would naturally quote those marker strings. The fix is
 #      to reword the offending line in the note so it no longer matches a
 #      marker exactly, then re-run to get its notes spliced.
+#
+#   7. Prints, last, a restart notice between the stable RESTART_NOTICE_BEGIN_MARKER/
+#      RESTART_NOTICE_END_MARKER delimiters (sync-instructions.sh scrapes them
+#      into the bump-MR description, the same idiom as step 6) when the sync
+#      commit changed any file the running Claude Code session has already
+#      loaded: the vendored MCP server (.claude/tooling/mcp-gitlab/), the
+#      vendored hooks (.claude/tooling/hooks/), .claude/settings.json or the
+#      root .mcp.json (server registration). A
+#      session reads those once, at its own start, so the old behaviour keeps
+#      running silently until the top-level session is exited and started
+#      again. The notice lists the changed files of that kind; a sync that
+#      touches none of them (markdown only, other scripts) prints nothing.
 #
 # What it deliberately does NOT do: no `git push`, no merge-request creation,
 # no tracker mutation. Those stay in the entry points (the CI sync-button job
@@ -289,6 +301,30 @@ collect_adoption_notes() {
   echo "$ADOPTION_NOTES_END_MARKER"
 }
 
+# Delimiters for the restart notice (step 7 of the header) — a stable
+# cross-file contract with sync-instructions.sh, like the adoption-notes pair.
+RESTART_NOTICE_BEGIN_MARKER="=== agent-core restart notice ==="
+RESTART_NOTICE_END_MARKER="=== end agent-core restart notice ==="
+
+# $1 = newline-separated changed paths (relative to the target root). Prints
+# the restart notice for the subset a running session has already loaded, or
+# nothing at all when that subset is empty. Why these five: the MCP server
+# require()s every tool module once at startup, and hooks, settings.json, the output style (part of the
+# system prompt, built once) and the .mcp.json server registration are read once at session start — none is re-read afterwards, so a synced
+# fix stays inert (silently) until the session restarts.
+print_restart_notice() {
+  local changed="$1" matched
+  matched="$(printf '%s\n' "$changed" | grep -E '^(\.mcp\.json$|\.claude/(tooling/mcp-gitlab/|tooling/hooks/|output-styles/|settings\.json$))' || true)"
+  [ -n "$matched" ] || return 0
+  echo "$RESTART_NOTICE_BEGIN_MARKER"
+  echo "RESTART THE CLAUDE CODE SESSION: exit it and start a new one before relying on the new"
+  echo "behaviour. The running session (and its MCP server) still uses the previous MCP server /"
+  echo "hook / settings code; a dispatched sub-session does not reload it either."
+  echo "Changed files of that kind:"
+  printf '%s\n' "$matched" | sed 's/^/- /'
+  echo "$RESTART_NOTICE_END_MARKER"
+}
+
 # --- 2. Branch ------------------------------------------------------------
 BRANCH="chore/agent-core-$TAG"
 CURRENT_BRANCH="$(git -C "$TARGET" rev-parse --abbrev-ref HEAD)"
@@ -303,6 +339,28 @@ fi
 # --- 3. Vendor (delegated to bootstrap.sh) --------------------------------
 BOOTSTRAP_ARGS=(--target "$TARGET" --layers "$LAYERS" --tag "$TAG" --source "$SOURCE_REPO")
 [ -n "$SOURCE_URL_ARG" ] && BOOTSTRAP_ARGS+=(--source-url "$SOURCE_URL_ARG")
+# bootstrap.sh appends every end-of-run warning it prints (an output style that keeps the Architect core
+# inactive, modules without their layer) to this file, so the staging, drift check and restart notice below
+# cannot bury them: they are repeated as this script's own final output (print_end_warnings).
+WARNINGS_FILE="$(mktemp)"
+export AGENT_CORE_WARNINGS_FILE="$WARNINGS_FILE"
+print_end_warnings() {
+  [ -s "$WARNINGS_FILE" ] || { rm -f "$WARNINGS_FILE"; return 0; }
+  echo
+  echo "=== agent-core warnings (repeated from the vendoring step above) ==="
+  cat "$WARNINGS_FILE"
+  echo "=== end agent-core warnings ==="
+  rm -f "$WARNINGS_FILE"
+}
+# The ONE exit trap of this script (a later trap would replace it): on any exit, a failure included, show the
+# warnings collected so far (print_end_warnings is a no-op once they were printed) and remove both temp files.
+cleanup_on_exit() {
+  local rc=$?
+  print_end_warnings || true
+  rm -f "$WARNINGS_FILE" "${MSG_FILE:-}"
+  return "$rc"
+}
+trap cleanup_on_exit EXIT
 bash "$BOOTSTRAP" "${BOOTSTRAP_ARGS[@]}"
 
 # --- 4. Stage, THEN self-check with the vendored drift guard --------------
@@ -344,13 +402,18 @@ fi
 # --- 5. Commit (the tree already staged by step 4 above) -------------------
 if git -C "$TARGET" diff --cached --quiet; then
   echo "Already in sync with agent-core@$TAG — nothing to commit (branch $BRANCH)."
+  print_end_warnings
   exit 0
 fi
+
+# The staged set IS the sync (clean tree before bootstrap.sh, see above), so
+# it names exactly the files this sync changed; read before the commit empties
+# the index. Drives the restart notice at the very end.
+CHANGED_FILES="$(git -C "$TARGET" diff --cached --name-only)"
 
 # Only reached once there is something to commit, so the already-up-to-date
 # path above stays exactly as silent as it was before this step existed.
 MSG_FILE="$(mktemp)"
-trap 'rm -f "$MSG_FILE"' EXIT
 {
   echo "chore: sync agent-core instructions to $TAG"
   echo
@@ -376,3 +439,9 @@ echo "Committed on $BRANCH: $(git -C "$TARGET" log -1 --format=%s)"
 collect_adoption_notes
 
 echo "No push and no merge request were created — that is the entry point's job."
+
+# --- 7. Restart notice (last, so it is the final thing an operator reads) ---
+print_restart_notice "$CHANGED_FILES"
+
+# --- 8. End-of-run warnings (truly last: the one thing a consumer must not miss) ---
+print_end_warnings

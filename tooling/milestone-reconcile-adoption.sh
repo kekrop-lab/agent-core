@@ -12,8 +12,7 @@
 # What it compares:
 #   * recorded truth — every Task-type item (GraphQL `types: [TASK]`)
 #     carrying the given milestone AND in the CLOSED state, classified by
-#     its own finalized execution report's `adoptionEntryText`
-#     (`docs/task-report.md`'s Adoption-Entry Recording section) via
+#     its own finalized execution report's `adoptionEntryText` via
 #     tooling/milestone-reconcile-adoption-outcome.cjs's three buckets:
 #       - "requires-entry"   — a drafted adoption entry was recorded; the
 #         adoption-notes file must represent it.
@@ -220,8 +219,7 @@
 #
 # Classified agent-facing, Task #445 — the Architect's own release-checklist
 # step 8 (workflow.md §12); architect.pat/agent.pat local
-# slash-command resolution above; not wired into any CI job. See
-# docs/decisions/tooling-execution-contexts.md.
+# slash-command resolution above; not wired into any CI job.
 # ---------------------------------------------------------------------------
 set -eu
 

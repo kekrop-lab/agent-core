@@ -124,6 +124,20 @@ case "$HW_OUT" in
   *FOUND:*) fail "B5 check-hooks-wired reports no finding" "$HW_OUT" ;;
 esac
 
+# The drift guard (source copy, as agent-core runs it) is green on the bootstrapped consumer: the
+# seeded .claude/docs-facts.json is project-owned, not an orphan vendored file (#762). The file-list
+# leg reads `git ls-files`, so the consumer is committed first.
+(
+  cd "$T"
+  git add -A >/dev/null 2>&1
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    git commit -q -m seed >/dev/null 2>&1
+)
+DRIFT_RC=0
+DRIFT_OUT="$(cd "$T" && sh "$REPO_ROOT/tooling/instructions-drift.sh" 2>&1)" || DRIFT_RC=$?
+assert_eq "B7 the drift guard is green on the bootstrapped consumer (exit code)" "0" "$DRIFT_RC"
+[ "$DRIFT_RC" -eq 0 ] || fail "B7 drift guard output" "$(printf '%s' "$DRIFT_OUT" | tail -n 12)"
+
 # Re-sync: an edited config survives; nothing is duplicated.
 node -e '
   const fs = require("fs"); const f = process.argv[1];

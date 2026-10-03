@@ -684,10 +684,18 @@ this job actually needs.
 vendored `tooling/sync-instructions.sh`. On top of the `apply.sh` trampoline contract it:
 
 1. resolves the tag to sync to — the `AGENT_CORE_TAG` pipeline variable if set, else the **latest** tag of
-   agent-core (`git ls-remote --tags` + version sort);
+   agent-core (`git ls-remote --tags` + version sort); the optional `AGENT_CORE_LAYERS` pipeline variable
+   is the full layer set to vendor (same syntax as `bootstrap.sh --layers`; absent = the manifest's
+   current `# layers:` set). It is refused, before anything is written, when it drops a vendored layer or
+   names a layer the tag does not ship, and is passed to `apply.sh` as `--layers`, so a newly adopted layer
+   lands in the same bump commit. The local `--layers <set>` argument takes precedence over the variable. The variable also works on the
+   very first sync to the release that introduced it, even though the consumer's vendored script is
+   still the old copy that ignores it: that script runs the target tag's `apply.sh`, which reads
+   `AGENT_CORE_LAYERS` itself (with the same refusals) when `--layers` is not given; the `--layers`
+   argument works from the next sync on;
 2. reads the agent-core URL from the consumer's own `.claude/instructions.yml` `# source:` line (the
    single pin — no second hardcoded URL in the job);
-3. clones agent-core at that tag and runs *that clone's* `tooling/apply.sh --target "$PWD" --tag <tag>`,
+3. clones agent-core at that tag and runs *that clone's* `tooling/apply.sh --target "$PWD" --tag <tag>` (plus `--layers <set>` when one was given),
    exactly per the trampoline contract — no sync logic of its own;
 4. if `apply.sh` produced no commit (the consumer is already at that tag), exits `0` with an explicit
    "already up to date" message rather than failing on an empty diff;

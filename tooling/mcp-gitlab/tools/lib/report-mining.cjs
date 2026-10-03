@@ -1,13 +1,12 @@
 /*
  * tools/lib/report-mining.cjs — `report_finalize`'s own in-process mining of
  * the GitLab-side fields (`route`/`timing`/`review`/`qa`/`pipelines`/`code`),
- * Task #477. Withdraws `docs/task-report.md`'s former "`report_finalize`
+ * Task #477. Withdraws the former "`report_finalize`
  * validates the mined fields ... it does not repair or coerce what it is
- * given" principle for exactly these six fields — see
- * `docs/decisions/task-close.md` for the decision record (why it held while
- * the mining lived outside the tool, and why "outside" turning out to mean
- * the agent's own memory is what made it the cause of the defect it was
- * meant to prevent).
+ * given" principle for exactly these six fields (it held while
+ * the mining lived outside the tool; "outside" turned out to mean the
+ * agent's own memory, which made the principle the cause of the very
+ * defect it was meant to prevent).
  *
  * EVERY INPUT ALREADY FLOWS THROUGH THIS SERVER'S OWN, EXISTING PLUMBING —
  * no new credential path, no shell-out, no second channel (Task #477's own
@@ -95,12 +94,12 @@
  *     project's, never this module's; with none declared the field stays
  *     unmined here exactly as before.
  *   - `review.rounds[].rejected` / `qa.rounds[].bugs` / `qa.rounds[].red_tests`
- *     — nowhere in `docs/task-report.md`, this schema, or this repository's
+ *     — nowhere in the report schema, or this repository's
  *     own history is there a mechanical definition of what makes a thread
  *     "rejected", or what distinguishes a QA "bug" from a plain thread, or
  *     what a "red test" is at the GitLab-data level. `round`/`threads`/
  *     `by_severity` ARE mechanically defined (severity thread-tag
- *     conventions, `docs/task-report.md`'s own "Mined at close" bullet) and
+ *     conventions) and
  *     are mined; these three are not, and are left absent.
  *   - `review.cap`/`qa.cap` — this project's rework-cap policy constant is
  *     not a GitLab-side fact this server can read from the tracker. Since
@@ -125,9 +124,8 @@
  * this call's own clock, `new Date().toISOString()`. The two differ only by
  * the few seconds between `report_finalize` and `item_close` — an
  * accuracy trade explicitly accepted over leaving the field permanently
- * unknowable (`docs/decisions/task-close.md` carries the full record,
- * including the empirical evidence for what filled `closed` on this
- * project's own pre-#478 reports the same way, by hand). The IDENTICAL
+ * unknowable (the `closed` field on this
+ * project's own pre-#478 reports was likewise filled in by hand). The IDENTICAL
  * instant also closes the Task's own CURRENTLY ACTIVE status segment
  * (`mineTiming`'s own `closedAt` parameter, below) — the same "not yet
  * knowable" reasoning applied to both fields for the same underlying cause,
@@ -277,7 +275,7 @@ function mineTiming(events, closedAt) {
 
 /**
  * One round per LIVE `dispatches[]` entry of the given `role`, in the order
- * they were dispatched — `docs/task-report.md`'s own "one round per dispatch
+ * they were dispatched — the report contract's "one round per dispatch
  * window, never a total", and its own carve-out: a window that is a
  * GUESSED bound (`tools/lib/report-schema.cjs`'s own `isGuessedBoundEntry`
  * — the current `finalizeUpperBound: true` shape, or the legacy
@@ -454,8 +452,8 @@ function diffBodyOmitted(d) {
  * contributes nothing — it belongs to no subdirectory "module"). Always
  * returns a shaped object, `commits: 0` and all-empty when the two refs
  * compare equal — a real, mineable fact (`report_finalize`'s own `outcome`
- * argument, `docs/task-report.md`'s "a Task can ship a decision instead of a
- * diff", is validated against exactly this `code.commits === 0` case),
+ * argument, a Task can ship a decision instead of a
+ * diff, is validated against exactly this `code.commits === 0` case),
  * never omitted the way `review`/`qa` are when a whole role was never
  * dispatched.
  *
@@ -645,7 +643,7 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   // own iid, nothing from the merge request resource itself.
   //
   // A Task with no MR at all (`mr: null` — the outcome-without-diff case,
-  // `docs/task-report.md`'s "a Task can ship a decision instead of a diff")
+  // a Task that ships a decision instead of a diff)
   // has no MR-scoped diffs/commits endpoint to reach for, so it keeps the
   // ORIGINAL branch-name-based `/repository/compare`, against the project's
   // own default branch — `code.commits` is still mined as a real 0 rather

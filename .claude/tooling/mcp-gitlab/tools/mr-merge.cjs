@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable
@@ -109,7 +109,8 @@
  * EVERY LEG IS CHECKED BEFORE ANY MUTATION. A single failing leg refuses the
  * whole call, naming exactly that leg (`rule`) and the reason — nothing is
  * un-drafted and nothing is merged unless every applicable leg already
- * passed. Legs are evaluated in a fixed order (state, pipeline, approval,
+ * passed. Legs are evaluated in a fixed order (state, pipeline exists,
+ * branch-currency (#693), barrier, pipeline status, test count, approval,
  * not-applicable-diff, unresolved threads, closing keywords, sha) and the
  * first failure refuses immediately; this is "each leg checked in isolation"
  * from this Task's own Oracle line, not "every leg batch-reported at once".
@@ -241,45 +242,28 @@ function refusalFromLeg(legResult) {
 module.exports = {
   name: 'mr_merge',
   description:
-    'The merge gate as one refusable call (Architect-only): checks head pipeline green, review::approved OR ' +
-    'review::not-applicable (and qa::passed when requireQaPassed:true), zero unresolved threads COUNTED (never ' +
-    'blocking_discussions_resolved), no closing keyword in the MR title/description or any commit message in the ' +
-    'range, and an explicit full sha read from the MR itself — then un-drafts (if needed) and merges, all inside ' +
-    'one call. A HEAD PIPELINE IN A NON-TERMINAL, GENUINELY RUNNING/DELAYED STATUS IS WAITED ON, NEVER REFUSED ON ' +
-    'SIGHT (agent-core Task #634 — there is NO argument on this tool to skip or shorten this wait, deliberately): ' +
-    'this call polls until the pipeline reaches a terminal status, then continues evaluating the remaining legs; a ' +
-    'TERMINAL, non-success status still refuses exactly as before (rule "pipeline"); a pipeline sitting in ' +
-    '"manual"/"blocked" (agent-core Task #638) is NEVER waited on — those are terminal-for-waiting, since the ' +
-    'pipeline has finished everything it will ever do on its own: this call refuses IMMEDIATELY with a DISTINCT ' +
-    'rule, "pipeline-awaiting-action", naming the blocking job(s) and pointing at playing them (or declaring them ' +
-    'as this project\'s own barrier.jobs) — never "pipeline-running"/"call again", which would be the wrong ' +
-    'answer for a pipeline that will never move on its own; if this call\'s own ceiling is reached while the ' +
-    'pipeline is still GENUINELY non-terminal (running, or delayed — scheduled/waiting_for_resource), it returns ' +
-    'a DISTINCT outcome (rule "pipeline-running", carrying pipelineId/status/statusGroup/elapsedSeconds/' +
-    'pollCount/webUrl) meaning "still running, call mr_merge again" — never collapsed into the terminal refusal ' +
-    'and never confused with the awaiting-action refusal above (that one is immediate, never reached after a ' +
-    'timeout). Repeat-calling mr_merge is the intended, normal way to drive a genuinely running/delayed pipeline ' +
-    'to completion, not an error path. review::not-applicable is CHECKED, never taken on trust: when it is the label ' +
-    'satisfying the leg, ' +
-    'this call additionally refuses if the MR\'s own changed paths touch executable logic (tooling/, core/, ' +
-    'stack/, bootstrap.sh) — a measurement-only MR legitimately carries only records produced by running existing ' +
-    'scripts — and refuses outright if the MR\'s own changes_count disagrees with (or cannot confirm) the ' +
-    'repository/compare diffs array it just trusted, since that endpoint can silently truncate a very large diff. ' +
-    'The review::approved/review::not-applicable and qa::passed legs are skipped for a re-vendor MR ' +
-    '(source branch matching policy.cjs\'s DEFAULT_REVENDOR_BRANCH_PATTERN) — a bootstrap.sh/apply.sh vendor diff ' +
-    'has no reviewer to earn the label from, and hand-adding it would sign "reviewed" on a diff nobody reviewed; ' +
-    'every other leg still applies to it. When this project\'s own config declares "barrier": { "jobs": [...] } ' +
-    '(#624), each named job\'s OWN status is checked individually in the head pipeline, never inferred from the ' +
-    'pipeline\'s own aggregate status: an unplayed job is played and this call refuses without merging ' +
-    '("barrier-started" — call again once it finishes); a still-running one WAITS on the same call-wide budget ' +
-    'as the ordinary pipeline leg above before refusing without treating it as a ' +
-    'failure ("barrier-running"); a failed one refuses and posts an MR thread naming it with a link ' +
-    '("barrier-failed"); one missing from the pipeline entirely refuses as "barrier-broken" and is never treated ' +
-    'as a pass; and a barrier job is never played while some OTHER, undeclared job in the same pipeline has ' +
-    'already genuinely failed (refuses on rule "pipeline" naming the real offender instead — the expensive check ' +
-    'is paid at most once, never on a branch that was not otherwise ready). Absent, or an empty "jobs" list, ' +
-    'means today\'s behaviour, unchanged. Refuses naming the first failing leg; nothing is mutated unless every ' +
-    'applicable leg already passed. Source-branch removal and local git cleanup are reported, never performed.',
+    'The merge gate as one refusable call (Architect-only). Call with mrIid and requireQaPassed (whether this ' +
+    'project\'s route includes a QA pass; required, never assumed). It checks that the head pipeline is green, ' +
+    'review::approved or review::not-applicable is on the MR (and qa::passed when requireQaPassed is true), no ' +
+    'discussion thread is unresolved, no closing keyword is in the MR ' +
+    'title/description or any commit message in the range, the MR\'s own full sha is explicit, and the source ' +
+    'branch contains the target branch\'s current tip (when it does not: merge the target into the source branch, ' +
+    'wait for the new pipeline, call again). Only when every applicable leg passes does it un-draft the MR (if ' +
+    'needed) and merge; otherwise it refuses naming the first failing leg and merges nothing. Source-branch ' +
+    'removal and local cleanup are reported, never performed. ' +
+    'A running or delayed head pipeline is waited on, never refused on sight (no argument skips the wait): ' +
+    'rule "pipeline-running" means it is still going, and repeat-calling mr_merge is the normal way to drive ' +
+    'it to the end. A manual/blocked pipeline is refused at once as ' +
+    '"pipeline-awaiting-action", naming the jobs to play. ' +
+    'review::not-applicable is checked, never taken on trust: it is refused when the MR touches executable ' +
+    'logic (tooling/, core/, stack/, bootstrap.sh) or its diff cannot be confirmed complete. A re-vendor MR ' +
+    '(source branch chore/agent-core-vX.Y.Z) skips the review and qa legs. ' +
+    'When the project declares barrier jobs, each is checked individually in the head pipeline: an unplayed one ' +
+    'is played and the call refuses ("barrier-started") until you call again after it finishes; a failed one ' +
+    'posts an MR thread naming it. ' +
+    'Executed test count: once the pipeline is green, a head pipeline that ran fewer tests than the target ' +
+    'branch\'s latest successful pipeline refuses on rule "test-count" unless the MR description carries a line ' +
+    '"Tests-removed: <reason>"; a side with no JUnit report is "not measurable" and blocks nothing.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -332,6 +316,26 @@ module.exports = {
       if (!pipelineExistsResult.ok) return refusalFromLeg(pipelineExistsResult);
       const pipeline = pipelineExistsResult.pipeline;
 
+      // ---- leg: source branch carries the target's current tip (#693) ----
+      // Before the barrier leg on purpose: that leg PLAYS an expensive CI
+      // job, which must never be paid for on a stale branch that has to be
+      // re-merged and re-piped anyway. Read-only; an API failure refuses.
+      const currencyResult = await mergeGate.evaluateBranchCurrencyLeg({ client, projectId, mr, mrIid: a.mrIid });
+      if (!currencyResult.ok) return refusalFromLeg(currencyResult);
+
+      // ---- legs: doc-first (stack/docs layer, Task #749) -----------------
+      // Read-only; every leg is not-applicable unless .claude/docs-facts.json
+      // exists at the MR head. Before the barrier leg for the same reason the
+      // currency leg is: a doc-first refusal must never cost a barrier run.
+      const docFirstConfig = ctxLib.getProjectConfig();
+      const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
+        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
+        techWriterEmail: docFirstConfig.roles && docFirstConfig.roles['tech-writer'] && docFirstConfig.roles['tech-writer'].email,
+      });
+      for (const docFirstLeg of docFirstLegs) {
+        if (!docFirstLeg.result.ok) return refusalFromLeg(docFirstLeg.result);
+      }
+
       // A single, call-wide WAIT BUDGET (agent-core Task #634) — computed
       // ONCE, as an absolute deadline, and shared by every leg below that
       // might need to wait (the declared-barrier-jobs leg, then the
@@ -380,6 +384,16 @@ module.exports = {
         deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
       });
       if (!pipelineStatusResult.ok) return refusalFromLeg(pipelineStatusResult);
+
+      // ---- leg: executed test count vs. the target branch (#662) ----------
+      // Runs only now, once the head pipeline is terminal-green: a report is
+      // final only then. The status passed is the one the wait above just
+      // observed, never the stale value from the first MR read. Not
+      // measurable (no JUnit report on either side) never blocks.
+      const testCountResult = await mergeGate.evaluateTestCountLeg({
+        client, projectId, mr, pipeline: { id: pipeline.id, status: pipelineStatusResult.status }, mrIid: a.mrIid,
+      });
+      if (!testCountResult.ok) return refusalFromLeg(testCountResult);
 
       // ---- leg: approval label(s) ----------------------------------------
       // Skipped entirely for a re-vendor MR (source branch matching

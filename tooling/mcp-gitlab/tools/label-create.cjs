@@ -15,8 +15,8 @@
  *
  * A "module::*" name is refused when this project's own config declares
  * `"noModules": true` (#684) — the project-owned, machine-readable way a
- * project with no module map says so (policy.cjs's validateProjectConfig;
- * docs/mcp-gitlab.md). Undeclared (the key absent, null or false) means
+ * project with no module map says so (policy.cjs's validateProjectConfig).
+ * Undeclared (the key absent, null or false) means
  * allowed, byte-for-byte as before. The check runs before any network call.
  *
  * The structural-family check and the GitLab I/O both live in

@@ -35,7 +35,7 @@
  * must still be used, so the registry cannot drift from the hooks.
  *
  * Classified agent-facing, Task #719 — a data module read by the report and
- * by the oracle; see docs/decisions/tooling-execution-contexts.md.
+ * by the oracle.
  */
 
 const HOOK_DENIES = {

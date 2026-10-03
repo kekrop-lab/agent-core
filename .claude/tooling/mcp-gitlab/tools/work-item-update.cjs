@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -13,8 +13,13 @@
  * status the create/unblock call sites already compute, via the SAME pure
  * policy.deriveBlocked(), never a second hand-rolled copy of "what counts as
  * open" (see the handler's own comment at the call site for the three
- * mirrored outcomes and why the external/opaque case is deliberately left
- * untouched rather than set to derived.blocked directly). Before this Task,
+ * mirrored outcomes). #689 RULE for the external/opaque half: the label is
+ * ADDED when an open bare-iid dependency exists OR when the new "dependsOn"
+ * names an opaque reference the item's PRIOR depends-on did not (a new
+ * opaque reference always counts as open, as at creation); REMOVED when
+ * neither remains; and for an UNCHANGED opaque reference it is left
+ * untouched, never removed and never re-added, so the Architect's hand-clear
+ * (workflow.md §3) survives an unrelated update. Before this Task,
  * `work_item_update` was the one caller-facing way to edit "dependsOn" post
  * creation with no recomputation at all — a dependency added or dropped
  * after the fact left "blocked" silently stale until someone noticed and
@@ -51,6 +56,15 @@
  * all, on any item — and stays exactly as it is; this paragraph is about
  * `milestoneId`/`dependsOn`, which remain ordinary, mutable Task fields for
  * every item, `follow-up` included.
+ *
+ * CONTENT CHECKS ON A CHANGED DESCRIPTION (#688): a call carrying the four
+ * description parts is held to work_item_create's summary-language rule and,
+ * for a Task, its completion-condition rule — both owned by
+ * tools/lib/work-item-checks.cjs (its header has the rules). The language
+ * rule runs before any lookup; the completion-condition rule needs the
+ * item's type, so it runs right after the item is fetched. Milestone
+ * presence is a creation rule only: updating an existing item never
+ * demands one. A call that changes no description is unaffected.
  *
  * STRUCTURAL-LABEL REFUSAL IS SHARED, NOT OWNED HERE (#345): this tool used
  * to carry its OWN "structuralAttempt" check on the "labels" array —
@@ -142,30 +156,28 @@ const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const { structuralFamilyOf } = require('./lib/user-label-guard.cjs');
+const checks = require('./lib/work-item-checks.cjs');
+const languageConfig = require('./lib/language-config.cjs');
 
 module.exports = {
   name: 'work_item_update',
   description:
-    'Updates a Task or Issue: title, kind::, description (all four description fields together, or none), ' +
-    'milestone, parent (Task only — an Issue takes no parent), and extra user labels — every field optional, ' +
-    'an absent one left untouched. repo::*, blocked and status are not accepted as input (structurally owned, ' +
-    'or their own separate operation). Whenever "dependsOn" is part of this call (agent-core Task #646), a ' +
-    'RELATED-link sync runs alongside it: a same-project relates_to link is created for every new internal ' +
-    'entry missing one (self-healing too), and removed for every internal entry dropped from "dependsOn" — a ' +
-    'stray/manual, non-relates_to or cross-project link is never touched; the result carries a "linkSync": ' +
-    '{added, removed, failed} field whenever this ran. Assigning a non-null "parent" is refused up front, ' +
-    'before any write, when the proposed parent is still named in the effective "dependsOn" or is linked by a ' +
-    'relates_to link that would survive this call — naming whether to drop the "dependsOn" entry (the sync ' +
-    'removes the link) or call work_item_link_remove directly (a stray link). If GitLab\'s own hierarchy ' +
-    'mutation still refuses the parent assignment for any OTHER reason (agent-core Task #646 rework r1) — ' +
-    'after the primary write and the link sync above it have already landed — that refusal ALSO carries ' +
-    '"linkSync" (or null when no sync ran) and "primaryUpdateApplied", never a bare error. Optional "estimateSeconds" ' +
-    '(#570) sets GitLab\'s own time_estimate via a SECOND, best-effort request made AFTER every other ' +
-    'requested change already succeeded (time_estimate is not a PUT field) — 0 clears it, a positive value ' +
-    'sets it; a failure of that second request never fails this call or undoes the other changes: the ' +
-    'returned object carries an "estimate" field — {ok:true, seconds, human} on success, {ok:false, ' +
-    'requestedSeconds, error} when the estimate did not land. Returns the same parsed structure ' +
-    'work_item_get returns, with those additions.',
+    'Updates a Task or Issue: title, kind::, description (summary, summaryLanguage, english and dependsOn ' +
+    'together, or none), milestone, parent (Task only; an Issue takes none), extra user labels and ' +
+    'estimateSeconds. Every field is optional and an absent one is left untouched. repo::*, blocked and status ' +
+    'are not accepted as input (status moves through status_transition). A changed description is held to the ' +
+    'same content checks as work_item_create: "summaryLanguage" must match a non-English project ' +
+    'communication_language (a Cyrillic summary for Russian), and a Task English body must carry its ' +
+    'completion-condition section. ' +
+    'When "dependsOn" is part of the call, same-project relates_to links are synced to it (created for every ' +
+    'internal entry missing one, so it also self-heals; removed for dropped ones; stray or cross-project links are never touched) and "blocked" is ' +
+    're-derived: added for an open bare-iid dependency or a newly named opaque reference, removed when neither ' +
+    'remains, left alone for an unchanged opaque reference. The result carries "linkSync" {added, removed, ' +
+    'failed}. A non-null "parent" is refused up front, before any write, when the proposed parent is still in ' +
+    'the effective dependsOn or linked by a relates_to link that would survive the call; the refusal names ' +
+    'the fix. "estimateSeconds" (0 clears) is applied by a second, best-effort request after every other ' +
+    'change: the result\'s "estimate" is {ok:true, seconds, human} or {ok:false, requestedSeconds, error}, and ' +
+    'a failure there never undoes the rest. Returns the work_item_get structure plus those additions.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -252,6 +264,15 @@ module.exports = {
         dependsOn: a.dependsOn,
       });
       if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
+      // #688: a changed description is held to the same summary-language
+      // rule work_item_create applies (tools/lib/work-item-checks.cjs). The
+      // completion-condition rule needs the item's type, so it runs below,
+      // right after the item is fetched.
+      const languageCheck = checks.checkSummaryLanguage(
+        { summary: a.summary, summaryLanguage: a.summaryLanguage },
+        languageConfig.resolveCommunicationLanguage(),
+      );
+      if (!languageCheck.ok) return ctxLib.refusedResult(languageCheck.reason, languageCheck);
     }
 
     // #570: bounded up front like every other input — the GitLab call it
@@ -302,6 +323,17 @@ module.exports = {
       const existing = await wi.fetchWorkItemNodeByIid(client, fullPath, a.iid);
       if (!existing) return ctxLib.refusedResult(`work item #${a.iid} does not exist on this project`);
       const itemType = existing.workItemType && existing.workItemType.name;
+
+      // #688: a Task's changed description must still carry its completion
+      // condition (an Issue is never checked) — see work_item_create.
+      if (renderCheck) {
+        const conditionCheck = checks.checkCompletionCondition({
+          itemType,
+          english: a.english,
+          headings: checks.resolveSettings(ctxLib.getProjectConfig()).completionHeadings,
+        });
+        if (!conditionCheck.ok) return ctxLib.refusedResult(conditionCheck.reason, conditionCheck);
+      }
 
       if (itemType === 'Issue' && a.parent !== undefined && a.parent !== null) {
         return ctxLib.refusedResult('an Issue takes no parent');
@@ -437,13 +469,22 @@ module.exports = {
         // (and get wrong) the external/opaque case:
         //   1. at least one open internal dependency -> label must be present;
         //   2. none open internally, but an external/opaque reference is
-        //      present -> leave the label alone. The server never resolves
-        //      the opaque half in either direction (workflow.md §3): clearing
-        //      it is a human prerogative, and putting it back on the next
-        //      unrelated update would silently undo that hand-clear;
+        //      present -> NEVER remove (clearing it is a human prerogative,
+        //      workflow.md §3). Add it only when this call INTRODUCES an
+        //      opaque reference the item did not name before (#689: same as
+        //      creation — a new opaque reference always counts as open);
+        //      an unchanged reference leaves the label alone, since putting
+        //      it back on the next unrelated update would silently undo a
+        //      hand-clear;
         //   3. neither -> label must be absent (dependsOn: [] lands here too).
         const derived = policy.deriveBlocked(a.dependsOn, closedInternalIids);
-        if (derived.openInternal.length > 0) {
+        const oldExternal = new Set(
+          (existingShaped.dependsOn && Array.isArray(existingShaped.dependsOn.entries) ? existingShaped.dependsOn.entries : [])
+            .filter((e) => e && e.kind === 'external')
+            .map((e) => String(e.link)),
+        );
+        const newOpaque = derived.external.some((e) => !oldExternal.has(String(e.link)));
+        if (derived.openInternal.length > 0 || newOpaque) {
           blockedDirective = 'add';
         } else if (derived.external.length === 0) {
           blockedDirective = 'remove';

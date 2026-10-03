@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-create.cjs — the "mr_create" tool (#255, child of the mcp-gitlab
  * server Issue #248). Creates one merge request.
@@ -47,7 +47,7 @@
 'use strict';
 
 const ctxLib = require('../context.cjs');
-const { composeMrDescription, validateSourceBranchName } = require('./lib/mr-support.cjs');
+const { composeMrDescription, validateSourceBranchName, checkEnglishOnly } = require('./lib/mr-support.cjs');
 const { checkClosingKeywords } = require('./lib/closing-keywords.cjs');
 
 const DRAFT_PREFIX_RE = /^(draft:|wip:)/i;
@@ -69,7 +69,8 @@ module.exports = {
     're-vendor default (chore/agent-core-vX.Y.Z), or a project-declared naming["extra-branches"] pattern. ' +
     'The description is assembled from validated parts (why + optional refs), never accepted as a single ' +
     'opaque string. Refuses if the final title or description carries a closing-keyword reference ' +
-    '(Closes/Fixes/Resolves/Implements #N) — reference tracker items as plain "#N" instead.',
+    '(Closes/Fixes/Resolves/Implements #N) — reference tracker items as plain "#N" instead. Also refuses a ' +
+    'title or description carrying a letter of a non-Latin script (MR text is English).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -84,7 +85,7 @@ module.exports = {
       },
       description: {
         type: 'object',
-        description: 'Description assembled from parts, English only — no language header, no depends-on block (MR-only rule, workflow.md §6).',
+        description: 'Description assembled from parts, English only (a non-Latin-script letter is refused) — no language header, no depends-on block.',
         properties: {
           why: { type: 'string', description: 'The required English body — why this MR exists.' },
           refs: {
@@ -136,6 +137,11 @@ module.exports = {
     if (containsNul(finalTitle) || containsNul(descResult.text)) {
       return refusal('title/description must not contain a NUL byte.');
     }
+
+    // #692: MR title and description are English — a non-Latin-script letter
+    // refuses the create before anything is sent.
+    const englishResult = checkEnglishOnly({ title: finalTitle, description: descResult.text });
+    if (!englishResult.ok) return refusal(`(${englishResult.rule}) ${englishResult.reason}`);
 
     const closingResult = checkClosingKeywords({ title: finalTitle, description: descResult.text });
     if (!closingResult.ok) return refusal(`(${closingResult.rule}) ${closingResult.reason}`);

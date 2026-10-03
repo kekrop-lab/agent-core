@@ -1,8 +1,8 @@
 # Modules — Reviewer and QA: review closure
 
-Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## N.` there replaces every rule tagged `§N` below, wholesale; an active `§0` "not applicable" switches this file off.
+Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## N.` there replaces every rule tagged `§N` below, wholesale; an active `§0` "not applicable" switches this file off. <!-- check-references: allow -->
 
-* §1 Read the module's state on the module map, in the document `project_params.md` ("Document set of record") names. A part of the tree that is not on the map is Active.
+* §1 Read the module's state on the module map, in the document `project_params.md#document-set-of-record` names. A part of the tree that is not on the map is Active.
 * §4 Put every finding in exactly one bucket by one test: is there an oracle?
 * §4 Bucket A has an oracle: a compiler error or warning, a lint or static-analysis finding, a failing invariant test, a reproducible defect against a documented contract, or a violation of a written rule. It closes when the oracle goes green. QA's committed red test is the canonical Bucket-A artefact.
 * §4 Bucket B has no oracle: judgment — naming, decomposition, a cleaner shape, speculative generality, behavior nobody specified.

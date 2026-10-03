@@ -9,10 +9,10 @@ vendored copy in place — it is under the drift guard.
 Two consequences, both yours to handle:
 
 * **Add `/.claude/agent_config.md` to `.gitignore` before your first `git add .claude`.**
-  `bootstrap.sh` never touches `.gitignore`, so nothing does this for you; `workflow.md` §7 requires the
+  `bootstrap.sh` never touches `.gitignore`, so nothing does this for you; `workflow.md#creating-work-items` requires the
   ignore alongside `temp_md/` and `.claude/secrets/`.
 * Every machine and every fresh clone needs its own copy. When the file is absent nothing breaks —
-  `manifesto.md` §0 falls back to English. That is the designed default, not a failure.
+  `manifesto.md#communication-language` falls back to English. That is the designed default, not a failure.
 
 This file holds no coordinates: never a host, an id, a token or a path. Those live in
 `.claude/project_params.md`.
@@ -22,18 +22,18 @@ This file holds no coordinates: never a host, an id, a token or a path. Those li
 ## communication_language
 
 Sets the language of all **user-facing natural-language communication** the agents produce
-(`manifesto.md` §0):
+(`manifesto.md#communication-language`):
 
 * chat messages, explanations and questions addressed to the user;
 * the body of Reviewer and QA findings (the inline MR threads);
-* the leading summary block of Issue/Task descriptions (`workflow.md` §2 — do not restate that rule
+* the leading summary block of Issue/Task descriptions (`workflow.md#work-item-taxonomy` — do not restate that rule
   here).
 
 It does **NOT** touch the project language contract: code, identifiers, doc comments, inline comments,
 commit messages, branch names and file names stay **English** whatever this value is. It also does not
 translate the `[Claude Log | <Role>]` banner or the fixed marker words (`Coder Note:`, `Warning:`, the
 severity thread-tags) — tooling matches on those literally. Nor does it reach **dispatch prompts**
-(`workflow.md` §11): they are agent-to-agent plumbing, not a user-facing surface, and stay English
+(`workflow.md#orchestrated-dispatch`): they are agent-to-agent plumbing, not a user-facing surface, and stay English
 regardless of this value — except a verbatim quote of the user's own wording, which keeps its original
 language.
 

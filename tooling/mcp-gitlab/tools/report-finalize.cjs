@@ -5,14 +5,13 @@
  * header for the permission-matrix reasoning.
  *
  * MINES route/timing/review/qa/pipelines/code ITSELF, FROM GITLAB, Task #477
- * — withdrawing the earlier "this module never computes them itself, per
- * docs/task-report.md's Data Principles" stance this header used to state.
- * `docs/task-report.md` documented that principle while the mining lived
+ * — withdrawing the earlier "this module never computes them itself"
+ * stance this header used to state.
+ * That principle held while the mining lived
  * OUTSIDE this tool (the Architect's own tracker reads, computed by hand);
  * "outside" turning out to mean the agent's own memory — not a script, not a
  * verifiable computation — was what made that principle the CAUSE of the
- * defect it was meant to prevent, not a safeguard against one. See
- * `docs/decisions/task-close.md` for the full decision record. The actual
+ * defect it was meant to prevent, not a safeguard against one. The actual
  * mining lives in `tools/lib/report-mining.cjs` (`mineReportFields` and its
  * pure per-field helpers) — this file only calls it and merges the result in
  * (see the call site below for exactly what "merges" means for the
@@ -109,8 +108,7 @@
  * including why the two `autoClosed` shapes are kept tellable apart. The
  * bounded `seq`(s), if any, are still returned in the tool result's
  * `zeroedSeqs` (the field NAME is kept, its meaning is not — see that same
- * header) so the sweep is automatic but never silent. See
- * `docs/task-report.md`.
+ * header) so the sweep is automatic but never silent.
  *
  * RESOLVES THE TOKEN SPLIT ITSELF, NEVER TAKES THE AGENT'S WORD FOR IT
  * (Task #540, superseding #479's own caller-escape design — Issue #537's
@@ -616,7 +614,7 @@ module.exports = {
     // (report-already-finalized above) — there is no tool left that could
     // ever close such an entry past this point, the same reason #302 acted
     // HERE. What changed is the response — see sweepOpenDispatchWindows's own
-    // header (tools/lib/report-schema.cjs, docs/task-report.md) for why a
+    // header (tools/lib/report-schema.cjs) for why a
     // sweep, not a refusal, is correct now: closing it here, with a visible
     // `autoClosed: true` + `finalizeUpperBound: true` marker on a real (never
     // zero-length, Task #558) upper-bound `ended`, is strictly better than

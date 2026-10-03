@@ -17,8 +17,9 @@ Precedence and section numbering are the template's own rules (README, "The laye
 
 ## 2. Work-Item Taxonomy — override
 
-§2 applies as written.
+workflow.md#work-item-taxonomy applies as written.
 
+<!-- id: lifecycle-override -->
 ## 3. Status Lifecycle — override
 
 The observed route here is `status::backlog` → `status::ready` → `status::impl` → `status::review`,
@@ -29,52 +30,57 @@ removed and no new one is added. `status::awaiting-answer` is also a legitimate 
 project's actual route: a sample of this project's own Task history (label-event history on #400, #590,
 #600, #607) shows every one of them taking `backlog → ready → impl → review` with `planning` never
 entered — an available stage that stays available without being used. `status::tests` and
-`status::verify` are never entered either — QA is not dispatched (§11).
+`status::verify` are never entered either — QA is not dispatched (#dispatch-override).
 
 This project follows `item_close`'s terminal step with no deviation (history of the retired
-`status::closed` route: `docs/decisions/workflow.md` §3). The rest of vendored §3 (ownership, the handoff
+`status::closed` route: `docs/decisions/workflow.md`). The rest of vendored workflow.md#status-lifecycle (ownership, the handoff
 mechanic) applies unchanged.
 
+<!-- id: commit-discipline-override -->
 ## 5. Commit Discipline & Proof of Work — override
 
-The **cheap leg is scoped, not universal.** There is no compiler and no lint gate — this repository
-ships markdown and shell only, and no shellcheck / markdown-lint command is wired. The one mechanical
-gate that exists is the **drift guard**, and it is the cheap leg here — it can only say something about
-`.claude/`: a change confined to `core/`, `stack/`, `tooling/`, `docs/` or `README.md` has **no** cheap leg
-to run, and claiming otherwise would assert a gate that reports nothing.
+The **cheap leg is `sh scripts/cheap-gate.sh`**, run before every commit. There is no compiler and no
+lint gate — this repository ships markdown and shell only, and no shellcheck / markdown-lint command is
+wired — so the cheap leg is the set of light checks that otherwise only turn the MR pipeline red: the
+drift guard (source copy), `check-task-numbers`, `check-ci-params-drift`,
+`check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget` and `check-references`. It runs all
+of them, prints one line each and exits non-zero on any failure; clean-success signature, last line:
+`cheap-gate: OK (7/7 checks passed)`. Test suites are not part of it (they stay in the MR pipeline).
+The command, its signature and the CRLF known noise are recorded in `project_params.md#quality-gate-commands`.
 
 The **expensive leg is N/A for static analysis**: there is no static-analysis / IDE-inspection pass over
 this repository's own code, because there is no code to analyse that way. **It is no longer N/A
 altogether, as of Task #289**: this repository now has one expensive-leg check, `scripts/contract-check.cjs`
-— not a code-quality pass, but the same cadence the vendored §5 reserves for this tier (slow, needs live
+— not a code-quality pass, but the same cadence the vendored workflow.md#commit-discipline reserves for this tier (slow, needs live
 state, not run per-MR): it asserts the hand-written GitLab fakes under `tests/mcp-gitlab-*.test.sh` answer
 in the shape and value vocabulary the LIVE instance actually uses, the class of check #286 shows this
 repository needs (a REST/GraphQL state-vocabulary mismatch hid three dead tools behind a green suite).
-See `project_params.md` §4 for the command, its clean-success signature and the CI wiring — this file's
+See `project_params.md#quality-gate-commands` for the command, its clean-success signature and the CI wiring — this file's
 job is only to record that the expensive leg's blanket "N/A" no longer holds, not to restate the command.
-The merge/release checkpoints otherwise rest on the drift guard plus review (§6); the contract check gates
+The merge/release checkpoints otherwise rest on the drift guard plus review (#merge-gate-override); the contract check gates
 a tag/release-branch pipeline, never an ordinary task-branch MR.
 
 Do not invent a gate command to fill the gap. The commands, their clean-success signature and the
-Windows CRLF known-noise caveat are in `project_params.md` §4. The escalate-on-warnings rule and the
-proof-of-work obligation of vendored §5 are not overridden.
+Windows CRLF known-noise caveat are in `project_params.md#quality-gate-commands`. The escalate-on-warnings rule and the
+proof-of-work obligation of vendored workflow.md#commit-discipline are not overridden.
 
-**The per-Task oracle statement (vendored §5): a Task's "Done when" block or, equally, an "## Oracle"
+**The per-Task oracle statement (vendored workflow.md#commit-discipline): a Task's "Done when" block or, equally, an "## Oracle"
 section is that statement.** These are the two headings this project actually uses, and exactly the
 default `work_item_create` accepts (`workItems.completionHeadings` is deliberately left undeclared in
 `.claude/mcp-gitlab-config.json`); the tool refuses a Task whose body has neither, with an empty one
-counting as missing. Neither spelling is mandated going forward — what §5 requires is the concrete,
+counting as missing. Neither spelling is mandated going forward — what workflow.md#commit-discipline requires is the concrete,
 checkable completion condition itself, not the heading it sits under.
 **The honest limit, recorded rather than implied away:** the tool checks that the section exists and is
 not empty, not that it is concrete enough to serve as an oracle. QA, whose HALT would otherwise be that
-backstop, is never dispatched in this repository (§11 above), so a vague block is caught, if at all, by
+backstop, is never dispatched in this repository (#dispatch-override above), so a vague block is caught, if at all, by
 the Architect or the Reviewer reading the Task.
 
+<!-- id: merge-gate-override -->
 ## 6. Merge Requests & the Merge Gate — override
 
-Two deltas, both consequences of QA not being dispatched here (§11):
+Two deltas, both consequences of QA not being dispatched here (#dispatch-override):
 
-* Review findings are inline MR threads, as vendored §6 says, but **there is no QA verify pass and no
+* Review findings are inline MR threads, as vendored workflow.md#merge-gate says, but **there is no QA verify pass and no
   committed red test** in this repository.
 * `qa::passed` exists as a label and is never required, because it is never earned (`mr_merge` is called
   with `requireQaPassed: false`).
@@ -82,14 +88,15 @@ Two deltas, both consequences of QA not being dispatched here (§11):
 **A third leg: a checked review-skip carve-out, never a general escape hatch.** A genuinely
 measurement-only MR is **not reviewed at all**: the Reviewer is given no credential path to re-run a
 measurement, and that skip is a written rule rather than a per-MR judgment call (the decision and its
-history: `docs/decisions/workflow.md` §6).
+history: `docs/decisions/workflow.md`).
 * **`review::not-applicable`** sits beside `review::approved` on the MR (never the Task —
-  `workflow.md` §6's "sign-off labels live on the MR" is unchanged). Only the Architect adds it, and
+  `workflow.md#merge-gate`'s "sign-off labels live on the MR" is unchanged). Only the Architect adds it, and
   `mr_merge` checks it against the diff: a measurement MR legitimately carries only records produced by
   running existing scripts — a baseline file, a measured population under `docs/`, and the MR's own text.
 
-All other vendored §6 rules apply unchanged.
+All other vendored workflow.md#merge-gate rules apply unchanged.
 
+<!-- id: dispatch-override -->
 ## 11. Orchestrated Dispatch — override
 
 Routing deltas specific to this repository:
@@ -101,17 +108,17 @@ Routing deltas specific to this repository:
 * **Runner** has never been dispatched for ordinary Task work — the one exception is a single,
   non-isolated probe dispatch under Task #457 (2026-09-02), launched to measure whether
   `CLAUDE_CODE_CHILD_SESSION` reaches `worktree-isolation-guard.cjs`'s own process from a
-  non-isolated dispatch (`docs/decisions/field-notes.md` §7 records the finding). That probe, not a Task branch, is
+  non-isolated dispatch (`docs/decisions/field-notes.md` records the finding). That probe, not a Task branch, is
   what its report's `dispatches[]` entry records.
 * **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
   The `stack/java/` layer is authored here for other people's projects; it is not a fact about this
   repository's code.
 * **The Reviewer is not dispatched for a Task whose MR will be measurement-only** (Task #516, the same
-  decision §6 above records the merge-gate side of). When the Architect already knows, at dispatch time,
+  decision #merge-gate-override above records the merge-gate side of). When the Architect already knows, at dispatch time,
   that a Task's own output is a measurement with nothing else to review — the entire value of the diff is
   a number an independent re-run could only reproduce, never check, because the Reviewer holds no
   credential to re-run it with — it skips the Reviewer dispatch for that Task and instead adds
-  `review::not-applicable` to the MR itself once the diff is in and checked against `mr_merge`'s own path check (§6).
+  `review::not-applicable` to the MR itself once the diff is in and checked against `mr_merge`'s own path check (#merge-gate-override).
   This is a narrow, per-Task judgment about what a specific diff actually contains, never a blanket
   license to skip review for a whole class of Task by label alone: a Task whose diff is anything BUT a
   pure measurement still gets the ordinary Reviewer dispatch, unchanged.
@@ -119,6 +126,7 @@ Routing deltas specific to this repository:
 The human gates (`/dispatch`, `/close`), the fresh non-inheriting sub-session mechanic, the invariants,
 the notification duty and the escalation rule are NOT overridden.
 
+<!-- id: release-override -->
 ## 12. Release & Versioning — override
 
 This repository's release steps are **declared in configuration, not here**: the `releasePlan` block of
@@ -126,7 +134,7 @@ This repository's release steps are **declared in configuration, not here**: the
 build), what it adds (the rule-hit report read, `assemble-cores`, the behavioural pre-release run, the
 `revendor-rehearsal` and local `contract-check` preconditions, the re-vendor after the tag) and the
 adoption-notes path and merge-gate settings it expects; the `release_plan` tool walks them
-(`core/workflow.md` §12). Only the reasons the configuration cannot carry stay here:
+(`core/workflow.md#release-and-versioning`). Only the reasons the configuration cannot carry stay here:
 
 * **Why tag and Release are created together, notes first.** `scripts/publish-release.sh` fires on the tag
   pipeline itself and reads THIS (private) project's own Release object for that tag to seed the public
@@ -163,4 +171,4 @@ adoption-notes path and merge-gate settings it expects; the `release_plan` tool 
 
 Ownership (the Architect owns releases, the cut is the user's call), the branch name, the tag, the release
 notes and the SemVer discipline are NOT overridden; the SemVer *policy text* for this project is a value
-and lives in `project_params.md` §9.
+and lives in `project_params.md#release-and-versioning`.

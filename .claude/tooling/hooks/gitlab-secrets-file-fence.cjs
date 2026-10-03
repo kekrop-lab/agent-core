@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * gitlab-secrets-file-fence — a PreToolUse hook on Read/Write/Edit/Glob/Grep
  * (#273). `gitlab-fence.cjs` (#259) denies a Bash command line that
@@ -180,11 +180,40 @@
 const fs = require('fs');
 const path = require('path');
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'gitlab-secrets-file-fence', rule: 'gitlab-secrets-file-fence:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
+// The leg that produced the verdict about to be returned — set where the
+// message is built (`tag`), read by main() when it denies. A deny verdict
+// propagates straight up, so the last tag set is the verdict's own leg.
+let lastLeg = null;
+function tag(leg, message) {
+  lastLeg = leg;
+  return message;
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -380,22 +409,22 @@ function evaluate(toolName, toolInput, projectDir) {
   const filePath = typeof toolInput.file_path === 'string' ? toolInput.file_path : null;
   if (filePath !== null) {
     const verdict = classifyAgainstSecretsDir(filePath, projectDir);
-    if (verdict === 'under-secrets') return pathDenyMessage(toolName, 'file_path', filePath);
-    if (verdict === 'unresolved') return unresolvableDenyMessage(toolName, 'file_path', filePath);
+    if (verdict === 'under-secrets') return tag('secrets-path', pathDenyMessage(toolName, 'file_path', filePath));
+    if (verdict === 'unresolved') return tag('path-unresolvable', unresolvableDenyMessage(toolName, 'file_path', filePath));
   }
 
   if (toolName === 'Glob' || toolName === 'Grep') {
     const dirPath = typeof toolInput.path === 'string' ? toolInput.path : null;
     if (dirPath !== null) {
       const verdict = classifyAgainstSecretsDir(dirPath, projectDir);
-      if (verdict === 'under-secrets') return pathDenyMessage(toolName, 'path', dirPath);
-      if (verdict === 'unresolved') return unresolvableDenyMessage(toolName, 'path', dirPath);
+      if (verdict === 'under-secrets') return tag('secrets-path', pathDenyMessage(toolName, 'path', dirPath));
+      if (verdict === 'unresolved') return tag('path-unresolvable', unresolvableDenyMessage(toolName, 'path', dirPath));
     }
 
     const patternField = toolName === 'Glob' ? 'pattern' : 'glob';
     const patternValue = toolInput[patternField];
     if (typeof patternValue === 'string' && SECRETS_PATH_RE.test(patternValue)) {
-      return patternDenyMessage(toolName, patternField, patternValue);
+      return tag('secrets-pattern', patternDenyMessage(toolName, patternField, patternValue));
     }
   }
 
@@ -421,7 +450,7 @@ function main() {
     process.cwd();
 
   const verdict = evaluate(toolName, toolInput, projectDir);
-  if (verdict !== null) return deny(verdict);
+  if (verdict !== null) return deny(verdict, lastLeg, input);
   return allow();
 }
 

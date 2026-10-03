@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-get.cjs — reads one pipeline by id: id, kind (GitLab's
  * "source" field — push/merge_request_event/schedule/...), status and

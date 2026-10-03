@@ -1,5 +1,27 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
+ * AGENT-CORE TASK #674 (Issue #671, Ask item 1) — READ THIS BEFORE THE
+ * PARAGRAPHS BELOW, WHICH IT NARROWS. Two changes, both measured at a
+ * consumer (one window billed three times; another billed 29.6 h of
+ * wall-clock for under 30 minutes of work):
+ *   1. NO RE-BILLING. A window is "already billed" when it carries a
+ *      `timeLogged` marker OR a `handoff::question`/`handoff::done` add by
+ *      its own role exists at or after its `started` (no upper bound — the
+ *      signal that billed it can land after the window closed). The
+ *      evidence source and why it was chosen over the alternatives:
+ *      `label-event-reconcile.cjs`'s own header, "AGENT-CORE TASK #674".
+ *   2. NO WALL-CLOCK BILLING OF LATE-CLOSED WINDOWS. A window marked
+ *      `closeDelayed` (any cause) or `autoClosed` is skipped with a recorded
+ *      reason (`lateClosed: true` in the returned `windows[]`, via
+ *      `window-usability.cjs`'s `lateCloseReason`) — extending the
+ *      guessed-bound skip, not a parallel mechanism. No measured
+ *      active-duration source exists, so "skip" was chosen over "bill a
+ *      shorter span" (decided on the Task). This NARROWS "WHAT ACTUALLY
+ *      REMAINS CANDIDATE" below: a round-boundary auto-close (`autoClosed`
+ *      without `finalizeUpperBound`) used to be this module's target case and
+ *      is now skipped too; what remains is a window closed by an explicit,
+ *      undelayed `report_patch_dispatch` close whose role never signalled.
+ *
  * tools/lib/close-time-backfill.cjs — `backfillUntrackedDispatchWindows`
  * (agent-core Task #604). Covers the one hole agent-core Task #603's own
  * `handoff-signal.cjs` backfill cannot reach: a role whose LAST dispatch on
@@ -201,16 +223,17 @@ const {
   markDispatchEntryTimeLogged,
   isGuessedBoundEntry,
 } = require('./report-schema.cjs');
-const { isUsableWindow } = require('./window-usability.cjs');
+const { isUsableWindow, lateCloseReason } = require('./window-usability.cjs');
 const { persistReport } = require('./report-persist.cjs');
 // agent-core Task #610 rework round 1: the label-event reconciliation
 // primitive is now SHARED with handoff-signal.cjs's own backfill loop — see
 // that module's own header for the Reviewer finding this extraction closes.
-// Close-time-backfill only ever needs to ask about "handoff::done" (a Task
-// carrying an open "handoff::question" is not yet closable at all).
-const { fetchLabelAddTimestamps, hasLabelEventWithin } = require('./label-event-reconcile.cjs');
+// Task #674 widens it from "handoff::done" alone to both signal labels (a
+// question signal bills its windows too) and to a role-scoped, upper-
+// unbounded check — see that module's own header.
+const { fetchLabelAddEvents, hasSignalByRoleSince, configuredUsernameForRole } = require('./label-event-reconcile.cjs');
 
-const HANDOFF_DONE_LABEL = 'handoff::done';
+const HANDOFF_SIGNAL_LABELS = ['handoff::question', 'handoff::done'];
 
 /**
  * The `add_spent_time` summary for a window this module writes — Task #609:
@@ -261,7 +284,7 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
   const candidates = [];
   for (const d of dispatches) {
     if (!d || isDispatchEntryTimeLogged(d)) continue;
-    if (isDispatchEntryTimeLogPending(d) || isUsableWindow(d)) {
+    if (isDispatchEntryTimeLogPending(d)) {
       candidates.push(d);
       continue;
     }
@@ -275,7 +298,26 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
           `this window's own "ended" is a GUESSED upper bound (${d.finalizeUpperBound === true ? 'finalizeUpperBound' : 'legacy zero-length autoClosed'}), ` +
           'never a confirmed handoff — not backfilled under the Architect\'s own identity; its time stays honestly unwritten',
       });
+      continue;
     }
+    // agent-core Task #674: a window closed LATE (closeDelayed, any cause,
+    // or autoClosed) is skipped with a recorded reason — extending the
+    // guessed-bound skip above rather than building a parallel mechanism.
+    // Checked AFTER the pending lock (a locked window was already billed
+    // once; recovery only promotes the marker) and after the guessed-bound
+    // check (that reason is the more specific one for its own shape).
+    const lateReason = lateCloseReason(d);
+    if (lateReason !== null) {
+      windows.push({
+        seq: d.seq,
+        role: d.role,
+        attempted: false,
+        lateClosed: true,
+        reason: `${lateReason} — not backfilled at its wall-clock span; its time stays honestly unwritten (no measured active duration exists to bill instead)`,
+      });
+      continue;
+    }
+    if (isUsableWindow(d)) candidates.push(d);
     // A window with no "ended" at all here (still genuinely open) is not
     // this function's concern — report_finalize's own sweep, run before
     // this call, is what closes it; it is simply not present here.
@@ -289,7 +331,11 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
   // have touched, so the RECOVERY path below is completely unaffected.
   const freshCandidates = candidates.filter((d) => !isDispatchEntryTimeLogPending(d));
   if (freshCandidates.length > 0) {
-    const handoffDoneTimestamps = await fetchLabelAddTimestamps(client, projectId, taskIid, [HANDOFF_DONE_LABEL]);
+    // Task #674: both signal labels, and the acting user of each row — a
+    // role's `handoff::question` bills its windows exactly like a `done`
+    // does, and the evidence is scoped to the window's own role (see
+    // label-event-reconcile.cjs's own header for why).
+    const signalEvents = await fetchLabelAddEvents(client, projectId, taskIid, HANDOFF_SIGNAL_LABELS);
     const reconciled = [];
     for (const d of candidates) {
       if (isDispatchEntryTimeLogPending(d)) {
@@ -322,7 +368,7 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
         reconciled.push(d);
         continue;
       }
-      if (handoffDoneTimestamps === null) {
+      if (signalEvents === null) {
         // The feed itself could not be read — no way to confirm safety, so
         // this window is left unwritten and visible rather than guessed
         // safe (this file's own header).
@@ -338,15 +384,20 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
         });
         continue;
       }
-      if (hasLabelEventWithin(handoffDoneTimestamps, startedMs, endedMs)) {
+      // Task #674: at-or-after `started`, NO upper bound, scoped to this
+      // window's own role — a billing signal can land after the window it
+      // billed already closed (the #164 triple bill), and another role's
+      // signal never billed this role's window.
+      if (hasSignalByRoleSince(signalEvents, startedMs, configuredUsernameForRole(d.role))) {
         windows.push({
           seq: d.seq,
           role: d.role,
           attempted: false,
           unconfirmed: true,
           reason:
-            'a handoff::done signal landed inside this window\'s own [started, ended] span (agent-core Task ' +
-            '#610) — its own role\'s handoff_signal call already had its one chance to bill this window itself; ' +
+            'a handoff::question or handoff::done signal by this window\'s own role landed at or after the ' +
+            'window\'s start (agent-core Task #610, widened by #674 to no upper bound) — that role\'s ' +
+            'handoff_signal call already had its one chance to bill this window itself, however late it landed; ' +
             'not backfilled again to avoid a double count, even though no "timeLogged" marker was ever placed ' +
             'for it (the Architect never got to accept this round\'s handoff before the Task closed)',
         });

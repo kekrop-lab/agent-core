@@ -42,9 +42,7 @@
 #   2. The project-owned hook `.java-verify-project` (the seeding
 #      mechanism: `bootstrap.sh` appends an empty
 #      `.java-verify-project:` / `  variables: {}` stub outside the managed
-#      block on first sync, once, and never touches it again — see
-#      docs/reference.md, "The layer seam", and docs/internals.md,
-#      "Project-owned CI hooks"). Use it for anything durable that channel 1
+#      block on first sync, once, and never touches it again). Use it for anything durable that channel 1
 #      cannot express: a `services:` entry, `rules:`, `tags:`,
 #      `before_script:`, or an OVERRIDE (not just a value substitution) of
 #      `image`, `variables:` or `cache:` — the hook is a real `extends:`

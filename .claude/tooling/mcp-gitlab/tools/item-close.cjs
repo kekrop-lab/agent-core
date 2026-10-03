@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -19,18 +19,18 @@
  * on; this tool never does that.
  *
  * TASK AND ISSUE, TWO DELIBERATELY DISTINCT ARMS (#270 rework r1, an
- * Architect scope extension — task-close.md's "Parent-Issue Closure
+ * Architect scope extension — the former close procedure's "Parent-Issue Closure
  * Sweep": "the Architect adds issue::resolved ... closes the parent, and
  * names that closure explicitly"). This tool originally refused an Issue
  * outright; the dispatch that added that refusal explicitly said Task's
  * own terminal step (workflow.md §3) has no procedure written down for
- * Issue — that reasoning was sound at the time, and task-close.md's own
+ * Issue — that reasoning was sound at the time, and the former close procedure's own
  * closure-sweep text is the procedure this rework implements. The two arms
  * are NOT the same operation wearing two names:
  *   - Task: workflow.md §3's terminal step is REMOVAL-based — the current
  *     status::* label is removed, no new one is added (TASK_GRAPH's
  *     `removalTerminal: true`, `to: null`).
- *   - Issue: task-close.md's own text is ADDITION-based — issue::resolved
+ *   - Issue: the former close procedure's own text is ADDITION-based — issue::resolved
  *     is added, and (per policy.cjs's ISSUE_GRAPH `removalTerminal: false`)
  *     it is REACHED and KEPT, not the item's terminal-and-then-empty state
  *     Task ends up in. Any prior issue::* classifier label (backlog/
@@ -97,12 +97,12 @@
  *
  * PARENT-ISSUE CLOSURE SWEEP, TASK ARM ONLY (#468). Before this fix,
  * closing a Task never checked whether it was its parent Issue's last open
- * child — task-close.md's own "Parent-Issue Closure Sweep" was procedure
+ * child — the former close procedure's own "Parent-Issue Closure Sweep" was procedure
  * text the Architect had to remember to run BY HAND after every Task
  * close, and it was missed (twice, in the same run) before this fix
  * existed. The DETECTION this tool now performs mechanically:
  *   - no parent: nothing to check, and the result carries no `parent` key
- *     at all — task-close.md's own words, "means this step does nothing —
+ *     at all — the former close procedure's own words, "means this step does nothing —
  *     silently", the ordinary outcome for most Task closes.
  *   - parent still has other open children: left untouched, `parent.closed:
  *     false`, naming what is still open (so the caller never has to guess
@@ -122,6 +122,33 @@
  * that REST endpoint returns only RELATED links, never hierarchy children
  * (docs/gitlab-field-lessons.md).
  *
+ * DEPENDENT `blocked` CLEARING, BOTH ARMS (#689). `blocked` is derived from
+ * `depends-on` (`policy.deriveBlocked`); creation and `work_item_update`
+ * already keep it in step, and this tool is the third place: closing an item
+ * clears `blocked` on every open dependent that this close fully unblocks,
+ * in the same call, so no separate Architect sweep exists any more.
+ *   - HOW DEPENDENTS ARE FOUND: by the LABEL, not by a link graph. Only an
+ *     item that still carries `blocked` can need clearing, so the tool lists
+ *     the open items labelled `blocked` (one paginated REST read, a small set
+ *     by construction) and keeps those whose own `depends-on` names the
+ *     closed iid as a bare internal entry. This is deliberately NOT a
+ *     RELATED-link walk: `work_item_create`/`work_item_update` mirror
+ *     depends-on into `relates_to` links, but an item filed before that
+ *     mirror existed, or whose link was removed by hand, has no link to walk
+ *     and would be silently missed; the label read has no such blind spot.
+ *   - LIMIT: an item whose depends-on does not parse mechanically (legacy
+ *     prose) is not examined — never guessed at. An item that is NOT labelled
+ *     `blocked` is never touched (nothing to clear; adding the label is the
+ *     create/update tools' job, never this one's).
+ *   - A dependent is cleared only when every bare-iid dependency is now
+ *     closed (this one included) AND it names NO opaque reference: an opaque
+ *     reference's `blocked` is the Architect's hand-clear via `item_unblock`'s
+ *     explicit-intent arguments, by design. Such an item is reported under
+ *     `dependents.kept`, never changed.
+ *   - NEVER FAILS THE CLOSE: it runs after the close PUT already succeeded,
+ *     so a read or write failure here is reported in the result
+ *     (`dependents.error` / `dependents.failed`), never as `isError`.
+ *
  * DECISION — silent vs. explicit parent closure (#468's own "decide, don't
  * default" line): EXPLICIT. `parent` is reported in the Task's own
  * `item_close` result whenever a parent exists and was checked (both the
@@ -134,7 +161,7 @@
  * case above stays silent for the opposite reason: it is the ordinary
  * outcome for most Task closes, and reporting "checked, no parent" on
  * every single one would be exactly the noise nobody reads, the same trap
- * `task-close.md` already names for that case specifically.
+ * the former close procedure already names for that case specifically.
  */
 
 'use strict';
@@ -145,11 +172,12 @@ const wi = require('../work-items.cjs');
 const { listNotes } = require('./lib/notes.cjs');
 const { findReportNote, validateFinalizedCompleteness } = require('./lib/report-schema.cjs');
 const { validateReportForPersist } = require('./lib/report-persist.cjs');
+const closeConfig = require('./lib/close-config.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
 /**
- * The Issue arm's own coupled classifier transition (task-close.md's
+ * The Issue arm's own coupled classifier transition (the former close procedure's
  * Parent-Issue Closure Sweep): ONE PUT, add issue::resolved, remove the
  * prior issue::* classifier (if it is not issue::resolved itself already),
  * and close — in a single request. Defined exactly once and shared by the
@@ -166,6 +194,61 @@ async function closeIssueCoupled(client, projectId, iid, currentStatus) {
     stateEvent: 'close',
   });
   return { ok: true };
+}
+
+/**
+ * Clears `blocked` on every open dependent of the just-closed item `closedIid`
+ * that the close fully unblocks (#689) — see this module's own header for how
+ * dependents are found, the opaque-reference guard, and the limit. Never
+ * throws: the close itself already succeeded when this runs.
+ * Returns `{ cleared: [iid], kept: [{iid, reason}], failed: [{iid, error}] }`
+ * or `{ error }` when the candidate list itself could not be read.
+ */
+async function clearUnblockedDependents(client, projectId, closedIid) {
+  let candidates;
+  try {
+    candidates = await wi.listIssues(client, projectId, { state: 'opened', labels: [policy.BLOCKED_LABEL] });
+  } catch (e) {
+    return { error: `could not list open "${policy.BLOCKED_LABEL}" items: ${e.message}` };
+  }
+  const cleared = [];
+  const kept = [];
+  const failed = [];
+  const namesClosed = (e) => e && e.kind !== 'external' && String(e.link) === String(closedIid);
+  for (const item of candidates) {
+    if (!item || item.iid === closedIid) continue;
+    const parts = typeof item.description === 'string' ? policy.parseDescription(item.description) : null;
+    if (!parts || !parts.ok) continue; // legacy/unparseable depends-on: never guessed at
+    const dependsOn = parts.dependsOn;
+    if (!dependsOn.some(namesClosed)) continue;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- a small list per dependent, deliberately serial
+      const { unresolved, closedInternalIids } = await wi.checkInternalDependsOnState(
+        client,
+        projectId,
+        dependsOn.filter((e) => !namesClosed(e)),
+      );
+      const derived = policy.deriveBlocked(dependsOn, [closedIid, ...closedInternalIids]);
+      if (derived.external.length > 0) {
+        kept.push({ iid: item.iid, reason: 'names an opaque reference — its blocked label is cleared by hand (item_unblock)' });
+        continue;
+      }
+      // An internal entry that no longer resolves counts as still open, never closed.
+      if (derived.openInternal.length > 0 || unresolved.length > 0) {
+        kept.push({
+          iid: item.iid,
+          reason: `still has open internal dependency(ies): ${derived.openInternal.map((e) => e.link).join(', ')}`,
+        });
+        continue;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await wi.patchIssue(client, projectId, item.iid, { removeLabels: [policy.BLOCKED_LABEL] });
+      cleared.push(item.iid);
+    } catch (e) {
+      failed.push({ iid: item.iid, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return { cleared, kept, failed };
 }
 
 /**
@@ -251,6 +334,9 @@ async function closeParentIfLastOpenChild(client, projectId, fullPath, parentIid
  * are all Task-scoped), so there is nothing here for that arm to check.
  */
 async function checkTaskReportGate(client, projectId, taskIid) {
+  // Task #702: returns `{refusal, branch}` — `refusal` the string described above (null when the gate passes),
+  // `branch` the branch the finalized report records (the cleanup script's argument, named in the result's
+  // next step), null when there is none or the gate refused.
   const notes = await listNotes(client, projectId, taskIid);
   // #514: findReportNote now THROWS when a Task carries more than one
   // report-shaped note, rather than silently picking one. Every other
@@ -263,53 +349,47 @@ async function checkTaskReportGate(client, projectId, taskIid) {
   try {
     found = findReportNote(notes);
   } catch (e) {
-    return e && typeof e.message === 'string' ? e.message : String(e);
+    return { refusal: e && typeof e.message === 'string' ? e.message : String(e), branch: null };
   }
   if (!found) {
-    return (
+    return { refusal: (
       `task-has-no-report: Task #${taskIid} carries no kekrop-task-report/1 report — a Task cannot be closed ` +
       'without one; call report_open then report_finalize first (report_finalize with an "outcome" argument is the ' +
       'documented path for a Task that shipped a decision instead of a diff)'
-    );
+    ), branch: null };
   }
   if (found.report.draft !== false) {
-    return (
+    return { refusal: (
       `task-report-still-draft: Task #${taskIid}'s report is still a draft (draft=true) — finalize it first ` +
       '(report_finalize) before closing the Task'
-    );
+    ), branch: null };
   }
   const shapeCheck = validateReportForPersist(found.report);
   if (!shapeCheck.ok) {
-    return `task-report-invalid: Task #${taskIid}'s report does not pass the finalized profile — ${shapeCheck.rule}: ${shapeCheck.reason}`;
+    return { refusal: `task-report-invalid: Task #${taskIid}'s report does not pass the finalized profile — ${shapeCheck.rule}: ${shapeCheck.reason}`, branch: null };
   }
   const completenessCheck = validateFinalizedCompleteness(found.report);
   if (!completenessCheck.ok) {
-    return `task-report-incomplete: Task #${taskIid}'s report is not yet complete — ${completenessCheck.rule}: ${completenessCheck.reason}`;
+    return { refusal: `task-report-incomplete: Task #${taskIid}'s report is not yet complete — ${completenessCheck.rule}: ${completenessCheck.reason}`, branch: null };
   }
-  return null;
+  return { refusal: null, branch: typeof found.report.branch === 'string' && found.report.branch !== '' ? found.report.branch : null };
 }
 
 module.exports = {
   name: 'item_close',
   description:
-    "Closes a Task or an Issue, in ONE request — no window in which the item carries a stale status " +
-    'label on an already-closed item, or is closed with the label still on. Two deliberately distinct ' +
-    "arms: a Task's current status::* label is removed (together with handoff::done, if present) and " +
-    "none is added (workflow.md §3's removal-based terminal step); an Issue's current issue::* classifier " +
-    'is removed and issue::resolved is added and kept (task-close.md\'s Parent-Issue Closure Sweep — an ' +
-    'addition-based terminal step, never removed again; an Issue never carries handoff::done, so this arm ' +
-    'has nothing of that kind to sweep). Closing a TASK also performs that same Sweep\'s DETECTION half ' +
-    "(#468): when the Task has a parent, its remaining children are read from the hierarchy widget (never " +
-    'REST issues/<iid>/links, which returns only RELATED links, never hierarchy children) and the result ' +
-    "names exactly one of three outcomes — no parent (the result carries no \"parent\" key at all, the " +
-    'ordinary case, produced with no noise); the parent still has other open children (left untouched, ' +
-    'named); or the Task was the last open child (the parent is closed through the SAME coupled transition ' +
-    'this Issue arm implements, reused rather than reimplemented). Refuses if the item is not currently ' +
-    'open, or if closing is illegal from its current status (e.g. from the park state, or an Issue with no ' +
-    'legal edge to issue::resolved). TASK ARM ONLY (#486): also refuses, before any mutation, when the ' +
-    'Task carries no kekrop-task-report/1 report at all, when that report is still a draft, or when it ' +
-    'does not pass the finalized completeness profile — naming the missing step or field path either way. ' +
-    'The Issue arm is untouched by this gate; an Issue carries no report to check.',
+    'Closes a Task or an Issue in ONE request. A Task\'s current status::* label is removed (with ' +
+    'handoff::done, if present) and none is added; an Issue\'s issue::* classifier is removed and ' +
+    'issue::resolved is added and kept. Refused when the item is not open, or when closing is illegal from its ' +
+    'current status (e.g. the park state). Task arm: also refused, before any mutation, when the Task carries ' +
+    'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
+    'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
+    'was the parent\'s last open child; the result names the parent\'s outcome (no parent: no "parent" key). ' +
+    'Both arms clear "blocked" on every open dependent this close fully unblocks (every bare-iid dependency ' +
+    'closed and no opaque reference; those stay for item_unblock), reported under "dependents" ' +
+    '{cleared, kept, failed} or {error}, never as a failure of the close. "blocked" is not recomputed for a ' +
+    'dependency reopened, or closed, outside this tool: fix such a skew with item_block / item_unblock. A ' +
+    'closed Task\'s result carries "nextSteps": the local branch cleanup and any steps the project declares.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -355,8 +435,8 @@ module.exports = {
         // carries no report, a still-draft one, or one that fails the
         // finalized completeness profile. See checkTaskReportGate's own
         // header for the full decision record.
-        const reportGateRefusal = await checkTaskReportGate(client, projectId, a.iid);
-        if (reportGateRefusal) return ctxLib.refusedResult(reportGateRefusal);
+        const reportGate = await checkTaskReportGate(client, projectId, a.iid);
+        if (reportGate.refusal) return ctxLib.refusedResult(reportGate.refusal);
 
         // #302 gap 2: sweep handoff::done in the SAME coupled PUT, if the
         // Task still carries it — see this module's own header for why the
@@ -386,12 +466,21 @@ module.exports = {
           // read tool, so every iid in the returned `parent` shape below is
           // a number, not a string a caller would have to coerce itself.
           result.parent = await closeParentIfLastOpenChild(client, projectId, fullPath, Number(parent.iid));
+          if (result.parent.closed) {
+            result.parent.dependents = await clearUnblockedDependents(client, projectId, result.parent.iid);
+          }
         }
+        result.dependents = await clearUnblockedDependents(client, projectId, a.iid);
+
+        // Task #702: the order of the close lives in the results — what comes after this call is named here, so
+        // no document has to be read first: the cleanup script (with the branch to pass) when the Task had a
+        // branch, then any step the project declares under closeSteps.afterClose.
+        result.nextSteps = closeConfig.nextStepsAfterClose(reportGate.branch, closeConfig.readCloseConfig());
 
         return ctxLib.textResult(result);
       }
 
-      // ---- Issue arm: addition-based terminal step (task-close.md's
+      // ---- Issue arm: addition-based terminal step (the former close procedure's
       // "Parent-Issue Closure Sweep") — issue::resolved is added and kept,
       // never removed, unlike Task's removal-only close above.
       const currentStatus = labelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
@@ -399,7 +488,8 @@ module.exports = {
       const closeRes = await closeIssueCoupled(client, projectId, a.iid, currentStatus);
       if (!closeRes.ok) return ctxLib.refusedResult(closeRes.check.reason, closeRes.check);
 
-      return ctxLib.textResult({ iid: a.iid, itemType: 'Issue', from: currentStatus, to: 'issue::resolved', closed: true });
+      const dependents = await clearUnblockedDependents(client, projectId, a.iid);
+      return ctxLib.textResult({ iid: a.iid, itemType: 'Issue', from: currentStatus, to: 'issue::resolved', closed: true, dependents });
     });
   },
 };

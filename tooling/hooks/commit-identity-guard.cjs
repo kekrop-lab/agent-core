@@ -150,8 +150,8 @@
  * rows freely; this hook re-derives the valid set every time it runs, never
  * once at load time, so a table edit takes effect on the very next `git
  * commit` with no hook restart needed (there is no cache here for
- * `.claude/tooling/mcp-gitlab/server.cjs`'s own `require()`-cache caveat,
- * `docs/tooling-authoring.md` §3, to apply to).
+ * `.claude/tooling/mcp-gitlab/server.cjs`'s own `require()`-cache caveat
+ * to apply to).
  *
  * WHAT IS CHECKED, per recognized `git commit` (or other commit-creating
  * verb, see VERB SET) occurrence: all four vars

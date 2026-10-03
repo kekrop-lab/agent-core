@@ -2,9 +2,8 @@
  * tools/work-item-links.cjs — `work_item_links` (#645, child of Issue #643).
  * READ tool (policy.cjs's READ_TOOLS, like work_item_children) — lists one
  * item's own RELATED links (REST `GET .../issues/:iid/links` — never
- * hierarchy children, docs/gitlab-field-lessons.md's own "REST issues/<iid>/
- * links returns only RELATED links", already quoted by work-item-children.cjs's
- * own header) and reports how they diverge from the item's own `depends-on`
+ * hierarchy children: that endpoint returns only RELATED links, as
+ * work-item-children.cjs's own header already notes) and reports how they diverge from the item's own `depends-on`
  * field, in both directions, restricted to same-project `relates_to` links
  * vs internal (bare-iid) depends-on entries (`work-items.cjs`'s own
  * `computeLinkDependsOnDivergence`, shared with `work_item_link_remove`'s

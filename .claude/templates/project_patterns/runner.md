@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # Runner — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -20,7 +20,7 @@ pick the true one, not the convenient one:
   the table below are facts every project has, `runner/SKILL.md` forbids inventing one, and no other
   file in the workspace holds them — `.claude/project_params.md` §4 records the two quality-gate legs
   only, not a build / all-tests / single-test set, and nothing there carries the log-filtering facts
-  SKILL §2 needs (the codebase path prefix, the known-noise list). Fill the sections in.
+  SKILL "Run" needs (the codebase path prefix, the known-noise list). Fill the sections in.
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
@@ -34,7 +34,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 | Lint / compiler gate | `<...>` | `<...>` |
 | `<project-specific, e.g. the execution oracle>` | `<...>` | `<...>` |
 
-## Log filtering (SKILL §2)
+## Log filtering (SKILL "Run")
 
 * **Codebase package/path prefix** used to trim stack traces to our own frames: `<e.g.
   com.example.project>`

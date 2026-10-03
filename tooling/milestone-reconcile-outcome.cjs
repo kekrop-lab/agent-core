@@ -31,7 +31,7 @@
  *   with a numeric `commits` — every other case (no report at all, a report
  *   still `draft: true`, a finalized report with `code: null` or no `code`
  *   key) reads as `commits: null`, "unknown", never guessed at as zero
- *   (`docs/task-report.md`'s own zero-hallucination stance, applied here to a
+ *   (zero-hallucination stance, applied here to a
  *   READER of the schema rather than a writer of it). `outcome` is the
  *   report's own `outcome` field verbatim, or `null` when absent/not set.
  *
@@ -67,8 +67,7 @@
  *
  * Classified agent-facing, Task #445 — pure logic sibling of
  * tooling/milestone-reconcile.sh, invoked only from it; never run
- * standalone with GitLab access. See
- * docs/decisions/tooling-execution-contexts.md.
+ * standalone with GitLab access.
  */
 
 'use strict';

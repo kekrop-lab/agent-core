@@ -228,8 +228,8 @@
     # for why this is the only image family this job may ever pin.
     QODANA_IMAGE: "set-qodana-image-in-your-java-qodana-project-hook"
     # Base URL of the consumer's own report host (a separate instance
-    # prerequisite, never vendored here — docs/reports-host.md in the
-    # agent-core source; see this job's own `environment:` block below).
+    # prerequisite, never vendored here; see this job's own `environment:`
+    # block below).
     # Empty by default: a consumer whose instance has no report host set up
     # gets a View button whose link does not resolve — harmless, and the
     # honest state for "nothing is published anywhere public yet". Set

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-adoption-outcome.cjs — the per-Task adoption-
  * entry classification `milestone-reconcile-adoption.sh` applies to every
@@ -36,7 +36,7 @@
  *       question pass as reconciled.
  *     * "no-entry-needed" — the recorded text itself is the project's own
  *       documented negative-answer sentinel, a leading "no adoption entry"
- *       (case-insensitive prefix match — `task-close.md`'s own worked
+ *       (case-insensitive prefix match — the former close procedure's own worked
  *       example: "no adoption entry: internal refactor, no consumer-facing
  *       knob introduced"; `report-finalize.cjs`'s own tool-schema
  *       description names the identical phrase). A Task recording this

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # Workflow Overrides — this project's deviations from the vendored methodology
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -63,10 +63,11 @@ drop proof of work along with it.
 Roles dispatched in this project: `<list>`. **`<role>` is not dispatched** — `<reason, e.g. there is
 no execution oracle to verify against>`; its `project_patterns.md` records that stance explicitly, so
 the role's own fail-stop does not fire on an empty file.
-Rework cap: `<n>` rounds (default is 3).
 
 ## 12. Release & Versioning — override
 
-Step `<n>` of the vendored checklist does not apply: `<reason, e.g. there is nothing to build>`.
-Additional step, after the tag is published: `<what, and why it belongs to this project>`.
+Steps this project removes, adds or reorders are declared under `releasePlan` in its MCP config file (the
+`release_plan` tool walks them, each removal recorded with its reason), not here. Record here only a
+release deviation that configuration cannot express: `<what, and why it belongs to this project — or
+delete this section>`.
 -->

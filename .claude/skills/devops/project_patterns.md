@@ -13,6 +13,8 @@ file only on reuse — `SKILL.md` stays untouched.
   own header comments say so explicitly). DevOps's mechanical surface here is CI (`.gitlab-ci.yml`) +
   the drift guard (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually
   runs — see `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
+  Before every commit run `sh scripts/cheap-gate.sh` (the drift guard from source plus the light CI
+  checks; clean-success signature `cheap-gate: OK (7/7 checks passed)`).
 
 ## `instructions-drift` CI job
 * `.gitlab-ci.yml` `instructions-drift` job (mirrors the consumers' own job of the same name):
@@ -70,21 +72,21 @@ file only on reuse — `SKILL.md` stays untouched.
   shell or the `.cjs` surface; do not invent one that isn't wired. The `tests/*.test.sh` suite above is
   this repo's actual mechanical check for `tooling/`-level correctness — it is a test suite, not a
   lint gate, but it is the nearest thing that actually runs per MR.
-* The **expensive leg** (`workflow.md` §5, `project_params.md` §4) is `scripts/contract-check.cjs`
+* The **expensive leg** (`workflow.md#commit-discipline`, `project_params.md#quality-gate-commands`) is `scripts/contract-check.cjs`
   (Task #289): asserts the hand-written GitLab HTTP fakes under `tests/mcp-gitlab-*.test.sh` still
   match the shape/vocabulary the LIVE GitLab instance actually returns. It runs on a `vX.Y.Z` tag
   pipeline and on a `chore/release-vX.Y.Z` branch pipeline (`.gitlab-ci.yml`'s `contract-check` job,
   stage `publish`), never per ordinary MR — `scripts/**` and this job's CI wiring are DevOps's/the
-  Architect's surface, not the Coder's (`coder/project_patterns.md`'s "Off-limits").
+  Architect's surface, not the Coder's (`coder/project_patterns.md#target-language-and-toolchain`, the off-limits bullet).
 
-## Release / version-bump recipe (SKILL "Release and versioning")
+## Release / version-bump recipe (devops/SKILL.md#release-and-versioning)
 * N/A — no `${revision}`/build-file version to bump. A "release" here is a `git tag`, driven by the
   Architect (`architect/project_patterns.md`); DevOps has no build-config step in that flow.
 
 ## Repository facts
 * The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
   Architect's and a human's reference, not a start read. Facts that survive for you: the gate commands are
-  in `project_params.md` §4, the scoped-gate deviation in `workflow_overrides.md` §5; see also `README.md`
+  in `project_params.md#quality-gate-commands`, the scoped-gate deviation in `workflow_overrides.md#commit-discipline-override`; see also `README.md`
   "Contribution rule" for what is specific to this repo.
 
 ## Authoring reading and declared facts
@@ -94,5 +96,5 @@ file only on reuse — `SKILL.md` stays untouched.
   MCP-server edit takes effect from the next session; the `curl -K` shapes that keep a token off argv).
 * **A CI job's declared facts** (`stage`, `image`, `installs`, `rules`, `command`, `successSignature`) live in
   `docs/ci-facts.md`, **a script's declared GitLab-API reach** in `docs/script-api.md` — both split out of
-  `project_params.md` §4. Add or change the entry in the same commit as the job or script; the
+  `project_params.md#quality-gate-commands`. Add or change the entry in the same commit as the job or script; the
   `check-ci-params-drift` and `check-script-api-facts-drift` jobs compare them against the real tree.

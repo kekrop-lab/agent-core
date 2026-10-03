@@ -47,8 +47,7 @@
  *   4. (#695) the target role's own MCP server is provably down: its
  *      supervisor log names launches and NONE has a live child process
  *      (`mcp-server-liveness.cjs` owns the reading and the reasoning — read
- *      its header, and `docs/decisions/dispatch-mcp-check-feasibility.md`,
- *      before touching this leg). A role dispatched with its server down does
+ *      its header, before touching this leg). A role dispatched with its server down does
  *      the work and cannot signal it back — no `handoff::done`, no MR
  *      thread, no escalation — the failure mode where nothing looks wrong.
  *      This leg refuses only on POSITIVE evidence of death: no log, an

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/release-create.cjs — `release_create` (#270). `tag_create.cjs`
  * exists; the Release object it seeds does not, and this repository's own
@@ -7,8 +7,8 @@
  * pipeline itself and reads THIS project's own Release object for that tag
  * SYNCHRONOUSLY, to seed the public mirror's Release description — a
  * Release created after the tag is too late, the pipeline has already run
- * with nothing to read. §12's own checklist therefore reorders its steps 7
- * (tag) and 9 (release notes): notes are assembled and reviewed first, then
+ * with nothing to read. the release plan therefore puts release-notes
+ * before tag-and-release: notes are assembled and reviewed first, then
  * "create the tag and this project's own Release TOGETHER, in one call to
  * the Releases API (POST projects/:id/releases, which creates the annotated
  * tag object and the Release atomically) rather than a separate git tag -a
@@ -110,7 +110,7 @@ module.exports = {
       },
       description: {
         type: 'string',
-        description: 'Release notes body — the reviewed text, workflow.md §12 step 9. Required, non-empty.',
+        description: 'Release notes body — the reviewed text (release_plan step release-notes). Required, non-empty.',
       },
       name: { type: 'string', description: 'Optional release title; defaults to the tag name.' },
       tagMessage: {
@@ -162,7 +162,7 @@ module.exports = {
     }
     if (typeof a.description !== 'string' || a.description.trim() === '') {
       return ctxLib.refusedResult(
-        'release_create requires a non-empty "description" (the reviewed release notes — workflow.md §12 step 9)',
+        'release_create requires a non-empty "description" (the reviewed release notes — release_plan step release-notes)',
       );
     }
     if (!attach && typeof a.tagMessage === 'string' && a.tagMessage.trim() === '') {
@@ -173,6 +173,15 @@ module.exports = {
     }
     const nameCheck = policy.validateTagName(a.tagName);
     if (!nameCheck.ok) {
+      // #721: a release candidate is a legitimate tag name, just not a
+      // release — point the caller at the tool that does cut one.
+      const naming = ctxLib.getProjectConfig().naming;
+      if (policy.validateTagKind(a.tagName, naming).ok) {
+        return ctxLib.refusedResult(
+          `release_create takes a final vX.Y.Z tag only; "${a.tagName}" is a release-candidate name — use tag_create for a release candidate`,
+          nameCheck,
+        );
+      }
       return ctxLib.refusedResult(nameCheck.reason, nameCheck);
     }
 

@@ -7,8 +7,8 @@
  *
  * Why this exists (see #248's own "Why", not repeated here): today every
  * role builds its own GitLab request from a shell and re-derives the
- * byte-safety discipline docs/gitlab-field-lessons.md now records as prose
- * (the shell-era version of what this module does), one caller at a time — and the role's token crosses the
+ * byte-safety discipline (the shell-era version of what this
+ * module does), one caller at a time — and the role's token crosses the
  * agent's own context on every call, kept out of the transcript only by
  * discipline (`$(cat file)`, never a literal). This module removes both: a
  * single byte-safe implementation of the request/verify discipline, and a

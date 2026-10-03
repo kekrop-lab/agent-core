@@ -128,8 +128,7 @@
 # Classified agent-facing, Task #497 — launched as a background process by
 # the Architect (or a dispatched role acting on its behalf) between a merge
 # and the head pipeline it started; architect.pat/agent.pat local
-# slash-command resolution above; not wired into any CI job. See
-# docs/decisions/tooling-execution-contexts.md.
+# slash-command resolution above; not wired into any CI job.
 # ---------------------------------------------------------------------------
 set -eu
 

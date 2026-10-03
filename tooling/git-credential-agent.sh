@@ -58,7 +58,7 @@
 # Classified agent-facing, Task #445 — every role's own documented push
 # recipe (printed by push-credential-guard's refusal, identical for every
 # role); never run by CI,
-# never a human-only step. See docs/decisions/tooling-execution-contexts.md.
+# never a human-only step.
 # ---------------------------------------------------------------------------
 set -eu
 

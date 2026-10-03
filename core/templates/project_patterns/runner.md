@@ -17,9 +17,9 @@ pick the true one, not the convenient one:
   is enough as written. Replace the whole content with `Role used as-is: no project-specific delta.`
   plus a sentence saying why. **This is effectively never available to the Runner:** the commands in
   the table below are facts every project has, `runner/SKILL.md` forbids inventing one, and no other
-  file in the workspace holds them — `.claude/project_params.md` §4 records the two quality-gate legs
+  file in the workspace holds them — `.claude/project_params.md#quality-gate-commands` records the two quality-gate legs
   only, not a build / all-tests / single-test set, and nothing there carries the log-filtering facts
-  SKILL "Run" needs (the codebase path prefix, the known-noise list). Fill the sections in.
+  runner/SKILL.md#run needs (the codebase path prefix, the known-noise list). Fill the sections in.
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
@@ -33,7 +33,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 | Lint / compiler gate | `<...>` | `<...>` |
 | `<project-specific, e.g. the execution oracle>` | `<...>` | `<...>` |
 
-## Log filtering (SKILL "Run")
+## Log filtering (runner/SKILL.md#run)
 
 * **Codebase package/path prefix** used to trim stack traces to our own frames: `<e.g.
   com.example.project>`

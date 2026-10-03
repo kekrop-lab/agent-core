@@ -29,8 +29,8 @@ A pipeline on a project that selected the layer without migrating its docs is re
 
 Two further steps are optional, later, and on demand; neither is required to select the layer, and neither gates a pipeline:
 
-* **Consistency check** (contract §13): an advisory pass that hunts for contradicting facts. The Architect runs `scopes`, then dispatches one Reviewer per scope and part; each Reviewer reads one `pack` and reports contradictions as comments on a carrier Task. Run any subset on demand, or all scopes before a release — adding that run to your own release plan is your choice, the layer never forces it. Config keys (both optional, defaults in the seeded file): `consistency.maxFactsPerPack` (200) and `consistency.maxContextFacts` (50).
-* **Translation** (contract §14): an optional generated copy of the facts in another language, for humans only, refreshed incrementally by the Tech-Writer with `translate-plan <lang>` and `translate-apply <lang> <file>`. `check` and the hook ignore the translation tree, and agents never read it as a source. Run it on demand, or add it to your own release plan. Config keys (both optional, defaults in the seeded file): `translationPath` (`"docs-translated"`) and `translationChunk` (`40`, facts per planning run).
+* **Consistency check** (docs-facts.md#consistency-check): an advisory pass that hunts for contradicting facts. The Architect runs `scopes`, then dispatches one Reviewer per scope and part; each Reviewer reads one `pack` and reports contradictions as comments on a carrier Task. Run any subset on demand, or all scopes before a release — adding that run to your own release plan is your choice, the layer never forces it. Config keys (both optional, defaults in the seeded file): `consistency.maxFactsPerPack` (200) and `consistency.maxContextFacts` (50).
+* **Translation** (docs-facts.md#translation): an optional generated copy of the facts in another language, for humans only, refreshed incrementally by the Tech-Writer with `translate-plan <lang>` and `translate-apply <lang> <file>`. `check` and the hook ignore the translation tree, and agents never read it as a source. Run it on demand, or add it to your own release plan. Config keys (both optional, defaults in the seeded file): `translationPath` (`"docs-translated"`) and `translationChunk` (`40`, facts per planning run).
 
 ## Design mockups
 
@@ -44,7 +44,7 @@ The contract (`docs-facts.md` sections 15-17) also fixes how work flows: a featu
 
 | file | role | what it holds |
 |---|---|---|
-| `docs-facts.md` | tech-writer | the contract: fact format, IDs, facts-only files, fingerprints, `docs/facts.lock`, assets (design mockups), staleness, coverage, limits, `.claude/docs-facts.json`, the `check`/`impact`/`accept` loop, the honest limit, the doc-first workflow (§15), docs structure (§16) and search rule (§17) |
+| `docs-facts.md` | tech-writer | the contract: fact format, IDs, facts-only files, fingerprints, `docs/facts.lock`, assets (design mockups), staleness, coverage, limits, `.claude/docs-facts.json`, the `check`/`impact`/`accept` loop, the honest limit, the doc-first workflow (docs-facts.md#doc-first-workflow), docs structure (docs-facts.md#docs-structure) and search rule (docs-facts.md#searching-the-docs) |
 | `tooling/docs-facts.cjs` | — | the checker script (Node core only): `check`, `impact`, `accept`, `init`, plus the on-demand `scopes`/`pack` (consistency) and `translate-plan`/`translate-apply` (translation) |
 | `tooling/hooks/docs-facts-impact.cjs` | — | the `PostToolUse` hook: after an edit of a governed docs file or of an asset file recorded in the lock it delivers the `impact` parcel to the agent; never blocks |
 | `ci/docs-facts.yml` | — | the CI job fragment `docs-facts-check`, spliced into the managed block of `.gitlab-ci.yml` |

@@ -8,7 +8,7 @@
 //
 // PROBLEM. A kekrop-task-report/1 report comment is a Markdown note whose
 // fenced ```json block carries the report GitLab tracker mining consumes.
-// docs/task-report.md is explicit that this block holds MACHINE DATA
+// the report schema is explicit that this block holds MACHINE DATA
 // ONLY — nothing else belongs inside the fence. In practice, an
 // already-finalized report can carry content the schema
 // (`.claude/tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`)
@@ -50,9 +50,8 @@
 // in one pass or one write. Task #454 built the first (PRUNE); Issue #459 /
 // Task #461 added the second (REPAIR) as a deliberately narrow exception
 // carved into this same script rather than answered by a second tool or a
-// widened `report_correct_mined_fields` call — see
-// docs/decisions/dispatch-model-kind-legacy-decode.md for the shape decision
-// and the two rejected alternatives.
+// widened `report_correct_mined_fields` call (two alternatives were
+// rejected).
 //
 // PRUNE (the default sweep, --check, --dump-baseline — unchanged since
 // Task #454). Walks the schema's own `properties`/`items` tree (never a
@@ -134,9 +133,7 @@
 //                        Task #453 closed the earlier gap where `--check`
 //                        computed these same anomalies via the shared walk
 //                        but never looked at them, so a report drifted only
-//                        this way read back "clean" — see
-//                        docs/decisions/task-close.md's "Mined-field
-//                        validation gap" entry), or a discovery error
+//                        this way read back "clean"), or a discovery error
 //                        occurred; exits 0 on a clean sweep. Mutually
 //                        exclusive with the ordinary
 //                        sweep/prune pass (`--write`) in the same
@@ -381,7 +378,7 @@
 // write of any kind, so there is nothing for a log to protect against.
 //
 // THE BASELINE (agent-core Task #454, stage 2). Task #454's own stage-1
-// analysis (docs/report-schema-drift-classes.md) found ~215 already-
+// analysis found ~215 already-
 // finalized reports carrying schema drift the Architect deliberately decided
 // to leave untouched — real historical facts a repair would either fabricate
 // or destroy (an unknown key like `verify`/`extra_mrs` records something the
@@ -447,11 +444,9 @@
 // --check/--write already are. Unlike PRUNE, REPAIR does not consult the
 // schema's `properties`/`items` tree at all: it is a fixed, hand-written,
 // CLOSED-VOCABULARY decode of exactly two `dispatches[]` fields, never a
-// generic mechanism and never extended to any other field or shape — see
-// docs/decisions/dispatch-model-kind-legacy-decode.md for why this shape was
-// chosen over a separate migration script or a widened
-// `report_correct_mined_fields` call, and for the full per-value reasoning
-// summarized below.
+// generic mechanism and never extended to any other field or shape (chosen over a separate
+// migration script or a widened `report_correct_mined_fields` call). The
+// per-value reasoning is summarized below.
 //
 // `dispatches[].model`, when it is a bare STRING (the pre-#254 legacy
 // shape — an already-`{family,id}`-shaped or already-`null` model is left
@@ -487,8 +482,7 @@
 //       capability was designed against, showing the value actually
 //       described a non-first
 //       dispatch (`"followup"` — Task #193's occurrence, confirmed via
-//       `report_get` to be a genuine post-review rework dispatch;
-//       docs/report-schema-drift-classes.md §5.10).
+//       `report_get` to be a genuine post-review rework dispatch).
 // A value that fails BOTH — one that names an action or a role's whole job
 // generically, with no `re-`/prior-object marker of its own, and with no
 // corroborating record in this corpus either way — is left COMPLETELY
@@ -519,8 +513,7 @@
 // all three from the report's own `dispatches[]` ARRAY POSITION instead —
 // agent-core Task #500's own follow-up ruling for `"resume"`/`"verify"`,
 // extended to `"fix"` by Task #519 on the identical reasoning. See that
-// function's own header, and
-// docs/decisions/dispatch-model-kind-legacy-decode.md, for the full
+// function's own header for the full
 // account of why position succeeds where the word fails.
 //
 // Like PRUNE, REPAIR is DRY-RUN BY DEFAULT: it reports, per Task, exactly
@@ -581,8 +574,7 @@
 //     `loc_removed`) — `commits`/`files_changed` were silently left out,
 //     with no `unrecognized`/`reason` path to report either of them even if
 //     they DID turn up `null`. Unobserved in the corpus this capability was
-//     designed against as of this fix (`docs/report-schema-drift-classes.md`
-//     §5.6), which is exactly why reading the code alone did not catch it —
+//     designed against as of this fix, which is exactly why reading the code alone did not catch it —
 //     but it is the SAME defect shape regardless of whether a real report
 //     has hit it yet.
 //     Fixed: both fields added to `CODE_UNMEASURED_ZERO_FIELDS`, and a
@@ -626,8 +618,8 @@
 // auto-zero-fill convention to `commits`/`files_changed` reopens, at the
 // REPAIR layer, exactly the loss of information #487 closed at the MINING
 // layer: a future `null` here (a bug, a manual edit, a new code path --
-// unobserved in the corpus as of this Task, `docs/report-schema-drift-
-// classes.md` §5.6, but not therefore impossible) could mean "measurement
+// unobserved in the corpus as of this Task,
+// but not therefore impossible) could mean "measurement
 // genuinely failed", not merely "long-ago, honestly unmeasured", and
 // `--write` would erase that distinction from the report's own text
 // permanently (the `--repair-log` records `from: null, to: 0` at the moment
@@ -638,8 +630,8 @@
 // test count and an LOC delta, not the field #487's whole argument is about)
 // KEEP the auto-zero-fill; every `null` instance of theirs in the corpus
 // this capability was designed against is a known, studied Cohort A
-// artifact (bulk-backfill predating the schema, `docs/report-schema-drift-
-// classes.md` §5.6). `commits`/
+// artifact (bulk-backfill predating the schema).
+// `commits`/
 // `files_changed` do NOT get the auto-zero-fill -- they stay in
 // `CODE_UNMEASURED_ZERO_FIELDS`'s sibling vocabulary FOR LOGGING ONLY: a
 // `null` there is reported through `unrepaired`, with a reason, exactly like
@@ -647,12 +639,12 @@
 // Repairing an actual `commits`/`files_changed: null` stays a deliberate,
 // per-case act through `report_correct_mined_fields`, with its own explicit
 // reason -- never a blanket auto-fill this script performs on its own
-// initiative, exactly as `docs/report-schema-drift-classes.md` §6 already
+// initiative, exactly as was already
 // recommended for these two fields before this convention existed at all.
 //
 
 // `started`/`ended` are never read, referenced, or touched by this mode,
-// under any flag, at any point — `docs/task-report.md`'s own "no repair path
+// under any flag, at any point — the "no repair path
 // at all" argument (an eyewitness timestamp is not recomputable) stays
 // permanently true, unaffected by anything above.
 //
@@ -680,8 +672,7 @@
 // #467). A THIRD, separate mode from PRUNE and REPAIR above, added for a
 // defect class neither of them reaches: an already-finalized report whose
 // `dispatches[]` entry carries a token split that is known, from evidence
-// OUTSIDE this script (a local-transcript audit — see
-// docs/token-split-backfill-audit-run.md), to be WRONG — not an unknown key
+// OUTSIDE this script (a local-transcript audit), to be WRONG — not an unknown key
 // (PRUNE's concern) and not a legacy `model`/`kind` encoding (REPAIR's
 // concern), but six numeric fields whose CURRENT value should never have
 // been written and must be cleared back to `null`, exactly the honest gap
@@ -733,10 +724,8 @@
 // `writeLive`/fence-splice/deep-equal-plus-outside-fence-byte-identical
 // verification WRITING BACK below describes for PRUNE and REPAIR alike —
 // this mode shares that same function, never a parallel write path of its
-// own. See docs/decisions/task-close.md's "Sub-session resumption and the
-// one-agentId-one-dispatch assumption" entry for why this defect class
-// exists at all, and docs/token-split-backfill-audit-run.md for the one
-// run that used this mode and its own before/after record.
+// own. The defect class exists because a resumed sub-session breaks the
+// one-agentId-one-dispatch assumption; one run used this mode.
 //
 // WRITING BACK — shared by PRUNE and REPAIR alike. A change is spliced into
 // the note body by locating the
@@ -810,8 +799,7 @@
 // and must run only from the Architect's own interactive, main-checkout
 // session, never from a dispatched sub-session's isolated worktree; carries
 // the same architect.pat/agent.pat resolution as the release-checklist
-// scripts; not wired into any CI job. See
-// docs/decisions/tooling-execution-contexts.md.
+// scripts; not wired into any CI job.
 
 'use strict';
 
@@ -900,8 +888,7 @@ const TIMESTAMP_KEYS = new Set(['started', 'ended', 'created', 'closed']);
 // here rather than required from tooling/mcp-gitlab/policy.cjs -- this
 // script has no dependency on the mcp-gitlab server today, and Node's own
 // require() caching makes a fresh, deliberate copy safer than a live
-// cross-module import for a list this small and this stable; see
-// docs/decisions/dispatch-model-kind-legacy-decode.md).
+// cross-module import for a list this small and this stable).
 const MODEL_FAMILY_NAMES = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 // Named NO specific family at all -- a group-wide dispatch-time default,
 // never a family of its own -- so the honest decode is `family: null`,
@@ -1070,13 +1057,12 @@ function repairKindFieldPositional(kind, index, dispatches, role) {
 // UNCONDITIONALLY, wherever the key name is found -- agent-core Task #500's
 // own follow-up ruling on decision #9 of Task #481's class table
 // ("dispatches[].note" only) plus agent-core Task #507's own follow-up
-// ruling on decision #3 of the #503 residual table
-// (docs/group-report-final-residual.md §5): `round` (18 occurrences,
+// ruling on decision #3 of the #503 residual table:
+// `round` (18 occurrences,
 // agent-core) is now ALSO decided -- safe to discard, carrying nothing
 // anyone wants preserved in another form -- scoped to these two key names,
 // never the generic schema-driven prune walk (which would ALSO remove
-// every OTHER still-undecided key on the same entries; see
-// docs/group-report-form-repair-run.md for the full account of why a
+// every OTHER still-undecided key on the same entries; a
 // blanket sweep was deliberately never run here). A CLOSED, named list,
 // exactly like BY_SEVERITY_FOLD_KEYS/PIPELINE_KIND_MAP above -- adding a
 // further decided key name is a decision for a future Task, never an
@@ -1132,7 +1118,7 @@ function repairRemoveDecidedDispatchKeys(entry) {
 
 // The decided-BY-NAME unrecognized TOP-LEVEL report key(s) `--repair`
 // removes -- agent-core Task #507's own ruling on decision #11 of the #503
-// residual table (docs/group-report-final-residual.md §5): "verify" (1
+// residual table: "verify" (1
 // occurrence, agent-core, iid 6) -- safe to discard, the same "carries
 // nothing anyone wants preserved in another form" judgment already applied
 // to `note`/`round` above, applied one level up -- `verify` is a
@@ -1505,8 +1491,7 @@ function repairReviewBySeverity(review) {
  *     check below.
  *   - `{changed: false, unrepaired: [{field: 'code', reason}]}` when `code`
  *     is PRESENT but is neither `null` nor an object (Task #495: unobserved
- *     in this project's own corpus as of this Task, per
- *     `docs/report-schema-drift-classes.md` §5.6, but the same masked-
+ *     in this project's own corpus as of this Task, but the same masked-
  *     refusal shape `model`/`kind`/`by_severity` were all fixed for — a
  *     value here that is neither the schema-valid `null` nor a decodable
  *     object must never fall into the SAME silent bucket as "nothing to
@@ -1514,8 +1499,8 @@ function repairReviewBySeverity(review) {
  */
 // Auto-zero-filled by `--write` -- secondary counters (a test count, an LOC
 // delta), every null instance of which in this project's own corpus is a
-// known, studied Cohort A bulk-backfill artifact (docs/report-schema-drift-
-// classes.md §5.6). `modules` (array-typed, `null -> []`) is handled
+// known, studied Cohort A bulk-backfill artifact.
+// `modules` (array-typed, `null -> []`) is handled
 // separately below, alongside these three, since `code` is corrected as one
 // whole object.
 const CODE_UNMEASURED_ZERO_FIELDS = ['tests_added', 'loc_added', 'loc_removed'];
@@ -1749,8 +1734,7 @@ function clearDispatchEntries(dispatches, entriesForTask) {
 
 // ---------------------------------------------------------------------
 // THE FILL-DECIDED-MODEL MODE (--fill-decided-model, agent-core Task #507,
-// closing decision #4 of the #503 residual table,
-// docs/group-report-final-residual.md §5). A FIFTH, separate mode from
+// closing decision #4 of the #503 residual table). A FIFTH, separate mode from
 // PRUNE/REPAIR/CLEAR-DISPATCH-TOKENS/FIX-LEGACY-FENCE above -- deliberately
 // NOT folded into `repairModelField`'s own closed vocabulary (THE REPAIR
 // MODE, this file's header), because that would silently apply the SAME
@@ -2002,9 +1986,7 @@ function usage() {
  * array-or-null. Added by Task #453: this shape walked through completely
  * unreported before, since none of the checks above fires for it (a string
  * is neither `null` nor an array, and `typeof data === 'object'` is false
- * for it, so the walk fell through to `return data` with nothing recorded)
- * — see `docs/decisions/task-close.md`'s "Mined-field validation gap and
- * the --check blind spot" entry.
+ * for it, so the walk fell through to `return data` with nothing recorded).
  *
  * `additionalProperties` semantics honoured here, precisely:
  *   - `false`   — any key not in `properties` is unknown: removed.
@@ -3537,9 +3519,7 @@ async function main() {
     // That gap is exactly why #452's seven prose-in-a-structured-field
     // reports were never caught by this detector: a string sitting where
     // the schema declares an object/array-or-null is a `type-mismatch`
-    // anomaly, not an unknown key -- see docs/decisions/task-close.md's
-    // "Mined-field validation gap and the --check blind spot" entry for the
-    // reproduction. `--check` now treats a report with EITHER a removable
+    // anomaly, not an unknown key. `--check` now treats a report with EITHER a removable
     // key OR any anomaly as drifted, and reports both.
     let reportsDrifted = 0;
     let keysFound = 0;

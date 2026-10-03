@@ -30,7 +30,7 @@ consumer vendoring `stack/java` previously had no answer for at all.
     and by far the more common case: fast, no external process, no `<parent>`/`<child>` fixture
     reused across classes.
   * **`*IT.java`** — an integration test, run by `maven-failsafe-plugin` in the `integration-test`
-    phase (a module opts failsafe in — see `stack/java/build-gates.md`, "Test-execution gate"). Use
+    phase (a module opts failsafe in — see `stack/java/build-gates.md#test-execution-gate-surefire-failsafe`). Use
     this suffix only for a test that genuinely needs something surefire's phase does not provide
     (a packaged artifact, a container, a real network boundary) — a test with no such need belongs
     in `*Test`, since giving it the `*IT` suffix out of habit only makes surefire silently skip it.
@@ -73,7 +73,7 @@ cache on the very first run):
   turn a CI log into mostly noise with no diagnostic value once dependencies are already cached.
 * **A `~/.m2`-equivalent dependency cache**, keyed per branch (`java-verify-$CI_COMMIT_REF_SLUG`) so a
   second pipeline run on the same branch does not re-download the whole dependency tree. This is a
-  job default, not a fixed value — see `stack/java/build-gates.md`'s "CI job" section for exactly which
+  job default, not a fixed value — see `stack/java/build-gates.md#ci-job-stack-java-ci`'s section for exactly which
   parts of the job are consumer-overridable CI/CD variables, and the note on how that override
   direction was verified live rather than assumed.
 
@@ -95,7 +95,7 @@ is opt-in per module: a module that never adds the bare `<plugin>` declaration p
 just a number; turning it into a gate means choosing a minimum percentage AND a set of excluded
 packages/classes, and that is a **project decision**, not a fact this stack layer — or the parent POM it
 ships — can settle once for every consumer. Where a project wants that gate, it belongs in the
-consumer's own `project_params.md` ("Quality gate commands"), the same place the compiler gate's exact
+consumer's own `project_params.md#quality-gate-commands`, the same place the compiler gate's exact
 command already lives; this layer's job is to make the number visible, not to decide how much of it is
 enough.
 

@@ -19,8 +19,8 @@
  *
  * WHERE THE PROJECT ROOT COMES FROM. Found by walking up from the edited file (outermost
  * `.claude/docs-facts.json` up to the worktree root, see findRoot) — not from the hook's own location, because a hook
- * of a dispatched sub-session runs from the MAIN checkout while the edit lands in a worktree
- * (docs/tooling-authoring.md), and `impact` must read the tree that was actually edited.
+ * of a dispatched sub-session runs from the MAIN checkout while the edit lands in a worktree,
+ * and `impact` must read the tree that was actually edited.
  * The script is resolved relative to this file (`../docs-facts.cjs`), which holds both in the
  * source tree and in a consumer's vendored `.claude/stack/docs/tooling/`.
  *

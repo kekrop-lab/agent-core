@@ -14,7 +14,8 @@ server.cjs`) and `tooling/mcp-gitlab/call-journal.cjs` (wired into `server.cjs`'
   (`.gitignore`'s `/.claude/logs/` entry).
 * **Files, per role:** `<role>-supervisor.log` (the wrapper's captured, redacted child stderr plus its
   exit code/termination signal) and `<role>-journal.log` (one JSON line per `tools/call`: tool, server,
-  role, outcome, reason, durationMs).
+  role, outcome, reason, durationMs, ts, and `mem`: the process's `process.memoryUsage()` in integer bytes,
+  `null` if sampling failed, for correlating `0xC0000409` crashes with memory).
 * **Rotation cap (`tooling/mcp-gitlab/bounded-log.cjs`):** 256 KiB per file, 5 files kept — a 1.25 MiB
   ceiling per stream, 2.5 MiB per role, a fixed **17.5 MiB worst case** across the seven roles this
   project provisions. Proven by an oracle that writes past it (`tests/mcp-gitlab-bounded-log.test.sh`),

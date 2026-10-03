@@ -17,11 +17,11 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   `<compilerArgs>-Xlint:all,-processing</compilerArgs>` plus `-Werror`. Every module inherits it, so a
   plain `mvn test` measures the bar, and a warning **fails** the build instead of merely printing — the
   compiler leg is machine-enforced locally, before every commit, not read by eye. Making it enforced in
-  the merge-checkpoint pipeline as well is a separate, project-side obligation (`workflow.md` §5): since
+  the merge-checkpoint pipeline as well is a separate, project-side obligation (`workflow.md#commit-discipline`): since
   this stack layer ships that CI job itself — `stack/java/ci/java-verify.yml` (see below) runs
   `mvn verify`, which measures this gate too — so a consumer vendoring `stack/java` gets **runs in CI**
   by construction, with nothing further to wire; record that state (or a deliberate deviation from it)
-  in `project_params.md` ("Quality gate commands").
+  in `project_params.md#quality-gate-commands`.
 * **Do NOT try to pass this flag on the command line.** `-DcompilerArgument` has no user property and
   is silently ignored; `-Dmaven.compiler.compilerArgs` does not exist. The pom is the only route — a
   "0 warnings" run obtained any other way is a false negative.
@@ -91,7 +91,7 @@ glab api --method PUT "projects/<project-id>" \
 
 **What breaks if skipped:** a dispatched execution identity can cut a release, bypassing your role-based access controls.
 
-Execution identities in dispatched sessions run at Developer role by design (`workflow.md` §9, "Privileged operations above the execution level"). Creating a tag requires that identity to have "Maintainer or above" on the repository itself (measured on this GitLab CE, tested by creating a `v*`-patterned tag as Developer and receiving "403 Forbidden"). Protecting the `v*` pattern to "Maintainer and above" completes the access control — one part via the role level, one part via the tag pattern. An unprotected tag pattern silently allows a Developer to create it anyway.
+Execution identities in dispatched sessions run at Developer role by design (`workflow.md#agent-identities`, "Privileged operations above the execution level"). Creating a tag requires that identity to have "Maintainer or above" on the repository itself (measured on this GitLab CE, tested by creating a `v*`-patterned tag as Developer and receiving "403 Forbidden"). Protecting the `v*` pattern to "Maintainer and above" completes the access control — one part via the role level, one part via the tag pattern. An unprotected tag pattern silently allows a Developer to create it anyway.
 
 **API call:**
 
@@ -110,11 +110,12 @@ The release MR gate gating the merge does not prevent a tag pipeline's publish/d
 
 No code example needed — this is a standard GitLab `needs:` feature. Record which expensive jobs your own pipeline includes and `needs:` them in your publish/deploy job (for `java-qodana`, the job name is `java-qodana`).
 
+<!-- id: ci-job-stack-java-ci -->
 ## CI job: `stack/java/ci/java-verify.yml`
 
 * This layer ships its own CI verify-gate job, `java-verify`, spliced by `bootstrap.sh`
-  into the consumer's `.gitlab-ci.yml` managed block exactly like any other `<layer>/ci/*.yml` fragment
-  (`docs/reference.md`, "The layer seam"). It runs `mvn -B -e verify`, closing both the compiler gate
+  into the consumer's `.gitlab-ci.yml` managed block exactly like any other `<layer>/ci/*.yml` fragment.
+  It runs `mvn -B -e verify`, closing both the compiler gate
   above and the surefire/failsafe test gate below in one job — see `stack/java/testing.md` for what
   counts as green and the CI-reproducibility flags (`-B`, `--no-transfer-progress`, the `~/.m2` cache)
   the job wires by default.
@@ -141,6 +142,7 @@ opens. This is a valid configuration, just one the consumer should be aware of. 
 consumer still gets cases 2 and 3: the merge gate (case 2) and the publish/deploy blocker (case 3) both
 hold.
 
+<!-- id: test-execution-gate-surefire-failsafe -->
 ## Test-execution gate: surefire (unit) + failsafe (integration)
 
 * `maven-surefire-plugin` runs unit tests (`*Test`, `stack/java/testing.md`) bound to the default
@@ -218,10 +220,10 @@ hold.
   version; this one rules out the mirror mistake — leaving the trunk on the just-released, unsuffixed
   number once the tag exists, which makes a jar built from the trunk version-indistinguishable from the
   published release. The checklist step that keeps this true is a Java-stack addition, not a numbered
-  step of `workflow.md` §12 itself (see below), but the invariant belongs here, next to the convention
+  step of `workflow.md#release-and-versioning` itself (see below), but the invariant belongs here, next to the convention
   it protects.
 
-## Post-tag obligation (bound to `workflow.md` §12, not a numbered step there)
+## Post-tag obligation (bound to `workflow.md#release-and-versioning`, not a numbered step there)
 
 * Once the release plan's tag-and-release step (the tag) exists — cut from a commit that already dropped the
   `-SNAPSHOT` suffix, per the convention above — set the trunk's `<revision>` to the next
@@ -231,14 +233,14 @@ hold.
 * **A chore Task, created by the Architect once the tag exists; its `<revision>` bump implemented by
   DevOps; merged by the Architect — the ordinary task-branch + MR mechanism, not a direct trunk
   commit.** The Architect creates that chore Task and cuts its task branch from the freshly-tagged
-  trunk commit — Task and branch creation stay the Architect's exclusive authority (`workflow.md` §3,
-  §4), and this obligation creates no exception to it. DevOps implements the `<revision>` bump on that
-  branch, pushes it, and hands off — same as any other change (`workflow.md` §6); DevOps does not touch
+  trunk commit — Task and branch creation stay the Architect's exclusive authority (`workflow.md#status-lifecycle`,
+  workflow.md#branch-per-task), and this obligation creates no exception to it. DevOps implements the `<revision>` bump on that
+  branch, pushes it, and hands off — same as any other change (`workflow.md#merge-gate`); DevOps does not touch
   the default branch. The Architect then merges that branch back onto the default branch, exactly as
-  `workflow.md` §12 assigns the rest of that checklist and as `core/skills/devops/SKILL.md` ("Scope", "Release and versioning") bar an
+  `workflow.md#release-and-versioning` assigns the rest of that checklist and as `core/skills/devops/SKILL.md#scope` and `core/skills/devops/SKILL.md#release-and-versioning` bar an
   execution role from the default branch in general.
-* **Deliberately not a numbered step in `core/workflow.md` §12 itself:** a consumer with no build
+* **Deliberately not a numbered step in `core/workflow.md#release-and-versioning` itself:** a consumer with no build
   system has no trunk version to bump, and that portable checklist must not grow a step most projects
   skip. This obligation lives here, in the Java stack layer, and binds only a consumer that vendors it —
-  a project's own `workflow_overrides.md` §12 is where it records having adopted (or displaced) this
+  a project's own `workflow_overrides.md#release-override` is where it records having adopted (or displaced) this
   bullet, the same way it records any other stack-specific addition to that checklist.

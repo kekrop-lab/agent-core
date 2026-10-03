@@ -6,7 +6,7 @@ never overwrites it. (The copy under `.claude/templates/` *is* vendored — neve
 
 This file is the project-side half of the workflow seam:
 
-* `.claude/workflow.md` — the vendored methodology, §1-§12.
+* `.claude/workflow.md` — the vendored methodology.
 * **this file** — where this project does something **different**.
 * `.claude/project_params.md` — this project's coordinates and values.
 
@@ -16,7 +16,7 @@ This file is the project-side half of the workflow seam:
    **replaces the vendored section of the same number wholesale** — no partial merge, no "spirit of the
    rule", no negotiation. Where this file is silent, `workflow.md` is the contract verbatim.
 2. **Number each section by the vendored section it replaces**, never by its own sequence. An override
-   of `workflow.md` §5 is written here as `## 5.` even if it is the only section in the file. The
+   of `workflow.md#commit-discipline` is written here as `## 5.` even if it is the only section in the file. The
    portable layer references those sections **by number**; numbering them 1, 2, 3 as they are added
    makes every such reference lie silently.
 
@@ -27,7 +27,7 @@ reason is indistinguishable from a mistake, and the next reader will "fix" it.
 
 ## No repository-specific deviations
 
-This project follows the vendored methodology (`.claude/workflow.md` §1-§12) as written, with no
+This project follows the vendored methodology (`.claude/workflow.md`) as written, with no
 deviations. Its concrete values — tracker host, project id, label vocabulary, gate commands, agent
 identities — are **not** deviations and are **not** recorded here: they live in
 `.claude/project_params.md`.
@@ -43,6 +43,7 @@ override only takes effect once you delete the "No repository-specific deviation
 write your own, using the vendored section's own number as the heading.
 
 <!--
+<!-- id: commit-discipline-override -->
 ## 5. Commit Discipline & Proof of Work — override
 
 The cheap leg is **scoped**, not universal: `<gate command>` reports on `<subtree>` only, so it is
@@ -52,17 +53,19 @@ The expensive leg is N/A here: `<reason>`.
 
 Or, where there is no standing cheap leg at all — `<why — e.g. the repository ships prose and shell,
 there is no compiler>` — this override records only that absence; it does not, and cannot, waive
-`workflow.md` §5's per-Task obligation that follows from it. Each Task's own description still names
+`workflow.md#commit-discipline`'s per-Task obligation that follows from it. Each Task's own description still names
 its oracle (the command to run, the host to check, the file to diff) or states explicitly that no
 mechanical check exists and the Reviewer's read is the gate — dropping the standing gate must never
 drop proof of work along with it.
 
+<!-- id: dispatch-override -->
 ## 11. Orchestrated Dispatch — override
 
 Roles dispatched in this project: `<list>`. **`<role>` is not dispatched** — `<reason, e.g. there is
 no execution oracle to verify against>`; its `project_patterns.md` records that stance explicitly, so
 the role's own fail-stop does not fire on an empty file.
 
+<!-- id: release-override -->
 ## 12. Release & Versioning — override
 
 Steps this project removes, adds or reorders are declared under `releasePlan` in its MCP config file (the

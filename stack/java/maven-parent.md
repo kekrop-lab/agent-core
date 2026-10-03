@@ -14,7 +14,7 @@ ever disagree, `pom.xml` wins and this file is stale.
   numbering scheme, never a second one; there is no independent "parent POM version" to track.
 * Published to **this GitLab instance's own Maven Package Registry**, on this (private) project — the
   same host and numeric project id every role in this repository already reads from
-  `.claude/project_params.md` §1 (`http://localhost:8929`, project id `3` at the time of writing; treat
+  `.claude/project_params.md#tracker-coordinates` (`http://localhost:8929`, project id `3` at the time of writing; treat
   `project_params.md` as authoritative if this file and that one ever disagree). This is NOT published to
   the public `gitlab.com` mirror `scripts/publish-release.sh` pushes the tree to — that script mirrors
   git history and the `install.sh` release asset only, never a Package Registry artifact. A consumer of
@@ -101,7 +101,7 @@ lab-specific numeric project id have no business surviving in an example a consu
 ```
 
 Substitute your own GitLab instance's host and the publishing project's numeric id (for
-`kekrop-lab/agent-core/instructions` itself those are recorded in `.claude/project_params.md` §1 —
+`kekrop-lab/agent-core/instructions` itself those are recorded in `.claude/project_params.md#tracker-coordinates` —
 `http://localhost:8929` / project id `3` at the time of writing — but that pair is this repository's
 OWN instance, not a general-purpose value; do not hardcode it into your build).
 
@@ -112,14 +112,14 @@ On a self-hosted instance it commonly is not — the job container can resolve t
 itself rather than to the GitLab host, a deterministic connect failure, not a flake. (This project hit
 exactly this bug in its own `publish-maven-parent` CI job resolving `${env.CI_API_V4_URL}`, and fixed it
 by preferring a project CI/CD variable that names an address the runner's own network can actually
-reach — see `.gitlab-ci.yml`'s `publish-maven-parent` job and `project_params.md` §9's
+reach — see `.gitlab-ci.yml`'s `publish-maven-parent` job and `project_params.md#release-and-versioning`'s
 `PRIVATE_API_V4_URL_OVERRIDE` for the concrete recipe.) If your consumer CI job cannot reach the
 substituted host above, provision an equivalent override variable naming an address your own runner's
 job containers CAN reach, and read that instead of the plain external host — never assume the
 externally-visible host works from inside a job container without checking.
 
 Credentials, in the consumer's own `settings.xml` (never committed — this is a local/CI secret exactly
-like every other PAT this toolchain uses, `.claude/workflow.md` §9):
+like every other PAT this toolchain uses, `.claude/workflow.md#agent-identities`):
 
 ```xml
 <servers>

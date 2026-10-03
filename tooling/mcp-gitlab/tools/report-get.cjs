@@ -8,8 +8,7 @@
  * that entry was left for the Architect to add rather than invented here.
  *
  * `adoptionEntryText`/`followUpsText` (#346, redone by #350): `report_finalize`
- * REQUIRES both, always — they are written every time a report is closed
- * (`docs/task-report.md`'s Adoption-Entry / Follow-Ups Recording sections).
+ * REQUIRES both, always — they are written every time a report is closed.
  * #346 first made them readable back via a position/structure-anchored parse
  * of the surrounding prose paragraphs `renderReportComment` writes OUTSIDE
  * the JSON fence — but that rework's own review thread went on to PROVE one
@@ -32,7 +31,7 @@
  * write path can never produce, so the one-off migration script (run once,
  * directly against this project's own already-existing reports, never
  * vendored to any consumer, and deleted by #434 once that run was done —
- * `docs/task-report.md`'s own `legacyAnswersUnrecoverable` section) refused
+ * see `legacyAnswersUnrecoverable`) refused
  * to guess which answer, if either, the surviving marker belonged
  * to. Left unmigrated, such a report would read back `adoptionEntryText:
  * null, followUpsText: null` here — silently indistinguishable from a Task

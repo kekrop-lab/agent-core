@@ -5,7 +5,7 @@
  * for why: naming exactly one key is the boundary that makes returning its
  * secret value a reasoned choice rather than a blanket dump). Architect-only,
  * same rationale as the whole variable-* family: the bare
- * 403 trap docs/gitlab-field-lessons.md records, rewritten by `withPermissionFloorHint` to name the real cause
+ * 403 trap, rewritten by `withPermissionFloorHint` to name the real cause
  * (a role floor, not a bad token) — see `variable-list.cjs`'s own header for
  * the shared reasoning, not repeated in full here.
  *

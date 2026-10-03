@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag]
 ---
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -213,9 +213,10 @@ merges, the decision has already been skipped past rather than made.
 
 ### Results
 
-**MCP tool changes require a session restart** — any fix to `.claude/tooling/mcp-gitlab/` lands inert
-until the session (and its MCP server process) restarts and reloads the modules (see `field-notes.md`
-§12). This applies whether adoption notes are present or not.
+**If the script's output carries a "RESTART THE CLAUDE CODE SESSION" notice** (printed when the sync
+changed the MCP server, the hooks, `settings.json` or `.mcp.json`), exit this session and start a new one before relying
+on the new behaviour — the running session keeps the old code until then. This applies whether adoption
+notes are present or not.
 
 * **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
   left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —

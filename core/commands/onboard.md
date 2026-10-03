@@ -1,6 +1,6 @@
 ---
 model: opus
-description: Interview a freshly-bootstrapped consumer and fill in project_params.md, the seven project_patterns.md files and AGENTS.md Part 2 §1 — infers what the repository and its git remote already show, asks only what genuinely cannot be inferred, and never invents a value. Ends with an honest list of what is still unanswered.
+description: Interview a freshly-bootstrapped consumer and fill in project_params.md, the seven project_patterns.md files and AGENTS.md#global-directives — infers what the repository and its git remote already show, asks only what genuinely cannot be inferred, and never invents a value. Ends with an honest list of what is still unanswered.
 argument-hint: none
 ---
 
@@ -9,11 +9,11 @@ argument-hint: none
 Carries a freshly-bootstrapped consumer from "`bootstrap.sh` has run" to "every project-owned file is
 answered" — README chapter 2, Steps 5-6 — without the user opening each file by hand. It fills
 `.claude/project_params.md`, the seven `.claude/skills/<role>/project_patterns.md` files, and
-`.claude/AGENTS.md` Part 2 §1. From Step 7 (agent identities) it writes only the one-word identity mode
-(`solo`/`per-role`) into `project_params.md` §7; creating the identities and their PATs stays Step 7. It does
+`.claude/AGENTS.md#global-directives`. From Step 7 (agent identities) it writes only the one-word identity mode
+(`solo`/`per-role`) into `project_params.md#agent-identities`; creating the identities and their PATs stays Step 7. It does
 not touch Step 8 (tracker label provisioning) — a separate step; see "Boundaries" below.
 
-**The one rule everything else here serves: never invent a value (`manifesto.md` §3).** A field this
+**The one rule everything else here serves: never invent a value (`manifesto.md#zero-hallucination`).** A field this
 command infers with genuine confidence gets filled; a field it can only guess stays `<...>`, exactly as
 `bootstrap.sh` left it. A guessed tracker host or numeric project id is worse than a blank — a blank
 halts the first role that needs it; a guess drives that role into confident, wrong, hard-to-undo action
@@ -32,7 +32,7 @@ from an interactive Architect session, the same session that will go on to fill 
 **2. `.claude/agent_config.md` (the git-ignored `communication_language` tail): covered.**
 Communication language cannot be inferred from a repository, only stated by the user — it is exactly as
 unanswerable as the other interview questions below (domain, identity mode, modules, release convention),
-so it belongs in the same interview (§3 below) rather than being left for the user to discover on their
+so it belongs in the same interview (#interview below) rather than being left for the user to discover on their
 own later. This command writes only the one key it governs
 (`communication_language`), creating the file from `.claude/templates/agent_config.md` if it is absent
 (README Step 6's "Optional tail"); it never invents a value for it — skipping the question leaves the
@@ -48,7 +48,7 @@ and it stays the user's own edit.
 ## Preconditions
 
 1. **The role is Architect** (see decision 1 above). Another role's banner in this session ⇒ refuse
-   (`manifesto.md` §8).
+   (`manifesto.md#single-role-per-session`).
 2. `bootstrap.sh` has already run at least once: `.claude/project_params.md`, `.claude/AGENTS.md` and the
    seven `.claude/skills/<role>/project_patterns.md` files all exist. If any is missing, this is not a
    first vendor — stop and point at README chapter 2 Step 2 instead.
@@ -60,17 +60,20 @@ and it stays the user's own edit.
 
 ## What it does
 
+<!-- id: inventory-pass -->
 ### 1. Inventory pass
 
 Read the current content of every target file — `.claude/project_params.md`, each
-`.claude/skills/<role>/project_patterns.md`, `.claude/AGENTS.md` Part 2 §1 — and note, per file, which
+`.claude/skills/<role>/project_patterns.md`, `.claude/AGENTS.md#global-directives` — and note, per file, which
 `<...>` placeholders are still open and which are already answered. This is a read-only pass; nothing is
 written here. A file already carrying one of the two verbatim stock answers ("Role not used in this
 project." / "Role used as-is: no project-specific delta.") is already answered in full — skip it, don't
 re-interview it.
 
+<!-- id: gather-facts -->
 ### 2. Gather facts, once
 
+<!-- id: git-remote-facts -->
 **2a. Git remote → host, project path, default branch, numeric id — mechanical, never pattern-matched.**
 Run the following via the Bash tool, from the repository root:
 
@@ -151,6 +154,7 @@ already exists from an earlier run (re-run case), the scheme/host/numeric id it 
 **re-verified** against this same live call, never copied over silently — a mismatch is reported, never
 resolved by guessing which one is stale.
 
+<!-- id: toolchain-facts -->
 **2b. Language, toolchain, build/test/gate commands — read, not scripted.** Use Read/Grep/Glob to find,
 at the repository root and one level into any obvious module directories: a language manifest
 (`package.json`, `pom.xml`, `build.gradle[.kts]`, `go.mod`, `Cargo.toml`, `pyproject.toml`/
@@ -161,65 +165,69 @@ Absence of a manifest or a CI file is itself a fact ("no build tool detected" / 
 report it, don't paper over it with an invented command (`project_params.md`'s own template: "this
 project has no gate" is a legitimate answer; an invented command is not).
 
+<!-- id: stack-layer-applicability -->
 **2c. Stack-layer applicability.** Compare the language(s) found in 2b against `.claude/stack/*` already
 vendored in this checkout. A language with no matching vendored layer (e.g. Java with no `stack/java/`
 present) is reported as a follow-up — the user re-runs `bootstrap.sh`/`/sync-instructions` with that
 layer added — never vendored by this command itself, which touches no file under `.claude/` that
 `.claude/instructions.yml` lists.
 
-**2d. Modules — inferred here, asked in §3.** More than one manifest found in 2b under distinct
+<!-- id: modules-inference -->
+**2d. Modules — inferred here, asked in #interview.** More than one manifest found in 2b under distinct
 subdirectories (a multi-module Maven reactor, a Go workspace, npm/Gradle workspaces, …) is evidence of
 modules; exactly one at the root is evidence of none. The inference only proposes the default answer to
-the §3 modules question; the user's answer decides.
+the #interview modules question; the user's answer decides.
 
+<!-- id: interview -->
 ### 3. The interview — genuinely unanswerable only
 
-Ask, once, in a single batch, only the questions §1's inventory found still open — never re-ask a value
+Ask, once, in a single batch, only the questions #inventory-pass's inventory found still open — never re-ask a value
 already found answered there:
 
 * **Domain** — two or three sentences, for someone who has never seen this repository: what it IS, what
-  it produces, and what a newcomer would wrongly assume it is (`AGENTS.md` Part 2 §1).
+  it produces, and what a newcomer would wrongly assume it is (`AGENTS.md#global-directives`).
 * **Identity mode** — `solo` (one shared `agent.pat`) or `per-role` (one PAT/user per role)
-  (`project_params.md` §7's **Mode** line only — the identity table itself, usernames, emails and PAT
+  (`project_params.md#agent-identities`'s **Mode** line only — the identity table itself, usernames, emails and PAT
   provisioning, stays README Step 7's own job; this command writes the one-word mode, nothing else in
   that section).
 * **Communication language** — `en` or `ru` (`.claude/agent_config.md`; see decision 2 above).
 * **Modules** — does this project have modules: parts of the source tree built, tested, reviewed and
-  declared done as a whole, consumed by other parts through a stated contract? Propose the §2d inference
+  declared done as a whole, consumed by other parts through a stated contract? Propose the #modules-inference inference
   as the default. **No** → set `"noModules": true` in `.claude/mcp-gitlab-config.json` (a surgical edit
   of that one value; the `modules` layer is not selected). **Yes** → ask for the module list, one line
   each (what it is responsible for, and Active or Frozen — Active when unsure), and write it as a
   `## Module map` section of `.claude/skills/architect/project_patterns.md`; name that section as the map's
-  home in `project_params.md` §6 ("Document set of record"). The `modules` layer must then be selected:
+  home in `project_params.md#document-set-of-record` ("Document set of record"). The `modules` layer must then be selected:
   report the exact `bootstrap.sh`/`/sync-instructions` invocation (the current `--layers` set with
   `stack/modules` added, never the new name alone) for the user to run — this command never vendors
-  anything itself (§2c). That sync seeds `.claude/module-lifecycle_overrides.md`.
+  anything itself (#stack-layer-applicability). That sync seeds `.claude/module-lifecycle_overrides.md`.
 * **Release convention** — SemVer policy (what counts as major/minor/patch here) and whether milestones
-  are used at all (`project_params.md` §9's two most load-bearing rows). The remaining §9 rows (publish
+  are used at all (`project_params.md#release-and-versioning`'s two most load-bearing rows). The remaining project_params.md#release-and-versioning rows (publish
   steps, adoption-notes channel, verification recipe) are asked too if the user volunteers them in the
-  same breath, but are never chased down separately — they stay `<...>` otherwise, listed in §6.
+  same breath, but are never chased down separately — they stay `<...>` otherwise, listed in #closing-report.
 
-Anything else still open after §2's inference is **not** asked — it is listed as unanswered in §6, honest
-and unfilled, exactly `manifesto.md` §3's standing rule.
+Anything else still open after #gather-facts's inference is **not** asked — it is listed as unanswered in #closing-report, honest
+and unfilled, exactly `manifesto.md#zero-hallucination`'s standing rule.
 
+<!-- id: setup-checks -->
 ### 3b. One-time setup checks — read-only, reported, never fixed silently
 
 These are facts a consumer needs exactly once, at install, which is why they live here and in the
 README instead of in every session's instructions. This command only **checks and reports**; it never
 flips a host setting, edits `.claude/settings.json`, or touches a credential.
 
-* **Merge-gate settings (`project_params.md` §5; README Step 5).** Read the live values with
+* **Merge-gate settings (`project_params.md#merge-strategy`; README Step 5).** Read the live values with
   `project_settings_get` (or `.claude/tooling/merge-gate-legs.sh` where that tool is unavailable) and
   show `only_allow_merge_if_pipeline_succeeds`, `only_allow_merge_if_all_discussions_are_resolved`, the
   merge method and `remove_source_branch_after_merge`. The recommended default is both settings ON (a
   single unresolved thread then blocks a merge outright — the accepted cost). Ask the user to confirm
   the posture, and record each leg's state (host-enforced / checked by hand / deliberately off, with its
-  reason) in §5; turning a setting on stays the user's own act on the host.
-* **MCP connection (`docs/mcp-gitlab.md` "Approval").** Call `health` (`ok: true`). If the
+  reason) in #never-fills; turning a setting on stays the user's own act on the host.
+* **MCP connection.** Call `health` (`ok: true`). If the
   `mcp-gitlab-<role>` tools are absent or the call fails, name which of the two gates is missing:
   server pre-approval is written by `bootstrap.sh` itself (`enabledMcpjsonServers` in the committed
   `.claude/settings.json`, once a committed `.mcp.json` names the host) — so a missing entry means
-  re-running it after §1 is filled; workspace trust is a one-time, per-machine, interactive step no file
+  re-running it after project_params.md#tracker-coordinates is filled; workspace trust is a one-time, per-machine, interactive step no file
   can seed (run `claude` once in the project's top-level directory and accept the trust prompt, before
   the first dispatch).
 * **`.worktreeinclude` (README Step 4).** `bootstrap.sh` seeds it; just confirm the file exists at the
@@ -233,22 +241,24 @@ flips a host setting, edits `.claude/settings.json`, or touches a credential.
 Edit each target file with the MCP-adjacent discipline every other project-owned edit in this repository
 already follows: a surgical placeholder replacement, never a wholesale rewrite of a file whose other
 content you did not just verify — preserve every heading, every already-answered value, every stock
-one-line role answer exactly as found. A value inferred in §2 with genuine confidence, or answered in §3,
+one-line role answer exactly as found. A value inferred in #gather-facts with genuine confidence, or answered in #interview,
 replaces its own `<...>` only; every other placeholder is left exactly as `bootstrap.sh` seeded it.
 
-The single toolchain fact-set gathered in §2b (language/version, build tool, build command, test
+The single toolchain fact-set gathered in #toolchain-facts (language/version, build tool, build command, test
 framework, test command, gate command) is the same fact used everywhere it recurs — `AGENTS.md` Part 2
-§1's "Stack" bullet, `project_patterns.md`'s coder/devops/qa build-and-test sections, and so on — filled
+AGENTS.md#global-directives's "Stack" bullet, `project_patterns.md`'s coder/devops/qa build-and-test sections, and so on — filled
 once, consistently, never re-derived per file and never allowed to disagree with itself across files.
 
+<!-- id: never-fills -->
 ### 5. What this command never fills
 
 Style/idiom rules, error-handling idiom, infrastructure/secrets handling, the document
 set of record's design-of-record pointer, and every other field that is a project **decision** rather
 than an observable fact — none of these can be read off a repository by inference, and none of them is
-one of §3's askable questions either. They stay `<...>`, named in §6, for the user (or a later,
+one of #interview's askable questions either. They stay `<...>`, named in #closing-report, for the user (or a later,
 explicit conversation with the Architect) to answer directly.
 
+<!-- id: closing-report -->
 ### 6. Closing report
 
 End with, plainly, in the communication language:
@@ -261,9 +271,9 @@ End with, plainly, in the communication language:
   `SKILL.md` HALTs on it and when (the deadline column each template already states — "before you
   dispatch any role", "before the first commit", "before the first release", …). Never silently dropped,
   never papered over — an unlisted unanswered field is exactly the failure this report exists to prevent.
-* **Setup checks** — the §3b findings (merge-gate settings, MCP connection, `.worktreeinclude`).
-* **Follow-ups** — a detected-but-not-vendored stack layer (§2c), the `modules` layer when the modules
-  answer was yes and it is not yet vendored (§3), an `.mcp.json` id mismatch (§2a).
+* **Setup checks** — the #setup-checks findings (merge-gate settings, MCP connection, `.worktreeinclude`).
+* **Follow-ups** — a detected-but-not-vendored stack layer (#stack-layer-applicability), the `modules` layer when the modules
+  answer was yes and it is not yet vendored (#interview), an `.mcp.json` id mismatch (#git-remote-facts).
 
 ## Boundaries
 
@@ -271,8 +281,8 @@ End with, plainly, in the communication language:
   the drift guard red, correctly. This command edits the working tree only; it does not commit or push —
   review the diff and commit it yourself, the same as any other manual edit to these files.
 * **Never touches `.claude/secrets/`.** Creating identities — usernames, emails, PAT provisioning — is
-  README Step 7's own, separate job; this command writes only the one-word identity **mode** (§3 above),
+  README Step 7's own, separate job; this command writes only the one-word identity **mode** (#interview above),
   never a credential and never a username.
-* **Never mutates the tracker.** The one network call this command makes (§2a) is an unauthenticated
+* **Never mutates the tracker.** The one network call this command makes (#git-remote-facts) is an unauthenticated
   read against the GitLab REST API — no label, Issue, Task or MR is created, changed, or read through any
   authenticated channel. Tracker label provisioning stays README Step 8's own script.

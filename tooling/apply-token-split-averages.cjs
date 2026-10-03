@@ -296,9 +296,8 @@ function isFullyUnmeasured(entry) {
  * Task #508 rule (dispatches non-empty and EVERY entry unmeasured): Task
  * #552's own two named backfill populations are dominated by MIXED reports
  * — an otherwise fully-measured report carrying one or two entries Task
- * #545/#546 already marked `dispatch-interrupted-unreadable` (`docs/
- * residual-token-split-repair-run.md`, `docs/sibling-projects-token-split-
- * repair-run.md`) — never a report where NOTHING at all was ever measured.
+ * #545/#546 already marked `dispatch-interrupted-unreadable`
+ * in the two repair runs — never a report where NOTHING at all was ever measured.
  * Requiring the WHOLE report to be unmeasured, as Task #508's own narrower
  * population happened to allow, would silently skip almost every report
  * this Task actually needs to touch. `buildCorrectedDispatches` below

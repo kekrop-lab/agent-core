@@ -41,8 +41,7 @@
  * require itself in try/catch, as every hook-side library here does.
  *
  * Classified agent-facing, Task #719 — a library every hook and the MCP
- * server require; a role may also call it directly to inspect the journal;
- * see docs/decisions/tooling-execution-contexts.md.
+ * server require; a role may also call it directly to inspect the journal.
  */
 
 const fs = require('fs');

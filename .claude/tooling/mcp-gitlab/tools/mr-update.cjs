@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-update.cjs — the "mr_update" tool (#255, child of the mcp-gitlab
  * server Issue #248). Updates an existing merge request's CONTENT only.
@@ -49,7 +49,7 @@
 'use strict';
 
 const ctxLib = require('../context.cjs');
-const { composeMrDescription } = require('./lib/mr-support.cjs');
+const { composeMrDescription, checkEnglishOnly } = require('./lib/mr-support.cjs');
 const { checkClosingKeywords } = require('./lib/closing-keywords.cjs');
 
 const DRAFT_PREFIX_RE = /^(draft:|wip:)/i;
@@ -69,7 +69,8 @@ module.exports = {
     'Updates an existing merge request\'s title and/or description CONTENT only — draft state and ' +
     'delete-source-branch are methodology-owned and server-forced on every call, never caller-settable ' +
     'here. Checks the closing-keyword rule against the FINAL combined title+description (current MR ' +
-    'content merged with whichever field this call changes), reusing closing-keyword-guard.sh\'s own rule.',
+    'content merged with whichever field this call changes), reusing closing-keyword-guard.sh\'s own rule. ' +
+    'Also refuses a final title or description carrying a letter of a non-Latin script (MR text is English).',
   // NOTE (Task #642): "server-forced" above means the draft state this call
   // reads from the MR itself, BEFORE writing, is what it preserves — never
   // that every MR this tool touches is forced INTO draft. See this file's
@@ -143,6 +144,16 @@ module.exports = {
       if (containsNul(finalTitle) || containsNul(finalDescription)) {
         return refusal('title/description must not contain a NUL byte.');
       }
+
+      // #692: English-only, checked on the FINAL combined title+description
+      // like the closing-keyword check below — the untouched field is carried
+      // over from the current MR, so it cannot be dodged by editing one field.
+      const englishResult = checkEnglishOnly({
+        title: finalTitle,
+        description: finalDescription,
+        supplied: { title: wantsTitle, description: wantsDescription },
+      });
+      if (!englishResult.ok) return refusal(`(${englishResult.rule}) ${englishResult.reason}`);
 
       const closingResult = checkClosingKeywords({ title: finalTitle, description: finalDescription });
       if (!closingResult.ok) return refusal(`(${closingResult.rule}) ${closingResult.reason}`);

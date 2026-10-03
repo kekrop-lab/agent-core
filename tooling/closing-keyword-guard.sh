@@ -235,7 +235,7 @@
 # slash-command / manual pre-merge check (the architect.pat/agent.pat
 # fallback above), for the description channel this project's CI job
 # cannot cover. Neither path alone is the whole story; do not flatten this
-# to ci-only. See docs/decisions/tooling-execution-contexts.md.
+# to ci-only.
 # ---------------------------------------------------------------------------
 set -eu
 

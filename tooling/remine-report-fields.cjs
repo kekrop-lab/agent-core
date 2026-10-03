@@ -54,7 +54,7 @@
 // path below does NOT annotate an unrecoverable partial count — it recovers
 // the REAL, complete one, via the MR's own diffs/commits endpoints instead
 // of `/repository/compare` (see `mineCodeFor`'s own comment for the full
-// decision record and the one path — no `mr` at all — that still has no
+// reasoning and the one path — no `mr` at all — that still has no
 // better source than `/repository/compare` and so still needs the honest
 // `loc_unmeasured_reason` annotation on the rare occasion it collapses
 // there).
@@ -176,12 +176,11 @@
 // stronger identity"). The token is never accepted as a CLI argument, never
 // printed, never written to --log/--out — gitlab.cjs's own client sends it
 // ONLY as a "PRIVATE-TOKEN" request header, built inside that module, never
-// assembled a second time by this file (script-api-facts, "credential":
-// declared in docs/script-api.md — this script reaches the real
+// assembled a second time by this file. This script reaches the real
 // GitLab API on its own, through gitlab.cjs rather than the MCP server, so
-// it is declared there like every sibling maintenance script rather than
-// left an invisible bypass of the MCP channel every role is otherwise
-// fenced into).
+// it declares its own credential handling like every sibling maintenance
+// script rather than being an invisible bypass of the MCP channel every
+// role is otherwise fenced into.
 //
 // DRY-RUN IS THE DEFAULT — the identical discipline report-schema-
 // normalize.cjs already uses. Neither mode ever writes anything to GitLab
@@ -260,12 +259,12 @@
 //
 // Classified architect-only, Task #547 -- narrowed from agent-facing (Task
 // #493): this is a WRITE-capable report-repair tool for the mined-field gap
-// classes GitLab itself can still answer (docs/task-report.md), and must run
+// classes GitLab itself can still answer, and must run
 // only from the Architect's own interactive, main-checkout session, never
 // from a dispatched Coder/Reviewer/etc. sub-session's isolated worktree;
 // carries the same architect.pat/agent.pat resolution as
 // report-schema-normalize.cjs/the release-checklist scripts; not wired into
-// any CI job. See docs/decisions/tooling-execution-contexts.md.
+// any CI job.
 //
 // CROSS-PROJECT SAFETY -- RECORDED SAFE (agent-core Task #601, Issue #595,
 // auditing the SAME bare-Task-iid cross-project join agent-core Task #600
@@ -482,7 +481,7 @@ function codeUnchanged(oldCode, newCode) {
 // method" exists for this project's own mixed shell/CommonJS test files, so
 // inventing a heuristic would be exactly the guessed fact AGENTS.md Part 1
 // §3 forbids. When a project records the field at all, it is a
-// DELIBERATELY AUTHORED fact (`docs/task-report.md`'s own escape hatch),
+// DELIBERATELY AUTHORED fact,
 // never a mined one.
 //
 // #528: this script used to carry a LOCAL copy of the fix

@@ -3,7 +3,7 @@
 Stack- and project-specific instances for the Tech-Writer role in **this** repo. Swap point: replace
 THIS file only on reuse — `SKILL.md` stays untouched.
 
-## Doc-comment format (SKILL "Scope")
+## Doc-comment format (tech-writer/SKILL.md#scope)
 * N/A — no source code with doc comments in the framework sense. Prose lives in `README.md`, the
   `core/skills/<role>/SKILL.md` files, `core/agents/<role>.md`, and `stack/<name>/*.md`.
 
@@ -19,15 +19,15 @@ THIS file only on reuse — `SKILL.md` stays untouched.
 * `stack/<name>/*.md` — stack-specific instruction facts (e.g. `stack/java/testing.md`,
   `stack/java/build-gates.md`).
 
-## Standing duties beyond in-code docs (SKILL "Scope")
-* **Release-notes assembly (the release-notes step of `workflow.md` §12).** At every release cut, this
+## Standing duties beyond in-code docs (tech-writer/SKILL.md#scope)
+* **Release-notes assembly (the release-notes step of `workflow.md#release-and-versioning`).** At every release cut, this
   role is dispatched to assemble the release notes for `v<X.Y.Z>` from the version milestone's closed
   items (the source is the Architect's milestone-reconciliation sweep that precedes release notes in
-  `workflow.md` §12 — a step that lands in `.claude/workflow.md` itself only after the next re-vendor
-  (`workflow_overrides.md` §12); until then the sweep is the Architect's own, per `project_params.md`
-  §9 — no commit-log mining). Referenced by name, not step number: the copy this role actually reads,
-  `.claude/workflow.md`, re-numbers and re-shapes §12 on each re-vendor — a numeric cross-reference
-  here would go stale on the next bump the moment the two numberings diverge. Concrete format for
+  `workflow.md#release-and-versioning` — a step that lands in `.claude/workflow.md` itself only after the next re-vendor
+  (`workflow_overrides.md#release-override`); until then the sweep is the Architect's own, per
+  `project_params.md#release-and-versioning` — no commit-log mining). Referenced by anchor, not step number: the copy this role actually reads,
+  `.claude/workflow.md`, re-numbers and re-shapes `workflow.md#release-and-versioning` on each re-vendor — an anchor reference
+  survives that where a numeric cross-reference would go stale. Concrete format for
   this repo: one line per shipped item, rewritten for the reader (what changes for a consumer on
   re-vendor, never a raw copy of a tracker title), in **English**; grouped by this repo's own layer
   structure — `core/` / `tooling/` / `stack/` (further split by `stack/<name>/` where more than one
@@ -37,7 +37,7 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   Architect reviews the draft and records it as the GitLab Release on the tag (this host has one); the
   annotated tag message itself stays a concise one-liner with the SemVer rationale.
 
-## Anti-hallucination example (SKILL "Content")
+## Anti-hallucination example (tech-writer/SKILL.md#content)
 * If a role's `SKILL.md` describes a mechanic (e.g. a hook, a CI job) that a given consumer has not
   actually wired yet, say so plainly rather than asserting it is active everywhere. Do not claim a
   layer is "used by every consumer" without checking each consumer's own manifest/CI.
@@ -45,6 +45,6 @@ THIS file only on reuse — `SKILL.md` stays untouched.
 ## Repository facts
 * The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
   Architect's and a human's reference, not a start read. The **document set of record you are
-  maintaining** is named in `project_params.md` §6, and the release checklist whose "actualize every
-  version-referencing document" step is your surface is the `release_plan` tool's `docs-actualized` step (`workflow.md` §12; this repo's steps are in the `releasePlan` of `.claude/mcp-gitlab-config.json`, with
-  the reasons in `workflow_overrides.md` §12).
+  maintaining** is named in `project_params.md#document-set-of-record`, and the release checklist whose "actualize every
+  version-referencing document" step is your surface is the `release_plan` tool's `docs-actualized` step (`workflow.md#release-and-versioning`; this repo's steps are in the `releasePlan` of `.claude/mcp-gitlab-config.json`, with
+  the reasons in `workflow_overrides.md#release-override`).

@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /*
  * mine-severity — the mechanical severity thread-tag matcher and summarizer
- * behind docs/task-report.md's mining step: MR discussions → per-round
+ * behind the report's mining step: MR discussions → per-round
  * review/QA thread counts and `by_severity`. Owner's decision (recorded on
  * #219): mining is a mechanical tool, not agentic reading — the Architect no
  * longer reads thread bodies by eye to bucket them. This script implements
- * the canonical scale and accepted shapes #218 fixed in docs/task-report.md
- * and core/skills/reviewer/SKILL.md ("Threads") / core/skills/qa/SKILL.md ("Findings"); it does
+ * the canonical scale and accepted shapes #218 fixed in
+ * core/skills/reviewer/SKILL.md ("Threads") / core/skills/qa/SKILL.md ("Findings"); it does
  * not re-decide them. Node, `.cjs`, following the precedent of
  * tooling/hooks/shell-tokenize.cjs: the input is GitLab discussions JSON,
  * and parsing it in POSIX `sh` without `jq` (absent from the `alpine:3.20`
  * CI base) would be the wrong tool.
  *
  * Round bucketing (which review/QA dispatch window a thread falls in) is
- * DELIBERATELY NOT done here — docs/task-report.md buckets threads into
+ * DELIBERATELY NOT done here — the report buckets threads into
  * rounds by their timestamps against the dispatch windows, and only the
  * Architect holds those windows. This script emits raw per-thread records
  * (or raw totals); the caller does the windowing.
@@ -76,15 +76,15 @@
  *     never a guess.
  *
  * Project facts — which of these shapes a project's roles actually EMIT —
- * live in the consumer's own reviewer/qa project_patterns.md
- * (docs/task-report.md's own "Per-Project Parameters" section). This script
+ * live in the consumer's own reviewer/qa project_patterns.md.
+ * This script
  * accepts every shape the portable model defines, regardless of which one a
  * given project's roles are pinned to: the binding narrows what is
  * written, it does not narrow what is accepted here.
  *
  * Classified agent-facing, Task #445 — the Architect's own report-mining
  * tool; pure local JSON processor; not wired into any CI
- * job. See docs/decisions/tooling-execution-contexts.md.
+ * job.
  *
  * REQUIRABLE AS A LIBRARY, Task #477 — `classify()` is now also exported via
  * `module.exports`, so `report_finalize`'s own in-process mining

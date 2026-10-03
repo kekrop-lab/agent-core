@@ -8,9 +8,7 @@
  * directly — Read, Write, Edit, Glob, Grep — and none of those calls goes
  * through Bash at all, so none of them was ever covered: measured directly
  * in the #259 review, `Read(".claude/secrets/gitlab/<role>.pat")` returned
- * the raw token with no denial. This hook closes exactly that gap. See
- * `docs/mcp-gitlab.md` ("The fence") for the consumer-facing account of
- * what is and is not covered now.
+ * the raw token with no denial. This hook closes exactly that gap.
  *
  * Deliberately a SEPARATE script from `gitlab-fence.cjs`, not a second
  * matcher group pointed at the same file: `bootstrap.sh`'s `upsert()` finds
@@ -363,8 +361,8 @@ function pathDenyMessage(toolName, field, rawValue) {
     'relative, with `..`, with mixed separators, or reached only through an existing ' +
     'symlink/junction — the check follows the real filesystem, not the literal argument string. If a ' +
     'command genuinely needs a human\'s credential outside the MCP\'s coverage, compose it as text ' +
-    'and hand it to the human to run in their OWN external terminal — never through this session. See ' +
-    'the "Escape hatch" section of `docs/mcp-gitlab.md`. (Fed value: `' + rawValue + '`.)'
+    'and hand it to the human to run in their OWN external terminal — never through this session. ' +
+    '(Fed value: `' + rawValue + '`.)'
   );
 }
 
@@ -372,7 +370,7 @@ function patternDenyMessage(toolName, field, rawValue) {
   return (
     '**Blocked: this `' + toolName + '` call\'s `' + field + '` names a path under the secrets ' +
     'directory (`.claude/secrets`).** Same reasoning as the `file_path`/`path` denial this hook also ' +
-    'enforces (#248/#273) — see `docs/mcp-gitlab.md`\'s "The fence" section. (Fed value: `' + rawValue + '`.)'
+    'enforces (#248/#273). (Fed value: `' + rawValue + '`.)'
   );
 }
 
@@ -394,8 +392,8 @@ function unresolvableDenyMessage(toolName, field, rawValue) {
     'genuinely unrelated to the secrets directory is denied too, in exchange for never silently ' +
     'ALLOWing a path this hook could not actually check. If a command genuinely needs a human\'s ' +
     'credential outside the MCP\'s coverage, compose it as text and hand it to the human to run in ' +
-    'their OWN external terminal — never through this session. See the "Escape hatch" section of ' +
-    '`docs/mcp-gitlab.md`. (Fed value: `' + rawValue + '`.)'
+    'their OWN external terminal — never through this session. ' +
+    '(Fed value: `' + rawValue + '`.)'
   );
 }
 

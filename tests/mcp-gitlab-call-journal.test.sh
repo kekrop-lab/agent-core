@@ -146,6 +146,39 @@ callJournal.record({ tool: 'health', role: 'qa', outcome: 'error', reason: 'z'.r
 const qaLines = readLines(callJournal.journalFilePath('qa'));
 check('journal-reason-length-is-capped', qaLines[0].reason.length < 5000);
 
+// Task #771: every line carries a `mem` sample of this process, so a later
+// 0xC0000409 crash can be correlated with memory growth.
+const MEM_FIELDS = ['rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers'];
+const memOk = basicLines[0].mem !== null && typeof basicLines[0].mem === 'object';
+check('journal-line-carries-mem-object', memOk);
+for (const k of MEM_FIELDS) {
+  const v = memOk ? basicLines[0].mem[k] : undefined;
+  check('journal-mem-' + k + '-is-positive-integer', Number.isInteger(v) && v > 0);
+}
+check(
+  'journal-mem-has-exactly-the-five-fields',
+  memOk && Object.keys(basicLines[0].mem).sort().join(',') === MEM_FIELDS.slice().sort().join(','),
+);
+
+// A sampling failure must write mem:null and still write the line.
+process.env.MCP_GITLAB_LOG_DIR = path.join(workDir, 'mem-fail-logs');
+const realMemoryUsage = process.memoryUsage;
+process.memoryUsage = () => {
+  throw new Error('forced memoryUsage failure');
+};
+let memThrew = false;
+try {
+  callJournal.record({ tool: 'health', role: 'reviewer', outcome: 'ok', reason: null, durationMs: 3 });
+} catch {
+  memThrew = true;
+} finally {
+  process.memoryUsage = realMemoryUsage;
+}
+check('journal-record-never-throws-when-memory-sampling-fails', memThrew === false);
+const memFailLines = readLines(callJournal.journalFilePath('reviewer'));
+check('journal-line-still-written-when-memory-sampling-fails', memFailLines.length === 1 && memFailLines[0].tool === 'health');
+check('journal-mem-is-null-when-memory-sampling-fails', memFailLines.length === 1 && memFailLines[0].mem === null);
+
 // NEVER THROWS — an impossible log directory (a path component that is a
 // plain file, not a directory).
 const blockerFile = path.join(workDir, 'blocker-is-a-file');

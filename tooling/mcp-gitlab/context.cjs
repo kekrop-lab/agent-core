@@ -288,7 +288,7 @@ async function asToolResult(fn) {
  * `asToolResult`'s own GitlabRequestError catch (#288). Exists because a
  * project-role Developer token gets an IDENTICAL, reason-free 403 from BOTH
  * `GET` and `POST projects/:id/variables` — measured empirically against
- * this instance (docs/gitlab-field-lessons.md) — which reads exactly like a bad or
+ * this instance — which reads exactly like a bad or
  * missing PAT unless something says otherwise; GitLab documents Maintainer
  * as the actual minimum (measured here as "above Developer"). Every other
  * status code, and every other tool family, is left completely untouched:

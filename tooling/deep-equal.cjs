@@ -39,7 +39,7 @@
  *
  * Classified vendoring-engine, Task #445 — a library required only by
  * apply.sh's own embedded node scripts; travels with apply.sh, never
- * invoked standalone. See docs/decisions/tooling-execution-contexts.md.
+ * invoked standalone.
  */
 
 'use strict';

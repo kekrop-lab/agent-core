@@ -1,6 +1,6 @@
 # Authoring the instructions themselves — rules for `core/`, `stack/` and `tooling/*.md`
 
-For whoever writes or edits a vendored instruction file. Moved verbatim out of `core/workflow.md` §8
+For whoever writes or edits a vendored instruction file. Moved verbatim out of `core/workflow.md#durable-documentation`
 (Durable Documentation): a consumer reads and obeys the instructions, it never authors them, so these
 three rules no longer ship. This repository enforces the second one mechanically
 (`scripts/check-task-numbers.sh`, CI job `check-task-numbers`), and the Coder and Reviewer roles here are
@@ -30,3 +30,29 @@ pointed at this page from their own `project_patterns.md`.
   not restated in the instruction. The scope is deliberately wider
   than any one implementation kind — a false claim about what a *hook* covers is exactly as much a
   violation as one about a tool.
+
+## Referencing a section — stable anchors, never `§N`
+
+A section number changes when text is moved or inserted, and every reference to it then silently points at a
+different rule. So a reference to a section goes through a stable anchor, and the CI job `check-references`
+(`scripts/check-references.cjs`, also a step of `scripts/cheap-gate.sh`) enforces it:
+
+* **Define an anchor** as an HTML comment on its own line directly above the heading (or, in `stack/modules`,
+  above the first bullet of a `§N` rule tag): `<!-- id: merge-gate -->`. The slug is lowercase kebab-case,
+  readable (never a hash), unique within its file. Add an anchor to a heading when you first reference it.
+* **Reference it** as `<file>#<slug>` (`workflow.md#merge-gate`,
+  `.claude/project_params.md#quality-gate-commands`), or `#<slug>` for an anchor in the same file. A vendored
+  `.claude/...` spelling resolves to its source the way `.claude/instructions.yml` maps it; a bare file name
+  resolves against every file of that name.
+* **`§N` stays in headings** for reading, and a project's `workflow_overrides.md` stays numbered by the vendored
+  section it replaces — that is a contract with consumers and does not change. But `§N` is not a valid way to
+  *reference* a section: the check rejects it. A line that must name a number (text describing the numbering
+  contract itself) carries the literal marker `<!-- check-references: allow -->`; every such marker needs a
+  reason in the merge request that adds it, and there is no central allowlist.
+* **Paths:** in shipped text (`core/`, `stack/`, `tooling/`) only paths into the shipped instruction trees are
+  checked — any other path there names a consumer-side file. In this repository's own files (`README.md`,
+  project-owned `.claude/`) every repository path is checked. `docs/` is not scanned.
+* **Never delete or rename an anchor** without updating every reference: the check fails on a missing anchor,
+  a duplicate anchor in a file, a malformed slug and an anchor that is not directly above a heading.
+* A text that ships into a size-budgeted core (`scripts/core-budgets.json`) pays for its anchors in characters;
+  `check-core-budget` is the arbiter.

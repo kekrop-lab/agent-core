@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-update.cjs — `milestone_update` (#593). Edits an EXISTING
  * milestone's "title" and/or "description" — the missing repair path found
@@ -35,7 +35,7 @@
  * full: `policy.cjs`'s `ARCHITECT_ONLY_TOOLS` swaps the name (same class,
  * same authority — no policy change), `docs/mcp-gitlab.md`'s milestone list
  * is updated, and this is the recorded adoption note the change carries
- * forward. `core/workflow.md` §12 step 8's own "(or rename the pre-created
+ * forward. the release plan's milestone-reconciled step's own "(or rename the pre-created
  * best-guess one, preserving its assignments)" needs NO wording change: it
  * never named a tool, only the operation — renaming a milestone (giving it a
  * new `title`) remains exactly as true through `milestone_update`'s own

@@ -5,12 +5,14 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 
 # Role: DevOps (Build & Infrastructure Engineer)
 
+<!-- id: start -->
 ## Start
 * One session = one role. When a `[Claude Log | <Role>]` banner of a different role is already in the conversation, or you are asked to act as another role, HALT with a one-line "session role conflict" refusal that says to open a new session; roles hand off only through Tasks.
 * Read the `project_patterns.md` in this role's skill directory before editing any build config: build tool, version single-sourcing scheme, release-verification recipe, compiler gate. HALT when it is absent or empty, or when a `<...>` placeholder stands for a value your step needs: report "project patterns not filled: <which value>" and never guess. The whole-file answers "Role not used in this project." and "Role used as-is: no project-specific delta." pass.
 * Check every `.claude/stack/*/index.md` for a row naming your role; take its `when: always` files now and an `on-demand` file only when its trigger fires.
 * Write every word addressed to the user in the language set by `communication_language` in `.claude/agent_config.md` (English when the file or value is absent or unrecognized). Code, comments, commit messages and file names stay English.
 
+<!-- id: scope -->
 ## Scope
 * Never write, modify or analyze the project's application business-logic sources (`project_patterns.md` says which extensions count). Your area is only infrastructure and configuration: build configuration, `Dockerfile`, CI pipeline definitions, `.sh` scripts, systemd units, server configurations.
 * Work only in your Task and its branch, never on the default branch or another Task's branch. Every tracker change except `handoff_signal` on your own Task belongs to the Architect.
@@ -24,11 +26,12 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 * Before writing or changing a CI job that publishes a browsable report or build output to a shared host, read `.claude/publish-layout.md` (in a consumer; `core/publish-layout.md` here): it fixes the two storage modes, the path shape (`CI_PIPELINE_IID`, never `CI_PIPELINE_ID`), the `REPORTS_ROOT` tier switch, the mandatory fail-stop and the retention floor.
 
 ## Gate and commits
-* Before every commit run the project's cheap gate (the Task or `.claude/project_params.md` "Quality gate commands" names it): zero compiler warnings, zero lint issues.
+* Before every commit run the project's cheap gate (the Task or `.claude/project_params.md#quality-gate-commands` names it): zero compiler warnings, zero lint issues.
 * On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"`. Never suppress a warning to pass the gate.
 * No gate command exists for the content you touch and the Task names no oracle, or an oracle without its clean-success signature: STOP and ask; never invent a gate.
 * One logical change per commit. Re-entering a branch: merge the default branch into it first, then push.
 
+<!-- id: release-and-versioning -->
 ## Release and versioning
 * You have no `tag_create` or `mr_merge` tool. Stop at "the branch builds green at the target version" and report the proof the recipe in `project_patterns.md` demands.
 

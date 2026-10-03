@@ -79,7 +79,7 @@ once it fires.
 CI.** It is the one fact that tells a clean run (however many findings) apart from a broken one that
 happened to produce zero. The three cases below are scoped to `jetbrains/qodana-jvm-community:2026.2`:
 they were measured directly against that image during a dedicated set of runs, not reasoned about
-(`docs/decisions/qodana.md` records that filing project's own provenance for this observation — it is
+(the observation comes from that filing project's own runs — it is
 not a re-measurement performed for this document):
 
 * `0` — analysis completed; the `results` array, however long or short, reflects what was actually
@@ -91,11 +91,11 @@ not a re-measurement performed for this document):
 
 Substitute `<tag>` with **the same value your project has pinned in its own `.gitlab-ci.yml`**
 (the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same
-name — `stack/java/README.md`, "Parameterizing `java-qodana`") — since this layer no
+name — `stack/java/README.md#parameterizing-java-qodana`) — since this layer no
 longer pins a default centrally, there is no single tag this document can hardcode without going
 stale the same way the old one did. Community edition only, never `:latest`, same as the CI job. The
 inspection profile and the known-noise triage list are the consumer's own `qodana.yaml` at the
-repository root (`README.md`, "What stays project-specific") — nothing here or in the CI job hardcodes
+repository root (`README.md#what-stays-project-specific`) — nothing here or in the CI job hardcodes
 either of them. The baseline is different: it is NOT a `qodana.yaml` key (see "How to defer a finding"
 below) — pass `--baseline <path>` directly to this local invocation the same way `QODANA_BASELINE`
 threads it through the CI job, if you need to reproduce a deferral locally.
@@ -118,7 +118,7 @@ determines whether case 1 runs in your pipeline.)
 **How to defer a finding:** a Qodana finding that cannot be fixed in the current release is **not**
 merged past by overriding the red gate. Instead:
 
-1. File a `kind::bug` Task (workflow.md §7's existing path for findings discovered outside an active
+1. File a `kind::bug` Task (workflow.md#creating-work-items's existing path for findings discovered outside an active
    Task run) — assign it a milestone for a future release or leave it unscheduled for triage.
 2. Record that finding in a baseline via the `QODANA_BASELINE` CI variable that `ci/qodana.yml`'s
    `java-qodana` job threads to `qodana scan`'s own `--baseline <path>` CLI flag — set it (through the
@@ -132,12 +132,12 @@ merged past by overriding the red gate. Instead:
 config load: measured against `jetbrains/qodana-jvm-community:2026.2` — the pinned image family this
 layer supports — setting `baseline:` in `qodana.yaml` fails the run before a single inspection runs,
 with `Unexpected keys in qodana.yaml: [baseline]` — measured, not inferred from the schema
-(`docs/decisions/qodana.md` records this observation's own provenance). An earlier version of this
+An earlier version of this
 document told a consumer to record deferrals there; that guidance was wrong and is now withdrawn. **If your
 `qodana.yaml` still carries a `baseline:` key, remove it** — it does nothing but break the very next
 run at config load — and switch to `QODANA_BASELINE` above instead.
 
 When the deferred Task closes in a later release, remove it from the baseline (or `Qodana` will keep
-quiet about it forever). The baseline is load-bearing now, not optional — workflow.md §12's
+quiet about it forever). The baseline is load-bearing now, not optional — workflow.md#release-and-versioning's
 release-branch hardening exists exactly so a consumer can say "this finding will be fixed, but not
 today", records it, and the release still closes without dangling red-gate overrides.

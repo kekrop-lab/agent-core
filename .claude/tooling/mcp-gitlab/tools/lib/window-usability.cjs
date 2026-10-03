@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/window-usability.cjs — the ONE shared definition of whether a
  * `dispatches[]` entry's own `started`/`ended` window is a legitimate
@@ -146,4 +146,32 @@ function isUsableWindow(d) {
   return !isGuessedBoundEntry(d);
 }
 
-module.exports = { isUsableWindow };
+/**
+ * Why a CLOSED window must not be billed at its wall-clock span, or `null`
+ * when it may be (agent-core Task #674). A window closed LATE is closed at
+ * the instant something finally noticed, not when the work stopped — billing
+ * `ended - started` for it books the delay as work (measured at a consumer:
+ * 106553 s billed for under 30 minutes of work). Two markers say "this close
+ * was late": `closeDelayed` (the close was patched in late, any cause — a
+ * channel outage, an orchestrator delay, other) and `autoClosed` (a
+ * round-boundary or finalize-time close stamped by the server, not by the
+ * role finishing). No measured active-duration source exists to bill instead
+ * (decided on the Task: skip, never guess one), so both are skipped, with
+ * this reason recorded. Deliberately a SEPARATE predicate from
+ * `isUsableWindow`: that one answers "is the span measurable at all" for
+ * token-split bucketing and mining, where a late-closed window is still
+ * perfectly usable — only the BILLING readers ask this question.
+ */
+function lateCloseReason(d) {
+  if (d.ended == null) return null;
+  if (d.closeDelayed !== undefined && d.closeDelayed !== null) {
+    const cause = d.closeDelayed && typeof d.closeDelayed === 'object' ? d.closeDelayed.cause : undefined;
+    return `this window was marked closeDelayed${cause ? ` (cause: ${cause})` : ''} — its "ended" is when the close was finally recorded, not when the work stopped`;
+  }
+  if (d.autoClosed === true) {
+    return 'this window is autoClosed — its "ended" was stamped by the server at a round boundary or at finalize, not by the work stopping';
+  }
+  return null;
+}
+
+module.exports = { isUsableWindow, lateCloseReason };

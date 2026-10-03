@@ -43,6 +43,17 @@ question on its own:
   an invocation (the release plan's `adoption-notes` step and the `adoptionEntryText` parameter of `report_finalize` state the same
   requirement for the entry this field belongs to). An entry that says a new capability is available and
   stops there has not told the reader what to decide; it has only told them something happened.
+  **For a new opt-in layer the command is the sync with an explicit layer set**, never a hand-run
+  `bootstrap.sh`: `/sync-instructions --layers <current layers>,<new layer>` locally (or the same
+  argument on `/sync-instructions-turnkey`), or the `AGENT_CORE_LAYERS` variable set to that same full
+  set when pressing the CI sync button. The set is the consumer's FULL set plus the new layer (a set that
+  drops a layer is refused), and the layer and the project files it seeds then arrive in the same bump
+  commit as the tag. The `--layers` argument is read by the sync script the consumer already vendors,
+  so it takes effect only from the sync after the one that brought that script in: on the first sync to
+  the release that ships the argument it is silently ignored. The `AGENT_CORE_LAYERS` variable has no
+  such gap: the target tag's own `apply.sh` reads it, so a note for a layer shipped in that same release
+  (or earlier) says to use `AGENT_CORE_LAYERS=<full set>` on that first sync, and `--layers` from the
+  next one on.
 * **What happens if it is ignored** — load-bearing, never omitted. This is what separates "must act"
   from "safe to skip": for most items, ignoring it is completely safe and this line should say so
   plainly (e.g. "nothing changes; the previous behavior is preserved") — silence here would leave a

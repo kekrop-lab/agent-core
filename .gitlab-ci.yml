@@ -1149,6 +1149,25 @@ sync-instructions-layers-test:
   script:
     - bash tests/sync-instructions-layers.test.sh
 
+# sync-instructions-layer-argument-test (#763) — runs
+# tests/sync-instructions-layer-argument.test.sh: the explicit `--layers` /
+# AGENT_CORE_LAYERS set of tooling/sync-instructions.sh (adopt a layer in the
+# one sync commit, refuse a set that drops a layer, no argument unchanged),
+# against the real script and apply.sh in rehearsal mode with a stub
+# bootstrap.sh. Offline; needs bash and git (already on agent-core-ci:1).
+sync-instructions-layer-argument-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/sync-instructions-layer-argument.test.sh
+
 # restart-notice-test (#706) — runs tests/sync-restart-notice.test.sh: the
 # real tooling/apply.sh against scratch repos (bootstrap.sh stubbed) must print
 # the "restart the session" notice only when the sync changed the MCP server,
@@ -2489,6 +2508,41 @@ check-task-numbers-test:
   script:
     - sh tests/check-task-numbers.test.sh
 
+# check-references — fails when a reference in the instructions no longer
+# resolves: a <file>#<slug> anchor, a heading-name or section-number
+# reference, a repository path, a link. Runs the REAL
+# scripts/check-references.cjs over core/, stack/ and tooling/ markdown (plus the docs/ rule alone over their .cjs/.js/.sh/.yml files),
+# README.md and the project-owned .claude/ files (docs/ is not scanned); a
+# deliberate exception is a per-line `<!-- check-references: allow -->`
+# marker, never a central list.
+# Node built-ins only, no token, no network; seconds of wall time.
+check-references:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - node scripts/check-references.cjs
+
+# check-references-test — the table-driven oracle for scripts/check-references.cjs
+# (tests/check-references.test.sh), against SYNTHETIC fixtures under a scratch
+# dir, never this repository's own tree; same rationale as every sibling
+# `-test` job. It also injects a fault into a copy of the resolver and
+# demands the oracle see it.
+check-references-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/check-references.test.sh
+
 # gitignore-diagnostic-reports-test (Task #530) — runs the table-driven
 # oracle for this repository's own root `.gitignore` (tests/gitignore-
 # diagnostic-reports.test.sh), the `report.*.json` entry that keeps a Node.js
@@ -2552,6 +2606,27 @@ instructions-drift-test:
   script:
     - apk add --no-cache bash git coreutils >/dev/null
     - sh tests/instructions-drift.test.sh
+
+# publish-release-test (#757) — runs the offline oracle for scripts/publish-release.sh's git publish
+# step (tests/publish-release.test.sh): a local bare repo stands in for the public mirror (the
+# script's hard-coded URL is redirected with git's url.<base>.insteadOf) and a stub `curl` stops the
+# script right after the git step. Covers the first publish, the already-published no-op, the
+# partial-publish retry (master pushed, tag rejected -> the retry reuses the tip, no second commit),
+# and a mutation proof. Needs bash (the script and the test are bash) and git; no network, no token,
+# no real mirror.
+publish-release-test:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - apk add --no-cache bash git >/dev/null
+    - bash tests/publish-release.test.sh
 
 # agent-layers-sync-test (agent-core Task #652) — runs the table-driven
 # oracle for stack/java/tooling/agent-layers-sync.sh
@@ -2668,7 +2743,8 @@ bootstrap-modules-layer-test:
 # opt-in `stack/docs` layer vendors its files, wires its PostToolUse hook and its blocking
 # docs-facts-check job, seeds .claude/docs-facts.json once, and removes job and hook on deselect;
 # plus the job's own command red on an empty docs/ and green after init, and check-hooks-wired
-# over a stack-layer hook. `agent-core-ci:1` carries git/bash/node; no network.
+# over a stack-layer hook. `agent-core-ci:1` carries git/bash/node; coreutils is installed first
+# because the drift guard (B7) needs GNU `sha256sum --strict`, which the image's BusyBox lacks.
 bootstrap-docs-layer-test:
   stage: verify
   interruptible: true
@@ -2680,7 +2756,27 @@ bootstrap-docs-layer-test:
     paths:
       - tests/.markers/
   script:
+    - apk add --no-cache coreutils >/dev/null
     - bash tests/bootstrap-docs-layer.test.sh
+
+# drift-seeded-project-files-test (#762) — runs tests/drift-seeded-project-files.test.sh on every
+# merge-request pipeline: real `bootstrap.sh --tag HEAD` runs against scratch consumers (core,tooling;
+# each stack/<name>; all together) prove tooling/instructions-drift.sh classifies every project-owned
+# file bootstrap.sh seeds, derived from the run itself. `agent-core-ci:1` carries git/bash/node; coreutils is installed first
+# because the guard needs GNU `sha256sum --strict`, which the image's BusyBox lacks.
+drift-seeded-project-files-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - apk add --no-cache coreutils >/dev/null
+    - bash tests/drift-seeded-project-files.test.sh
 
 # agent-layers-ci-extends-test (agent-core Task #655, parent Issue #654) —
 # runs the structural oracle for stack/java/ci/agent-layers-sync.yml's own
@@ -2765,7 +2861,7 @@ after-command-hints-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.10.0). Anything written INSIDE this block is
+# layer (currently agent-core@v2.11.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

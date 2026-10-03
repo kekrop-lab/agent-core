@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tooling/check-hooks-wired.cjs — proves, from the two real artifacts a
  * live Claude Code session actually reads, that every hook path
@@ -175,6 +175,33 @@
  * DOES once loaded — only that the two trees it inspects agree with each
  * other on what exists and what is reachable.
  *
+ * A THIRD ANCHOR, FOR AN OPT-IN STACK LAYER THAT SHIPS A HOOK. A layer such as
+ * `stack/docs` vendors its hook under `.claude/stack/<layer>/tooling/hooks/`, never
+ * under `.claude/tooling/hooks/`, and its settings.json `command` names that path. Such a
+ * reference is recognised FIRST and removed from the command string before the two anchors
+ * above are matched, because its tail (`tooling/hooks/<x>`) would otherwise be misread as a
+ * SOURCE-anchor reference and flip the whole check into source-execution mode. Each layer
+ * directory under `--stack-dir` that holds a `tooling/hooks/` is checked in BOTH directions
+ * like any other anchor: a referenced file must exist there, and every file there must be
+ * wired (so a layer whose hook was vendored but never wired — or whose wiring was removed —
+ * fails loudly, exactly as an orphan under the main anchor does). A layer that ships no hook
+ * contributes nothing; with no `--stack-dir` on disk the check is unchanged.
+ *
+ * THE GITLAB FENCE HOOKS ARE WIRED CONDITIONALLY, SO "UNWIRED" IS NOT ALWAYS A FINDING (#744).
+ * `bootstrap.sh` vendors `gitlab-fence.cjs` and its file-tool sibling
+ * `gitlab-secrets-file-fence.cjs` into every consumer of the `tooling` layer, but wires them into
+ * `.claude/settings.json` ONLY when the project's own committed `.mcp.json` names exactly one
+ * determinable GitLab host (`field-notes.md` §11) — the fence arms only where its MCP replacement
+ * exists. A consumer with no such `.mcp.json` therefore has both files on disk and unwired BY DESIGN,
+ * and reporting them `orphan_on_disk` was a false finding. This tool applies the SAME arming
+ * predicate as `bootstrap.sh`: it `require()`s `gitlab-host-discovery.cjs` from its own tooling tree
+ * (`hooks/` beside this script — vendored for a consumer, source here) and asks `discoverGitlabHostResult(<project dir>).known` — the very
+ * function (and the very bytes) the fence and bootstrap use, never a second copy of the rule. NOT
+ * armed → the two fence files (and whatever they `require()`) are exempt from the orphan direction;
+ * armed → an unwired fence file is still an `orphan_on_disk` failure, exactly as before. A
+ * `missing_on_disk` finding is never exempted, and a discovery module that cannot be loaded or
+ * throws falls toward "armed" (no exemption) — the loud direction.
+ *
  * Usage:
  *   node tooling/check-hooks-wired.cjs
  *     [--settings <path>]          default: .claude/settings.json under cwd
@@ -182,6 +209,12 @@
  *                                  (the VENDORED anchor)
  *     [--source-hooks-dir <path>]  default: tooling/hooks under cwd (the
  *                                  SOURCE anchor, #392)
+ *     [--project-dir <path>]       default: cwd — the repository whose committed
+ *                                  .mcp.json decides whether the GitLab fence
+ *                                  hooks are armed (#744)
+ *     [--stack-dir <path>]         default: the `stack` directory beside the
+ *                                  settings file (.claude/stack) — the opt-in
+ *                                  stack layers' vendored trees
  *   Run from the repository root with no flags for the real check. The
  *   flags exist so a table-driven oracle can drive the SAME code path
  *   against synthetic fixtures instead of this repository's real tree.
@@ -256,6 +289,8 @@ function extractCommandStrings(node, out) {
 // substring is never independently re-matched a second time, since the
 // global regex's lastIndex has already advanced past the whole first match.
 const HOOK_REF_RE = /(\.claude\/)?tooling\/hooks\/([^"'\s]+)/g;
+// The stack-layer anchor: `.claude/stack/<layer>/tooling/hooks/<path>` (layer = one path segment).
+const STACK_HOOK_REF_RE = /\.claude\/stack\/([^/"'\s]+)\/tooling\/hooks\/([^"'\s]+)/g;
 
 /**
  * Given the array of raw "command" strings, returns the sorted, deduped sets
@@ -266,14 +301,27 @@ const HOOK_REF_RE = /(\.claude\/)?tooling\/hooks\/([^"'\s]+)/g;
 function extractHookRefs(commandStrings) {
   const vendored = new Set();
   const source = new Set();
-  for (const cmd of commandStrings) {
+  const stack = {};
+  for (const raw of commandStrings) {
+    // Stack-layer references first, and blanked out, so their `tooling/hooks/` tail is never
+    // re-read as a source-anchor reference below.
+    STACK_HOOK_REF_RE.lastIndex = 0;
+    let sm;
+    while ((sm = STACK_HOOK_REF_RE.exec(raw)) !== null) {
+      if (!stack[sm[1]]) stack[sm[1]] = new Set();
+      stack[sm[1]].add(sm[2]);
+    }
+    STACK_HOOK_REF_RE.lastIndex = 0;
+    const cmd = raw.replace(STACK_HOOK_REF_RE, ' ');
     HOOK_REF_RE.lastIndex = 0;
     let m;
     while ((m = HOOK_REF_RE.exec(cmd)) !== null) {
       (m[1] ? vendored : source).add(m[2]);
     }
   }
-  return { vendored: Array.from(vendored).sort(), source: Array.from(source).sort() };
+  const stackOut = {};
+  for (const layer of Object.keys(stack).sort()) stackOut[layer] = Array.from(stack[layer]).sort();
+  return { vendored: Array.from(vendored).sort(), source: Array.from(source).sort(), stack: stackOut };
 }
 
 const REQUIRE_RE = /require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g;
@@ -306,7 +354,7 @@ function extractRequireEdges(content) {
  * require edges (extractRequireEdges's own output, keyed by the file it
  * came from).
  */
-function checkHooksWired(hookRefs, diskFiles, requireGraph) {
+function checkHooksWired(hookRefs, diskFiles, requireGraph, extraRoots) {
   const diskSet = new Set(diskFiles);
   const findings = [];
 
@@ -320,7 +368,9 @@ function checkHooksWired(hookRefs, diskFiles, requireGraph) {
   // hook, walking the require graph. A file never reached this way — not
   // directly referenced, and not require()d by anything that is, even
   // transitively — is an orphan: nothing wired ever loads it.
-  const reachable = new Set(hookRefs.filter((r) => diskSet.has(r)));
+  // extraRoots (#744): files deliberately unwired in this project (the GitLab fence hooks when no
+  // host is configured) — treated as reachable, together with whatever they require().
+  const reachable = new Set(hookRefs.concat(extraRoots || []).filter((r) => diskSet.has(r)));
   const queue = Array.from(reachable);
   while (queue.length > 0) {
     const current = queue.shift();
@@ -395,14 +445,47 @@ function buildRequireGraph(hooksDirPath, diskFiles) {
  * tool always ran, applied once per ACTIVE anchor (see main() below for
  * which anchor(s) are active and why).
  */
-function runDirectionCheck(hookRefs, hooksDirPath, settingsPath) {
+function runDirectionCheck(hookRefs, hooksDirPath, settingsPath, extraRoots) {
   const diskFiles = readHooksDir(hooksDirPath);
   const requireGraph = buildRequireGraph(hooksDirPath, diskFiles);
-  const { findings } = checkHooksWired(hookRefs, diskFiles, requireGraph);
+  const { findings } = checkHooksWired(hookRefs, diskFiles, requireGraph, extraRoots);
   return {
     diskFileCount: diskFiles.length,
     formatted: findings.map((f) => formatFinding(f, settingsPath, hooksDirPath)),
   };
+}
+
+// The two hooks bootstrap.sh wires only when the project's committed .mcp.json names a host (#744).
+const GITLAB_FENCE_HOOKS = ['gitlab-fence.cjs', 'gitlab-secrets-file-fence.cjs'];
+
+/**
+ * Returns the fence hook basenames that are legitimately unwired in this project: both of them when
+ * the project has no determinable GitLab host, none when it has one (or when that cannot be told).
+ * Uses gitlab-host-discovery.cjs from this script's OWN tooling tree (`hooks/` beside it) — the same
+ * function bootstrap.sh's mcpJsonCommitted() calls, so the arming rule has exactly one definition. The
+ * path is a `path.join(__dirname, ...)` literal on purpose: the script-api drift scanner follows only
+ * that shape, never a path computed from a flag. A consumer runs the vendored copy of this script, so
+ * the module is the vendored one; this repository runs it from source, so it is the source one.
+ */
+function unwiredFenceExemptions(projectDir) {
+  try {
+    const { discoverGitlabHostResult } = require(path.join(__dirname, 'hooks', 'gitlab-host-discovery.cjs'));
+    return discoverGitlabHostResult(projectDir).known === true ? [] : GITLAB_FENCE_HOOKS;
+  } catch (e) {
+    return [];
+  }
+}
+
+// Names of the layer directories under stackDirPath that hold a tooling/hooks/ directory.
+function layersWithHooks(stackDirPath) {
+  if (!fs.existsSync(stackDirPath) || !fs.statSync(stackDirPath).isDirectory()) return [];
+  return fs
+    .readdirSync(stackDirPath)
+    .filter((name) => {
+      const d = path.join(stackDirPath, name, 'tooling', 'hooks');
+      return fs.existsSync(d) && fs.statSync(d).isDirectory();
+    })
+    .sort();
 }
 
 function main() {
@@ -412,6 +495,8 @@ function main() {
   let settingsPath = path.join(process.cwd(), '.claude', 'settings.json');
   let vendoredHooksDirPath = path.join(process.cwd(), '.claude', 'tooling', 'hooks');
   let sourceHooksDirPath = path.join(process.cwd(), 'tooling', 'hooks');
+  let stackDirPath = null;
+  let projectDirPath = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--settings') {
@@ -420,15 +505,20 @@ function main() {
       vendoredHooksDirPath = argv[++i];
     } else if (argv[i] === '--source-hooks-dir') {
       sourceHooksDirPath = argv[++i];
+    } else if (argv[i] === '--project-dir') {
+      projectDirPath = argv[++i];
+    } else if (argv[i] === '--stack-dir') {
+      stackDirPath = argv[++i];
     } else {
       process.stderr.write(`ERROR: unrecognized argument: ${argv[i]}\n`);
       usage();
     }
   }
 
+  if (stackDirPath === null) stackDirPath = path.join(path.dirname(settingsPath), 'stack');
   const settings = readSettings(settingsPath);
   const commandStrings = extractCommandStrings(settings, []);
-  const { vendored: vendoredRefs, source: sourceRefs } = extractHookRefs(commandStrings);
+  const { vendored: vendoredRefs, source: sourceRefs, stack: stackRefs } = extractHookRefs(commandStrings);
 
   const okLines = [];
   const foundLines = [];
@@ -441,7 +531,12 @@ function main() {
     // it is expected to sit fully unreferenced by design — but a LEFTOVER
     // vendored-anchor reference (a partial-migration mistake) is still
     // checked for existence, never silently dropped.
-    const sourceResult = runDirectionCheck(sourceRefs, sourceHooksDirPath, settingsPath);
+    const sourceResult = runDirectionCheck(
+      sourceRefs,
+      sourceHooksDirPath,
+      settingsPath,
+      unwiredFenceExemptions(projectDirPath),
+    );
     foundLines.push(...sourceResult.formatted);
     if (sourceResult.formatted.length === 0) {
       okLines.push(
@@ -470,12 +565,37 @@ function main() {
     // repository itself before #392: unchanged behaviour, including the
     // catastrophic-total-loss guarantee (zero refs of either anchor still
     // runs this branch and still orphan-checks the vendored tree in full).
-    const vendoredResult = runDirectionCheck(vendoredRefs, vendoredHooksDirPath, settingsPath);
+    const vendoredResult = runDirectionCheck(
+      vendoredRefs,
+      vendoredHooksDirPath,
+      settingsPath,
+      unwiredFenceExemptions(projectDirPath),
+    );
     foundLines.push(...vendoredResult.formatted);
     if (vendoredResult.formatted.length === 0) {
       okLines.push(
         `OK: ${vendoredRefs.length} hook path(s) referenced in ${settingsPath} each exist under ${vendoredHooksDirPath}, ` +
           `${vendoredResult.diskFileCount} file(s) on disk each reachable from one of them\n`,
+      );
+    }
+  }
+
+  // Stack-layer hooks (see header, "A THIRD ANCHOR"): every layer that either vendors a hook
+  // directory or is referenced by a command is checked in both directions.
+  const stackLayers = Array.from(new Set([...layersWithHooks(stackDirPath), ...Object.keys(stackRefs)])).sort();
+  for (const layer of stackLayers) {
+    const dir = path.join(stackDirPath, layer, 'tooling', 'hooks');
+    const refs = stackRefs[layer] || [];
+    if (!fs.existsSync(dir)) {
+      for (const ref of refs) foundLines.push(formatFinding({ kind: 'missing_on_disk', file: ref }, settingsPath, dir));
+      continue;
+    }
+    const res = runDirectionCheck(refs, dir, settingsPath);
+    foundLines.push(...res.formatted);
+    if (res.formatted.length === 0) {
+      okLines.push(
+        `OK: ${refs.length} stack-layer hook path(s) for ${layer} referenced in ${settingsPath} each exist under ${dir}, ` +
+          `${res.diskFileCount} file(s) on disk each reachable from one of them\n`,
       );
     }
   }

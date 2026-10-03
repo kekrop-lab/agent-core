@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
  * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate
@@ -89,23 +89,21 @@ function toLegEntry(leg, result) {
 module.exports = {
   name: 'mr_merge_checks',
   description:
-    'A READ-ONLY DRY RUN of the mr_merge gate: evaluates every leg mr_merge evaluates (the SAME shared ' +
-    'evaluator, tools/lib/merge-gate.cjs — never a second, independently-written copy) and reports pass / fail / ' +
-    'not-applicable for EACH ONE, rather than refusing on the first failure. Merges nothing, un-drafts nothing, ' +
-    'adds no label, plays no CI job, posts no MR thread — a still-unplayed declared barrier job is reported as ' +
-    'such, never played; NEVER WAITS on a running/delayed head pipeline either (agent-core Task #634\'s own §5), ' +
-    'though it does make one extra, non-mutating read to name the blocking job(s) when the head pipeline itself ' +
-    'sits in GitLab\'s "manual"/"blocked" status (agent-core Task #638) — reported "fail" with rule ' +
-    '"pipeline-awaiting-action", the same distinct rule mr_merge itself refuses on. Legs covered: MR state/draft, head pipeline status, the declared-barrier-jobs leg (#624, ' +
-    'when this project\'s config declares one), approval (review::approved / review::not-applicable) and ' +
-    'qa::passed (when requireQaPassed:true) — both under rule "approval", matching mr_merge\'s own combined check ' +
-    '— the review::not-applicable diff check, unresolved-thread count (COUNTED, never ' +
-    'blocking_discussions_resolved), and closing keywords in the MR title/description and every commit in the ' +
-    'range. Also folds in GitLab\'s OWN mergeability-check list (GraphQL MergeRequest.mergeabilityChecks, ' +
-    'UPPER_SNAKE_CASE identifiers, statuses SUCCESS/CHECKING/FAILED/INACTIVE/WARNING) as its own separate, ' +
-    'clearly-labelled "host" section, rendered verbatim — a second, independent authority, never merged into this ' +
-    'tool\'s own "legs" list. A leg that does not apply to this MR/project (no barrier declared, a re-vendor MR\'s ' +
-    'approval leg, requireQaPassed:false) is reported "not-applicable", never "pass".',
+    'A read-only dry run of the mr_merge gate. Call with mrIid and requireQaPassed (whether the project\'s ' +
+    'route includes a QA pass; required, never assumed, exactly as for mr_merge). It evaluates every leg ' +
+    'mr_merge evaluates and reports pass / fail / not-applicable for EACH, instead of refusing on the first ' +
+    'failure. It merges nothing, un-drafts nothing, adds no label, plays no CI job, posts no MR thread, and ' +
+    'never waits on a running pipeline. ' +
+    'Legs: MR state/draft; head pipeline status (a manual/blocked pipeline is a fail with rule ' +
+    '"pipeline-awaiting-action" naming the blocking jobs); branch currency; declared barrier jobs (reported, ' +
+    'never played); approval (review::approved / review::not-applicable, and qa::passed when requireQaPassed), ' +
+    'both under rule "approval"; the review::not-applicable diff check; unresolved-thread count; closing ' +
+    'keywords in the MR title/description and every commit in the range; executed test count (rule ' +
+    '"test-count": fewer tests than the target branch\'s latest successful pipeline, with no ' +
+    '"Tests-removed: <reason>" line in the MR description, is a fail; both counts are stated when measured). ' +
+    'A leg that does not apply (no barrier declared, a re-vendor MR\'s approval leg, requireQaPassed false, ' +
+    'a test count that is not measurable) is "not-applicable", never "pass", and never blocks. GitLab\'s own ' +
+    'mergeability checks come back verbatim in a separate "host" section, independent of "legs".',
   inputSchema: {
     type: 'object',
     properties: {
@@ -154,6 +152,21 @@ module.exports = {
         : pipelineExistsResult;
       legs.push(toLegEntry('pipeline', pipelineLegResult));
 
+      // ---- leg: source branch carries the target's current tip (#693) —
+      // read-only (two GETs) ------------------------------------------------
+      legs.push(toLegEntry('branch-currency', await mergeGate.evaluateBranchCurrencyLeg({
+        client, projectId, mr, mrIid: a.mrIid,
+      })));
+
+      // ---- legs: doc-first (stack/docs layer, Task #749) — read-only, all
+      // not-applicable unless .claude/docs-facts.json exists at the MR head ----
+      const docFirstConfig = ctxLib.getProjectConfig();
+      const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
+        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
+        techWriterEmail: docFirstConfig.roles && docFirstConfig.roles['tech-writer'] && docFirstConfig.roles['tech-writer'].email,
+      });
+      for (const docFirstLeg of docFirstLegs) legs.push(toLegEntry(docFirstLeg.leg, docFirstLeg.result));
+
       // ---- leg: declared barrier jobs (#624) — dryRun:true, see this
       // module's own header ------------------------------------------------
       const barrierConfig = ctxLib.getProjectConfig().barrier;
@@ -162,6 +175,13 @@ module.exports = {
         client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: true,
       });
       legs.push(toLegEntry('barrier', barrierResult));
+
+      // ---- leg: executed test count vs. the target branch (#662) — read-
+      // only (GETs only); a head pipeline not yet green is "not measurable",
+      // never compared, since its report is not final -----------------------
+      legs.push(toLegEntry('test-count', await mergeGate.evaluateTestCountLeg({
+        client, projectId, mr, pipeline, mrIid: a.mrIid,
+      })));
 
       // ---- leg: approval label(s) — review::approved/review::not-applicable
       // plus qa::passed when requireQaPassed, both under rule "approval",

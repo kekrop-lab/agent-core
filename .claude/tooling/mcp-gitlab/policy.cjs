@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -56,6 +56,12 @@
  *       Reads a rendered description text (stdin, or <file>) and prints the
  *       parsed parts as JSON — a read never returns markdown, only parts.
  *   node tooling/mcp-gitlab/policy.cjs tag-name <value>
+ *   node tooling/mcp-gitlab/policy.cjs tag-kind <value> [namingJson]
+ *       Final-or-pre-release tag classifier tag_create calls (#721): accepts
+ *       a final vX.Y.Z or a release-candidate name (default
+ *       `^v\d+\.\d+\.\d+-rc\.[1-9]\d*$`, or the regex source in
+ *       [namingJson]'s own `naming["pre-release-tag"]`) and reports which
+ *       kind matched. release_create keeps using `tag-name` (final only).
  *   node tooling/mcp-gitlab/policy.cjs task-branch <value>
  *   node tooling/mcp-gitlab/policy.cjs release-branch <value>
  *   node tooling/mcp-gitlab/policy.cjs revendor-branch <value>
@@ -118,18 +124,15 @@
  *     comments below for why they differ in shape (Task can be closed by
  *     removing its status label with no replacement; Issue's terminal
  *     state, `issue::resolved`, is a label that is REACHED and kept, never
- *     removed). Both graphs are the SAME tables workflow.md documents:
- *     TASK_GRAPH's — §3's "Allowed transitions" — and ISSUE_GRAPH's — §2's
- *     "Issue status lifecycle" (#265) — this module implements each, it does
- *     not redefine either.
+ *     removed). Both graphs are the source of the status tables (workflow.md
+ *     §3 and §2 no longer restate them —
+ *     `status_transition` names the legal moves on refusal).
  *   - TASK_GRAPH's non-park transitions are bound to
  *     tooling/check-status-transitions.cjs's own ALLOWED_TRANSITIONS table
  *     by `require`, never hand-copied (#249's own Task text) — the two
  *     modules read the SAME object, so a future edit to the table cannot
  *     make them disagree silently. ISSUE_GRAPH has no analogous checker
- *     module to require — workflow.md §2's table is transcribed here by
- *     hand, kept in sync only by an editor of either file re-reading the
- *     other, exactly like PROJECT_CONFIG_SCHEMA's own drift note below.
+ *     module to require — it is declared here and nowhere else.
  *   - `depends-on` is serialized as a fenced code block whose INFO STRING
  *     (the text right after the opening ``` fence) carries the schema tag
  *     `kekrop-depends-on/1`, and whose body is a single-line compact JSON
@@ -201,12 +204,15 @@
 const fs = require('fs');
 const path = require('path');
 
-// The SAME table core/workflow.md §3 documents and
-// tooling/check-status-transitions.cjs (#233) already implements — bound by
+// The table tooling/check-status-transitions.cjs (#233) already implements — bound by
 // `require`, never hand-copied (see header comment above).
 const { ALLOWED_TRANSITIONS: TASK_TRANSITIONS } = require(
   path.join(__dirname, '..', 'check-status-transitions.cjs'),
 );
+
+// The release_plan step list and the validation of the "releasePlan" config block (agent-core Task #705).
+// Pure data/validation, deliberately free of any policy.cjs import, so this require cannot become a cycle.
+const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cjs');
 
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — every validator below returns one of these
@@ -328,11 +334,10 @@ const TASK_GRAPH = {
   removalTerminal: true, // closing removes the label, adds nothing
 };
 
-// Issue: workflow.md §2's "Issue status lifecycle" (#265) documents this
-// table explicitly — entry state, allowed transitions, terminal handling —
-// the same way §3 documents TASK_GRAPH's. This is that SAME table, kept in
-// sync by hand (see the file header's Design notes bullet on why ISSUE_GRAPH
-// has no `require`-bound checker module the way TASK_GRAPH does): a linear
+// Issue: the table — entry state, allowed transitions, terminal handling —
+// is declared here and nowhere else (workflow.md no longer
+// restates it; see the file header's Design notes bullet on why
+// ISSUE_GRAPH has no `require`-bound checker module the way TASK_GRAPH does): a linear
 // backlog -> planned -> resolved route (each stage may also skip straight to
 // resolved, since nothing says planning is mandatory), entering at
 // `issue::backlog` and terminating by REACHING `issue::resolved` — kept on
@@ -1004,6 +1009,66 @@ function validateTagName(value, pattern) {
   return validateAgainstPattern('tag-name', value, pattern || DEFAULT_TAG_PATTERN);
 }
 
+// #721: release-candidate tags (vX.Y.Z-rc.N) for test-stand deliveries. N is
+// an integer from 1 (no rc.0, no leading zeros), lower-case "rc" only — an
+// ambiguous spelling would let a mistyped name start a pipeline.
+const DEFAULT_PRERELEASE_TAG_PATTERN = /^v\d+\.\d+\.\d+-rc\.[1-9]\d*$/;
+
+/**
+ * compilePreReleaseTagPattern — resolves the pre-release tag pattern: this
+ * project's `naming["pre-release-tag"]` (one regex-source string) when
+ * declared, else DEFAULT_PRERELEASE_TAG_PATTERN. A declared value that is not
+ * a non-empty string or not a usable RegExp source is a refusal, never
+ * silently ignored — a typo must not quietly fall back to the default and
+ * hide that the project's own pattern is not in force.
+ */
+function compilePreReleaseTagPattern(naming) {
+  const raw = naming && naming['pre-release-tag'];
+  if (raw === undefined || raw === null) {
+    return ok('pre-release-tag-pattern', { pattern: DEFAULT_PRERELEASE_TAG_PATTERN, source: 'default' });
+  }
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return refuse('pre-release-tag-pattern', '"naming[\\"pre-release-tag\\"]", when present, must be a non-empty regex-source string', {
+      value: raw,
+    });
+  }
+  try {
+    return ok('pre-release-tag-pattern', { pattern: new RegExp(raw), source: 'project' });
+  } catch (e) {
+    return refuse('pre-release-tag-pattern', `"naming[\\"pre-release-tag\\"]" is not a valid regex source: ${e.message}`, {
+      value: raw,
+    });
+  }
+}
+
+/**
+ * validateTagKind — accepts a tag name that is EITHER a final release
+ * (DEFAULT_TAG_PATTERN) OR a pre-release (see above), reporting which as
+ * `kind` ("release" | "pre-release"). Final is tried first, so a project
+ * override can never reclassify a final tag as a pre-release. Used by
+ * tag_create only; release_create stays final-only via validateTagName.
+ */
+function validateTagKind(value, naming) {
+  const compiled = compilePreReleaseTagPattern(naming);
+  if (!compiled.ok) {
+    return refuse('tag-name', compiled.reason, { value });
+  }
+  const pre = compiled.pattern;
+  if (typeof value === 'string') {
+    if (DEFAULT_TAG_PATTERN.test(value)) {
+      return ok('tag-name', { value, kind: 'release', pattern: DEFAULT_TAG_PATTERN.source });
+    }
+    if (pre.test(value)) {
+      return ok('tag-name', { value, kind: 'pre-release', pattern: pre.source });
+    }
+  }
+  return refuse(
+    'tag-name',
+    `"${value}" matches neither the final release pattern ${DEFAULT_TAG_PATTERN} nor the pre-release pattern ${pre}`,
+    { value, tried: [DEFAULT_TAG_PATTERN.source, pre.source] },
+  );
+}
+
 function validateTaskBranch(value, pattern) {
   return validateAgainstPattern('task-branch', value, pattern || DEFAULT_TASK_BRANCH_PATTERN);
 }
@@ -1127,6 +1192,18 @@ function validateProjectConfig(config) {
   if (!config.roles || typeof config.roles !== 'object') {
     return refuse('project-config', '"roles" is required and must be an object (role -> {username, patFile})', {});
   }
+  // Task #749: each role entry may carry an OPTIONAL "email", the commit
+  // identity recorded for that role in project_params.md. The doc-first merge
+  // gate reads roles["tech-writer"].email to check who authored a fact-file
+  // commit; a present-but-malformed value is refused here rather than
+  // silently never matching at merge time.
+  for (const [roleKey, roleEntry] of Object.entries(config.roles)) {
+    if (roleEntry && typeof roleEntry === 'object' && roleEntry.email !== undefined && roleEntry.email !== null) {
+      if (typeof roleEntry.email !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(roleEntry.email)) {
+        return refuse('project-config', `"roles.${roleKey}.email", when present, must be an email address string`, { role: roleKey, value: roleEntry.email });
+      }
+    }
+  }
   // #579: "naming" itself is OPTIONAL, not merely its "extra-branches" key —
   // the template (core/templates/mcp-gitlab-config.json) and
   // validateBranchName's own runtime tolerance both already promised this;
@@ -1168,6 +1245,15 @@ function validateProjectConfig(config) {
       }
     }
   }
+  // #721: "naming[\"pre-release-tag\"]" is OPTIONAL — one regex-source string
+  // overriding the default release-candidate pattern; checked by the same
+  // helper tag_create consults at runtime, so config load and use agree.
+  if (config.naming && typeof config.naming === 'object') {
+    const pre = compilePreReleaseTagPattern(config.naming);
+    if (!pre.ok) {
+      return refuse('project-config', pre.reason, {});
+    }
+  }
   // agent-core Task #624 (child of Issue #620): "barrier" is OPTIONAL,
   // exactly like "naming" above — a project that declares no CI-job merge
   // barrier behaves identically whether the key is absent, null, {}, or
@@ -1201,7 +1287,134 @@ function validateProjectConfig(config) {
       }
     }
   }
+  // #688: "workItems" is OPTIONAL, exactly like "naming"/"barrier" — absent,
+  // null and {} all mean "declares nothing" (milestones not required, the
+  // default completion headings). work_item_create/work_item_update read it
+  // through tools/lib/work-item-checks.cjs's resolveSettings.
+  if (config.workItems !== undefined && config.workItems !== null) {
+    const wiCfg = config.workItems;
+    if (typeof wiCfg !== 'object' || Array.isArray(wiCfg)) {
+      return refuse('project-config', '"workItems", when present, must be an object', {});
+    }
+    if (wiCfg.usesMilestones !== undefined && wiCfg.usesMilestones !== null && typeof wiCfg.usesMilestones !== 'boolean') {
+      return refuse('project-config', '"workItems.usesMilestones", when present, must be a boolean', {
+        value: wiCfg.usesMilestones,
+      });
+    }
+    if (wiCfg.completionHeadings !== undefined && wiCfg.completionHeadings !== null) {
+      const headings = wiCfg.completionHeadings;
+      if (!Array.isArray(headings) || headings.length === 0) {
+        return refuse(
+          'project-config',
+          '"workItems.completionHeadings", when present, must be a non-empty array of heading strings',
+          {},
+        );
+      }
+      const seenHeadings = new Set();
+      for (let i = 0; i < headings.length; i += 1) {
+        const heading = headings[i];
+        if (typeof heading !== 'string' || heading.trim() === '' || /[\r\n]/.test(heading)) {
+          return refuse(
+            'project-config',
+            `"workItems.completionHeadings[${i}]" must be a non-empty single-line string`,
+            { index: i, value: heading },
+          );
+        }
+        const key = heading.trim().toLowerCase();
+        if (seenHeadings.has(key)) {
+          return refuse('project-config', `"workItems.completionHeadings" carries a duplicate heading: ${JSON.stringify(heading)}`, {
+            value: heading,
+          });
+        }
+        seenHeadings.add(key);
+      }
+    }
+  }
+  // #684: "noModules" is OPTIONAL — a project with no module map declares
+  // `"noModules": true`, and label_create then refuses a module::* name.
+  // Absent, null and false all mean "not declared" (module::* allowed).
+  if (config.noModules !== undefined && config.noModules !== null && typeof config.noModules !== 'boolean') {
+    return refuse('project-config', '"noModules", when present, must be a boolean', { value: config.noModules });
+  }
+  // agent-core Task #702: the three OPTIONAL close-time blocks the report/close tools read
+  // (tools/lib/close-config.cjs owns their meaning; this validator only guarantees a malformed value is
+  // refused at startup rather than surfacing as a confusing refusal on the first close). Each is absent,
+  // null, or an object, exactly like "naming"/"barrier" above; unknown keys inside (e.g. "_comment") are
+  // tolerated, never interpreted.
+  const closeConfigCheck = validateCloseConfigBlocks(config);
+  if (!closeConfigCheck.ok) return closeConfigCheck;
+  // agent-core Task #705: the OPTIONAL "releasePlan" block release_plan reads (its step list, and a project's
+  // added/removed/reordered steps) — tools/lib/release-plan-steps.cjs owns its meaning and its validation.
+  const releasePlanReason = validateReleasePlanConfig(config.releasePlan);
+  if (releasePlanReason !== null) return refuse('project-config', releasePlanReason, {});
   return ok('project-config', { config });
+}
+
+// A positive integer cap, the shape both "reworkCap.review" and "reworkCap.qa" take.
+function isPositiveInteger(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+function validateCloseConfigBlocks(config) {
+  if (config.reworkCap !== undefined && config.reworkCap !== null) {
+    if (typeof config.reworkCap !== 'object' || Array.isArray(config.reworkCap)) {
+      return refuse('project-config', '"reworkCap", when present, must be an object ({ "review": <n>, "qa": <n> })', {});
+    }
+    for (const loop of ['review', 'qa']) {
+      const v = config.reworkCap[loop];
+      if (v !== undefined && v !== null && !isPositiveInteger(v)) {
+        return refuse('project-config', `"reworkCap.${loop}", when present, must be a positive integer`, { value: v });
+      }
+    }
+  }
+  if (config.testsAdded !== undefined && config.testsAdded !== null) {
+    const rule = config.testsAdded;
+    if (typeof rule !== 'object' || Array.isArray(rule)) {
+      return refuse('project-config', '"testsAdded", when present, must be an object ({ "fixed": <n> } or { "pattern": "<regex>" })', {});
+    }
+    const hasFixed = rule.fixed !== undefined && rule.fixed !== null;
+    const hasPattern = rule.pattern !== undefined && rule.pattern !== null;
+    if (hasFixed && hasPattern) {
+      return refuse('project-config', '"testsAdded" declares both "fixed" and "pattern" — name exactly one rule', {});
+    }
+    if (hasFixed && !(Number.isInteger(rule.fixed) && rule.fixed >= 0)) {
+      return refuse('project-config', '"testsAdded.fixed", when present, must be a non-negative integer', { value: rule.fixed });
+    }
+    if (hasPattern) {
+      for (const key of ['pattern', 'paths']) {
+        if (rule[key] === undefined || rule[key] === null) continue;
+        if (typeof rule[key] !== 'string' || rule[key].trim() === '') {
+          return refuse('project-config', `"testsAdded.${key}", when present, must be a non-empty regex source string`, { value: rule[key] });
+        }
+        try {
+          // eslint-disable-next-line no-new -- validity check only, the RegExp itself is discarded
+          new RegExp(rule[key]);
+        } catch (e) {
+          return refuse('project-config', `"testsAdded.${key}" is not a valid regex source: ${e.message}`, { value: rule[key] });
+        }
+      }
+    } else if (rule.paths !== undefined && rule.paths !== null) {
+      return refuse('project-config', '"testsAdded.paths" only narrows a "pattern" rule — declare "pattern" or drop "paths"', {});
+    }
+  }
+  if (config.closeSteps !== undefined && config.closeSteps !== null) {
+    if (typeof config.closeSteps !== 'object' || Array.isArray(config.closeSteps)) {
+      return refuse('project-config', '"closeSteps", when present, must be an object ({ "afterFinalize": [...], "afterClose": [...] })', {});
+    }
+    for (const stage of ['afterFinalize', 'afterClose']) {
+      const steps = config.closeSteps[stage];
+      if (steps === undefined || steps === null) continue;
+      if (!Array.isArray(steps)) {
+        return refuse('project-config', `"closeSteps.${stage}", when present, must be an array of step strings`, {});
+      }
+      for (let i = 0; i < steps.length; i += 1) {
+        if (typeof steps[i] !== 'string' || steps[i].trim() === '') {
+          return refuse('project-config', `"closeSteps.${stage}[${i}]" must be a non-empty string`, { index: i, value: steps[i] });
+        }
+      }
+    }
+  }
+  return ok('project-config', {});
 }
 
 function loadProjectConfig(filePath) {
@@ -1259,7 +1472,7 @@ const FULL_ACCESS_ROLES = ['architect'];
 // #254 adds report_get and comments_list: a role reading its own Task's
 // execution report or its comment thread — including a parked question
 // addressed to it — is reading tracker data it can already see, and needs
-// to. This is the Architect's own routing decision, per core/task-close.md
+// to. This is the Architect's own routing decision, per docs/task-report.md
 // and workflow.md §3/§11 — see the ARCHITECT_ONLY_TOOLS comment below for
 // the opposite routing of #254's seven WRITE tools.
 // #252 adds work_item_get, work_item_children and work_item_list: reading a
@@ -1385,7 +1598,7 @@ const ARCHITECT_ONLY_TOOLS = [
   // from this documented inventory until now.
   'label_create',
   'labels_ensure',
-  // #254's seven execution-report/park/comment WRITE tools: core/task-close.md
+  // #254's seven execution-report/park/comment WRITE tools: docs/task-report.md
   // is explicit that the `dispatches` list is "recorded live ... known only
   // to the orchestrating Architect", and workflow.md §11 is explicit that an
   // execution role hitting an ambiguity stops, signals `handoff::question`
@@ -1486,7 +1699,7 @@ const ARCHITECT_ONLY_TOOLS = [
   // status_transition/handoff_accept above (workflow.md §3) — the same
   // Architect-exclusive authority, not the handoff::done carve-out.
   // Extended to Issue (Architect scope decision, #270 rework r1, per
-  // task-close.md's "Parent-Issue Closure Sweep"): closing/reopening an
+  // the former close procedure's "Parent-Issue Closure Sweep"): closing/reopening an
   // Issue mutates issue::resolved the same Architect-exclusive way, even
   // though the label mechanics differ from Task's (added-and-kept, never
   // removed — see item-close.cjs/item-reopen.cjs's own headers). #270's
@@ -1562,7 +1775,7 @@ const ARCHITECT_ONLY_TOOLS = [
   // branch settings (merge_method, squash_option,
   // remove_source_branch_after_merge, only_allow_merge_if_pipeline_succeeds,
   // only_allow_merge_if_all_discussions_are_resolved, default_branch) — the
-  // re-check core/workflow.md §12 step 2 needs against project_params.md at
+  // re-check the release plan's merge-gate-settings step needs against project_params.md at
   // every release cut, which is the Architect's own checklist step. No
   // non-Architect role's ROLE_TOOL_MATRIX entry names it and it is absent
   // from READ_TOOLS, on purpose: unlike the other read-only tools in that
@@ -1603,6 +1816,23 @@ const ARCHITECT_ONLY_TOOLS = [
   // (Issue #644's own framing). No non-Architect role's ROLE_TOOL_MATRIX
   // entry names it, and it is absent from READ_TOOLS (it is a write).
   'protected_branch_protect',
+  // Task #675's time_tracking_get / time_tracking_correct (child of Issue #671):
+  // read a Task's billed time entry by entry (time_stats + every timelog) and
+  // correct it (delete one entry by id, or add a signed adjustment), every write
+  // verified by read-back. Billed time is Task bookkeeping the Architect owns —
+  // the same authority as report_finalize's close-time backfill and
+  // handoff_accept's timeLogged marking — never a step an execution role needs.
+  // No non-Architect role's ROLE_TOOL_MATRIX entry names either, and neither is
+  // in READ_TOOLS (the getter is deliberately Architect-only too: it exists to
+  // serve the correction, and a Developer-visible list of other authors' billed
+  // entries is not something any role's own Task work calls for).
+  'time_tracking_get',
+  'time_tracking_correct',
+  // Task #705's release_plan (child of Issue #701): the release checklist as a read-only, stateless tool —
+  // every step's state read from the host, plus the next action. The Architect owns releases
+  // (workflow.md §12), so no non-Architect role's ROLE_TOOL_MATRIX entry names it, and it is absent from
+  // READ_TOOLS: unlike the plain reads there, it exists only to serve the Architect's release drive.
+  'release_plan',
 ];
 
 /**
@@ -1645,7 +1875,7 @@ const ARCHITECT_ONLY_TOOLS = [
  *     axis was never "which role", it was "which Task", and one process per
  *     role is reused across every Task, and every concurrent worktree, that
  *     role is ever dispatched to; (3) the rule belongs outside the server —
- *     correct here. It already lives in SKILL.md §7 ("add ... to your OWN
+ *     correct here. It already lives in the role contract ("add ... to your OWN
  *     Task") as the acting role's own discipline, backed by a real,
  *     already-existing downstream safety net: `handoff_accept` is the
  *     Architect's own deliberate, human-verified act — the Architect checks
@@ -1671,8 +1901,8 @@ const ARCHITECT_ONLY_TOOLS = [
 
 /**
  * Narrowing rule: Coder / DevOps / Tech-Writer may create or update a
- * merge request only as a Draft (SKILL.md §7's own "MUST NOT mark the MR
- * ready" carve-out, workflow.md §6) — never ready-for-merge.
+ * merge request only as a Draft (the Coder contract's "never mark it
+ * ready" rule, workflow.md §6) — never ready-for-merge.
  */
 function narrowMrDraftOnly(args) {
   if (!args || args.draft !== true) {
@@ -1761,7 +1991,7 @@ function narrowResolveOwnThreadOnly(args, context, role) {
 // Which verify/approval label each role may add via `mr_label_verify`
 // (#262's own Task text: "the approval/verify label on the MR" — the two
 // labels this repository actually provisions for exactly this purpose,
-// project_params.md §2).
+// the project's own label list).
 const APPROVAL_LABEL_BY_ROLE = { reviewer: 'review::approved', qa: 'qa::passed' };
 
 // #516: the Architect-only carve-out mr_merge's own approval leg also
@@ -2226,6 +2456,19 @@ function main() {
     }
     case 'tag-name':
       return printJson(validateTagName(rest[0]));
+    case 'tag-kind': {
+      const [value, namingRaw] = rest;
+      let naming;
+      if (namingRaw !== undefined) {
+        try {
+          naming = JSON.parse(namingRaw);
+        } catch (e) {
+          process.stderr.write(`ERROR: namingJson is not valid JSON: ${e.message}\n`);
+          process.exit(1);
+        }
+      }
+      return printJson(validateTagKind(value, naming));
+    }
     case 'task-branch':
       return printJson(validateTaskBranch(rest[0]));
     case 'release-branch':
@@ -2336,6 +2579,9 @@ module.exports = {
   DEFAULT_RELEASE_BRANCH_PATTERN,
   DEFAULT_REVENDOR_BRANCH_PATTERN,
   validateTagName,
+  validateTagKind,
+  compilePreReleaseTagPattern,
+  DEFAULT_PRERELEASE_TAG_PATTERN,
   validateTaskBranch,
   validateReleaseBranch,
   validateRevendorBranch,

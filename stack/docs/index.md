@@ -1,9 +1,9 @@
-<!-- machine-facing: auto-read by every role's SKILL.md Project Patterns rule. No prose here — see README.md for that. -->
+<!-- machine-facing: auto-read by every role's SKILL.md#start rule. No prose here — see README.md for that. -->
 # Docs Layer — Role Index
 
 | role | file | when |
 |---|---|---|
-| tech-writer | docs-facts.md | on-demand: when editing any file under the docs tree the project config names, or when asked to translate the docs (§14) or the project release plan lists that step |
+| tech-writer | docs-facts.md | on-demand: when editing any file under the docs tree the project config names, or when asked to translate the docs (docs-facts.md#translation) or the project release plan lists that step |
 | reviewer | docs-facts.md | on-demand: when given a consistency pack from `docs-facts.cjs pack` (section 13) |
 | architect | docs-facts.md | on-demand: sections 15-17 when filing or classifying a Task or a reported defect (route by kind, bug vs requirement change, section 15.2), when routing review findings (15.3), or when answering a question about system behaviour (17) |
 | tech-writer | docs-facts.md | on-demand: sections 15-17 when dispatched on a Task as the first (doc) stage or a fact-defect rework round, or when placing a fact (structure, 16) |

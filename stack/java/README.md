@@ -2,8 +2,8 @@
 
 **Not auto-read.** This file is for the person deciding whether to vendor `stack/java` into a
 consumer, not for a role at work time — a role reads `index.md` (the machine-facing routing table)
-and the individual `*.md` files it points at instead. See each execution role's `core/skills/<role>/SKILL.md` "Start" section (the Architect's keeps "Project
-Patterns") for the generic, stack-agnostic auto-read rule that makes `index.md` load.
+and the individual `*.md` files it points at instead. See each execution role's `core/skills/<role>/SKILL.md#start` (the Architect's SKILL.md keeps the same rule in its own
+section) for the generic, stack-agnostic auto-read rule that makes `index.md` load.
 
 ## Prerequisites this stack assumes
 
@@ -34,7 +34,7 @@ as role content; plus the two plug-in files this README belongs to:
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |
 | `tech-writer.md` | the `tech-writer` role's doc-comment format and contract vocabulary |
 | `agent-layers.md` | the consumer-side pickup of a third-party library's own Maven-shipped agent rules: the `# agent-layers:` manifest key, `tooling/agent-layers-sync.sh`, `ci/agent-layers-sync.yml`, and the Coder bump-then-sync rule |
-| `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment (`docs/reference.md`) — the one file here that is both read by a role and executed by CI |
+| `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment — the one file here that is both read by a role and executed by CI |
 | `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `ci/agent-layers-sync.yml` | this layer's own agent-layer drift-check job (`java-agent-layers-check`) — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `tooling/agent-layers-sync.sh` | the consumer-side sync script `agent-layers.md`/`ci/agent-layers-sync.yml` both point at — not routed through `index.md` at all (it is a script a role/CI job runs, never content a role reads for its own instructions) |
@@ -46,7 +46,7 @@ as role content; plus the two plug-in files this README belongs to:
 No renames: the eight content files keep the names and shapes they already have (or, for
 `maven-parent.md`, `agent-layer.md` and `agent-layers.md`, the names they were created with);
 `index.md` only routes to them. Every `ci/*.yml` file here is additionally
-discovered and spliced by `bootstrap.sh` itself (`docs/reference.md`, "The layer seam") — a mechanism
+discovered and spliced by `bootstrap.sh` itself — a mechanism
 that walks `<layer>/ci/*.yml` directly and does not go through `index.md` at all, so the `index.md` row
 for each of them is purely for a role's own reading, same as any other row.
 
@@ -164,6 +164,7 @@ See `ci/java-verify.yml`'s own header comment for why the job had to be split in
 (rather than only add to it), and for the live-instance proof of the `extends:` precedence this relies
 on.
 
+<!-- id: parameterizing-java-qodana -->
 ## Parameterizing `java-qodana`
 
 Same two channels as `java-verify` above, same non-interchangeable split: a project CI/CD variable can
@@ -205,6 +206,7 @@ path shape, with `latest/` refreshed and retention pruned. Which value a given G
 project/instance facts this layer carries no opinion on — see `core/publish-layout.md` for the full
 contract.
 
+<!-- id: what-stays-project-specific -->
 ## What stays project-specific
 
 Every file above states, in its own opening paragraph, exactly which facts it does NOT carry: which

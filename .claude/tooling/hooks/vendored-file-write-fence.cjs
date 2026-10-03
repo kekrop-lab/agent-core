@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * vendored-file-write-fence — a PreToolUse hook on the Write/Edit tools
  * (#382), modelled on `gitlab-secrets-file-fence.cjs` (#273): same shape
@@ -97,11 +97,31 @@ const path = require('path');
 
 const MANIFEST_RELATIVE_PATH = path.join('.claude', 'instructions.yml');
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'vendored-file-write-fence', rule: 'vendored-file-write-fence:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -229,7 +249,7 @@ function main() {
   if (manifestPaths.length === 0) return allow(); // absent/unreadable/malformed manifest — fail open
 
   if (matchesManifestEntry(filePath, manifestPaths, projectDir)) {
-    return deny(denyMessage(toolName, filePath));
+    return deny(denyMessage(toolName, filePath), 'vendored-file-write', input);
   }
   return allow();
 }

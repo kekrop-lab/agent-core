@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
- * check-status-transitions — the mechanical answer to core/workflow.md §3's
- * "Allowed transitions" table: reads one Task's `resource_label_events` and
- * reports every event outside that table, without inferring anything the
- * prose does not already say. #233's own motivation: two orchestrators
- * reading §3 in prose alone can disagree about whether a given back-edge
- * (e.g. `review → tests`) is legal — this script settles it mechanically,
- * against the SAME table core/workflow.md §3 documents (this file
- * implements that table, it does not redefine it). Node, `.cjs`, stdlib
+ * check-status-transitions — the mechanical audit of a Task's status history
+ * against the status graph this file's own ALLOWED_TRANSITIONS table carries
+ * (policy.cjs's TASK_GRAPH binds to it; core/workflow.md §3 no longer
+ * restates it — the `status_transition` tool names the legal moves on
+ * refusal): reads one Task's `resource_label_events` and reports every event
+ * outside that table, without inferring anything it does not already say.
+ * #233's own motivation: two orchestrators reading §3 in prose alone can
+ * disagree about whether a given back-edge (e.g. `review → tests`) is legal
+ * — this script settles it mechanically, against the table below. Node, `.cjs`, stdlib
  * only, following the precedent of tooling/mine-severity.cjs: the input is
  * GitLab resource_label_events JSON, and parsing it in POSIX `sh` without
  * `jq` (absent from the `alpine:3.20` CI base) would be the wrong tool.
@@ -29,8 +30,8 @@
  * never by asking the tracker anything further):
  *
  *   1. illegal_transition — a `status::*` label was added going from the
- *      Task's previously active status to one core/workflow.md §3's table
- *      does not list as legal from there. The park edge (any in-flight
+ *      Task's previously active status to one this file's ALLOWED_TRANSITIONS
+ *      table does not list as legal from there. The park edge (any in-flight
  *      stage -> `status::awaiting-answer`) is always legal; the resume edge
  *      out of `status::awaiting-answer` is checked against the SPECIFIC
  *      stage the Task was parked from (tracked across the event stream),
@@ -51,8 +52,8 @@
  *
  *   3. handoff_without_advance — a `handoff::done` OR `handoff::answered`
  *      REMOVE event occurs in an action that carries no `status::*` label
- *      event at all (neither an add nor a remove). core/workflow.md §3's
- *      coupled mechanic requires removing `handoff::done` and moving the
+ *      event at all (neither an add nor a remove). the coupled handoff mechanic
+ *      (workflow.md §3; `handoff_accept`/`status_transition`) requires removing `handoff::done` and moving the
  *      status together, in the same action; closing a Task legitimately
  *      removes the current `status::*` label (no replacement — the terminal
  *      step) in the SAME action as clearing `handoff::done`, so a status
@@ -96,7 +97,7 @@
  * its regex heuristic.
  *
  * Classified agent-facing, Task #445 — the Architect's own mechanical check
- * for workflow.md §3's status-transition table; pure local JSON tool
+ * for the status-transition table below (workflow.md §3 audit); pure local JSON tool
  * (caller fetches resource_label_events, this script reports); not wired
  * into any CI job. See docs/decisions/tooling-execution-contexts.md.
  */
@@ -112,9 +113,8 @@ const STATUS_PREFIX = 'status::';
 const HANDOFF_LABEL_NAMES = ['handoff::done', 'handoff::answered'];
 const AWAITING_ANSWER = 'status::awaiting-answer';
 
-// The SAME table core/workflow.md §3 documents in prose/markdown form; this
-// object implements it, it does not redefine it. Keep the two in sync by
-// hand — there is no single source both are generated from.
+// The status graph (workflow.md §3 no longer restates it). policy.cjs's
+// TASK_GRAPH binds to this object by `require`, so there is one copy.
 const ALLOWED_TRANSITIONS = {
   'status::backlog': ['status::planning', 'status::ready'],
   'status::planning': ['status::ready', 'status::tests', 'status::impl'],
@@ -309,7 +309,7 @@ function formatFinding(f) {
         f.createdAt,
         f.expected !== undefined
           ? `${f.from} -> ${f.to} (resume from status::awaiting-answer expected ${f.expected})`
-          : `${f.from} -> ${f.to} not in core/workflow.md §3's Allowed transitions table`,
+          : `${f.from} -> ${f.to} not in this script's ALLOWED_TRANSITIONS table`,
       ].join('\t');
     case 'overlap':
       return [

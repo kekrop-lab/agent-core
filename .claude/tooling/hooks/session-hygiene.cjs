@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * Session-hygiene guard — Layer 3 (the only hard gate) of the "one session = one role"
  * contract (.claude/AGENTS.md Part 1 §8; .claude/workflow.md §10).
@@ -13,7 +13,7 @@
  * (loop, update-config, schedule, ...) is allowed through untouched.
  *
  * Fail-open by design: on any unexpected error the hook stays silent (exit 0) and lets the
- * tool proceed. The instruction layers (§8 preflight + per-skill section 0) remain as the
+ * tool proceed. The instruction layer (per-skill section 0) remains as the
  * backstop, so a buggy guard never bricks every skill invocation.
  */
 
@@ -43,12 +43,32 @@ const BANNER_RE = /\[Claude Log \| ([A-Za-z]+)\]/g;
 // active role and wrongly block the invocation.
 const KNOWN_ROLES = new Set(Object.values(SKILL_TO_ROLE));
 
+// Rule-hit journal (#719): one line per firing, fail-safe — a journal failure
+// (or a missing module) never changes this hook's output.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'session-hygiene', rule: 'session-hygiene:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the output
+  }
+}
+
 function allow() {
   // No output → normal permission flow continues for this tool call.
   process.exit(0);
 }
 
-function deny(activeRole, requestedRole) {
+function deny(activeRole, requestedRole, payload) {
+  recordRuleHit('role-conflict', payload);
   const reason =
     `**System Block — session role conflict.** This chat already has an active role: ` +
     `**${activeRole}** (see its \`[Claude Log | ${activeRole}]\` banner above). One session = ` +
@@ -127,7 +147,7 @@ function main() {
       const foundRole = m[1];
       if (!KNOWN_ROLES.has(foundRole)) continue; // ignore placeholder tokens (e.g. "X")
       if (foundRole !== requestedRole) {
-        return deny(foundRole, requestedRole);
+        return deny(foundRole, requestedRole, input);
       }
     }
   }

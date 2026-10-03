@@ -1,4 +1,4 @@
-<!-- machine-facing: auto-read by every role's SKILL.md Project Patterns rule. No prose here — see README.md for that. -->
+<!-- machine-facing: auto-read by every role's SKILL.md#start rule. No prose here — see README.md for that. -->
 # Java Stack — Role Index
 
 | role | file | when |

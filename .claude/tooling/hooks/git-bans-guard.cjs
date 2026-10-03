@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash tool (Task #381). Denies
  * four `git` invocation shapes that were, before this Task, forbidden ONLY
@@ -258,11 +258,31 @@ try {
   commandResolve = null;
 }
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    if (ruleHitJournal && typeof rule === 'string') {
+      ruleHitJournal.record({ source: 'git-bans-guard', rule: 'git-bans-guard:' + rule, kind: 'deny', payload });
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -405,6 +425,16 @@ function hasForcePush(subArgs) {
  * EVERY token regardless of subcommand — it is the cheapest, most universal
  * check, and independent of which subcommand is actually being invoked.
  */
+// The leg that produced the verdict the evaluator is about to return — set at
+// the moment a message is built (`tag`), read by main() when it denies. A
+// deny verdict propagates straight up the recursion, so the last tag set is
+// the one for the verdict actually returned.
+let lastLeg = null;
+function tag(leg, message) {
+  lastLeg = leg;
+  return message;
+}
+
 function checkGitInvocation(gitArgs) {
   const credIndex = findCredentialTokenIndex(gitArgs);
   if (credIndex !== -1) {
@@ -414,7 +444,7 @@ function checkGitInvocation(gitArgs) {
     // keep out of the session transcript, in the SAME transcript, the
     // instant the leg fires — defeating its own stated purpose. Only the
     // 0-based argument POSITION is named, never the value.
-    return (
+    return tag('credential-arg',
       '**Blocked: a credential-shaped argument (`://<user>:<secret>@`) on a `git` command line ' +
       '(argument position ' + credIndex + ' after the resolved `git` command word).** Matched by ' +
       'SHAPE alone, never by reading or comparing against a real secret — and the matched VALUE is ' +
@@ -435,7 +465,7 @@ function checkGitInvocation(gitArgs) {
   const subArgs = gitArgs.slice(subIdx + 1);
 
   if (subcommand === 'remote' && subArgs[0] === 'set-url') {
-    return (
+    return tag('remote-set-url',
       '**Blocked: `git remote set-url` is never run against this shared checkout.** Every worktree ' +
       'of this repository shares ONE `.git/config` (`.claude/field-notes.md` §7) — rewriting a remote ' +
       'URL here silently repoints every OTHER checkout\'s own pushes onto whatever credential this ' +
@@ -448,27 +478,28 @@ function checkGitInvocation(gitArgs) {
   if (subcommand === 'config') {
     const key = findRemoteUrlConfigSet(subArgs);
     if (key !== null) {
-      return (
+      return tag('config-remote-url',
         '**Blocked: `git config ' + key + ' <value>` reaches the same shared `.git/config` state ' +
         '`git remote set-url` writes to — a different subcommand spelling, the identical ' +
         'consequence.** Every worktree of this repository shares ONE `.git/config` ' +
         '(`.claude/field-notes.md` §7) — setting `' + key + '` here silently repoints every OTHER ' +
         'checkout\'s own pushes onto whatever value this command names. There is no permission that ' +
         'makes this legitimate; the push credential goes inline, per invocation, through the ' +
-        'read-only git credential helper recipe instead (`.claude/field-notes.md` §7) — never by ' +
+        'read-only git credential helper instead (a push without it is refused by ' +
+        '`push-credential-guard.cjs`, whose refusal prints the exact command) — never by ' +
         'rewriting the remote itself.'
       );
     }
   }
 
   if (subcommand === 'commit' && hasAnyFlag(subArgs, NO_VERIFY_FLAGS.commit)) {
-    return noVerifyDenyMessage('commit', true);
+    return tag('no-verify', noVerifyDenyMessage('commit', true));
   }
 
   if (subcommand === 'push') {
-    if (hasAnyFlag(subArgs, NO_VERIFY_FLAGS.push)) return noVerifyDenyMessage('push', false);
+    if (hasAnyFlag(subArgs, NO_VERIFY_FLAGS.push)) return tag('no-verify', noVerifyDenyMessage('push', false));
     if (hasForcePush(subArgs)) {
-      return (
+      return tag('force-push',
         '**Blocked: a force-push shape on `git push`** (`-f`/`--force`/`--force-with-lease`, or a ' +
         'force-moving `+<refspec>`). `manifesto.md` §7 forbids this without the user\'s EXPLICIT ' +
         'permission — and this hook runs BEFORE the user has said anything in this turn, so it cannot ' +
@@ -602,7 +633,10 @@ function main() {
   } catch {
     return allow();
   }
-  if (verdict !== null) return deny(verdict);
+  if (verdict !== null) {
+    const leg = verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE ? 'recursion-bound' : lastLeg;
+    return deny(verdict, leg, input);
+  }
   return allow();
 }
 

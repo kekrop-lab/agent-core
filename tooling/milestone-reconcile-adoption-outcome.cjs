@@ -73,8 +73,7 @@
  *
  * Classified agent-facing, Task #445 — pure logic sibling of
  * tooling/milestone-reconcile-adoption.sh, invoked only from it; never run
- * standalone with GitLab access. See
- * docs/decisions/tooling-execution-contexts.md.
+ * standalone with GitLab access.
  */
 
 'use strict';

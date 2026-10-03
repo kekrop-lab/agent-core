@@ -1,8 +1,8 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), the schema
- * `core/task-close.md` documents and whose companion JSON Schema ships at
+ * `docs/task-report.md` documents and whose companion JSON Schema ships at
  * `tooling/mcp-gitlab/schemas/kekrop-task-report-1.schema.json`. Never
  * auto-discovered as a tool (see gitlab-context.cjs's header for why a file
  * under tools/lib/ is invisible to server.cjs's scan).
@@ -11,10 +11,10 @@
  * established — `{ok:false, rule, reason, ...}` — never a bare boolean, so a
  * tool handler can hand the reason straight to the calling agent.
  *
- * Data Principles this module enforces on WRITE (`core/task-close.md`):
+ * Data Principles this module enforces on WRITE (`docs/task-report.md`):
  *   - a dispatch entry's token split (`input`/`output`/`cache_read`/
  *     `cache_write`/`cache_write_1h`/`tokens`) sits FLAT on the dispatch
- *     entry itself, exactly as `core/task-close.md`'s Schema Core and the
+ *     entry itself, exactly as `docs/task-report.md`'s Schema Core and the
  *     shipped JSON Schema both show — never nested under a `tokens` sub-
  *     object — and is either ALL present (six numbers) or ALL `null` —
  *     never partial;
@@ -82,7 +82,7 @@ const DISPATCH_KINDS = BASE_SCHEMA.properties.dispatches.items.properties.kind.e
 
 // Same fenced-block shape as policy.cjs's own DEPENDS_ON_FENCE_RE, but the
 // schema tag lives INSIDE the JSON body here (`"schema": "..."`), not in the
-// fence's own info string — the shape `core/task-close.md`'s own illustrative
+// fence's own info string — the shape `docs/task-report.md`'s own illustrative
 // block already uses (```json ... "schema": "kekrop-task-report/1" ...```),
 // reused rather than reinvented.
 const JSON_FENCE_RE = /```json\n([\s\S]*?)\n```/g;
@@ -182,11 +182,11 @@ function findReportNote(notes) {
  * Validates the FLAT token-split fields carried directly on one dispatch
  * entry (`entry.input`/`entry.output`/`entry.cache_read`/`entry.cache_write`/
  * `entry.cache_write_1h`/`entry.tokens` — never a nested `entry.tokens`
- * object; `core/task-close.md`'s own Schema Core and the shipped JSON Schema
+ * object; `docs/task-report.md`'s own Schema Core and the shipped JSON Schema
  * both put these six fields directly on the dispatch entry). All six absent
  * or explicitly `null` means "not measured yet" and is always accepted — the
  * report principle that an unmeasured split stays an honest `null`, never a
- * guess (`core/task-close.md`'s own Data Principles).
+ * guess (`docs/task-report.md`'s own Data Principles).
  */
 function validateTokenSplit(entry) {
   const present = TOKEN_FIELDS.filter((f) => entry[f] !== null && entry[f] !== undefined);
@@ -258,7 +258,10 @@ function validateTokenSplit(entry) {
  * itself. See `validateDispatchEntry`'s own header for why it is
  * REQUIRED at append time, never merely accepted.
  */
-const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model', 'agent_id', 'session_id'].concat(TOKEN_FIELDS);
+// `mergeOnly` (agent-core Task #703): optional boolean marking a rework round that only merged the default
+// branch into the Task branch — recorded and timed like any other, but never counted against the rework cap
+// (tools/lib/rework-cap.cjs's header states the whole rule).
+const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model', 'agent_id', 'session_id', 'mergeOnly'].concat(TOKEN_FIELDS);
 
 /**
  * #349 — decision record for why `started`/`ended` are stamped by this
@@ -371,7 +374,7 @@ function validateEndedNotBeforeStarted(started, ended) {
  * read back via `report_get`, legitimately carries none at all — see the
  * shipped JSON Schema, which does not add it to `dispatches[].items.
  * required`) while being MANDATORY on this WRITE PATH going forward — the
- * same two-facts-stated-together shape `core/task-close.md` already
+ * same two-facts-stated-together shape `docs/task-report.md` already
  * documents for `closeDelayed`/`dispatchesUnavailable`/
  * `loc_unmeasured_reason`.
  *
@@ -446,6 +449,20 @@ function validateDispatchEntry(entry) {
       allowed: DISPATCH_KINDS,
     });
   }
+  if (entry.mergeOnly !== undefined && entry.mergeOnly !== null) {
+    if (entry.mergeOnly !== true) {
+      return refuse('dispatch-merge-only', '"mergeOnly", when given, must be the boolean true (omit it for an ordinary round)', {
+        mergeOnly: entry.mergeOnly,
+      });
+    }
+    if (entry.kind !== 'rework') {
+      return refuse(
+        'dispatch-merge-only',
+        '"mergeOnly": true is only meaningful on a "rework" round (a resumed session that only merges the default branch); an "initial" round is never merge-only',
+        { kind: entry.kind },
+      );
+    }
+  }
   const modelResult = validateModel(entry.model);
   if (!modelResult.ok) return modelResult;
 
@@ -478,7 +495,7 @@ function validateDispatchEntry(entry) {
 
 /**
  * Validates a `report_patch_dispatch` PATCH payload — the second beat of
- * `core/task-close.md`'s two-beat scheme (#302 gap 1). Deliberately narrow,
+ * `docs/task-report.md`'s two-beat scheme (#302 gap 1). Deliberately narrow,
  * per #302's own "do not widen the tool family" instruction: the only
  * things a patch may ever touch are `close` (a boolean REQUEST to close the
  * window — never the timestamp itself, #349), `closeDelayed` (#485, see
@@ -955,7 +972,7 @@ function applyDispatchEntryCorrection(report, seq, index, fields, reason) {
  * `validateDispatchEntry`/`report-patch-dispatch.cjs` already use, read
  * here rather than re-derived), closing each one honestly rather than
  * leaving it stuck (#352, superseding #302's own refuse-and-name-the-seqs
- * answer — `core/task-close.md`'s own decision record carries the full
+ * answer — `docs/task-report.md`'s own decision record carries the full
  * reasoning). Once `draft` flips to `false`, `report_patch_dispatch`
  * refuses forever on an already-finalized report, so an entry left open
  * past that point could never be closed again; #352's answer is for
@@ -1196,7 +1213,7 @@ function isGuessedBoundEntry(d) {
  * by Task #541 — the one case the tool cannot mine the data for itself: the
  * split lives in a LOCAL Claude Code session transcript, and the MCP server
  * has no session awareness at all, see `tooling/mine-dispatch-tokens.cjs`'s
- * own header and `core/task-close.md`'s "the token fields are not part of
+ * own header and `docs/task-report.md`'s "the token fields are not part of
  * that live capture" bullet). The remaining half of the "the tool doesn't
  * let it close without the data" principle: it does not fetch the
  * measurement, but it refuses to let a Task close as if every dispatch had
@@ -1276,7 +1293,7 @@ function isGuessedBoundEntry(d) {
  * ever been observed on a real report (this project's own write-time
  * `validateTokenSplit` has refused a partial split outright since long
  * before this Task), and inventing a rule for a shape nobody has evidenced
- * would be exactly the kind of guess `core/task-close.md`'s Data Principles
+ * would be exactly the kind of guess `docs/task-report.md`'s Data Principles
  * warn against. Widen this check again only once a real specimen exists.
  */
 function validateTokenSplitPresence(dispatches, tokensUnavailable) {
@@ -1348,7 +1365,7 @@ function normalizeTokenFields(entry) {
  * able to reach the persisted entry and collide with or override it. Only
  * the known field set this schema defines — `role`/`kind`/`model`/`agent_id`/
  * `session_id` plus the six FLAT token fields — is ever read off the
- * caller's `entry`; `core/task-close.md`'s Schema Core and the shipped JSON
+ * caller's `entry`; `docs/task-report.md`'s Schema Core and the shipped JSON
  * Schema both put the token fields directly on the dispatch entry, never
  * nested under a `tokens` sub-object.
  *
@@ -1416,6 +1433,8 @@ function buildDispatchEntry(seq, entry) {
   // #613 rework round 1: see this function's own header, "session_id_unavailable" —
   // present ONLY when this call's own derivation genuinely found nothing.
   if (derivedSession.sessionId === null) out.session_id_unavailable = true;
+  // #703: additive, present-and-true only (the same shape autoClosed uses); never written as false.
+  if (entry.mergeOnly === true) out.mergeOnly = true;
   return out;
 }
 
@@ -1542,7 +1561,7 @@ function applyAuthoredSubfields(mined, callerFields) {
  * marker the caller must pass, a per-project applicability flag, or making
  * `fields` required outright. The last one ALONE is not enough — an empty
  * object `{}` is just as silent an "I forgot" as an absent argument, and
- * `core/task-close.md`'s own Data Principles already say every mined field
+ * `docs/task-report.md`'s own Data Principles already say every mined field
  * genuinely has SOMETHING to report once a report exists at all (a zero
  * count is written as `0`/`[]`, never `null` — see `checkMinedNonNegInt`'s
  * own `refuseMinedNull`). So the chosen shape is the first two combined:
@@ -1624,7 +1643,7 @@ function refuseFieldsRequired() {
  * (`report-schema-store.cjs`) — see the decision-record comment just above
  * this function for why the per-field hand-written mirrors are gone.
  *
- * Refuses, never repairs (`core/task-close.md`): a wrong-shaped value is
+ * Refuses, never repairs (`docs/task-report.md`): a wrong-shaped value is
  * rejected outright, by field path, with what was found and (where useful)
  * what was expected — never coerced, normalized, or guessed at.
  */
@@ -1742,7 +1761,7 @@ function validateMinedFieldsCorrection(fields) {
  * entirely: every one of them is COMPUTED, at any later time, from
  * already-existing, already-immutable tracker history — MR discussion
  * threads, the pipelines API, the Task's own `resource_label_events`, the
- * task branch's merged diff (`core/task-close.md`'s own "Mined at close"
+ * task branch's merged diff (`docs/task-report.md`'s own "Mined at close"
  * bullet names the exact sources). Re-running that SAME computation a day,
  * a week, or a year later against the SAME historical records yields the
  * SAME answer, because the tracker's history does not change once a Task
@@ -1862,7 +1881,7 @@ function validateMinedFieldsCorrection(fields) {
  * loop for every `changes[]` key generically, because the answer differs by
  * field:
  *   - Every OTHER sub-field `code` itself carries already has an explicit,
- *     non-omitted way to say "no value", per `core/task-close.md`'s own Data
+ *     non-omitted way to say "no value", per `docs/task-report.md`'s own Data
  *     Principles (restated at the top of this file): a mined count is
  *     written as `0`, never left out; `modules` clears to `[]`, never to an
  *     absent key; `loc_unmeasured_reason` clears to explicit `null`, which
@@ -1940,7 +1959,7 @@ function applyMinedFieldsCorrection(report, fields, reason, outcomeCorrection) {
  * DIFFERENT reason than the mined-fields correction path above, not an
  * extension of it.
  *
- * `core/task-close.md`'s Data Principles justify a mined field's
+ * `docs/task-report.md`'s Data Principles justify a mined field's
  * correction path on one specific ground: a mined value is a COMPUTATION
  * over already-immutable tracker history, so re-running the same
  * computation later yields the same answer — correcting one is not a
@@ -1959,7 +1978,7 @@ function applyMinedFieldsCorrection(report, fields, reason, outcomeCorrection) {
  *
  * A single tool named after "mined fields" that also silently accepted
  * authored prose would blur exactly the mined/authored/eyewitness
- * distinction `core/task-close.md`'s Data Principles section spends its
+ * distinction `docs/task-report.md`'s Data Principles section spends its
  * own text establishing — the tool's own name would become false the
  * moment it did. Keeping the two apart costs nothing beyond one more small
  * module: the append-only MECHANISM itself — the
@@ -2218,9 +2237,11 @@ function applyBranchCorrection(report, branch, reason, remined) {
   return appendCorrectionEntry(report, changes, reason);
 }
 
-function validateNonEmptyString(rule, value, label) {
+// `hint` (optional, Task #702): what the caller should write — appended to the refusal so a missing answer
+// says what to put there instead of only that it is missing.
+function validateNonEmptyString(rule, value, label, hint) {
   if (typeof value !== 'string' || value.trim() === '') {
-    return refuse(rule, `${label} is required and must be a non-empty string — an omitted answer reads as "not checked", never as "none" (core/task-close.md)`, {
+    return refuse(rule, `${label} is required and must be a non-empty string — an omitted answer reads as "not checked", never as "none"${hint ? ` — ${hint}` : ''}`, {
       value,
     });
   }
@@ -2228,7 +2249,7 @@ function validateNonEmptyString(rule, value, label) {
 }
 
 /**
- * Renders the short human-readable summary table `core/task-close.md`
+ * Renders the short human-readable summary table `docs/task-report.md`
  * describes, for skimming — mining reads the JSON fence alone, never this
  * table (the schema's own "dashboard-first" principle).
  */
@@ -2386,7 +2407,7 @@ function renderReportComment(report) {
  * script run directly against this project's own already-existing
  * reports, never read by a standing compatibility path here — that script
  * was deleted by #434 once its one-off run was done and is not a
- * capability a consumer ever had or needs (`core/task-close.md`'s own
+ * capability a consumer ever had or needs (`docs/task-report.md`'s own
  * `legacyAnswersUnrecoverable` section).
  *
  * #350 rework r1 — one more residual, closed the same day: the migration
@@ -2441,7 +2462,7 @@ const OUTCOME_KEYS = Object.keys(OUTCOME_SCHEMA.properties);
  *   - it is refused outright unless `codeCommits` (the code.commits value
  *     THIS SAME report_finalize call is about to persist — never a stale
  *     figure from an earlier call, since a report is only ever finalized
- *     once) is exactly `0` — core/task-close.md's own "populated only when
+ *     once) is exactly `0` — docs/task-report.md's own "populated only when
  *     code.commits == 0": an outcome is a justification for the ABSENCE of
  *     a diff, so it has nothing to justify once a diff exists, and letting
  *     it stand anyway would leave a false "no code was needed" record next
@@ -2478,7 +2499,7 @@ function validateOutcome(outcome, codeCommits) {
   if (codeCommits !== 0) {
     return refuse(
       'outcome-requires-zero-commits',
-      `outcome may only be recorded when this call's code.commits is 0 (core/task-close.md: a decision recorded with ` +
+      `outcome may only be recorded when this call's code.commits is 0 (docs/task-report.md: a decision recorded with ` +
         `no shipped diff) — this call's code.commits is ${JSON.stringify(codeCommits)}`,
       { codeCommits },
     );
@@ -2632,7 +2653,7 @@ function validateFinalizedCompleteness(report) {
     return refuse(
       'finalized-review-null',
       '"review" is null but dispatches[] carries a live "reviewer" entry — a Task that was actually reviewed ' +
-        'must carry review data, never null (core/task-close.md)',
+        'must carry review data, never null (docs/task-report.md)',
       {},
     );
   }
@@ -2640,7 +2661,7 @@ function validateFinalizedCompleteness(report) {
     return refuse(
       'finalized-qa-null',
       '"qa" is null but dispatches[] carries a live "qa" entry — a Task that actually went through QA must ' +
-        'carry qa data, never null (core/task-close.md)',
+        'carry qa data, never null (docs/task-report.md)',
       {},
     );
   }
@@ -2832,10 +2853,10 @@ function validateTestsAddedRequired(fieldsToApply) {
       'code-tests-added-required',
       'fields.code.tests_added is required at report_finalize (agent-core Issue #606 / Task #607) — count the ' +
         "test methods this Task's own diff adds and pass that number; pass 0 when the project has no discrete " +
-        'test methods to count (record the project\'s own counting rule in that project\'s coder/architect ' +
-        'project_patterns.md — this repository\'s own rule is always 0, since its tests are hand-rolled ' +
-        '`tests/*.test.sh` scripts with no discrete test methods). "Nobody counted" is no longer a ' +
-        'representable state.',
+        'test methods to count. To stop passing it by hand, declare the project\'s rule once in its config file ' +
+        '(.claude/mcp-gitlab-config.json): "testsAdded": {"fixed": 0} for a project with no discrete test methods, ' +
+        'or {"pattern": "<regex>", "paths": "<regex>"} to count matching added diff lines. "Nobody counted" is no ' +
+        'longer a representable state.',
       { path: 'code.tests_added' },
     );
   }

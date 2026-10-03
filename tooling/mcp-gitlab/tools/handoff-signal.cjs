@@ -71,8 +71,7 @@
  * Architect-only `report_open` — GitLab's Notes API permits only a note's
  * own AUTHOR to edit it, so under any execution role's own identity that
  * `updateNote` call was an UNCONDITIONAL `HTTP 403`, measured live, twice,
- * on this project's own tracker (see this project's own
- * docs/decisions/task-close.md for the evidence and the two alternatives
+ * on this project's own tracker (two alternatives were
  * considered and rejected). Because that lock write happened BEFORE the
  * `add_spent_time` POST, the 403 blocked the POST from EVER being reached —
  * no role's own time was ever actually billed under its own identity,
@@ -144,8 +143,7 @@
  * just-added label event) — round 3's own fix for THAT part, described next,
  * is SUPERSEDED by round 4 below; read it for history only.
  *
- * ROUND 3's OWN FIX (SUPERSEDED BY ROUND 4 — kept for history, not deleted,
- * per this Task's own decision record): solved the "read now sees its own
+ * ROUND 3's OWN FIX (SUPERSEDED BY ROUND 4 — kept for history, not deleted): solved the "read now sees its own
  * just-added event" problem with a TIMESTAMP boundary, `entryMs` — the
  * handler's own local `Date.now()`, read before the label PUT — filtering
  * every fetched label-event timestamp to `< entryMs` before ever reconciling

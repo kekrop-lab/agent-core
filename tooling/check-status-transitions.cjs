@@ -98,7 +98,7 @@
  * Classified agent-facing, Task #445 — the Architect's own mechanical check
  * for the status-transition table below (workflow.md §3 audit); pure local JSON tool
  * (caller fetches resource_label_events, this script reports); not wired
- * into any CI job. See docs/decisions/tooling-execution-contexts.md.
+ * into any CI job.
  */
 
 'use strict';

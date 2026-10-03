@@ -25,9 +25,7 @@
  * fourth. (Round 1 of this Task shipped before #486 merged and carried its
  * own hand-rolled notion of "complete" — `isCompleteSplit`,
  * `no-timing`/`timing-no-closed`, a `report-schema-normalize.cjs --check`
- * subprocess for "schema-drift". All of that is GONE. See
- * docs/decisions/report-gap-inventory-round2.md for nothing — no such file;
- * this header IS the record.)
+ * subprocess for "schema-drift". All of that is GONE; this header IS the record.)
  *
  * GAP CLASSES ARE SCHEMA REFUSALS, NEVER INVENTED CATEGORIES. For every
  * report this script can actually parse into a JSON object (see "REPORT
@@ -291,7 +289,7 @@
  * fresh inventory. No CI job wires it — it is occasional, decision-gated
  * tooling exactly like `report-schema-normalize.cjs`/
  * `backfill-dispatch-tokens.cjs`, never a routine role duty or a release-
- * checklist step. See docs/decisions/tooling-execution-contexts.md.
+ * checklist step.
  */
 
 'use strict';

@@ -476,8 +476,7 @@ function sameSplit(entry, values) {
  * Measured directly against this project's own 15-mixed-report population:
  * seven such entries (#450 seq6, #451 seq5, #454 seq8, #456 seq4, #457
  * seq6, #458 seq4, #463 seq2) each produced exactly this shape of false
- * positive before this fix, and correctly resolve to UNRESOLVED after it —
- * see `docs/residual-token-split-repair-run.md`'s own corrected account.
+ * positive before this fix, and correctly resolve to UNRESOLVED after it.
  */
 function buildWindowsForReport(report) {
   const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];

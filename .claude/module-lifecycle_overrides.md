@@ -7,14 +7,15 @@ its own override file seeded from `stack/modules/templates/module-lifecycle_over
 the filled-in worked example of the "no modules at all" answer.
 
 **Precedence is absolute: this file wins, section by section, wholesale. Sections are numbered by the
-vendored section they replace, never by their own sequence** — hence a file with nothing but a §0.
+vendored section they replace, never by their own sequence** — hence a file with nothing but a §0. <!-- check-references: allow -->
 
 ---
 
+<!-- id: applicability-override -->
 ## 0. Applicability — override
 
 **Not applicable — this repository has no modules** (its artifacts are markdown under `core/` and
-`stack/<name>/` plus one bash script, vendored verbatim into consumers): §1-§5 are inert here.
+`stack/<name>/` plus one bash script, vendored verbatim into consumers): §1-§5 are inert here. <!-- check-references: allow -->
 
 Consequences, all of them already recorded elsewhere and repeated here only because they are what this
 override *means*: there is no module map and nothing is ever frozen, no reviewer mandate is ever

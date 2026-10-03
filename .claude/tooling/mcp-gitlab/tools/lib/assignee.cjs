@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/assignee.cjs — derives and resolves a Task's assignee
  * automatically from the declared dispatch (agent-core Task #566): no tool
@@ -189,12 +189,20 @@ async function resolveAssigneeIds(client, projectId, role) {
  * outcome.
  */
 function assigneeEcho(result) {
-  return {
+  const echo = {
     outcome: result.outcome,
     role: result.role,
     username: result.username,
     id: Array.isArray(result.assigneeIds) ? result.assigneeIds[0] : null,
   };
+  // The meaning of the one outcome a caller must act on lives here, in the result, not in the tool description:
+  // "set" needs no explanation and "untouched" means the move derived no role at all.
+  if (result.outcome === 'role-not-configured') {
+    echo.note =
+      `a role ("${result.role}") was derived for this move but the project config names no username for it, so no ` +
+      'assignee was set; the move itself went through';
+  }
+  return echo;
 }
 
 module.exports = { deriveAssigneeRole, resolveAssigneeIds, assigneeEcho, resetCacheForTest };

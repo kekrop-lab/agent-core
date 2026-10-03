@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * active-role — the single "which role is currently active in this
  * session" resolver, extracted out of `tooling/hooks/worktree-isolation-
@@ -67,7 +67,7 @@
  * if a future caller wants an "execution role" predicate — see that hook's
  * own header for why a transcript-banner-based one is the wrong tool for
  * that job in the first place, and reconsider from the `CLAUDE_CODE_CHILD_SESSION`
- * environment signal (`core/field-notes.md` §7; used directly by that hook,
+ * environment signal (`docs/tooling-authoring.md` §1; used directly by that hook,
  * not through this module) instead.
  */
 

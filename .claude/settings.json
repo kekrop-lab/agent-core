@@ -185,16 +185,6 @@
     ],
     "SessionStart": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "cat \"$CLAUDE_PROJECT_DIR/core/output-styles/architect.md\"",
-            "statusMessage": "Default interactive role: Architect"
-          }
-        ]
-      },
-      {
         "matcher": "startup",
         "hooks": [
           {
@@ -233,5 +223,6 @@
     "mcp-gitlab-reviewer",
     "mcp-gitlab-qa",
     "mcp-gitlab-runner"
-  ]
+  ],
+  "outputStyle": "architect"
 }

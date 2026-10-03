@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * mine-dispatch-tokens — measures the per-dispatch token split (input,
  * output, cache_read, cache_write, cache_write_1h) from LOCAL Claude Code
- * session transcripts, behind core/task-close.md's `dispatches[]` token
+ * session transcripts, behind docs/task-report.md's `dispatches[]` token
  * fields (Task #245). The `--agent-id`/`--task`/`--all` modes below are
  * EXACT, never time-window based: the PARENT session transcript ties an
  * `agentId` to the dispatch label the orchestrating Architect actually used
@@ -22,7 +22,7 @@
  * (string), each value an array of window objects, at minimum `{"seq":
  * <int>, "role": <string>, "kind": <string>, "started": <ISO8601>, "ended":
  * <ISO8601>}` — the same shape a Task's own report `dispatches[]` entries
- * already carry (`core/task-close.md`). For every attributed agentId whose
+ * already carry (`docs/task-report.md`). For every attributed agentId whose
  * Task appears in the windows-file, this tool filters that Task's windows
  * to the ones whose `role` matches the agentId's OWN attributed role (from
  * its parent-transcript notification — never the window's `role`, which is
@@ -193,7 +193,7 @@
  * Node, `.cjs`, following the precedent of tooling/mine-severity.cjs: the
  * input is JSON Lines transcripts, and parsing them in POSIX `sh` without
  * jq (absent from the `alpine:3.20` CI base) would be the wrong tool. This
- * tool is READ-ONLY and MACHINE-LOCAL — see core/task-close.md's "Recorded
+ * tool is READ-ONLY and MACHINE-LOCAL — see docs/task-report.md's "Recorded
  * live" section: the transcripts it reads exist only on the machine that
  * ran the dispatch and are never available in CI, so this never runs as a
  * pipeline step.
@@ -246,7 +246,7 @@
  *     ambiguous, never guessed). --seq N (1-based) selects the Nth dispatch
  *     for that Task, ordered by the notification's own position in the
  *     parent transcript (chronological) — this is the "(role, kind, order)
- *     within the Task" ordering rule core/task-close.md's Ordering-rule
+ *     within the Task" ordering rule docs/task-report.md's Ordering-rule
  *     section names.
  *
  *   node tooling/mine-dispatch-tokens.cjs --session <path/to/session-id.jsonl> --all [--windows-file <path>]
@@ -290,11 +290,11 @@
  *
  * Output fields, `--agent-id`/`--task` modes and `--all`'s own `dispatches`
  * array (raw counts only — no rates, no currency, no cost, per
- * core/task-close.md's Data Principles): `agentId`, `role`, `task` (Task
+ * docs/task-report.md's Data Principles): `agentId`, `role`, `task` (Task
  * iid, a number, or null), `kind` ("initial"|"rework"|null), `subject`,
  * `input`, `output`, `cache_read`, `cache_write`, `cache_write_1h`,
  * `tokens` (= input+output+cache_read+cache_write — `cache_write` already
- * includes `cache_write_1h`, core/task-close.md's own `tokens`
+ * includes `cache_write_1h`, docs/task-report.md's own `tokens`
  * redefinition), `started`, `ended` (the agent's own first/last
  * transcript-line timestamp, ISO 8601, so a caller can order entries and
  * match them onto an existing `dispatches[]` list). `--all`'s own
@@ -302,7 +302,7 @@
  * by `task`+`seq` instead of ordered by notification position — see above.
  *
  * Classified agent-facing, Task #445 — the Architect's own per-Task
- * token-measuring tool (task-close.md); pure local JSON processor, no
+ * token-measuring tool; pure local JSON processor, no
  * GitLab call and no token at all; not wired into any CI job. See
  * docs/decisions/tooling-execution-contexts.md.
  *

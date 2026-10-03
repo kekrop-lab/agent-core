@@ -12,7 +12,8 @@ which command, which identity.
 
 ---
 
-## 1. Tracker & repository coordinates (`workflow.md` §1, §3)
+<!-- id: tracker-coordinates -->
+## 1. Tracker & repository coordinates (`workflow.md#purpose-and-scope`, `workflow.md#status-lifecycle`)
 
 | Parameter | Value |
 |---|---|
@@ -24,33 +25,35 @@ which command, which identity.
 The public mirror this repository publishes itself to (`https://gitlab.com/kekrop-lab/agent-core/instructions.git`)
 is a publication target, not a tracker: no Issue, Task or MR ever lives there.
 
-## 2. Label vocabulary (`workflow.md` §2, §3)
+<!-- id: label-vocabulary -->
+## 2. Label vocabulary (`workflow.md#work-item-taxonomy`, `workflow.md#status-lifecycle`)
 
 Not recorded here: the label list is GitLab's own (the project's Labels page), and `labels_ensure` creates
 the mandatory set from code. This project's `repo::` marker is declared in `.mcp.json` /
 `.claude/mcp-gitlab-config.json`; the history cost of deleting a label is
-`docs/decisions/project_params.md` §2.
+`docs/decisions/project_params.md`.
 
-## 3. Branching & concurrency (`workflow.md` §4)
+<!-- id: branching-and-concurrency -->
+## 3. Branching & concurrency (`workflow.md#branch-per-task`)
 
 * Task branch pattern: `task/<iid>-<slug>` (e.g. `task/22-tooling-lab-leaks`).
 * Release branch pattern: `chore/release-v<X.Y.Z>`; the self-re-vendor follow-up uses
-  `chore/agent-core-v<X.Y.Z>` (§9 below) — both are shipped defaults in `policy.cjs`'s
+  `chore/agent-core-v<X.Y.Z>` (#release-and-versioning below) — both are shipped defaults in `policy.cjs`'s
   `validateBranchName` (the third, `DEFAULT_REVENDOR_BRANCH_PATTERN`, fixed at #312 after briefly
   disagreeing with `tooling/apply.sh`'s own hardcoded output). This project declares no
   `naming["extra-branches"]` — the three shipped defaults are the whole set.
-* `tooling/milestone-reconcile.sh` (`workflow.md` §12 step 8): `--task-branch-regex` needs no override
+* `tooling/milestone-reconcile.sh` (`workflow.md#release-and-versioning` step 8): `--task-branch-regex` needs no override
   (the vendored default matches the task pattern above). `--exclude-branch-regex` DOES need one — this
   project has two non-task branch patterns, not the vendored default's one:
   `--exclude-branch-regex '^chore/(release|agent-core)-v[0-9]+\.[0-9]+\.[0-9]+$'`. `--release-branch`
   (Task #225) needs no override (its default, `chore/release-<milestone>`, already matches).
-* Isolation (`workflow.md` §11): every dispatch, solo or concurrent, gets its own git worktree. Cost is
+* Isolation (`workflow.md#orchestrated-dispatch`): every dispatch, solo or concurrent, gets its own git worktree. Cost is
   zero here: no build, markdown and shell only, so a fresh worktree per dispatch loses nothing.
 * Concurrency model: dispatches may also run in parallel, up to the cap below — every dispatch, parallel
   or solo, is isolated in its own worktree, so no dispatch is ever
   serialized purely for lack of isolation. Every worktree shares this repository's single
-  `.git/config`, so `field-notes.md` §7's identity/credential rules apply regardless.
-* Parallelism cap (`workflow.md` §11): **3**.
+  `.git/config`, so `field-notes.md#git-identity-and-workdir-isolation`'s identity/credential rules apply regardless.
+* Parallelism cap (`workflow.md#orchestrated-dispatch`): **3**.
 * This repository ships its own root `.worktreeinclude` (verified empirically),
   listing `.claude/agent_config.md`: the harness copies it into every worktree it creates
   automatically, no dispatch-time step needed. Add an entry there, never a manual copy, should another
@@ -60,27 +63,34 @@ the mandatory set from code. This project's `repo::` marker is declared in `.mcp
   push-credential step both fall back to the MAIN worktree's `.claude/secrets/gitlab/<role>.pat` via
   `git rev-parse --path-format=absolute --git-common-dir` (the same path from either the main checkout
   or a linked worktree). The shell/`git push` side resolves `SECRETS_DIR` the identical way, consumed
-  only inside a `git`/`glab`-headed command per `field-notes.md` §7's discipline — never as a bare
+  only inside a `git`/`glab`-headed command per `field-notes.md#git-identity-and-workdir-isolation`'s discipline — never as a bare
   standalone read. Verified empirically, including a five-case table-driven oracle
-  (`tests/mcp-gitlab-client.test.sh`, §4 below, added in MR !300's own rework round).
+  (`tests/mcp-gitlab-client.test.sh`, #quality-gate-commands below, added in MR !300's own rework round).
 * Shared state outside the worktree: **none** — no database, fixed port, build cache, licence server or
-  cloud tenant to contend over; the only gate is the local drift-guard script (§4 below).
+  cloud tenant to contend over; the only gate is the local drift-guard script (#quality-gate-commands below).
 
-## 4. Quality gate commands (`workflow.md` §5)
+<!-- id: quality-gate-commands -->
+## 4. Quality gate commands (`workflow.md#commit-discipline`)
 
-The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md` §5.
+The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md#commit-discipline-override`.
 
 **Format (since Task #340): every CI-job fact is a DECLARED FIELD in the `ci-job-facts` block of `docs/ci-facts.md`,
 never a claim made in prose.** `scripts/check-ci-params-drift.cjs` parses that block ONLY and compares
 it, field by field, to what `.gitlab-ci.yml` actually says — no other text in this file, including this
 paragraph, is ever read by that checker. Full model: `scripts/check-ci-params-drift.cjs`'s own header.
-Why this format was adopted: `docs/decisions/project_params.md` §4.
+Why this format was adopted: `docs/decisions/project_params.md`.
 
-* **Cheap leg — the drift guard**, run from the repo root: `sh tooling/instructions-drift.sh` (source;
-  agent-core's own `.claude/` is pinned to the last tag between releases). CI: the `instructions-drift`
+* **Cheap leg — `scripts/cheap-gate.sh`**, run from the repo root before every commit:
+  `sh scripts/cheap-gate.sh`. One line per check, in order: the drift guard (the SOURCE copy,
+  `tooling/instructions-drift.sh`; agent-core's own `.claude/` is pinned to the last tag between
+  releases), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`,
+  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`. It runs all of them even after a failure and
+  exits non-zero if any failed; no test suites (they stay in the MR pipeline). Clean-success signature
+  (last line): `cheap-gate: OK (7/7 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
+  failed checks. About 5 s locally, no runner time. CI: the `instructions-drift`
   job runs the vendored copy on every MR pipeline (see the `ci-job-facts` block of `docs/ci-facts.md` for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
-  (`workflow.md` §6).
+  (`workflow.md#merge-gate`).
 * **Known interim breakage: `/sync-instructions` is genuinely blocked in THIS repository right now, by
   this repository's own `script-allowlist-guard.cjs` hook (Task #438), until the next re-vendor.** That
   hook denies any agent-session invocation of a `tooling/`/`.claude/tooling/` script carrying no
@@ -88,7 +98,7 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   `.claude/tooling/instructions-drift.sh` and `.claude/tooling/closing-keyword-guard.sh` all currently
   carry none, because agent-core's own vendored `.claude/tooling/` copy is still pinned to v2.0.11,
   which predates #445's marker rollout — even though the SOURCE copies under `tooling/` already carry
-  theirs (dogfooded via `AGENTS.md` Part 2 §1's "hooks run from source" rule). The guard's own deny
+  theirs (dogfooded via `AGENTS.md#global-directives`'s "hooks run from source" rule). The guard's own deny
   message is deliberately honest about this rather than suggesting a hand-edit of the vendored file
   (which `vendored-file-write-fence.cjs`/the drift guard above would themselves refuse): it names the
   file as a vendored copy and points at the next deliberate re-vendor. **Workaround in THIS repository
@@ -96,7 +106,7 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   run the SOURCE copy directly, e.g. `bash tooling/sync-instructions.sh` instead of
   `bash .claude/tooling/sync-instructions.sh` — or perform the re-vendor itself
   (`bash bootstrap.sh --target . --layers core,tooling --tag vX.Y.Z --source-url
-  https://gitlab.com/kekrop-lab/agent-core/instructions.git`, `AGENTS.md` Part 2 §1), which brings the
+  https://gitlab.com/kekrop-lab/agent-core/instructions.git`, `AGENTS.md#global-directives`), which brings the
   marker into `.claude/tooling/` along with everything else the tag ships and clears this interim state
   for good.
 * **Expensive leg — the contract check (Task #289).** Not a static-analysis pass (there still is none) —
@@ -105,7 +115,7 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   `tests/mcp-gitlab-*.test.sh` answer in the SHAPE and VALUE VOCABULARY the live instance actually uses,
   not merely what a fixture's own author once believed (the #286 defect class: a REST `state` value
   `'opened'` seeded where the real value is `'OPEN'`, which hid three dead tools behind a green suite —
-  #280 §6.2). Self-tests offline
+  #280 §6.2). Self-tests offline <!-- check-references: allow -->
   first (`--self-test-only`, no token/network) and HALTs before any live call on failure; deliberately
   read-only (discovers/reads existing tracker items only). Current coverage — thirteen contract points,
   twelve `NOT_COVERED` fake-file groups, two files carrying no fake at all — is the script's own
@@ -113,10 +123,10 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   concurrent Tasks #343/#338 is exactly what this rewrite stopped tracking by hand).
   * Live invocation: `node scripts/contract-check.cjs --host <base-url> --project <full-path>`, needing
     `GITLAB_TOKEN` (a PAT, `read_api` scope, sent as `PRIVATE-TOKEN`, exported inline per
-    `field-notes.md` §6/§7).
+    `field-notes.md#token-and-identity-discipline` / `field-notes.md#git-identity-and-workdir-isolation`).
   * CI: the `contract-check` job (stage `publish`), fires on a `vX.Y.Z` tag or `chore/release-vX.Y.Z`
     branch pipeline, guarded by `$CI_PROJECT_ID == "3"`. Host: `PRIVATE_API_V4_URL_OVERRIDE`
-    (`http://gitlab:8929/api/v4` — §9 below) over `CI_API_V4_URL` (container-unreachable, Task #84's
+    (`http://gitlab:8929/api/v4` — #release-and-versioning below) over `CI_API_V4_URL` (container-unreachable, Task #84's
     defect class), trailing `/api/v4` stripped. Credential: `CONTRACT_CHECK_TOKEN`, a masked+protected
     CI/CD variable this job requires but cannot provision itself (needs Maintainer+, no execution role
     holds it) — fails loudly, never silently, if absent.
@@ -132,14 +142,14 @@ Why this format was adopted: `docs/decisions/project_params.md` §4.
   wiring it would hard-fail every run, not "scan and find nothing". Consequence: that channel stays a
   manual pre-merge check — the Architect runs the guard by hand
   (`--host http://localhost:8929 --project kekrop-lab/agent-core/instructions --mr-iid <iid>`,
-  `GITLAB_TOKEN` exported inline) before un-Drafting (§5 below). A stored-PAT CI/CD variable to close
+  `GITLAB_TOKEN` exported inline) before un-Drafting (#merge-strategy below). A stored-PAT CI/CD variable to close
   this gap is a separate, heavier decision, not made here.
 * Proof of work beyond the portable minimum: nothing extra — MR iid, pipeline id/status, and the
   drift-guard output line for any `.claude/`-touching change.
 * **Pipeline auto-cancel / `interruptible` (Task #300).** `auto_cancel_pending_pipelines` was already
   `enabled` — GitLab additionally requires every job of a still-`running` pipeline to be `interruptible:
   true` (default `false`, absent from this file before this Task) before it actually cancels them (why
-  this was worth adding: `docs/decisions/project_params.md` §4).
+  this was worth adding: `docs/decisions/project_params.md`).
   **Drawn by CONSEQUENCE, not stage name:** `interruptible: true` on every read/compute-only job (every
   `verify` job, plus `contract-check` despite its `publish` placement, plus `check-tests-wired`); NOT on
   a job that performs an external write (`publish-release`, `publish-maven-parent`,
@@ -158,12 +168,13 @@ Moved verbatim to `docs/ci-facts.md` (the `ci-job-facts` block, checked by `scri
 and `docs/script-api.md` (the `script-api-facts` block, checked by
 `scripts/check-script-api-facts-drift.cjs`). A new CI job or API-reaching script is declared there, not here.
 
-## 5. Merge strategy (`workflow.md` §6)
+<!-- id: merge-strategy -->
+## 5. Merge strategy (`workflow.md#merge-gate`)
 
 * Merge method: **merge commit** (`merge_method: merge`; squash off by default).
 * `remove_source_branch_after_merge`: **on** — GitLab deletes the remote task branch on merge; never run
   `git push origin --delete` (fails); only the local branch needs manual cleanup.
-* Platform-enforced legs (`workflow.md` §6), as read from project `3` on 2026-08-14, re-checked at every
+* Platform-enforced legs (`workflow.md#merge-gate`), as read from project `3` on 2026-08-14, re-checked at every
   cut since (`v1.22.0` 08-17, `v1.23.0`/`v1.24.0` 08-18, `v1.25.0` 08-19, `v1.26.0`/`v1.27.0` 08-20,
   `v2.0.0` 08-23, `v2.0.4` 08-29, `v2.0.5` 08-29, `v2.0.6` 08-29, `v2.0.7` 08-30, `v2.0.8` 08-30, `v2.0.9` 08-31, `v2.0.10` 08-31, `v2.0.11` 09-01, `v2.0.15` 09-05, `v2.0.16` 09-07, `v2.0.17` 09-07, `v2.1.0` 09-09, `v2.2.0` 09-09, `v2.2.1` 09-09, `v2.3.0` 09-10, `v2.4.0` 09-11, `v2.5.0` 09-13, `v2.5.1` 09-13, `v2.5.2` 09-14, `v2.6.0` 09-18, `v2.7.0` 09-23, `v2.7.1` 09-23, `v2.8.0` 09-24, `v2.9.0` 09-27, `v2.9.1` 09-27, `v2.10.0` 09-27; the `v2.0.4` re-check was the first performed via
   `project_settings_get`, #353): all three live-setting values below unchanged since 2026-08-04.
@@ -191,8 +202,8 @@ and `docs/script-api.md` (the `script-api-facts` block, checked by
     refuses, via the repository branches/compare API, a source branch that does not contain the target
     branch's current tip (naming both SHAs; the fix is to merge `master` into the branch, wait for the new
     pipeline and call `mr_merge` again). No longer checked by hand.
-* Re-checked against live project settings at the release checklist's actualization step (`workflow.md`
-  §12 step 2) — a Maintainer can flip either toggle at any time. The fourth (default-branch-tip) entry
+* Re-checked against live project settings at the release checklist's actualization step (`workflow.md#release-and-versioning`
+  step 2) — a Maintainer can flip either toggle at any time. The fourth (default-branch-tip) entry
   needs no re-check: it is enforced by `mr_merge` itself, whatever the host offers.
 
 **Format (since Task #523): the values a human re-check above is expected to find are ALSO a DECLARED
@@ -223,9 +234,9 @@ header.
   `$CI_PROJECT_ID == "3"` guard as `contract-check`, `docs/ci-facts.md`'s `ci-job-facts` block) runs
   `node scripts/check-merge-gate-legs.cjs --host <host> --project kekrop-lab/agent-core/instructions`
   against the live host on every `vX.Y.Z` tag / release-branch pipeline, reusing `CONTRACT_CHECK_TOKEN`
-  (§9 below) — no new CI/CD variable was provisioned; the two GET calls this script makes are read-only
+  (#release-and-versioning below) — no new CI/CD variable was provisioned; the two GET calls this script makes are read-only
   and `CONTRACT_CHECK_TOKEN` already carries `read_api`.
-* **Credential coverage was MEASURED, not assumed, this Task (#523) — field-notes.md §6.** From a
+* **Credential coverage was MEASURED, not assumed, this Task (#523) — field-notes.md#token-and-identity-discipline.** From a
   `kekrop-coder` MCP session (Developer/30, strictly ABOVE `CONTRACT_CHECK_TOKEN`'s own Reporter role):
   `protected_branches_list` (`GET projects/3/protected_branches`) succeeded; `protected_tags_list`
   (`GET projects/3/protected_tags`) returned a bare `403 Forbidden` at that SAME Developer level. Since
@@ -235,12 +246,13 @@ header.
   silently dropping it or treating it as a divergence; the `merge_method`/`squash_option`/... leg (plain
   `GET /projects/:id`) carries no such measured floor, but the checker applies the identical
   measure-don't-assume treatment to it too. This script was not run live from this Coder session (no
-  session-reachable path to `CONTRACT_CHECK_TOKEN` itself — Architect-only, `field-notes.md` §6, the
-  identical "not session-reachable" fact §9 below already records for `contract-check.cjs`'s own
+  session-reachable path to `CONTRACT_CHECK_TOKEN` itself — Architect-only, `field-notes.md#token-and-identity-discipline`, the
+  identical "not session-reachable" fact #release-and-versioning below already records for `contract-check.cjs`'s own
   credential); its first live proof of work is the `check-merge-gate-legs` job's own first tag/
   release-branch pipeline run.
 
-## 6. Document set of record (`workflow.md` §8)
+<!-- id: document-set-of-record -->
+## 6. Document set of record (`workflow.md#durable-documentation`)
 
 * `README.md` — design of record: problem/adoption case, install steps, contribution rule, version-facing
   sections — owner: Architect.
@@ -256,11 +268,12 @@ header.
   Architect; the vendored part changes only by re-vendoring.
 * `.claude/module-lifecycle_overrides.md` — owner: Architect; the one-line "no modules" answer (the
   opt-in `stack/modules` layer is not selected here, nothing imports this file).
-* No `docs/architecture.md`/`docs/framework-flow.md`: no application architecture to document.
+* No `docs/architecture.md`/`docs/framework-flow.md`: no application architecture to document. <!-- check-references: allow -->
 * `core/**`, `stack/**`, `bootstrap.sh`, `tooling/**` change only via a task-routed MR;
   `core/skills/**`, `core/agents/**` and `stack/**` prose is the Tech-Writer's usual surface.
 
-## 7. Agent identities (`workflow.md` §9)
+<!-- id: agent-identities -->
+## 7. Agent identities (`workflow.md#agent-identities`)
 
 **Mode:** per-role (six execution roles plus the Architect, each a distinct GitLab user).
 
@@ -277,7 +290,7 @@ header.
   (`tech-writer.pat`, hardcoded by `core/agents/tech-writer.md`).
 * **Architect:** `kekrop-architect` / `kekrop-architect@kekrop.local`, PAT
   `.claude/secrets/gitlab/architect.pat` — the interactive session's identity; listed separately since
-  the portable loaders cover only the six execution roles (no `.claude/agents/architect.md`).
+  the portable loaders cover only the six execution roles (no `.claude/agents/architect.md`). <!-- check-references: allow -->
 * Project role: `kekrop-architect` is **Owner (50)**; every execution role is **Developer (30)**.
 * Token scopes: `api` + `write_repository`; one token per PAT file, trailing newline, nothing else.
 * **Token rotation: none** — the GitLab instance is local-only (the user's own docker); only *committed*
@@ -289,7 +302,8 @@ header.
   the `PreToolUse` hook of Task #90); removal is a one-time human action.
 * `.claude/secrets/` is git-ignored — verified, must stay that way before any `git add .claude`.
 
-## 8. Project-specific hooks (`workflow.md` §10)
+<!-- id: project-hooks -->
+## 8. Project-specific hooks (`workflow.md#hooks-and-session-hygiene`)
 
 **None beyond `bootstrap.sh`'s own wires.** `bootstrap.sh` wires the hook entries below, among others (the number is not restated here: `bootstrap.sh`'s own `upsert` calls are the single source of the count) —
 `session-hygiene.cjs`, `glab-identity.cjs`, `bash-host-guard.cjs`, `commit-message-guard.cjs` (#276),
@@ -301,10 +315,11 @@ currently-accurate list and count.) This project's default interactive role is *
 
 Decision record — why a `PreToolUse` hook rather than an MCP tool or an agent-def step, the
 commit-message-guard mechanics, the fence's arm-only-where-adopted rule, and the MCP server
-pre-approval mechanism — moved to `docs/decisions/project_params.md` §8 (`docs/instruction-authoring.md`'s
+pre-approval mechanism — moved to `docs/decisions/project_params.md` (`docs/instruction-authoring.md`'s
 rules-not-rationale split).
 
-## 9. Release & versioning (`workflow.md` §12)
+<!-- id: release-and-versioning -->
+## 9. Release & versioning (`workflow.md#release-and-versioning`)
 
 * Version single-source: **none — the annotated git tag `vX.Y.Z` on `master` IS the release**; no
   build-file version.
@@ -315,7 +330,7 @@ rules-not-rationale split).
 * **This project's answer to the vendored slot is that `TAG=` line — no other file states the current
   version in prose.** The rule making it the only permitted line (and every exemption from it, e.g. a
   machine-written `VENDORED` header or `stack/java/maven-parent.md`'s `<parent>` placeholder) is
-  `workflow.md` §8 (Task #157), reaching this repo's own vendored copy only at the next self-re-vendor
+  `workflow.md#durable-documentation` (Task #157), reaching this repo's own vendored copy only at the next self-re-vendor
   (the normal one-tag lag). The `TAG=` line itself is exempt from its own prohibition because it is the
   actively-maintained source, not a copy (Task #119, #155).
 * Release-verification recipe at the target version: **none as a standing recipe — nothing to build.** This
@@ -323,7 +338,7 @@ rules-not-rationale split).
   `core/skills/<role>/SKILL.md` plus `scripts/agent-heads/`; the behavioural pre-release run; the
   `revendor-rehearsal` and local `contract-check` preconditions) are steps of the `releasePlan` block of
   `.claude/mcp-gitlab-config.json`, with their commands and reasons there — the `release_plan` tool names
-  each when it is next (`workflow_overrides.md` §12 keeps the why).
+  each when it is next (`workflow_overrides.md#release-override` keeps the why).
 * Publish after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
   `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.
 * **Second publish target, since Task #107: `pom.xml`** (`com.kekrop-lab.agent-core:agent-core-parent`),
@@ -344,7 +359,7 @@ rules-not-rationale split).
     that makes it reachable is `kekrop-lab/infra`'s own state (`runner/config.toml`), not this
     project's. **Wired** by the Architect (Owner, clears the Maintainer-only bar for CI/CD variables)
     after Task #84.
-  * `CONTRACT_CHECK_TOKEN` — masked+protected, `read_api` PAT, used by `contract-check.cjs` (§4, Task
+  * `CONTRACT_CHECK_TOKEN` — masked+protected, `read_api` PAT, used by `contract-check.cjs` (#quality-gate-commands, Task
     #289). **Wired as of Task #293** (option (a)): a dedicated project access token (id `20`, Reporter,
     expires 2027-08-25 — not any role's own PAT), alongside a `chore/release-v*` protected-branch rule
     (`push_access_levels`/`merge_access_levels` both `40`, `allow_force_push: false` — re-confirmed live
@@ -357,7 +372,7 @@ rules-not-rationale split).
     `GET projects/3/access_tokens/20` → 401) — carried forward from Task #293's own close. **Accepted
     cost:** protecting `chore/release-v*` exposes every job on that pipeline to EVERY protected CI/CD
     variable, `PUBLIC_PUBLISH_TOKEN` included (previously reached only `master` and `v*` tags) —
-    alternative weighed: `docs/decisions/project_params.md` §9.
+    alternative weighed: `docs/decisions/project_params.md`.
 * **Per-script credential mapping (Task #436, closing out Issue #433's own audit) — the credential a
   script authenticates with, not a hook reading its command line, is what actually stops a session from
   running a CI-only script.** For every script `.gitlab-ci.yml` (via `docs/ci-facts.md`'s
@@ -374,14 +389,14 @@ rules-not-rationale split).
     PAT-file fallback.** Confirmed by running it live (`--host`/`--project`, `GITLAB_TOKEN` unset): the
     offline self-test still runs (86 cases, no network), then `ERROR: GITLAB_TOKEN is not set (required
     for a live run; pass --self-test-only to skip live checks).`, exit 1.
-  * `scripts/check-merge-gate-legs.cjs` (§5, Task #523) — `CONTRACT_CHECK_TOKEN` (above, shared with
+  * `scripts/check-merge-gate-legs.cjs` (#merge-strategy, Task #523) — `CONTRACT_CHECK_TOKEN` (above, shared with
     `contract-check.cjs`; no new variable provisioned). **Not session-reachable — no PAT-file fallback.**
     Confirmed the identical way: the offline self-test still runs (13 cases, no network), then
     `ERROR: GITLAB_TOKEN is not set (required for a live run; pass --self-test-only to skip live
     checks).`, exit 1, with `--host`/`--project` given and `GITLAB_TOKEN` unset.
-  * `tooling/closing-keyword-guard.sh` (`hybrid`) — the CI job (`closing-keyword-guard`, §4) passes
+  * `tooling/closing-keyword-guard.sh` (`hybrid`) — the CI job (`closing-keyword-guard`, #quality-gate-commands) passes
     `--commit-channel-only` and reaches no credential at all; the MR title/description channel it
-    deliberately does NOT scan in CI (§4's own "not wired" note) is a separate invocation shape, the
+    deliberately does NOT scan in CI (#quality-gate-commands's own "not wired" note) is a separate invocation shape, the
     Architect's own manual pre-merge check, resolving `GITLAB_TOKEN` from
     `.claude/secrets/gitlab/architect.pat` (falling back to `agent.pat`) when unset — **session-reachable
     by design**, the documented local counterpart to the channel CI's `CI_JOB_TOKEN` cannot cover.
@@ -420,21 +435,21 @@ rules-not-rationale split).
     CI-run script either uses no credential at all (nothing to close) or deliberately shares the
     `architect.pat`/`agent.pat` fallback as a documented local/manual counterpart to its CI path (kept,
     with the reason recorded here and in `docs/decisions/tooling-execution-contexts.md`, not removed).
-* **Release-branch push authority** (`workflow.md` §12 steps 2/9, dispatched to Tech-Writer): the
+* **Release-branch push authority** (`workflow.md#release-and-versioning` steps 2/9, dispatched to Tech-Writer): the
   `chore/release-v*` protected-branch rule above sits above every execution identity (all Developer).
   **The Architect performs the push; a dispatched role commits its work and returns** (Task #320) — the
   Architect's Owner (50) clears the Maintainer (40) bar. Why the alternative (lowering
-  `push_access_level` to Developer) was rejected instead: `docs/decisions/project_params.md` §9.
+  `push_access_level` to Developer) was rejected instead: `docs/decisions/project_params.md`.
 * **Protected tags:** pattern `v*`, `create_access_levels` = access level `30` (Developers +
   Maintainers) — tag creation is **not** restricted to the Architect; every execution identity clears
   the bar. Recorded at the `v1.26.0` cut (2026-08-20), re-read unchanged at `v2.0.0` (2026-08-23).
 * Extra step this project owns after the tag: re-vendor its own `.claude/` from the **public** mirror at
-  that tag — the `revendor` step of the `releasePlan` config (`workflow_overrides.md` §12 keeps the why).
+  that tag — the `revendor` step of the `releasePlan` config (`workflow_overrides.md#release-override` keeps the why).
 * Adoption notes channel: `adoption/` at the repository root, outside every vendored layer's own tree
-  (`docs/reference.md`'s "`adoption/`" bullet).
+  (`docs/reference.md`, the `adoption/` bullet).
 * **Milestones** — one per release. Backfilled `v1.1.0`-`v1.9.0` (closed, Task #76, 2026-08-07); the
   release checklist creates/sweeps/closes the next one at the next tag cut (lands only after the next
-  re-vendor, `workflow_overrides.md` §12); a best-guess next version MAY be created ahead of the cut for
+  re-vendor, `workflow_overrides.md#release-override`); a best-guess next version MAY be created ahead of the cut for
   mid-cycle assignment.
 * **SemVer policy** — the "public API" is what a consumer's `.claude/` receives:
   * **major** — either (a) a break in the vendoring mechanism itself (none cut on this basis so far), or

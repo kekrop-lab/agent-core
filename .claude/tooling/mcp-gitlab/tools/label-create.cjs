@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/label-create.cjs — the "label_create" tool (#261). Creates exactly
  * ONE user label (e.g. "module::server") — never a label inside a
@@ -13,6 +13,12 @@
  * only operation this tool performs, there is no delete or rename here,
  * ever (field-notes.md §1: deleting a label anonymizes its history,
  * renaming rewrites it retroactively).
+ *
+ * A "module::*" name is refused when this project's own config declares
+ * `"noModules": true` (#684) — the project-owned, machine-readable way a
+ * project with no module map says so (policy.cjs's validateProjectConfig;
+ * docs/mcp-gitlab.md). Undeclared (the key absent, null or false) means
+ * allowed, byte-for-byte as before. The check runs before any network call.
  *
  * The structural-family check and the GitLab I/O both live in
  * `../labels.cjs`, shared with `labels-ensure.cjs`, so neither tool module
@@ -35,7 +41,9 @@ module.exports = {
     'Creates ONE user label (e.g. "module::foo"). Refuses when the name belongs to a structural family ' +
     '(kind::, status::, issue::, repo::, or a fixed signalling label) — those come only from labels_ensure — ' +
     'and refuses on a name collision with any existing label rather than overwriting it. There is no delete or ' +
-    'rename tool: both would corrupt or rewrite a label\'s history (field-notes.md §1).',
+    'rename tool: both would corrupt or rewrite a label\'s history (field-notes.md §1). Create a label only ' +
+    'after the user has agreed to that specific label, and verify it does not already exist first. Refuses a ' +
+    '"module::*" name when this project\'s config declares it has no modules.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -51,6 +59,17 @@ module.exports = {
 
     if (typeof a.name !== 'string' || a.name.trim() === '') return refusal('"name" is required.');
     if (typeof a.color !== 'string' || a.color.trim() === '') return refusal('"color" is required.');
+
+    // #684: a project that declares it has no modules (config "noModules":
+    // true) never legitimately needs a module::* label. Case-insensitive,
+    // matching createUserLabel's own collision comparison, so a case-varied
+    // spelling cannot slip past.
+    if (a.name.trim().toLowerCase().startsWith('module::') && ctxLib.getProjectConfig().noModules === true) {
+      return refusal(
+        `(no-modules) "${a.name.trim()}" is a module::* label, and this project's config declares it has no modules ` +
+          '("noModules": true) — no module::* label is created here.',
+      );
+    }
 
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();

@@ -7,9 +7,8 @@
 // that confirmed unrecoverability machine-readably.
 //
 // WHY THIS EXISTS (agent-core Task #544 rework r1, Issue #537 item 4).
-// Investigation round 1 (docs/decisions/task-close.md's own "Task #544"
-// record) established the cause — `report_append_dispatch` was documented
-// in docs/task-report.md since Task #254 but not wired into the live
+// Investigation round 1 established the cause — `report_append_dispatch` was documented
+// since Task #254 but not wired into the live
 // round-loop procedure (core/workflow.md §11) until Task #365, six days
 // later — and measured, per Task, which of the 21 zero-dispatch-but-real-
 // diff population is recoverable from surviving local transcripts:
@@ -75,7 +74,7 @@
 //      exactly the "plausible fill" this Task's own brief forbids) whose
 //      own `task` field matches a `--restore` target.
 //   3. For each target with at least one attributed dispatch: sort
-//      ascending by `started` (the ordering rule docs/task-report.md names —
+//      ascending by `started` (the ordering rule
 //      "(role, kind, order) within the Task"), assign `seq` 1..N in that
 //      order, and resolve each entry's `model` — the one field
 //      `mine-dispatch-tokens.cjs` never reports — by reading the FIRST
@@ -129,7 +128,7 @@
 // THIS IS DELIBERATELY TWO MODES IN ONE INVOCATION-CAPABLE TOOL, NEVER ONE
 // MODE FALLING BACK TO THE OTHER AUTOMATICALLY. Which of the two halves
 // applies to which Task is a fact THIS INVESTIGATION already established
-// (docs/decisions/task-close.md) — letting a `--restore` target that
+// — letting a `--restore` target that
 // happens to find nothing THIS run silently convert itself into a
 // PERMANENT `dispatchesUnavailable` marker would record "confirmed
 // unrecoverable" on the strength of one run's own `--transcripts-dir`

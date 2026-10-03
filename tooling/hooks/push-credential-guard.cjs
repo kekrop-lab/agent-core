@@ -118,8 +118,7 @@
  * captures a `git` invocation via `$(...)` substitution — INCLUDING a bare
  * `SECRETS_DIR="$(dirname "$(git rev-parse ...)")"` assignment with no push
  * anywhere in the same command, the exact shape the old remedy pasted
- * verbatim (`docs/decisions/worktree-push-recipe.md` records the full
- * measurement). A role denied by this guard from inside a dispatched
+ * verbatim. A role denied by this guard from inside a dispatched
  * worktree — the normal case Issue #448 is about — was being handed a
  * ready-to-paste command that would be refused AGAIN, by a different layer:
  * routed straight back into the trap this guard exists to close. The

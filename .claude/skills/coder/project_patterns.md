@@ -11,6 +11,7 @@ suite under `tests/`, and this project's own per-project files. Several of `SKIL
 rules therefore have no single-language counterpart here — they are answered below per surface
 rather than with one invented blanket answer.
 
+<!-- id: target-language-and-toolchain -->
 ## Target language & toolchain
 
 * Language: **Markdown** (the instruction content — the actual product), **POSIX sh/Bash**
@@ -31,7 +32,7 @@ rather than with one invented blanket answer.
   file is run directly, never bundled or transpiled.
 * **An ad-hoc manual verification (a one-off `node`/shell invocation to reproduce or check something,
   not a committed test) never writes scratch output into the working tree** — a `mktemp -d` or this
-  session's own scratchpad directory, per `core/field-notes.md` §13. A diagnostic-dump run (e.g.
+  session's own scratchpad directory, per `core/field-notes.md#adhoc-verification`. A diagnostic-dump run (e.g.
   `--report-on-fatalerror` against `tooling/mcp-gitlab/`) additionally passes every redaction flag the
   runtime offers (`--report-exclude-env`), same section — the very surface `report-guard.cjs` protects
   in production is not something to reproduce unprotected by hand.
@@ -52,13 +53,13 @@ rather than with one invented blanket answer.
   off-limits.
 * **Mostly not the Coder's, though not an absolute wall — touch only when your Task's scope names it:**
   `scripts/**` (the release/CI-publish tier, run by CI jobs on a tag or release-branch pipeline;
-  routinely DevOps's/the Architect's surface per `project_params.md` §4/§9); `.gitlab-ci.yml` and other
+  routinely DevOps's/the Architect's surface per `project_params.md#quality-gate-commands` / `project_params.md#release-and-versioning`); `.gitlab-ci.yml` and other
   CI-owned config (though a Coder Task that adds a new test file routinely wires its own CI job in the
   same commit — see "Wiring a new test file" below); `adoption/**` (an entry often starts life mid-Task:
   the ordinary path is the `adoptionEntryText` answer in your own Task's report, left for the
   Tech-Writer's release-time pass to fold in — write the file directly only when your dispatch calls for
   an immediate consumer-facing note); `pom.xml` at the repository root (the published parent-POM
-  artifact for the `stack/java/` layer, `AGENTS.md` Part 2 §1).
+  artifact for the `stack/java/` layer, `AGENTS.md#global-directives`).
 
 ## Style & idiom
 
@@ -68,11 +69,11 @@ rather than with one invented blanket answer.
   belongs in `stack/<name>/`, in a fill-in `<...>` placeholder in `core/templates/`, or in this repo's
   own per-project files. The Reviewer rejects a portability leak on sight. `tooling/mcp-gitlab/` ships
   the same way — it is vendored into consumers under `tooling` too — so the same rule binds it.
-* Markdown: keep the surrounding file's conventions (line width, heading depth, bullet style). Section
-  numbers in `core/workflow.md` (§1-§12) and in each role's `SKILL.md` are **referenced by number** from
-  other files — never renumber a section without auditing every reference to it. The same applies in
-  reverse to a project's `workflow_overrides.md`: its sections are numbered by the vendored section they
-  replace, never by their own sequence.
+* Markdown: keep the surrounding file's conventions (line width, heading depth, bullet style). A section is
+  **referenced by its stable anchor** (`<!-- id: slug -->` on its own line above the heading, referenced as
+  `<file>.md#<slug>`), never by its `§N` number: the check-references CI job rejects a `§N` reference. The
+  numbers stay in the headings for reading and are the contract a project's `workflow_overrides.md` is numbered by the vendored section it replaces;
+  never delete or rename an anchor without auditing every reference to it.
 * Shell: POSIX `sh` where the file's shebang says `#!/bin/sh` (most of `tooling/*.sh` and most of
   `tests/*.test.sh` — the drift guard itself deliberately depends on sh + coreutils + awk + git only
   (git is a hard dependency of its file-list check, which enumerates the vendored set via
@@ -100,7 +101,7 @@ rather than with one invented blanket answer.
   further deliberate exception on top of that — they are never vendored (see "Wiring a new test file"
   below) and routinely cite the Task that added them, the same way this repo's own commit messages do.
 
-## Exception idiom (SKILL "Code")
+## Exception idiom (coder/SKILL.md#code)
 
 * Shell (`tooling/*.sh`, `tests/*.test.sh`): no exceptions to throw. Validate every precondition up
   front, `echo "ERROR: <what exactly was violated>" >&2` naming the offending path/value, and `exit 1`.
@@ -114,7 +115,7 @@ rather than with one invented blanket answer.
   exception that would surface as a bare transport error — follow the shape already used by neighboring
   `tools/*.cjs` modules.
 
-## Test stack for new code (SKILL "Test Coverage Policy")
+## Test stack for new code (coder/SKILL.md#test-coverage-policy)
 
 * **There is a real test framework here — hand-rolled, table-driven, POSIX-first, and it is routine
   Coder work.** It lives at the repository ROOT under `tests/`, deliberately OUTSIDE every vendored
@@ -158,7 +159,7 @@ rather than with one invented blanket answer.
     DevOps has wired others (`mine-severity-test`, `sync-instructions-layers-test`,
     `closing-keyword-guard-test`). Wire the job yourself, in the same commit, when your Task adds a
     non-`mcp-gitlab-*` test file and nothing in the dispatch says otherwise; name the CI-wiring gap as a
-    Follow-up (`SKILL.md` "Scope") only when you are genuinely unsure it belongs in this Task's own scope.
+    Follow-up (`coder/SKILL.md#scope`) only when you are genuinely unsure it belongs in this Task's own scope.
     **The glob-vs-named-job split itself is a known, tracked gap, not settled convenience** — folding
     every `tests/*.test.sh` file under one glob the way `mcp-gitlab-test` already does is its own
     separate Task (#328); do not attempt that unification inside an unrelated Task's scope.
@@ -167,12 +168,11 @@ rather than with one invented blanket answer.
 
 ## Quality gate & proof of work
 
-* Cheap leg (`manifesto.md` §7, `.claude/workflow_overrides.md` §5): there is no compiler and no lint
-  gate — the **drift guard** is the mechanical gate, and that override scopes it to commits that touch
-  `.claude/`, the only tree it can report on. A change confined to `core/`, `stack/`, `tooling/`,
-  `tests/`, `docs/` or `README.md` has no cheap leg to run from this guard alone. When it applies, run
-  it from the repo root, from source: `sh tooling/instructions-drift.sh`. Clean-success signature:
-  `OK: vendored hashes and file list match .claude/instructions.yml`.
+* Cheap leg (`manifesto.md#commit-discipline`, `.claude/workflow_overrides.md#commit-discipline-override`): there is no compiler and no
+  lint gate — run `sh scripts/cheap-gate.sh` from the repo root before every commit, whatever tree the
+  change touches. It runs the drift guard (source copy) and the light CI checks (`check-task-numbers`,
+  the CI-facts / script-API / MCP-matrix drift checks, `check-core-budget`, `check-references`), all of them even after a
+  failure. Clean-success signature (last line): `cheap-gate: OK (7/7 checks passed)`.
 * **For a change under `tooling/mcp-gitlab/**` or `tests/**`: run the test file(s) your change touches
   or that exercise the module you changed** (`sh tests/mcp-gitlab-<module>.test.sh`, or the specific
   file(s) your Task added/modified), from the repo root, before handoff — this is this project's
@@ -182,9 +182,9 @@ rather than with one invented blanket answer.
   asserting a gate that does not run is worse than admitting there is none.
 * **Known noise on a Windows checkout (pointer, do not restate):** the CRLF caveat — why the guard
   reports per-file `FAILED` here for reasons unrelated to your change, and what to run instead — lives
-  with the gate command itself, in `.claude/project_params.md` §4. Read it there before reporting a
+  with the gate command itself, in `.claude/project_params.md#quality-gate-commands`. Read it there before reporting a
   red guard as a finding.
-* Proof of work this project demands (`.claude/workflow.md` §5, `.claude/project_params.md` §4): the MR
+* Proof of work this project demands (`.claude/workflow.md#commit-discipline`, `.claude/project_params.md#quality-gate-commands`): the MR
   iid, the pipeline id and its status, the drift-guard output line for any change touching `.claude/`,
   and the relevant `tests/*.test.sh` output line(s) for any change touching `tooling/mcp-gitlab/**` or
   `tests/**`.
@@ -196,10 +196,10 @@ rather than with one invented blanket answer.
   `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the Architect's and a human's
   reference, not a start read.
 * The concurrency model (worktree-isolated or serialized) is a **value**, recorded once in
-  `.claude/project_params.md` §3 — read it there rather than assuming a shape. Whichever mode is in
+  `.claude/project_params.md#branching-and-concurrency` — read it there rather than assuming a shape. Whichever mode is in
   force, every checkout of this repository shares one `.git/config`, so the discipline is the same:
   never `git config user.*`, never `git remote set-url`; identity and push credential go inline, per
-  invocation (`field-notes.md` §7).
+  invocation (`field-notes.md#git-identity-and-workdir-isolation`).
 
 ## Authoring reading — read before touching these surfaces
 

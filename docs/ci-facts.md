@@ -433,6 +433,17 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all sync-instructions-layers table-driven cases passed (discover_layers() vs. exclusion case + literal genuine-layer set, extract_adoption_versions()/build_adoption_section() vs. the closing-keyword gate)"
   },
   {
+    "job": "sync-instructions-layer-argument-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/sync-instructions-layer-argument.test.sh"
+    ],
+    "successSignature": "OK: sync layer argument -- flag and variable adopt a layer in one commit (the variable also through an old sync script and the target apply.sh), a dropping or unknown set is refused untouched, no argument unchanged"
+  },
+  {
     "job": "restart-notice-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -1011,6 +1022,28 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "successSignature": "OK: all check-task-numbers.sh table-driven cases passed (bare/parenthesized/start-of-line/backtick-wrapped/colon-glued/hyphen-glued references caught + shebang/URL-fragment/placeholder-token/exemption-marker/clean-prose/file-anchor-glued excluded + no-vendor-dir/no-md-files structural errors + a stack/-only reference caught alongside a clean core/ + a tooling/ *.md reference caught while a tooling/ *.cjs reference is never scanned + recursive multi-file clean scan spanning core/ and stack/)"
   },
   {
+    "job": "check-references",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "node scripts/check-references.cjs"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-references-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/check-references.test.sh"
+    ],
+    "successSignature": "OK: all check-references.cjs table-driven cases passed (file#anchor and same-file anchor resolve + missing file/anchor caught + duplicate/malformed anchor and anchor-not-above-heading caught + rule-tag bullet anchor + section-number and heading-name references rejected and per-line allow marker honoured + vendored spelling mapped + shipped-text consumer paths ignored while shipped-tree and own-file paths checked + link and docs fragment + fenced code skipped + file:line named + shipped text may not name an existing docs/ path (consumer-only docs/ paths free) + shipped .cjs/.js/.sh/.yml/.json files obey only the docs/ rule + a docs/ path wrapped across two lines caught in markdown and non-markdown (consumer-only, prose, fenced and allow-marked pairs pass) + thirteen resolver faults injected and caught)"
+  },
+  {
     "job": "gitignore-diagnostic-reports-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -1036,6 +1069,21 @@ successSignature where declared) and its own explicit "what remains trusted" lis
       "sh tests/instructions-drift.test.sh"
     ],
     "successSignature": "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout, green on a foreign .claude/stack/<artifactId>/ tree never listed in the manifest, and still red on a genuine orphan file under a stack/<name>/ layer name the manifest DOES list)"
+  },
+  {
+    "job": "publish-release-test",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "bash",
+      "git"
+    ],
+    "rules": "mr",
+    "command": [
+      "apk add --no-cache bash git >/dev/null",
+      "bash tests/publish-release.test.sh"
+    ],
+    "successSignature": "OK: publish-release.sh publishes a first release as one synthetic commit plus tag, is a no-op once the tag exists, reuses the public master tip (no second commit) when a retry follows a partial publish with the same tree and 'Release <tag>' message, chains a new commit for another tree or another message, fails loud on an unreachable remote, refuses a same-tag same-subject tip with another tree, and reuses a checkout whose scratch ref is non-fast-forward, and the inverted-tree-comparison, removed-tree-clause and non-forced-fetch mutants are all caught"
   },
   {
     "job": "agent-layers-sync-test",
@@ -1096,12 +1144,29 @@ successSignature where declared) and its own explicit "what remains trusted" lis
     "job": "bootstrap-docs-layer-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
-    "installs": [],
+    "installs": [
+      "coreutils"
+    ],
     "rules": "mr",
     "command": [
+      "apk add --no-cache coreutils >/dev/null",
       "bash tests/bootstrap-docs-layer.test.sh"
     ],
     "successSignature": "OK: the stack/docs layer vendors its files, wires its PostToolUse hook and its blocking docs-facts-check job, seeds .claude/docs-facts.json once and never overwrites it, removes job and hook on deselect, goes red on an empty docs/ and green after init, and check-hooks-wired covers a stack-layer hook in both directions"
+  },
+  {
+    "job": "drift-seeded-project-files-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [
+      "coreutils"
+    ],
+    "rules": "mr",
+    "command": [
+      "apk add --no-cache coreutils >/dev/null",
+      "bash tests/drift-seeded-project-files.test.sh"
+    ],
+    "successSignature": "OK: instructions-drift.sh passes on a fresh consumer for every layer combination ($n bootstraps: core,tooling; each stack/<name>; all together) -- every file bootstrap.sh seeds under .claude/ is classified project-owned"
   },
   {
     "job": "agent-layers-ci-extends-test",

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # DevOps — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -20,7 +20,7 @@ legitimate — and they say different things, so pick the true one, not the conv
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Responsibility boundary (SKILL §1)
+## Responsibility boundary (SKILL "Scope")
 
 * **Business-logic file types this role must NEVER touch:** `<e.g. *.java under src/main/java>`
 * **This role's files:** `<build config, Dockerfile, .gitlab-ci.yml, *.sh, systemd units, ...>`

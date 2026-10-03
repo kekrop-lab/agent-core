@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/round-boundary.cjs — the shared "opening a round is a status
  * transition" mechanic (agent-core Task #558), wired into `status-
@@ -61,11 +61,16 @@
  * `report-schema.cjs`'s `buildDispatchEntry`, is the instant THIS TOOL CALL
  * is handled — the moment the orchestrator chose to declare the round, not
  * a direct observation of when the dispatched sub-session actually began
- * consuming compute. `core/task-close.md`'s own "What 'server-stamped'
+ * consuming compute. `docs/task-report.md`'s own "What 'server-stamped'
  * honestly measures" paragraph states this generally, for both `started`
  * and `ended`, with a measured real-world example; not repeated in full
  * here. Capturing the harness's own reported duration instead is a
  * DIFFERENT, larger Task, out of this module's own scope.
+ *
+ * REWORK CAP (agent-core Task #703): a declared `dispatch` that is a counted rework round is checked against
+ * the project's cap (`tools/lib/rework-cap.cjs` — its header owns the loop key, the `mergeOnly` flag and the
+ * `overrideCap` way past it) BEFORE anything is written, so a refused round leaves report and label alone. Both
+ * callers (`status-transition.cjs`, `handoff-accept.cjs`) get it through this one function.
  *
  * `openRound`'s OPTIONAL FIFTH ARGUMENT, `endedOverride` (agent-core Task
  * #569): threaded straight through to `autoCloseOpenWindowsForNewRound`
@@ -105,6 +110,8 @@ const { resolveTokenSplit } = require('./token-split-resolve.cjs');
 // "echo the warning, never re-decide it" shape report-append-dispatch.cjs
 // uses.
 const { deriveSessionId } = require('./session-id.cjs');
+// agent-core Task #703: the rework-cap step, run right after the open-report check below and before any write.
+const reworkCap = require('./rework-cap.cjs');
 
 function refuse(rule, reason, extra) {
   return Object.assign({ ok: false, rule, reason }, extra || {});
@@ -140,6 +147,9 @@ const DISPATCH_DECLARATION_SCHEMA = {
     },
     agent_id: { type: 'string' },
     session_id: { type: 'string' },
+    // #703: a rework round that only merges the default branch into the Task branch — recorded, never counted
+    // against the rework cap (rework-cap.cjs's header).
+    mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch (a resumed session): recorded like any round, never counted against the rework cap. Omit otherwise.' },
   },
   // #613: "session_id" deliberately NOT in this list — see this schema's
   // own description above.
@@ -229,7 +239,7 @@ function validateRoundDeclaration({ dispatch, notDispatching } = {}) {
  * `handoff-accept.cjs`'s header (the read happens at handoff acceptance,
  * not scattered across every caller of this function).
  */
-async function openRound(client, projectId, taskIid, to, declaration, endedOverride) {
+async function openRound(client, projectId, taskIid, to, declaration, endedOverride, options) {
   const notes = await listNotes(client, projectId, taskIid);
   const found = findReportNote(notes);
   if (!found) {
@@ -248,6 +258,20 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
   }
 
   const report = found.report;
+
+  // #703: the rework-cap step — a refusal here happens before any write.
+  let capResult = null;
+  if (declaration.dispatch) {
+    capResult = reworkCap.evaluate({
+      taskIid,
+      dispatches: report.dispatches,
+      entry: declaration.dispatch,
+      overrideCap: options && options.overrideCap,
+      notes,
+    });
+    if (!capResult.ok) return capResult;
+  }
+
   const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches, endedOverride);
 
   const updatedReport = Object.assign({}, report, { dispatches: closedDispatches });
@@ -258,7 +282,9 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
   let sessionIdWarning = null;
   if (declaration.dispatch) {
     const nextSeq = (closedDispatches || []).length + 1;
-    updatedReport.dispatches = closedDispatches.concat([buildDispatchEntry(nextSeq, declaration.dispatch)]);
+    const built = buildDispatchEntry(nextSeq, declaration.dispatch);
+    if (capResult && capResult.capOverride) built.capOverride = capResult.capOverride;
+    updatedReport.dispatches = closedDispatches.concat([built]);
     sessionIdWarning = deriveSessionId().warning;
   } else {
     const notDispatchedEntry = { stage: to, reason: declaration.notDispatching, at: nowIso() };
@@ -282,7 +308,14 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
     closedSeqs,
     tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
     sessionIdWarning,
+    reworkCap: capResult ? summarizeCap(capResult) : null,
   };
 }
 
-module.exports = { validateRoundDeclaration, openRound, DISPATCH_DECLARATION_SCHEMA, NOT_DISPATCHING_SCHEMA };
+/** The compact echo of the cap step a caller's result carries: null for a round the cap does not apply to. */
+function summarizeCap(r) {
+  if (!r.counted) return null;
+  return { loop: r.loop, roundsBefore: r.count, cap: r.cap, overridden: Boolean(r.capOverride) };
+}
+
+module.exports = { validateRoundDeclaration, openRound, summarizeCap, DISPATCH_DECLARATION_SCHEMA, NOT_DISPATCHING_SCHEMA };

@@ -2,8 +2,7 @@
  * tools/mr-thread-create.cjs — the "mr_thread_create" tool (#255, child of
  * the mcp-gitlab server Issue #248). Creates one MR discussion thread,
  * either positioned (inline, anchored to a diff line) or file-level
- * (unpositioned) — docs/gitlab-field-lessons.md documents the shell-era
- * recipe this tool replaces.
+ * (unpositioned) — replacing the shell-era recipe.
  *
  * The known failure this whole family exists to close: `glab api -f
  * "position[...]=..."` does NOT error on a malformed nested position — it

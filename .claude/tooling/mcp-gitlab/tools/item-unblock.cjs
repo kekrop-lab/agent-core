@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-unblock.cjs — `item_unblock` (#253, explicit-intent path added
  * by #423 closing the dead end measured in #422). The other half of "the

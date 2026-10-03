@@ -161,7 +161,9 @@ case "$TAG_LS_EXIT" in
     git ls-remote --exit-code --heads "$AUTH_URL" master >/dev/null 2>&1 || MASTER_LS_EXIT=$?
     case "$MASTER_LS_EXIT" in
       0)
-        git fetch --no-tags "$AUTH_URL" master:refs/publish/public-master
+        # Leading "+": force-update the scratch ref, so a reused checkout holding a stale
+        # (non-fast-forward) refs/publish/public-master cannot reject the fetch.
+        git fetch --no-tags "$AUTH_URL" +master:refs/publish/public-master
         PARENT="$(git rev-parse refs/publish/public-master)"
         ;;
       2)
@@ -180,14 +182,31 @@ case "$TAG_LS_EXIT" in
     export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
     export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
-    if [ -n "$PARENT" ]; then
-      NEW_COMMIT="$(git commit-tree "$TREE" -p "$PARENT" -m "Release ${TAG}")"
-    else
-      NEW_COMMIT="$(git commit-tree "$TREE" -m "Release ${TAG}")"
+    # Partial-publish retry (#757): a previous run may have pushed the synthetic commit to master and
+    # then failed on the tag push (e.g. a gitlab.com-side hook error). The tag is then absent but the
+    # public master tip already IS this release's commit. Chaining another commit on top would leave
+    # two "Release <tag>" commits with the same tree in the public history, so reuse the tip instead
+    # when it carries exactly this tag's tree and this release's message.
+    REUSE_TIP=""
+    if [ -n "$PARENT" ] \
+       && [ "$(git rev-parse "${PARENT}^{tree}")" = "$TREE" ] \
+       && [ "$(git log -1 --format=%s "$PARENT")" = "Release ${TAG}" ]; then
+      REUSE_TIP=1
     fi
 
-    echo "publish-release: pushing synthetic commit as master"
-    git push "$AUTH_URL" "${NEW_COMMIT}:refs/heads/master"
+    if [ -n "$REUSE_TIP" ]; then
+      NEW_COMMIT="$PARENT"
+      echo "publish-release: public master tip ${PARENT} already is 'Release ${TAG}' with this tree — reusing it, no new commit."
+    else
+      if [ -n "$PARENT" ]; then
+        NEW_COMMIT="$(git commit-tree "$TREE" -p "$PARENT" -m "Release ${TAG}")"
+      else
+        NEW_COMMIT="$(git commit-tree "$TREE" -m "Release ${TAG}")"
+      fi
+
+      echo "publish-release: pushing synthetic commit as master"
+      git push "$AUTH_URL" "${NEW_COMMIT}:refs/heads/master"
+    fi
 
     echo "publish-release: pushing tag ${TAG}"
     git push "$AUTH_URL" "${NEW_COMMIT}:refs/tags/${TAG}"

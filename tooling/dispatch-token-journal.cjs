@@ -47,9 +47,8 @@
  * `<project-dir>/<session-id>/subagents/agent-<agentId>.jsonl`, where
  * `<project-dir>` is the SAME `~/.claude/projects/<sanitized-checkout-path>`
  * directory the TOP-LEVEL session (never the dispatched sub-session's own
- * worktree) already owns — see `docs/tooling-authoring.md` §1's own account of why
- * a dispatched sub-session's hooks and transcripts alike are anchored to the
- * top-level session's own project directory, not to whatever worktree a
+ * worktree) already owns: a dispatched sub-session's hooks and transcripts alike are
+ * anchored to the top-level session's own project directory, not to whatever worktree a
  * dispatch prompt hands the sub-session. `journalPathForTranscript()` below
  * therefore walks three directories up from the transcript path
  * (`subagents` -> `<session-id>` -> `<project-dir>`) and places the journal
@@ -209,8 +208,7 @@
  *
  * Classified agent-facing, Task #539 — a role invokes this module's
  * functions directly (via `node -e`/a small script) to inspect or repair
- * the local journal the same way it already uses `mine-dispatch-tokens.cjs`;
- * see docs/decisions/tooling-execution-contexts.md.
+ * the local journal the same way it already uses `mine-dispatch-tokens.cjs`.
  *
  * CROSS-PROJECT SAFETY — RECORDED SAFE (agent-core Task #601, Issue #595,
  * auditing the SAME bare-Task-iid cross-project join agent-core Task #600

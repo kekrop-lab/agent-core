@@ -1219,7 +1219,9 @@ even when nothing crashes: no record of which tool ran, with what outcome, or wh
    `handleToolsCall` at every one of its own exit points, PLUS one more point since Task #553 (see "A
    fourth surface" below): `main()`'s own stdin-close handler. One JSON line per event, appended to
    `<role>-journal.log`: `tool`, `server` (`mcp-gitlab-<role>`), `role`, `outcome`, `reason`, `durationMs`,
-   `ts`. `outcome` reuses `server.cjs`'s own already-documented taxonomy verbatim (that file's header,
+   `ts`, `mem` (the server process's `process.memoryUsage()` at write time: `rss`, `heapTotal`, `heapUsed`,
+   `external`, `arrayBuffers`, integer bytes; `null` if sampling failed — for correlating silent
+   `0xC0000409` crashes with memory growth). `outcome` reuses `server.cjs`'s own already-documented taxonomy verbatim (that file's header,
    "A REFUSED PRECONDITION IS A TOOL RESULT, NEVER A TRANSPORT ERROR"): `"ok"` (the handler ran, no
    error), `"refusal"` (the tool result carries `isError: true` — a handler's own business refusal OR the
    per-role permission gate refusing before the handler ever ran), `"error"` (a transport-level JSON-RPC

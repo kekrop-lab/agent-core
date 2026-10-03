@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Adoption-notes reconciliation guard — a sibling of
 # tooling/milestone-reconcile.sh, for the OTHER "document versus reality"
@@ -14,7 +14,7 @@
 #   * recorded truth — every Task-type item (GraphQL `types: [TASK]`)
 #     carrying the given milestone AND in the CLOSED state, classified by
 #     its own finalized execution report's `adoptionEntryText`
-#     (`core/task-close.md`'s Adoption-Entry Recording section) via
+#     (`docs/task-report.md`'s Adoption-Entry Recording section) via
 #     tooling/milestone-reconcile-adoption-outcome.cjs's three buckets:
 #       - "requires-entry"   — a drafted adoption entry was recorded; the
 #         adoption-notes file must represent it.
@@ -220,7 +220,7 @@
 # never affects the exit status — see "Which direction(s) block" above.
 #
 # Classified agent-facing, Task #445 — the Architect's own release-checklist
-# step 8 (workflow.md §12, task-close.md); architect.pat/agent.pat local
+# step 8 (workflow.md §12); architect.pat/agent.pat local
 # slash-command resolution above; not wired into any CI job. See
 # docs/decisions/tooling-execution-contexts.md.
 # ---------------------------------------------------------------------------

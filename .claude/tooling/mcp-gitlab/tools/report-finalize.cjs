@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-finalize.cjs — `report_finalize`: fills a Task's open report
  * with the mined fields, records the adoption-entry and follow-ups answers,
@@ -7,8 +7,8 @@
  *
  * MINES route/timing/review/qa/pipelines/code ITSELF, FROM GITLAB, Task #477
  * — withdrawing the earlier "this module never computes them itself, per
- * core/task-close.md's Data Principles" stance this header used to state.
- * `core/task-close.md` documented that principle while the mining lived
+ * docs/task-report.md's Data Principles" stance this header used to state.
+ * `docs/task-report.md` documented that principle while the mining lived
  * OUTSIDE this tool (the Architect's own tracker reads, computed by hand);
  * "outside" turning out to mean the agent's own memory — not a script, not a
  * verifiable computation — was what made that principle the CAUSE of the
@@ -41,20 +41,28 @@
  * `AUTHORED_SUBFIELDS` declaration (agent-core Issue #606 / Task #607) —
  * are the deliberate exceptions: `review.cap`/`qa.cap` cannot be mined at
  * all (see `tools/lib/report-mining.cjs`'s own header — a project's
- * rework-cap policy constant is prose in that project's docs, not a
- * GitLab-side fact this server can read), and `code.tests_added` cannot
- * either (no portable, mechanical "test method" definition exists across
- * every stack this schema serves) — a caller-supplied
- * `fields.review.cap`/`fields.qa.cap`/`fields.code.tests_added` still
- * passes through to the stored report unchanged. `code.tests_added` is
- * additionally now REQUIRED (see the refusal below) — the one authored
- * sub-field with no mined fallback at all, so an absent value can only ever
- * mean the caller forgot.
+ * rework-cap policy constant is not a GitLab-side fact this server can read
+ * from the tracker), and `code.tests_added` cannot either (no portable,
+ * mechanical "test method" definition exists across every stack this schema
+ * serves). AGENT-CORE TASK #702 — WHERE THEY COME FROM NOW: from the
+ * project's own config file, through `tools/lib/close-config.cjs`
+ * (`reworkCap`, `testsAdded`; a declared value is AUTHORITATIVE over a
+ * caller-supplied `fields.review.cap`/`fields.qa.cap`/
+ * `fields.code.tests_added`, which stay accepted for backward compatibility
+ * and are used only when the key is undeclared; undeclared `reworkCap` falls
+ * back to the vendored 3). `code.tests_added` stays REQUIRED (see the
+ * refusal below) when nothing derives it — the one authored sub-field with
+ * no mined fallback, so an absent value can only ever mean nobody counted.
+ * The same Task made `mr` and `fields` OPTIONAL: `mr` is resolved from the
+ * branch the report records (`resolveMrFromBranch`), and the result names
+ * every derived value (`derived`) and the next step (`nextSteps`) — the
+ * order of the close lives in the tools' results, not in a document.
  *
  * Both the adoption-entry answer and the follow-ups answer are REQUIRED,
  * either way (a "no adoption entry: ..." / "no follow-ups" line is a valid,
- * required answer, not an omission) — `core/task-close.md`'s own "an omitted
- * answer reads as 'not checked', not as 'none'".
+ * required answer, not an omission) — an omitted answer reads as 'not checked',
+ * not as 'none'. The rule for each answer lives in its parameter description
+ * below (agent-core Task #702), the one place the Architect meets it at close.
  *
  * #350: both answers are written as ORDINARY FIELDS on the persisted
  * `report` object itself — `report.adoptionEntryText`/`report.followUpsText`,
@@ -103,7 +111,7 @@
  * bounded `seq`(s), if any, are still returned in the tool result's
  * `zeroedSeqs` (the field NAME is kept, its meaning is not — see that same
  * header) so the sweep is automatic but never silent. See
- * `core/task-close.md`.
+ * `docs/task-report.md`.
  *
  * RESOLVES THE TOKEN SPLIT ITSELF, NEVER TAKES THE AGENT'S WORD FOR IT
  * (Task #540, superseding #479's own caller-escape design — Issue #537's
@@ -216,88 +224,70 @@ const { mineReportFields } = require('./lib/report-mining.cjs');
 const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
 const { backfillUntrackedDispatchWindows } = require('./lib/close-time-backfill.cjs');
 const { restPaginated } = require('../gitlab.cjs');
+const closeConfig = require('./lib/close-config.cjs');
 
 module.exports = {
   name: 'report_finalize',
   description:
-    'Mines route/timing/review/qa/pipelines/code from GitLab itself (Task #477), UNCONDITIONALLY on every ' +
-    'call — including timing.closed and the Task\'s own currently-active status segment (Task #478: the ' +
-    'item\'s own closed_at when already closed, otherwise this call\'s own clock) — and fills them into a ' +
-    'Task\'s open report, records the (required) adoption-entry and follow-ups answers, sets mr, and ' +
-    'flips draft to false. `fields` is still accepted and still validated exactly as before, but a ' +
-    'caller-supplied value for a field this call mines is discarded, never written — the freshly-mined ' +
-    'value is written instead — EXCEPT the sub-fields tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS ' +
-    'declares (agent-core Issue #606 / Task #607): review.cap/qa.cap, which this call cannot mine (a ' +
-    'project\'s own rework-cap policy constant lives in that project\'s docs, not in GitLab), and ' +
-    'code.tests_added, which this call cannot mine either (no portable, mechanical "test method" ' +
-    'definition exists across every stack this schema serves) — all three pass through from the caller ' +
-    'unchanged. code.tests_added is additionally REQUIRED whenever this call\'s own code section is ' +
-    'non-null: an absent value is refused by name (code-tests-added-required), naming what the caller ' +
-    'must do (count the test methods the diff adds, pass 0 when the project has none) — "nobody counted" ' +
-    'is no longer a representable state. Refuses if either answer is missing/empty, if fields is omitted entirely, an empty object, ' +
-    'or the literal string "none" (#344 — fields is REQUIRED: pass the mined-field object; "none" was ' +
-    'withdrawn by Task #478 once mining became unconditional — "this Task has nothing to mine" is no ' +
-    'longer a claim a caller is in a position to make, timing in particular is minable from ' +
-    'resource_label_events, which exist for every Task), if fields carries an unrecognized key or a value ' +
-    'that does not match its schema shape (an unmeasured mined number must be 0, never null), if outcome ' +
-    'is malformed (an unrecognized key/value, "absorbed" ' +
-    'with no positive-integer absorbedBy, "no-change" carrying a stray absorbedBy, or any outcome at all ' +
-    'when this call\'s (mined) code.commits is not exactly 0 — #347: outcome is a justification for the ' +
-    'ABSENCE of a diff, never recorded alongside one), if the report is not open, or if it is already ' +
-    'finalized. Any dispatches[] entry still open (ended absent/null) at this point is SWEPT rather than ' +
-    'blocking the call (#352, its own written UPPER BOUND shape superseded by Task #558): its "ended" is set ' +
-    'to THIS call\'s own clock (never the old "equal to its own started" zero-length shape) and it is marked ' +
-    '"autoClosed": true plus "finalizeUpperBound": true, then finalization proceeds — the bounded seq(s), if ' +
-    'any, come back in this call\'s own "zeroedSeqs" result field (name kept, meaning updated) so the sweep ' +
-    'is automatic but never silent. Once ' +
-    'finalized, a mined field is corrected (never silently overwritten) only via the separate ' +
-    'report_correct_mined_fields tool. RESOLVES A NON-EMPTY dispatches[] ENTRY\'S TOKEN SPLIT ITSELF ' +
-    '(Task #540, superseding #479): the local dispatch-token-journal first, the local sub-agent transcript ' +
-    'directly second, and — only when neither has data — writes the machine-readable reason itself onto ' +
-    '"tokensUnavailable" (tools/lib/token-split-reason.cjs\'s own closed set) and finalizes anyway; this ' +
-    'never refuses on an unmeasured split any more. The "tokensUnavailable" ARGUMENT ITSELF IS GONE — a ' +
-    'call still passing one is REFUSED outright, naming this replacement, so a stale caller fails loudly ' +
-    'rather than having its input silently dropped. VALIDATES THE ASSEMBLED REPORT AGAINST THE SHIPPED JSON SCHEMA ' +
-    '(#486) before ever persisting it — a non-conforming or incomplete finalized report (a required ' +
-    'field genuinely missing, review/qa null while dispatches[] shows the role ran, mr null with no ' +
-    'outcome) is refused, naming the field path, rather than written. The one escape when mining itself ' +
-    'genuinely produced nothing for route/timing/pipelines/code is the optional "assertedFields" ' +
-    'argument: an explicit caller-supplied value plus a reason for exactly that field, refused if mining ' +
-    'already produced a real value for it (never a way to override one), persisted alongside an ' +
-    'additive record of which fields were asserted and why. Optional "followUps" (Task #575) records the ' +
-    'structured sibling of followUpsText: which tails (a follow-up Task, "task", or a new Issue, "issue") ' +
-    'this Task itself directly produced, as [{iid, shape}] — omit it to leave the field absent (the same ' +
-    'shape a report predating it already has), or pass an explicit [] to record "no tails", distinguishably ' +
-    'from never having answered the question at all. An ordinary child Task is deliberately never listed ' +
-    'here — it is already discoverable through the hierarchy widget\'s own "parent" field on the child\'s ' +
-    'side, and this argument never checks that followUps and followUpsText agree with each other (see ' +
-    'tools/lib/report-schema.cjs\'s own decision record on validateFollowUpsValue for the full reasoning). ' +
-    'CLOSE-TIME BACKFILL (Task #604, run AFTER the open-window sweep above): also writes one add_spent_time ' +
-    'timelog for every genuinely MEASURABLE dispatches[] window (any role) still carrying no "timeLogged" ' +
-    'marker — a case Task #603\'s own handoff_signal backfill cannot reach, a window a DIFFERENT role\'s ' +
-    'later round already confirmed closed whose own role never signals it. "Measurable" is tools/lib/' +
-    'window-usability.cjs\'s own isUsableWindow: a window the open-window sweep just closed with a GUESSED ' +
-    'upper bound (finalizeUpperBound) is NEVER a candidate here — only a real round-boundary close counts as ' +
-    'a confirmed dead end; a guessed one stays honestly unwritten, named in this call\'s own ' +
-    '"closeTimeBackfill.windows[]" (guessedBound: true) rather than silently skipped or billed. Agent-core ' +
-    'Task #610: a further candidate is skipped the same "honestly unwritten" way (unconfirmed: true) when ' +
-    'this Task\'s own resource_label_events feed shows a handoff::done signal landed inside that window\'s ' +
-    'own span — direct, measured evidence its own role already had its one chance to bill it via ' +
-    'handoff_signal, even though the Architect never got to place a "timeLogged" marker for it (see ' +
-    'tools/lib/close-time-backfill.cjs\'s own header for the full reconciliation design and why the summary ' +
-    'text alone could never answer this). Written under THIS PROCESS\'s own identity (the Architect\'s — ' +
-    'report_finalize is Architect-only), naming the real executing role in the timelog\'s own "summary" and ' +
-    'stating why it is attributed here instead; reuses #603\'s own timeLoggedPending/timeLogged two-phase ' +
-    'lock verbatim, so a Task with nothing unmarked-and-measurable makes no call at all and closing twice ' +
-    'never re-writes the same window. Reported back, per-window, as this call\'s own "closeTimeBackfill" ' +
-    'result field — never a refusal over a write it could not make.',
+    'Finalizes a Task\'s open report: mines route, timing, review, qa, pipelines and code from GitLab itself ' +
+    'on every call (a caller-supplied value for a mined field is discarded), records your two answers, sets ' +
+    'mr and flips draft to false. Call with taskIid, adoptionEntryText and followUpsText (both required; ' +
+    'see their parameters); everything else is derived. "mr" comes from ' +
+    'the branch the report records (pass an integer to name one, or null for a decision-only Task, which ' +
+    'then needs "outcome"). review.cap/qa.cap come from the project\'s reworkCap config, else the default 3. ' +
+    'code.tests_added comes from the project\'s testsAdded rule; when the project declares none you must pass ' +
+    'it as fields.code.tests_added (count the test methods the diff adds, 0 when the project has none). Omit ' +
+    '"fields" otherwise: a supplied empty object or "none" is refused. "outcome" ({"value":"no-change"} or ' +
+    '{"value":"absorbed","absorbedBy":<iid>}) is accepted only when the mined code.commits is 0. Optional ' +
+    '"followUps" [{iid, shape}] lists the follow-up Tasks ("task") and Issues ("issue") this Task itself ' +
+    'produced: omit it to leave the field absent, pass [] to record "no tails". "assertedFields" ' +
+    '{field: {value, reason}} is the only escape when mining produced nothing for route/timing/pipelines/' +
+    'code, and never overrides a measured value. ' +
+    'Refused: a report that is not open or already finalized, a missing answer, a malformed fields/outcome, ' +
+    'the removed "tokensUnavailable" argument, a report that fails the shipped JSON schema (the field path is ' +
+    'named). The result explains what the call did on its own: "derived" (each value not taken from you, and ' +
+    'where from), "zeroedSeqs" and "notes" (open windows closed at an upper bound), ' +
+    '"resolvedSeqs" (token splits it filled in), "closeTimeBackfill" (spent-time windows billed or ' +
+    'declined, with reasons) and "nextSteps" (item_close next, then the project\'s declared steps). Once ' +
+    'finalized, a mined field is corrected only with report_correct_mined_fields.',
   inputSchema: {
     type: 'object',
     properties: {
       taskIid: { type: 'integer' },
-      mr: { type: ['integer', 'null'] },
-      adoptionEntryText: { type: 'string', description: 'Required either way — the entry text, or "no adoption entry: <reason>".' },
-      followUpsText: { type: 'string', description: 'Required either way — the follow-up list, or "no follow-ups".' },
+      mr: {
+        type: ['integer', 'null'],
+        description:
+          'Optional (Task #702) — the merge request iid. Omit it and it is resolved from the branch the report ' +
+          'records; pass an integer to name one explicitly, or null for a Task that shipped a decision instead of ' +
+          'a diff (then "outcome" is required). An explicit value always wins over the derivation.',
+      },
+      adoptionEntryText: {
+        type: 'string',
+        description:
+          'Required either way. Answers one question: did this Task introduce a consumer-facing knob — a value to ' +
+          'set, a hook to fill in, or a default that changed under a consumer, i.e. does a consumer now face a ' +
+          'choice they did not face before? If yes: the entry text itself, in the project\'s fixed shape for ' +
+          'adoption entries (typically: what appeared / who it concerns / what to decide / what happens if it is ' +
+          'ignored), drafted from what already documents the knob (your own summary, the MR description, the ' +
+          'Reviewer\'s approval thread), not left as a title for the release step to expand; where "what to decide" ' +
+          'is only actionable by running something, that field carries the command verbatim and ready to run. If ' +
+          'no: one line, "no adoption entry: <reason>" (e.g. "no adoption entry: internal refactor, no ' +
+          'consumer-facing knob introduced") — an omitted answer reads as "not checked", never as "not needed". A ' +
+          'Task with no merged MR (a tracker-only chore) writes "no adoption entry: no merged change". A project ' +
+          'that keeps no adoption-notes channel writes the same "no adoption entry: <reason>" line. The release ' +
+          'step COLLECTS this answer later; it never re-derives it from a diff, so write it now, while you know.',
+      },
+      followUpsText: {
+        type: 'string',
+        description:
+          'Required either way. The loose ends this Task\'s own run produced: every item created directly, ' +
+          'mid-run, through the loose-end fork (a child Task of the source Task\'s Issue, a "follow-up" Task, or a ' +
+          'new Issue) that names this Task as its origin. If any: one line each — iid, a one-line subject, and which ' +
+          'of the three shapes it took. If none: one line, "no follow-ups" — an explicit "none" IS the answer; an ' +
+          'omitted line reads as "not checked". A Task with no dispatched execution role (a tracker chore closed ' +
+          'by the Architect alone) writes "no follow-ups". Later collection only collects what is written here; ' +
+          'it never rebuilds the list from a diff or the tracker\'s creation log.',
+      },
       followUps: {
         type: 'array',
         description:
@@ -312,17 +302,15 @@ module.exports = {
       fields: {
         type: 'object',
         description:
-          'Required (#344) — the mined-field object (any subset of route/timing/review/qa/pipelines/code). ' +
-          'Only the sub-fields tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS declares — review.cap/qa.cap/ ' +
-          'code.tests_added (agent-core Issue #606 / Task #607) — are actually honoured; every other value is ' +
-          'validated then discarded, since this call mines route/timing/review.rounds/qa.rounds/pipelines/code ' +
-          'from GitLab itself, unconditionally (Task #477/#478). code.tests_added is additionally REQUIRED ' +
-          'whenever the mined code section is non-null: an absent value is refused by name ' +
-          '(code-tests-added-required), naming what to do (count the test methods the diff adds, pass 0 when ' +
-          'the project has none). Omitting this argument, passing an empty object, or the literal ' +
-          'string "none" (withdrawn by Task #478 — mining no longer has an "off" switch, so there is no Task ' +
-          'this argument can honestly declare has nothing to mine) is refused: a record produced without an ' +
-          'explicit choice here is indistinguishable from one where the mined values were silently lost.',
+          'Optional (Task #702; was required by #344) — the mined-field object (any subset of route/timing/' +
+          'review/qa/pipelines/code), kept for backward compatibility: omit it. Only the sub-fields ' +
+          'tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS declares — review.cap/qa.cap/code.tests_added — are ' +
+          'honoured, and each only when this project\'s config does not declare it (reworkCap/testsAdded are ' +
+          'authoritative); every other value is validated then discarded, since this call mines ' +
+          'route/timing/review.rounds/qa.rounds/pipelines/code from GitLab itself, unconditionally. When the ' +
+          'project declares no testsAdded rule, code.tests_added is REQUIRED from you (via this object): an ' +
+          'absent value is refused by name (code-tests-added-required) — count the test methods the diff adds, ' +
+          '0 when the project has none. A supplied empty object or the literal string "none" is refused.',
       },
       outcome: {
         type: ['object', 'null'],
@@ -357,16 +345,19 @@ module.exports = {
           'already lives in that field\'s own top-level slot) — omitted or null when no field was ever asserted.',
       },
     },
-    required: ['taskIid', 'mr', 'adoptionEntryText', 'followUpsText', 'fields'],
+    required: ['taskIid', 'adoptionEntryText', 'followUpsText'],
     additionalProperties: false,
   },
   handler: withClient(async (client, ctx, args) => {
-    const { taskIid, mr, adoptionEntryText, followUpsText, fields, outcome, assertedFields, followUps } = args;
+    const { taskIid, adoptionEntryText, followUpsText, fields, outcome, assertedFields, followUps } = args;
     if (!Number.isInteger(taskIid) || taskIid <= 0) {
       return errorResult('taskIid is required and must be a positive integer');
     }
-    if (mr !== null && !Number.isInteger(mr)) {
-      return errorResult('mr is required and must be an integer or null');
+    // Task #702: "mr" is OPTIONAL. Present (an integer, or an explicit null) it is used exactly as before and
+    // wins over any derivation; absent, it is resolved below from the branch the report records.
+    const mrSupplied = Object.prototype.hasOwnProperty.call(args, 'mr') && args.mr !== undefined;
+    if (mrSupplied && args.mr !== null && !Number.isInteger(args.mr)) {
+      return errorResult('mr, when given, must be an integer or null — omit it to have it resolved from the branch the Task\'s report records');
     }
 
     // Task #540: the `tokensUnavailable` ARGUMENT is gone outright — checked
@@ -385,9 +376,21 @@ module.exports = {
       );
     }
 
-    const adoptionCheck = validateNonEmptyString('adoption-entry', adoptionEntryText, 'adoptionEntryText');
+    const adoptionCheck = validateNonEmptyString(
+      'adoption-entry',
+      adoptionEntryText,
+      'adoptionEntryText',
+      'write the adoption entry itself (what appeared / who it concerns / what to decide / what happens if ignored), ' +
+        'or one line "no adoption entry: <reason>" when this Task introduced no consumer-facing knob',
+    );
     if (!adoptionCheck.ok) return errorResult(`${adoptionCheck.rule}: ${adoptionCheck.reason}`);
-    const followUpsCheck = validateNonEmptyString('follow-ups', followUpsText, 'followUpsText');
+    const followUpsCheck = validateNonEmptyString(
+      'follow-ups',
+      followUpsText,
+      'followUpsText',
+      'list each loose end this Task produced (iid, one-line subject, which of the three shapes it took), or write ' +
+        'one line "no follow-ups" when it produced none',
+    );
     if (!followUpsCheck.ok) return errorResult(`${followUpsCheck.rule}: ${followUpsCheck.reason}`);
 
     // Task #575: `followUps` (the structured tail list) is OPTIONAL, unlike
@@ -412,11 +415,20 @@ module.exports = {
     // — see this file's own header. Task #478: `fields: "none"` is now ONE
     // MORE shape this same check refuses, alongside omitted/empty — see
     // `validateMinedFields`'s own decision record.
-    const fieldsCheck = validateMinedFields(fields);
-    if (!fieldsCheck.ok) {
-      return errorResult(`${fieldsCheck.rule}: ${fieldsCheck.reason}`);
+    //
+    // Task #702: `fields` is OPTIONAL now — every value it used to carry is derived (review.cap/qa.cap from the
+    // project config, code.tests_added from the declared rule) or still required by name when nothing can
+    // derive it (code.tests_added, below), so omitting it can no longer lose a value silently, which is the
+    // failure #344 made it required to prevent. A SUPPLIED `fields` is validated exactly as before — an empty
+    // object and the literal "none" are still refused.
+    const fieldsSupplied = Object.prototype.hasOwnProperty.call(args, 'fields') && fields !== undefined;
+    if (fieldsSupplied) {
+      const fieldsCheck = validateMinedFields(fields);
+      if (!fieldsCheck.ok) {
+        return errorResult(`${fieldsCheck.rule}: ${fieldsCheck.reason}`);
+      }
     }
-    const callerFields = fields;
+    const callerFields = fieldsSupplied ? fields : {};
 
     const notes = await listNotes(client, ctx.projectId, taskIid);
     const found = findReportNote(notes);
@@ -425,6 +437,20 @@ module.exports = {
     }
     if (found.report.draft !== true) {
       return errorResult(`report-already-finalized: Task #${taskIid}'s report is already finalized (draft=false)`);
+    }
+
+    // Task #702: the merge request. An explicit `mr` (an integer or null) always wins; otherwise it is found
+    // from the branch THIS report records — one MR with that source branch, or refused naming why not.
+    const cfg = closeConfig.readCloseConfig();
+    const derived = [];
+    let mr;
+    if (mrSupplied) {
+      mr = args.mr;
+    } else {
+      const resolved = await closeConfig.resolveMrFromBranch(client, restPaginated, ctx.projectId, found.report.branch);
+      if (!resolved.ok) return errorResult(resolved.reason);
+      mr = resolved.mr;
+      derived.push({ field: 'mr', value: mr, from: resolved.from });
     }
 
     // Task #540: resolve every unmeasured dispatches[] entry's token split
@@ -465,9 +491,13 @@ module.exports = {
         branch: found.report.branch,
         mr,
         dispatches: reportWithResolvedDispatches.dispatches,
+        // Task #702: only when the project declares a rule; undeclared => tests_added stays the caller's.
+        deriveTestsAdded: cfg.testsAdded
+          ? (diffs) => (Object.prototype.hasOwnProperty.call(cfg.testsAdded, 'fixed') ? cfg.testsAdded.fixed : closeConfig.countTestsAdded(diffs, cfg.testsAdded))
+          : null,
       });
     } catch (e) {
-      if (e && typeof e.message === 'string' && e.message.startsWith('code-diff-unreadable:')) {
+      if (e && typeof e.message === 'string' && (e.message.startsWith('code-diff-unreadable:') || e.message.startsWith('tests-added-unmeasurable:'))) {
         return errorResult(e.message);
       }
       throw e;
@@ -486,7 +516,34 @@ module.exports = {
     // every one of those onto the freshly-mined section it belongs to;
     // every other caller-supplied sub-key is still discarded exactly as
     // before this Task.
-    const fieldsToApply = applyAuthoredSubfields(mined, callerFields);
+    //
+    // Task #702: the project config is AUTHORITATIVE for the three authored sub-fields it declares. Here the
+    // caller's values are overridden/stripped BEFORE the merge, so `applyAuthoredSubfields` itself stays
+    // unchanged: review.cap/qa.cap are always written (config, else the caller's, else the vendored 3) onto a
+    // non-null review/qa; code.tests_added is already on `mined.code` when a rule is declared, and the caller's
+    // is stripped so it cannot override it.
+    const authoredFields = Object.assign({}, callerFields);
+    for (const [key, loop] of [['review', 'review'], ['qa', 'qa']]) {
+      if (!mined[key]) continue;
+      const callerCap = callerFields[key] && typeof callerFields[key] === 'object' ? callerFields[key].cap : undefined;
+      const cap = closeConfig.resolveCap(loop, callerCap, cfg);
+      authoredFields[key] = Object.assign({}, callerFields[key], { cap: cap.value });
+      derived.push({ field: `${key}.cap`, value: cap.value, from: cap.from });
+    }
+    if (cfg.testsAdded && mined.code) {
+      if (authoredFields.code && typeof authoredFields.code === 'object') {
+        authoredFields.code = Object.assign({}, authoredFields.code);
+        delete authoredFields.code.tests_added;
+      }
+      derived.push({
+        field: 'code.tests_added',
+        value: mined.code.tests_added,
+        from: Object.prototype.hasOwnProperty.call(cfg.testsAdded, 'fixed')
+          ? 'config testsAdded.fixed'
+          : `config testsAdded.pattern ${JSON.stringify(cfg.testsAdded.pattern)} counted over the added lines of the diff`,
+      });
+    }
+    const fieldsToApply = applyAuthoredSubfields(mined, authoredFields);
 
     // Safety net: THIS TOOL'S OWN mined output goes through the identical
     // schema check a caller-supplied `fields` argument already passed
@@ -560,7 +617,7 @@ module.exports = {
     // (report-already-finalized above) — there is no tool left that could
     // ever close such an entry past this point, the same reason #302 acted
     // HERE. What changed is the response — see sweepOpenDispatchWindows's own
-    // header (tools/lib/report-schema.cjs, core/task-close.md) for why a
+    // header (tools/lib/report-schema.cjs, docs/task-report.md) for why a
     // sweep, not a refusal, is correct now: closing it here, with a visible
     // `autoClosed: true` + `finalizeUpperBound: true` marker on a real (never
     // zero-length, Task #558) upper-bound `ended`, is strictly better than
@@ -652,9 +709,28 @@ module.exports = {
     // "timeLogged" marker (no add_spent_time call was made at all); "windows"
     // carries the full per-window record (including a failed/recovered one)
     // exactly like close-time-backfill.cjs's own result shape.
+    //
+    // Task #702: `derived` names every value this call took from somewhere other than the caller, and where
+    // from; `nextSteps` carries the order of the close (the project's declared further steps follow the
+    // tool's own) — the order lives in the results, never in a document to be read first.
+    //
+    // `notes` carries the outcome-bound explanations that used to live in this tool's description: they are
+    // present only when the outcome they explain occurred.
+    const resultNotes = [];
+    if (zeroedSeqs.length > 0) {
+      resultNotes.push(
+        `dispatches[] seq(s) ${zeroedSeqs.join(', ')} still had an open window: each was closed at this call's own clock ` +
+          'as an upper bound (autoClosed: true, finalizeUpperBound: true) rather than blocking the finalize, and a window ' +
+          'closed that way is never billed as spent time (closeTimeBackfill names it with guessedBound: true). Close ' +
+          'windows explicitly with report_patch_dispatch close:true before finalizing next time.',
+      );
+    }
     return okResult({
       noteId: found.note.id,
       report,
+      derived,
+      nextSteps: closeConfig.nextStepsAfterFinalize(taskIid, cfg),
+      notes: resultNotes,
       zeroedSeqs,
       resolvedSeqs: tokenSplitResolution.resolvedSeqs,
       closeTimeBackfill: { attempted: backfill.attempted, windows: backfill.windows, backfilledSeqs: backfill.backfilledSeqs },

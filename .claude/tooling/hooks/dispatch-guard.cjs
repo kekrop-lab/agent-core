@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * dispatch-guard — a PreToolUse hook on the `Agent` tool (#586, child of
  * #585), modelled directly on `tooling/hooks/vendored-file-write-fence.cjs`:
@@ -44,7 +44,23 @@
  *   2. the role named inside `description` is not identical to
  *      `subagent_type` itself;
  *   3. `isolation` is not exactly the string `"worktree"` (absent, or any
- *      other value — a boolean, a typo, anything else).
+ *      other value — a boolean, a typo, anything else);
+ *   4. (#695) the target role's own MCP server is provably down: its
+ *      supervisor log names launches and NONE has a live child process
+ *      (`mcp-server-liveness.cjs` owns the reading and the reasoning — read
+ *      its header, and `docs/decisions/dispatch-mcp-check-feasibility.md`,
+ *      before touching this leg). A role dispatched with its server down does
+ *      the work and cannot signal it back — no `handoff::done`, no MR
+ *      thread, no escalation — the failure mode where nothing looks wrong.
+ *      This leg refuses only on POSITIVE evidence of death: no log, an
+ *      unreadable log, or any live launch allows. It sees a dead server
+ *      process, never the client's own view of the connection, so it is a
+ *      mechanical backstop for the §11 channel-loss rule, not a proof of
+ *      health. `CLAUDE_PROJECT_DIR` (else the payload's `cwd`) locates the log
+ *      directory the way the servers' own `cwd`-relative default does;
+ *      `MCP_GITLAB_LOG_DIR` wins when set, but only as seen in the HOOK's own
+ *      process environment (the harness's), never from the `env` block of a
+ *      server in `.mcp.json`; an override set only there is invisible here.
  *
  * THE GRAMMAR (`core/workflow.md` §11, "Dispatch label" — this hook
  * enforces a written rule, it never invents one, `manifesto.md` §3).
@@ -93,6 +109,15 @@
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
+
+// #695 leg 4. Fail-open on a failed require, like every sibling hook's helper.
+let liveness;
+try {
+  liveness = require('./mcp-server-liveness.cjs');
+} catch {
+  liveness = null;
+}
 
 // The six execution roles this hook's whole contract is scoped to — every
 // other `subagent_type` is out of scope entirely, allowed untouched (see
@@ -112,11 +137,34 @@ const LABEL_RE = new RegExp(
   '^([a-z-]+) ' + MIDDOT + ' (#\\d+|!\\d+|release v\\d+\\.\\d+\\.\\d+) ' + MIDDOT + ' (\\S.*)$',
 );
 
+// Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
+// (or a missing module) never changes this hook's verdict.
+let ruleHitJournal = null;
+try {
+  ruleHitJournal = require('../rule-hit-journal.cjs');
+} catch {
+  ruleHitJournal = null;
+}
+
+function recordRuleHit(rule, payload) {
+  try {
+    // One deny can carry several failed legs; each is its own rule hit.
+    for (const leg of Array.isArray(rule) ? rule : [rule]) {
+      if (ruleHitJournal && typeof leg === 'string') {
+        ruleHitJournal.record({ source: 'dispatch-guard', rule: 'dispatch-guard:' + leg, kind: 'deny', payload });
+      }
+    }
+  } catch {
+    // never let journaling affect the verdict
+  }
+}
+
 function allow() {
   process.exit(0);
 }
 
-function deny(reason) {
+function deny(reason, rule, payload) {
+  recordRuleHit(rule, payload);
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
@@ -188,6 +236,33 @@ function denyMessage(subagentType, description, isolation, failures) {
   );
 }
 
+/**
+ * Leg 4 — returns a failure sentence when `role`'s server is provably down,
+ * else null. Any unexpected condition is "no failure" (fail-open).
+ */
+function serverDownFailure(role, payloadCwd) {
+  if (!liveness) return null;
+  const override = process.env.MCP_GITLAB_LOG_DIR;
+  let logDir;
+  if (typeof override === 'string' && override.trim() !== '') {
+    logDir = path.resolve(override);
+  } else {
+    const root = process.env.CLAUDE_PROJECT_DIR || payloadCwd || process.cwd();
+    logDir = path.resolve(root, '.claude', 'logs', 'mcp-gitlab');
+  }
+  const r = liveness.assessRole(role, { logDir });
+  if (r.verdict !== 'dead') return null;
+  const l = r.last;
+  return (
+    'server down: `mcp-gitlab-' + role + '` has ' + r.launches + ' logged launch(es) in `' +
+    path.join(logDir, role + '-supervisor.log') + '` and none has a live child process (newest: ' +
+    'supervisor_pid=' + l.supervisorPid + ' child_pid=' + l.childPid + ', last seen ' + l.ts +
+    (l.exited ? ', child exited' : ', no exit line — killed abruptly') + '). A `' + role +
+    '` sub-session dispatched now would do the work and have no way to signal it back. Restart ' +
+    'the server (`/mcp` reconnect, or restart the top-level session), call `health` on it, then dispatch again.'
+  );
+}
+
 function main() {
   let input;
   try {
@@ -213,19 +288,23 @@ function main() {
   const isolation = toolInput.isolation;
 
   const failures = [];
+  const failedLegs = [];
 
   if (description === undefined) {
+    failedLegs.push('label-grammar');
     failures.push(
       'grammar: `description` is missing or not a string (fed: ' + describeValue(toolInput.description) + ').',
     );
   } else {
     const m = LABEL_RE.exec(description);
     if (!m) {
+      failedLegs.push('label-grammar');
       failures.push(
         'grammar: the label `' + description + '` does not match `<role> ' + MIDDOT +
           ' #<iid>|!<mr>|release vX.Y.Z ' + MIDDOT + ' <subject>`.',
       );
     } else if (m[1] !== subagentType) {
+      failedLegs.push('label-role-mismatch');
       failures.push(
         'role mismatch: the label names role `' + m[1] + '`, but `subagent_type` is `' + subagentType + '`.',
       );
@@ -233,11 +312,18 @@ function main() {
   }
 
   if (isolation !== 'worktree') {
+    failedLegs.push('isolation');
     failures.push('isolation: expected exactly `"worktree"`, fed ' + describeValue(isolation) + '.');
   }
 
-  if (failures.length === 0) return allow();
-  return deny(denyMessage(subagentType, description, isolation, failures));
+  const down = serverDownFailure(subagentType, typeof input.cwd === 'string' ? input.cwd : null);
+  if (down !== null) failedLegs.push('mcp-server-down');
+
+  if (failures.length === 0 && down === null) return allow();
+  const parts = [];
+  if (failures.length > 0) parts.push(denyMessage(subagentType, description, isolation, failures));
+  if (down !== null) parts.push('**Blocked: ' + down + '**');
+  return deny(parts.join('\n\n'), failedLegs, input);
 }
 
 try {

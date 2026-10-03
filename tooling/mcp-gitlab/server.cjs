@@ -206,9 +206,8 @@
  * is launched, as of #498, through `supervisor.cjs` rather than directly:
  * that wrapper captures this process's stderr and exit code/signal to a
  * second, separate log, so a crash and an in-band refusal both leave
- * evidence. See `docs/mcp-gitlab.md`'s "Diagnostics" section for the full
- * picture (log locations, the rotation cap, and why neither log can ever
- * carry a secret).
+ * evidence. See `bounded-log.cjs` and `log-paths.cjs` for the log
+ * locations and the rotation cap; neither log can ever carry a secret.
  *
  * THE STDIN "close" EVENT IS JOURNALED TOO (Task #553). The 2026-09-06
  * outage this Task's own origin Task records left an ordinary client

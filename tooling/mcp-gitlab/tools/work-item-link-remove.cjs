@@ -27,8 +27,7 @@
  * `work_item_links` reads it (`work-items.cjs`'s own `internalDependsOnIids`),
  * and — for a SAME-PROJECT link only, since a cross-project item's own
  * description is outside this server's own reach (it is pinned to one
- * project for its whole lifetime, `docs/mcp-gitlab.md`'s own "Role
- * resolution" section) — the TARGET's own. Refusing on either end is the
+ * project for its whole lifetime) — the TARGET's own. Refusing on either end is the
  * safer reading (#645's own Scope line: "pick it unless you find a concrete
  * reason against it and say why") — deleting the link would leave whichever
  * end still names the dependency with a `depends-on` entry and no visible

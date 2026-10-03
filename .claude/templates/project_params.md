@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -26,7 +26,7 @@ produces confident, wrong, hard-to-undo actions against a real tracker.
 * §9 (release & versioning) — **before the first release**.
 
 Only §3, §5 and §8 ship fully answered. §2 ships the label set the `tooling` layer provisions, with three
-per-project slots (`module::`, `repo::`, and whether your instance's auto-created `status::closed` is
+per-project slots (project-specific user labels, `repo::`, and whether your instance's auto-created `status::closed` is
 actually used) to fill in as your project acquires them. Change a shipped answer only where your project
 genuinely differs, and delete nothing — an empty section reads as "unanswered".
 
@@ -55,7 +55,8 @@ provisioned something else.
 * `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
 * signalling — `handoff::done`, `handoff::answered`, `handoff::question`, `review::approved`, `qa::passed`,
   `blocked`, `follow-up`
-* `module::` — created organically, one per module, by the Architect only. Currently in use: `<none yet>`
+* project-specific user labels — created organically by the Architect only, after the user agreed to
+  each one. Currently in use: `<none yet>`
 * `repo::` — group-level, shared across the group. This project's marker: `<repo::your-repo>`
 
 Closing is a *state* of the work item, not a label (`workflow.md` §3). If your instance auto-created a
@@ -67,16 +68,10 @@ Tasks through it: `<not used>`.
 * Task branch pattern: `task/<iid>-<slug>`
 * Release branch pattern: `chore/release-v<X.Y.Z>`
 * Concurrency model: whether this project runs dispatches in parallel at all — **serialized, one
-  dispatch at a time** or **parallel, up to the cap below**. This is independent of the isolation mode
-  right below it: even a serialized project isolates each solo dispatch in its own worktree under that
-  mode's default.
-* Isolation mode (`workflow.md` §11): **always — every dispatch, solo or concurrent, gets its own git
-  worktree** (the default) — or **concurrent-only — a worktree only for a dispatch that will actually
-  run alongside another already in flight; a genuinely solo dispatch works directly in the shared
-  checkout** (the opt-out; record it here if chosen). One-line cost of the default: a fresh worktree has
-  no build output, so a project with a heavy build pays a full build per dispatch instead of an
-  incremental one — a project opts out to save that build time, never for protection (the
-  push-credential guard covers the shared checkout unconditionally, in either mode).
+  dispatch at a time** or **parallel, up to the cap below**. This is independent of isolation, which has
+  no setting: every fresh dispatch, solo or concurrent, gets its own git worktree (`workflow.md` §11).
+  Cost: a fresh worktree has no build output, so a project with a heavy build pays a full build per
+  dispatch (the machine-global dependency cache is not lost).
 * Parallel dispatch cap (`workflow.md` §11): the maximum number of sub-sessions in flight at once —
   default **3** (one CI runner and the orchestrating session's own context each bind before the machine
   does). Record your project's value here if it differs from the default.
@@ -97,7 +92,7 @@ Tasks through it: `<not used>`.
 * Cheap leg in the merge-checkpoint pipeline (`workflow.md` §5): `<runs in CI — name the job | nothing to
   run — no compiler/lint gate exists | not run in CI — the reason, whether a deliberate decision or a
   tracked gap (e.g. "not yet wired — tracked in issue #N")>`
-* Expensive leg (freeze / release checkpoints — never a merge gate for a task branch, `workflow.md` §5):
+* Expensive leg (release checkpoint — never a merge gate for a task branch, `workflow.md` §5):
   `<command(s)>` — which category each belongs to (static analysis / SAST / DAST / e2e / other) and why,
   known noise deliberately ignored: `<list, and why>`, baseline / known-issues mechanism if the check
   supports deferral: `<name it, or "none">`
@@ -128,24 +123,17 @@ A leg left `off` is not a gap to hide: it is one of the three states §6 names �
 it, or it could and this project deliberately has not turned it on. Either way the leg stays a check the
 Architect performs by hand at merge time, so record it as off **with its reason**, rather than implying
 the platform blocks it. These values go stale silently when someone flips a project setting: they are
-re-checked against the host at §12's actualization step (step 2).
+re-checked against the host by the release plan's `merge-gate-settings` step (declare them under `expectedSettings` in the MCP config's `releasePlan` to have the five project settings compared mechanically).
 
-## 6. Document set of record (`workflow.md` §8)
+## 6. Document set of record
 
 The documents an Architect reads before planning, and who owns each:
 
 * `README.md` — `<what it is of record for>` — owner: `<role>`
-* `.claude/AGENTS.md` — Parts 1-3, the always-loaded contract — owner: Architect
+* `.claude/AGENTS.md` — Parts 1-2, the always-loaded contract — owner: Architect
 * `.claude/workflow.md` + `.claude/workflow_overrides.md` + `.claude/project_params.md` — the workflow
   contract — owner: Architect (the vendored part changes only by re-vendoring)
-* `.claude/module-lifecycle.md` + `.claude/module-lifecycle_overrides.md` — Part 3, the
-  module-lifecycle contract — owner: Architect (the vendored part changes only by re-vendoring)
 * `<docs/architecture.md — the design of record — owner: Architect>` (delete if your project has none)
-
-**The module map** — which modules exist, what each is responsible for, and each one's Active/Frozen
-state — is the one entry `module-lifecycle.md` §1 comes here to look up, so name its home explicitly:
-`<which document holds it — e.g. .claude/skills/architect/project_patterns.md, or AGENTS.md Part 2>`
-(delete this paragraph if your project has no modules — see `module-lifecycle_overrides.md` §0).
 
 ## 7. Agent identities — **MUST FILL** (`workflow.md` §9)
 
@@ -174,17 +162,17 @@ session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/archi
 
 ## 8. Project-specific hooks (`workflow.md` §10)
 
-**None** beyond the five `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
-`bash-host-guard.cjs`, `architect-default.txt`, `version-check.cjs`). For each one you add, record what
+**None** beyond the four `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
+`bash-host-guard.cjs`, `version-check.cjs`). For each one you add, record what
 it blocks and where it lives.
 
 ## 9. Release & versioning (`workflow.md` §12)
 
 * Version single-source: `<the one file and key that holds the version — or "none: the annotated git tag
   IS the release">`
-* This project's one permitted hand-written current-version claim (`workflow.md` §8 — a durable document
-  states what has been verified, never a guarantee nobody tested, and a copy-paste example carries a
-  placeholder, not a value that goes stale): `<the single file and line allowed to name the current
+* This project's one permitted hand-written current-version claim (a durable document states what was
+  verified, and a copy-paste example carries a placeholder, not a value that goes stale — the
+  Tech-Writer's rule): `<the single file and line allowed to name the current
   version in prose — e.g. a "TAG=" line in a README quick-start — or "none: no file states the current
   version in prose">`. Every other version-referencing mention in this project's docs stays a
   placeholder or a statement about the past — never a second concrete literal.
@@ -194,15 +182,16 @@ it blocks and where it lives.
   single permitted claim belongs in the slot above, and only one file is allowed to hold one)
 * Release-verification recipe run at the target version: `<command, or "none — nothing to build">`
 * Publish/deploy steps after the tag: `<list, or "none">`
-* Publication channel(s) for step 9's release notes (`workflow.md` §12 step 9): `<list every host this
+* Publication channel(s) for the release notes (the release plan's `release-notes` step): `<list every host this
   project publishes a Release/tag to, and for each one whether it has a genuine Release object or mints
   its Release from the annotated tag message instead — a project naming more than one channel here, with
-  at least one of the latter shape, follows step 9's strictest-channel ordering for the whole release, not
+  at least one of the latter shape, follows the strictest-channel ordering (every channel's own review finishes before the tag exists) for the whole release, not
   per channel>`
-* Adoption notes channel (`workflow.md` §12's adoption-notes-assembly bullet, assembled on the release
-  branch before step 6, never inside step 9): `<none | directory path, e.g. adoption/>`
+* Adoption notes channel (the release plan's `adoption-notes` step, assembled on the release
+  branch before the release MR opens, never with the release notes; declare the file path as `adoptionNotesPath` in the MCP config's `releasePlan`, or record the step `notApplicable` there when there is none): `<none | directory path, e.g. adoption/>`
 * SemVer policy — what counts as **major** / **minor** / **patch** in this project:
   `<major: ...; minor: ...; patch: ...>`
-* **Milestones** — are they used at all (`workflow.md` §7 fixes the mandatory-field behavior at
-  staging, §12 fixes the level and the naming scheme; do not restate either here): `<in use, one per
-  release — or "none: this project cuts no releases">`
+* **Milestones** — are they used at all (`workflow.md` §7 fixes what value a milestone takes, §12 the
+  level and the naming scheme; do not restate either here; an answer of "in use" is transcribed into
+  `.claude/mcp-gitlab-config.json` as `workItems.usesMilestones: true`, which is what makes the creating
+  tool require one): `<in use, one per release — or "none: this project cuts no releases">`

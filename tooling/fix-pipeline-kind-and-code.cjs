@@ -67,8 +67,7 @@
 // widened detection that family did not yet cover — see this file's own
 // "WHICH FIELD(S)" section above for exactly how it differs).
 //
-// INDIRECT GITLAB-API REACH (`docs/script-api.md`'s `script-api-facts`
-// block, Task #439/#506) — this file's own text carries NONE of the literal
+// INDIRECT GITLAB-API REACH (Task #439/#506) — this file's own text carries NONE of the literal
 // REST paths below itself; every one of them is constructed inside a
 // required sibling module, two hops away at most, never re-derived here:
 //   - reaches GET /projects/:id/issues/:iid/notes and PUT/GET

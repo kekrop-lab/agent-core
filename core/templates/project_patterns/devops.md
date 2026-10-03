@@ -19,7 +19,7 @@ legitimate — and they say different things, so pick the true one, not the conv
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Responsibility boundary (SKILL "Scope")
+## Responsibility boundary (devops/SKILL.md#scope)
 
 * **Business-logic file types this role must NEVER touch:** `<e.g. *.java under src/main/java>`
 * **This role's files:** `<build config, Dockerfile, .gitlab-ci.yml, *.sh, systemd units, ...>`
@@ -28,7 +28,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 
 * Tool / version: `<e.g. Maven 3.9>`
 * Build command: `<...>` — clean-success signature: `<the line that proves it passed>`
-* Compiler/lint gate (the cheap leg of `manifesto.md` §7): `<command + the flags that make warnings
+* Compiler/lint gate (the cheap leg of `manifesto.md#commit-discipline`): `<command + the flags that make warnings
   fatal>`
 
 ## Version single-sourcing
@@ -37,7 +37,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 * Everything else derives from it: `<how — property reference, generated file, ...>`
 * Bump command: `<...>`
 
-## Release-verification recipe (`.claude/workflow.md` §12)
+## Release-verification recipe (`.claude/workflow.md#release-and-versioning`)
 
 The proof DevOps must report before handing back — "branch builds green at the target version":
 

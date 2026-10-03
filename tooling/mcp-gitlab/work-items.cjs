@@ -11,7 +11,7 @@
  * reasoning, not repeated here).
  *
  * WHY GraphQL for creation and hierarchy, REST for everything else
- * (docs/gitlab-field-lessons.md): "Tasks are GraphQL-only. The REST issues API cannot
+ * — "Tasks are GraphQL-only. The REST issues API cannot
  * create or move a work item of type Task." Once created, a Task (like an
  * Issue) is addressable via REST `projects/:id/issues/<iid>` for
  * everything else — title, description, labels, milestone — so this module

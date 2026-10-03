@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * worktree-isolation-guard — WITHDRAWN (Task #465). Originally a `PreToolUse`
  * hook on the Bash tool (Task #356) denying a dispatched execution role's own
@@ -31,8 +31,8 @@
  *      replacement, believed to identify a dispatched context) — DISPROVEN
  *      at #465: measured directly in the TOP-LEVEL interactive Architect
  *      session's own Bash environment, not only in a dispatched one
- *      (`CLAUDE_CODE_CHILD_SESSION=[1]` there too — see `core/field-notes.md`
- *      §7). The variable identifies "this process was launched by Claude
+ *      (`CLAUDE_CODE_CHILD_SESSION=[1]` there too — see `docs/tooling-authoring.md`
+ *      §1). The variable identifies "this process was launched by Claude
  *      Code", never "this is a dispatched sub-session" — the premise #456
  *      built this hook's entire gate on was simply false, and denied the
  *      Architect's own ordinary shared-checkout work the moment it fired.
@@ -42,7 +42,7 @@
  *      own bug report, taken from the top-level session, reappeared verbatim
  *      in that dispatched Coder session's own `env` output). A dispatched
  *      sub-session runs inside the SAME session/process as its own top-level
- *      launch (`core/field-notes.md` §7 already established this for
+ *      launch (`docs/tooling-authoring.md` §1 already established this for
  *      `SessionStart` and for `$CLAUDE_PROJECT_DIR`); it is never issued a
  *      session id of its own to gate on.
  *   4. `transcript_path`, the one remaining field this hook's own

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
 # QA — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -28,7 +28,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 * Run all tests: `<command>` — run one: `<command>`
 * Test source roots / naming convention: `<...>`
 
-## The execution oracle (SKILL §1, E2E)
+## The execution oracle (SKILL "Tests", E2E)
 
 The mechanical check that decides "the system actually works", beyond assertions inside tests.
 
@@ -43,12 +43,12 @@ The mechanical check that decides "the system actually works", beyond assertions
 * Fixtures / teardown contract: `<...>`
 * `<Anything that must NOT be mocked at this level.>`
 
-## Bug reporting mechanics (SKILL §5)
+## Bug reporting mechanics (SKILL "Findings")
 
 * Findings are **inline threads** on the Task's MR, created via the `mr_thread_create` MCP tool — it
   positions the note and verifies its type comes back `DiffNote` itself; a role never composes the
   `position` object or a `glab`/`curl` call by hand.
-* **Severity thread-tags** (mined at Task close, `.claude/task-close.md`): the canonical form is
+* **Severity thread-tags** (mined by `report_finalize` at Task close): the canonical form is
   `[bug][Severity: Blocker | Critical | Major | Minor]`; the bare `[bug][Blocker]` / `[bug][Critical]` /
   `[bug][Major]` / `[bug][Minor]` form mines to the same bucket. `<confirm which form this project's QA
   actually emits>`.

@@ -344,8 +344,7 @@
 #
 # Classified agent-facing, Task #445 — the Architect's own release-checklist
 # step 7 (workflow.md §12); architect.pat/agent.pat local
-# slash-command resolution above; not wired into any CI job. See
-# docs/decisions/tooling-execution-contexts.md.
+# slash-command resolution above; not wired into any CI job.
 # ---------------------------------------------------------------------------
 set -eu
 

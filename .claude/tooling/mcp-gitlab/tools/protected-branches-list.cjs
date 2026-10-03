@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branches-list.cjs — `protected_branches_list` (#430, child
  * of the #426 audit). Lists this project's protected-branch rules
@@ -8,7 +8,7 @@
  * false`), which is currently carried forward from cut to cut by
  * recollection because no tool could re-read it since the `glab` channel
  * closed. `project_settings_get` (#353) deliberately does not cover this —
- * it reads only the merge-gate/branch settings §12 step 2 names
+ * it reads only the merge-gate/branch settings the release plan's merge-gate-settings step names
  * (`merge_method`, the `only_allow_merge_if_*` flags, `default_branch`), not
  * protected-ref rules, a separate GitLab surface entirely.
  *

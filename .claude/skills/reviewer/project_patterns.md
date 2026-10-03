@@ -3,7 +3,7 @@
 Stack- and project-specific instances for the Reviewer role in **this** repo. Swap point: replace THIS
 file only on reuse — `SKILL.md` stays untouched.
 
-## Defect vocabulary here (SKILL "What to check")
+## Defect vocabulary here (reviewer/SKILL.md#what-to-check)
 * No compiler/bytecode hazards for the Markdown/shell surface, but `tooling/mcp-gitlab/**/*.cjs` is real
   Node source with real runtime hazards to review for (unhandled rejection, a swallowed error, a tool
   module that throws instead of returning a refusal result — see `coder/project_patterns.md`'s
@@ -14,10 +14,10 @@ file only on reuse — `SKILL.md` stays untouched.
     the same way (vendored under `tooling`), so the same leak class applies to it too.
   * **Drift-manifest integrity** — a `bootstrap.sh` change that stops producing a byte-for-byte
     reproducible `instructions.yml`, or that breaks the "no working-tree checkout, `git show` only"
-    invariant (docs/reference.md "`bootstrap.sh` — flag reference and mechanics").
+    invariant (`docs/reference.md`, flag reference and mechanics).
   * **A `tests/*.test.sh` change that weakens or removes coverage** rather than genuinely fixing a red
     case — the same red-test-protection concern the Coder contract's "Rework" section names for QA threads, applied here
-    since QA is not dispatched in this repo (`workflow_overrides.md` §11) and the Reviewer is the only
+    since QA is not dispatched in this repo (`workflow_overrides.md#dispatch-override`) and the Reviewer is the only
     verification gate a test file's own correctness passes through.
   * **A new `tests/*.test.sh` file with no CI wiring** — a file matching `tests/mcp-gitlab-*.test.sh` is
     picked up automatically by the shared `mcp-gitlab-test` job; every other new test file needs its own
@@ -29,14 +29,14 @@ file only on reuse — `SKILL.md` stays untouched.
   * Stale/contradictory documentation claims (layer seam in docs/reference.md, contribution rule in
     README.md).
 
-## Review channel — GitLab MR mechanics (SKILL "Threads")
+## Review channel — GitLab MR mechanics (reviewer/SKILL.md#threads)
 * Same self-hosted GitLab (`http://localhost:8929`), project `kekrop-lab/agent-core/instructions`
   (id `3`). **Driven through the `mcp-gitlab-reviewer` MCP server** (`.mcp.json`, `tooling/mcp-gitlab/`),
   never through a hand-assembled `glab`/`curl` call — the same server this project authors for its own
   consumers, registered under your own `kekrop-reviewer` identity's PAT
-  (`.claude/secrets/gitlab/reviewer.pat`, `project_params.md` §7). `docs/mcp-gitlab.md` is this
+  (`.claude/secrets/gitlab/reviewer.pat`, `project_params.md#agent-identities`). `docs/mcp-gitlab.md` is this
   project's own operational doc for that server (registration, session identity, worktree PAT
-  resolution); `field-notes.md` §6/§7 cover the surrounding token/identity discipline. Inline-thread /
+  resolution); `field-notes.md#token-and-identity-discipline` / `field-notes.md#git-identity-and-workdir-isolation` cover the surrounding token/identity discipline. Inline-thread /
   resolve / sign-off mechanics (open a discussion anchored to diff lines via `mr_thread_create`, resolve
   only your own threads via `mr_thread_resolve`, `review::approved` via `mr_label_verify`) are the
   vendored `SKILL.md` behaviour, unchanged here.
@@ -54,7 +54,7 @@ file only on reuse — `SKILL.md` stays untouched.
 * **A consumer vendors instruction text rather than authoring it** — the drift guard turns any hand edit
   of a vendored file red — so this duty stays out of the portable `SKILL.md` entirely: it would almost
   never fire in a consumer's own session, while still costing every consumer's Reviewer a rule to carry.
-  That is exactly the unmeasurable-gate trap `workflow.md` §5 warns against. The defect class this check
+  That is exactly the unmeasurable-gate trap `workflow.md#commit-discipline` warns against. The defect class this check
   exists for only arises where instruction text is actually **authored** — which is this repository, not
   a consumer. A consumer that genuinely hits an unreachable obligation in its own overrides has its own
   remedy already: the contribution rule (file it upstream, `README.md`), the same route a sibling Task
@@ -68,14 +68,14 @@ file only on reuse — `SKILL.md` stays untouched.
   closed in prose and left open in practice.
 * **Check the new or changed obligation against `docs/mcp-coverage-matrix.md`** — this repo's own
   standing record of which GitLab operations a tool covers and applies the rule for, which a script
-  covers on its own instead, and which are deliberately out of scope (its own §11 `mcp-coverage-facts`
+  covers on its own instead, and which are deliberately out of scope (its own `mcp-coverage-facts`
   block keeps the tool/script inventory half of that record mechanically current; the rule-application
   verdicts beside it stay a human judgement call, same as always). A claim that reads as tool-backed but
-  has no row there, or a row reading `not-closed`, is exactly this check's own finding — open it (§4/§5),
+  has no row there, or a row reading `not-closed`, is exactly this check's own finding — open it,
   naming the exact obligation and why no tool available to the role covers it.
 
 ## Repository facts
 * The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
   Architect's and a human's reference, not a start read. The fact that survives for you:
-  `workflow_overrides.md` §6 — there is no QA verify pass here, so the merge gate is pipeline +
+  `workflow_overrides.md#merge-gate-override` — there is no QA verify pass here, so the merge gate is pipeline +
   `review::approved` + zero unresolved threads.

@@ -4,19 +4,19 @@ Project-specific instances for the Architect role in **this** repo — the layer
 itself. This is the swap point: replace THIS file only on reuse; the behavioral contract in `SKILL.md`
 stays untouched.
 
-## What this repo is (SKILL §4 — read before dispatching)
+## What this repo is (`architect/SKILL.md#build-order` — read before dispatching)
 * `agent-core/instructions` is NOT a software module with a module map or a Frozen/Active lifecycle
-  (`.claude/module-lifecycle_overrides.md` §0 says so in one line — "not applicable"). Its content is
+  (`.claude/module-lifecycle_overrides.md#applicability-override` says so in one line — "not applicable"). Its content is
   `core/` (vendored verbatim into every consumer) + `stack/<name>/` (opt-in per consumer stack) +
-  `bootstrap.sh` + `README.md`. Full design of record: `docs/reference.md` ("The layer seam", "`bootstrap.sh`
-  — flag reference and mechanics") and `README.md` ("Contribution rule").
+  `bootstrap.sh` + `README.md`. Full design of record: `docs/reference.md` (`bootstrap.sh`
+  flag reference and mechanics) and `README.md#contribution-rule`.
 
-## Tracker (SKILL §5)
-* Coordinates (host, project path, numeric id, default branch): `.claude/project_params.md` §1 — the
+## Tracker (`architect/SKILL.md#repo-ownership`)
+* Coordinates (host, project path, numeric id, default branch): `.claude/project_params.md#tracker-coordinates` — the
   single source; do not copy the values into this file.
 * The workflow contract here is the three-file seam: the vendored methodology `.claude/workflow.md`
-  (Issue/Task taxonomy §2, the `status::*` lifecycle and `handoff::done` §3, branches §4, the MR/merge
-  gate §6, agent identities §9, dispatch routing §11, the release checklist §12), this repo's
+  (Issue/Task taxonomy workflow.md#work-item-taxonomy, the `status::*` lifecycle and `handoff::done` workflow.md#status-lifecycle, branches workflow.md#branch-per-task, the MR/merge
+  gate workflow.md#merge-gate, agent identities workflow.md#agent-identities, dispatch routing workflow.md#orchestrated-dispatch, the release checklist workflow.md#release-and-versioning), this repo's
   `.claude/workflow_overrides.md` (which **always wins**, section by section) and
   `.claude/project_params.md` (the values). Read them there; do not restate them, and do not fall back
   to another project's copy.
@@ -26,7 +26,7 @@ stays untouched.
 * Instructions are fixed HERE, never patched inside a consumer. Full rule: `README.md` "Contribution
   rule" — read it, do not restate it.
 
-## Release / tag mechanics (SKILL §7)
+## Release / tag mechanics (`architect/SKILL.md#release-readiness`)
 * A consumer vendors an explicit **tag** of this repo (never a branch tip) via `bootstrap.sh --tag`.
   Cutting a new tag here is the Architect's call (same authority split as a consumer's release
   checklist: *when* and *which number* is the Architect's decision) — bump README's advertised
@@ -36,18 +36,18 @@ stays untouched.
 
 ## No modules here
 * The module lifecycle is the opt-in `stack/modules` layer, which this repo does not select; its
-  `.claude/module-lifecycle_overrides.md` (not imported) records a §0 override — **not applicable, no
+  `.claude/module-lifecycle_overrides.md` (not imported) records a module-lifecycle_overrides.md#applicability-override override — **not applicable, no
   modules**. Do not apply the Active/Frozen model or the Bucket A / Bucket B narrowing here; there is
-  nothing to freeze, and no freeze can therefore be a release trigger (`SKILL.md` §7) in this repo.
+  nothing to freeze, and no freeze can therefore be a release trigger (`architect/SKILL.md#release-readiness`) in this repo.
 
 ## Task close (#11, #12) — carried by the tools since #702
 * The close is carried by the tools: `report_finalize` mines and derives the report, `item_close` closes the
   Task, and each result names the next step; the rules of the two answers only the Architect gives are the
   parameter descriptions of `report_finalize`. The report schema and the data principles behind it are tool
   documentation (`docs/task-report.md` in this repository's source tree), not something to read at a close.
-  (Until the re-vendor that follows #702 lands, the vendored `.claude/task-close.md` and the vendored
-  `/close` text still describe the old procedure; where they disagree with a tool's own result or parameter
-  description, the tool wins.) This repo (project id `3`) adopts it as-is, with only what is stated below.
+  (Until the re-vendor that follows #702 lands, the vendored `/close` text still describes the old procedure;
+  where it disagrees with a tool's own result or parameter description, the tool wins.) This repo (project id `3`) adopts it as-is,
+  with only what is stated below.
 * **Live-recorded at first dispatch, finalized at close** — the mechanic is the tools' own (`report_open`,
   the dispatch declaration on the status transition, `report_finalize`); nothing to restate here.
 * **This repository's close values are configuration, not prose:** `.claude/mcp-gitlab-config.json` declares

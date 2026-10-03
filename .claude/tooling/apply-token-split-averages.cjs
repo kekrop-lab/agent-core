@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 // apply-token-split-averages.cjs — fills an ALREADY-FINALIZED
 // kekrop-task-report/1 report's `dispatches[]` entries that carry NO
 // measured token split (all six token fields null) with a COMPUTED AVERAGE,

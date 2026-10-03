@@ -179,11 +179,10 @@
  * complete split, has a usable window, but no mined usage ever landed in
  * it, ALL SIX fields are set to `null` on that entry, REGARDLESS of what was
  * there before — including a legacy blended `tokens` estimate that predates
- * docs/task-report.md's redefinition (#245): a field that silently carries
+ * the redefinition of the token fields (#245): a field that silently carries
  * two incommensurable meanings across entries is worse than an honest gap
- * (AGENTS.md Part 1 §3, zero hallucination; see docs/task-report.md's own
- * "dispatches[] token fields" section for the 23x/42x gap that redefinition
- * measured).
+ * (AGENTS.md Part 1 §3, zero hallucination; the redefinition
+ * was prompted by a measured 23x/42x gap).
  *
  * DEFECT 2 (#469) — `changed:true` on a Task whose every entry was left
  * completely untouched, ROOT-CAUSED AND FIXED, not merely documented.
@@ -314,7 +313,7 @@
  *   `PUT .../issues/:issue_iid/notes/:note_id`, then immediately re-fetches
  *   it and asserts the round-trip byte-for-byte (LF-normalized, trailing
  *   newlines stripped per GitLab's own storage behaviour —
- *   docs/gitlab-field-lessons.md's byte-safe-write invariants 2 and 4) before moving to the
+ *   byte-safe-write invariants 2 and 4 of post-mr-note.sh) before moving to the
  *   next Task. A mismatch is reported and makes the whole run exit non-zero
  *   — it is never treated as a soft warning.
  *
@@ -393,7 +392,7 @@
  *
  * Classified human-only, Task #318 — no self-resolving PAT-file fallback
  * here on purpose. Unlike tooling/mine-dispatch-tokens.cjs (the per-Task,
- * per-session measuring procedure docs/task-report.md names as the routine
+ * per-session measuring procedure, the routine
  * step an Architect runs at every close, entirely local, no GitLab call and
  * no token at all), this is the BATCH counterpart: it walks the ENTIRE
  * local Claude Code project transcript directory (every session, not just
@@ -1190,8 +1189,7 @@ async function loadReportsLive(baseUrl, projectPath, token, onlyTasks) {
 /**
  * LIVE write: PUTs the recomputed body to the SAME note it came from, then
  * immediately GETs it back and asserts the round-trip — LF-normalized,
- * trailing newlines stripped (GitLab's own storage transform, see
- * docs/gitlab-field-lessons.md) — before returning. Never treats a 2xx
+ * trailing newlines stripped (GitLab's own storage transform) — before returning. Never treats a 2xx
  * response alone as proof of anything.
  */
 async function writeLive(baseUrl, projectPath, token, result) {

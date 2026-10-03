@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.10.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
@@ -38,6 +38,7 @@
 const policy = require('../../policy.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 const { buildHitRegex } = require('./closing-keywords.cjs');
+const { findNonLatinLetter } = require('./non-latin-script.cjs');
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -52,8 +53,8 @@ function refuse(rule, reason, extra) {
 // description" (#255's own Scope line): validated PARTS joined into the
 // final text, never a single opaque pre-rendered string accepted at face
 // value. Deliberately NOT policy.cjs's own renderDescription (that helper is
-// Issue/Task-only): no language header (workflow.md §6, "MR titles and
-// descriptions stay English-only") and no depends-on block (that field is
+// Issue/Task-only): no language header (an MR is English-only,
+// enforced by checkEnglishOnly below) and no depends-on block (that field is
 // Issue/Task-only, workflow.md §2/§7 — an MR is not a dependency-graph
 // node).
 // ---------------------------------------------------------------------------
@@ -88,6 +89,46 @@ function composeMrDescription({ why, refs } = {}) {
   }
   const text = refList.length > 0 ? `${why}\n\nRefs: ${refList.map((n) => `#${n}`).join(', ')}` : why;
   return ok('mr-description', { text });
+}
+
+// ---------------------------------------------------------------------------
+// English-only refusal (#692) — an MR title and description are English
+// (the project language contract). Uses the ONE shared non-Latin-script
+// definition the commit-message hook also uses (non-latin-script.cjs, #691),
+// so "English-only text" can never mean two different things: a LETTER of a
+// non-Latin script is refused; punctuation, symbols, emoji and Latin letters
+// with diacritics are not.
+// ---------------------------------------------------------------------------
+
+/**
+ * `title` and `description` are the FINAL strings about to be written (for an
+ * update: the current MR's untouched field carried over, so the check covers
+ * the whole resulting MR, exactly like the closing-keyword check). Returns
+ * ok() or refuse() naming the field and the first offending code point.
+ */
+function checkEnglishOnly({ title, description, supplied } = {}) {
+  for (const [field, text] of [['title', title], ['description', description]]) {
+    const hit = findNonLatinLetter(text);
+    if (hit) {
+      // `supplied` (mr_update only) names the fields the caller sent in THIS
+      // call; an offender in a field outside it is the STORED text, so the
+      // message says so and names the fix.
+      const stored = supplied && supplied[field] === false;
+      const where = stored
+        ? `The stored ${field} (which you did not send in this call) carries`
+        : `The ${field} carries`;
+      const action = stored
+        ? ` Rewrite it in English and pass a corrected ${field} in this same call (an untouched stored field is checked too).`
+        : ` Rewrite the ${field} in English.`;
+      return refuse(
+        'english-only',
+        `MR title and description are English; no MR is created or changed. ${where} a ` +
+          `non-Latin-script letter ${hit.codePoint} on line ${hit.line}.${action}`,
+        { field, codePoint: hit.codePoint },
+      );
+    }
+  }
+  return ok('english-only');
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +288,7 @@ function checkClosingKeywordsInCommits(commits, opts) {
 
 module.exports = {
   composeMrDescription,
+  checkEnglishOnly,
   validateSourceBranchName,
   buildPosition,
   fetchAllPages,

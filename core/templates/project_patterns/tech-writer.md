@@ -20,14 +20,14 @@ are legitimate — and they say different things, so pick the true one, not the 
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
 
-## Doc-comment format (SKILL "Content")
+## Doc-comment format (tech-writer/SKILL.md#content)
 
 * Format: `<e.g. Javadoc / KDoc / TSDoc / docstrings>`
 * Tags actually used here: `<e.g. @param, @return, @throws, {@code}, {@link}>`
 * Tags deliberately NOT used: `<... and why>`
 * Line width / wrapping: `<...>`
 
-## Contract vocabulary (SKILL "Content")
+## Contract vocabulary (tech-writer/SKILL.md#content)
 
 The fixed phrases this project uses so contracts read identically everywhere:
 
@@ -37,7 +37,7 @@ The fixed phrases this project uses so contracts read identically everywhere:
 * Thread-safety: `<e.g. "not thread-safe; confine to one thread">`
 * Preconditions: `<e.g. "requires <x>; throws IllegalStateException otherwise">`
 
-## Standing duties beyond in-code docs (SKILL "Scope")
+## Standing duties beyond in-code docs (tech-writer/SKILL.md#scope)
 
 By default this role writes **in-code documentation only**. List here any standalone documents it
 also owns — otherwise they stay out of scope. Release notes assembled at the release checklist's

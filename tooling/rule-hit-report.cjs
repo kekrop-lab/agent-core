@@ -37,8 +37,7 @@
  * A malformed line is skipped and counted, never fatal.
  *
  * Classified agent-facing, Task #719 — the Architect (or any role) reads it
- * before a release to see which rules fire constantly and which never do;
- * see docs/decisions/tooling-execution-contexts.md.
+ * before a release to see which rules fire constantly and which never do.
  */
 
 const fs = require('fs');

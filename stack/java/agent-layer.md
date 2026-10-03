@@ -255,6 +255,7 @@ completeness — enforced by THIS check, in its ordinary mode, at the producer's
 and only needs the marker's value to compare against its own agent-core pin, without re-parsing
 `index.md` itself.
 
+<!-- id: compatibility-marker -->
 ## Compatibility marker
 
 Optional. At most **one** line, **anywhere in `index.md` before the role table's own header row**
@@ -284,7 +285,7 @@ later, unrelated consumer's sync step.
 Example, in a library's own `src/agent-layer/index.md`:
 
 ```
-<!-- machine-facing: auto-read by every role's SKILL.md Project Patterns rule. -->
+<!-- machine-facing: auto-read by every role's SKILL.md#start rule. -->
 <!-- agent-core-min-version: v2.8.0 -->
 # <Library> — Agent Layer
 

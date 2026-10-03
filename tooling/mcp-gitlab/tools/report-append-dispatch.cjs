@@ -2,7 +2,7 @@
  * tools/report-append-dispatch.cjs — `report_append_dispatch`: appends one
  * entry to a Task's open `kekrop-task-report/1` report (#254). This is the
  * ONLY place the token-split cross-field invariants
- * (`docs/task-report.md`'s own Data Principles) are enforced, because
+ * are enforced, because
  * `dispatches[]` is the only place the split lives. Architect-only — see
  * report-open.cjs's header for the permission-matrix reasoning.
  *
@@ -17,9 +17,8 @@
  * only place that ever closes it, also from the server's own clock, never
  * from a caller-supplied timestamp. **"At the moment this call is handled"
  * is a CALL-TIME stamp, not a direct observation of the sub-session's own
- * actual start** (agent-core Task #558 rework r1) — `docs/task-report.md`'s
- * own "What 'server-stamped' honestly measures" paragraph states this
- * generally, with a measured real-world example; not repeated in full
+ * actual start** (agent-core Task #558 rework r1); the same holds
+ * generally, not repeated in full
  * here.
  *
  * `report-patch-dispatch.cjs` — a SEPARATE tool, deliberately not folded
@@ -138,7 +137,7 @@ module.exports = {
           // against the rework cap. Only legal with kind "rework" (validateDispatchEntry).
           mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch (a resumed session): recorded like any round, never counted against the rework cap. Omit otherwise.' },
           // Flat, directly on the dispatch entry — never nested under a
-          // `tokens` sub-object — matching docs/task-report.md's Schema Core
+          // `tokens` sub-object — matching the report schema core
           // and the shipped kekrop-task-report-1.schema.json exactly. All
           // six absent/null together means "not measured yet".
           input: { type: ['number', 'null'] },
