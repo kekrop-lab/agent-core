@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/health.cjs — the trivial, GitLab-free tool this Task (#250) ships
  * so `server.cjs`'s own oracle (`tests/mcp-gitlab-server.test.sh`) has one
@@ -21,7 +21,7 @@
  * measurable, permanent channel proving the server's own process actually
  * sees `CLAUDE_CODE_SESSION_ID`, rather than a one-off Bash-tool probe that
  * would only prove a CHILD of the calling shell inherits it (a different
- * process entirely — docs/tooling-authoring.md §3). The derivation itself is
+ * process entirely). The derivation itself is
  * DELIBERATELY INLINED here, duplicating `tools/lib/session-id.cjs`'s own
  * canonical `deriveSessionId()` (the function every persistence path
  * actually calls) rather than requiring that file — see this file's own

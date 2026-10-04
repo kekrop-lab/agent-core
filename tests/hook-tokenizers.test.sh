@@ -1,5 +1,13 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/hooks-inventory.md):
+#   TOOL-HOOKS-1  bash-host-guard: the run_find_case groups (find /, find /proc, cd / && find .)
+#   TOOL-HOOKS-4  commit-message-guard: the run_cm_case groups (closing keyword, non-Latin letter,
+#                 PowerShell here-string, -F -)
+#   TOOL-HOOKS-8  gitlab-fence: the run_fence_case groups (glab, curl/wget, secrets path, git carve-out)
+#   TOOL-HOOKS-9  gitlab-secrets-file-fence: the run_file_fence_case groups (path fields, symlink, fail closed)
+#   TOOL-HOOKS-11 glab-identity: the run_glab_case groups (inline GITLAB_TOKEN, --version/config get exempt)
+# ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/hooks/shell-tokenize.cjs (the shared
 # tokenizer tooling/hooks/glab-identity.cjs, tooling/hooks/bash-host-guard.cjs
 # and tooling/hooks/gitlab-fence.cjs all consume) — see #203 (the here-doc
@@ -148,6 +156,14 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, hook, what was fed, and the hook's actual output) and exits
 # non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-FENCE-2 — any glab invocation is denied, through wrappers
+#   MCP-FENCE-4 — curl/wget to the project GitLab host is denied
+#   MCP-FENCE-5 — an indeterminate host denies every curl and wget
+#   MCP-FENCE-6 — the host is read from the committed .mcp.json
+#   MCP-FENCE-8 — a command referencing the secrets directory is denied as a class
+#   MCP-FENCE-11 — the file tools are denied on anything under the secrets directory
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

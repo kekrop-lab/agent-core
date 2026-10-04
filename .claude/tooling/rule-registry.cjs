@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -36,7 +36,7 @@
  * must still be used, so the registry cannot drift from the hooks.
  *
  * Classified agent-facing, Task #719 — a data module read by the report and
- * by the oracle; see docs/decisions/tooling-execution-contexts.md.
+ * by the oracle.
  */
 
 const HOOK_DENIES = {

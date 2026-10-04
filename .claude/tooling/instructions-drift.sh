@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -186,8 +186,7 @@
 # coder/project_patterns.md's own quality-gate instruction (`sh
 # tooling/instructions-drift.sh`, from source) AND CI-run (the
 # `instructions-drift` job); also one of the two scripts bootstrap.sh's
-# managed-block generator hardcodes by literal path. See
-# docs/decisions/tooling-execution-contexts.md.
+# managed-block generator hardcodes by literal path.
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -387,6 +386,17 @@ is_project_owned() {
     # §1); a hand-edit of that vendored copy is prohibited and would itself
     # fail this same check's own hash comparison against instructions.yml.
     .claude/mcp-gitlab-config.json) return 0 ;;
+    # The opt-in stack/docs layer's per-project config (docs-facts.cjs's
+    # contract defaults). Seeded ONCE by bootstrap.sh (Step 5,
+    # seed_project_file(), from stack/docs/templates/docs-facts.json) when
+    # that layer is selected, then owned by the consumer — never listed in
+    # instructions.yml, never re-seeded once it exists, and kept on disk when
+    # the layer is deselected. Same category and shape as the entry above
+    # (agent-core Task #762: left unlisted, a consumer with the layer got
+    # "file-list drift" on a correct tree). The class test
+    # tests/drift-seeded-project-files.test.sh derives every seeded file from
+    # a real bootstrap run, so the next seeded file missing here turns it red.
+    .claude/docs-facts.json) return 0 ;;
 
     # --- 2. Git-ignored local configuration --------------------------------
     # Not seeded by bootstrap.sh at all — a consumer creates these by hand,

@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
+# Fact checked here (docs/tooling/hooks-runtime.md): the arming half of TOOL-HOOKRT-8 -- gitlab-fence.cjs and
+# gitlab-secrets-file-fence.cjs are wired only when the target's committed .mcp.json names a determinable
+# GitLab host (the ARMED / NOT wired cases below), and a previously wired entry is removed otherwise.
+# The unconditional list of the other shipped hooks is tests/bootstrap-vendoring-ci-fragments.test.sh.
+# ---------------------------------------------------------------------------
 # Table-driven oracle for two things Task #275 fixed in bootstrap.sh:
 #
 #   1. --target is canonicalized to an absolute path immediately after
@@ -56,10 +61,17 @@
 # closing report; CI never sets it, so it always defaults to the real,
 # current bootstrap.sh.
 #
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-WIRE-9 (a settings.json that is not valid JSON, or not a JSON object, is refused and never overwritten; a non-canonical hook path is left untouched, Part D)
+#
 # Usage: bash tests/bootstrap-target-resolution.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (what was fed, what was expected, what the extracted code actually
 # produced) and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REG-10 — the arming check reads the committed .mcp.json
+#   MCP-REG-11 — the committed settings.json gets the explicit enabledMcpjsonServers list
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -672,6 +684,16 @@ assert_exit_code "invalid JSON: exits non-zero" nonzero "$rc_invalid"
 if [ "$(cat "$SETTINGS_INVALID")" != "$INVALID_BEFORE" ]; then
   fail "invalid JSON: file must be left completely untouched" \
     "settings.json content changed even though it was never valid JSON to begin with"
+fi
+
+# --- Case: valid JSON that is not an object — refused the same way, untouched.
+SETTINGS_ARRAY="$WORK_DIR/settings-array.json"
+printf '%s' '[1, 2]' > "$SETTINGS_ARRAY"
+out_array="$(node "$MERGE_JS_FILE" "$SETTINGS_ARRAY" "$TARGET_VALCOMPARE" 2>&1)" && rc_array=0 || rc_array=$?
+assert_contains "non-object JSON: refuses with a clear error" "is not a JSON object, refusing to overwrite it" "$out_array"
+assert_exit_code "non-object JSON: exits non-zero" nonzero "$rc_array"
+if [ "$(cat "$SETTINGS_ARRAY")" != "[1, 2]" ]; then
+  fail "non-object JSON: file must be left completely untouched" "settings.json content changed although it was not an object"
 fi
 
 # === Part D — a non-canonically-repointed hook survives a re-vendor

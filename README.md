@@ -12,7 +12,7 @@ copy**, never a hand-edited fork.
 | [2. Getting to a working setup](#2-getting-to-a-working-setup) | Someone installing it. **Everything mandatory, in mandatory order** — Step 1 to Step 8, then an explicit "this works now". Read only this chapter to install. |
 | [3. The CI sync button](#3-the-ci-sync-button) | Someone who wants re-vendoring to happen from a button in GitLab instead of a local command. One optional capability; skippable in full. |
 | [4. What now happens by itself](#4-what-now-happens-by-itself) | Someone who has installed it and wants to know what the machinery will do unprompted — the red pipeline that is a feature, the stale-pin warning, the refused second role. Nothing to set up here. |
-| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at [`docs/reference.md`](docs/reference.md), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the seven vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
+| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at the facts in `docs/vendoring/` (`VEN-BOOT-*`), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the seven vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
 | [6. Contribution rule](#6-contribution-rule) | Anyone who found a broken or ambiguous instruction while working in a consumer project. |
 | [7. License](#7-license) | — |
 
@@ -35,7 +35,7 @@ boundary from being unenforced self-discipline. If either is a non-starter for y
 you control, no Claude Code — this is not the tool for you, and it is worth knowing that now rather than
 partway through [chapter 2](#2-getting-to-a-working-setup)'s install steps. The full argument, and the two
 alternatives considered and rejected (a GitLab-less trial mode, a pluggable-tracker abstraction), are in
-[`docs/decisions/gitlab-and-claude-code-are-the-methodology.md`](docs/decisions/gitlab-and-claude-code-are-the-methodology.md).
+[`docs/process/methodology-platform.md`](docs/process/methodology-platform.md) (PROC-PLATFORM-1 to PROC-PLATFORM-10).
 
 ### The problem
 
@@ -69,7 +69,7 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   blocking CI job — selecting it means migrating `docs/` in the same merge request). The only layers there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
   your identities. Those live in files the consumer owns, described below and detailed in
-  [`docs/reference.md`](docs/reference.md#the-layer-seam-which-files-are-mine).
+  the layer-seam facts `VEN-SEAM-1` to `VEN-SEAM-14` (`docs/vendoring/`).
 
 ### What lands in your repository
 
@@ -142,9 +142,9 @@ not in the clone are the ones nobody commits (`.claude/secrets/`, Step 7, and th
 * Claude Code itself, obviously — this whole repository is instructions for it.
 * `glab`, authenticated against your GitLab host — not used by Steps 1-8 themselves, and not what a
   dispatched agent runs on once the `tooling/mcp-gitlab/` server is adopted: agents use its MCP tools
-  for every tracker mutation, label, MR thread and handoff mechanic instead (`docs/mcp-gitlab.md`).
-  `glab` remains the documented escape hatch for a human at a terminal and for CI outside that
-  infrastructure (`docs/gitlab-field-lessons.md`) — install and authenticate it if you expect to operate
+  for every tracker mutation, label, MR thread and handoff mechanic instead (facts `MCP-*` under `docs/mcp/`).
+  `glab` remains the escape hatch for a human at a terminal and for CI outside that
+  infrastructure — install and authenticate it if you expect to operate
   outside the MCP path. It is also what drives the `/sync-instructions` slash command
   ([chapter 3](#3-the-ci-sync-button)).
 
@@ -156,7 +156,7 @@ place.
 
 **"Re-checks" is literal, and it matters for the by-hand route.** `bootstrap.sh` runs the identical
 preflight before writing a byte into `--target` (full detail:
-[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)), so the clone plus
+facts `VEN-BOOT-12` to `VEN-BOOT-14`), so the clone plus
 `bootstrap.sh` path (the *Doing it by hand* note, Step 2) tells you exactly as much as the wrapper does,
 in one run.
 
@@ -177,7 +177,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.11.1   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.11.2   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -232,8 +232,7 @@ Two variants modify that one command; neither is an extra run.
 >   fork agent-core; `install.sh` forwards it to `bootstrap.sh` unchanged and does not itself clone from it.
 > * **Why:** it becomes the `# source:` pin the sync button, `/sync-instructions` and the stale-pin hook
 >   all read the agent-core clone URL from later — the flag's full semantics are in
->   [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)'s `--source-url`
->   entry.
+>   fact `VEN-BOOT-9`.
 
 This is safe to run against a dirty working tree (the tag is never checked out over your files — only
 file contents are read from it) and writes only under `.claude/`, plus the repository-root `.worktreeinclude` and `CLAUDE.md`
@@ -242,7 +241,7 @@ two notification keys and the `model` key in `.claude/settings.json`, and the th
 appends to `.gitignore`. It does **not**
 commit anything; that is Step 4. Re-running it at the same tag afterwards is a byte-identical no-op —
 `.gitignore` included, since a line already present is never appended twice. The full flag reference and
-mechanics are in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics).
+mechanics are the `VEN-BOOT-*` facts.
 
 **Doing it by hand.** `install.sh` is a convenience wrapper around a clone plus a `bootstrap.sh` call,
 and running those two commands yourself gives the identical result. Do that when there is no release
@@ -325,8 +324,8 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
 
 1. **`.claude/`** — the vendored files themselves plus `.claude/instructions.yml` (the checksum
    manifest: `# source:`/`# tag:`/`# layers:` header, then one `sha256  path` line per vendored file),
-   plus the eleven seeded project-owned files that live under `.claude/` (the full list is the
-   seeding table in [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)) —
+   plus the eleven seeded project-owned files that live under `.claude/` (the full list is fact
+   `VEN-SEED-2`) —
    each reported by name in the script's output as "seeded" or "left untouched".
 2. **`.worktreeinclude` and `CLAUDE.md`** — the two seeded project-owned files that are NOT under `.claude/`:
    `.worktreeinclude` (repository root) lists the git-ignored files this consumer keeps, and is never edited by
@@ -339,7 +338,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job, the manual
    `sync-instructions` job, and — if you selected a layer that ships one — that layer's own CI job
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
-   [`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). Your own jobs are
+   facts `VEN-WIRE-2` and `VEN-WIRE-3`). Your own jobs are
    outside it and untouched.
 4. **`.claude/settings.json`** — seventeen hook entries (the two GitLab fences only where `.mcp.json` is committed) pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
@@ -421,7 +420,7 @@ Step 4, then run the identical command **once more** (or press `/sync-instructio
 this arms, `gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs`, read `.mcp.json` from git HEAD, never
 the working tree the first re-run just wrote, so a generated-but-uncommitted copy arms neither. Skip
 the second re-run and both hooks simply stay unwired — silently, with nothing on the console pointing
-back here. Full mechanics: [`docs/mcp-gitlab.md`](docs/mcp-gitlab.md).
+back here. Full mechanics: MCP-REG-10 (`docs/mcp/registration.md`).
 
 Solo mode — one GitLab user and one `agent.pat` shared by every role — is a permanent, legitimate
 choice for the project_params.md#agent-identities row above: fill a single row now and see Step 7 for provisioning.
@@ -527,8 +526,7 @@ a reminder instead: add `@.claude/AGENTS.md` to it by hand — merging into your
 your call, never the script's.
 
 Open each role's `project_patterns.md` file directly and answer what it asks — the full seeding
-mechanic (what got stripped, from which template) is the seeding table in
-[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics). If a dispatched
+mechanic (what got stripped, from which template) is facts `VEN-SEED-1` to `VEN-SEED-6`. If a dispatched
 role hits an unanswered `<...>` in its own file, it HALTs and returns the question instead of guessing —
 fill the value in and re-dispatch it, the same fail-stop shape `project_params.md` already uses
 (Step 5).
@@ -696,7 +694,7 @@ actually run.
 
 **Nothing below this line is required to start.** Chapter 3 adds one optional capability, chapter 4
 describes what the machinery already does on its own, and chapter 5 points at the reference material
-(`docs/reference.md`) for when something surprises you.
+(the `VEN-*` facts in `docs/vendoring/`) for when something surprises you.
 
 ---
 
@@ -801,10 +799,10 @@ refuses a dirty one, and on success leaves you switched to `chore/agent-core-<ta
 A turnkey variant, **`/sync-instructions-turnkey`**, runs the same sync and then merges the resulting
 bump-MR itself — no review pause — and returns the working copy to the default branch afterwards. It
 composes `/sync-instructions` by pointer rather than duplicating its script; see
-[`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics) for what that pause buys you and
+fact `VEN-SYNC-15` for what that pause buys you and
 what you give up skipping it.
 
-Mechanics of all three are in [`docs/reference.md`](docs/reference.md#the-tooling-layer--mechanics).
+Mechanics of all three are in facts `VEN-SYNC-1` to `VEN-SYNC-15`.
 
 ---
 
@@ -829,8 +827,8 @@ requires updating that list.
 **Your own files under `.claude/` sit outside that check by design** and never trip this guard, even
 though they too live under `.claude/`: `.claude/agent_config.md`, `.claude/secrets/`, your own slash
 commands under `.claude/commands/`, and — the sharpest case — the eleven seeded project-owned
-files (the full list is the seeding table in
-[`docs/reference.md`](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)). The other two,
+files (the full list is fact
+`VEN-SEED-2`). The other two,
 the root `CLAUDE.md` and `.worktreeinclude`, sit outside `.claude/` altogether, so they were never in scope for this guard to begin
 with. You are *expected* to edit all thirteen; guarding them would turn every honest answer into a red
 pipeline.
@@ -895,7 +893,7 @@ none of which touch the registry mapping.
 A `PreToolUse` hook (`gitlab-fence.cjs`, matched on the `Bash` tool) **denies the tool call outright** —
 not a warning — for three things, in every session, the interactive one included: a `glab` invocation, a
 `curl`/`wget` call reaching the project's GitLab host directly (discovered from `.mcp.json`'s own
-`MCP_GITLAB_HOST` values — see [`docs/mcp-gitlab.md`](docs/mcp-gitlab.md) if you vendored the `mcp-gitlab`
+`MCP_GITLAB_HOST` values — see MCP-FENCE-4 and MCP-FENCE-5 (`docs/mcp/fence.md`) if you vendored the `mcp-gitlab`
 server), and a command that reads a PAT file under the secrets directory. Each refusal names the
 `mcp__mcp-gitlab-<role>__*` tool to use instead. The only carve-out is `git` itself — the MCP does not
 cover a real working tree, and the credential half of that is `tooling/git-credential-agent.sh`'s job, not
@@ -904,7 +902,7 @@ field identifying a sub-session in the first place, so there was nothing to carv
 out with even if that were wanted. This hook, and its sibling script-execution guard, catch confusion and
 drift — not a session that deliberately works around them, which no heuristic over shell text can catch;
 the boundary that actually holds is the credential a script authenticates with (see
-[`docs/mcp-gitlab.md`](docs/mcp-gitlab.md)'s "The fence" section for the full threat model). The only
+MCP-FENCE-1 and MCP-FENCE-14 (`docs/mcp/fence.md`) for the full threat model). The only
 AGENT-COMPOSED bypass is a human running the command by hand, in a genuinely external terminal — pasting
 it back into the session with `!` still goes through the Bash tool and is still denied.
 
@@ -948,13 +946,13 @@ Architect role; the dispatched execution roles are unaffected, since their model
 ## 5. Reference
 
 Everything that used to live here explains *why* the steps above work, and has moved to
-[`docs/reference.md`](docs/reference.md) so this README fits a single Read call. **None of it is
+the fact corpus in `docs/vendoring/` so this README fits a single Read call. **None of it is
 required reading to install** — if you needed it for that, chapter 2 is at fault and that is a defect
 worth reporting.
 
-* [The layer seam: which files are mine](docs/reference.md#the-layer-seam-which-files-are-mine)
-* [`bootstrap.sh` — flag reference and mechanics](docs/reference.md#bootstrapsh--flag-reference-and-mechanics)
-* [The `tooling` layer — mechanics](docs/reference.md#the-tooling-layer--mechanics)
+* The layer seam: which files are mine — `VEN-SEAM-1` to `VEN-SEAM-14`
+* `bootstrap.sh` flags and mechanics — `VEN-BOOT-1` to `VEN-BOOT-17`, `VEN-SEED-*`, `VEN-WIRE-*`
+* The `tooling` layer — mechanics — `VEN-SYNC-*`, `VEN-PROV-*`
 
 ### Command index
 

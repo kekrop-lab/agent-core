@@ -1,4 +1,6 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-REL-1 — tag_create accepts a final or a release-candidate tag
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #721: tag_create accepts release-candidate tags
 # (vX.Y.Z-rc.N) alongside final vX.Y.Z, with a project override under

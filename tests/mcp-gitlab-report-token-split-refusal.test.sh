@@ -1,4 +1,9 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-3 - report_finalize measures the split from the journal first, a transcript second
+#   REP-TOKEN-4 - tokensUnavailable is server-chosen from a closed set; the caller argument is refused
+#   REP-TOKEN-6 - finalize never refuses over an unrecoverable split and records a reason instead
+#   REP-TOKEN-17 - a vanished notified transcript classifies as transcript-gone
 # ---------------------------------------------------------------------------
 # Oracle for report_finalize's OWN token-split resolution (Task #540, the
 # consuming half of Issue #537's SETTLED design; extended by Task #548's own
@@ -38,7 +43,7 @@
 # (tools/lib/token-split-resolve.cjs's own override contract) — never the
 # real local machine's own transcript history. Invoked directly under
 # `node`/`sh`, never through the harness's own MCP tool dispatch
-# (docs/tooling-authoring.md §3 — a live MCP server process caches its tool
+# (TOOL-HOOKRT-6 — a live MCP server process caches its tool
 # modules at startup, so exercising the CHANGE this way would silently
 # prove nothing about code edited after that process last started).
 #
@@ -122,6 +127,9 @@
 # Usage: sh tests/mcp-gitlab-report-token-split-refusal.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REP-7 — token split resolved from local journals, otherwise a reason
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -890,7 +898,7 @@ async function main() {
         kind: 'initial',
         model: { family: 'sonnet', id: 'sonnet-5' },
         // No agent_id/session_id keys at all -- additive/optional on the
-        // document (this file's own header, and docs/task-report.md).
+        // document (this file's own header, and REP-TOKEN-1).
         started: '2026-09-06T09:59:00.000Z',
         ended: '2026-09-06T10:00:00.000Z',
         input: null, output: null, cache_read: null, cache_write: null, cache_write_1h: null, tokens: null,

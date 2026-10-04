@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * parked-tasks — a SessionStart hook (Task #694). At the start of an
  * interactive (top-level) session it lists every open Task parked at
  * `status::awaiting-answer`, split into what the Architect must act on first
  * and what is still waiting on the user, so no session has to rediscover
  * that by hand. SessionStart fires only in a top-level session, never in a
- * dispatched sub-session (`docs/tooling-authoring.md` §1), so the cost lands on the
+ * dispatched sub-session, so the cost lands on the
  * interactive session alone.
  *
  * Output: one JSON object on stdout carrying both delivery channels of a
@@ -43,9 +43,9 @@
  * GET requests. No new credential, no wider scope, no PAT path referenced
  * from a command line, so the gitlab-fence (a PreToolUse guard on the agent's
  * own tool calls) is not involved. This file lives under tooling/hooks/,
- * which scripts/check-script-api-facts-drift.cjs excludes by construction
- * (it sweeps root-level files only) — hence no row in the script->API
- * declaration block; this header is the declaration.
+ * which this repository's API-reach drift check excludes by construction
+ * (it sweeps root-level files only) — hence no row in any script->API
+ * declaration; this header is the declaration.
  *
  * FAIL OPEN AND FAST. Any failure — no PAT, unreachable host, auth error, a
  * malformed answer — prints ONE line saying the check did not run and exits

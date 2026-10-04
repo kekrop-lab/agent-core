@@ -1,4 +1,7 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-DISP-5 - agent_id stays required while session_id is not (scenario 4)
+#   REP-DISP-6 - session_id is derived by the server, a caller value ignored, null plus a marker when unavailable
 # ---------------------------------------------------------------------------
 # Oracle for the MCP server's own server-derived dispatch `session_id`
 # (agent-core Task #613): `tooling/mcp-gitlab/tools/lib/session-id.cjs`'s
@@ -13,7 +16,7 @@
 # vendored one.
 #
 # WHY TWO SEPARATE `node` PROCESSES, EACH WITH AN EXPLICITLY CONTROLLED
-# ENVIRONMENT, RATHER THAN ONE IN-PROCESS RUN (docs/tooling-authoring.md §3; this
+# ENVIRONMENT, RATHER THAN ONE IN-PROCESS RUN (TOOL-HOOKRT-6; this
 # Task's own dispatch note 2 — "invoke the handler/validation code as a
 # subprocess with a controlled environment, table-driven"): `deriveSessionId()`
 # reads `process.env.CLAUDE_CODE_SESSION_ID` once, exactly the way the real
@@ -36,13 +39,13 @@
 # reason tests/*-guard.test.sh already uses it: a change to these modules is
 # proven by running THEM, not by trusting a live MCP server process that
 # would still be running the OLD, pre-change code (`require()`-caching,
-# docs/tooling-authoring.md §3) even after this file lands.
+# TOOL-HOOKRT-6) even after this file lands.
 #
 # Picked up by the shared mcp-gitlab-test CI job's own
 # `for t in tests/mcp-gitlab-*.test.sh` loop (.gitlab-ci.yml) — this file's
 # own name matches that glob, so it runs on the next MR pipeline with NO
-# `.gitlab-ci.yml` edit and no new entry in `docs/ci-facts.md`'s
-# own ci-job-facts block: that shared job's own script text is unchanged
+# `.gitlab-ci.yml` edit and no new entry in
+# scripts/registry/ci-job-facts.json: that shared job's own script text is unchanged
 # (still the same fixed for-loop), so `scripts/check-ci-params-drift.cjs`
 # has nothing new to compare against (`.claude/skills/coder/
 # project_patterns.md`'s own "Wiring a new test file into CI" convention —

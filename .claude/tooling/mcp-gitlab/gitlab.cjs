@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -8,8 +8,8 @@
  *
  * Why this exists (see #248's own "Why", not repeated here): today every
  * role builds its own GitLab request from a shell and re-derives the
- * byte-safety discipline docs/gitlab-field-lessons.md now records as prose
- * (the shell-era version of what this module does), one caller at a time — and the role's token crosses the
+ * byte-safety discipline (the shell-era version of what this
+ * module does), one caller at a time — and the role's token crosses the
  * agent's own context on every call, kept out of the transcript only by
  * discipline (`$(cat file)`, never a literal). This module removes both: a
  * single byte-safe implementation of the request/verify discipline, and a

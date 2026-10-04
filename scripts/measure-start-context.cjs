@@ -3,7 +3,7 @@
 /*
  * scripts/measure-start-context.cjs — Task #722: measures what the instruction review is meant to save,
  * the context a role starts with and the instruction text it reads before work, per role. Reproduces the
- * method of docs/decisions/role-scoped-instruction-reads.md (§1.1 and "Method notes") and adds the
+ * method of PROC-READS-5 (docs/process/role-scoped-reads.md) and adds the
  * "after" half: fresh headless sessions started from the assembled cores in the source tree.
  *
  * WHY scripts/ AND NOT tooling/: a measurement of THIS repository's own shipped text, run by hand before a

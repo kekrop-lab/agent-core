@@ -1,7 +1,7 @@
 'use strict';
 /*
  * stub-mcp.cjs — a recording-free stub MCP server for behavioural scenarios
- * (decision recorded in docs/behavioural-tests.md: a stub at the MCP layer,
+ * (decision recorded in CI-BEH-6: a stub at the MCP layer,
  * not an HTTP fake of GitLab and not a sandbox project).
  *
  * What it is: a stdio JSON-RPC server (newline-delimited frames, the same

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-CORR-8 - report_correct_branch repairs a stored branch on a draft or finalized report and re-mines
+#   REP-CORR-1 - the correction keeps the superseded branch in corrections[]
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #517: report_open accepting an explicit
 # `branch: null` for a decision-only Task, report_finalize/report-mining.cjs
@@ -70,6 +73,10 @@
 # Usage: sh tests/mcp-gitlab-report-branchless.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REP-1 — a branch is explicit null or a real name
+#   MCP-REP-15 — report_correct_branch repairs a stored branch
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file started
 # running, before anything else — see tests/lib/mark-ran.sh for what this

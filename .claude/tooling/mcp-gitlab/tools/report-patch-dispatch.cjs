@@ -1,7 +1,7 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
- * of `docs/task-report.md`'s two-beat scheme (#302 gap 1). Patches ONE
+ * of the two-beat scheme (#302 gap 1). Patches ONE
  * already-appended `dispatches[]` entry, identified by its own `seq`
  * (assigned by `report-append-dispatch.cjs` when the entry was first
  * created) — never appends a new entry, and never touches
@@ -111,8 +111,8 @@
  * own `{value, ...}` shape for the closed-set `cause`. See
  * `tools/lib/report-schema.cjs`'s own `validateDispatchPatch` header for the
  * full decision record, including why it is accepted ONLY alongside
- * `close: true` in the same call, and `docs/decisions/task-close.md` for why
- * #484's narrower spelling did not survive contact.
+ * `close: true` in the same call; #484's narrower spelling did not
+ * survive contact.
  *
  * Architect-only — see report-open.cjs's header for the permission-matrix
  * reasoning; this tool sits in the exact same family as report_open/

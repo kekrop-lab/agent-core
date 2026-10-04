@@ -14,7 +14,7 @@ file only on reuse — `SKILL.md` stays untouched.
     the same way (vendored under `tooling`), so the same leak class applies to it too.
   * **Drift-manifest integrity** — a `bootstrap.sh` change that stops producing a byte-for-byte
     reproducible `instructions.yml`, or that breaks the "no working-tree checkout, `git show` only"
-    invariant (`docs/reference.md`, flag reference and mechanics).
+    invariant (facts `VEN-BOOT-15` and `VEN-BOOT-16`).
   * **A `tests/*.test.sh` change that weakens or removes coverage** rather than genuinely fixing a red
     case — the same red-test-protection concern the Coder contract's "Rework" section names for QA threads, applied here
     since QA is not dispatched in this repo (`workflow_overrides.md#dispatch-override`) and the Reviewer is the only
@@ -26,7 +26,7 @@ file only on reuse — `SKILL.md` stays untouched.
     new test file" for the actual split). A Coder MR that adds a non-`mcp-gitlab-*` test file with no
     corresponding CI-wiring change (or no Follow-up naming the gap) is an unwired test that silently
     never runs — flag it.
-  * Stale/contradictory documentation claims (layer seam in docs/reference.md, contribution rule in
+  * Stale/contradictory documentation claims (layer seam in the `VEN-SEAM-*` facts, contribution rule in
     README.md).
 
 ## Review channel — GitLab MR mechanics (reviewer/SKILL.md#threads)
@@ -34,9 +34,9 @@ file only on reuse — `SKILL.md` stays untouched.
   (id `3`). **Driven through the `mcp-gitlab-reviewer` MCP server** (`.mcp.json`, `tooling/mcp-gitlab/`),
   never through a hand-assembled `glab`/`curl` call — the same server this project authors for its own
   consumers, registered under your own `kekrop-reviewer` identity's PAT
-  (`.claude/secrets/gitlab/reviewer.pat`, `project_params.md#agent-identities`). `docs/mcp-gitlab.md` is this
-  project's own operational doc for that server (registration, session identity, worktree PAT
-  resolution); `field-notes.md#token-and-identity-discipline` / `field-notes.md#git-identity-and-workdir-isolation` cover the surrounding token/identity discipline. Inline-thread /
+  (`.claude/secrets/gitlab/reviewer.pat`, `project_params.md#agent-identities`). The `MCP-*` facts under `docs/mcp/` are this
+  project's own operational documentation for that server (registration MCP-REG-*, session identity
+  MCP-ID-1..3, worktree PAT resolution MCP-ID-4..7); `field-notes.md#token-and-identity-discipline` / `field-notes.md#git-identity-and-workdir-isolation` cover the surrounding token/identity discipline. Inline-thread /
   resolve / sign-off mechanics (open a discussion anchored to diff lines via `mr_thread_create`, resolve
   only your own threads via `mr_thread_resolve`, `review::approved` via `mr_label_verify`) are the
   vendored `SKILL.md` behaviour, unchanged here.
@@ -66,12 +66,13 @@ file only on reuse — `SKILL.md` stays untouched.
   claim that a rule is checked or enforced when nothing performs that check, and an instruction that
   assumes a capability the role's own toolset does not grant are all the same failure shape — a gap
   closed in prose and left open in practice.
-* **Check the new or changed obligation against `docs/mcp-coverage-matrix.md`** — this repo's own
-  standing record of which GitLab operations a tool covers and applies the rule for, which a script
-  covers on its own instead, and which are deliberately out of scope (its own `mcp-coverage-facts`
-  block keeps the tool/script inventory half of that record mechanically current; the rule-application
-  verdicts beside it stay a human judgement call, same as always). A claim that reads as tool-backed but
-  has no row there, or a row reading `not-closed`, is exactly this check's own finding — open it,
+* **Check the new or changed obligation against the coverage facts MCP-COV-1..7** — this repo's own
+  standing rules for which GitLab operations a tool covers and applies the rule for, which a script
+  covers on its own instead, and which are deliberately out of scope (the registry
+  `scripts/registry/mcp-coverage-facts.json` keeps the tool/script inventory half of that record
+  mechanically current, MCP-COV-8..11; whether a tool actually applies its rule stays a human judgement
+  call, same as always, MCP-COV-3). A claim that reads as tool-backed but is covered by no tool, script
+  or named decision there is exactly this check's own finding — open it,
   naming the exact obligation and why no tool available to the role covers it.
 
 ## Repository facts

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * check-status-transitions — the mechanical audit of a Task's status history
  * against the status graph this file's own ALLOWED_TRANSITIONS table carries
@@ -99,7 +99,7 @@
  * Classified agent-facing, Task #445 — the Architect's own mechanical check
  * for the status-transition table below (workflow.md §3 audit); pure local JSON tool
  * (caller fetches resource_label_events, this script reports); not wired
- * into any CI job. See docs/decisions/tooling-execution-contexts.md.
+ * into any CI job.
  */
 
 'use strict';

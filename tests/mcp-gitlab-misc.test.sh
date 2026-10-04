@@ -156,6 +156,18 @@
 # Usage: sh tests/mcp-gitlab-misc.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-PIPE-5 — pipeline_wait status groups
+#   MCP-PIPE-6 — pipeline_wait timeout outcome means call again
+#   MCP-PIPE-7 — pipeline_wait caps timeoutSeconds and clamps its sleeps
+#   MCP-PIPE-8 — pipeline_wait takes exactly one of pipelineId or mrIid
+#   MCP-REL-3 — release_create takes final tags and always sends a tag message
+#   MCP-REL-4 — release_create confirms the tag is annotated
+#   MCP-REL-5 — attachToExistingTag repair mode
+#   MCP-REL-6 — release_update and release_delete
+#   MCP-REL-8 — milestone_update
+#   MCP-REL-9 — protected_branches_list and protected_tags_list
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -211,6 +223,9 @@ function loadTool(fileName) {
 const requestLog = []; // { method, url }
 let tagCreatePosted = false;
 let milestone20ClosePut = false;
+// #788: every state_event a dynamic-milestone PUT carried, in order, so the
+// milestone_reopen cases can assert the activate write was (not) sent.
+const milestoneStateEvents = [];
 let releaseCreatePosted = false;
 let releaseUpdatePut = false;
 
@@ -604,7 +619,9 @@ const server = http.createServer((req, res) => {
         if (!rec) return send(404, { message: '404 Milestone Not Found' });
         if (typeof body.title === 'string') rec.title = body.title;
         if (typeof body.description === 'string') rec.description = body.description;
+        if (body.state_event) milestoneStateEvents.push({ id, state_event: body.state_event });
         if (body.state_event === 'close') rec.state = 'closed';
+        if (body.state_event === 'activate') rec.state = 'active';
         dynamicMilestones.set(id, rec);
         return send(200, { id: rec.id, iid: rec.iid, title: rec.title, description: rec.description, state: rec.state });
       }
@@ -1329,6 +1346,40 @@ async function main() {
     );
   }
 
+  // ---- #788: milestone_reopen (MCP-REL-13) ---------------------------------
+  // Closed -> PUT state_event=activate; already active -> success, no write;
+  // a non-Architect role is refused by the permission policy.
+  const reopenFixtureRes = await callOk('milestone_create-for-reopen-fixture', 'milestone-create.cjs', { title: 'zz-reopen-fixture' });
+  const reopenFixtureId = reopenFixtureRes ? JSON.parse(reopenFixtureRes.content[0].text).id : null;
+  assertTrue('milestone_reopen-fixture-created', typeof reopenFixtureId === 'number', 'could not read back the fixture milestone id');
+  await callOk('milestone_close-for-reopen-fixture', 'milestone-close.cjs', { milestoneId: reopenFixtureId });
+  const reopenEventsBefore = milestoneStateEvents.length;
+  const reopenClosedRes = await callOk('milestone_reopen-closed', 'milestone-reopen.cjs', { milestoneId: reopenFixtureId });
+  assertTrue(
+    'milestone_reopen-closed-sent-activate-put',
+    milestoneStateEvents.length === reopenEventsBefore + 1 && milestoneStateEvents[reopenEventsBefore].id === reopenFixtureId && milestoneStateEvents[reopenEventsBefore].state_event === 'activate',
+    'milestone_reopen on a closed milestone did not send exactly one PUT with state_event=activate: ' + JSON.stringify(milestoneStateEvents.slice(reopenEventsBefore)),
+  );
+  if (reopenClosedRes) {
+    const parsed = JSON.parse(reopenClosedRes.content[0].text);
+    assertTrue('milestone_reopen-closed-state-active', parsed.state === 'active' && parsed.alreadyActive === false, 'unexpected result: ' + reopenClosedRes.content[0].text);
+  }
+  const reopenEventsActive = milestoneStateEvents.length;
+  const reopenActiveRes = await callOk('milestone_reopen-already-active', 'milestone-reopen.cjs', { milestoneId: reopenFixtureId });
+  assertTrue('milestone_reopen-already-active-no-write', milestoneStateEvents.length === reopenEventsActive, 'milestone_reopen on an active milestone sent a write');
+  if (reopenActiveRes) {
+    const parsed = JSON.parse(reopenActiveRes.content[0].text);
+    assertTrue('milestone_reopen-already-active-reported', parsed.state === 'active' && parsed.alreadyActive === true, 'unexpected result: ' + reopenActiveRes.content[0].text);
+  }
+  await callRefused('milestone_reopen-bad-id', 'milestone-reopen.cjs', { milestoneId: 0 });
+  const reopenPolicy = require(path.join(toolsDir, '..', 'policy.cjs'));
+  for (const role of ['coder', 'devops', 'tech-writer', 'reviewer', 'qa', 'runner']) {
+    const verdict = reopenPolicy.checkToolPermission(role, 'milestone_reopen', { milestoneId: reopenFixtureId }, {});
+    assertTrue('milestone_reopen-refused-for-' + role, verdict && verdict.ok === false, 'role ' + role + ' was not refused: ' + JSON.stringify(verdict));
+  }
+  const reopenArchitect = reopenPolicy.checkToolPermission('architect', 'milestone_reopen', { milestoneId: reopenFixtureId }, {});
+  assertTrue('milestone_reopen-allowed-for-architect', reopenArchitect && reopenArchitect.ok === true, 'architect was refused: ' + JSON.stringify(reopenArchitect));
+
   // ---- #633's pipeline_wait -----------------------------------------------
 
   // Still-running pipeline that only succeeds on its third poll — proves
@@ -1608,7 +1659,8 @@ async function main() {
       'nothing-to-update refusal, not-found refusal, and update-on-a-closed-milestone leaving state ' +
       'untouched), #282 ' +
       'post-write verify catching a mangled re-fetch for release_create/release_update/milestone_create/' +
-      'milestone_update, and #633\'s pipeline_wait (still-running-then-success proving genuine polling, ' +
+      'milestone_update, #788\'s milestone_reopen (closed gets PUT state_event=activate, already-active no write, ' +
+      'non-Architect roles refused), and #633\'s pipeline_wait (still-running-then-success proving genuine polling, ' +
       'immediately-failed as a distinct non-success outcome, a never-terminal pipeline reaching a distinct ' +
       'timeout outcome, mrIid resolution to its own head pipeline, mrIid with no head pipeline refused with ' +
       'no pipeline call, both/neither of pipelineId+mrIid refused with no network call, and an ' +

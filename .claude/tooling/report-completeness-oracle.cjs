@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tooling/report-completeness-oracle.cjs — Task #543, Issue #537's own
  * Definition-of-Done instrument. Answers, for every FINALIZED
@@ -177,7 +177,7 @@
  * Definition-of-Done instrument every sibling repair Task under Issue #537
  * measures itself against afterward. Not wired into any CI job — occasional,
  * decision-gated tooling exactly like inventory-report-gaps.cjs/measure-
- * shadowed-report-notes.cjs. See docs/decisions/tooling-execution-contexts.md.
+ * shadowed-report-notes.cjs.
  *
  * CROSS-PROJECT SAFETY — RECORDED SAFE (agent-core Task #601, Issue #595,
  * auditing the SAME bare-Task-iid cross-project join agent-core Task #600

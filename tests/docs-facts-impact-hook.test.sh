@@ -67,12 +67,14 @@ fresh() {
   printf '{}\n' > "$D/.claude/docs-facts.json"
   cat > "$D/docs/a.md" <<'EOF'
 ### R-A-1 — First
-kind: info
+- **kind:** info
+
 First rule text.
 
 ### R-A-2 — Second
-kind: info
-depends: R-A-1
+- **kind:** info
+- **depends:** R-A-1
+
 Second rule text.
 EOF
   node "$FACTS" --root "$D" init >/dev/null
@@ -143,10 +145,10 @@ assert_contains "invalid config: reported" 'not valid JSON'
 fresh
 mkdir -p "$D/handbook" "$D/handbook-old"
 printf '{ "docsPaths": ["handbook"], "lockPath": "handbook/facts.lock" }\n' > "$D/.claude/docs-facts.json"
-printf '### R-H-1 — Handbook\nkind: info\nHandbook text.\n' > "$D/handbook/h.md"
+printf '### R-H-1 — Handbook\n- **kind:** info\n\nHandbook text.\n' > "$D/handbook/h.md"
 rm "$D/docs/a.md"
 node "$FACTS" --root "$D" init >/dev/null
-printf '### R-H-1 — Handbook\nkind: info\nHandbook text, changed.\n' > "$D/handbook/h.md"
+printf '### R-H-1 — Handbook\n- **kind:** info\n\nHandbook text, changed.\n' > "$D/handbook/h.md"
 hook Edit "$DN/handbook/h.md"
 assert_contains "custom docsPaths: delivered" 'R-H-1'
 printf 'x\n' > "$D/docs/other.md"
@@ -169,7 +171,7 @@ assert_silent "default lock file"
 # ------------------------------------------------ asset edit: a recorded asset is part of the fact
 fresh
 mkdir -p "$D/docs/assets" "$D/ui"
-printf '### R-M-1 — Mockup\nkind: req\nassets: docs/assets/m.png, ui/m2.svg, https://example.com/x\nMockup-backed rule.\n\n### R-M-2 — Dependent\nkind: info\ndepends: R-M-1\nDependent text.\n' > "$D/docs/m.md"
+printf '### R-M-1 — Mockup\n- **kind:** req\n- **assets:** docs/assets/m.png, ui/m2.svg, https://example.com/x\n\nMockup-backed rule.\n\n### R-M-2 — Dependent\n- **kind:** info\n- **depends:** R-M-1\n\nDependent text.\n' > "$D/docs/m.md"
 printf 'old-bytes' > "$D/docs/assets/m.png"
 printf 'svg-old' > "$D/ui/m2.svg"
 node "$FACTS" --root "$D" init >/dev/null
@@ -192,7 +194,7 @@ assert_contains "asset edit: relative path" 'R-M-1'
 # an unchanged asset (same bytes) leaves nothing stale: silent
 fresh
 mkdir -p "$D/docs/assets"
-printf '### R-M-1 — Mockup\nkind: req\nassets: docs/assets/m.png\nMockup-backed rule.\n' > "$D/docs/m.md"
+printf '### R-M-1 — Mockup\n- **kind:** req\n- **assets:** docs/assets/m.png\n\nMockup-backed rule.\n' > "$D/docs/m.md"
 printf 'same' > "$D/docs/assets/m.png"
 node "$FACTS" --root "$D" init >/dev/null
 hook Edit "$DN/docs/assets/m.png"
@@ -221,14 +223,14 @@ assert_rc0 "no config"; assert_silent "no config"
 fresh
 mkdir -p "$D/wt/docs"
 printf 'gitdir: elsewhere\n' > "$D/wt/.git"
-printf '### R-W-1 — Worktree\nkind: info\nWorktree text.\n' > "$D/wt/docs/w.md"
+printf '### R-W-1 — Worktree\n- **kind:** info\n\nWorktree text.\n' > "$D/wt/docs/w.md"
 hook Edit "$DN/wt/docs/w.md"
 assert_rc0 "worktree without config"; assert_silent "worktree without config"
 # ... and with the config present in the worktree it is used
 mkdir -p "$D/wt/.claude"
 printf '{}\n' > "$D/wt/.claude/docs-facts.json"
 node "$FACTS" --root "$D/wt" init >/dev/null
-printf '### R-W-1 — Worktree\nkind: info\nWorktree text, changed.\n' > "$D/wt/docs/w.md"
+printf '### R-W-1 — Worktree\n- **kind:** info\n\nWorktree text, changed.\n' > "$D/wt/docs/w.md"
 hook Edit "$DN/wt/docs/w.md"
 assert_contains "worktree with config" 'R-W-1'
 assert_not_contains "worktree with config: not the enclosing tree" 'R-A-1'
@@ -236,7 +238,7 @@ assert_not_contains "worktree with config: not the enclosing tree" 'R-A-1'
 fresh
 mkdir -p "$D/docs/sub/.claude"
 printf '{}\n' > "$D/docs/sub/.claude/docs-facts.json"
-printf '### I-S-1 — Nested\nkind: info\nNested text.\n' > "$D/docs/sub/x.md"
+printf '### I-S-1 — Nested\n- **kind:** info\n\nNested text.\n' > "$D/docs/sub/x.md"
 node "$FACTS" --root "$D" init >/dev/null
 sed 's/First rule text\./First rule text, changed./' "$D/docs/a.md" > "$D/docs/a.tmp" && mv "$D/docs/a.tmp" "$D/docs/a.md"
 hook Edit "$DN/docs/sub/x.md"
@@ -248,7 +250,7 @@ fresh
 BODY="$(printf 'w%.0s' $(seq 1 900))"
 i=1
 while [ "$i" -le 30 ]; do
-  printf '### I-T-%s — Big %s\nkind: info\n%s\n\n' "$i" "$i" "$BODY" >> "$D/docs/a.md"
+  printf '### I-T-%s — Big %s\n- **kind:** info\n\n%s\n\n' "$i" "$i" "$BODY" >> "$D/docs/a.md"
   i=$((i + 1))
 done
 node "$FACTS" --root "$D" init >/dev/null

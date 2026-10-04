@@ -14,7 +14,7 @@ file only on reuse — `SKILL.md` stays untouched.
   the drift guard (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually
   runs — see `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
   Before every commit run `sh scripts/cheap-gate.sh` (the drift guard from source plus the light CI
-  checks; clean-success signature `cheap-gate: OK (7/7 checks passed)`).
+  checks; clean-success signature `cheap-gate: OK (8/8 checks passed)`).
 
 ## `instructions-drift` CI job
 * `.gitlab-ci.yml` `instructions-drift` job (mirrors the consumers' own job of the same name):
@@ -92,9 +92,9 @@ file only on reuse — `SKILL.md` stays untouched.
 ## Authoring reading and declared facts
 
 * **Before changing `tooling/hooks/`, `tooling/mcp-gitlab/` or a script that authenticates against GitLab,
-  read `docs/tooling-authoring.md`** (hooks run from the main checkout in a dispatched session; a hook or
+  read TOOL-HOOKRT-1..9 and TOOL-CRED-1..3 (`docs/tooling/`)** (hooks run from the main checkout in a dispatched session; a hook or
   MCP-server edit takes effect from the next session; the `curl -K` shapes that keep a token off argv).
 * **A CI job's declared facts** (`stage`, `image`, `installs`, `rules`, `command`, `successSignature`) live in
-  `docs/ci-facts.md`, **a script's declared GitLab-API reach** in `docs/script-api.md` — both split out of
+  `scripts/registry/ci-job-facts.json`, **a script's declared GitLab-API reach** in `scripts/registry/script-api-facts.json` — both split out of
   `project_params.md#quality-gate-commands`. Add or change the entry in the same commit as the job or script; the
   `check-ci-params-drift` and `check-script-api-facts-drift` jobs compare them against the real tree.

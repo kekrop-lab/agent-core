@@ -105,22 +105,26 @@ base() {
   fresh
   cat > "$D/docs/a.md" <<'EOF'
 ### R-A-1 — First
-kind: req
+- **kind:** req
+
 First rule text.
 
 ### R-A-2 — Second
-kind: req
-depends: R-A-1
+- **kind:** req
+- **depends:** R-A-1
+
 Second rule text.
 
 ### I-A-3 — Background
-kind: info
+- **kind:** info
+
 Some background.
 EOF
   cat > "$D/docs/b.md" <<'EOF'
 ### R-B-1 — Third
-kind: req
-depends: R-A-2
+- **kind:** req
+- **depends:** R-A-2
+
 Third rule text.
 EOF
   printf 'covers R-A-1 and R-A-2 [R-B-1]\n' > "$D/tests/t.test.txt"
@@ -226,13 +230,13 @@ cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "heading removed"
 # any ATX heading level, after a fact, is an error with its own line number
 for H in '# Title' '## Section Two' '#### Sub' '###### Deep'; do
   { cat "$WORK_DIR/a.orig"; printf '\n%s\n' "$H"; } > "$D/docs/a.md"
-  expect_red "heading after the last fact: $H" "a.md:14: free-standing heading \"$H\""
+  expect_red "heading after the last fact: $H" "a.md:17: free-standing heading \"$H\""
   assert_eq "heading after the last fact is the only problem: $H" "1" "$(problem_count)"
   cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "heading '$H' removed"
 done
 # between two facts; the following fact keeps its fingerprint
-{ sed -n '1,4p' "$WORK_DIR/a.orig"; printf '## Section Two\n\n'; sed -n '5,$p' "$WORK_DIR/a.orig"; } > "$D/docs/a.md"
-expect_red "heading between two facts" 'a.md:5: free-standing heading "## Section Two"'
+{ sed -n '1,5p' "$WORK_DIR/a.orig"; printf '## Section Two\n\n'; sed -n '6,$p' "$WORK_DIR/a.orig"; } > "$D/docs/a.md"
+expect_red "heading between two facts" 'a.md:6: free-standing heading "## Section Two"'
 assert_eq "heading between facts is the only problem" "1" "$(problem_count)"
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "heading between facts removed"
 # a heading-like line without the space is ordinary body text
@@ -249,60 +253,128 @@ expect_red "byte-order mark" 'byte-order mark'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "BOM removed"
 
 printf '\n### R-A-9 — No kind\nBody without metadata.\n' >> "$D/docs/a.md"
-expect_red "missing kind" 'must be "kind: req" or "kind: info"'
+expect_red "missing kind" 'must be "- **kind:** req" or "- **kind:** info"'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Bad kind\nkind: feature\nBody.\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Bad kind\n- **kind:** feature\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "invalid kind value" 'kind must be exactly "req" or "info"'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### r-a-9 — Bad ID\nkind: info\nBody.\n' >> "$D/docs/a.md"
+printf '\n### r-a-9 — Bad ID\n- **kind:** info\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "invalid ID" 'malformed fact heading'
 assert_eq "malformed heading is the only problem" "1" "$(problem_count)"
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 - Hyphen not em dash\nkind: info\nBody.\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 - Hyphen not em dash\n- **kind:** info\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "heading without an em dash" 'malformed fact heading'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Empty body\nkind: info\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Empty body\n- **kind:** info\n\n' >> "$D/docs/a.md"
 expect_red "empty body" 'fact R-A-9 has an empty body'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Repeat\nkind: info\nkind: req\nBody.\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Repeat\n- **kind:** info\n- **kind:** req\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "repeated kind in the metadata zone" 'out of position'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Late depends\nkind: info\n\ndepends: R-A-1\nBody.\n' >> "$D/docs/a.md"
-expect_red "depends not directly after kind" 'out of position'
+printf '\n### R-A-9 — Late depends\n- **kind:** info\n- **assets:** docs/assets/m.png\n- **depends:** R-A-1\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "depends after assets" 'out of position'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Dup dep\nkind: info\ndepends: R-A-1, R-A-1\nBody.\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Dup dep\n- **kind:** info\n- **depends:** R-A-1, R-A-1\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "duplicate depends entry" 'more than once'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Empty dep\nkind: info\ndepends: R-A-1,\nBody.\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Empty dep\n- **kind:** info\n- **depends:** R-A-1,\n\nBody.\n' >> "$D/docs/a.md"
 expect_red "empty depends entry" 'empty entry'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"
-printf '\n### R-A-9 — Late kind\nkind: info\nBody line.\nkind: req\nstays body text\n' >> "$D/docs/a.md"
+printf '\n### R-A-9 — Late kind\n- **kind:** info\n\nBody line.\n- **kind:** req\n\nstays body text\n' >> "$D/docs/a.md"
 run check
 assert_not_contains "kind: inside the body is ordinary text" 'out of position'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "parser defects removed"
+
+# the metadata list shape: old bare lines refused, blank line mandatory and exactly one
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — Old shape\nkind: info\ndepends: R-A-1\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "old bare kind: line is refused" 'write the metadata as a bold-key list ("- **kind:** req"'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — Old order\n- **kind:** info\ndepends: R-A-1\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "old bare depends: line after a new kind item is refused" 'write the metadata as a bold-key list'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — No blank\n- **kind:** info\nBody right after the list.\n' >> "$D/docs/a.md"
+expect_red "missing blank line between metadata and body" 'needs exactly one blank line'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — Two blanks\n- **kind:** info\n\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "two blank lines between metadata and body" 'more than one blank line'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — Depends first\n- **depends:** R-A-1\n- **kind:** info\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "depends item before kind" 'must be "- **kind:** req"'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+printf '\n### R-A-9 — Repeated depends\n- **kind:** info\n- **depends:** R-A-1\n- **depends:** R-A-2\n\nBody.\n' >> "$D/docs/a.md"
+expect_red "repeated depends item" 'metadata item out of position'
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "list-shape defects removed"
+# a pure reformat of the metadata (extra spaces after the key) leaves the corpus clean against the existing lock
+sed 's/^- \*\*kind:\*\* /- **kind:**   /' "$WORK_DIR/a.orig" > "$D/docs/a.md"
+expect_green "metadata reformat leaves check clean against the existing lock"
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"
+# consumer upgrade path: a lock written by the pre-change (old bare-line) parser over this very corpus, kept
+# verbatim, with the facts converted to the new shape. The fingerprints below are literal old-parser output;
+# if the fingerprint ever started covering the metadata lines, every fact here would turn stale.
+cat > "$D/docs/facts.lock" <<'EOF'
+{
+  "facts": {
+    "I-A-3": {
+      "depends": {},
+      "fingerprint": "d0e8959cf5813e3e",
+      "kind": "info"
+    },
+    "R-A-1": {
+      "depends": {},
+      "fingerprint": "97f8211faae08492",
+      "kind": "req"
+    },
+    "R-A-2": {
+      "depends": {
+        "R-A-1": "97f8211faae08492"
+      },
+      "fingerprint": "f1836abfbf7e8a75",
+      "kind": "req"
+    },
+    "R-B-1": {
+      "depends": {
+        "R-A-2": "f1836abfbf7e8a75"
+      },
+      "fingerprint": "c94fa09340ed5942",
+      "kind": "req"
+    }
+  },
+  "tests": {
+    "tests/t.test.txt": {
+      "R-A-1": "97f8211faae08492",
+      "R-A-2": "f1836abfbf7e8a75",
+      "R-B-1": "c94fa09340ed5942"
+    }
+  },
+  "version": 1
+}
+EOF
+expect_green "a lock written over old-shape facts stays clean after the facts are converted"
 
 
 # ---------------------------------------------------------------- structural failure classes
 base
 cat > "$D/docs/dup.md" <<'EOF'
 ### R-A-1 — Same ID elsewhere
-kind: info
+- **kind:** info
+
 Different body.
 EOF
 expect_red "duplicate ID across files" 'duplicate ID R-A-1'
 rm "$D/docs/dup.md"; expect_green "duplicate removed"
 
 cp "$D/docs/b.md" "$WORK_DIR/b.orig"
-sed 's/depends: R-A-2/depends: R-A-2, R-NOPE-9/' "$WORK_DIR/b.orig" > "$D/docs/b.md"
+sed 's/depends:[*][*] R-A-2/depends:** R-A-2, R-NOPE-9/' "$WORK_DIR/b.orig" > "$D/docs/b.md"
 expect_red "dangling depends" 'depends on R-NOPE-9, which names no fact'
 assert_eq "dangling depends is the only problem" "1" "$(problem_count)"
 cp "$WORK_DIR/b.orig" "$D/docs/b.md"; expect_green "dangling removed"
 
 cp "$D/docs/a.md" "$WORK_DIR/a.orig"
-{ printf '### R-A-1 — First\nkind: req\ndepends: R-B-1\nFirst rule text.\n'; sed -n '5,$p' "$WORK_DIR/a.orig"; } > "$D/docs/a.md"
+{ printf '### R-A-1 — First\n- **kind:** req\n- **depends:** R-B-1\n\nFirst rule text.\n'; sed -n '5,$p' "$WORK_DIR/a.orig"; } > "$D/docs/a.md"
 expect_red "dependency cycle" 'dependency cycle: R-A-1 -> R-B-1'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "cycle removed"
-sed 's/depends: R-A-1/depends: R-A-2/' "$WORK_DIR/a.orig" > "$D/docs/a.md"
+sed 's/depends:[*][*] R-A-1/depends:** R-A-2/' "$WORK_DIR/a.orig" > "$D/docs/a.md"
 expect_red "self dependency" 'depends on itself'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "self dependency removed"
 
@@ -311,7 +383,7 @@ fresh
 i=1
 : > "$D/docs/big.md"
 while [ "$i" -le 51 ]; do
-  printf '### INFO-%s — Fact %s\nkind: info\nBody %s.\n\n' "$i" "$i" "$i" >> "$D/docs/big.md"
+  printf '### INFO-%s — Fact %s\n- **kind:** info\n\nBody %s.\n\n' "$i" "$i" "$i" >> "$D/docs/big.md"
   i=$((i + 1))
 done
 run init; assert_rc "init allows an over-limit file" 0
@@ -321,13 +393,13 @@ printf '{ "testPaths": ["tests"], "limits": { "factsPerFile": 51 } }\n' > "$D/.c
 expect_green "factsPerFile override"
 printf '{ "testPaths": ["tests"], "limits": { "factsPerFile": 50 } }\n' > "$D/.claude/docs-facts.json"
 expect_red "factsPerFile explicit 50" '51 facts exceed'
-head -n 196 "$D/docs/big.md" > "$WORK_DIR/big50"
+head -n 245 "$D/docs/big.md" > "$WORK_DIR/big50"
 cp "$WORK_DIR/big50" "$D/docs/big.md"
 run init; expect_green "exactly 50 facts passes"
 
 fresh
 {
-  printf '### LONG-1 — Eleven lines\nkind: info\n'
+  printf '### LONG-1 — Eleven lines\n- **kind:** info\n\n'
   i=1; while [ "$i" -le 11 ]; do printf 'line %s\n' "$i"; i=$((i + 1)); done
 } > "$D/docs/long.md"
 run init
@@ -336,25 +408,25 @@ assert_eq "line limit is the only problem" "1" "$(problem_count)"
 printf '{ "testPaths": ["tests"], "limits": { "bodyLines": 11 } }\n' > "$D/.claude/docs-facts.json"
 expect_green "bodyLines override"
 printf '{ "testPaths": ["tests"] }\n' > "$D/.claude/docs-facts.json"
-{ printf '### LONG-1 — Ten lines\nkind: info\n'; i=1; while [ "$i" -le 10 ]; do printf 'line %s\n' "$i"; i=$((i + 1)); done; } > "$D/docs/long.md"
+{ printf '### LONG-1 — Ten lines\n- **kind:** info\n\n'; i=1; while [ "$i" -le 10 ]; do printf 'line %s\n' "$i"; i=$((i + 1)); done; } > "$D/docs/long.md"
 run init; expect_green "10-line body is within the limit"
 # blank interior lines count; leading/trailing blanks do not
-{ printf '### LONG-1 — Blanks\nkind: info\n\n\na\n'; i=1; while [ "$i" -le 10 ]; do printf '\n'; i=$((i + 1)); done; printf 'b\n\n\n'; } > "$D/docs/long.md"
+{ printf '### LONG-1 — Blanks\n- **kind:** info\n\n\na\n'; i=1; while [ "$i" -le 10 ]; do printf '\n'; i=$((i + 1)); done; printf 'b\n\n\n'; } > "$D/docs/long.md"
 run init; expect_red "blank interior lines count as lines" 'body is 12 lines'
 
 fresh
 CH="$(awk 'BEGIN{for(i=0;i<1001;i++)printf "x"}')"
-printf '### CHR-1 — Chars\nkind: info\n%s\n' "$CH" > "$D/docs/c.md"
+printf '### CHR-1 — Chars\n- **kind:** info\n\n%s\n' "$CH" > "$D/docs/c.md"
 run init
 expect_red "1001-character body" 'body is 1 lines / 1001 characters'
 printf '{ "testPaths": ["tests"], "limits": { "bodyChars": 1001 } }\n' > "$D/.claude/docs-facts.json"
 expect_green "bodyChars override"
 CH="$(awk 'BEGIN{for(i=0;i<1000;i++)printf "x"}')"
 printf '{ "testPaths": ["tests"] }\n' > "$D/.claude/docs-facts.json"
-printf '### CHR-1 — Chars\nkind: info\n%s\n' "$CH" > "$D/docs/c.md"
+printf '### CHR-1 — Chars\n- **kind:** info\n\n%s\n' "$CH" > "$D/docs/c.md"
 run init; expect_green "1000-character body is within the limit"
 # characters are code points, line breaks count one (CRLF or LF alike)
-printf '### CHR-1 — Chars\r\nkind: info\r\n\xc3\xa9\xc3\xa9\r\n\xc3\xa9\r\n' > "$D/docs/c.md"
+printf '### CHR-1 — Chars\r\n- **kind:** info\r\n\r\n\xc3\xa9\xc3\xa9\r\n\xc3\xa9\r\n' > "$D/docs/c.md"
 printf '{ "testPaths": ["tests"], "limits": { "bodyChars": 4 } }\n' > "$D/.claude/docs-facts.json"
 run init
 expect_green "3 code points + 1 break = 4 characters, CRLF parsed as LF"
@@ -400,12 +472,12 @@ case "$(cat "$D/docs/facts.lock")" in
 esac
 assert_eq "lock holds one kind per fact" "4" "$(grep -c '"kind"' "$D/docs/facts.lock")"
 # a kind change makes the fact stale until accepted (it changes what coverage counts)
-sed '/R-A-2/{n;s/kind: req/kind: info/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
+sed '/R-A-2/{n;s/kind:[*][*] req/kind:** info/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
 cp "$WORK_DIR/a.k" "$D/docs/a.md"
 expect_red "req -> info is stale" "stale: R-A-2 is a kind changed fact"
 run impact
 assert_rc "impact on a kind change" 0
-assert_contains "impact names the kind change" "R-A-2 (docs/a.md:5) [kind changed]"
+assert_contains "impact names the kind change" "R-A-2 (docs/a.md:6) [kind changed]"
 assert_contains "impact shows the old and new kind" "kind: req -> info"
 assert_not_contains "a kind change touches no other fact" "R-A-1 ("
 run accept R-A-2
@@ -415,23 +487,23 @@ assert_contains "and leaves coverage 2/2" "coverage: 2/2"
 case "$(cat "$D/docs/facts.lock")" in *'"kind": "info"'*) CASES=$((CASES + 1)) ;; *) fail "accept re-records kind" "no info kind" ;; esac
 # body AND kind changed together: still one entry, with the kind line; a body-only change has none
 base
-sed '/R-A-2/{n;s/kind: req/kind: info/;}; s/^Second rule text\.$/Second rule text, revised./' "$D/docs/a.md" > "$WORK_DIR/a.k"
+sed '/R-A-2/{n;s/kind:[*][*] req/kind:** info/;}; s/^Second rule text\.$/Second rule text, revised./' "$D/docs/a.md" > "$WORK_DIR/a.k"
 cp "$WORK_DIR/a.k" "$D/docs/a.md"
 run impact
-assert_contains "body+kind change is [changed]" "R-A-2 (docs/a.md:5) [changed]"
+assert_contains "body+kind change is [changed]" "R-A-2 (docs/a.md:6) [changed]"
 assert_contains "body+kind change shows the kind line" "kind: req -> info"
 base
 sed 's/^Second rule text\.$/Second rule text, revised./' "$D/docs/a.md" > "$WORK_DIR/a.k"
 cp "$WORK_DIR/a.k" "$D/docs/a.md"
 run impact
-assert_contains "body-only change is [changed]" "R-A-2 (docs/a.md:5) [changed]"
+assert_contains "body-only change is [changed]" "R-A-2 (docs/a.md:6) [changed]"
 assert_not_contains "body-only change has no kind line" "kind: req ->"
 # the other direction (kind-only change, accepted and then reverted)
 base
-sed '/R-A-2/{n;s/kind: req/kind: info/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
+sed '/R-A-2/{n;s/kind:[*][*] req/kind:** info/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
 cp "$WORK_DIR/a.k" "$D/docs/a.md"
 run accept R-A-2
-sed '/R-A-2/{n;s/kind: info/kind: req/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
+sed '/R-A-2/{n;s/kind:[*][*] info/kind:** req/;}' "$D/docs/a.md" > "$WORK_DIR/a.k"
 cp "$WORK_DIR/a.k" "$D/docs/a.md"
 expect_red "info -> req is stale" "R-A-2 is a kind changed fact"
 run accept R-A-2; expect_green "info -> req accepted"
@@ -447,17 +519,17 @@ run init; expect_green "init repairs it"
 
 # changed depends set (dependency added, then removed)
 base
-sed 's/^depends: R-A-1$/depends: R-A-1, I-A-3/' "$D/docs/a.md" > "$WORK_DIR/a.d"
+sed 's/^- [*][*]depends:[*][*] R-A-1$/- **depends:** R-A-1, I-A-3/' "$D/docs/a.md" > "$WORK_DIR/a.d"
 cp "$WORK_DIR/a.d" "$D/docs/a.md"
 expect_red "dependency added" 'R-A-2: dependency I-A-3 was added'
 run accept R-A-2; expect_green "accepted"
-sed 's/^depends: R-A-1, I-A-3$/depends: I-A-3/' "$D/docs/a.md" > "$WORK_DIR/a.d2"
+sed 's/^- [*][*]depends:[*][*] R-A-1, I-A-3$/- **depends:** I-A-3/' "$D/docs/a.md" > "$WORK_DIR/a.d2"
 cp "$WORK_DIR/a.d2" "$D/docs/a.md"
 expect_red "dependency removed" 'R-A-2: dependency R-A-1 was removed'
 
 # new fact
 base
-printf '\n### R-A-4 — Fresh\nkind: info\nBrand new.\n' >> "$D/docs/a.md"
+printf '\n### R-A-4 — Fresh\n- **kind:** info\n\nBrand new.\n' >> "$D/docs/a.md"
 expect_red "new fact" 'R-A-4 is a new fact'
 run accept R-A-4; expect_green "new fact accepted"
 
@@ -567,7 +639,7 @@ run init; expect_green "empty testPaths with threshold 0"
 # zero req facts passes with empty testPaths
 fresh
 printf '{}\n' > "$D/.claude/docs-facts.json"
-printf '### I-1 — Only info\nkind: info\nText.\n' > "$D/docs/i.md"
+printf '### I-1 — Only info\n- **kind:** info\n\nText.\n' > "$D/docs/i.md"
 run init
 expect_green "zero req facts"
 assert_contains "reads as 100%" 'coverage: 0/0 req facts (100%)'
@@ -592,7 +664,7 @@ assert_rc "impact with changes still exits 0" 0
 assert_contains "impact names the changed fact with file:line" 'R-A-1 (docs/a.md:1) [changed]'
 assert_contains "no git history: no before text" '(no before text)'
 assert_contains "after text" '    Edited text.'
-assert_contains "dependent with its text" 'R-A-2 (docs/a.md:5): dependency R-A-1 changed'
+assert_contains "dependent with its text" 'R-A-2 (docs/a.md:6): dependency R-A-1 changed'
 assert_contains "dependent text shown" '    Second rule text.'
 assert_contains "stale test reference with file:line and text" 'tests/t.test.txt:1: covers R-A-1 and R-A-2 [R-B-1]'
 
@@ -606,7 +678,7 @@ base
   git -c user.name=t -c user.email=t@t commit -q -m base
 )
 sed 's/First rule text\./Edited text./' "$D/docs/a.md" > "$WORK_DIR/a.e"; cp "$WORK_DIR/a.e" "$D/docs/a.md"
-printf '\n### R-A-7 — Added\nkind: info\nNew fact body.\n' >> "$D/docs/a.md"
+printf '\n### R-A-7 — Added\n- **kind:** info\n\nNew fact body.\n' >> "$D/docs/a.md"
 run impact
 assert_rc "impact in a git repository" 0
 assert_contains "before text from HEAD" '  before:
@@ -720,7 +792,7 @@ run translate-plan ru
 assert_contains "plan empty again" "0 to translate"
 
 # deleting a fact plans its drop; deleting a whole source file removes its translation file
-printf '### R-B-2 — Replacement\nkind: info\nNew.\n' > "$D/docs/b.md"
+printf '### R-B-2 — Replacement\n- **kind:** info\n\nNew.\n' > "$D/docs/b.md"
 run translate-plan ru
 assert_contains "drop planned" "DROP R-B-1"
 assert_contains "replacement planned as new" "FACT R-B-2 (docs/b.md) [new]"
@@ -847,17 +919,17 @@ tr_all R-A-1 R-A-2 I-A-3 R-B-1
 run translate-apply ru "$WORK_DIR/tr.json"
 cat "$D/docs/b.md" >> "$D/docs/a.md"; rm "$D/docs/b.md"
 sed '/^### I-A-3/,$d' "$D/docs/a.md" > "$WORK_DIR/a.d"
-printf '### R-B-1 — Third\nkind: req\ndepends: R-A-2\nThird rule text.\n' >> "$WORK_DIR/a.d"
+printf '### R-B-1 — Third\n- **kind:** req\n- **depends:** R-A-2\n\nThird rule text.\n' >> "$WORK_DIR/a.d"
 cp "$WORK_DIR/a.d" "$D/docs/a.md"
 run translate-plan ru
 assert_contains "counts stay complete" "0 to translate (0 listed), 1 to drop, 1 to move"
-printf '### R-A-1 — First\nkind: req\nFirst rule text.\n\n### R-A-9 — Nine\nkind: info\nNine.\n\n### R-A-8 — Eight\nkind: info\nEight.\n' > "$D/docs/a.md"
-printf '### R-B-1 — Third\nkind: req\nThird rule text.\n' > "$D/docs/b.md"
-printf '### R-C-1 — C1\nkind: info\nC1.\n\n### R-C-2 — C2\nkind: info\nC2.\n' > "$D/docs/c.md"
+printf '### R-A-1 — First\n- **kind:** req\n\nFirst rule text.\n\n### R-A-9 — Nine\n- **kind:** info\n\nNine.\n\n### R-A-8 — Eight\n- **kind:** info\n\nEight.\n' > "$D/docs/a.md"
+printf '### R-B-1 — Third\n- **kind:** req\n\nThird rule text.\n' > "$D/docs/b.md"
+printf '### R-C-1 — C1\n- **kind:** info\n\nC1.\n\n### R-C-2 — C2\n- **kind:** info\n\nC2.\n' > "$D/docs/c.md"
 tr_all R-A-1 R-A-9 R-A-8 R-B-1 R-C-1 R-C-2
 run translate-apply ru "$WORK_DIR/tr.json"
 cat "$D/docs/c.md" >> "$D/docs/b.md"; rm "$D/docs/c.md"
-printf '### R-A-1 — First\nkind: req\nFirst rule text.\n' > "$D/docs/a.md"
+printf '### R-A-1 — First\n- **kind:** req\n\nFirst rule text.\n' > "$D/docs/a.md"
 run translate-plan ru
 assert_contains "drops capped" "... and 1 more DROP"
 assert_contains "header counts complete" "0 to translate (0 listed), 2 to drop, 2 to move"
@@ -881,10 +953,10 @@ assert_no_file "no temp file left behind" "$D/$TD/docs/a.md.tmp-$$"
 # ---------------------------------------------------------------- consistency scopes and packs (#742)
 fresh
 mkdir -p "$D/docs/auth" "$D/docs/billing/sub"
-printf '### R-ROOT-1 — Root\nkind: req\nRoot rule.\n' > "$D/docs/root.md"
-printf '### R-AU-1 — Auth one\nkind: req\nAuth one text.\n\n### R-AU-2 — Auth two\nkind: info\ndepends: R-AU-1\nAuth two text.\n' > "$D/docs/auth/a.md"
-printf '### R-BI-1 — Bill one\nkind: req\ndepends: R-AU-2\nBill one text.\n' > "$D/docs/billing/b.md"
-printf '### R-BI-2 — Bill nested\nkind: req\nBill nested text.\n' > "$D/docs/billing/sub/c.md"
+printf '### R-ROOT-1 — Root\n- **kind:** req\n\nRoot rule.\n' > "$D/docs/root.md"
+printf '### R-AU-1 — Auth one\n- **kind:** req\n\nAuth one text.\n\n### R-AU-2 — Auth two\n- **kind:** info\n- **depends:** R-AU-1\n\nAuth two text.\n' > "$D/docs/auth/a.md"
+printf '### R-BI-1 — Bill one\n- **kind:** req\n- **depends:** R-AU-2\n\nBill one text.\n' > "$D/docs/billing/b.md"
+printf '### R-BI-2 — Bill nested\n- **kind:** req\n\nBill nested text.\n' > "$D/docs/billing/sub/c.md"
 run scopes
 assert_rc "scopes ok" 0
 assert_contains "root files form a scope of their own" "docs	1 file(s)	1 fact(s)	1 pack(s)"
@@ -899,10 +971,10 @@ assert_rc "pack ok" 0
 assert_contains "pack header" "PACK docs/auth: 2 fact(s), 1 context fact(s)"
 assert_contains "pack holds scope facts" "### R-AU-1 — Auth one"
 assert_contains "pack holds bodies" "Auth two text."
-assert_contains "dependent from another scope is context" "context: docs/billing/b.md; depends on R-AU-2"
+assert_contains "dependent from another scope is context" "- **context:** docs/billing/b.md; depends on R-AU-2"
 assert_not_contains "unrelated fact is absent" "R-ROOT-1"
 run pack docs/billing
-assert_contains "dependency from another scope is context" "context: docs/auth/a.md; dependency of R-BI-1"
+assert_contains "dependency from another scope is context" "- **context:** docs/auth/a.md; dependency of R-BI-1"
 assert_contains "context section marker" "CONTEXT (outside this pack"
 run pack docs/billing; FIRST="$OUT"; run pack docs/billing
 assert_eq "pack output is deterministic" "$FIRST" "$OUT"
@@ -914,9 +986,9 @@ run pack docs/auth --part 2; assert_rc "part beyond the count" 1
 fresh
 printf '{ "testPaths": ["tests"], "consistency": { "maxFactsPerPack": 2 } }\n' > "$D/.claude/docs-facts.json"
 mkdir -p "$D/docs/big"
-printf '### R-X-1 — One\nkind: req\nOne.\n\n### R-X-2 — Two\nkind: req\nTwo.\n' > "$D/docs/big/a.md"
-printf '### R-X-3 — Three\nkind: req\ndepends: R-X-1\nThree.\n' > "$D/docs/big/b.md"
-printf '### R-X-4 — Four\nkind: req\nFour.\n\n### R-X-5 — Five\nkind: req\nFive.\n\n### R-X-6 — Six\nkind: req\nSix.\n' > "$D/docs/big/c.md"
+printf '### R-X-1 — One\n- **kind:** req\n\nOne.\n\n### R-X-2 — Two\n- **kind:** req\n\nTwo.\n' > "$D/docs/big/a.md"
+printf '### R-X-3 — Three\n- **kind:** req\n- **depends:** R-X-1\n\nThree.\n' > "$D/docs/big/b.md"
+printf '### R-X-4 — Four\n- **kind:** req\n\nFour.\n\n### R-X-5 — Five\n- **kind:** req\n\nFive.\n\n### R-X-6 — Six\n- **kind:** req\n\nSix.\n' > "$D/docs/big/c.md"
 run scopes
 assert_contains "oversized scope is split" "docs/big	3 file(s)	6 fact(s)	3 pack(s)"
 run pack docs/big; assert_rc "split scope needs --part" 1; assert_contains "part hint" "--part 1..3"
@@ -925,7 +997,7 @@ assert_contains "part 1 holds the first file" "R-X-2"
 assert_not_contains "part 1 stops at the file boundary" "FILE docs/big/b.md"
 run pack docs/big --part 2
 assert_contains "part 2 header" "PACK docs/big part 2/3: 1 fact(s), 1 context fact(s)"
-assert_contains "same-scope fact in another part is context" "context: docs/big/a.md; dependency of R-X-3"
+assert_contains "same-scope fact in another part is context" "- **context:** docs/big/a.md; dependency of R-X-3"
 run pack docs/big --part 3
 assert_contains "an over-cap file is a pack of its own" "R-X-6"
 assert_not_contains "and holds no other file's facts" "FILE docs/big/b.md"
@@ -934,8 +1006,8 @@ assert_not_contains "and holds no other file's facts" "FILE docs/big/b.md"
 fresh
 printf '{ "testPaths": ["tests"], "consistency": { "maxContextFacts": 2 } }\n' > "$D/.claude/docs-facts.json"
 mkdir -p "$D/docs/hub" "$D/docs/spoke"
-printf '### R-H-1 — Hub\nkind: req\nHub.\n' > "$D/docs/hub/h.md"
-printf '### R-S-1 — S1\nkind: req\ndepends: R-H-1\nS1.\n\n### R-S-2 — S2\nkind: req\ndepends: R-H-1\nS2.\n\n### R-S-3 — S3\nkind: req\ndepends: R-H-1\nS3.\n\n### R-S-4 — S4\nkind: req\ndepends: R-H-1\nS4.\n' > "$D/docs/spoke/s.md"
+printf '### R-H-1 — Hub\n- **kind:** req\n\nHub.\n' > "$D/docs/hub/h.md"
+printf '### R-S-1 — S1\n- **kind:** req\n- **depends:** R-H-1\n\nS1.\n\n### R-S-2 — S2\n- **kind:** req\n- **depends:** R-H-1\n\nS2.\n\n### R-S-3 — S3\n- **kind:** req\n- **depends:** R-H-1\n\nS3.\n\n### R-S-4 — S4\n- **kind:** req\n- **depends:** R-H-1\n\nS4.\n' > "$D/docs/spoke/s.md"
 run pack docs/hub
 assert_rc "capped pack ok" 0
 assert_contains "context count equals the cap" "PACK docs/hub: 1 fact(s), 2 context fact(s)"
@@ -951,15 +1023,15 @@ assert_not_contains "no truncation line when nothing is cut" "CONTEXT truncated"
 fresh
 mkdir -p "$D/docs/m"
 printf '{ "testPaths": ["tests"], "limits": { "factsPerFile": 1 } }\n' > "$D/.claude/docs-facts.json"
-printf '### R-M-1 — One\nkind: req\nOne.\n\n### R-M-2 — Two\nkind: req\nTwo.\n' > "$D/docs/m/big.md"
+printf '### R-M-1 — One\n- **kind:** req\n\nOne.\n\n### R-M-2 — Two\n- **kind:** req\n\nTwo.\n' > "$D/docs/m/big.md"
 run scopes; assert_rc "scopes refuses a limit error" 1; assert_contains "scopes names the file" "docs/m/big.md"
 run pack docs/m; assert_rc "pack refuses a limit error" 1; assert_contains "pack names the file" "docs/m/big.md"
-printf '### R-M-1 — One\nkind: req\nOne.\n' > "$D/docs/m/big.md"
+printf '### R-M-1 — One\n- **kind:** req\n\nOne.\n' > "$D/docs/m/big.md"
 run scopes; assert_rc "scopes passes once within limits" 0
 
 # consistency config validation
 fresh; printf '{ "consistency": { "maxFactsPerPack": 0 } }\n' > "$D/.claude/docs-facts.json"
-printf '### R-Y-1 — Y\nkind: req\nY.\n' > "$D/docs/y.md"
+printf '### R-Y-1 — Y\n- **kind:** req\n\nY.\n' > "$D/docs/y.md"
 run scopes; assert_rc "maxFactsPerPack 0 rejected" 1; assert_contains "maxFactsPerPack message" "consistency.maxFactsPerPack must be an integer >= 1"
 printf '{ "consistency": { "maxContextFacts": 0 } }\n' > "$D/.claude/docs-facts.json"
 run scopes; assert_rc "maxContextFacts 0 rejected" 1; assert_contains "maxContextFacts message" "consistency.maxContextFacts must be an integer >= 1"
@@ -973,9 +1045,9 @@ run scopes; assert_rc "defaults give a scope" 0
 # ---------------------------------------------------------------- search: toc / find / show
 fresh
 mkdir -p "$D/docs/auth" "$D/docs/billing"
-printf '### R-AU-1 — Login rule\nkind: req\nA user logs in with a password.\n\n### R-AU-2 — Session\nkind: req\ndepends: R-AU-1\nA session ends after one hour.\n' > "$D/docs/auth/a.md"
-printf '### R-BI-1 — Invoice\nkind: req\ndepends: R-AU-2\nAn invoice lists the Login of the payer.\n\n### I-BI-2 — Money\nkind: info\ndepends: R-BI-1, R-AU-1\nAmounts are in cents.\n' > "$D/docs/billing/b.md"
-printf '### R-A0-1 — Root\nkind: info\nLogin is optional at the root.\n' > "$D/docs/root.md"
+printf '### R-AU-1 — Login rule\n- **kind:** req\n\nA user logs in with a password.\n\n### R-AU-2 — Session\n- **kind:** req\n- **depends:** R-AU-1\n\nA session ends after one hour.\n' > "$D/docs/auth/a.md"
+printf '### R-BI-1 — Invoice\n- **kind:** req\n- **depends:** R-AU-2\n\nAn invoice lists the Login of the payer.\n\n### I-BI-2 — Money\n- **kind:** info\n- **depends:** R-BI-1, R-AU-1\n\nAmounts are in cents.\n' > "$D/docs/billing/b.md"
+printf '### R-A0-1 — Root\n- **kind:** info\n\nLogin is optional at the root.\n' > "$D/docs/root.md"
 
 # toc: areas -> files -> IDs and titles, no bodies
 run toc
@@ -1030,14 +1102,14 @@ printf '{}\n' > "$D/.claude/docs-facts.json"
 run show R-BI-1
 assert_rc "show ok" 0
 assert_contains "show heading" "FACT R-BI-1 — Invoice (docs/billing/b.md:1)"
-assert_contains "show kind" "kind: req"
-assert_contains "show depends" "depends: R-AU-2"
+assert_contains "show kind" "- **kind:** req"
+assert_contains "show depends" "- **depends:** R-AU-2"
 assert_contains "show body" "An invoice lists the Login of the payer."
 assert_not_contains "depth 0 shows no dependency" "DEPENDENCY"
 assert_contains "dependents by ID only" "DEPENDENTS (direct): I-BI-2"
 assert_not_contains "dependents carry no body" "Amounts are in cents."
 run show R-BI-1 --deps 1
-assert_contains "depth 1 shows the direct dependency" "DEPENDENCY (depth 1) R-AU-2 — Session (docs/auth/a.md:5)"
+assert_contains "depth 1 shows the direct dependency" "DEPENDENCY (depth 1) R-AU-2 — Session (docs/auth/a.md:6)"
 assert_not_contains "depth 1 stops there" "R-AU-1 — Login rule"
 run show R-BI-1 --deps 2
 assert_contains "depth 2 reaches further" "DEPENDENCY (depth 2) R-AU-1 — Login rule"
@@ -1089,9 +1161,10 @@ run toc; assert_rc "defaults give a toc" 0
 # write_a: docs/a.md with an optional extra metadata line (argument 1) directly after R-A-1's kind line.
 write_a() {
   {
-    printf '### R-A-1 — First\nkind: req\n'
-    [ -z "$1" ] || printf '%s\n' "$1"
-    printf 'First rule text.\n\n### R-A-2 — Second\nkind: req\ndepends: R-A-1\nSecond rule text.\n\n### I-A-3 — Background\nkind: info\nSome background.\n'
+    printf '### R-A-1 — First\n- **kind:** req\n'
+    # $1, when given, is one metadata item written as "assets: <entries>"; it goes into the list, before the blank line
+    [ -z "$1" ] || printf -- '- **%s:**%s\n' "${1%%:*}" "${1#*:}"
+    printf '\nFirst rule text.\n\n### R-A-2 — Second\n- **kind:** req\n- **depends:** R-A-1\n\nSecond rule text.\n\n### I-A-3 — Background\n- **kind:** info\n\nSome background.\n'
   } > "$D/docs/a.md"
 }
 # fhash: first 16 hex of the SHA-256 of a file's raw bytes, computed independently of the script.
@@ -1128,9 +1201,9 @@ run check; assert_contains "asset facts count as ordinary facts" "OK: 4 facts in
 # show prints the entries as written (links included); a fact without any prints no line.
 run show R-A-1
 assert_rc "show an asset fact" 0
-assert_contains "show prints assets" "assets: docs/assets/m.png, $URL1"
+assert_contains "show prints assets" "- **assets:** docs/assets/m.png, $URL1"
 run show R-A-2
-assert_not_contains "show prints no assets line for a fact without any" "assets:"
+assert_not_contains "show prints no assets line for a fact without any" "- **assets:**"
 
 # ---- parse rules: each defect red with its message, then green again
 bad_assets() { # name line needle
@@ -1157,90 +1230,104 @@ expect_green "assets parse errors undone"
 # position: after kind, after depends when present; anything else is out of position.
 cat > "$D/docs/a.md" <<'EOF'
 ### R-A-1 — First
-kind: req
-assets: docs/assets/m.png
+- **kind:** req
+- **assets:** docs/assets/m.png
+
 First rule text.
 
 ### R-A-2 — Second
-kind: req
-assets: docs/assets/n.png
-depends: R-A-1
+- **kind:** req
+- **assets:** docs/assets/n.png
+- **depends:** R-A-1
+
 Second rule text.
 
 ### I-A-3 — Background
-kind: info
+- **kind:** info
+
 Some background.
 EOF
-expect_red "assets before depends is out of position" '"depends:" line out of position'
+expect_red "assets before depends is out of position" 'metadata item out of position'
+cat > "$D/docs/a.md" <<'EOF'
+### R-A-1 — First
+- **kind:** req
+- **assets:** docs/assets/m.png
+- **assets:** docs/assets/n.png
+
+First rule text.
+
+### R-A-2 — Second
+- **kind:** req
+- **depends:** R-A-1
+
+Second rule text.
+
+### I-A-3 — Background
+- **kind:** info
+
+Some background.
+EOF
+expect_red "a repeated assets line is out of position" 'metadata item out of position'
+cat > "$D/docs/a.md" <<'EOF'
+### R-A-1 — First
+- **assets:** docs/assets/m.png
+- **kind:** req
+
+First rule text.
+
+### R-A-2 — Second
+- **kind:** req
+- **depends:** R-A-1
+
+Second rule text.
+
+### I-A-3 — Background
+- **kind:** info
+
+Some background.
+EOF
+expect_red "assets before kind" 'must be "- **kind:** req" or "- **kind:** info"'
 cat > "$D/docs/a.md" <<'EOF'
 ### R-A-1 — First
 kind: req
 assets: docs/assets/m.png
-assets: docs/assets/n.png
+
 First rule text.
 
 ### R-A-2 — Second
-kind: req
-depends: R-A-1
+- **kind:** req
+- **depends:** R-A-1
+
 Second rule text.
 
 ### I-A-3 — Background
-kind: info
+- **kind:** info
+
 Some background.
 EOF
-expect_red "a repeated assets line is out of position" '"assets:" line out of position'
+expect_red "the old bare metadata shape is refused, naming the new shape" 'write the metadata as a bold-key list ("- **kind:** req"'
+# once the body started, an assets item is ordinary text and defines nothing
 cat > "$D/docs/a.md" <<'EOF'
 ### R-A-1 — First
-assets: docs/assets/m.png
-kind: req
+- **kind:** req
+
 First rule text.
+- **assets:** docs/assets/does-not-exist.png
 
 ### R-A-2 — Second
-kind: req
-depends: R-A-1
+- **kind:** req
+- **depends:** R-A-1
+
 Second rule text.
 
 ### I-A-3 — Background
-kind: info
-Some background.
-EOF
-expect_red "assets before kind" 'must be "kind: req" or "kind: info"'
-cat > "$D/docs/a.md" <<'EOF'
-### R-A-1 — First
-kind: req
+- **kind:** info
 
-assets: docs/assets/m.png
-First rule text.
-
-### R-A-2 — Second
-kind: req
-depends: R-A-1
-Second rule text.
-
-### I-A-3 — Background
-kind: info
-Some background.
-EOF
-expect_red "a blank line before assets ends the metadata position" '"assets:" line out of position'
-# once the body started, an assets: line is ordinary text and defines nothing
-cat > "$D/docs/a.md" <<'EOF'
-### R-A-1 — First
-kind: req
-First rule text.
-assets: docs/assets/does-not-exist.png
-
-### R-A-2 — Second
-kind: req
-depends: R-A-1
-Second rule text.
-
-### I-A-3 — Background
-kind: info
 Some background.
 EOF
 run init
 run check
-assert_rc "an assets: line in the body is body text" 0
+assert_rc "an assets item in the body is body text" 0
 assert_eq "a body line defines no assets" "depends,fingerprint,kind" "$(lockkeys R-A-1)"
 write_a "assets: docs/assets/m.png, $URL1"
 run init
@@ -1333,15 +1420,16 @@ write_a "assets: https://unreachable.invalid:1/other-design, http://127.0.0.1:1/
 expect_green "changing, adding and replacing links is never stale and never fetched"
 run impact; assert_rc "impact has nothing for links" 0; assert_eq "impact is empty for a link change" "" "$OUT"
 run show R-A-1
-assert_contains "show lists links" "assets: https://unreachable.invalid:1/other-design, http://127.0.0.1:1/never-fetched"
+assert_contains "show lists links" "- **assets:** https://unreachable.invalid:1/other-design, http://127.0.0.1:1/never-fetched"
 run accept R-A-1
 assert_eq "accepting a link-only change leaves the lock unchanged" "depends,fingerprint,kind" "$(lockkeys R-A-1)"
 
 # ---- asset files are never searched as tests, and never parsed as docs, wherever they lie
 cat > "$D/docs/c.md" <<'EOF'
 ### R-C-1 — Mockup-backed rule
-kind: req
-assets: tests/assets/c.svg
+- **kind:** req
+- **assets:** tests/assets/c.svg
+
 Rule that has a mockup under the tests directory.
 EOF
 mkdir -p "$D/tests/assets"
@@ -1353,13 +1441,14 @@ assert_contains "the fact stays uncovered" "uncovered req facts: R-C-1"
 OUT="$(cat "$D/docs/facts.lock")"
 assert_not_contains "the asset is no test reference in the lock" "tests/assets/c.svg\": {"
 # the same file, no longer an asset, IS searched: the differential that proves the exclusion is the cause
-printf '### R-C-1 — Mockup-backed rule\nkind: req\nRule that has a mockup under the tests directory.\n' > "$D/docs/c.md"
+printf '### R-C-1 — Mockup-backed rule\n- **kind:** req\n\nRule that has a mockup under the tests directory.\n' > "$D/docs/c.md"
 run init
 expect_green "the same file as a plain test file covers the fact"
 cat > "$D/docs/c.md" <<'EOF'
 ### R-C-1 — Mockup-backed rule
-kind: req
-assets: tests/assets/c.svg
+- **kind:** req
+- **assets:** tests/assets/c.svg
+
 Rule that has a mockup under the tests directory.
 EOF
 run init
@@ -1369,7 +1458,7 @@ expect_green "a real test covers the asset-backed fact"
 # a text asset that looks like a facts file is not parsed as docs (outside the docs path it is simply not governed)
 mkdir -p "$D/assets-outside"
 printf '### not a fact\nfree text\n' > "$D/assets-outside/notes.txt"
-printf '### R-C-1 — Mockup-backed rule\nkind: req\nassets: tests/assets/c.svg, assets-outside/notes.txt\nRule that has a mockup under the tests directory.\n' > "$D/docs/c.md"
+printf '### R-C-1 — Mockup-backed rule\n- **kind:** req\n- **assets:** tests/assets/c.svg, assets-outside/notes.txt\n\nRule that has a mockup under the tests directory.\n' > "$D/docs/c.md"
 run init
 expect_green "a non-markdown asset with heading-like text is never parsed"
 # a changed asset under the tests directory makes the fact stale like any other

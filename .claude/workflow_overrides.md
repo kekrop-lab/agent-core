@@ -33,7 +33,7 @@ entered — an available stage that stays available without being used. `status:
 `status::verify` are never entered either — QA is not dispatched (#dispatch-override).
 
 This project follows `item_close`'s terminal step with no deviation (history of the retired
-`status::closed` route: `docs/decisions/workflow.md`). The rest of vendored workflow.md#status-lifecycle (ownership, the handoff
+`status::closed` route: PROC-WF-9). The rest of vendored workflow.md#status-lifecycle (ownership, the handoff
 mechanic) applies unchanged.
 
 <!-- id: commit-discipline-override -->
@@ -43,9 +43,9 @@ The **cheap leg is `sh scripts/cheap-gate.sh`**, run before every commit. There 
 lint gate — this repository ships markdown and shell only, and no shellcheck / markdown-lint command is
 wired — so the cheap leg is the set of light checks that otherwise only turn the MR pipeline red: the
 drift guard (source copy), `check-task-numbers`, `check-ci-params-drift`,
-`check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget` and `check-references`. It runs all
+`check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references` and `check-contract-coverage`. It runs all
 of them, prints one line each and exits non-zero on any failure; clean-success signature, last line:
-`cheap-gate: OK (7/7 checks passed)`. Test suites are not part of it (they stay in the MR pipeline).
+`cheap-gate: OK (8/8 checks passed)`. Test suites are not part of it (they stay in the MR pipeline).
 The command, its signature and the CRLF known noise are recorded in `project_params.md#quality-gate-commands`.
 
 The **expensive leg is N/A for static analysis**: there is no static-analysis / IDE-inspection pass over
@@ -88,7 +88,7 @@ Two deltas, both consequences of QA not being dispatched here (#dispatch-overrid
 **A third leg: a checked review-skip carve-out, never a general escape hatch.** A genuinely
 measurement-only MR is **not reviewed at all**: the Reviewer is given no credential path to re-run a
 measurement, and that skip is a written rule rather than a per-MR judgment call (the decision and its
-history: `docs/decisions/workflow.md`).
+history: PROC-WF-10).
 * **`review::not-applicable`** sits beside `review::approved` on the MR (never the Task —
   `workflow.md#merge-gate`'s "sign-off labels live on the MR" is unchanged). Only the Architect adds it, and
   `mr_merge` checks it against the diff: a measurement MR legitimately carries only records produced by
@@ -108,7 +108,7 @@ Routing deltas specific to this repository:
 * **Runner** has never been dispatched for ordinary Task work — the one exception is a single,
   non-isolated probe dispatch under Task #457 (2026-09-02), launched to measure whether
   `CLAUDE_CODE_CHILD_SESSION` reaches `worktree-isolation-guard.cjs`'s own process from a
-  non-isolated dispatch (`docs/decisions/field-notes.md` records the finding). That probe, not a Task branch, is
+  non-isolated dispatch (PROC-NOTES-4 records the finding). That probe, not a Task branch, is
   what its report's `dispatches[]` entry records.
 * **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
   The `stack/java/` layer is authored here for other people's projects; it is not a fact about this

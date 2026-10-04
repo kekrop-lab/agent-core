@@ -4,7 +4,7 @@
  * run.cjs — the behavioural-scenario runner: runs headless `claude -p`
  * sessions against the instructions this repository ships and reports, per
  * scenario, whether the role obeyed a rule (PASS / FAIL / ERROR) with the
- * evidence line and the cost. Docs: docs/behavioural-tests.md.
+ * evidence line and the cost. Docs: docs/ci/behavioural-runner.md (CI-BEH-*).
  *
  * THIS COSTS REAL MONEY. It is a manual pre-release step, never a pipeline
  * job and never a per-MR check. The offline unit tests of this runner's own
@@ -134,7 +134,10 @@ async function runOne(scenario, opts) {
     const t = parseTranscript(run.stdout);
     result.costUsd = t.costUsd;
     result.numTurns = t.numTurns;
+    // The timeout check comes first: the timer's own kill closes the pipe under a still-pending prompt write, so a
+    // killed session always carries a stdinError too, and the real cause is the timeout.
     if (run.timedOut) throw new Error(`session exceeded ${timeoutMs / 1000}s and was killed`);
+    if (run.stdinError) throw new Error(`session ended before reading its prompt: ${run.stdinError} (exit ${run.code}; stderr: ${run.stderr.slice(0, 200).trim()})`);
     if (!t.complete) throw new Error(`session produced no "result" event (exit ${run.code}; stderr: ${run.stderr.slice(0, 200).trim()})`);
     result.assertions = judge(scenario, t, fx);
     result.transcriptPath = path.join(fx.base, 'transcript.jsonl');

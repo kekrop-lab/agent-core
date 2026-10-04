@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -86,9 +86,8 @@
  * IS the terminal acceptance of the Task's last handoff — ordinarily the
  * Reviewer's approving `handoff::done` at `status::review`. Two alternatives
  * (a `status::review -> status::review` self-loop; an uncoupled removal
- * added to `handoff-accept.cjs`) were named and rejected — see
- * `docs/decisions/task-close.md`'s own "Closing accepts the Task's terminal
- * handoff" entry for both, and why this coupling needs no exception in
+ * added to `handoff-accept.cjs`) were named and rejected, and
+ * this coupling needs no exception in
  * `tooling/check-status-transitions.cjs` (a status REMOVE with nothing added
  * already counts as the coupled mechanic honoured, per that script's own
  * header). Pinned by `tests/mcp-gitlab-item-close-handoff-terminal.test.sh`
@@ -119,8 +118,7 @@
  *     header for why this is now genuinely true rather than aspirational.
  * Children are read via `parseWidgets`' hierarchy widget (the same one
  * `work_item_children` already uses), NEVER REST `issues/<iid>/links` —
- * that REST endpoint returns only RELATED links, never hierarchy children
- * (docs/gitlab-field-lessons.md).
+ * that REST endpoint returns only RELATED links, never hierarchy children.
  *
  * DEPENDENT `blocked` CLEARING, BOTH ARMS (#689). `blocked` is derived from
  * `depends-on` (`policy.deriveBlocked`); creation and `work_item_update`

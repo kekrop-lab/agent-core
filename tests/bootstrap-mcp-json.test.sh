@@ -55,9 +55,23 @@
 # each part below runs only the specific extracted fragment against
 # purpose-built fixtures.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-BOOT-10 (the --mcp-host/--mcp-project-id pair rule and the coordinate precedence)
 # Usage: bash tests/bootstrap-mcp-json.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-CONF-5 — MCP_GITLAB_PROJECT_CONFIG defaults to the seeded config path on every entry
+#   MCP-REG-3 — bootstrap.sh generates .mcp.json from the vendored ROLES
+#   MCP-REG-4 — an entry is written for every role
+#   MCP-REG-5 — --mcp-host and --mcp-project-id are a pair
+#   MCP-REG-6 — every entry carries the connection env vars and the project-config variable
+#   MCP-REG-7 — the flags are optional once project_params.md section 1 is filled
+#   MCP-REG-8 — the step skips with an explanation when no coordinates are available
+#   MCP-REG-9 — an existing .mcp.json is merged and never clobbered
+#   MCP-REG-10 — generation reports the two-pass NOT-yet-armed reminder
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
@@ -10,8 +10,8 @@
  * through the MCP" from a convention into a property (#248's own "Why";
  * this hook is #259).
  *
- * THE THREAT MODEL, STATED PLAINLY (echoed from `docs/mcp-gitlab.md`'s "The
- * fence" section, and from `script-allowlist-guard.cjs`'s own header, which
+ * THE THREAT MODEL, STATED PLAINLY (echoed from
+ * `script-allowlist-guard.cjs`'s own header, which
  * carries the identical statement in full for its own, sibling guard — read
  * either before assuming more coverage than exists): this hook catches
  * confusion and drift, never a session that deliberately works around it,
@@ -42,14 +42,13 @@
  * (a `credential.helper` command) and never names a PAT path on a command
  * line a session composes. **This is now the ONLY exception anywhere in this
  * file — as of the #259 rework (r1), `cp`/`mv` of a role's PAT file into a
- * fresh worktree (`docs/mcp-gitlab.md` "Where the server reads its PAT
- * from") is NO LONGER exempted**: see "Secrets-path matching" below for why,
+ * fresh worktree is NO LONGER exempted**: see "Secrets-path matching" below for why,
  * and this file's own commit/MR for the resulting Follow-up (worktree PAT
  * setup needs a git-based or explicitly un-fenced path once this hook is
  * actually wired into a project's own `.claude/settings.json`). Every other
  * apparent need for a carve-out is evidence of a missing MCP tool — the
- * refusal messages below say so and name the tool family to use instead
- * (see `docs/mcp-gitlab.md` for the full inventory), rather than silently
+ * refusal messages below say so and name the tool family to use instead,
+ * rather than silently
  * widening this hook's own exception list.
  *
  * **This hook's own bypass — the only AGENT-COMPOSED one — is a human
@@ -59,9 +58,8 @@
  * route past an MCP gap any more: a small, explicitly declared set of
  * `tooling/*.sh`/`tooling/*.cjs` scripts also reaches GitLab directly,
  * gated by `script-allowlist-guard.cjs`'s allowlist and by its own
- * credential boundary, never by this fence. See `docs/mcp-gitlab.md`'s
- * "Escape hatch" section for the full account, including why a server-side
- * `gitlab_raw` passthrough was considered and REJECTED rather than built.
+ * credential boundary, never by this fence. A server-side `gitlab_raw`
+ * passthrough was considered and REJECTED rather than built.
  *
  * This is a Node .cjs script, not a bash hook, for the same reason
  * session-hygiene.cjs / glab-identity.cjs / bash-host-guard.cjs /
@@ -240,7 +238,7 @@
  *     `MCP_GITLAB_HOST` value anywhere), or a genuinely AMBIGUOUS one
  *     (two or more `mcpServers.*.env.MCP_GITLAB_HOST` entries naming
  *     DIFFERENT hosts — this project's own convention is one shared host
- *     for every role, `docs/mcp-gitlab.md` "Registration"; seeing more than
+ *     for every role; seeing more than
  *     one is itself a configuration anomaly, not a case to guess through) —
  *     all three collapse to the SAME "host indeterminate" state
  *     (`discoverGitlabHostResult()` returns `{known: false}`). In that
@@ -303,8 +301,7 @@
  * command references the same path just as visibly). **This is a real
  * behavioural narrowing, not merely a bugfix: `cp`/`mv` of a role's PAT
  * file into a fresh worktree — previously an explicit, documented exception
- * (`docs/mcp-gitlab.md` "Where the server reads its PAT from") — is now ALSO
- * denied once this hook is wired**, since `git` is the only carve-out this
+ * — is now ALSO denied once this hook is wired**, since `git` is the only carve-out this
  * file recognizes anywhere. That is a genuine operational conflict with the
  * currently documented worktree-preparation step, left as a Follow-up for
  * the Architect rather than resolved here (out of this rework's scope): see
@@ -755,8 +752,8 @@ const GLAB_DENY_MESSAGE =
   'discussions/label_verify/thread_create/thread_reply/thread_resolve) for merge requests, ' +
   '`label_*`/`labels_ensure` for labels, `item_close`/`item_reopen`/`item_block`/`item_unblock` for ' +
   'state, `release_create`/`tag_create` for releases, `branch_*`/`pipeline_*`/`milestone_*`/`job_log`/' +
-  '`report_*`/`comment_*`/`park_*`/`status_transition`/`handoff_*` for everything else. See ' +
-  '`docs/mcp-gitlab.md` for the full inventory. If none of these covers what you actually need, that ' +
+  '`report_*`/`comment_*`/`park_*`/`status_transition`/`handoff_*` for everything else. ' +
+  'If none of these covers what you actually need, that ' +
   'is a missing MCP tool to raise, not a reason to fall back to `glab` — the only carve-out this fence ' +
   'recognizes is `git` itself.';
 
@@ -764,7 +761,7 @@ function curlDenyMessage(hostHit) {
   return (
     '**Blocked: direct HTTP call to the project\'s GitLab host (`' + hostHit + '`) bypasses the ' +
     'mcp-gitlab fence (#248/#259).** Use the `mcp__mcp-gitlab-<role>__*` tools instead of `curl`/' +
-    '`wget` against it — see `docs/mcp-gitlab.md` for the full inventory. If no existing tool covers ' +
+    '`wget` against it. If no existing tool covers ' +
     'the call you are trying to make, that is a missing MCP tool to raise, not a reason to reach for ' +
     '`curl`/`wget` directly. The only carve-out this fence recognizes is `git` itself.'
   );
@@ -802,7 +799,7 @@ const PAT_DENY_MESSAGE =
   'fence recognizes anywhere is `git` itself. If a command genuinely needs a human\'s credential outside ' +
   'the MCP\'s coverage, compose it as text and hand it to the human to run in their OWN external ' +
   'terminal — never paste it back into this session with the `!` prefix, which goes through the Bash ' +
-  'tool and is denied by this very hook. See the "Escape hatch" section of `docs/mcp-gitlab.md`.';
+  'tool and is denied by this very hook.';
 
 /**
  * Evaluates ONE already-tokenized segment (a `find -exec` clause's own

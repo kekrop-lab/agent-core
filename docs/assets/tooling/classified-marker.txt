@@ -1,0 +1,14 @@
+Marker line, inside the top-of-file header comment of every runnable root-level tooling/*.sh and tooling/*.cjs (a require()d library
+module such as transcript-message-cache.cjs carries none):
+
+  Classified <bucket>[ (<detail>)], Task #<iid> - <one-line reason>.
+
+Buckets (the whole vocabulary): human-only, agent-facing, ci-only, hybrid, vendoring-engine, architect-only.
+
+Mechanical matcher (anchored to the vocabulary, so merge-gate-legs.sh's unrelated
+"Classified ENFORCED" line never matches); the same six bucket words are matched by
+tooling/hooks/script-allowlist-guard.cjs (\s+ and trailing \b) and
+scripts/check-script-api-facts-drift.cjs (one literal space, no \b), so the two
+differ in whitespace tolerance and word boundary:
+
+  grep -noE "Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)" tooling/*.sh tooling/*.cjs

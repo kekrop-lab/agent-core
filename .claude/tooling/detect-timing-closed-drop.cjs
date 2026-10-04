@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * detect-timing-closed-drop.cjs — Task #531 (Issue raised by the Reviewer
  * during #528's own audit, outside that MR's diff): #528 scoped
  * `CARRY_FORWARD_MERGE_KEYS` (`tools/lib/report-schema.cjs`) to `code`
- * alone, on purpose — its own decision record states plainly that
+ * alone, on purpose — the comment there states plainly that
  * `route`/`timing`/`review`/`qa`/`pipelines` stay on the plain whole-value
  * replace because each is "always re-mined and supplied as one complete
  * object ... never as a partial one this module is expected to fill in, so
@@ -133,8 +133,8 @@
  * release). This run's own `--out` dump is exactly the shape that section
  * describes: a one-off diagnostic run's own result, not a committed test's
  * fixture and not durable project state — it is meant to be read once by
- * whoever ran it, its finding transcribed into a `docs/group-*-run.md`
- * decision record if one is warranted, and then discarded. §13's own
+ * whoever ran it, its finding transcribed
+ * wherever it belongs, and then discarded. §13's own
  * remedy applies directly: "Use a mktemp -d (or platform equivalent) or the
  * session's own scratchpad directory" — this script defaults to the
  * former. Two older siblings in this exact family
@@ -151,8 +151,8 @@
  * own scope.
  *
  * Classified agent-facing, Task #531 — this bucket, not `human-only`/
- * `ci-only`/`hybrid`/`vendoring-engine` (`docs/decisions/tooling-execution-
- * contexts.md`'s own five-way split), because: (1) it resolves
+ * `ci-only`/`hybrid`/`vendoring-engine`
+ * (the five-way execution-context split), because: (1) it resolves
  * architect.pat, falling back to agent.pat, with NO manually-exported-token
  * requirement — the exact "local slash-command path" credential shape that
  * document's own closing section names as "a reliable, already-real signal
@@ -169,8 +169,7 @@
  * and the identical posture its direct siblings remine-report-fields.cjs/
  * fix-pipeline-kind-and-code.cjs/measure-shadowed-report-notes.cjs already
  * carry, all three also `agent-facing`, none wired into any CI job. Kept
- * afterward for any future re-run rather than discarded as a one-off. See
- * docs/decisions/tooling-execution-contexts.md.
+ * afterward for any future re-run rather than discarded as a one-off.
  */
 
 'use strict';

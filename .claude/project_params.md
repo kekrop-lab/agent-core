@@ -31,7 +31,7 @@ is a publication target, not a tracker: no Issue, Task or MR ever lives there.
 Not recorded here: the label list is GitLab's own (the project's Labels page), and `labels_ensure` creates
 the mandatory set from code. This project's `repo::` marker is declared in `.mcp.json` /
 `.claude/mcp-gitlab-config.json`; the history cost of deleting a label is
-`docs/decisions/project_params.md`.
+`docs/process/project-params.md` (PROC-PARAMS-1).
 
 <!-- id: branching-and-concurrency -->
 ## 3. Branching & concurrency (`workflow.md#branch-per-task`)
@@ -74,21 +74,21 @@ the mandatory set from code. This project's `repo::` marker is declared in `.mcp
 
 The *shape* of this project's gate deviates from the methodology — see `workflow_overrides.md#commit-discipline-override`.
 
-**Format (since Task #340): every CI-job fact is a DECLARED FIELD in the `ci-job-facts` block of `docs/ci-facts.md`,
-never a claim made in prose.** `scripts/check-ci-params-drift.cjs` parses that block ONLY and compares
+**Format (since Task #340): every CI-job fact is a DECLARED FIELD in the CI job registry `scripts/registry/ci-job-facts.json`
+(`docs/ci/registry.md`), never a claim made in prose.** `scripts/check-ci-params-drift.cjs` parses that registry ONLY and compares
 it, field by field, to what `.gitlab-ci.yml` actually says — no other text in this file, including this
 paragraph, is ever read by that checker. Full model: `scripts/check-ci-params-drift.cjs`'s own header.
-Why this format was adopted: `docs/decisions/project_params.md`.
+Why this format was adopted: `docs/process/project-params.md` (PROC-PARAMS-2).
 
 * **Cheap leg — `scripts/cheap-gate.sh`**, run from the repo root before every commit:
   `sh scripts/cheap-gate.sh`. One line per check, in order: the drift guard (the SOURCE copy,
   `tooling/instructions-drift.sh`; agent-core's own `.claude/` is pinned to the last tag between
   releases), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`,
-  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`. It runs all of them even after a failure and
+  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`. It runs all of them even after a failure and
   exits non-zero if any failed; no test suites (they stay in the MR pipeline). Clean-success signature
-  (last line): `cheap-gate: OK (7/7 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
+  (last line): `cheap-gate: OK (8/8 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
   failed checks. About 5 s locally, no runner time. CI: the `instructions-drift`
-  job runs the vendored copy on every MR pipeline (see the `ci-job-facts` block of `docs/ci-facts.md` for its exact
+  job runs the vendored copy on every MR pipeline (see `scripts/registry/ci-job-facts.json` for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
   (`workflow.md#merge-gate`).
 * **Known interim breakage: `/sync-instructions` is genuinely blocked in THIS repository right now, by
@@ -149,7 +149,7 @@ Why this format was adopted: `docs/decisions/project_params.md`.
 * **Pipeline auto-cancel / `interruptible` (Task #300).** `auto_cancel_pending_pipelines` was already
   `enabled` — GitLab additionally requires every job of a still-`running` pipeline to be `interruptible:
   true` (default `false`, absent from this file before this Task) before it actually cancels them (why
-  this was worth adding: `docs/decisions/project_params.md`).
+  this was worth adding: `docs/process/project-params.md` (PROC-PARAMS-3)).
   **Drawn by CONSEQUENCE, not stage name:** `interruptible: true` on every read/compute-only job (every
   `verify` job, plus `contract-check` despite its `publish` placement, plus `check-tests-wired`); NOT on
   a job that performs an external write (`publish-release`, `publish-maven-parent`,
@@ -164,8 +164,8 @@ Why this format was adopted: `docs/decisions/project_params.md`.
 
 ### CI job facts and the script → GitLab-API declaration
 
-Moved verbatim to `docs/ci-facts.md` (the `ci-job-facts` block, checked by `scripts/check-ci-params-drift.cjs`)
-and `docs/script-api.md` (the `script-api-facts` block, checked by
+Moved verbatim to `scripts/registry/ci-job-facts.json` (the CI job registry, checked by `scripts/check-ci-params-drift.cjs`)
+and `scripts/registry/script-api-facts.json` (the script-api registry, rule TOOL-SAPI-1, checked by
 `scripts/check-script-api-facts-drift.cjs`). A new CI job or API-reaching script is declared there, not here.
 
 <!-- id: merge-strategy -->
@@ -211,7 +211,7 @@ FIELD block below, never only prose** — the exact trap the paragraph above jus
 that stopped being appended, three cuts running with no record at all) is what a human-only discipline
 always eventually produces. `scripts/check-merge-gate-legs.cjs` parses the fenced block below ONLY,
 never the surrounding prose, and compares it, field by field, to what the live GitLab host actually
-answers — the same FIELDS-NEVER-PROSE discipline `docs/ci-facts.md`'s own `ci-job-facts` block already established, and
+answers — the same FIELDS-NEVER-PROSE discipline the `scripts/registry/ci-job-facts.json` registry already established, and
 the same self-test-first discipline `scripts/contract-check.cjs` already established for a check that
 needs a live call. Full model, including the CREDENTIAL COVERAGE measurement below: that script's own
 header.
@@ -231,7 +231,7 @@ header.
 ```
 
 * **CI:** the `check-merge-gate-legs` job (stage `publish`, same `tag`/`chore/release-vX.Y.Z` rules and
-  `$CI_PROJECT_ID == "3"` guard as `contract-check`, `docs/ci-facts.md`'s `ci-job-facts` block) runs
+  `$CI_PROJECT_ID == "3"` guard as `contract-check`, `scripts/registry/ci-job-facts.json`) runs
   `node scripts/check-merge-gate-legs.cjs --host <host> --project kekrop-lab/agent-core/instructions`
   against the live host on every `vX.Y.Z` tag / release-branch pipeline, reusing `CONTRACT_CHECK_TOKEN`
   (#release-and-versioning below) — no new CI/CD variable was provisioned; the two GET calls this script makes are read-only
@@ -256,13 +256,15 @@ header.
 
 * `README.md` — design of record: problem/adoption case, install steps, contribution rule, version-facing
   sections — owner: Architect.
-* `docs/reference.md` — reference companion: the layer seam, `bootstrap.sh` flag reference/mechanics, the
-  `tooling` layer's mechanics — owner: Architect.
-* `docs/internals.md` — maintainer-grade `bootstrap.sh` mechanics (VENDORED-header syntax,
-  executable-bit/index-staging, prune internals) — owner: Architect.
-* `docs/mcp-gitlab.md` (#258) — operational doc for `tooling/mcp-gitlab/`: `.mcp.json` registration,
-  session-fixed role resolution, PAT resolution/worktree copy, tool allowlisting, lifetime/recovery —
-  owner: **Coder** (documents a Coder-touchable root, not this project's own governance).
+* `docs/vendoring/*.md` — the layer seam, `bootstrap.sh` flag reference/mechanics, the `tooling` layer's
+  mechanics, as facts (`VEN-*`) — owner: Architect.
+* `docs/tooling/` (#783) — facts `TOOL-*` for hooks, scripts and tooling internals, including the
+  maintainer-grade `bootstrap.sh` mechanics (TOOL-VEND-*: VENDORED-header syntax,
+  executable-bit/index-staging, prune internals) — owner: Tech-Writer.
+* `docs/mcp/` (facts `MCP-*`, #779) — operational facts for `tooling/mcp-gitlab/`: `.mcp.json`
+  registration, session-fixed role resolution, PAT resolution/worktree copy, tool allowlisting,
+  lifetime/recovery, the fence, diagnostics, coverage — owner: **Coder** (documents a Coder-touchable
+  root, not this project's own governance).
 * `.claude/AGENTS.md` — Parts 1-2, the always-loaded contract — owner: Architect.
 * `.claude/workflow.md` + `.claude/workflow_overrides.md` + this file — the workflow contract — owner:
   Architect; the vendored part changes only by re-vendoring.
@@ -315,8 +317,8 @@ currently-accurate list and count.) This project's default interactive role is *
 
 Decision record — why a `PreToolUse` hook rather than an MCP tool or an agent-def step, the
 commit-message-guard mechanics, the fence's arm-only-where-adopted rule, and the MCP server
-pre-approval mechanism — moved to `docs/decisions/project_params.md` (`docs/instruction-authoring.md`'s
-rules-not-rationale split).
+pre-approval mechanism — moved to `docs/process/project-params.md` (PROC-PARAMS-7 to PROC-PARAMS-14; pre-approval also MCP-REG-11 to MCP-REG-14;
+the rules-not-rationale split: PROC-AUTH-1).
 
 <!-- id: release-and-versioning -->
 ## 9. Release & versioning (`workflow.md#release-and-versioning`)
@@ -372,12 +374,12 @@ rules-not-rationale split).
     `GET projects/3/access_tokens/20` → 401) — carried forward from Task #293's own close. **Accepted
     cost:** protecting `chore/release-v*` exposes every job on that pipeline to EVERY protected CI/CD
     variable, `PUBLIC_PUBLISH_TOKEN` included (previously reached only `master` and `v*` tags) —
-    alternative weighed: `docs/decisions/project_params.md`.
+    alternative weighed: `docs/process/project-params.md` (PROC-PARAMS-15).
 * **Per-script credential mapping (Task #436, closing out Issue #433's own audit) — the credential a
   script authenticates with, not a hook reading its command line, is what actually stops a session from
-  running a CI-only script.** For every script `.gitlab-ci.yml` (via `docs/ci-facts.md`'s
-  `ci-job-facts` block) actually invokes and that touches GitLab or a remote registry, in order of the
-  `docs/decisions/tooling-execution-contexts.md` `Classified` bucket each carries:
+  running a CI-only script.** For every script `.gitlab-ci.yml` (via `scripts/registry/ci-job-facts.json`)
+  actually invokes and that touches GitLab or a remote registry, in order of the
+  `Classified` bucket each carries (TOOL-CTX-1, TOOL-CTX-4):
   * `scripts/publish-release.sh` (no `Classified` marker — outside `tooling/`, this project's own
     release-publish tier) — `PUBLIC_PUBLISH_TOKEN` (above) plus `CI_JOB_TOKEN`/`PRIVATE_API_TOKEN` for
     the private-project read. **Not session-reachable — no PAT-file fallback exists in the script at
@@ -420,7 +422,7 @@ rules-not-rationale split).
     network call, so there is no credential boundary to close for either. Confirmed for the latter by
     running it from this session with no token of any kind present: it completed normally (`OK: 13 hook
     path(s) referenced in .claude/settings.json ...`, exit 0) — proof that its `ci-only` marker records
-    "no role is instructed to run it" (its own bucket criterion, `docs/decisions/tooling-execution-contexts.md`),
+    "no role is instructed to run it" (its own bucket criterion, TOOL-CTX-4),
     never "a session cannot run it": for a script that touches no secret, running successfully from a
     session is not itself a boundary violation.
   * `scripts/check-ci-params-drift.cjs`, `scripts/check-tests-wired.cjs`,
@@ -434,19 +436,19 @@ rules-not-rationale split).
     the top of this Task's own description turned out to be the whole "closable" set; every other
     CI-run script either uses no credential at all (nothing to close) or deliberately shares the
     `architect.pat`/`agent.pat` fallback as a documented local/manual counterpart to its CI path (kept,
-    with the reason recorded here and in `docs/decisions/tooling-execution-contexts.md`, not removed).
+    with the reason recorded here and in TOOL-CTX-17, not removed).
 * **Release-branch push authority** (`workflow.md#release-and-versioning` steps 2/9, dispatched to Tech-Writer): the
   `chore/release-v*` protected-branch rule above sits above every execution identity (all Developer).
   **The Architect performs the push; a dispatched role commits its work and returns** (Task #320) — the
   Architect's Owner (50) clears the Maintainer (40) bar. Why the alternative (lowering
-  `push_access_level` to Developer) was rejected instead: `docs/decisions/project_params.md`.
+  `push_access_level` to Developer) was rejected instead: `docs/process/project-params.md` (PROC-PARAMS-16).
 * **Protected tags:** pattern `v*`, `create_access_levels` = access level `30` (Developers +
   Maintainers) — tag creation is **not** restricted to the Architect; every execution identity clears
   the bar. Recorded at the `v1.26.0` cut (2026-08-20), re-read unchanged at `v2.0.0` (2026-08-23).
 * Extra step this project owns after the tag: re-vendor its own `.claude/` from the **public** mirror at
   that tag — the `revendor` step of the `releasePlan` config (`workflow_overrides.md#release-override` keeps the why).
 * Adoption notes channel: `adoption/` at the repository root, outside every vendored layer's own tree
-  (`docs/reference.md`, the `adoption/` bullet).
+  (facts `VEN-SEAM-12` and `VEN-SEAM-13`).
 * **Milestones** — one per release. Backfilled `v1.1.0`-`v1.9.0` (closed, Task #76, 2026-08-07); the
   release checklist creates/sweeps/closes the next one at the next tag cut (lands only after the next
   re-vendor, `workflow_overrides.md#release-override`); a best-guess next version MAY be created ahead of the cut for
@@ -462,17 +464,17 @@ rules-not-rationale split).
   * **patch** — wording/comments/doc actualization only, no vendored-file-set or consumer-behavior
     change (`v1.3.1`, `v1.3.2`, `v1.5.1`).
 
-## 10. MCP GitLab server diagnostics — logging (`docs/mcp-gitlab.md`, Task #498)
+## 10. MCP GitLab server diagnostics — logging (facts `MCP-DIAG-*`, Task #498)
 
 * **Log directory:** `.claude/logs/mcp-gitlab/`, relative to the launching session's own project root
   (main checkout or a dispatched worktree alike) — override with `MCP_GITLAB_LOG_DIR`. **Git-ignored**
   (`.gitignore`'s `/.claude/logs/` entry).
 * **Files, per role:** `<role>-supervisor.log` and `<role>-journal.log`; fatal-error reports
   (`report.<timestamp>.<pid>.<seq>.json`) land in the same directory.
-* Rotation caps, redaction, launch command and the fatal-report limits: `docs/mcp-diagnostics-reference.md`.
+* Rotation caps, redaction, launch command and the fatal-report limits: MCP-DIAG-3, 9, 10, 12, 13, 15..18 and MCP-REG-3.
 
 ## 11. Time tracking — what GitLab's own `timeSpent` means here (agent-core Task #604)
 
 * **The figure is wall clock, never execution time:** a role's `dispatches[]` window from `started` to `ended`,
   queue time and parked intervals included. Who writes it, the close-time backfill exception, the
-  Architect's own unrecorded time and idempotency: `docs/time-tracking-reference.md`.
+  Architect's own unrecorded time and idempotency: REP-TIME-1, REP-TIME-11, REP-TIME-12, REP-TIME-15 (`docs/report/time-tracking.md`).

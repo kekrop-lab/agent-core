@@ -1,11 +1,11 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/variable-list.cjs — `variable_list` (#288). Lists this project's
  * CI/CD variables. ARCHITECT-ONLY (see the file-header rationale this Task's
  * three variable-* modules share, restated once here and cross-referenced by
  * the other two): the release path needs these operations, and a bare 403
- * with no reason named is a documented trap on this instance
- * (docs/gitlab-field-lessons.md) — a Developer-role token gets the identical refusal
+ * with no reason named is a documented trap on this instance:
+ * a Developer-role token gets the identical refusal
  * on read AND write, which reads like a bad token unless the message says
  * otherwise. `withPermissionFloorHint` (context.cjs) is what makes that
  * refusal name the real cause: a role floor (GitLab documents Maintainer as

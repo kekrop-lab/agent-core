@@ -1,0 +1,115 @@
+### TOOL-HOOKS-1 — On Windows a Bash call that walks the MSYS root with find is denied
+- **kind:** req
+
+`bash-host-guard.cjs` (PreToolUse on Bash, `win32` only) denies `find /`, `find /proc` including `/proc/registry*`, and the `cd / && find .` shape: Git-for-Windows maps `/proc/registry*` onto the live registry, so an unscoped walk can run very long and leave an orphaned process.
+Off Windows it exits clean before reading stdin, because `find /` is only expensive there; on an unexpected payload or a tokenizer that fails to load it fails open.
+
+### TOOL-HOOKS-2 — A commit-creating git command is denied unless its identity env vars are a pair recorded in the Agent identities table
+- **kind:** req
+
+`commit-identity-guard.cjs` covers `commit`, `merge`, `pull`, `cherry-pick`, `revert`, `rebase`, `am` (each including `--continue`) and `commit-tree`; `stash` and `notes` are deliberately unguarded.
+All four `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` must be present, and each name/email must be a pair recorded together in the Agent identities table of `project_params.md`, which the hook re-reads on every run (never cached, no literal identity in the script).
+Forms that provably create no commit stay allowed (`--abort`, `--quit`, `merge --ff-only`, `--no-commit`, `--squash` and similar, each voided by a flag that can undo it); anything not listed fails closed.
+A missing or unparsable table fails open.
+
+### TOOL-HOOKS-3 — A git alias is judged by what it expands to, and a repository-local user identity denies the commit
+- **kind:** req
+
+An alias is resolved from git's merged config (`git config -z --get-regexp '^alias\.'`, bounded by a timeout, read lazily and cached for the run), followed through chains, with `!cmd` bodies re-scanned; a body it cannot finish classifying fails closed, and an unreadable config means "no aliases known".
+A second leg refuses the commit when the checkout carries a repository-local `user.name` or `user.email` (`--local` only, never global or system), because every worktree of one checkout shares one `.git/config` and a left-over value outlives the dispatch that set it.
+It refuses and names the offending keys and the `git config --unset` remedy, and never clears the value itself; a bare `git config user.name <value>` command is not denied itself, only the next commit.
+
+### TOOL-HOOKS-4 — A git commit message with a closing keyword, a non-Latin letter, a PowerShell here-string or a stdin message is denied
+- **kind:** req
+
+`commit-message-guard.cjs` reads the statically known message (`-m`, `-F <file>`, heredoc-fed `-F`, bundled `-am`) and denies a closing keyword next to an item reference (`Closes #N`, `Fixes #N`, ...), a letter of a non-Latin script (decided by Unicode script, so an em dash or a diacritic Latin letter is fine), a PowerShell here-string (`-m @'...'@`) and `-F -` / `--file=-`.
+Every denial is answered the same way: write the English message to a file and run `git commit -F <file>`.
+It does not resolve `-C`, `-c`, `--reuse-message`, `--reedit-message`, `--fixup` or an editor-composed message. It is the cheapest of three layers: `mr_merge` and the CI `closing-keyword-guard` job check the same property later.
+
+### TOOL-HOOKS-5 — A git command that repoints a remote or carries a credential-shaped argument is denied in every session
+- **kind:** req
+
+`git-bans-guard.cjs` denies `git remote set-url` and the `git config [--replace-all] remote.<name>.url`/`pushurl` set forms (a plain `--get` read stays allowed), and any argument of the shape `://<user>:<secret>@` anywhere on a resolved `git` command line, matched by regex shape only and never echoing the matched value.
+Every worktree shares one `.git/config`, so a rewritten remote URL repoints every other checkout's pushes. It binds the Architect's own session too, unlike a branch-state guard.
+The sanctioned route for a credential is the read-only credential-helper recipe (TOOL-CRED-7).
+
+### TOOL-HOOKS-6 — A force push and a hook-skipping flag on git commit or push are denied unconditionally
+- **kind:** req
+
+Denied: `git push` with `-f`, `--force`, `--force-with-lease[=...]` or a positional `+<refspec>`; `--no-verify` on `git commit` or `git push`; and `git commit -n`. Never `git push -n`, which is `--dry-run` and harmless.
+The hook runs before the user says anything, so it cannot see consent and does not try to detect it from chat text, an environment variable or a marker; the legitimate route is the user running the command in their own terminal, outside the Bash tool, and the blocked agent stops and asks.
+Not recognized: bundled short flags (`-fn`), a script piped into a shell's stdin from anywhere other than a here-doc, and `git branch -D`.
+
+### TOOL-HOOKS-7 — The git hooks recognize wrapped invocations and fail open when their own library cannot load
+- **kind:** info
+
+`git-bans-guard`, `push-credential-guard`, `commit-identity-guard` and the other Bash guards resolve each segment through `command-resolve.cjs` (env, `nice`/`nohup`/`command`/`xargs`/`timeout`, subshell, `sh -c`, `eval`), recurse into `$(...)`, backticks and here-doc bodies, and fail closed once the shared recursion bound is reached with content uninspected.
+When `shell-tokenize.cjs` or `command-resolve.cjs` is missing or throws at load, they allow the call: a guard that dies at load would break every Bash call in a session, which is worse than the class of defect it exists to reduce.
+### TOOL-HOOKS-8 — gitlab-fence denies glab, direct curl or wget to the project's GitLab host, and any reference to the secrets directory in every session
+- **kind:** req
+
+`gitlab-fence.cjs` is armed only when the committed `.mcp.json` names a determinable GitLab host. Each refusal names the `mcp__mcp-gitlab-<role>__*` tool to use instead.
+`git` is the one carve-out, because the MCP does not cover git itself and the credential helper is invoked by git internally.
+The secrets-path check is a literal substring match with no shell-variable expansion: `$SECRETS_DIR/coder.pat` is invisible to it and only a literal `.claude/secrets/...` token is caught. It is session-type-blind on purpose, because a PreToolUse payload carries no field that identifies a sub-session.
+It catches confusion and drift; the boundary that holds is the credential (TOOL-CTX-16).
+
+### TOOL-HOOKS-9 — A file-tool call that resolves into the secrets directory is denied, following symlinks and failing closed
+- **kind:** req
+
+`gitlab-secrets-file-fence.cjs` (Read, Write, Edit, Glob, Grep; armed on the same condition as `gitlab-fence.cjs`) checks `file_path` for Read/Write/Edit, `path` and `pattern` for Glob, and `path` and the file-filter `glob` for Grep; the Grep content pattern is never checked, being text to search for.
+A path is resolved lexically, de-prefixed of a Windows `\\?\` form, then through `fs.realpathSync` on the nearest existing ancestor (so a symlink or junction into the directory is caught), compared case-insensitively.
+A path it can never confirm a real ancestor for is denied, accepting a false positive over a false allow.
+
+### TOOL-HOOKS-10 — A Write or Edit of a file listed in the vendoring manifest is denied
+- **kind:** req
+
+`vendored-file-write-fence.cjs` (Write|Edit) resolves `file_path` lexically (case-insensitive, no `realpath`) and denies it when `.claude/instructions.yml` lists it; the manifest is parsed live, never a second list.
+Never denied: the manifest itself (it never lists itself), project-owned neighbours under `.claude/` (`AGENTS.md`, `workflow_overrides.md`, `project_params.md`, `skills/<role>/project_patterns.md`, `agent_config.md`, `secrets/`) and everything outside `.claude/`, which is where a fix to a vendored file belongs.
+It fails open on a missing, unreadable or malformed manifest, a wrong tool or an unexpected payload.
+
+### TOOL-HOOKS-11 — A glab call without an inline GITLAB_TOKEN in its own segment is denied
+- **kind:** req
+
+`glab-identity.cjs` denies a `glab` invocation whose own segment carries no `GITLAB_TOKEN`, with `--version`, `--help`/`-h` and `config get` exempt by argument position.
+`export GITLAB_TOKEN=...` as its own command satisfies later segments only; a `NAME=value` prefix satisfies only its own command; a bare assignment is inert.
+It does not tell `glab auth login` from any other subcommand, so on a project without the MCP server adopted it would let `GITLAB_TOKEN=x glab auth login` through; where `gitlab-fence.cjs` is armed the blanket `glab` denial closes that.
+
+### TOOL-HOOKS-12 — A Skill call is denied when the transcript already carries another role's banner
+- **kind:** req
+
+`session-hygiene.cjs` (PreToolUse on Skill) denies a role skill invoked after a `[Claude Log | <Role>]` banner of a different role, with the canonical one-session-one-role block; any non-role skill passes untouched.
+It rests on the banner marker alone, with no extra state, and fails open on any unexpected error, leaving the per-skill instruction as the backstop.
+A dispatched sub-session shares the orchestrating transcript lineage, so its own `Skill` call is denied as a side effect.
+
+### TOOL-HOOKS-13 — An Agent dispatch of an execution role is denied unless its label, isolation and MCP server pass
+- **kind:** req
+
+`dispatch-guard.cjs` (PreToolUse on Agent) checks only the six execution roles (`coder`, `qa`, `reviewer`, `devops`, `runner`, `tech-writer`); every other `subagent_type` and `model` pass untouched.
+It denies a `description` that does not match one of three forms with a middle dot and one space either side (`<role> · #<iid> · <subject>`, `<role> · !<mr> · <subject>`, `<role> · release vX.Y.Z · <subject>`), a role in the label that differs from `subagent_type`, an `isolation` that is not exactly `"worktree"`, and a target role whose MCP server is provably dead.
+There is no escape-hatch marker; a deliberate non-isolated spawn means temporarily unwiring the hook. It fails open on any unexpected shape.
+
+### TOOL-HOOKS-14 — The MCP liveness verdict refuses a dispatch only on positive evidence that every logged server launch is dead
+- **kind:** req
+
+`mcp-server-liveness.cjs` reads `<logDir>/<role>-supervisor.log` (one `starting` line per launch, a `heartbeat` every five minutes, a `child exited` line on exit) and probes each logged child pid with `process.kill(pid, 0)`.
+`alive`: some launch has a live child and no exit line (evidence from any launch counts, since the log is shared by every session). `unknown`: no launch line could be read (never a refusal). `dead`: launches are logged and none has a live child, the only refusing verdict.
+Every error direction lands on `alive` or `unknown` (a missed outage, never a false refusal); `MCP_GITLAB_LOG_DIR` counts only as seen in the hook's own process environment.
+
+### TOOL-HOOKS-15 — worktree-isolation-guard is withdrawn and unconditionally allows, because no predicate separates a dispatched role from the interactive session
+- **kind:** info
+
+It once denied a dispatched role's `checkout`/`switch`/`stash`/`reset`/`branch -f` against the shared checkout while exempting the Architect. Every candidate signal failed by measurement: the transcript banner (resolves to the orchestrating Architect), `CLAUDE_CODE_CHILD_SESSION` (set in the interactive session too), `CLAUDE_CODE_SESSION_ID` (identical in both) and `transcript_path`.
+Denying whenever any linked worktree exists was rejected: it would block the Architect's recovery exactly when it is needed.
+The file stays in place and wired with a single unconditional `allow()`, to avoid re-threading `settings.json`, the CI wiring check and its test for a hook that denies nothing.
+
+### TOOL-HOOKS-16 — The advisory and journaling hooks never block a tool call
+- **kind:** info
+
+`version-check.cjs` (SessionStart, startup) compares the pinned tag with the latest release, serves a dated cached warning when the live lookup fails, and always exits 0. `parked-tasks.cjs` (SessionStart, startup and clear) lists open Tasks parked at `status::awaiting-answer` in three buckets and prints nothing when none is parked.
+`after-command-hints.cjs` appends hint text from a table of rows (`id`, `tools`, `on`, `match`, `hint`) and never denies. `subagent-token-journal.cjs` (SubagentStop) appends one line per finished dispatch from `agent_transcript_path` and never fails a dispatch.
+`subagent-status-line.cjs` is a cosmetic status-line renderer, not a guard.
+
+### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
+- **kind:** info
+
+`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation) and `active-role.cjs` (best-effort acting-role resolution used only to make a remedy text more specific) are required by the guards and wired nowhere.

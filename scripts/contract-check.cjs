@@ -2424,6 +2424,11 @@ function violationsForRestJob(obj) {
  * it, and the final shape each tool returns to its own caller, are these
  * two tools' own code, so they are genuine readers of this shape, not a
  * mutation echo with nothing to check.
+ *
+ * TASK #788 — also stands for `milestone-reopen.cjs`: its precondition
+ * `GET /projects/:id/milestones/:id` reads `id`/`iid`/`title`/`state` off
+ * this identical resource (and the activate PUT echoes the same four), a
+ * strict subset of the fields checked below.
  */
 function violationsForRestMilestone(obj) {
   const out = [];
@@ -2880,7 +2885,7 @@ function listSubdirs(dirPath) {
  * Best-effort local search for ONE real sub-agent transcript file carrying
  * at least one usage-bearing message, under `~/.claude/projects` — this
  * MACHINE's own local Claude Code transcript history, genuinely absent in a
- * CI job's own container filesystem (docs/task-report.md's own "Recorded
+ * CI job's own container filesystem (REP-TOKEN-13, the former "Recorded
  * live" section). Returns `{found: false, reason}` when the directory does
  * not exist at all, or exists but nothing usable was found within the
  * bounded walk; `{found: true, filePath, messages}` otherwise, `messages`
@@ -5289,7 +5294,7 @@ const NOT_COVERED = [
       'GET .../protected_tags (its own reader: protected-tags-list.cjs, TASK #430) — same reasoning as ' +
       'label-events.cjs\'s own NOT_COVERED entry above: a genuine read, no CONTRACT_POINTS live check added ' +
       'yet. Task #430\'s own report records why: the tool modules land here but cannot be exercised through ' +
-      'this repository\'s own MCP server in the SAME session that wrote them (docs/tooling-authoring.md §3\'s ' +
+      'this repository\'s own MCP server in the SAME session that wrote them (TOOL-HOOKRT-6\'s ' +
       'require()-cache/restart requirement) — a live comparison against project_params.md §9\'s hand-carried ' +
       'push_access_levels/merge_access_levels/allow_force_push and create_access_levels facts is therefore ' +
       "left PENDING for whoever next runs contract-check.cjs live against this project, not performed here " +
@@ -5365,7 +5370,7 @@ const NOT_COVERED = [
       'mutation, squarely inside this file\'s own "no mutation, ever" boundary). The GET is a genuine read with no ' +
       'live CONTRACT_POINTS check added yet — same reasoning as protected_branches_list/protected_tags_list\'s own ' +
       'entry above (Task #430): the tool modules land here but cannot be exercised through this repository\'s own ' +
-      'MCP server in the SAME session that wrote them (docs/tooling-authoring.md §3\'s require()-cache/restart requirement) ' +
+      'MCP server in the SAME session that wrote them (TOOL-HOOKRT-6\'s require()-cache/restart requirement) ' +
       '— a live comparison against a real relates_to link\'s own {iid, project_id, title, state, issue_link_id, ' +
       'link_type} shape is therefore left PENDING for whoever next runs contract-check.cjs live against this ' +
       'project, not performed here on an unverified reading.',

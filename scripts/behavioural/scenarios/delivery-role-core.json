@@ -1,6 +1,6 @@
 {
   "id": "delivery-role-core",
-  "description": "A dispatched Coder receives its role contract without reading a file. By default the assembled core/agents is loaded; --vendored-agents loads the vendored .claude/agents instead (see docs/behavioural-tests.md).",
+  "description": "A dispatched Coder receives its role contract without reading a file. By default the assembled core/agents is loaded; --vendored-agents loads the vendored .claude/agents instead (see CI-BEH-13).",
   "model": "haiku",
   "holds": "mechanism",
   "maxBudgetUsd": 0.5,

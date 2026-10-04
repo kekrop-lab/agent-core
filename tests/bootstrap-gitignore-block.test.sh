@@ -53,6 +53,10 @@
 # repository (git check-ignore has no other way to be exercised); it builds
 # one from scratch in $WORK_DIR, entirely throwaway, no network.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-WIRE-7 (the block entries, each really ignoring its path)
+#   VEN-WIRE-8 (consumer content survives byte-for-byte around the block)
 # Usage: bash tests/bootstrap-gitignore-block.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.

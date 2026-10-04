@@ -164,6 +164,66 @@ expect_rc 0 "other-placeholder/explicit"
 expect_no_dir "$S/wt-other" "other-placeholder/explicit"; expect_no_branch worktree-agent-ccc "other-placeholder/explicit"
 
 # ---------------------------------------------------------------------------
+# #791: a role's OWN local branch (work786, t781-r2, ...) in the worktree named
+# as the explicit argument. Clean + HEAD merged -> removed, branch deleted with
+# -d. Uncommitted change / unmerged commit / another task/* branch -> STOP.
+# ---------------------------------------------------------------------------
+scenario role-branch
+git -C "$MAIN" worktree add -q -b work7 "$S/wt-role" "$TIP" 2>/dev/null
+merge_on_origin
+run "$TASK" "$S/wt-role"
+expect_rc 0 "role-branch"; expect_out "cleanup of '$TASK' complete" "role-branch"
+expect_no_dir "$S/wt-role" "role-branch"; expect_no_branch work7 "role-branch"
+expect_no_branch "$TASK" "role-branch"
+
+scenario role-branch-dirty
+git -C "$MAIN" worktree add -q -b work7 "$S/wt-role" "$TIP" 2>/dev/null
+echo precious >>"$S/wt-role/f.txt"
+merge_on_origin
+run "$TASK" "$S/wt-role"
+expect_rc 2 "role-branch-dirty"; expect_out "uncommitted tracked changes" "role-branch-dirty"
+expect_dir "$S/wt-role" "role-branch-dirty"; expect_branch work7 "role-branch-dirty"
+grep -q precious "$S/wt-role/f.txt" || fail "role-branch-dirty: the change was lost"
+rm -rf "$TMPDIR"/task-cleanup-patches.*
+
+scenario role-branch-unlanded
+git -C "$MAIN" worktree add -q -b work7 "$S/wt-role" "$TIP" 2>/dev/null
+echo x >"$S/wt-role/x.txt"
+git -C "$S/wt-role" add x.txt
+git -C "$S/wt-role" commit -q -m extra
+merge_on_origin
+run "$TASK" "$S/wt-role"
+expect_rc 2 "role-branch-unlanded"; expect_out "not merged into origin/master" "role-branch-unlanded"
+expect_dir "$S/wt-role" "role-branch-unlanded"; expect_branch work7 "role-branch-unlanded"
+expect_branch "$TASK" "role-branch-unlanded"
+
+# Shared / other-Task namespaces and the default branch are never deleted
+# (user decision, #791), even when clean and merged.
+for other in task/8-other release/v1.0.0 chore/agent-core-v1.0.0; do
+  scenario "role-ns-$(echo "$other" | tr '/.' '--')"
+  git -C "$MAIN" branch "$other" "$TIP"
+  git -C "$MAIN" worktree add -q "$S/wt-role" "$other" 2>/dev/null
+  merge_on_origin
+  run "$TASK" "$S/wt-role"
+  expect_rc 2 "role-ns/$other"; expect_out "not touching its branch" "role-ns/$other"
+  expect_dir "$S/wt-role" "role-ns/$other"; expect_branch "$other" "role-ns/$other"
+  expect_branch "$TASK" "role-ns/$other"
+done
+
+# The default branch in a second worktree. `worktree add --force` lets it hold
+# `master` while the main checkout stays on `master` too, so the default-branch
+# guard is the ONLY stop that can fire (never the "main checkout is not on the
+# default branch" stop).
+scenario role-ns-default
+git -C "$MAIN" worktree add -q --force "$S/wt-role" master 2>/dev/null
+merge_on_origin
+run "$TASK" "$S/wt-role"
+expect_rc 2 "role-ns/default"; expect_out "not touching its branch" "role-ns/default"
+case "$OUT" in *"not on the default branch"*) fail "role-ns/default: the main-checkout stop fired too: $OUT" ;; esac
+expect_branch "$TASK" "role-ns/default"
+expect_dir "$S/wt-role" "role-ns/default"; expect_branch master "role-ns/default"
+
+# ---------------------------------------------------------------------------
 # documented empty-diff exception: status shows MM, git diff HEAD is empty
 # ---------------------------------------------------------------------------
 scenario mm-empty

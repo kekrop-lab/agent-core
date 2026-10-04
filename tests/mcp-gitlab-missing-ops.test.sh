@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the seven tools #288 adds to tooling/mcp-gitlab/tools/ to close
-# the three operations Matrix #280 §5.2 found with NO tool at all: project
+# the three operations the #280 coverage audit found with NO tool at all: project
 # CI/CD variables (variable_list, variable_get, variable_set), tag and
 # Release deletion (tag_delete, release_delete), and pipeline/job retry
 # (pipeline_retry, job_retry) — plus the shared context.cjs helper this Task
@@ -99,6 +99,13 @@
 # Usage: sh tests/mcp-gitlab-missing-ops.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-ADM-1 — variable_list omits values; variable_set never echoes the sent value
+#   MCP-ADM-2 — a bare 403 from a variable tool is rewritten to name the permission floor
+#   MCP-PIPE-3 — pipeline_cancel/job_cancel read the status first and refuse a terminal target
+#   MCP-PIPE-4 — job_play plays a manual job and refuses any other status before the POST
+#   MCP-REL-6 — tag_delete/release_delete report GitLab's own refusal verbatim
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

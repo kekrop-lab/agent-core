@@ -1,4 +1,18 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-1 - a partial-null token split is refused (case 4)
+#   REP-DISP-2 - append leaves the window open, patch closes the same entry in place (cases 10, 11, 5)
+#   REP-DISP-3 - started and ended are tool-stamped and caller values are refused (cases 10, 11, 15)
+#   REP-DISP-5 - agent_id is required at append time (the Task #551 case)
+#   REP-DISP-12 - autoClosed with finalizeUpperBound marks the finalize sweep (case 22)
+#   REP-DISP-13 - report_finalize closes every open window with an upper bound and returns zeroedSeqs (case 22)
+#   REP-MINE-3 - a missing, empty or "none" mined-fields answer is refused (case 16)
+#   REP-MINE-4 - a prose value where the schema declares a structure is refused naming the path (case 14)
+#   REP-MINE-13 - null where a mined number must be 0 is refused (case 14)
+#   REP-SCHEMA-10 - both close-time answers are required and round-trip through the JSON fence (cases 6, 19, 20)
+#   REP-CORR-1 - corrections is append-only and keeps the superseded value (case 17)
+#   REP-CORR-3 - report_correct_mined_fields refuses a draft, validates per field, appends one entry (case 17)
+#   REP-TIME-12 - the fallback write is two-phase locked, a marked Task makes no spend call (case 23)
 # ---------------------------------------------------------------------------
 # Oracle for the execution-report / park / comment tool family added under
 # tooling/mcp-gitlab/tools/ by #254 (parent #248, deps #249/#250/#251/#262):
@@ -155,7 +169,7 @@
 #      the answer note still lands, (b) handoff::answered stays unset, and
 #      (c) park_answer surfaces the failure as isError:true rather than
 #      swallowing it, matching the recovery guidance the rework adds to
-#      this file's own header, core/workflow.md §11 and docs/mcp-gitlab.md.
+#      this file's own header, core/workflow.md §11 and MCP-REP-* (docs/mcp/reports.md).
 #  19. (#346, redone by #350) report_get returns "adoptionEntryText" and
 #      "followUpsText" alongside the mined "report" object, unconditionally
 #      (no flag ever selects a second shape) — the defect this Task closes:
@@ -243,6 +257,14 @@
 # Usage: sh tests/mcp-gitlab-report.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REP-2 — report_append_dispatch stamps started from the server clock
+#   MCP-REP-5 — report_finalize mines the fields on every call
+#   MCP-REP-6 — report_finalize sweeps an open dispatch window
+#   MCP-REP-10 — every report write is schema-validated before it is persisted
+#   MCP-REP-12 — report_correct_mined_fields records every change
+#   MCP-STAT-6 — park_answer adds handoff::answered as a second call; a failure between is refused
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -2453,7 +2475,7 @@ async function main() {
     'Documents the new `report_get` fields in adoption/v2.0.4.md.\n\n' +
     'Second paragraph: **bold** text and a colon: like this.';
   const proseFollowUpsText =
-    'Follow-up: reconcile docs/task-report.md wording (tracked separately).\n\n' + 'Second line here too.';
+    'Follow-up: reconcile docs/foo.md wording (tracked separately).\n\n' + 'Second line here too.';
 
   const finalizeProseTask = await reportFinalize.handler({
     taskIid: PROSE_TASK_IID,
@@ -3189,6 +3211,7 @@ async function main() {
   // lives only in close-time-backfill.cjs's own header comment and in the
   // report itself; GitLab's own 255-character timelogs.summary limit could
   // never hold the paragraph the original shape tried to fit).
+  // REP-TIME-11: the close-time fallback bills under the closing identity with the short marked summary.
   assertTrue(
     'backfill-fresh-summary-names-real-role-kind-seq-task-never-architect',
     Boolean(backfillFreshCoderPost) &&

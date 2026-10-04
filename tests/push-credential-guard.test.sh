@@ -1,5 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/credentials.md): TOOL-CRED-7 (reset then helper, dry-run, every role) and
+# TOOL-CRED-8 (the two-step remedy text with the denied push's own arguments).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/push-credential-guard.cjs (Task #449, its
 # PAT-ownership leg removed at Task #455 — see that hook's own header,
 # "REMOVED, DELIBERATELY") — the PreToolUse Bash hook that denies a
@@ -198,7 +201,7 @@ run_case_deny_contains "distinct-message/recipe-missing/coder" \
 # worktree either — a DIFFERENT layer, the harness's own worktree-isolation
 # sandbox, refuses ANY command that captures a `git` invocation via `$(...)`
 # substitution, even a bare assignment with no push attached
-# (`docs/decisions/worktree-push-recipe.md` records the measurement). So the
+# (TOOL-CRED-5 records the measurement). So the
 # remedy must never emit a `$SECRETS_DIR` reference or a `$(` substitution at
 # all, and must instead print TWO SEPARATE commands: a standalone
 # `git rev-parse` step to resolve the checkout root, then a push command with
@@ -339,8 +342,8 @@ if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-# This exact line is a DECLARED FACT, not free text: docs/ci-facts.md's
-# ci-job-facts block declares it verbatim as this job's own successSignature.
+# This exact line is a DECLARED FACT, not free text: the ci-job-facts registry
+# (scripts/registry/ci-job-facts.json) declares it verbatim as this job's own successSignature.
 # Reword it here and forget to update that declaration and
 # scripts/check-ci-params-drift.cjs goes red on the next run (#471 rework r1's
 # own defect) — run that checker locally after touching this line.

@@ -1,4 +1,10 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-CLOSE-8 — item_close nextSteps name task-cleanup, then the declared closeSteps
+#   MCP-WI-14 — closing clears blocked on dependents only when everything they wait for is closed
+#
+# Report facts checked here (docs/report/*.md):
+#   REP-CLOSE-9 - the close clears blocked on the dependents it unblocks and reports what it kept
 # ---------------------------------------------------------------------------
 # Oracle for item-close.cjs's DEPENDENT `blocked` CLEARING (agent-core Task
 # #689): closing a Task or an Issue clears `blocked` on every open dependent

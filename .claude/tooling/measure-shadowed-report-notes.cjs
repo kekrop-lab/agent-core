@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * measure-shadowed-report-notes.cjs — Task #510, Stage 1 (measure only,
  * never fix, never clean up). `findReportNote` (tools/lib/report-schema.cjs)
@@ -141,8 +141,7 @@
  * Task's own dispatch runs directly from an agent session, kept afterward
  * (per this Task's own instruction) for Stage 2's own re-use rather than
  * discarded as a one-off. Not wired into any CI job — occasional,
- * decision-gated tooling exactly like inventory-report-gaps.cjs. See
- * docs/decisions/tooling-execution-contexts.md.
+ * decision-gated tooling exactly like inventory-report-gaps.cjs.
  */
 
 'use strict';

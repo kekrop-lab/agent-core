@@ -1,4 +1,9 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-ADM-5 — time_tracking_get returns timeStats and every timelog entry
+#   MCP-ADM-6 — time_tracking_correct makes one correction per call and refuses an invalid one
+#   MCP-ADM-7 — a correction succeeds only when the read-back shows exactly the expected change
+#   MCP-SAFE-4 — the write is verified by reading state before and after
 # ---------------------------------------------------------------------------
 # Oracle for tooling/mcp-gitlab/tools/time-tracking-get.cjs AND
 # tooling/mcp-gitlab/tools/time-tracking-correct.cjs (Task #675, child of

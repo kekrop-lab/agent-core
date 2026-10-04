@@ -1,9 +1,9 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-children.cjs — `work_item_children` (#252). Children come
- * from the hierarchy widget, NEVER REST links (docs/gitlab-field-lessons.md: "REST
- * issues/<iid>/links returns only RELATED links, never hierarchy
- * children"). Read-only — routed via policy.cjs's READ_TOOLS, reachable by
+ * from the hierarchy widget, NEVER REST links (the REST
+ * issues/<iid>/links endpoint returns only RELATED links, never hierarchy
+ * children). Read-only — routed via policy.cjs's READ_TOOLS, reachable by
  * every role.
  */
 

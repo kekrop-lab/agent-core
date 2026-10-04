@@ -1,5 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-13 (label, role, isolation) and
+# TOOL-HOOKS-14 (the MCP liveness verdict, driven through tests/lib/dispatch-guard-liveness-cases.cjs).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/dispatch-guard.cjs (Task #586, child of #585) —
 # the PreToolUse hook, matcher `Agent`, that denies a role dispatch whose
 # `subagent_type` is one of the six execution roles (`coder`, `qa`,
@@ -33,6 +36,11 @@
 # Usage: sh tests/dispatch-guard.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-LIVE-1 — a dispatch is refused when the role's server is positively dead
+#   MCP-LIVE-3 — liveness is decided by probing the pids in the supervisor log
+#   MCP-LIVE-4 — an unreadable or absent log never causes a refusal
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

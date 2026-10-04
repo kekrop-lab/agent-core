@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 # QA — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -28,7 +28,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 * Run all tests: `<command>` — run one: `<command>`
 * Test source roots / naming convention: `<...>`
 
-## The execution oracle (SKILL "Tests", E2E)
+## The execution oracle (qa/SKILL.md#tests, E2E)
 
 The mechanical check that decides "the system actually works", beyond assertions inside tests.
 
@@ -43,7 +43,7 @@ The mechanical check that decides "the system actually works", beyond assertions
 * Fixtures / teardown contract: `<...>`
 * `<Anything that must NOT be mocked at this level.>`
 
-## Bug reporting mechanics (SKILL "Findings")
+## Bug reporting mechanics (qa/SKILL.md#findings)
 
 * Findings are **inline threads** on the Task's MR, created via the `mr_thread_create` MCP tool — it
   positions the note and verifies its type comes back `DiffNote` itself; a role never composes the
@@ -54,4 +54,4 @@ The mechanical check that decides "the system actually works", beyond assertions
   actually emits>`.
 * One bug = one thread **+ a committed red test** wherever the bug is encodable as one. Never park a
   failing test as disabled/skipped.
-* Sign-off: `qa::passed` on the **MR** (`.claude/workflow.md` §6).
+* Sign-off: `qa::passed` on the **MR** (`.claude/workflow.md#merge-gate`).

@@ -7,7 +7,7 @@ human reader, an adoption entry is written to be read equally by a human and by 
 one fixed shape, no inference required to tell "must act" from "safe to skip".
 
 **Not vendored — read this directly from this repository's own tree.** Nothing under `adoption/` is
-copied into a consumer's `.claude/`; see `docs/reference.md`, "The layer seam", for what that means and
+copied into a consumer's `.claude/`; see fact `VEN-SEAM-12` for what that means and
 why it holds by construction rather than by convention.
 
 ## File naming

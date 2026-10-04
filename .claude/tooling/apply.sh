@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.
@@ -14,8 +14,11 @@
 # problem and no logic fork between the two entry points.
 #
 # What this script does, in order:
-#   1. Resolves the layer set: --layers if given, otherwise the `# layers:`
-#      line of the target's existing .claude/instructions.yml (so a re-sync
+#   1. Resolves the layer set: --layers if given, otherwise AGENT_CORE_LAYERS
+#      from the environment. Either set is refused, before anything is written,
+#      when malformed (charset, empty entries, glob characters) or naming a
+#      layer this tag does not ship; the environment set is also refused when
+#      it drops a layer the manifest already carries. Otherwise the `# layers:` line of the target's existing .claude/instructions.yml (so a re-sync
 #      needs only --target and --tag; the first run must state --layers once).
 #   2. Switches the TARGET repo to branch `chore/agent-core-<tag>` (created off
 #      the current HEAD if absent).
@@ -48,7 +51,7 @@
 #      commit — an already-up-to-date target exits earlier, silently (see
 #      step 6 below).
 #   6. Prints, to stdout, the agent-core adoption notes (adoption/vX.Y.Z.md,
-#      never vendored — see docs/reference.md) covering the range just
+#      never vendored) covering the range just
 #      applied: every version strictly greater than the target's previous pin
 #      and up to and including this tag, oldest first, between the stable
 #      ADOPTION_NOTES_BEGIN_MARKER/ADOPTION_NOTES_END_MARKER delimiters
@@ -109,6 +112,8 @@
 #   --tag      The agent-core tag to vendor from, e.g. v1.3.0. Also names the
 #              branch: chore/agent-core-<tag>.
 #   --layers   Comma-separated layer list, e.g. "core,tooling,stack/java".
+#              When omitted, the AGENT_CORE_LAYERS environment variable (same
+#              syntax) is used instead; --layers wins when both are present.
 #              REQUIRED on a first run (no manifest yet); on a re-sync it is
 #              read from the target's .claude/instructions.yml `# layers:` line
 #              and may be omitted. Passing it explicitly on a re-sync is how a
@@ -124,8 +129,7 @@
 #
 # Classified vendoring-engine, Task #445 — the single vendoring entry point
 # every trampoline (CI button or `/sync-instructions`) calls; never named as
-# something a role invokes directly on its own. See
-# docs/decisions/tooling-execution-contexts.md.
+# something a role invokes directly on its own.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -179,6 +183,95 @@ fi
 MANIFEST="$TARGET/.claude/instructions.yml"
 
 # --- 1. Resolve the layer set --------------------------------------------
+# The AGENT_CORE_LAYERS route. A consumer's vendored sync-instructions.sh is the
+# OLD copy on the first sync to the release that learned `--layers`, so it
+# ignores the argument; but it still runs THIS script from the fresh clone of
+# the target tag, with its environment intact. Honouring the variable here lets
+# that first sync already adopt a layer. `--layers` given explicitly wins.
+# These checks mirror sync-instructions.sh's (EXPLICIT_LAYERS block + shipped-
+# layer check), kept in lockstep by hand rather than shared: that script must
+# validate BEFORE it clones, so it cannot source a helper from the clone, and a
+# helper in the consumer's vendored tree would be the same stale copy again.
+# Both run before the branch switch, so a refusal leaves the working copy as is.
+LAYERS_FROM_ENV=0
+if [ -z "$LAYERS" ] && [ -n "${AGENT_CORE_LAYERS:-}" ]; then
+  LAYERS="$AGENT_CORE_LAYERS"
+  LAYERS_FROM_ENV=1
+fi
+
+# ONE normalization + charset step for BOTH routes. The charset check is also
+# the glob guard: it refuses `*`, `?` and `[`, which would otherwise expand
+# against the working directory in the unquoted per-layer loops below.
+if [ -n "$LAYERS" ]; then
+  ENV_LAYERS="$(printf '%s' "$LAYERS" | tr -d '[:space:]')"
+  if [ -n "$ENV_LAYERS" ]; then
+    case "$ENV_LAYERS" in
+      *[!A-Za-z0-9_/.,-]*|,*|*,|*,,*)
+        echo "ERROR: invalid layer set '$ENV_LAYERS' — expected comma-separated layer names" \
+          "such as core,tooling,stack/java (no empty entries)" >&2
+        exit 1 ;;
+    esac
+  fi
+  LAYERS="$ENV_LAYERS"
+  # A blank variable is "not given", as before.
+  [ -n "$LAYERS" ] || LAYERS_FROM_ENV=0
+fi
+
+# The dropped-layer refusal applies to the AGENT_CORE_LAYERS route only: an
+# explicit --layers may drop a layer by its documented contract.
+if [ "$LAYERS_FROM_ENV" = 1 ]; then
+  CURRENT_LAYERS=""
+  if [ -f "$MANIFEST" ]; then
+    CURRENT_LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '[:space:]')"
+  fi
+  DROPPED_LAYERS=""
+  for existing_layer in $(printf '%s' "$CURRENT_LAYERS" | tr ',' ' '); do
+    case ",$ENV_LAYERS," in
+      *",$existing_layer,"*) ;;
+      *) DROPPED_LAYERS="${DROPPED_LAYERS:+$DROPPED_LAYERS,}$existing_layer" ;;
+    esac
+  done
+  if [ -n "$DROPPED_LAYERS" ]; then
+    echo "ERROR: the requested layer set '$ENV_LAYERS' drops layer(s) this repository already" \
+      "vendors: $DROPPED_LAYERS. --layers / AGENT_CORE_LAYERS is the FULL set; it may add layers," \
+      "never remove them. Current set: $CURRENT_LAYERS. Nothing was changed." >&2
+    exit 1
+  fi
+fi
+
+# The unknown-layer check applies to BOTH routes: a typo there was otherwise
+# caught only by bootstrap.sh, after the working copy was already switched to
+# the bump branch.
+if [ -n "$LAYERS" ]; then
+  # Same layer discovery as sync-instructions.sh's discover_layers(): core and
+  # tooling, stack/<name>, and any other top-level directory that is not
+  # authoring content.
+  SHIPPED_LAYERS="$(
+    printf 'core\ntooling\n'
+    for entry in "$SOURCE_REPO"/stack/*/; do
+      [ -d "$entry" ] && printf 'stack/%s\n' "$(basename "$entry")"
+    done
+    for entry in "$SOURCE_REPO"/*/; do
+      [ -d "$entry" ] || continue
+      base="$(basename "$entry")"
+      case "$base" in
+        core|tooling|stack|.claude|adoption|docs|scripts|tests) continue ;;
+      esac
+      printf '%s\n' "$base"
+    done
+  )"
+  for requested_layer in $(printf '%s' "$ENV_LAYERS" | tr ',' ' '); do
+    if ! printf '%s\n' "$SHIPPED_LAYERS" | grep -qxF "$requested_layer"; then
+      echo "ERROR: layer '$requested_layer' does not exist at $TAG — nothing was changed." >&2
+      echo "       Layers shipped at $TAG: $(printf '%s\n' "$SHIPPED_LAYERS" | grep -v '^$' | tr '\n' ' ')" >&2
+      exit 1
+    fi
+  done
+  if [ "$LAYERS_FROM_ENV" = 1 ]; then
+    echo "Layer set from AGENT_CORE_LAYERS: $LAYERS (the manifest's current set is ${CURRENT_LAYERS:-unrecorded})"
+  fi
+fi
+
 if [ -z "$LAYERS" ]; then
   if [ -f "$MANIFEST" ]; then
     LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"

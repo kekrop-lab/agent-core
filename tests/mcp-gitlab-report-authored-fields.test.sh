@@ -1,4 +1,7 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-MINE-3 - only the declared authored sub-fields are taken from the caller (case 2)
+#   REP-MINE-9 - code.tests_added is required at finalize and survives as the authored sub-field
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Issue #606 / Task #607: report-schema.cjs's declared
 # `AUTHORED_SUBFIELDS` list (the caller-authored sub-fields report_finalize

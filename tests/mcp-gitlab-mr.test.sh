@@ -84,6 +84,13 @@
 # Usage: sh tests/mcp-gitlab-mr.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-MR-19 — mr_label_verify handler refuses any action but "add" before any network call
+#   MCP-MR-1 — mr_discussions counts threads
+#   MCP-MR-3 — an anchored thread must come back as a DiffNote
+#   MCP-MR-4 — English-only, no closing keyword, no NUL in MR text
+#   MCP-MR-5 — mr_update verifies every changed field with one re-fetch
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -97,7 +104,7 @@ REPO_ROOT="$SCRIPT_DIR/.."
 MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab"
 TOOLS_DIR="$MCP_DIR/tools"
 
-for f in mr-create.cjs mr-update.cjs mr-thread-create.cjs mr-thread-reply.cjs mr-thread-resolve.cjs mr-get.cjs mr-list.cjs mr-discussions.cjs; do
+for f in mr-create.cjs mr-label-verify.cjs mr-update.cjs mr-thread-create.cjs mr-thread-reply.cjs mr-thread-resolve.cjs mr-get.cjs mr-list.cjs mr-discussions.cjs; do
   [ -f "$TOOLS_DIR/$f" ] || { echo "ERROR: tool module not found at $TOOLS_DIR/$f" >&2; exit 1; }
 done
 [ -f "$TOOLS_DIR/lib/mr-support.cjs" ] || { echo "ERROR: shared lib not found at $TOOLS_DIR/lib/mr-support.cjs" >&2; exit 1; }
@@ -132,6 +139,7 @@ const mrThreadResolve = require(path.join(toolsDir, 'mr-thread-resolve.cjs'));
 const mrGet = require(path.join(toolsDir, 'mr-get.cjs'));
 const mrList = require(path.join(toolsDir, 'mr-list.cjs'));
 const mrDiscussions = require(path.join(toolsDir, 'mr-discussions.cjs'));
+const mrLabelVerify = require(path.join(toolsDir, 'mr-label-verify.cjs'));
 const closingKeywords = require(path.join(toolsDir, 'lib', 'closing-keywords.cjs'));
 
 const secretsDir = path.join(workDir, 'secrets');
@@ -160,7 +168,7 @@ function assertTrue(label, cond, detail) {
 const PROJECT_ID = 1;
 // An MR iid on which the stub deliberately drops a requested position and
 // returns a plain (type:null) note anyway — modelling the exact known
-// failure mode docs/gitlab-field-lessons.md documents ("glab api -f
+// failure mode of the retired shell recipe ("glab api -f
 // 'position[...]=...' ... silently posts a plain, unpositioned note"), the
 // one mr_thread_create exists to close.
 const DROP_ANCHOR_MR_IID = 999;
@@ -210,7 +218,11 @@ function makeDiscussion(body, position) {
   return { id, individual_note: !position, notes: [note] };
 }
 
+// Counts every request the stub sees, so a case can prove a refusal made no network call.
+let requestCount = 0;
+
 const server = http.createServer((req, res) => {
+  requestCount += 1;
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
@@ -642,6 +654,14 @@ async function main() {
   const updateNothingRes = await mrUpdate.handler(Object.assign({}, base, { mrIid }));
   assertTrue('update-refuses-nothing-to-update', updateNothingRes.isError === true, JSON.stringify(updateNothingRes));
   assertTrue('update-nothing-names-reason', /nothing to update/i.test(updateNothingRes.content[0].text), updateNothingRes.content[0].text);
+
+  // MCP-MR-19: mr_label_verify is add-only — the handler itself refuses any action other than "add"
+  // before any network call (the role narrowing in policy.cjs is a separate, earlier layer).
+  const requestsBeforeLabelRemove = requestCount;
+  const labelRemoveRes = await mrLabelVerify.handler(Object.assign({}, base, { mrIid, action: 'remove', label: 'review::approved' }));
+  assertTrue('label-verify-refuses-remove', labelRemoveRes.isError === true, JSON.stringify(labelRemoveRes));
+  assertTrue('label-verify-remove-says-add-only', /may only ADD/.test(labelRemoveRes.content[0].text), labelRemoveRes.content[0].text);
+  assertTrue('label-verify-remove-no-network', requestCount === requestsBeforeLabelRemove, 'a refused remove still reached the stub: ' + (requestCount - requestsBeforeLabelRemove) + ' request(s)');
 
   const beforeNulTitleUpdate = mrs.get(mrIid).title;
   const updateNulRes = await mrUpdate.handler(Object.assign({}, base, { mrIid, title: 'Bad' + NUL + 'title' }));

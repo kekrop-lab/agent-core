@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-adoption-outcome.cjs — the per-Task adoption-
  * entry classification `milestone-reconcile-adoption.sh` applies to every
@@ -74,8 +74,7 @@
  *
  * Classified agent-facing, Task #445 — pure logic sibling of
  * tooling/milestone-reconcile-adoption.sh, invoked only from it; never run
- * standalone with GitLab access. See
- * docs/decisions/tooling-execution-contexts.md.
+ * standalone with GitLab access.
  */
 
 'use strict';

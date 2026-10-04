@@ -1,4 +1,10 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-CLOSE-2 — the dispatch tools refuse a rework round beyond the cap
+#
+# Report facts checked here (docs/report/*.md):
+#   REP-DISP-17 - a rework round beyond the cap is refused, counted per loop and implementer role
+#   REP-DISP-18 - mergeOnly rounds are never counted; capOverride is server-built from a park answer
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #703: the dispatch tools refuse a rework round
 # beyond the project's rework cap, and the way past it is explicit and

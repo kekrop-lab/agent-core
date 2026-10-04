@@ -7,21 +7,23 @@ Opt-in layer `stack/docs`. A project that selects it keeps its docs as a graph o
 
 ```markdown
 ### R-INIT-3 — Initiative tie
-kind: req
-depends: R-INIT-1, R-CHAR-2
-assets: docs/assets/initiative.png, https://www.figma.com/file/abc/initiative
+- **kind:** req
+- **depends:** R-INIT-1, R-CHAR-2
+- **assets:** docs/assets/initiative.png, https://www.figma.com/file/abc/initiative
+
 Higher Dexterity acts first; on a tie the GM decides.
 ```
 
 * **Heading:** `### <ID> — <title>`: three `#`, a space, the ID, a space, an em dash (U+2014), a space, a non-empty title.
-* **Metadata:** the line directly after the heading is `kind:` (mandatory); the next line, if it starts with `depends:`, is the dependency list; the line after those, if it starts with `assets:`, is the asset list (#assets). Nothing else is metadata.
-* **Body:** everything after the metadata up to the next fact heading or the end of the file. Text after a fact's metadata always belongs to that fact's body; the real bound on it is the per-fact limit (#limits) together with the heading rule (#parser-rules rule 1).
-* **`kind: req`** — a behavioural requirement, counted by coverage (#test-coverage). **`kind: info`** — a descriptive or architectural fact, never counted.
+* **Metadata:** a bold-key list directly under the heading, so a rendered view shows it as its own list and not run into the body: the line directly after the heading is `- **kind:** <req|info>` (mandatory); the next line, if it is `- **depends:** <IDs>`, is the dependency list; the line after those, if it is `- **assets:** <entries>`, is the asset list (#assets). Nothing else is metadata. The old bare `kind:` / `depends:` / `assets:` lines are not accepted and are an error that names this shape.
+* **Separator:** exactly one blank line between the last metadata item and the body.
+* **Body:** everything after that blank line up to the next fact heading or the end of the file. Text after a fact's metadata always belongs to that fact's body; the real bound on it is the per-fact limit (#limits) together with the heading rule (#parser-rules rule 1).
+* **Kind `req`** — a behavioural requirement, counted by coverage (#test-coverage). **Kind `info`** — a descriptive or architectural fact, never counted.
 
 <!-- id: assets -->
 ### 1.1 Assets (design mockups)
 
-For a frontend, interfaces and their design are part of the requirements. A fact may list the mockups it is based on in an optional `assets:` line: a comma-separated list where each entry is either a **repo-root-relative file path** (an image or any other file, binary included) or an **external link** starting with `http://` or `https://`.
+For a frontend, interfaces and their design are part of the requirements. A fact may list the mockups it is based on in an optional `- **assets:**` item: a comma-separated list where each entry is either a **repo-root-relative file path** (an image or any other file, binary included) or an **external link** starting with `http://` or `https://`.
 
 * **A repo file is checked.** The entry must name an existing file, and the lock records its content hash (#lock-file). Changing the file, or adding, removing or replacing an entry, makes the fact stale like a changed dependency (#staleness), and its dependents and referencing tests follow the same table. `accept` re-records the hashes.
 * **An external link is only recorded.** It is kept in the fact and printed by `show`; it is never fetched, hashed or a source of staleness. **Honest limit:** a change made in an external tool (for example Figma) is not detected. A mockup whose changes must be caught belongs in the repository.
@@ -34,7 +36,7 @@ For a frontend, interfaces and their design are part of the requirements. A fact
 * **Grammar:** `[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-[0-9]+`. Examples: `R-INIT-3`, `ARCH-DB-12`.
 * **Unique across all governed files** (#project-config), not per file.
 * **Links are by ID only, never by file path**, so a fact can move to another file without anything else changing.
-* A `depends:` entry names an existing fact. A fact never depends on itself; the `depends:` graph has no cycles.
+* A `depends` entry names an existing fact. A fact never depends on itself; the `depends` graph has no cycles.
 
 <!-- id: parser-rules -->
 ## 3. Parser rules (normative)
@@ -43,9 +45,9 @@ The script reads each governed file line by line; line endings `\r\n` and `\n` a
 
 1. **Facts-only:** before the first fact heading only blank lines are allowed; any text there is an error. After it, everything up to the next fact heading belongs to the fact above (#fact-shape), so the file's content is bounded by the per-fact limit. **Any markdown ATX heading line (`#` to `######` followed by a space) that is not a valid fact heading is an error, anywhere in a docs file**, before or after the first fact; there is no fenced-code awareness, so a fact body must not contain a line starting with `#` and a space. A file starting with a byte-order mark is an error.
 2. **Heading lines:** every line that starts with `### ` is a fact heading and must match the #fact-shape grammar and the #ids-and-links ID grammar; a `### ` line that does not is an error. There is no fenced-code awareness: a `### ` line inside a code fence in a body is still a heading, so a body cannot contain one. The same holds for every other heading level (rule 1).
-3. **Metadata position:** the line directly after the heading must be `kind: <value>`; a blank line or any other text there is an error. If the next line starts with `depends:`, it is the dependency line; the line after that (or directly after `kind:` when there is no `depends:`) may start with `assets:`, the asset line. A `kind:`, `depends:` or `assets:` line out of that position inside the metadata zone (a repeat, `depends:` before `kind:`, `assets:` before `depends:`) is an error; one that appears once the body has started is ordinary body text.
-4. **Values:** `kind` must be exactly `req` or `info`. `depends` is a comma-separated list of IDs, whitespace around commas ignored; an empty value, an empty entry, a malformed ID or a duplicate ID is an error. An absent `depends:` line and no dependencies are the same thing. `assets` is a comma-separated list of entries (#assets): an empty value, an empty entry, a duplicate entry, an entry that is neither an `http://`/`https://` link nor a repo-root-relative file path (a backslash, an absolute or escaping path, a directory, another URL scheme), or a link containing whitespace is an error. An absent `assets:` line and no assets are the same thing.
-5. **Blank lines:** blank lines between facts, and between the metadata and the body, are allowed. The body is trimmed of leading and trailing blank lines; blank lines inside it are kept.
+3. **Metadata position:** the line directly after the heading must be the item `- **kind:** <value>`; a blank line or any other text there is an error. If the next line is the item `- **depends:** <IDs>`, it is the dependency item; the line after that (or directly after the kind item when there is no depends item) may be the item `- **assets:** <entries>`. A metadata item out of that position (a repeat, depends before kind, assets before depends) is an error. Exactly one blank line must follow the last item: no blank line, or more than one, is an error. The old bare `kind:` / `depends:` / `assets:` lines (no `- **` list marker) are an error whose message names the new shape. A line that looks like a metadata item once the body has started is ordinary body text.
+4. **Values:** `kind` must be exactly `req` or `info`. `depends` is a comma-separated list of IDs, whitespace around commas ignored; an empty value, an empty entry, a malformed ID or a duplicate ID is an error. An absent depends item and no dependencies are the same thing. `assets` is a comma-separated list of entries (#assets): an empty value, an empty entry, a duplicate entry, an entry that is neither an `http://`/`https://` link nor a repo-root-relative file path (a backslash, an absolute or escaping path, a directory, another URL scheme), or a link containing whitespace is an error. An absent assets item and no assets are the same thing.
+5. **Blank lines:** blank lines between facts are allowed; between the metadata list and the body exactly one is required (rule 3). The body is trimmed of trailing blank lines; blank lines inside it are kept.
 6. **Empty body** (nothing after trimming) is an error.
 7. **Counting:** the limits of #limits are measured on the trimmed body. *Lines* = its number of lines, blank interior lines included. *Characters* = its Unicode code points, with every line break counted as one character, regardless of CRLF or LF.
 
@@ -56,7 +58,7 @@ The script reads each governed file line by line; line endings `\r\n` and `\n` a
 
 A fact's **fingerprint** is the first 16 lowercase hex digits of the SHA-256 of the UTF-8 bytes of its *normalized body*: the trimmed body with every run of whitespace (spaces, tabs, line breaks) collapsed to one space, then stripped of leading and trailing whitespace, so an editor removing trailing spaces does not make a fact stale.
 
-Three things are deliberately outside it. The **title** is outside because a rename does not change what the fact says. The **`assets:` line** is outside because it is not the fact's text; the asset files' content hashes and the set of repo-file assets are compared to the lock directly (#staleness). The **`depends:` line** and **`kind:`** are outside because they are not the fact's content; the dependency set and the kind are instead compared to the lock directly (#staleness), so a changed dependency list or a changed kind cannot slip through unreviewed. A fact's **stamp** is what a dependent and a test reference record for it (#lock-file): its fingerprint when it has no repo-file asset, otherwise the first 16 hex digits of the SHA-256 of the UTF-8 text made of the fingerprint, then, for each repo-file asset in byte order of path, an LF (U+000A) followed by `<path> <hash>`, with no trailing line break. So a changed asset reaches dependents and test references like a changed body does, and a fact without assets has a stamp equal to its fingerprint. A `kind:` change makes the fact stale until accepted: it changes what coverage counts and what a merge-time check treats as a requirement, so it is reviewed like a body change, and the lock's kind is always current when `check` is green.
+Three things are deliberately outside it. The **title** is outside because a rename does not change what the fact says. The **assets item** is outside because it is not the fact's text; the asset files' content hashes and the set of repo-file assets are compared to the lock directly (#staleness). The **depends item** and the **kind item** are outside because they are not the fact's content; the dependency set and the kind are instead compared to the lock directly (#staleness), so a changed dependency list or a changed kind cannot slip through unreviewed. A fact's **stamp** is what a dependent and a test reference record for it (#lock-file): its fingerprint when it has no repo-file asset, otherwise the first 16 hex digits of the SHA-256 of the UTF-8 text made of the fingerprint, then, for each repo-file asset in byte order of path, an LF (U+000A) followed by `<path> <hash>`, with no trailing line break. So a changed asset reaches dependents and test references like a changed body does, and a fact without assets has a stamp equal to its fingerprint. A kind change makes the fact stale until accepted: it changes what coverage counts and what a merge-time check treats as a requirement, so it is reviewed like a body change, and the lock's kind is always current when `check` is green.
 
 <!-- id: lock-file -->
 ### 4.2 Lock file
@@ -139,7 +141,7 @@ Measured as in #parser-rules rule 7. Exceeding a limit is a `check` failure; the
 <!-- id: what-check-enforces -->
 ## 7. What `check` enforces
 
-`check` fails on any of: a parser violation (#parser-rules); a duplicate ID; a `depends:` entry naming no fact; a dependency cycle; a limit exceeded (#limits); anything stale or orphaned (#staleness); a repo-file asset that does not exist as a file (#assets); a malformed or missing lock (#lock-file); `req` coverage below the threshold (#test-coverage); an invalid or contradictory config (#project-config).
+`check` fails on any of: a parser violation (#parser-rules); a duplicate ID; a depends entry naming no fact; a dependency cycle; a limit exceeded (#limits); anything stale or orphaned (#staleness); a repo-file asset that does not exist as a file (#assets); a malformed or missing lock (#lock-file); `req` coverage below the threshold (#test-coverage); an invalid or contradictory config (#project-config).
 
 <!-- id: project-config -->
 ## 8. Project config: `.claude/docs-facts.json`
@@ -190,7 +192,7 @@ Project-owned, seeded once by bootstrap, never overwritten after. One JSON objec
 
 * `toc [<area>]` — an *area* is the first-level folder under a `docsPaths` root, as a scope in #consistency-check (files directly in a root form an area named after the root). Output: `AREA <name> (<files> file(s), <facts> fact(s))`, then per file `  FILE <path>`, then per fact `    <ID> — <title>`. Past `search.maxTocLines` lines it stops and the last line reads `TOC truncated: <shown> of <total> lines shown; narrow with "toc <area>"; areas cut: <names>`.
 * `find <words...>` — an empty or whitespace-only word is a usage error (exit 2); a fact matches when every word occurs, case-insensitively, in its title or its body. Facts with at least one word in the title come first, then the rest, each group in ID order. Output: a header `FIND "<words>": <n> match(es), <k> shown`, then `<ID> — <title> (<file>:<line>)` per fact, at most `search.maxResults`, then `... <m> more result(s); add words to narrow` when cut.
-* `show <ID> [--deps N]` — prints `FACT <ID> — <title> (<file>:<line>)`, `kind:`, `depends:`, `assets:` (the entries as recorded, links included; each line only when the fact has any) and the body. With `--deps N` (default 0, at most `search.maxDepth`) it then prints each dependency to depth N once, breadth first, in ID order within a level, in the same shape headed `DEPENDENCY (depth <d>)`, at most `search.maxResults` of them (then a `more dependenc(ies) not shown` line). It ends with `DEPENDENTS (direct): <IDs>` (IDs only, at most `search.maxResults`, then `... (<m> more)`), or `none`.
+* `show <ID> [--deps N]` — prints `FACT <ID> — <title> (<file>:<line>)`, the metadata items `- **kind:**`, `- **depends:**`, `- **assets:**` (the entries as recorded, links included; depends and assets only when the fact has any), a blank line and the body. With `--deps N` (default 0, at most `search.maxDepth`) it then prints each dependency to depth N once, breadth first, in ID order within a level, in the same shape headed `DEPENDENCY (depth <d>)`, at most `search.maxResults` of them (then a `more dependenc(ies) not shown` line). It ends with `DEPENDENTS (direct): <IDs>` (IDs only, at most `search.maxResults`, then `... (<m> more)`), or `none`.
 
 <!-- id: working-loop -->
 ## 10. Working loop
@@ -285,7 +287,7 @@ Applies only to a project that selected the layer. The documentation is the syst
 <!-- id: rules-by-task-kind -->
 ### 15.1 Rules by Task kind
 
-* **`kind::feature`**: doc-first in the SAME Task and branch. Route: Tech-Writer (changes or adds the facts) -> Coder (implements) -> Reviewer. The Architect records the requirement, clarified answers included, in the Task description (never as a fact); the Tech-Writer turns it into `kind: req` facts in the Task's first stage. No human approves the facts inside the run: a wrong fact is found by the user in use and returns as a requirement change (#requirement-change).
+* **`kind::feature`**: doc-first in the SAME Task and branch. Route: Tech-Writer (changes or adds the facts) -> Coder (implements) -> Reviewer. The Architect records the requirement, clarified answers included, in the Task description (never as a fact); the Tech-Writer turns it into `req` facts in the Task's first stage. No human approves the facts inside the run: a wrong fact is found by the user in use and returns as a requirement change (#requirement-change).
 * **`kind::bug`**: no Tech-Writer stage. At least one new test references the fact the bug violates. If no fact covers the behaviour, the bug revealed a missing requirement: the Tech-Writer adds the fact in the same Task (route Tech-Writer -> Coder -> Reviewer, as for a feature) and the new test references it.
 * **`kind::chore`**: no doc requirement (no behaviour change, by definition). A chore still may not change a fact file except in a commit the Tech-Writer authored (#who-edits-what, #merge-gate-checks check 3).
 
@@ -320,7 +322,7 @@ The Reviewer verifies the code against the facts of the Task (the facts the MR a
 * **Code change:** a changed path that is neither a fact file, nor the lock file, nor under `translationPath`. Tests count as code.
 * **MR commits:** the non-merge commits reachable from the MR head and not from the target branch's current tip, oldest first. A commit "touches" a path when it differs from its first parent there.
 * **Inputs:** the MR diff (base..head), the MR commits, `.claude/docs-facts.json` at head, and the lock file (`lockPath`) at the MR's base and at head. An absent lock at base is an empty lock. The lock records each fact's `kind` (#lock-file), its fingerprint, its repo-file asset hashes and the test references. **The lock at base and at head is read for every MR, whatever its branch kind**, because it names the asset files, which decide what is a fact file (checks 1-3). An absent head lock is an empty lock and is an error only for a check that needs it (4 and 5); a malformed lock at either end refuses the MR as an inputs failure, declared non-task branches included.
-* **Added or changed `req` fact:** an ID that is `kind: req` in the head lock and either absent from the base lock, or present there with a different fingerprint, another `kind`, or different `assets` (an asset hash changed, or an asset added, removed or replaced). External links are not recorded in the lock, so changing one is not a change.
+* **Added or changed `req` fact:** an ID that is kind `req` in the head lock and either absent from the base lock, or present there with a different fingerprint, another `kind`, or different `assets` (an asset hash changed, or an asset added, removed or replaced). External links are not recorded in the lock, so changing one is not a change.
 
 **Checks.** Each refusal names its rule and the offending commit, file or fact ID.
 

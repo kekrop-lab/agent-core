@@ -205,6 +205,19 @@
 # Usage: sh tests/mcp-gitlab-work-items.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-CONF-9 — usesMilestones refusal
+#   MCP-WI-1 — work items created and read through GraphQL
+#   MCP-WI-2 — children come from the hierarchy widget
+#   MCP-WI-3 — state is compared in the GraphQL OPEN/CLOSED vocabulary
+#   MCP-WI-4 — labels are added or removed individually
+#   MCP-WI-7 — work_item_update keeps relates_to links in step with dependsOn
+#   MCP-WI-8 — assigning a parent that is still a dependency is refused
+#   MCP-WI-9 — a GitLab-side parent refusal reports what was already written
+#   MCP-WI-10 — work_item_create links its dependencies after the item exists
+#   MCP-WI-11 — work_item_links lists links and reports divergence
+#   MCP-WI-12 — work_item_link_remove removes one relates_to link
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # closing-keyword guard — the mechanical pre-merge check behind
 # core/workflow.md §6: a closing keyword ("Closes
@@ -236,7 +236,7 @@
 # slash-command / manual pre-merge check (the architect.pat/agent.pat
 # fallback above), for the description channel this project's CI job
 # cannot cover. Neither path alone is the whole story; do not flatten this
-# to ci-only. See docs/decisions/tooling-execution-contexts.md.
+# to ci-only.
 # ---------------------------------------------------------------------------
 set -eu
 

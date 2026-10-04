@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * bounded-log.cjs — the one size-bounded, rotating append-only log writer
  * both diagnostic surfaces this Task adds (`supervisor.cjs`'s captured
@@ -35,12 +35,9 @@
  * active file receives the incoming line. This keeps the ACTIVE file's own
  * size bounded by `maxBytes` at every write, and the TOTAL across all
  * `maxFiles` files bounded by `maxBytes * maxFiles` — a fixed, computable
- * ceiling, never an unbounded "write and hope" accumulation. See
- * `docs/mcp-gitlab.md`'s own "Diagnostics" section for the actual numbers
- * this project runs with (DEFAULT_MAX_BYTES_PER_FILE / DEFAULT_MAX_FILES
- * below, recorded in prose there per Task #498's own requirement — "record
- * the cap ... in the project's own docs rather than leaving it implicit in
- * code").
+ * ceiling, never an unbounded "write and hope" accumulation. The numbers
+ * this project runs with are DEFAULT_MAX_BYTES_PER_FILE / DEFAULT_MAX_FILES
+ * below.
  *
  * A single incoming line LARGER than `maxBytes` on its own is truncated
  * (with a `...[truncated]` marker) rather than written whole and blowing
@@ -56,8 +53,8 @@ const path = require('path');
 
 // 256 KiB per file, 5 files kept (the active one plus 4 rotated backups) —
 // a 1.25 MiB ceiling per log stream. Two streams per role (the supervisor's
-// captured-stderr log and the server's own call journal), documented
-// together with the resulting worst-case total in docs/mcp-gitlab.md.
+// captured-stderr log and the server's own call journal), so the
+// worst-case total is 2.5 MiB per role.
 const DEFAULT_MAX_BYTES_PER_FILE = 256 * 1024;
 const DEFAULT_MAX_FILES = 5;
 

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-15 - report_patch_dispatch sweeps the report on every close
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #612 (Issue #611): `report_patch_dispatch`'s
 # close-time token-split sweep (`tools/lib/token-split-resolve.cjs`'s Step

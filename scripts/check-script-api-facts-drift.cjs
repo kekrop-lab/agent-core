@@ -2,10 +2,10 @@
 /*
  * scripts/check-script-api-facts-drift.cjs — Task #439: a mechanical check
  * that every script reaching the GitLab API on its own (never through the
- * MCP server, `docs/mcp-gitlab.md`) is DECLARED, in `docs/script-api.md`'s
- * own `script-api-facts` fenced block, and that the declaration has not
- * drifted from what the file itself now says. Modeled directly on
- * `scripts/check-ci-params-drift.cjs` (the `ci-job-facts` block, DECLARED
+ * MCP server, MCP-REG-1 and MCP-ID-8) is DECLARED, in the script-api registry
+ * `scripts/registry/script-api-facts.json` (rule: TOOL-SAPI-1), and that the
+ * declaration has not drifted from what the file itself now says. Modeled directly on
+ * `scripts/check-ci-params-drift.cjs` (the `ci-job-facts` registry, DECLARED
  * FIELDS ONLY, no prose fallback) and `scripts/check-tests-wired.cjs` (a
  * plain SET COMPARISON between what the tree actually contains and what is
  * declared) — this file repeats that shape, it does not invent a new one.
@@ -23,10 +23,8 @@
  * point").
  *
  * THE DECLARATION MODEL: FIELDS, NEVER PROSE — NO FALLBACK, mirroring
- * check-ci-params-drift.cjs exactly. `docs/script-api.md` carries
- * exactly one fenced block, opened with the literal fence line
- * ```script-api-facts
- * and closed with a bare ``` — containing a JSON array, one object per
+ * check-ci-params-drift.cjs exactly. The registry
+ * `scripts/registry/script-api-facts.json` is one JSON array, one object per
  * API-reaching script, with exactly these keys:
  *   script            - the file's own repo-relative path, e.g.
  *                        "tooling/merge-gate-legs.sh" (string)
@@ -46,8 +44,7 @@
  *                        directory placement itself is the declaration
  *                        (`scripts/` is this repository's own, never-
  *                        vendored release/CI-publish tier — see
- *                        `docs/decisions/tooling-execution-contexts.md`,
- *                        "Already correctly separated") — nothing to
+ *                        TOOL-SAPI-3 and TOOL-CTX-7) — nothing to
  *                        cross-check against a marker there, because none
  *                        exists by design.
  *   endpoints         - array of strings, one GitLab endpoint per element,
@@ -98,7 +95,7 @@
  * check prove the declaration has not diverged from the headers"). For every
  * declared "tooling/*.sh"/"tooling/*.cjs" entry this script re-greps that
  * file's own header for the identical, deliberately narrow pattern
- * `docs/decisions/tooling-execution-contexts.md` already documents and
+ * TOOL-CTX-1..3 already document and
  * verified (`Classified (human-only|agent-facing|ci-only|hybrid|
  * vendoring-engine|architect-only)`) and fails the run the instant the live marker and the
  * declared `executionContext` disagree — the header is authoritative, this
@@ -250,14 +247,14 @@
  *     records, never re-litigates);
  *   - anything about `tooling/hooks/**`, `tooling/mcp-gitlab/**` or
  *     `tooling/commands/**` — already correctly separated by directory
- *     (`docs/decisions/tooling-execution-contexts.md`), and about any
+ *     (TOOL-CTX-1..3, TOOL-SAPI-9), and about any
  *     `tooling/*.sh`/`tooling/*.cjs` or `scripts/*.sh`/`scripts/*.cjs` file
  *     that never trips the SCOPE signal above (a pure local-logic tool never
  *     needs a row here at all).
  *
  * Usage:
  *   node scripts/check-script-api-facts-drift.cjs
- *     [--script-api <path>]  default: docs/script-api.md under cwd
+ *     [--registry <path>]    default: scripts/registry/script-api-facts.json under cwd
  *     [--repo-root <path>]       default: cwd
  *   Run from the repository root with no flags for the real check the
  *   check-script-api-facts-drift CI job runs. The flags exist so
@@ -267,8 +264,8 @@
  * Exit: 0 and a single OK line when the sweep and the declaration agree
  * exactly (plus one informational NOTE line per "no-tool-yet" row, so that
  * set is enumerable straight from a clean run's own output); one FOUND: line
- * per finding otherwise, and exit 1; a malformed/absent/duplicated fenced
- * block is a fatal, loud refusal, exit 2, same posture as
+ * per finding otherwise, and exit 1; a missing, invalid-JSON or non-array
+ * registry is a fatal, loud refusal, exit 2, same posture as
  * check-ci-params-drift.cjs.
  */
 
@@ -720,51 +717,20 @@ function detectApiReaching(fileTexts, repoRoot) {
 }
 
 /* ---------------------------------------------------------------------- *
- * script-api.md extraction — the "script-api-facts" fenced block
- * ONLY, same fence-parsing shape as check-ci-params-drift.cjs's own
- * parseManifest().
+ * Registry extraction — scripts/registry/script-api-facts.json is a plain
+ * JSON array (TOOL-SAPI-1); anything else is fatal, never read as "no
+ * declarations".
  * ---------------------------------------------------------------------- */
 
-const FENCE_OPEN = '```script-api-facts';
-const FENCE_CLOSE = '```';
-
-function normalizeNewlines(text) {
-  return text.replace(/\r\n/g, '\n');
-}
-
-function parseManifest(rawText) {
-  const text = normalizeNewlines(rawText);
-  const lines = text.split('\n');
-  const openIdx = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_OPEN) openIdx.push(i);
-  }
-  if (openIdx.length === 0) {
-    return { ok: false, fatal: `no ${FENCE_OPEN} block found in script-api.md` };
-  }
-  if (openIdx.length > 1) {
-    return { ok: false, fatal: `${openIdx.length} ${FENCE_OPEN} blocks found — exactly one is required` };
-  }
-  const start = openIdx[0] + 1;
-  let end = -1;
-  for (let i = start; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_CLOSE) {
-      end = i;
-      break;
-    }
-  }
-  if (end === -1) {
-    return { ok: false, fatal: `${FENCE_OPEN} block is never closed with a bare ${FENCE_CLOSE}` };
-  }
-  const jsonText = lines.slice(start, end).join('\n');
+function parseRegistry(rawText) {
   let data;
   try {
-    data = JSON.parse(jsonText);
+    data = JSON.parse(rawText);
   } catch (e) {
-    return { ok: false, fatal: `script-api-facts block is not valid JSON: ${e.message}` };
+    return { ok: false, fatal: `script-api-facts registry is not valid JSON: ${e.message}` };
   }
   if (!Array.isArray(data)) {
-    return { ok: false, fatal: 'script-api-facts block must be a JSON array' };
+    return { ok: false, fatal: 'script-api-facts registry must be a JSON array' };
   }
   return { ok: true, entries: data };
 }
@@ -943,12 +909,12 @@ function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage();
 
-  let scriptApiPath = path.join(process.cwd(), 'docs', 'script-api.md');
+  let registryPath = path.join(process.cwd(), 'scripts', 'registry', 'script-api-facts.json');
   let repoRoot = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--script-api') {
-      scriptApiPath = argv[++i];
+    if (argv[i] === '--registry') {
+      registryPath = argv[++i];
     } else if (argv[i] === '--repo-root') {
       repoRoot = argv[++i];
     } else {
@@ -957,12 +923,12 @@ function main() {
     }
   }
 
-  if (!fs.existsSync(scriptApiPath)) {
-    process.stderr.write(`ERROR: script-api.md not found at ${scriptApiPath}\n`);
+  if (!fs.existsSync(registryPath)) {
+    process.stderr.write(`ERROR: script-api-facts registry not found at ${registryPath}\n`);
     process.exit(2);
   }
 
-  const manifest = parseManifest(fs.readFileSync(scriptApiPath, 'utf8'));
+  const manifest = parseRegistry(fs.readFileSync(registryPath, 'utf8'));
   if (!manifest.ok) {
     process.stderr.write(`ERROR: ${manifest.fatal}\n`);
     process.exit(2);
@@ -1022,14 +988,12 @@ module.exports = {
   detectApiReaching,
   walkRequireGraph,
   classifyRequireArg,
-  parseManifest,
+  parseRegistry,
   validateEntry,
   endpointMissing,
   liveClassifiedBucket,
   compare,
   API_SIGNAL_RE,
-  FENCE_OPEN,
-  FENCE_CLOSE,
   MARKER_CONTEXTS,
   SCRIPTS_DIR_CONTEXT,
   REASON_KINDS,

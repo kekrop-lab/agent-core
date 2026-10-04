@@ -255,7 +255,7 @@ if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-# This exact line is a DECLARED FACT: docs/ci-facts.md's ci-job-facts
-# block declares it verbatim as this job's successSignature (see
+# This exact line is a DECLARED FACT: the ci-job-facts registry
+# (scripts/registry/ci-job-facts.json) declares it verbatim as this job's successSignature (see
 # scripts/check-ci-params-drift.cjs).
 echo "OK: after-command-hints.cjs hands the push-now hint after a successful commit, the own-branch hint after a successful checkout or switch, the placeholder-branch recipe once per worktree per session after a git command in a linked worktree on a worktree-agent branch, hands the push credential hint (a pre-existing credential helper, a prefix assignment that does not expand, how to tell them apart) after a failed git push saying Access denied, whether the failure arrives as PostToolUseFailure or as a PostToolUse with a non-zero exit code, direct, env/assignment-prefixed, sh -c-wrapped and chained alike, hands the stop-and-report hint after any failed git commit or push, stays silent on a successful push (even one whose output mentions Access denied), on a failure with no exit information, on a failed command that is not a commit or push, and on another tool, hands the shell-trap hints (Out-File -Encoding utf8 BOM, curl piped into python reading sys.stdin, python -c in double quotes with a backtick, whole-string cp1251-to-utf-8 round-trip) on both the Bash and PowerShell tools while staying silent on their near-misses, and fails open on unparsable input"

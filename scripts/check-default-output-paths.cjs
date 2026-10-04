@@ -811,7 +811,7 @@ const KNOWN_EXEMPTIONS = [
     file: 'tooling/inventory-report-gaps.cjs',
     constant: 'DEFAULT_OUT_FILE',
     reason:
-      'Committed artifact referenced by name from docs/ (dispatch-windows-token-split-repair-run.md, group-unrepairable-reports-deletion-run.md), refreshed in place by design (Task #534).',
+      'Committed artifact of the one-off repair runs (Task #581), refreshed in place by design (Task #534).',
   },
   {
     file: 'tooling/inventory-report-gaps.cjs',

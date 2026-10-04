@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-CLOSE-5 - the close removes handoff::done together with the terminal status label in one request
 # ---------------------------------------------------------------------------
 # Oracle for item-close.cjs's own HANDOFF::DONE SWEEP, now documented as the
 # TERMINAL ACCEPTANCE of a Task's last handoff (agent-core Task #559): "the

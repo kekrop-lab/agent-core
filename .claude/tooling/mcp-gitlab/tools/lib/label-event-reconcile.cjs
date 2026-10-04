@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/label-event-reconcile.cjs — the ONE shared reconciliation
  * primitive against a Task's `resource_label_events` feed (agent-core Task
@@ -78,8 +78,7 @@
  *   - `report_append_dispatch`'s own auto-close, for an additional round of
  *     the SAME stage (`round-boundary.cjs`'s own
  *     `autoCloseOpenWindowsForNewRound`, the one case a status transition
- *     itself cannot cover — see `docs/task-report.md`'s "A round's boundaries
- *     are its status transitions" for why this path exists at all). Reaches
+ *     itself cannot cover: a round's boundaries are its status transitions). Reaches
  *     the identical shape: a window closes with a real `ended`, no
  *     `handoff_accept` call anywhere in between.
  *   - `report_finalize`'s own open-window sweep does NOT need this
@@ -164,8 +163,7 @@
  * this ordering backwards (fetch after the label already exists, or compare
  * against a clock instead) and every first-ever signal becomes
  * indistinguishable from "a prior signal already billed this window" (rounds
- * 2/3's own history — see `docs/decisions/task-close.md`'s "Task #610"
- * sections), silently corrupting EVERY window, not merely the one each
+ * 2/3's own history), silently corrupting EVERY window, not merely the one each
  * rework round existed to fix.
  *
  * WHY ROUND 3's OWN ANSWER (a TIMESTAMP boundary, comparing the caller's own

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-create.cjs — `work_item_create` (#252). Nothing gets
  * created half-formed: every required field is required at the INPUT layer
@@ -129,8 +129,7 @@
  *     mcp-gitlab ships as generic, portable `tooling/` to consumers (see
  *     `tools/lib/closing-keywords.cjs`'s own header for that vendoring
  *     shape), some of which use `module::*` routinely. A project with no
- *     modules says so in its own config (`"noModules": true`,
- *     docs/mcp-gitlab.md) and `label_create` refuses a `module::*` name
+ *     modules says so in its own config (`"noModules": true`) and `label_create` refuses a `module::*` name
  *     there. This tool cannot check it: it only ATTACHES labels that
  *     already exist, never creates one, so the refusal at creation is the
  *     one place the declaration bites. Whether a given item should carry a

@@ -1,10 +1,14 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/script-api.md): TOOL-SAPI-1 (findings, fatal registry refusals), TOOL-SAPI-3
+# (marker cross-check, scripts-directory sentinel), TOOL-SAPI-4 (endpoint presence, SEE_OWN_HEADER),
+# TOOL-SAPI-5 (reasonKind and trackedBy), TOOL-SAPI-6 (the sweep signal and its scope), TOOL-SAPI-7 (the require walk).
+# ---------------------------------------------------------------------------
 # Table-driven oracle for scripts/check-script-api-facts-drift.cjs (#439) —
 # same shape as tests/check-ci-params-drift.test.sh: every case drives the
-# REAL script end-to-end via --script-api/--repo-root, against synthetic
+# REAL script end-to-end via --registry/--repo-root, against synthetic
 # fixtures built fresh per case under a scratch WORK_DIR — never this
-# repository's own real tooling/, scripts/ or docs/script-api.md (the
+# repository's own real tooling/, scripts/ or scripts/registry/script-api-facts.json (the
 # check-script-api-facts-drift CI job is the one that runs the real script
 # against the real tree).
 #
@@ -64,13 +68,13 @@ FAIL [$AC_LABEL]: expected output to contain [$AC_NEEDLE]
 }
 
 # run_checker <case-dir>
-# Runs the real script against <case-dir>/script-api.md, with
+# Runs the real script against <case-dir>/script-api-facts.json, with
 # --repo-root <case-dir>. Sets RUN_RC and RUN_OUT (combined stdout+stderr).
 run_checker() {
   RC_DIR="$1"
   RUN_RC=0
   RUN_OUT="$(node "$SCRIPT" \
-    --script-api "$RC_DIR/script-api.md" \
+    --registry "$RC_DIR/script-api-facts.json" \
     --repo-root "$RC_DIR" 2>&1)" || RUN_RC=$?
 }
 
@@ -97,8 +101,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "// no Classified marker here on purpose -- scripts/ is never marked by #445"
   echo "const url = 'https://example.invalid/api/v4/projects/1/releases';"
 } > "$CASE_DIR/scripts/publish.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -119,7 +122,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": 429
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "clean_pass: exit code" "0" "$RUN_RC"
@@ -139,10 +141,8 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "human-only"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/orphan.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 []
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "undeclared_candidate: exit code" "1" "$RUN_RC"
@@ -159,8 +159,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "nothing GitLab-shaped here any more"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -172,7 +171,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "stale_entry: exit code" "1" "$RUN_RC"
@@ -184,8 +182,7 @@ assert_contains "stale_entry: FOUND line" "$RUN_OUT" "stale_entry	tooling/sample
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/missing_file"
 mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/ghost.sh",
@@ -197,7 +194,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "missing_file: exit code" "1" "$RUN_RC"
@@ -214,8 +210,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "human-only"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -227,7 +222,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "context_mismatch: exit code" "1" "$RUN_RC"
@@ -244,8 +238,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo '# no marker at all'
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -257,7 +250,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "context_marker_missing: exit code" "1" "$RUN_RC"
@@ -274,8 +266,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT/labels"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -287,7 +278,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "endpoint_not_found: exit code" "1" "$RUN_RC"
@@ -306,8 +296,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "const CONTRACT_POINTS = [];"
   echo "https.request('https://x/api/v4/projects/1');"
 } > "$CASE_DIR/scripts/probe.cjs"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "scripts/probe.cjs",
@@ -319,7 +308,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "see_own_header_pass: exit code" "0" "$RUN_RC"
@@ -331,8 +319,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "// Classified agent-facing, Task #1 -- fixture marker."
   echo "https.request('https://x/api/v4/projects/1');"
 } > "$CASE_DIR/scripts/probe.cjs"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "scripts/probe.cjs",
@@ -344,7 +331,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "see_own_header_fail: exit code" "1" "$RUN_RC"
@@ -361,8 +347,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -374,7 +359,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "malformed_entry: exit code" "1" "$RUN_RC"
@@ -390,8 +374,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   marker_line "agent-facing"
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/tooling/sample.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/sample.sh",
@@ -412,7 +395,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "duplicate_entry: exit code" "1" "$RUN_RC"
@@ -428,8 +410,7 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo '#!/bin/sh'
   echo 'echo "$HOST/api/v4/projects/$PROJECT"'
 } > "$CASE_DIR/scripts/publish.sh"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "scripts/publish.sh",
@@ -441,23 +422,39 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "scripts_dir_bad_context: exit code" "1" "$RUN_RC"
 assert_contains "scripts_dir_bad_context: FOUND line" "$RUN_OUT" "malformed_entry	scripts/publish.sh"
 
 # ---------------------------------------------------------------------------
-# Case 12: fatal_block_missing — no fenced block at all, exit 2.
+# Case 12: fatal registry refusals (TOOL-SAPI-1) -- a missing registry file,
+# a file that is not valid JSON, and valid JSON that is not an array each
+# stop the run loudly with exit 2, never read as "no declarations".
 # ---------------------------------------------------------------------------
-CASE_DIR="$WORK_DIR/fatal_block_missing"
+CASE_DIR="$WORK_DIR/fatal_registry_missing"
 mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-Just prose, no fenced block at all.
+run_checker "$CASE_DIR"
+assert_eq "fatal_registry_missing: exit code" "2" "$RUN_RC"
+assert_contains "fatal_registry_missing: ERROR line" "$RUN_OUT" "registry not found at"
+
+CASE_DIR="$WORK_DIR/fatal_registry_invalid_json"
+mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
+Just prose, not JSON at all.
 EOF
 run_checker "$CASE_DIR"
-assert_eq "fatal_block_missing: exit code" "2" "$RUN_RC"
-assert_contains "fatal_block_missing: ERROR line" "$RUN_OUT" "no \`\`\`script-api-facts block found"
+assert_eq "fatal_registry_invalid_json: exit code" "2" "$RUN_RC"
+assert_contains "fatal_registry_invalid_json: ERROR line" "$RUN_OUT" "script-api-facts registry is not valid JSON"
+
+CASE_DIR="$WORK_DIR/fatal_registry_not_array"
+mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
+{"script": "tooling/x.sh"}
+EOF
+run_checker "$CASE_DIR"
+assert_eq "fatal_registry_not_array: exit code" "2" "$RUN_RC"
+assert_contains "fatal_registry_not_array: ERROR line" "$RUN_OUT" "script-api-facts registry must be a JSON array"
 
 # ---------------------------------------------------------------------------
 # Case 13: indirect_undeclared_transitive (Task #506) — a root-level
@@ -496,10 +493,8 @@ mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
   echo "}"
   echo 'module.exports = { createClient };'
 } > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 []
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "indirect_undeclared_transitive: exit code" "1" "$RUN_RC"
@@ -531,8 +526,7 @@ mkdir -p "$CASE_DIR/tooling/mcp-gitlab" "$CASE_DIR/scripts"
   echo "}"
   echo 'module.exports = { createClient };'
 } > "$CASE_DIR/tooling/mcp-gitlab/gitlab.cjs"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 [
   {
     "script": "tooling/caller.cjs",
@@ -544,7 +538,6 @@ cat > "$CASE_DIR/script-api.md" <<'EOF'
     "trackedBy": null
   }
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "indirect_declared_pass: exit code" "0" "$RUN_RC"
@@ -566,18 +559,87 @@ mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
   echo "const { doThing } = require(path.join(__dirname, helperName));"
   echo 'doThing();'
 } > "$CASE_DIR/tooling/dynamic.cjs"
-cat > "$CASE_DIR/script-api.md" <<'EOF'
-```script-api-facts
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
 []
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "unresolvable_require_target: exit code" "1" "$RUN_RC"
 assert_contains "unresolvable_require_target: FOUND line" "$RUN_OUT" "unresolvable_require_target	tooling/dynamic.cjs"
 
 # ---------------------------------------------------------------------------
+# Case 16: sweep scope (TOOL-SAPI-6) -- a script that merely mentions curl is
+# NOT a candidate (no authenticated-API signal), and a file under a nested
+# directory (tooling/hooks/) is out of the sweep by construction even when its
+# text carries the signal. An empty registry therefore passes clean.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/sweep_scope"
+mkdir -p "$CASE_DIR/tooling/hooks" "$CASE_DIR/scripts"
+{
+  echo '#!/bin/sh'
+  marker_line "agent-facing"
+  echo '# installs with: curl -fsSL https://example.invalid/install.sh | sh'
+  echo 'curl --version'
+} > "$CASE_DIR/tooling/curl-only.sh"
+{
+  echo '#!/usr/bin/env node'
+  echo "const u = 'https://example.invalid/api/v4/projects/1';"
+} > "$CASE_DIR/tooling/hooks/nested.cjs"
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
+[]
+EOF
+run_checker "$CASE_DIR"
+assert_eq "sweep_scope: exit code" "0" "$RUN_RC"
+assert_contains "sweep_scope: OK line, zero candidates" "$RUN_OUT" "(0 API-reaching script(s) found"
+
+# ---------------------------------------------------------------------------
+# Case 17: reasonKind / trackedBy pairing (TOOL-SAPI-5) -- a "no-tool-possible"
+# row with a non-null trackedBy is malformed (that Task number only belongs to
+# debt), and so is a "no-tool-yet" row whose trackedBy is not a positive integer.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/reasonkind_pairing"
+mkdir -p "$CASE_DIR/tooling" "$CASE_DIR/scripts"
+{
+  echo '#!/bin/sh'
+  marker_line "agent-facing"
+  echo 'echo "$HOST/api/v4/projects/$PROJECT/labels"'
+} > "$CASE_DIR/tooling/sample.sh"
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
+[
+  {
+    "script": "tooling/sample.sh",
+    "executionContext": "agent-facing",
+    "endpoints": ["GET /projects/:id/labels"],
+    "credential": "GITLAB_TOKEN env var.",
+    "reasonKind": "no-tool-possible",
+    "reason": "fixture.",
+    "trackedBy": 429
+  }
+]
+EOF
+run_checker "$CASE_DIR"
+assert_eq "no_tool_possible_with_trackedBy: exit code" "1" "$RUN_RC"
+assert_contains "no_tool_possible_with_trackedBy: FOUND line" "$RUN_OUT" "malformed_entry	tooling/sample.sh"
+assert_contains "no_tool_possible_with_trackedBy: names the rule" "$RUN_OUT" '"trackedBy" must be null when reasonKind is "no-tool-possible"'
+cat > "$CASE_DIR/script-api-facts.json" <<'EOF'
+[
+  {
+    "script": "tooling/sample.sh",
+    "executionContext": "agent-facing",
+    "endpoints": ["GET /projects/:id/labels"],
+    "credential": "GITLAB_TOKEN env var.",
+    "reasonKind": "no-tool-yet",
+    "reason": "fixture.",
+    "trackedBy": 0
+  }
+]
+EOF
+run_checker "$CASE_DIR"
+assert_eq "no_tool_yet_zero_trackedBy: exit code" "1" "$RUN_RC"
+assert_contains "no_tool_yet_zero_trackedBy: names the rule" "$RUN_OUT" '"trackedBy" must be a positive integer when reasonKind is "no-tool-yet"'
+
+# ---------------------------------------------------------------------------
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal_block_missing + indirect_undeclared_transitive + indirect_declared_pass + unresolvable_require_target)"
+  echo "OK: all check-script-api-facts-drift.cjs table-driven cases passed (clean_pass + undeclared_candidate + stale_entry + missing_file + context_mismatch + context_marker_missing + endpoint_not_found + see_own_header pass/fail + malformed_entry (no-tool-yet without trackedBy) + duplicate_entry + scripts_dir_bad_context + fatal registry missing/invalid/not-array + indirect_undeclared_transitive + indirect_declared_pass + unresolvable_require_target + sweep scope + reasonKind/trackedBy pairing)"
   exit 0
 fi
 

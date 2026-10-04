@@ -57,6 +57,9 @@
 # already states for its own step: a real rehearsal on a throwaway consumer
 # is what end-to-end coverage is for, not a fast per-commit oracle.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-WIRE-2 (marker matching tolerates a CRLF-stored .gitlab-ci.yml, consumer jobs survive byte-for-byte)
 # Usage: bash tests/bootstrap-gitlab-ci-crlf.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.

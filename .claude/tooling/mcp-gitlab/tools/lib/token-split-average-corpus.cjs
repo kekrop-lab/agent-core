@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-average-corpus.cjs — the ONE shared definition of
  * "the measured token-split corpus a computed-average fill draws from" for
@@ -19,8 +19,8 @@
  * `dispatches[].kind` ("initial" vs "rework") is not incidental variation —
  * an initial dispatch routinely does the first full read-and-implement pass
  * over a Task, while a rework dispatch answers one or two named review
- * threads; on this project's own measured history (`docs/residual-token-
- * split-repair-run.md`) an initial coder round and its own immediately-
+ * threads; on this project's own measured history
+ * an initial coder round and its own immediately-
  * following rework round can differ by an order of magnitude or more.
  * Blending the two into one "coder" mean, as the #508 pass did, produces a
  * number that is not a plausible measurement of EITHER shape — too small to

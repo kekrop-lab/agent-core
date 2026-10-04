@@ -1,5 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/report-baseline.md): TOOL-BASE-1 (--check hides baselined drift unless --full;
+# missing baseline is empty, malformed is a hard error) and TOOL-BASE-2 (--dump-baseline is the only writer).
+# ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/report-schema-normalize.cjs — the sweep
 # that deletes keys a finalized kekrop-task-report/1 execution-report note
 # carries that its own schema level does not define, and its read-only
@@ -185,6 +188,7 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     },
   );
 
+  // REP-MAINT-3: --check treats an unknown key or any anomaly, including a type mismatch, as drift.
   // #452/#453 regression: pruneUnknownKeys must flag a `type-mismatch`
   // anomaly for a value whose own JS type matches NONE of the schema's
   // declared types — the exact shape of the seven damaged reports (tasks
@@ -300,6 +304,7 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
   }
 
   // -----------------------------------------------------------------------
+  // REP-DECODE-3: a bare-string model decodes to a family with a null id; unknown values stay untouched.
   // THE REPAIR MODE (#461) -- pure-function cases. The "no invention" proof
   // the dispatch requires by TEST, not by inspection: a known family name
   // decodes with id:null, and the two family-less legacy values ("default"/
@@ -333,6 +338,7 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     { changed: false, unrecognized: true, reason: 'model is null -- no legacy family name recorded to recover; inventing one would falsify the record' },
   );
 
+  // REP-DECODE-4: retired rework words decode to rework by the word alone.
   checkEq('repairKindField: a retired rework synonym decodes to "rework"', repairKindField('qa-rework'), { changed: true, value: 'rework' });
   checkEq('repairKindField: every retired rework synonym decodes the same way', ['recheck', 'followup', 'verify-fix', 'reverify'].map(repairKindField), [
     { changed: true, value: 'rework' },
@@ -425,6 +431,17 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     );
   }
 
+  // REP-DECODE-7: the repair never reads or changes a dispatch window.
+  {
+    const win = { started: '2026-01-01T00:00:00.000Z', ended: '2026-01-01T00:05:00.000Z' };
+    const r = repairDispatches([
+      { seq: 1, role: 'qa', kind: 'verify', model: 'sonnet', ...win },
+      { seq: 2, role: 'qa', kind: 'qa-rework', model: 'default', ...win },
+    ]);
+    checkEq('repairDispatches (REP-DECODE-7): started and ended are byte-identical after a repair', r.dispatches.map((d) => [d.started, d.ended]), [[win.started, win.ended], [win.started, win.ended]]);
+    checkOk('repairDispatches (REP-DECODE-7): no recorded change names started or ended', r.changes.every((c) => !/\.(started|ended)$/.test(c.path)), JSON.stringify(r.changes));
+  }
+
   // The position rule's own substance (Task #500): the SAME "verify" string
   // resolves to a DIFFERENT kind depending on whether it is that role's
   // first entry in the report -- proven side by side, not merely asserted
@@ -480,6 +497,7 @@ function noteBody(jsonObj, { crlf = false, prose = 'Some human-readable summary.
     checkEq('repairDispatches: "fix" NOT the role\'s first entry decodes to "rework" (Task #519)', notFirstForRole.dispatches[1].kind, 'rework');
   }
 
+  // REP-DECODE-5: resume, verify and fix decode by position in the dispatches array.
   // repairKindFieldPositional, at the pure-function level, directly.
   checkEq('repairKindFieldPositional: "resume" -> rework, unconditionally', repairKindFieldPositional('resume', 0, [], 'qa'), { changed: true, value: 'rework' });
   checkEq(
@@ -1332,6 +1350,8 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------
+  // REP-DECODE-2: the repair is a closed-vocabulary decode that only reports without --write,
+  // and an out-of-vocabulary value is UNREPAIRED, never coerced.
   // THE REPAIR MODE (#461) -- end-to-end, through the CLI, against the fake
   // GitLab fixture: dry-run-by-default, --write applies, the log is written
   // in both modes, and an UNREPAIRED item is reported but never written.
@@ -2255,6 +2275,8 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------
+  // REP-MAINT-2: --check is read-only and by default reports only drift since the accepted
+  // baseline; --full shows the unfiltered picture; --dump-baseline is the only way an entry is added.
   // #454 stage 2: the baseline mechanism -- default-on filtering, --full,
   // --dump-baseline, and a malformed baseline file being a hard error.
   // -----------------------------------------------------------------------
@@ -2362,6 +2384,15 @@ async function main() {
     checkOk(
       '--dump-baseline + --check: error names the conflict',
       /mutually exclusive/i.test(result.stderr) && /--dump-baseline/.test(result.stderr),
+      result.stderr,
+    );
+  }
+  for (const other of ['--write', '--audit-crlf']) {
+    const result = await runCli(['--host', 'http://example.invalid', '--project', 'x', '--dump-baseline', 'out.json', other]);
+    checkEq(`--dump-baseline + ${other}: exits 2 (usage error)`, result.status, 2);
+    checkOk(
+      `--dump-baseline + ${other}: error names --dump-baseline`,
+      /--dump-baseline/.test(result.stderr),
       result.stderr,
     );
   }

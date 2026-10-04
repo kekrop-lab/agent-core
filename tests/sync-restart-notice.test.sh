@@ -23,6 +23,9 @@
 #
 # Usage: bash tests/sync-restart-notice.test.sh
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REG-15 — the sync prints a restart notice when the MCP server files changed
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

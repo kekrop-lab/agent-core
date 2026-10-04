@@ -630,7 +630,7 @@ async function main() {
     loc_added: 5,
     loc_removed: 0,
     modules: ['tooling'],
-    // A deliberately authored fact (docs/task-report.md's own escape hatch),
+    // A deliberately authored fact (REP-CLOSE-2's assertedFields escape hatch),
     // present on this fixture specifically so every test using
     // UNDER_COUNTED_CODE also proves it survives a --remine-code write —
     // Task #525 rework round 2's reviewer-found Blocker (mineCode itself

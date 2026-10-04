@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -253,8 +253,8 @@ while IFS='|' read -r NAME COLOR DESCRIPTION; do
 
   # The description travels to curl by file (`field@path`), never by `field=$VAR`:
   # a shell variable substituted straight into argv mangles non-ASCII content —
-  # confirmed here to be the same trap docs/gitlab-field-lessons.md already names for
-  # `glab -f`, just in curl's own costume (a native Windows curl build silently
+  # confirmed here to be the same trap `glab -f` has,
+  # just in curl's own costume (a native Windows curl build silently
   # collapses a multi-byte UTF-8 character to a single mangled byte when it
   # arrives via argv; reading the same bytes from a file is unaffected because
   # it never goes through argv/codepage conversion at all). `cd` into DESC_DIR

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1472,8 +1472,8 @@ const FULL_ACCESS_ROLES = ['architect'];
 // #254 adds report_get and comments_list: a role reading its own Task's
 // execution report or its comment thread — including a parked question
 // addressed to it — is reading tracker data it can already see, and needs
-// to. This is the Architect's own routing decision, per docs/task-report.md
-// and workflow.md §3/§11 — see the ARCHITECT_ONLY_TOOLS comment below for
+// to. This is the Architect's own routing decision, per
+// workflow.md §3/§11 — see the ARCHITECT_ONLY_TOOLS comment below for
 // the opposite routing of #254's seven WRITE tools.
 // #252 adds work_item_get, work_item_children and work_item_list: reading a
 // work item (parsed structure), its children (hierarchy widget), or a
@@ -1598,9 +1598,8 @@ const ARCHITECT_ONLY_TOOLS = [
   // from this documented inventory until now.
   'label_create',
   'labels_ensure',
-  // #254's seven execution-report/park/comment WRITE tools: docs/task-report.md
-  // is explicit that the `dispatches` list is "recorded live ... known only
-  // to the orchestrating Architect", and workflow.md §11 is explicit that an
+  // #254's seven execution-report/park/comment WRITE tools: the `dispatches` list is
+  // recorded live and known only to the orchestrating Architect, and workflow.md §11 is explicit that an
   // execution role hitting an ambiguity stops, signals `handoff::question`
   // (agent-core Task #567) and returns its question — the Architect still
   // writes the park comment itself, because an execution role's only tracker

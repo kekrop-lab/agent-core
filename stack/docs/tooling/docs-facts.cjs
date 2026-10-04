@@ -259,6 +259,12 @@ function classifyAsset(e) {
   return { type: 'path', ref: n };
 }
 
+// Metadata is a bold-key list directly under the heading, then exactly one blank line, then the body.
+// The old bare "kind:" / "depends:" / "assets:" lines are refused with a message naming the new shape.
+const META_RE = /^- \*\*(kind|depends|assets):\*\*(.*)$/;
+const OLD_META_RE = /^(kind|depends|assets):/;
+const NEW_SHAPE_HINT = 'write the metadata as a bold-key list ("- **kind:** req", optional "- **depends:** <IDs>", optional "- **assets:** <entries>") followed by one blank line, not as bare "kind:" lines';
+
 // Parses one file's text. `err(line, msg, cls)` receives every violation; a caller that only wants
 // the facts (before-text lookup in an old revision) passes a no-op.
 function parseDocument(text, file, err) {
@@ -292,15 +298,14 @@ function parseDocument(text, file, err) {
     });
   };
 
-  const parseKind = (c, n, line) => {
-    const v = line.replace(/^kind:/, '').trim();
+  const parseKind = (c, n, val) => {
+    const v = val.trim();
     if (v === 'req' || v === 'info') c.kind = v;
     else err(n, `kind must be exactly "req" or "info", got ${JSON.stringify(v)}`, 'structure');
   };
 
-  const parseDepends = (c, n, line) => {
+  const parseDepends = (c, n, v) => {
     c.dependsLine = n;
-    const v = line.replace(/^depends:/, '');
     if (v.trim() === '') { err(n, 'depends: has an empty value', 'structure'); return; }
     const seen = new Set();
     for (const raw of v.split(',')) {
@@ -312,9 +317,8 @@ function parseDocument(text, file, err) {
     }
   };
 
-  const parseAssets = (c, n, line) => {
+  const parseAssets = (c, n, v) => {
     c.assetsLine = n;
-    const v = line.replace(/^assets:/, '');
     if (v.trim() === '') { err(n, 'assets: has an empty value', 'structure'); return; }
     const seen = new Set();
     for (const raw of v.split(',')) {
@@ -354,29 +358,47 @@ function parseDocument(text, file, err) {
       continue;
     }
     if (cur.invalid) continue;
+    const mm = META_RE.exec(line);
+    const isMeta = mm !== null || OLD_META_RE.test(line);
     if (cur.stage === 'kind') {
-      if (/^kind:/.test(line)) {
-        parseKind(cur, n, line);
+      if (mm && mm[1] === 'kind') {
+        parseKind(cur, n, mm[2]);
         cur.stage = 'depends';
         continue;
       }
-      err(n, `the line directly after the heading of ${cur.id} must be "kind: req" or "kind: info"`, 'structure');
+      err(n, `the line directly after the heading of ${cur.id} must be "- **kind:** req" or "- **kind:** info"; ${NEW_SHAPE_HINT}`, 'structure');
       cur.stage = 'zone';
-      if (line.trim() === '' || /^(kind|depends|assets):/.test(line)) continue;
+      if (line.trim() === '' || isMeta) continue;
       cur.stage = 'body';
     } else if (cur.stage === 'depends') {
-      // After kind: the optional depends line, then the optional assets line.
-      if (line.startsWith('depends:')) { cur.stage = 'assets'; parseDepends(cur, n, line); continue; }
-      cur.stage = 'zone';
-      if (line.startsWith('assets:')) { parseAssets(cur, n, line); continue; }
+      // After kind: the optional depends item, then the optional assets item.
+      if (mm && mm[1] === 'depends') { cur.stage = 'assets'; parseDepends(cur, n, mm[2]); continue; }
+      if (mm && mm[1] === 'assets') { cur.stage = 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      cur.stage = 'sep';
     } else if (cur.stage === 'assets') {
-      cur.stage = 'zone';
-      if (line.startsWith('assets:')) { parseAssets(cur, n, line); continue; }
+      if (mm && mm[1] === 'assets') { cur.stage = 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      cur.stage = 'sep';
     }
-    if (cur.stage === 'zone') {
+    if (cur.stage === 'sep') {
+      // Exactly one blank line separates the metadata list from the body.
+      if (line.trim() === '') { cur.stage = 'gap'; continue; }
+      if (isMeta) {
+        err(n, `metadata item out of position in ${cur.id} (kind first, then depends, then assets, each once); ${NEW_SHAPE_HINT}`, 'structure');
+        continue;
+      }
+      err(n, `fact ${cur.id} needs exactly one blank line between its metadata list and its body`, 'structure');
+      cur.stage = 'body';
+    } else if (cur.stage === 'gap') {
+      if (line.trim() === '') {
+        err(n, `fact ${cur.id} has more than one blank line between its metadata list and its body (exactly one is required)`, 'structure');
+        continue;
+      }
+      cur.stage = 'body';
+    } else if (cur.stage === 'zone') {
+      // Recovery after a structure error: skip blanks and stray metadata lines until the body starts.
       if (line.trim() === '') continue;
-      if (/^(kind|depends|assets):/.test(line)) {
-        err(n, `"${line.split(':')[0]}:" line out of position in the metadata of ${cur.id} (kind first, then depends, then assets, each once)`, 'structure');
+      if (isMeta) {
+        err(n, `metadata item out of position in ${cur.id}; ${NEW_SHAPE_HINT}`, 'structure');
         continue;
       }
       cur.stage = 'body';
@@ -1224,10 +1246,10 @@ function cmdPack(ctx, args) {
   const out = [];
   out.push(`PACK ${scopeName}${total > 1 ? ` part ${n}/${total}` : ''}: ${pack.count} fact(s), ${ctxIds.length} context fact(s)`);
   const emit = (f, extra) => {
-    out.push('', `### ${f.id} — ${f.title}`, `kind: ${f.kind}`);
-    if (f.depends.length) out.push(`depends: ${f.depends.join(', ')}`);
-    if (extra) out.push(`context: ${extra}`);
-    out.push(f.body);
+    out.push('', `### ${f.id} — ${f.title}`, `- **kind:** ${f.kind}`);
+    if (f.depends.length) out.push(`- **depends:** ${f.depends.join(', ')}`);
+    if (extra) out.push(`- **context:** ${extra}`);
+    out.push('', f.body);
   };
   for (const f of pack.files) {
     out.push('', `FILE ${f.file}`);
@@ -1343,9 +1365,10 @@ function cmdShow(ctx, args) {
 
   const emit = (x, head) => {
     ctx.out(`${head} ${x.id} — ${x.title} (${loc(x.file, x.line)})`);
-    ctx.out(`kind: ${x.kind}`);
-    if (x.depends.length) ctx.out(`depends: ${x.depends.join(', ')}`);
-    if (x.assets.length) ctx.out(`assets: ${x.assets.map((a) => a.ref).join(', ')}`);
+    ctx.out(`- **kind:** ${x.kind}`);
+    if (x.depends.length) ctx.out(`- **depends:** ${x.depends.join(', ')}`);
+    if (x.assets.length) ctx.out(`- **assets:** ${x.assets.map((a) => a.ref).join(', ')}`);
+    ctx.out('');
     ctx.out(x.body);
   };
   emit(f, 'FACT');

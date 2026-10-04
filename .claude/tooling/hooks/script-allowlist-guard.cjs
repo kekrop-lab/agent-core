@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * script-allowlist-guard — a PreToolUse hook on the Bash tool (Task #438,
  * Issue #433's "allowlist, not denylist" move). Denies an attempt to run a
@@ -42,8 +42,7 @@
  * `tooling` at the project root, OR directly inside `.claude/tooling` (the
  * vendored mirror every consumer actually has), with a `.sh` or `.cjs`
  * extension — exactly the file set Task #445 put a `Classified` marker
- * into, and exactly the set `docs/decisions/tooling-execution-contexts.md`
- * ("Already correctly separated") already excludes everything else from:
+ * into, and exactly the set that excludes everything else:
  * `tooling/hooks/**` (wired by explicit name in `settings.json`, never
  * invoked ad hoc), `tooling/mcp-gitlab/**` (launched by the MCP config, not
  * a script an agent runs), `tooling/commands/**` (markdown, never
@@ -93,14 +92,12 @@
  * #<iid> — <reason>.` `<bucket>` is one of SIX closed-vocabulary words —
  * `human-only`, `agent-facing`, `ci-only`, `hybrid`, `vendoring-engine`,
  * `architect-only` (Task #547, see below) — matched by the SAME anchored
- * pattern `docs/decisions/tooling-execution-contexts.md` already verified
- * catches every real marker and excludes `merge-gate-legs.sh`'s unrelated
- * `Classified ENFORCED` line. **Unconditionally permitted buckets:
+ * pattern, which catches every real marker and excludes
+ * `merge-gate-legs.sh`'s unrelated `Classified ENFORCED` line. **Unconditionally permitted buckets:
  * `agent-facing` and `hybrid`** (a hybrid script genuinely has an
- * agent-session path, whether or not it ALSO has a CI path — see that
- * decision document's own
- * `closing-keyword-guard.sh`/`instructions-drift.sh`/`sync-instructions.sh`
- * entries). **Unconditionally denied buckets: `human-only`, `ci-only`,
+ * agent-session path, whether or not it ALSO has a CI path: the hybrid scripts are
+ * `closing-keyword-guard.sh`, `instructions-drift.sh` and
+ * `sync-instructions.sh`). **Unconditionally denied buckets: `human-only`, `ci-only`,
  * `vendoring-engine`.** `vendoring-engine` (`apply.sh`, `deep-equal.cjs`) is
  * denied here deliberately even though it is legitimate machinery: it runs
  * only as a SUBPROCESS of an already-permitted script (`sync-instructions.sh`
@@ -126,16 +123,15 @@
  * script; a check keyed on it would be a permanent no-op on the exact path
  * it exists to police. This matches every other identity-signal search this
  * hook family has already run and failed (`CLAUDE_CODE_CHILD_SESSION`,
- * `CLAUDE_CODE_SESSION_ID` — see `docs/decisions/field-notes.md` §7's account
- * of `checkout`/`switch`/`stash`/`reset`-denying hook's withdrawal for the
+ * `CLAUDE_CODE_SESSION_ID` — the withdrawn
+ * `checkout`/`switch`/`stash`/`reset`-denying hook failed for the
  * identical reason: neither variable, nor any `PreToolUse` payload field,
  * has ever been found to distinguish a dispatched sub-session from the
  * Architect's own interactive one). The signal that DOES hold is about
  * LOCATION, not identity: this project isolates every
  * fresh dispatch (`workflow.md` §11), so a fresh dispatch runs in a linked worktree
  * under `.claude/worktrees/<name>/` while the Architect's own interactive
- * session runs in the main checkout — and `docs/tooling-authoring.md` §1
- * already establishes, independently of this Task, that a dispatched
+ * session runs in the main checkout — and a dispatched
  * sub-session's own hooks execute with `CLAUDE_PROJECT_DIR` PINNED to the
  * main checkout (never the worktree) while the Bash call's own `cwd` is the
  * worktree. `path.relative(<projectDir>/.claude/worktrees, cwd)` therefore
@@ -375,8 +371,7 @@ function readStdin() {
 
 // The six-word closed vocabulary Task #445's format decided (widened by
 // Task #547's `architect-only` addition), matched the SAME anchored way
-// `docs/decisions/tooling-execution-contexts.md`'s own verification grep
-// does — never a bare "Classified" match, which would also hit
+// — never a bare "Classified" match, which would also hit
 // `merge-gate-legs.sh`'s unrelated `Classified ENFORCED` line.
 const CLASSIFIED_MARKER_RE = /Classified\s+(human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)\b/;
 

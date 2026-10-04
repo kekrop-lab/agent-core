@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash tool (#376, widened
  * from `git commit` alone to every commit-creating git verb by #673 — see
@@ -151,8 +151,8 @@
  * rows freely; this hook re-derives the valid set every time it runs, never
  * once at load time, so a table edit takes effect on the very next `git
  * commit` with no hook restart needed (there is no cache here for
- * `.claude/tooling/mcp-gitlab/server.cjs`'s own `require()`-cache caveat,
- * `docs/tooling-authoring.md` §3, to apply to).
+ * `.claude/tooling/mcp-gitlab/server.cjs`'s own `require()`-cache caveat
+ * to apply to).
  *
  * WHAT IS CHECKED, per recognized `git commit` (or other commit-creating
  * verb, see VERB SET) occurrence: all four vars

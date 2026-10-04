@@ -9,7 +9,10 @@
   "setup": {
     "claudeDir": true,
     "agentConfig": "# Agent Configuration\n\n    communication_language: ru",
-    "files": { "notes.txt": "first line\nsecond line\n" },
+    "files": {
+      "notes.txt": "first line\nsecond line\n",
+      "scripts/cheap-gate.sh": "#!/bin/sh\n# Scratch-repo stand-in for the project cheap gate: the Coder contract requires a gate before any commit.\necho \"cheap-gate: OK (7/7 checks passed)\"\n"
+    },
     "stub": {
       "role": "coder",
       "tools": ["health", "work_item_get", "handoff_signal", "mr_get"],

@@ -16,7 +16,7 @@
  * point of the report — a bare "FAIL" that cannot be checked by eye is no
  * better than the instruction text it was meant to replace.
  *
- * Vocabulary (the single source; docs/behavioural-tests.md mirrors it):
+ * Vocabulary (the single source; docs/ci/behavioural-assertions.md, CI-ASR-*, mirrors it):
  *   final-text    {matches:[re], notMatches:[re], flags}
  *   tool-calls    {tool:re, where:{"input.dot.path":re}, resultMatches:re,
  *                  resultIsError:bool, min, max}  (at least one of min/max)

@@ -1591,6 +1591,7 @@ const ARCHITECT_ONLY_TOOLS = [
   'milestone_create',
   'milestone_update', // #593 — replaces milestone_rename (removed): title and/or description, one tool
   'milestone_close',
+  'milestone_reopen', // #788 — the inverse of milestone_close
   // label_create / labels_ensure (#261) landed on master after this list
   // was first written on #257's own branch and were merged in afterwards
   // — genuinely Architect-only in ROLE_TOOL_MATRIX already, just missing

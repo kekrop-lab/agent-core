@@ -1,4 +1,7 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-10 - mined entries map onto dispatches by role, kind and order within the Task
+#   REP-TOKEN-11 - a resumed agent's messages are partitioned across rounds by each round's recorded start
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/backfill-dispatch-tokens.cjs — see #247
 # (the batch backfill runner) and #246/#245 (mine-dispatch-tokens.cjs and
@@ -465,7 +468,7 @@ assert_eq "protected: --write writes nothing for task #300" "0" "$PROTECTED_WRIT
 #    hold ONE already-complete/protected entry alongside ONE genuinely
 #    incomplete entry, in the SAME report, where the incomplete entry has a
 #    real mined candidate available. This is the exact scenario the tool's
-#    own header and docs/decisions/task-close.md cite as the reason the
+#    own header and REP-TOKEN-14 cite as the reason the
 #    protection gate is per-ENTRY rather than per-REPORT: an otherwise-
 #    populated report must still be backfillable for a genuinely incomplete
 #    straggler. Task #300 alone does not pin this (both its entries are

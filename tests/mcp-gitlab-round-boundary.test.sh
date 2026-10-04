@@ -1,4 +1,9 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-DISP-8 - entering a dispatchable status requires a round declaration and an open report
+#   REP-DISP-9 - report_append_dispatch auto-closes the open windows for an extra round (scenario 10)
+#   REP-DISP-11 - notDispatched records each declared "nobody is dispatched" round (scenario 5)
+#   REP-DISP-12 - a window auto-closed at a round open is marked autoClosed without finalizeUpperBound (scenario 7)
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #558's own design: "a round's boundaries are its
 # status transitions" — entering a dispatchable Task status:: is mechanically
@@ -74,6 +79,11 @@
 # Usage: sh tests/mcp-gitlab-round-boundary.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REP-3 — report_append_dispatch auto-closes any other open window
+#   MCP-STAT-2 — a dispatchable status needs a round declaration and an open report
+#   MCP-STAT-3 — a new round closes an open window, report written before the label
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file started
 # running, before anything else — see tests/lib/mark-ran.sh for what this

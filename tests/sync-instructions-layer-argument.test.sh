@@ -21,6 +21,12 @@
 # Lives at the repository root, outside every vendored layer. Needs bash, git,
 # awk, sed. CI job: sync-instructions-layer-argument-test (.gitlab-ci.yml).
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-SYNC-8 (the explicit layer set: adopted in one commit, refused when it drops or invents a layer)
+#   VEN-SYNC-2 (apply.sh works on chore/agent-core-<tag> and refuses a dirty working tree)
+#   VEN-SYNC-3 (apply.sh delegates vendoring, commits with the pin and layer set, never pushes)
+#   VEN-SEAM-13 (apply.sh prints the adoption notes of the applied range, oldest first, or nothing)
 # Usage: bash tests/sync-instructions-layer-argument.test.sh
 # Optional: SYNC=<path to a sync-instructions.sh> to run an older copy.
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.
@@ -75,8 +81,11 @@ git init -q -b main "$SRC"
 git -C "$SRC" add -A
 git -C "$SRC" "${GIT_ID[@]}" commit -q -m v1.0.0
 git -C "$SRC" tag v1.0.0
-mkdir -p "$SRC/stack/extra"
+mkdir -p "$SRC/stack/extra" "$SRC/adoption"
 echo extra > "$SRC/stack/extra/a.md"
+# Adoption notes (VEN-SEAM-13): v1.0.0 is the consumers' own pin (not newer), v1.2.0 is beyond the tag
+# being applied; only v1.0.5 and v1.1.0 are in range.
+for v in v1.0.0 v1.0.5 v1.1.0 v1.2.0; do echo "note text of $v" > "$SRC/adoption/$v.md"; done
 git -C "$SRC" add -A
 git -C "$SRC" "${GIT_ID[@]}" commit -q -m v1.1.0
 git -C "$SRC" tag v1.1.0
@@ -286,6 +295,73 @@ OUT="$(GIT_AUTHOR_NAME=oracle GIT_AUTHOR_EMAIL=oracle@example.invalid \
   --source "$SRC" --layers core 2>&1)" || RC=$?
 [ "$RC" -eq 0 ] || fail "applydrop/output" "apply.sh output: $OUT"
 assert_eq "applydrop/layers-line" "core" "$(layers_line "$C5G")"
+
+# --- apply.sh, the sync entry point (VEN-SYNC-2, VEN-SYNC-3, VEN-SEAM-13) ----------------------
+# run_apply <consumer-dir> [extra apply.sh args...] -- sets OUT and RC; the identity apply.sh's commit needs is
+# passed inline, as the real sync entry point does.
+run_apply() {
+  local dir="$1"; shift
+  RC=0
+  OUT="$(GIT_AUTHOR_NAME=oracle GIT_AUTHOR_EMAIL=oracle@example.invalid \
+    GIT_COMMITTER_NAME=oracle GIT_COMMITTER_EMAIL=oracle@example.invalid \
+    bash "$APPLY" --target "$dir" --tag v1.1.0 --source "$SRC" "$@" 2>&1)" || RC=$?
+}
+
+# case 6: a re-sync from the pin v1.0.0 -- own branch, one commit, nothing pushed, in-range notes printed oldest first
+C6="$(fresh_consumer apply)"
+REMOTE6="$WORK_DIR/remote6.git"
+git init -q --bare "$REMOTE6"
+git -C "$C6" remote add origin "file://$REMOTE6"
+BEFORE6="$(git -C "$C6" rev-parse HEAD)"
+run_apply "$C6"
+assert_eq "apply/exit" 0 "$RC"
+assert_eq "apply/branch" "chore/agent-core-v1.1.0" "$(git -C "$C6" symbolic-ref --short HEAD)"
+assert_eq "apply/one-commit" 1 "$(git -C "$C6" rev-list --count "$BEFORE6"..HEAD)"
+MSG6="$(git -C "$C6" log -1 --format=%B)"
+assert_contains "apply/commit-subject" "chore: sync agent-core instructions to v1.1.0" "$MSG6"
+assert_contains "apply/commit-pin" "Pin: v1.0.0 -> v1.1.0" "$MSG6"
+assert_contains "apply/commit-layers" "Layers: core,tooling" "$MSG6"
+assert_eq "apply/nothing-pushed" "" "$(git -C "$REMOTE6" for-each-ref)"
+assert_eq "apply/tree-clean-after-commit" "" "$(git -C "$C6" status --porcelain)"
+NOTES_BEGIN="=== agent-core adoption notes ==="
+NOTES_END="=== end agent-core adoption notes ==="
+assert_contains "adoption/begin-marker" "$NOTES_BEGIN" "$OUT"
+assert_contains "adoption/end-marker" "$NOTES_END" "$OUT"
+assert_contains "adoption/v1.0.5-in-range" "note text of v1.0.5" "$OUT"
+assert_contains "adoption/v1.1.0-in-range-inclusive" "note text of v1.1.0" "$OUT"
+assert_absent "adoption/pin-itself-excluded" "note text of v1.0.0" "$OUT"
+assert_absent "adoption/beyond-tag-excluded" "note text of v1.2.0" "$OUT"
+ORDER6="$(printf '%s\n' "$OUT" | awk -v b="$NOTES_BEGIN" -v e="$NOTES_END" '
+  $0 == b { printf "B "; next } $0 == e { printf "E "; next }
+  /^note text of / { printf "%s ", $4 }')"
+assert_eq "adoption/order-oldest-first-between-markers" "B v1.0.5 v1.1.0 E " "$ORDER6"
+
+# case 7: an idempotent re-press (the pin already equals the tag) commits nothing and prints no notes block
+BEFORE7="$(git -C "$C6" rev-parse HEAD)"
+run_apply "$C6"
+assert_eq "repress/exit" 0 "$RC"
+assert_eq "repress/no-commit" "$BEFORE7" "$(git -C "$C6" rev-parse HEAD)"
+assert_absent "repress/no-notes-block" "$NOTES_BEGIN" "$OUT"
+
+# case 8: a first vendor (no previous pin) prints no notes block either
+C8="$WORK_DIR/consumer-first"
+mkdir -p "$C8"
+git init -q -b main "$C8"
+echo seed > "$C8/README.md"
+git -C "$C8" add -A
+git -C "$C8" "${GIT_ID[@]}" commit -q -m seed
+run_apply "$C8" --layers core,tooling
+assert_eq "first/exit" 0 "$RC"
+assert_eq "first/layers-line" "core,tooling" "$(layers_line "$C8")"
+assert_absent "first/no-notes-block" "$NOTES_BEGIN" "$OUT"
+
+# case 9: a dirty working tree is refused before the branch switch, nothing written
+C9="$(fresh_consumer dirty)"
+echo pending > "$C9/pending.txt"
+run_apply "$C9"
+[ "$RC" -ne 0 ] || fail "dirty/exit" "expected a non-zero exit"
+assert_contains "dirty/says-not-clean" "working tree is not clean" "$OUT"
+assert_eq "dirty/branch" main "$(git -C "$C9" symbolic-ref --short HEAD)"
 
 # --- drift guard: apply.sh's AGENT_CORE_LAYERS validation duplicates the one in
 # sync-instructions.sh (it cannot share code, see apply.sh). The charset

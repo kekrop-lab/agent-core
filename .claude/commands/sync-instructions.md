@@ -1,8 +1,8 @@
 ---
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
-argument-hint: [tag]
+argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -31,13 +31,13 @@ or fix that script grows reaches both entry points for free (the trampoline cont
   neither is available, the script fails with a clear message naming both — set up one of them
   first. Never `glab auth login` / `glab config set token`: that writes the shared, user-global
   `glab` config and silently swaps the identity every other concurrent session's `glab` calls run
-  under (`field-notes.md` §6). Your own git identity is also configured in this working copy
+  under (`field-notes.md#token-and-identity-discipline`). Your own git identity is also configured in this working copy
   (`git config user.name` / `user.email`) — both are read below, never left to a generic placeholder.
 
 ## What it does
 
 Run the following via the Bash tool, from anywhere inside this working copy, exactly as written
-(substitute nothing by hand — the optional tag argument below is filled in automatically):
+(substitute nothing by hand — the optional arguments below are filled in automatically):
 
 ```bash
 set -euo pipefail
@@ -149,10 +149,26 @@ GITLAB_USER_EMAIL="$(git config user.email || true)"
 }
 export GITLAB_USER_NAME GITLAB_USER_EMAIL
 
-# --- 3. Optional tag override — otherwise sync-instructions.sh resolves the
-#        latest release tag (vX.Y.Z) itself. --------------------------------
-TAG_ARG="$ARGUMENTS"
-[ -n "$TAG_ARG" ] && export AGENT_CORE_TAG="$TAG_ARG"
+# --- 3. Optional arguments: a tag override (otherwise sync-instructions.sh
+#        resolves the latest release tag, vX.Y.Z, itself) and an explicit
+#        full layer set, `--layers core,tooling,stack/java` — same syntax as
+#        bootstrap.sh. The set is passed on as AGENT_CORE_LAYERS, the same
+#        variable the CI button reads. -----------------------------------------
+TAG_ARG=""
+LAYERS_ARG=""
+set -- $ARGUMENTS
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --layers)
+      [ $# -ge 2 ] || { echo "ERROR: --layers needs a value, e.g. --layers core,tooling,stack/java" >&2; exit 1; }
+      LAYERS_ARG="$2"; shift 2 ;;
+    --layers=*) LAYERS_ARG="${1#--layers=}"; shift ;;
+    -*) echo "ERROR: unknown option '$1' (accepted: [tag] [--layers <set>])" >&2; exit 1 ;;
+    *) TAG_ARG="$1"; shift ;;
+  esac
+done
+if [ -n "$TAG_ARG" ]; then export AGENT_CORE_TAG="$TAG_ARG"; fi
+if [ -n "$LAYERS_ARG" ]; then export AGENT_CORE_LAYERS="$LAYERS_ARG"; fi
 
 # --- 4. Run the SAME, UNCHANGED script the CI button runs. Zero logic fork. -
 #        This is also where a token, if AGENT_CORE_SYNC_TOKEN is unset, gets
@@ -188,25 +204,41 @@ pointing at its own `adoption/vX.Y.Z.md` at that version's tag in the agent-core
 for the OMITTED case, the same one-line placeholder named above). Read the full text from this command's
 own output above, or from that link — never expect it inline in the MR you review in GitLab.
 
+### Adopting a layer in the same sync — `--layers`
+
+`--layers <set>` takes the **full** layer set you want after the sync, in the same syntax as
+`bootstrap.sh --layers` (for example `/sync-instructions --layers core,tooling,stack/java`). The
+re-vendor runs with that set, so a newly adopted layer and the project files it seeds land in the one
+bump commit, with no separate `bootstrap.sh` run. Without the argument the sync keeps the layer set your
+`.claude/instructions.yml` records, as before. A set that leaves out a layer you already vendor is
+refused before anything is written, with the missing layer named: a sync never removes a layer. The CI
+button takes the same set from the `AGENT_CORE_LAYERS` pipeline variable. When both the `--layers`
+argument and an `AGENT_CORE_LAYERS` variable already exported in your shell are present, the argument
+wins. A layer name the target tag does not ship is refused before the working copy is touched. The `--layers` argument is read by the
+sync script already vendored in this working copy, so it takes effect from the sync after the one that
+brought that script in. On that first sync to the release that ships the argument, use the variable
+instead: `AGENT_CORE_LAYERS=<set>` exported in your shell (or set on the CI button) is read by the
+target tag's own `apply.sh`, which applies the same refusals (a dropped layer, a layer the tag does not
+ship) before anything is written.
+
 ### New layers — if present
 
 If a layer became available somewhere in the sync range and this working copy has not vendored it, and
 had not vendored it before that range began either, it is printed above between `=== agent-core new
 layers ===` and `=== end agent-core new layers ===` markers — one `**New layer -- <name>**` section per
-layer, naming the tag it first appeared at and carrying the exact, runnable `bootstrap.sh` invocation
-that adopts it (your current `--target`/`--tag`/`--source-url` plus your full existing `--layers` set
-with the new one added — `--layers` is a **set**, not an addition, so this printed command is already
-complete; never hand-shorten it to just the new layer name, that would prune every layer you already
-vendor).
+layer, naming the tag it first appeared at and carrying the exact `/sync-instructions --layers ...`
+argument that adopts it (your full existing layer set with the new one added — `--layers` is a **set**,
+not an addition, so the printed value is already complete; a value that leaves out a layer you already
+vendor is refused, never applied). A layer that you named in an explicit `--layers` on this very run is
+adopted, not reported.
 
 **A layer you already had the option to vendor and did not take is never reported again** — only a layer
 that is genuinely new since your last sync appears here. Seeing nothing between these markers does not
 mean no optional layers exist; it means none of them are *new*.
 
-**This command never runs the printed command for you.** Presenting the option and letting you decide is
-the whole point — read what the layer is for (follow `docs/reference.md`'s "The layer seam" in the
-agent-core source, or the layer's own `README.md`, e.g. `stack/java/README.md`), then run the command
-yourself, in a separate step, only if you want it.
+**This command never adopts a reported layer on its own.** Presenting the option and letting you decide
+is the whole point — read what the layer is for (the layer's own `README.md`, e.g. `stack/java/README.md`), then run
+`/sync-instructions --layers <the printed set>` yourself, in a separate step, only if you want it.
 
 You must review any reported new layer **before merging the bump-MR**, same as an adoption note — once it
 merges, the decision has already been skipped past rather than made.

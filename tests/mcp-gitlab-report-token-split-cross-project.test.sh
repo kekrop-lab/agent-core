@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TRDIR-1 - a token-split pool spanning more than one project directory is never trusted
 # ---------------------------------------------------------------------------
 # Oracle for the cross-project Task-iid collision Task #600 (Issue #595)
 # fixed: `tools/lib/token-split-resolve.cjs` used to discover its

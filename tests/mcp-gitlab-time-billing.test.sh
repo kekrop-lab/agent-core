@@ -1,4 +1,8 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TIME-7 - the role's signal bills its own earlier closed window exactly once (case A)
+#   REP-TIME-8 - label-event evidence is scoped to the window's role (case A)
+#   REP-TIME-13 - closeDelayed and autoClosed windows are never billed, on both paths (case B)
 # tests/mcp-gitlab-time-billing.test.sh — agent-core Task #674 (Issue #671,
 # Ask item 1): a dispatch window is billed AT MOST ONCE, and a window that
 # was closed late is skipped with a recorded reason rather than billed at its

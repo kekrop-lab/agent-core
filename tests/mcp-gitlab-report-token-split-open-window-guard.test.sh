@@ -1,4 +1,7 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-16 - an open or guess-bounded window is never a bucketing target, only a boundary
+#   REP-TOKEN-15 - report_append_dispatch sweeps the report on every append
 # ---------------------------------------------------------------------------
 # Oracle for a Reviewer-caught correctness gap in
 # tools/lib/token-split-resolve.cjs (MR !645 rework round 1, agent-core Task

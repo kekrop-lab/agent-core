@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * mcp-server-liveness — reads a role's own MCP server liveness out of the
  * supervisor log (`tooling/mcp-gitlab/supervisor.cjs`), for
@@ -7,8 +7,8 @@
  * it is handled by its one caller exactly like a failure to `require()`
  * `shell-tokenize.cjs` in its siblings (fail-open — the leg is skipped).
  *
- * WHY THIS SIGNAL AND NOT ANOTHER (measured 2026-10-01, see
- * `docs/decisions/dispatch-mcp-check-feasibility.md` for every candidate):
+ * WHY THIS SIGNAL AND NOT ANOTHER (measured 2026-10-01 against
+ * every candidate):
  * a stdio MCP server is a child of the harness, so no hook can ask the
  * harness "is this connection up". What the supervisor DOES leave behind,
  * in `<logDir>/<role>-supervisor.log`, is one `starting` line per launch

@@ -3,9 +3,9 @@
 # Table-driven oracle for scripts/check-mcp-coverage-matrix-drift.cjs — see
 # Task #591. Modeled directly on tests/check-ci-params-drift.test.sh and
 # tests/check-script-api-facts-drift.test.sh: every case below drives the
-# REAL script end-to-end via --matrix/--tools-dir/--repo-root, against
+# REAL script end-to-end via --registry/--tools-dir/--repo-root, against
 # synthetic fixtures built fresh per case under a scratch WORK_DIR — never
-# this repository's own real docs/mcp-coverage-matrix.md or
+# this repository's own real scripts/registry/mcp-coverage-facts.json or
 # tooling/mcp-gitlab/tools/ (the check-mcp-coverage-matrix-drift CI job is
 # the one that runs the real script against the real tree).
 #
@@ -26,6 +26,11 @@
 # Usage: sh tests/check-mcp-coverage-matrix-drift.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-COV-8 — tool_no_entry / entry_no_tool / script_no_entry / entry_no_script
+#   MCP-COV-9 — entry shape, duplicates, and the fatal refusals
+#   MCP-COV-10 — tool set from the tools directory, script set from the script-api sweep
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -116,14 +121,14 @@ EOF
 }
 
 # run_checker <case-dir>
-# Runs the real script against <case-dir>/matrix.md, <case-dir>'s own
+# Runs the real script against <case-dir>/registry.json, <case-dir>'s own
 # tooling/mcp-gitlab/tools/ (--tools-dir), with --repo-root <case-dir>.
 # Sets RUN_RC and RUN_OUT (combined stdout+stderr).
 run_checker() {
   RC_DIR="$1"
   RUN_RC=0
   RUN_OUT="$(node "$SCRIPT" \
-    --matrix "$RC_DIR/matrix.md" \
+    --registry "$RC_DIR/registry.json" \
     --tools-dir "$RC_DIR/tooling/mcp-gitlab/tools" \
     --repo-root "$RC_DIR" 2>&1)" || RUN_RC=$?
 }
@@ -135,15 +140,11 @@ CASE_DIR="$WORK_DIR/clean_pass"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
 write_api_script "$CASE_DIR" "tooling" "sample-script.sh"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-# Fixture matrix
-
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "script", "path": "tooling/sample-script.sh"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "clean_pass: exit code" "0" "$RUN_RC"
@@ -156,12 +157,10 @@ CASE_DIR="$WORK_DIR/tool_no_entry"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
 write_tool "$CASE_DIR" "orphan-tool.cjs" "orphan_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "tool_no_entry: exit code" "1" "$RUN_RC"
@@ -173,13 +172,11 @@ assert_contains "tool_no_entry: finding" "$RUN_OUT" "tool_no_entry	orphan_tool"
 CASE_DIR="$WORK_DIR/entry_no_tool"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "tool", "name": "ghost_tool"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "entry_no_tool: exit code" "1" "$RUN_RC"
@@ -193,13 +190,11 @@ mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
 write_api_script "$CASE_DIR" "tooling" "sample-script.sh"
 write_api_script "$CASE_DIR" "scripts" "orphan-script.sh"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "script", "path": "tooling/sample-script.sh"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "script_no_entry: exit code" "1" "$RUN_RC"
@@ -213,14 +208,12 @@ CASE_DIR="$WORK_DIR/entry_no_script"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
 write_api_script "$CASE_DIR" "tooling" "sample-script.sh"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "script", "path": "tooling/sample-script.sh"},
   {"kind": "script", "path": "tooling/ghost-script.sh"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "entry_no_script: exit code" "1" "$RUN_RC"
@@ -232,13 +225,11 @@ assert_contains "entry_no_script: finding" "$RUN_OUT" "entry_no_script	tooling/g
 CASE_DIR="$WORK_DIR/duplicate_tool_entry"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "tool", "name": "sample_tool"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "duplicate_tool_entry: exit code" "1" "$RUN_RC"
@@ -252,15 +243,13 @@ CASE_DIR="$WORK_DIR/malformed_entry"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
 write_api_script "$CASE_DIR" "tooling" "sample-script.sh"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"},
   {"kind": "script", "path": "tooling/sample-script.sh"},
   {"kind": "widget", "name": "nonsense"},
   {"kind": "tool", "name": "sample_tool", "path": "stray"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "malformed_entry: exit code" "1" "$RUN_RC"
@@ -268,47 +257,36 @@ assert_contains "malformed_entry: unrecognized kind" "$RUN_OUT" "malformed_entry
 assert_contains "malformed_entry: stray key" "$RUN_OUT" "unrecognized key \"path\""
 
 # ---------------------------------------------------------------------------
-# Case 8: fatal — no mcp-coverage-facts block at all (exit 2).
+# Case 8: fatal — the registry file does not exist at all (exit 2).
 # ---------------------------------------------------------------------------
-CASE_DIR="$WORK_DIR/fatal_block_missing"
+CASE_DIR="$WORK_DIR/fatal_registry_missing"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-Just prose, no fenced block at all.
-EOF
 run_checker "$CASE_DIR"
-assert_eq "fatal_block_missing: exit code" "2" "$RUN_RC"
-assert_contains "fatal_block_missing: message" "$RUN_OUT" "no \`\`\`mcp-coverage-facts block found"
+assert_eq "fatal_registry_missing: exit code" "2" "$RUN_RC"
+assert_contains "fatal_registry_missing: message" "$RUN_OUT" "registry not found"
 
 # ---------------------------------------------------------------------------
-# Case 9: fatal — two mcp-coverage-facts blocks (exit 2).
+# Case 9: fatal — valid JSON that is not an array (exit 2).
 # ---------------------------------------------------------------------------
-CASE_DIR="$WORK_DIR/fatal_block_duplicated"
+CASE_DIR="$WORK_DIR/fatal_not_array"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
-[]
-```
-
-```mcp-coverage-facts
-[]
-```
+cat > "$CASE_DIR/registry.json" <<'EOF'
+{"kind": "tool", "name": "sample_tool"}
 EOF
 run_checker "$CASE_DIR"
-assert_eq "fatal_block_duplicated: exit code" "2" "$RUN_RC"
-assert_contains "fatal_block_duplicated: message" "$RUN_OUT" "blocks found — exactly one is required"
+assert_eq "fatal_not_array: exit code" "2" "$RUN_RC"
+assert_contains "fatal_not_array: message" "$RUN_OUT" "must be a JSON array"
 
 # ---------------------------------------------------------------------------
-# Case 10: fatal — invalid JSON inside the block (exit 2).
+# Case 10: fatal — invalid JSON in the registry (exit 2).
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/fatal_invalid_json"
 mkdir -p "$CASE_DIR"
 write_tool "$CASE_DIR" "sample-tool.cjs" "sample_tool"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [ this is not json ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "fatal_invalid_json: exit code" "2" "$RUN_RC"
@@ -319,10 +297,8 @@ assert_contains "fatal_invalid_json: message" "$RUN_OUT" "not valid JSON"
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/fatal_tools_dir_missing"
 mkdir -p "$CASE_DIR"
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 []
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "fatal_tools_dir_missing: exit code" "2" "$RUN_RC"
@@ -339,12 +315,10 @@ cat > "$CASE_DIR/tooling/plain.sh" <<'EOF'
 #!/bin/sh
 echo "no GitLab reach here at all"
 EOF
-cat > "$CASE_DIR/matrix.md" <<'EOF'
-```mcp-coverage-facts
+cat > "$CASE_DIR/registry.json" <<'EOF'
 [
   {"kind": "tool", "name": "sample_tool"}
 ]
-```
 EOF
 run_checker "$CASE_DIR"
 assert_eq "non_api_script_ignored: exit code" "0" "$RUN_RC"
@@ -356,4 +330,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   exit 1
 fi
 
-echo "OK: all check-mcp-coverage-matrix-drift.cjs table-driven cases passed (clean_pass + tool_no_entry + entry_no_tool + script_no_entry + entry_no_script + duplicate_entry + malformed_entry (unrecognized kind + stray key) + fatal block-missing/block-duplicated/invalid-json/tools-dir-missing + a non-API-reaching script correctly ignored)"
+echo "OK: all check-mcp-coverage-matrix-drift.cjs table-driven cases passed (clean_pass + tool_no_entry + entry_no_tool + script_no_entry + entry_no_script + duplicate_entry + malformed_entry (unrecognized kind + stray key) + fatal registry-missing/not-array/invalid-json/tools-dir-missing + a non-API-reaching script correctly ignored)"

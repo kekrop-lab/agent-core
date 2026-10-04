@@ -6,6 +6,9 @@
 # scripts/agent-heads + core/skills (via --repo-root), never the real tree; the first case runs
 # --check over the real tree, which is the same check the assemble-cores CI job runs.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-CORE-3 (cases 2, 3, 6, 7: --check names every stale output and writes nothing)
 # Usage: sh tests/assemble-cores.test.sh
 # Exit: 0 and a single OK line on a clean run; otherwise every failed case is listed, exit non-zero.
 # ---------------------------------------------------------------------------
@@ -61,6 +64,8 @@ new_fixture fresh
 run_asm "$FX" --check
 [ "$RC" -eq 1 ] || fail "fresh: --check expected 1, got $RC"
 case "$OUT" in *"core/agents/coder.md (missing)"*"core/output-styles/architect.md (missing)"*) ;; *) fail "fresh: missing outputs not named: $OUT" ;; esac
+# A check run writes nothing (VEN-CORE-3): the outputs it named as missing are still absent.
+[ ! -e "$FX/core/agents/coder.md" ] || fail "fresh: --check must not write an output"
 
 # 3. write, then check is clean and a second write changes nothing.
 run_asm "$FX"

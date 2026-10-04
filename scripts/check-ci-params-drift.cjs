@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /*
  * scripts/check-ci-params-drift.cjs — Task #340: a mechanical check that
- * docs/ci-facts.md's own per-job facts match the jobs
+ * the CI job registry (scripts/registry/ci-job-facts.json, see docs/ci/registry.md
+ * CI-REG-1..12) matches the jobs
  * .gitlab-ci.yml actually defines, reading DECLARED FIELDS ONLY — never a
  * word of surrounding prose.
  *
@@ -22,10 +23,8 @@
  * prose-scanning checker entirely (commit 6c0f744); this file is the
  * from-scratch replacement #331 promised, and #340's own scope.
  *
- * THE MODEL: FIELDS, NEVER PROSE — NO FALLBACK. §4 now carries exactly one
- * fenced code block, opened with the literal fence line
- * ```ci-job-facts
- * and closed with a bare ``` — containing a JSON array, one object per CI
+ * THE MODEL: FIELDS, NEVER PROSE — NO FALLBACK. The registry is
+ * the whole of scripts/registry/ci-job-facts.json — a JSON array, one object per CI
  * job, with exactly these keys:
  *   job              - the real .gitlab-ci.yml job name (string)
  *   stage            - the job's stage: (string)
@@ -68,26 +67,24 @@
  *                      string-concatenation-aware reader (this script
  *                      deliberately checks nothing else here — see "WHAT
  *                      REMAINS TRUSTED" below)
- * The checker parses THIS BLOCK ONLY. There is no secondary path that reads
- * the markdown prose beside it, before it, or after it, under any
- * condition — not for a missing field, not for a field this script does not
- * recognize, not as a fallback when the block itself is absent. A missing
- * or unparsable block is a fatal, loud refusal (exit 2), never a silent
- * "nothing to check". This is the structural guarantee #331's model never
- * had: prose sitting next to a correct or incorrect field cannot move the
- * verdict, because nothing here ever reads it. See
- * tests/check-ci-params-drift.test.sh for cases that plant the exact
- * historical bypass phrasings (an unclosed paren, a negated trigger phrase,
- * a corrective-looking parenthetical hiding a live claim) as prose beside
- * BOTH a correct and an incorrect field, and show the verdict is identical
- * either way — proving those four classes structurally impossible here,
- * not merely absent from this run.
+ * The checker parses the registry file and nothing else: the whole file IS
+ * the registry, so there is no surrounding text to read and no secondary
+ * path or fallback reader, under any condition — not for a missing field,
+ * not for a field this script does not recognize. A missing registry
+ * file, invalid JSON, or JSON that is not an array is a fatal, loud
+ * refusal (exit 2), never a silent "nothing to check" (CI-REG-9). A
+ * well-formed array holding a malformed ENTRY is not fatal: it is reported
+ * as a `malformed_entry` finding and the run exits 1 (CI-REG-10). This is
+ * the structural guarantee #331's model never had: prose can never move the
+ * verdict, because nothing here reads any. See the `prose_is_not_a_registry`
+ * case in tests/check-ci-params-drift.test.sh: a markdown document passed
+ * as the registry is refused, never mined for a block.
  *
  * WHAT THIS SCRIPT MECHANICALLY VERIFIES, PER JOB:
  *   1. EXISTENCE, BOTH DIRECTIONS — every real job in .gitlab-ci.yml has
  *      exactly one `ci-job-facts` entry (`job_no_entry` otherwise), and
  *      every entry names a real job (`entry_no_job` otherwise); a job named
- *      twice in the block is `duplicate_entry`.
+ *      twice in the registry is `duplicate_entry`.
  *   2. stage / image — the declared value equals the job's real `stage:`/
  *      `image:` value, exactly (`stage_mismatch` / `image_mismatch`).
  *   3. installs — the declared list equals (as a SET — order does not
@@ -148,18 +145,17 @@
  *     `echo` statement specifically, not that it is on the CLEAN-run path
  *     rather than some other branch, not that it is the ONLY such string in
  *     the file.
- *   - Every fact about a job entirely outside the eight schema keys above —
+ *   - Every fact about a job entirely outside the seven schema keys above —
  *     this script has no opinion on prose ABOUT a job (why it exists, what
  *     Task added it, what it replaced) because it never reads any prose
- *     at all, per the model above. #340 also compressed that prose in §4
- *     itself to short, clearly-labelled "context, not verified" notes,
- *     precisely because nothing here — or anywhere — checks it; keeping it
- *     terse is what keeps it honest about that.
+ *     at all, per the model above. Such context lives outside the registry
+ *     (PROC-PARAMS-2 to PROC-PARAMS-6) precisely because nothing here — or
+ *     anywhere — checks it.
  *
  * Usage:
  *   node scripts/check-ci-params-drift.cjs
  *     [--gitlab-ci <path>]       default: .gitlab-ci.yml under the cwd
- *     [--ci-facts <path>] default: docs/ci-facts.md under cwd
+ *     [--registry <path>]        default: scripts/registry/ci-job-facts.json under cwd
  *     [--repo-root <path>]      default: the cwd — where a successSignature
  *                                check resolves a `tests/...`/`.claude/...`
  *                                script path from
@@ -170,9 +166,9 @@
  *
  * Exit: 0 and a single OK line (plus the NOTE lines above) when every real
  * job has a matching, agreeing entry and vice versa; one FOUND: line per
- * finding and exit 1 otherwise; exit 2 on a fatal parse/schema problem that
- * makes comparison impossible at all (no `ci-job-facts` block, more than
- * one, invalid JSON, or a malformed entry).
+ * finding (a malformed entry included: `malformed_entry`) and exit 1
+ * otherwise; exit 2 only on a fatal problem that makes comparison impossible
+ * at all: a missing registry file, invalid JSON, or JSON that is not an array.
  */
 
 'use strict';
@@ -453,54 +449,24 @@ function parseGitlabCi(rawText) {
 }
 
 /* ---------------------------------------------------------------------- *
- * ci-facts.md extraction — the "ci-job-facts" fenced block ONLY.
+ * Registry extraction — scripts/registry/ci-job-facts.json (a JSON array).
  * ---------------------------------------------------------------------- */
 
-const FENCE_OPEN = '```ci-job-facts';
-const FENCE_CLOSE = '```';
-
 /**
- * Returns { ok:true, entries } or { ok:false, fatal:<message> }. Never
- * reads a single character of markdown outside the one fenced block it
- * finds — refuses loudly on zero or more than one such block, rather than
- * silently picking one.
+ * Returns { ok:true, entries } or { ok:false, fatal:<message> }. The whole
+ * file is the registry: there is no surrounding text to read and no
+ * fallback reader, so invalid JSON or a non-array is refused loudly.
  */
 function parseManifest(rawText) {
   const text = normalizeNewlines(rawText);
-  const openIdx = [];
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_OPEN) openIdx.push(i);
-  }
-  if (openIdx.length === 0) {
-    return { ok: false, fatal: `no ${FENCE_OPEN} block found in ci-facts.md` };
-  }
-  if (openIdx.length > 1) {
-    return {
-      ok: false,
-      fatal: `${openIdx.length} ${FENCE_OPEN} blocks found — exactly one is required`,
-    };
-  }
-  const start = openIdx[0] + 1;
-  let end = -1;
-  for (let i = start; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_CLOSE) {
-      end = i;
-      break;
-    }
-  }
-  if (end === -1) {
-    return { ok: false, fatal: `${FENCE_OPEN} block is never closed with a bare ${FENCE_CLOSE}` };
-  }
-  const jsonText = lines.slice(start, end).join('\n');
   let data;
   try {
-    data = JSON.parse(jsonText);
+    data = JSON.parse(text);
   } catch (e) {
-    return { ok: false, fatal: `ci-job-facts block is not valid JSON: ${e.message}` };
+    return { ok: false, fatal: `ci-job-facts registry is not valid JSON: ${e.message}` };
   }
   if (!Array.isArray(data)) {
-    return { ok: false, fatal: 'ci-job-facts block must be a JSON array' };
+    return { ok: false, fatal: 'ci-job-facts registry must be a JSON array' };
   }
   return { ok: true, entries: data };
 }
@@ -670,14 +636,14 @@ function main() {
   if (argv.includes('-h') || argv.includes('--help')) usage();
 
   let gitlabCiPath = path.join(process.cwd(), '.gitlab-ci.yml');
-  let ciFactsPath = path.join(process.cwd(), 'docs', 'ci-facts.md');
+  let registryPath = path.join(process.cwd(), 'scripts', 'registry', 'ci-job-facts.json');
   let repoRoot = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--gitlab-ci') {
       gitlabCiPath = argv[++i];
-    } else if (argv[i] === '--ci-facts') {
-      ciFactsPath = argv[++i];
+    } else if (argv[i] === '--registry') {
+      registryPath = argv[++i];
     } else if (argv[i] === '--repo-root') {
       repoRoot = argv[++i];
     } else {
@@ -690,13 +656,13 @@ function main() {
     process.stderr.write(`ERROR: .gitlab-ci.yml not found at ${gitlabCiPath}\n`);
     process.exit(2);
   }
-  if (!fs.existsSync(ciFactsPath)) {
-    process.stderr.write(`ERROR: ci-facts.md not found at ${ciFactsPath}\n`);
+  if (!fs.existsSync(registryPath)) {
+    process.stderr.write(`ERROR: ci-job-facts registry not found at ${registryPath}\n`);
     process.exit(2);
   }
 
   const realJobs = parseGitlabCi(fs.readFileSync(gitlabCiPath, 'utf8'));
-  const manifest = parseManifest(fs.readFileSync(ciFactsPath, 'utf8'));
+  const manifest = parseManifest(fs.readFileSync(registryPath, 'utf8'));
 
   if (!manifest.ok) {
     process.stderr.write(`ERROR: ${manifest.fatal}\n`);
@@ -748,6 +714,4 @@ module.exports = {
   extractRules,
   compare,
   singleInvocationPath,
-  FENCE_OPEN,
-  FENCE_CLOSE,
 };

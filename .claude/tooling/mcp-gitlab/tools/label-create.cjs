@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/label-create.cjs — the "label_create" tool (#261). Creates exactly
  * ONE user label (e.g. "module::server") — never a label inside a
@@ -16,8 +16,8 @@
  *
  * A "module::*" name is refused when this project's own config declares
  * `"noModules": true` (#684) — the project-owned, machine-readable way a
- * project with no module map says so (policy.cjs's validateProjectConfig;
- * docs/mcp-gitlab.md). Undeclared (the key absent, null or false) means
+ * project with no module map says so (policy.cjs's validateProjectConfig).
+ * Undeclared (the key absent, null or false) means
  * allowed, byte-for-byte as before. The check runs before any network call.
  *
  * The structural-family check and the GitLab I/O both live in

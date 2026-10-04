@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-CLOSE-2 - a null route/timing/pipelines/code is refused unless assertedFields supplies a reason
 # ---------------------------------------------------------------------------
 # Oracle for report-schema.cjs's `validateAssertedFields`/`applyAssertedFields`/
 # `validateAssertableFieldsPresent` (agent-core Task #486, "Completeness at
@@ -21,6 +23,9 @@
 # Usage: sh tests/mcp-gitlab-report-asserted-fields.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-REP-9 — a null mined field needs an assertedFields entry
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333).
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

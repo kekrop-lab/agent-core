@@ -1,5 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Fact checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-10 (a Write or Edit of a manifest-listed file).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/vendored-file-write-fence.cjs (Task #382) — the
 # PreToolUse hook on the Write/Edit tools that denies a hand `Write`/`Edit`
 # call whose `file_path` names a path a project's own `.claude/instructions.yml`

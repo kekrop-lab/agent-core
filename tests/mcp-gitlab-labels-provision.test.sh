@@ -79,6 +79,9 @@
 # Usage: sh tests/mcp-gitlab-labels-provision.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-WI-16 — label_create refuses structural names and collisions
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -511,7 +514,7 @@ async function main() {
     // structural family up front (tools/lib/user-label-guard.cjs), so it can never touch what labels_ensure
     // provisions either.
     'tag_delete', // #288: deletes a repository TAG, unrelated to labels — Architect-only, closes the
-    // tag-deletion gap Matrix #280 §5.2 found (the v2.0.0 withdrawal needed it and had none)
+    // tag-deletion gap the #280 coverage audit found (the v2.0.0 withdrawal needed it and had none)
     'release_delete', // #288: deletes a project RELEASE object (never the underlying tag — its own header),
     // unrelated to labels — Architect-only, same #280 §5.2 gap as tag_delete above
     'work_item_link_remove', // #645: removes one RELATED link between two work items, unrelated to labels —

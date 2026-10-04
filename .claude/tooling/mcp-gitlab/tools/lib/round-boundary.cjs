@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/round-boundary.cjs — the shared "opening a round is a status
  * transition" mechanic (agent-core Task #558), wired into `status-
@@ -61,9 +61,8 @@
  * `report-schema.cjs`'s `buildDispatchEntry`, is the instant THIS TOOL CALL
  * is handled — the moment the orchestrator chose to declare the round, not
  * a direct observation of when the dispatched sub-session actually began
- * consuming compute. `docs/task-report.md`'s own "What 'server-stamped'
- * honestly measures" paragraph states this generally, for both `started`
- * and `ended`, with a measured real-world example; not repeated in full
+ * consuming compute. The same holds, generally, for both `started`
+ * and `ended`; not repeated in full
  * here. Capturing the harness's own reported duration instead is a
  * DIFFERENT, larger Task, out of this module's own scope.
  *

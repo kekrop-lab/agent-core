@@ -1,4 +1,8 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-MR-15 — the doc-first legs are not-applicable without the config at the MR head
+#   MCP-MR-16 — the Task kind comes from the source branch's Task
+#   MCP-MR-17 — the author check reads the Tech-Writer email from the project config
 # ---------------------------------------------------------------------------
 # Oracle for the doc-first merge-gate legs (Task #749, child of Issue #746):
 # tooling/mcp-gitlab/tools/lib/doc-first-gate.cjs, wired into mr_merge and

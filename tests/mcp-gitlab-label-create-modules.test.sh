@@ -1,4 +1,7 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-CONF-11 — a module::* label is refused when the project declares no modules
+#   MCP-WI-16 — label_create refuses a module::* name under noModules
 # ---------------------------------------------------------------------------
 # Oracle for label_create's two #684 additions (tools/label-create.cjs), plus
 # the matching policy.cjs validateProjectConfig() shape check:

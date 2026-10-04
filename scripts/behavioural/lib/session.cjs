@@ -78,9 +78,14 @@ function runSession(bin, args, cwd, prompt, timeoutMs) {
       clearTimeout(timer);
       resolve({ stdout, stderr: `${stderr}${e.message}`, code: null, timedOut, spawnError: e.message });
     });
+    // A claude that exits before reading its prompt (crash, bad flag, vanished binary) closes the pipe under the
+    // write: without this handler the EPIPE is an unhandled stream error that kills the whole runner. Recorded
+    // here, reported by the caller as that session's ERROR; 'close' still resolves with the real exit code.
+    let stdinError = null;
+    child.stdin.on('error', (e) => { stdinError = `could not write the prompt to stdin: ${e.message}`; });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ stdout, stderr, code, timedOut });
+      resolve(stdinError ? { stdout, stderr, code, timedOut, stdinError } : { stdout, stderr, code, timedOut });
     });
     child.stdin.end(prompt);
   });

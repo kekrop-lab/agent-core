@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # git-credential-agent.sh — a read-only git credential helper (#264).
 #
@@ -59,7 +59,7 @@
 # Classified agent-facing, Task #445 — every role's own documented push
 # recipe (printed by push-credential-guard's refusal, identical for every
 # role); never run by CI,
-# never a human-only step. See docs/decisions/tooling-execution-contexts.md.
+# never a human-only step.
 # ---------------------------------------------------------------------------
 set -eu
 

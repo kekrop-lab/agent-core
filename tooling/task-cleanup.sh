@@ -14,7 +14,15 @@
 #      branch's tip, and the optional <worktree-path> (the one argument that
 #      reaches a placeholder worktree whose HEAD is NOT the Task tip — a
 #      placeholder at an older commit is some OTHER Task's live worktree and
-#      is never touched by guesswork);
+#      is never touched by guesswork). A worktree named by <worktree-path>
+#      may also stand on a role's OWN local branch (`work786`, `t781-r2`, ...,
+#      any name outside the namespaces below): it is removed and its branch
+#      deleted with `git branch -d` under the same checks as every target —
+#      worktree clean, HEAD merged into the default branch, so no commit is
+#      lost. If that branch is `task/*`, `release/*`, `chore/*` (the Task
+#      branch itself excepted) or the default branch, it is a shared or
+#      another Task's branch: STOP, nothing removed, branch never deleted.
+#      The scan alone never selects such a worktree;
 #   2. `git fetch --prune` (the Task branch's remote-tracking ref is read
 #      first, then pruned), so `git branch -d` is not fooled by a stale
 #      upstream;
@@ -206,10 +214,21 @@ while IFS="$TAB" read -r p h br lk; do
     "refs/heads/$task") ;;
     refs/heads/worktree-agent-*) del=${br#refs/heads/} ;;
     -) ;;
-    *)
-      stop "worktree $p is on '${br#refs/heads/}', neither '$task' nor a harness placeholder; not touching its branch" \
-        "git worktree remove $p   # and delete that branch yourself if it is yours"
-      continue
+    refs/heads/*)
+      # A role's own local branch (work786, t781-r2, ...). Only reachable via
+      # the explicit <worktree-path> (the scan never picks it). Shared or
+      # other-Task branches are never a role's scratch branch: STOP and never
+      # delete them (#791). Anything else is deleted with `-d` below, after
+      # the same clean + HEAD-merged checks every target passes.
+      b=${br#refs/heads/}
+      case "$b" in
+        task/* | release/* | chore/* | "$default")
+          stop "worktree $p is on '$b', a shared or another Task's branch (task/*, release/*, chore/*, the default branch); not touching its branch" \
+            "git worktree remove $p   # and decide about '$b' yourself"
+          continue
+          ;;
+      esac
+      del=$b
       ;;
   esac
 

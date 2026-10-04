@@ -134,6 +134,17 @@
 # Usage: sh tests/mcp-gitlab-merge.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-MR-6 — mr_merge sends the full sha
+#   MCP-MR-7 — closing keywords refused in title, description and commits
+#   MCP-MR-8 — a running or delayed pipeline is waited on
+#   MCP-MR-9 — a manual or blocked pipeline is refused at once
+#   MCP-MR-10 — a stale source branch is refused
+#   MCP-MR-11 — declared barrier jobs are played and a failure is reported
+#   MCP-MR-12 — mr_merge_checks is a read-only dry run
+#   MCP-MR-13 — mr_merge_checks never waits
+#   MCP-MR-14 — host mergeability checks appear verbatim
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

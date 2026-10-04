@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the `outcome` field report_finalize gained under #347 —
-# docs/task-report.md's write side of "a Task can ship a decision instead of
+# REP-SCHEMA-15 and REP-SCHEMA-16's write side of "a Task can ship a decision instead of
 # a diff" (the concrete case: #339, a disproved hypothesis, code.commits: 0,
 # branch deleted, MR !375 never merged). Same shape and spirit as
 # tests/mcp-gitlab-report.test.sh, deliberately a SEPARATE file rather than

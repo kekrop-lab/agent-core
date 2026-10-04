@@ -34,7 +34,7 @@ Two further steps are optional, later, and on demand; neither is required to sel
 
 ## Design mockups
 
-A fact may list its mockups in an optional `assets:` line (contract section 1.1): a repository file (an image or any other file) is hashed into the lock, so changing it makes the fact and everything that depends on it stale until reviewed and accepted; an external link (for example Figma) is only recorded and printed by `show`, never fetched or checked, so a change made in the external tool is not detected. Asset files are never governed docs and never searched as tests; `docs/assets/` is a good place for them. The merge gate treats a changed asset like a changed fact.
+A fact may list its mockups in an optional `- **assets:**` item (contract section 1.1): a repository file (an image or any other file) is hashed into the lock, so changing it makes the fact and everything that depends on it stale until reviewed and accepted; an external link (for example Figma) is only recorded and printed by `show`, never fetched or checked, so a change made in the external tool is not detected. Asset files are never governed docs and never searched as tests; `docs/assets/` is a good place for them. The merge gate treats a changed asset like a changed fact.
 
 ## The doc-first workflow
 

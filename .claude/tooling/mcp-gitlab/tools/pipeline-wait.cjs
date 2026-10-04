@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-wait.cjs — the "pipeline_wait" tool (agent-core Task #633,
  * child of Issue #632). A read-only, BLOCKING call that returns once one
@@ -10,7 +10,6 @@
  * a Java implementation and its documentation are: independent artifacts
  * that must agree on behaviour, never on source) — see this Task's own
  * "Contract" section below for exactly which choices are mirrored, and
- * `docs/decisions/tooling-execution-contexts.md` /
  * `tooling/pipeline-wait.sh`'s own header for why the background-script
  * form still has a job this tool cannot do: a background process lets the
  * calling agent keep working while it waits (dispatching, filing, reading);
@@ -43,7 +42,7 @@
  * measured as follows, from inside this dispatched sub-session (a
  * genuinely-restarted top-level session, which could exercise this tool
  * live through the approved MCP channel, was not available to this Coder —
- * `docs/tooling-authoring.md` §3's own restart trap: a tool this Task itself just
+ * the restart trap: a tool this Task itself just
  * added is invisible to the ALREADY-RUNNING server process backing this
  * session, so this tool could not be invoked through that channel to
  * observe the harness's own client-side behaviour end to end):

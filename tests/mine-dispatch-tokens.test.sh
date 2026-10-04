@@ -1,8 +1,11 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TOKEN-8 - usage is attributed to an agent by the exact agentId join
+#   REP-TOKEN-9 - each message counts once; an unattributable agent is reported, never merged
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/mine-dispatch-tokens.cjs — see #246 (the
 # miner) and #245 (the dispatches[] token-field schema in
-# docs/task-report.md this miner feeds). Same shape and spirit as
+# REP-TOKEN-1 this miner feeds). Same shape and spirit as
 # tests/mine-severity.test.sh (#219): mining is a mechanical tool, this
 # oracle is what lets it stay that way.
 #

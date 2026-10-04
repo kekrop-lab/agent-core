@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 # Architect — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -16,7 +16,7 @@ are legitimate — and they say different things, so pick the true one, not the 
 * **The role is used, it just has no project-specific delta** — the generic `SKILL.md` contract is
   enough as written. Replace the whole content with `Role used as-is: no project-specific delta.` plus
   a sentence saying why. **Plausible on a small project:** the document set and release mechanics
-  are already recorded in `.claude/project_params.md` §6 and §9 — most of this file is pointers to
+  are already recorded in `.claude/project_params.md#document-set-of-record` and `.claude/project_params.md#release-and-versioning` — most of this file is pointers to
   that file anyway.
 
 Keep both phrases verbatim, so the two situations stay distinguishable at a glance.
@@ -25,30 +25,30 @@ Most of this file is **pointers**, not restated content: `AGENTS.md` and the wor
 (`.claude/workflow.md` + `.claude/workflow_overrides.md` + `.claude/project_params.md`) stay the
 single sources.
 
-## Document set of record (SKILL §4)
+## Document set of record (`architect/SKILL.md#build-order`)
 
 The portable `SKILL.md` names no document. The set itself is a project coordinate every role may need,
-so it is pinned once in **`.claude/project_params.md` ("Document set of record")** — read it there, and
+so it is pinned once in **`.claude/project_params.md#document-set-of-record`** — read it there, and
 record below only what is specific to the Architect's use of it.
 
 * Design of record, runtime/flow of record, mapping / decision log: `.claude/project_params.md`.
 * Build order & sequencing: the tracker — Issues as large steps, Tasks as slices — per
-  `.claude/workflow.md` §2/§3.
+  `.claude/workflow.md#work-item-taxonomy` / `.claude/workflow.md#status-lifecycle`.
 * `<Anything the Architect reads before planning that is NOT in that set, e.g. an external spec.>`
 
 ## Tracker
 
-* Host, project path and numeric id: `.claude/project_params.md` §1 (single source — do not copy the
+* Host, project path and numeric id: `.claude/project_params.md#tracker-coordinates` (single source — do not copy the
   values here; a copy goes stale silently).
-* Label schema, `status::*` lifecycle, ownership: `.claude/workflow.md` §2/§3.
+* Label schema, `status::*` lifecycle, ownership: `.claude/workflow.md#work-item-taxonomy` / `.claude/workflow.md#status-lifecycle`.
 * `<Any project-specific board/filter the Architect is expected to watch, e.g. the handoff::done
   inbox filter URL.>`
 
 ## Release mechanics
 
-* Release procedure and ownership: `.claude/workflow.md` §12 (drive it with the `release_plan` tool), plus the
-  project's own steps under `releasePlan` in its MCP config (and any deviation the config cannot express in `.claude/workflow_overrides.md` §12).
-* Version single-source, publish/deploy steps, SemVer policy: `.claude/project_params.md` §9.
+* Release procedure and ownership: `.claude/workflow.md#release-and-versioning` (drive it with the `release_plan` tool), plus the
+  project's own steps under `releasePlan` in its MCP config (and any deviation the config cannot express in `.claude/workflow_overrides.md#release-override`).
+* Version single-source, publish/deploy steps, SemVer policy: `.claude/project_params.md#release-and-versioning`.
 * `<Anything the Architect does by hand at a cut that the checklist cannot express.>`
 
 ## Task-close parameters
@@ -61,5 +61,5 @@ record below only what is specific to the Architect's use of it.
   `[Critical]` / `[Major]` / `[Minor]` form (optionally `[bug]`-prefixed) mines to the same bucket.
   `<confirm which form this project's Reviewer/QA actually emit>`. (Authoritative copies live in the
   Reviewer/QA `project_patterns.md`.)
-* Route/status taxonomy: `.claude/workflow.md` §3.
+* Route/status taxonomy: `.claude/workflow.md#status-lifecycle`.
 * Deltas from the portable procedure: `<list them, or "none">`.

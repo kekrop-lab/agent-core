@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-mined-fields.cjs — `report_correct_mined_fields`
  * (#344, scope item 2): the ONLY way to change a mined field
@@ -25,7 +25,7 @@
  * computation over already-immutable tracker history that can be re-run
  * correctly at any later time, so correcting one is not a second guess
  * about what happened, it is re-applying the same deterministic mining
- * procedure `docs/task-report.md` already documents.
+ * procedure.
  *
  * ONLY EVER APPLIES TO AN ALREADY-FINALIZED REPORT. A report still in
  * draft has no need for this tool at all — its mined fields are not yet

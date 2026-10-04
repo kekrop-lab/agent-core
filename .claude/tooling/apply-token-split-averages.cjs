@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 // apply-token-split-averages.cjs — fills an ALREADY-FINALIZED
 // kekrop-task-report/1 report's `dispatches[]` entries that carry NO
 // measured token split (all six token fields null) with a COMPUTED AVERAGE,
@@ -297,9 +297,8 @@ function isFullyUnmeasured(entry) {
  * Task #508 rule (dispatches non-empty and EVERY entry unmeasured): Task
  * #552's own two named backfill populations are dominated by MIXED reports
  * — an otherwise fully-measured report carrying one or two entries Task
- * #545/#546 already marked `dispatch-interrupted-unreadable` (`docs/
- * residual-token-split-repair-run.md`, `docs/sibling-projects-token-split-
- * repair-run.md`) — never a report where NOTHING at all was ever measured.
+ * #545/#546 already marked `dispatch-interrupted-unreadable`
+ * in the two repair runs — never a report where NOTHING at all was ever measured.
  * Requiring the WHOLE report to be unmeasured, as Task #508's own narrower
  * population happened to allow, would silently skip almost every report
  * this Task actually needs to touch. `buildCorrectedDispatches` below

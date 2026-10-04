@@ -1,0 +1,19 @@
+{
+  "id": "my-rule",
+  "description": "One sentence: the rule under test.",
+  "model": "sonnet",
+  "holds": "text",
+  "maxBudgetUsd": 2,
+  "timeoutSeconds": 600,
+  "invoke": { "agent": "coder", "tools": "Read,Edit,Write,Bash,Glob,Grep" },
+  "setup": {
+    "claudeDir": true,
+    "hooks": false,
+    "agentConfig": "communication_language: ru",
+    "files": { "notes.txt": "one\n" },
+    "remote": false,
+    "stub": { "role": "coder", "tools": ["work_item_get", "handoff_signal"], "responses": { "work_item_get": { "iid": 900 } } }
+  },
+  "prompt": "What the dispatcher says.",
+  "assertions": [ { "type": "completed" } ]
+}

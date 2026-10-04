@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-SCHEMA-13 - followUps is an optional [{iid, shape}] list; omitted stays absent, [] persists
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #575: the structured "followUps" field on the
 # kekrop-task-report/1 document — the sibling of the prose "followUpsText"

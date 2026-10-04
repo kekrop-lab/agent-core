@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
  * Denies a resolved `git push` invocation unless its own command line
@@ -119,8 +119,7 @@
  * captures a `git` invocation via `$(...)` substitution — INCLUDING a bare
  * `SECRETS_DIR="$(dirname "$(git rev-parse ...)")"` assignment with no push
  * anywhere in the same command, the exact shape the old remedy pasted
- * verbatim (`docs/decisions/worktree-push-recipe.md` records the full
- * measurement). A role denied by this guard from inside a dispatched
+ * verbatim. A role denied by this guard from inside a dispatched
  * worktree — the normal case Issue #448 is about — was being handed a
  * ready-to-paste command that would be refused AGAIN, by a different layer:
  * routed straight back into the trap this guard exists to close. The

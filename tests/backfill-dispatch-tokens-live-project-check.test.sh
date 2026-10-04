@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TRDIR-2 - live mode refuses a foreign transcripts directory before listing any Task
 # ---------------------------------------------------------------------------
 # LIVE-mode oracle for tooling/backfill-dispatch-tokens.cjs's own
 # PROJECT-DIRECTORY MEMBERSHIP CHECK (agent-core Task #605, Issue #595) --

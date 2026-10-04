@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 // apply-legacy-scalar-token-split.cjs — fills an ALREADY-FINALIZED
 // kekrop-task-report/1 report's LEGACY SCALAR-ONLY `dispatches[]` entries
 // (agent-core Task #550's own `isLegacyScalarOnly` shape: a real, already-
@@ -41,7 +41,7 @@
 // full decision text this script shares). Task #550 measured this
 // population precisely (37 entries: 23 on `kekrop-lab/kekrop-framework/
 // back/core`, 14 on `kekrop-lab/dashboards/dashboard` — Task #546's own
-// record, `docs/sibling-projects-token-split-repair-run.md` §6) and named
+// record) and named
 // the gap this script closes: no existing tool could record ANYTHING for a
 // report whose unmeasured entries are ALL legacy-scalar-shaped, because
 // `isEntryUnmeasured`'s own "all six fields null" test never matches an
@@ -176,8 +176,8 @@
 //                           to gitlab.cjs's own createClient().
 //
 // Classified architect-only, Task #552 (the identical classification every
-// write-capable report-repair tool in this family carries — see `docs/
-// decisions/tooling-execution-contexts.md`): this is a WRITE-capable
+// write-capable report-repair tool in this family carries):
+// this is a WRITE-capable
 // report-repair tool and must run only from the Architect's own
 // interactive, main-checkout session, never from a dispatched sub-session's
 // isolated worktree.

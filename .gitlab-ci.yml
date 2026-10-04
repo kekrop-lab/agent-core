@@ -250,8 +250,8 @@ check-merge-gate-legs:
 # runner's pull_policy is if-not-present.
 #
 # "image not found"/"pull access denied" on one of these jobs means that machine's
-# runner is missing either the image or that policy — see docs/internals.md,
-# "Running this repository's own CI locally", for the two-step prerequisite
+# runner is missing either the image or that policy — see TOOL-LCI-1..3
+# (docs/tooling/local-ci.md) for the two-step prerequisite
 # (build the image, set the runner's pull_policy) and the full rationale
 # (Dockerfile.ci's own header covers the versioned-tag discipline).
 #
@@ -871,7 +871,7 @@ report-completeness-oracle-test:
 # mine-dispatch-tokens-test (#246) — runs the table-driven oracle for
 # tooling/mine-dispatch-tokens.cjs (tests/mine-dispatch-tokens.test.sh,
 # added by #246, the per-dispatch token-split miner behind the
-# dispatches[] token fields docs/task-report.md's schema gained at #245) on
+# dispatches[] token fields the report schema gained at #245 (REP-TOKEN-1, REP-TOKEN-2)) on
 # every merge-request pipeline, so the oracle actually burns rather than
 # sitting unexecuted — same rationale as mine-severity-test above, modeled
 # on it directly. This is the repository's OWN test file, at the
@@ -1148,6 +1148,28 @@ sync-instructions-layers-test:
       - tests/.markers/
   script:
     - bash tests/sync-instructions-layers.test.sh
+
+# provision-identities-test (#786) — runs tests/provision-identities-missing-user.test.sh:
+# provision-identities.sh against a local stub GitLab whose user lookup returns `[]`
+# (fact VEN-PROV-2). Working-tree copy of the script, no token, no network.
+provision-identities-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    # agent-core-ci:1 carries no curl (called by the script under test). No coreutils: expiry_date()
+    # runs on BusyBox date (fact VEN-PROV-9).
+    - apk add --no-cache curl >/dev/null
+    - bash tests/provision-identities-missing-user.test.sh
+    # Fact VEN-PROV-9 (#789): expiry_date() with a date stub that only knows `+%s`, plus the
+    # --token-ttl-days validation. Same image and rules, so it shares this job, not a runner slot.
+    - bash tests/provision-identities-expiry.test.sh
 
 # sync-instructions-layer-argument-test (#763) — runs
 # tests/sync-instructions-layer-argument.test.sh: the explicit `--layers` /
@@ -1530,6 +1552,25 @@ bootstrap-mcp-json-test:
       - tests/.markers/
   script:
     - bash tests/bootstrap-mcp-json.test.sh
+
+# bootstrap-mcp-json-empty-table-test (#787) — drives the REAL bootstrap.sh against scratch consumers whose
+# .claude/project_params.md has an empty section 1 table (no table, one coordinate row only): step 6 must
+# print the documented ".mcp.json: SKIPPED" line and the run must exit 0, never die silently under
+# `set -euo pipefail`. `agent-core-ci:1` carries git/bash/node; coreutils is installed first, as for
+# vendoring-facts-test, because a real run writes the manifest with GNU sha256sum.
+bootstrap-mcp-json-empty-table-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - apk add --no-cache coreutils >/dev/null
+    - bash tests/bootstrap-mcp-json-empty-table.test.sh
 
 # bootstrap-gitattributes-block-test (#398) — runs the table-driven oracle
 # (tests/bootstrap-gitattributes-block.test.sh) for bootstrap.sh's own
@@ -1919,7 +1960,7 @@ check-tests-wired-test:
 # scenario file (a typo found here costs nothing; found after a paid run it
 # wastes the run). It starts NO `claude` session and spends nothing: the real
 # headless runs cost money and are a manual pre-release step documented in
-# docs/behavioural-tests.md, deliberately not a pipeline job. The repository's
+# docs/ci/behavioural-runner.md (CI-BEH-2), deliberately not a pipeline job. The repository's
 # OWN test file at the repository root, not a vendored artifact, so this runs
 # the working-tree copy; sources tests/lib/mark-ran.sh like every sibling, hence
 # the markers artifacts stanza. Needs Node and the VCS client, both already on
@@ -2012,12 +2053,12 @@ check-contract-coverage-test:
     - sh tests/check-contract-coverage.test.sh
 
 # check-ci-params-drift (#340) — the mechanical check, over the REAL working tree, that every
-# docs/ci-facts.md "ci-job-facts" entry matches the .gitlab-ci.yml job it names: stage,
+# scripts/registry/ci-job-facts.json entry matches the .gitlab-ci.yml job it names: stage,
 # image, installs, rules, command and (where declared) successSignature, read as DECLARED FIELDS from
-# one fenced JSON block, never inferred from surrounding prose — see scripts/check-ci-params-drift.cjs's
+# one JSON registry file, never inferred from surrounding prose — see scripts/check-ci-params-drift.cjs's
 # own header for the full model and why #331's own prose-scanning predecessor was dropped rather than
 # kept as a fallback. Runs node scripts/check-ci-params-drift.cjs with no flags, which reads
-# .gitlab-ci.yml and docs/ci-facts.md from the cwd. Needs Node — already present on
+# .gitlab-ci.yml and scripts/registry/ci-job-facts.json from the cwd. Needs Node — already present on
 # agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only files
 # already in the working tree.
 check-ci-params-drift:
@@ -2035,8 +2076,8 @@ check-ci-params-drift:
 # sibling -test job in this file, modeled directly on check-contract-coverage-test just above. This is
 # the repository's OWN test file, at the repository root, not a vendored artifact — same as its
 # siblings, there is no .claude/ counterpart to prefer, so this job runs the working-tree copy
-# directly, against SYNTHETIC .gitlab-ci.yml/ci-facts.md fixtures the oracle builds itself under
-# a scratch mktemp -d directory (via --gitlab-ci/--ci-facts/--repo-root) — never this
+# directly, against SYNTHETIC .gitlab-ci.yml/registry fixtures the oracle builds itself under
+# a scratch mktemp -d directory (via --gitlab-ci/--registry/--repo-root) — never this
 # repository's own real files (the check-ci-params-drift job just above is the one that runs the real
 # script against the real tree). Needs Node — already present on agent-core-ci:1, no per-job apk add;
 # no git, no token, no network, no secret.
@@ -2055,11 +2096,11 @@ check-ci-params-drift-test:
 
 # check-script-api-facts-drift (#439) — the mechanical check, over the REAL working tree, that every
 # script under tooling/ or scripts/ reaching this project's own GitLab API on its own (never through the
-# MCP server) has a matching docs/script-api.md "script-api-facts" entry: execution context
+# MCP server) has a matching entry in the script-api registry scripts/registry/script-api-facts.json (TOOL-SAPI-1): execution context
 # (cross-checked against the file's own #445 Classified marker for a tooling/ entry), endpoints, credential,
-# and why no MCP tool covers it — read as DECLARED FIELDS from one fenced JSON block, never inferred from
+# and why no MCP tool covers it — read as DECLARED FIELDS from one JSON registry file, never inferred from
 # surrounding prose, same model as check-ci-params-drift just above. Runs node
-# scripts/check-script-api-facts-drift.cjs with no flags, which reads docs/script-api.md from the
+# scripts/check-script-api-facts-drift.cjs with no flags, which reads scripts/registry/script-api-facts.json from the
 # cwd and sweeps tooling/*.sh|*.cjs + scripts/*.sh|*.cjs (root level only) itself. Needs Node — already
 # present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only
 # files already in the working tree.
@@ -2078,8 +2119,8 @@ check-script-api-facts-drift:
 # every sibling -test job in this file, modeled directly on check-ci-params-drift-test just above. This is
 # the repository's OWN test file, at the repository root, not a vendored artifact — same as its siblings,
 # there is no .claude/ counterpart to prefer, so this job runs the working-tree copy directly, against
-# SYNTHETIC script-api.md/tooling//scripts/ fixtures the oracle builds itself under a scratch mktemp -d
-# directory (via --script-api/--repo-root) — never this repository's own real files (the
+# SYNTHETIC registry/tooling//scripts/ fixtures the oracle builds itself under a scratch mktemp -d
+# directory (via --registry/--repo-root) — never this repository's own real files (the
 # check-script-api-facts-drift job just above is the one that runs the real script against the real tree).
 # Needs Node — already present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no
 # secret.
@@ -2097,12 +2138,12 @@ check-script-api-facts-drift-test:
     - sh tests/check-script-api-facts-drift.test.sh
 
 # check-mcp-coverage-matrix-drift (#591) — the mechanical check, over the REAL working tree, that
-# docs/mcp-coverage-matrix.md §11's own "mcp-coverage-facts" fenced block names every MCP tool this
+# scripts/registry/mcp-coverage-facts.json (the JSON registry described by MCP-COV-8..11) names every MCP tool this
 # server currently registers (tooling/mcp-gitlab/tools/*.cjs) and every script that reaches this
-# project's own GitLab API directly, read as DECLARED FIELDS from one fenced JSON block, never inferred
-# from surrounding prose, same model as check-ci-params-drift/check-script-api-facts-drift just above.
+# project's own GitLab API directly, read as DECLARED FIELDS from one JSON array, never inferred
+# from any prose, same model as check-ci-params-drift/check-script-api-facts-drift just above.
 # Runs node scripts/check-mcp-coverage-matrix-drift.cjs with no flags, which reads
-# docs/mcp-coverage-matrix.md and tooling/mcp-gitlab/tools/ from the cwd, and reuses
+# scripts/registry/mcp-coverage-facts.json and tooling/mcp-gitlab/tools/ from the cwd, and reuses
 # check-script-api-facts-drift.cjs's own sweep for the script half. Needs Node — already present on
 # agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only files
 # already in the working tree.
@@ -2121,8 +2162,8 @@ check-mcp-coverage-matrix-drift:
 # every sibling -test job in this file, modeled directly on check-script-api-facts-drift-test just above.
 # This is the repository's OWN test file, at the repository root, not a vendored artifact — same as its
 # siblings, there is no .claude/ counterpart to prefer, so this job runs the working-tree copy directly,
-# against SYNTHETIC matrix.md/tooling//scripts/ fixtures the oracle builds itself under a scratch
-# mktemp -d directory (via --matrix/--tools-dir/--repo-root) — never this repository's own real files
+# against SYNTHETIC registry.json/tooling//scripts/ fixtures the oracle builds itself under a scratch
+# mktemp -d directory (via --registry/--tools-dir/--repo-root) — never this repository's own real files
 # (the check-mcp-coverage-matrix-drift job just above is the one that runs the real script against the
 # real tree). Needs Node — already present on agent-core-ci:1, no per-job apk add; no git, no token, no
 # network, no secret.
@@ -2463,7 +2504,7 @@ revendor-rehearsal:
     - sh .claude/tooling/instructions-drift.sh
     - node .claude/tooling/check-hooks-wired.cjs
 
-# check-task-numbers — the mechanical guard behind docs/instruction-authoring.md's
+# check-task-numbers — the mechanical guard behind PROC-AUTH-2 (`docs/process/instruction-authoring.md`)
 # "a vendored instruction file carries no task-number references" rule: runs
 # the REAL guard, scripts/check-task-numbers.sh (never vendored — same
 # tier as scripts/check-ci-params-drift.cjs and scripts/check-contract-
@@ -2759,6 +2800,30 @@ bootstrap-docs-layer-test:
     - apk add --no-cache coreutils >/dev/null
     - bash tests/bootstrap-docs-layer.test.sh
 
+# vendoring-facts-test (#781) — runs tests/vendoring-bootstrap.test.sh and
+# tests/vendoring-sync-provision.test.sh on every merge-request pipeline: the oracles that name the
+# docs/vendoring/ requirement facts the existing tests did not check. The first drives the real
+# bootstrap.sh (argument and preflight refusals, the effective layer set, the manifest, seeding, the
+# managed CI block, settings.json) against scratch consumers and a scratch clone of this repository;
+# the second drives the provisioning scripts, milestone-reconcile.sh and the sync button against a fake
+# curl and a fake git, so no network and no GitLab is touched. `agent-core-ci:1` carries git/bash/node;
+# coreutils is installed first because the manifest is checked with GNU `sha256sum -c --strict`, which
+# the image's BusyBox lacks.
+vendoring-facts-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - apk add --no-cache coreutils >/dev/null
+    - bash tests/vendoring-bootstrap.test.sh
+    - bash tests/vendoring-sync-provision.test.sh
+
 # drift-seeded-project-files-test (#762) — runs tests/drift-seeded-project-files.test.sh on every
 # merge-request pipeline: real `bootstrap.sh --tag HEAD` runs against scratch consumers (core,tooling;
 # each stack/<name>; all together) prove tooling/instructions-drift.sh classifies every project-owned
@@ -2859,9 +2924,63 @@ after-command-hints-test:
   script:
     - sh tests/after-command-hints.test.sh
 
+# session-hygiene-test (#783) — runs the table-driven oracle for
+# tooling/hooks/session-hygiene.cjs (tests/session-hygiene.test.sh, TOOL-HOOKS-12: a Skill call is denied
+# after another role's banner) on every merge-request pipeline, so the oracle actually burns rather than
+# sitting unexecuted — same rationale as its sibling after-command-hints-test just above. The repository's
+# OWN test file; runs the working-tree copy of the hook directly. Needs only Node, already present on
+# `agent-core-ci:1`; no git, no token, no network.
+session-hygiene-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/session-hygiene.test.sh
+
+# tooling-token-not-on-argv-test (#783) — runs the static scan (tests/tooling-token-not-on-argv.test.sh,
+# TOOL-CRED-1: no tooling/ shell script passes a PRIVATE-TOKEN as a command-line header; the scan is proven
+# able to fail against synthetic fixtures) on every merge-request pipeline. Needs only sh + grep + find,
+# already present on `agent-core-ci:1`; no git, no token, no network.
+tooling-token-not-on-argv-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/tooling-token-not-on-argv.test.sh
+
+# bootstrap-vendoring-ci-fragments-test (#783) — runs the end-to-end oracle for bootstrap.sh's vendoring
+# mechanics, CI-fragment splice and project-owned CI hooks (tests/bootstrap-vendoring-ci-fragments.test.sh,
+# TOOL-VEND-1..5, TOOL-CIFRAG-1..6, TOOL-PHOOK-1/2/4/6, TOOL-HOOKRT-8/9) against a synthetic source
+# repository on every merge-request pipeline. Needs bash, git and Node, already present on
+# `agent-core-ci:1` (the sibling agent-layers-bootstrap-coexistence-test runs the real bootstrap.sh the same way); no network.
+bootstrap-vendoring-ci-fragments-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/bootstrap-vendoring-ci-fragments.test.sh
+
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.11.0). Anything written INSIDE this block is
+# layer (currently agent-core@v2.11.1). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

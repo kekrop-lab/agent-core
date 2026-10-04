@@ -38,7 +38,7 @@ repo's own `.claude/` — this is a markdown + bash project with no modules, no 
 | Workflow methodology (taxonomy, lifecycle, gates, dispatch, release) | `workflow.md` — vendored |
 | A deviation from that methodology | `workflow_overrides.md`, numbered by the section it replaces — it always wins |
 | A project coordinate (host, id, labels, gate commands, identities) | `project_params.md` — a `<...>` left unfilled there is a HALT |
-| The layer seam, `bootstrap.sh` mechanics | `docs/reference.md` — read on demand, not restated here |
+| The layer seam, `bootstrap.sh` mechanics | `docs/vendoring/` facts (`VEN-SEAM-*`, `VEN-BOOT-*`) — read on demand, not restated here |
 | The contribution rule | `README.md` — read on demand, not restated here |
 | Rules specific to one role | that role's `project_patterns.md` under `.claude/skills/<role>/` |
 
@@ -102,8 +102,7 @@ repo's own `.claude/` — this is a markdown + bash project with no modules, no 
   contract or it reads nothing, there is no third, stricter-but-earlier reading of a paragraph the way
   there is a stricter-but-earlier execution of a hook.
 * **Tag / versioning policy (pointer, do not restate):** a consumer always vendors an explicit **tag**
-  of this repository, never a branch tip (`docs/reference.md`'s "`bootstrap.sh` — flag reference and
-  mechanics", the `--tag` flag). Cutting a new tag here — when, and which layer(s) changed — is recorded
+  of this repository, never a branch tip (fact `VEN-BOOT-7`, the `--tag` flag). Cutting a new tag here — when, and which layer(s) changed — is recorded
   in `README.md`'s own version-facing sections and is the Architect's call (same *when*/*which number*
   split as a consumer's release checklist), not restated as a separate policy document here.
 

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * call-journal.cjs — the server's own call journal (Task #498's second
  * piece): one record per `tools/call`, naming which tool ran, which
@@ -31,8 +31,7 @@
  *     calls at all".
  *
  * ONE JOURNAL FILE PER ROLE — `<logDir>/<role>-journal.log` — bounded and
- * rotated through `bounded-log.cjs` (this project's fixed cap, recorded in
- * `docs/mcp-gitlab.md`). `record()` NEVER THROWS: every failure is
+ * rotated through `bounded-log.cjs` (this project's fixed cap). `record()` NEVER THROWS: every failure is
  * swallowed internally (mirroring `bounded-log.cjs`'s own "never take the
  * server down" contract one level up), so a caller never needs its own
  * try/catch around this call.
@@ -70,6 +69,27 @@ function journalFilePath(role) {
 }
 
 /**
+ * This process's memory at the moment a line is written, in integer bytes —
+ * lets a silent native crash (exit 0xC0000409, no stderr) be correlated with
+ * memory growth in the lines before it. A sampling failure yields null: the
+ * line itself must still be written (the never-throws rule above).
+ */
+function sampleMemory() {
+  try {
+    const m = process.memoryUsage();
+    return {
+      rss: m.rss,
+      heapTotal: m.heapTotal,
+      heapUsed: m.heapUsed,
+      external: m.external,
+      arrayBuffers: m.arrayBuffers,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Records one call-outcome line. `entry`:
  *   { tool, role, outcome: "ok"|"refusal"|"error", reason, durationMs }
  * `tool`/`role`/`reason`/`durationMs` may all be null/absent — a call that
@@ -87,6 +107,7 @@ function record(entry) {
     }
     const line = JSON.stringify({
       ts: new Date().toISOString(),
+      mem: sampleMemory(),
       server: role ? `mcp-gitlab-${role}` : null,
       role,
       tool: typeof e.tool === 'string' && e.tool.length > 0 ? e.tool : null,

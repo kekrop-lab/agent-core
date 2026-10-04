@@ -8,7 +8,7 @@ stays untouched.
 * `agent-core/instructions` is NOT a software module with a module map or a Frozen/Active lifecycle
   (`.claude/module-lifecycle_overrides.md#applicability-override` says so in one line — "not applicable"). Its content is
   `core/` (vendored verbatim into every consumer) + `stack/<name>/` (opt-in per consumer stack) +
-  `bootstrap.sh` + `README.md`. Full design of record: `docs/reference.md` (`bootstrap.sh`
+  `bootstrap.sh` + `README.md`. Full design of record: the `VEN-*` facts in `docs/vendoring/` (`bootstrap.sh`
   flag reference and mechanics) and `README.md#contribution-rule`.
 
 ## Tracker (`architect/SKILL.md#repo-ownership`)
@@ -44,7 +44,7 @@ stays untouched.
 * The close is carried by the tools: `report_finalize` mines and derives the report, `item_close` closes the
   Task, and each result names the next step; the rules of the two answers only the Architect gives are the
   parameter descriptions of `report_finalize`. The report schema and the data principles behind it are tool
-  documentation (`docs/task-report.md` in this repository's source tree), not something to read at a close.
+  documentation (REP-SCHEMA-1..5 in `docs/report/schema.md`), not something to read at a close.
   (Until the re-vendor that follows #702 lands, the vendored `/close` text still describes the old procedure;
   where it disagrees with a tool's own result or parameter description, the tool wins.) This repo (project id `3`) adopts it as-is,
   with only what is stated below.
@@ -58,5 +58,5 @@ stays untouched.
 * **Former deltas, and why they are gone.** *No dashboard-rebuild step* (the dashboard rebuild is triggered from
   a button on the dashboard page itself, #10): no longer a delta — the close tools trigger no rebuild and this
   repo declares no `closeSteps`, so nothing here needs saying. *No backfill* (reports start with #11; earlier
-  Tasks stay without one, user-decided 2026-08-01): no longer a delta here either — `docs/task-report.md`
+  Tasks stay without one, user-decided 2026-08-01): no longer a delta here either — REP-SCHEMA-8
   states the no-backfill stance for every consumer.

@@ -1,4 +1,8 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-CONF-9 — usesMilestones: work_item_create refuses an item with no milestone
+#   MCP-CONF-10 — a Task body must state its completion condition under a declared heading
+#   MCP-WI-6 — summary, language and English body checks
 # ---------------------------------------------------------------------------
 # Oracle for the three content checks work_item_create / work_item_update run
 # before writing anything (#688, child of Issue #687):

@@ -28,7 +28,7 @@
 # already uses) drives the REAL `item_close` handler against an injected
 # report note reproducing #509's exact shape, then again once repaired.
 # Invoked directly under `node`/`sh`, never through the harness's own MCP
-# tool dispatch (docs/tooling-authoring.md §3 — a live MCP server process
+# tool dispatch (TOOL-HOOKRT-6 — a live MCP server process
 # caches its tool modules at startup, so exercising the CHANGE this way
 # would silently prove nothing about code edited after that process last
 # started).

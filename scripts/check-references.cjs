@@ -193,6 +193,9 @@ function resolveFile(token, fromRel) {
   return [...out];
 }
 
+// docs/ paths the shipped stack/docs layer names as a convention for consumers, never as a file of this repo.
+const CONSUMER_DOCS_CONVENTIONS = ['docs/assets'];
+
 // --- git-ignored / consumer-side paths -------------------------------------
 const VENDORED_SUBTREES = ['tooling', 'skills', 'agents', 'commands', 'templates', 'stack', 'output-styles'];
 const ignoredCache = new Map();
@@ -326,6 +329,9 @@ function scanFile(rel, findings) {
       DOCS_REF_RE.lastIndex = 0;
       while ((m = DOCS_REF_RE.exec(line))) {
         const dp = m[0].replace(/#.*$/, '').replace(/[.,;:)]+$/, '').replace(/\/+$/, '');
+        // docs/assets is the stack/docs layer's own recommended consumer-side convention for fact assets; this
+        // repository now has such a folder too, which does not make the shipped mention a pointer into it.
+        if (CONSUMER_DOCS_CONVENTIONS.some((c) => dp === c || dp.startsWith(c + '/'))) continue;
         if (fileSet.has(dp) || dirSet.has(dp)) report(dp, "shipped instructions must not reference this repository's docs/");
       }
       const wrapped = wrappedDocsRef(lines, idx);

@@ -173,7 +173,7 @@ mkdir -p "$T/docs"
 JOB_RC=0
 JOB_OUT="$(cd "$T" && eval "$JOB_CMD" 2>&1)" || JOB_RC=$?
 assert_eq "D1 an empty docs/ turns the job red" "1" "$JOB_RC"
-printf '### TST-1 — First fact\nkind: info\nThe first thing that is true.\n\n### TST-2 — Second fact\nkind: info\ndepends: TST-1\nThe second thing, which rests on the first.\n' > "$T/docs/facts.md"
+printf '### TST-1 — First fact\n- **kind:** info\n\nThe first thing that is true.\n\n### TST-2 — Second fact\n- **kind:** info\n- **depends:** TST-1\n\nThe second thing, which rests on the first.\n' > "$T/docs/facts.md"
 INIT_RC=0
 INIT_OUT="$(cd "$T" && node .claude/stack/docs/tooling/docs-facts.cjs init 2>&1)" || INIT_RC=$?
 assert_eq "D2 init succeeds on a well-formed corpus" "0" "$INIT_RC"

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TIME-11 - the close-time fallback summary reads <role> <kind> round (dispatches[seq=N]), Task #<iid> (backfilled at close)
 # ---------------------------------------------------------------------------
 # Oracle for tools/lib/close-time-backfill.cjs's own `buildSummary()` (agent-
 # core Task #609): GitLab's REST `add_spent_time` endpoint caps

@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # merge-gate legs — reads a project's LIVE GitLab settings and reports, leg
 # by leg, which parts of core/workflow.md §6's merge gate this project has
@@ -24,10 +24,9 @@
 #      while any thread stays unresolved, AND is the precondition for the
 #      MR's own blocking_discussions_resolved field to mean anything: with
 #      this OFF, that field reads unconditionally true however many threads
-#      are open (docs/gitlab-field-lessons.md) — so that file's own
-#      thread-counting recipe is the only honest way to check this leg
-#      while it is OFF, and this script's own OFF message says so instead
-#      of re-deriving it.
+#      are open — so counting the threads by hand is the only honest way to
+#      check this leg while it is OFF, and this script's own OFF message says
+#      so instead of re-deriving it.
 #   3. the default branch's protection rule — who may push directly, who
 #      may merge (GET .../protected_branches/<branch>). Classified ENFORCED
 #      only when every push- and merge-access level on the branch sits
@@ -55,8 +54,7 @@
 #      automate beyond that exclusion.
 #   4. should_remove_source_branch (remove_source_branch_after_merge) —
 #      whether GitLab deletes the merged source branch itself, or leaves
-#      that to the merging role's own "git push origin --delete"
-#      (docs/gitlab-field-lessons.md).
+#      that to the merging role's own "git push origin --delete".
 #
 # A leg found OFF/insufficient always prints the compensating manual step
 # the acting role must take in its place — the output is a checklist for
@@ -172,8 +170,7 @@
 #
 # Classified agent-facing, Task #445 — the Architect's own release-checklist
 # step 2 mechanical re-check (workflow.md §12); architect.pat/agent.pat
-# local slash-command resolution above; not wired into any CI job. See
-# docs/decisions/tooling-execution-contexts.md.
+# local slash-command resolution above; not wired into any CI job.
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -425,7 +422,7 @@ else
   ANY_DISCIPLINE=1
   echo "   DISCIPLINE-ONLY - the host will NOT block a merge over an unresolved thread, and the"
   echo "   MR's own blocking_discussions_resolved field reads unconditionally true regardless."
-  echo "   Compensating step (docs/gitlab-field-lessons.md): count the threads yourself before"
+  echo "   Compensating step: count the threads yourself before"
   echo "   merging - GET projects/:id/merge_requests/:iid/discussions and check for any note with"
   echo "   resolvable: true and resolved: false, or GraphQL resolvedDiscussionsCount vs"
   echo "   resolvableDiscussionsCount."
@@ -512,12 +509,12 @@ echo ""
 echo "4. should_remove_source_branch (remove_source_branch_after_merge)"
 if [ "$REMOVE_BRANCH_LEG" = "true" ]; then
   echo "   ENFORCED - the host deletes the merged source branch itself; do not also run"
-  echo "   'git push origin --delete' (docs/gitlab-field-lessons.md), it will fail."
+  echo "   'git push origin --delete', it will fail."
 else
   ANY_DISCIPLINE=1
   echo "   DISCIPLINE-ONLY - the host leaves the merged source branch in place."
   echo "   Compensating step: the merging role deletes it by hand after merge"
-  echo "   ('git push origin --delete <branch>', docs/gitlab-field-lessons.md)."
+  echo "   ('git push origin --delete <branch>')."
   if leg_accepted 4; then
     echo "   Accepted via --accept-discipline: this project has recorded this leg as knowingly off."
   else

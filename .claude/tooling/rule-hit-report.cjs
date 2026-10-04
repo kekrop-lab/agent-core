@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-hit-report — reads the local rule-hit journal
@@ -38,8 +38,7 @@
  * A malformed line is skipped and counted, never fatal.
  *
  * Classified agent-facing, Task #719 — the Architect (or any role) reads it
- * before a release to see which rules fire constantly and which never do;
- * see docs/decisions/tooling-execution-contexts.md.
+ * before a release to see which rules fire constantly and which never do.
  */
 
 const fs = require('fs');

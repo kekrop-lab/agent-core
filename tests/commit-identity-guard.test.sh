@@ -1,5 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-2 (identity pair per verb, exempt
+# forms, fail closed) and TOOL-HOOKS-3 (git alias expansion, repository-local user identity).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/commit-identity-guard.cjs (Task #376, widened by a
 # follow-up Task) — the PreToolUse Bash hook that denies a `git commit`
 # invocation whose statically-known `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/

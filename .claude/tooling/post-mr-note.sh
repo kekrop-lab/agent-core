@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # post-mr-note — sh + curl poster for a GitLab merge-request discussion note
 # (plain, or inline/anchored as a real DiffNote), with a MANDATORY
@@ -7,8 +7,8 @@
 # corrupted on the way in (an implicit-encoding boundary the caller never
 # sees) while the API still answers 201 Created — a "successful" post is not
 # evidence the reviewer's/QA's words actually reached the human they were
-# written for. See docs/gitlab-field-lessons.md for the recipe this
-# implements and the encoding traps it exists to route around.
+# written for. This script implements the recipe that routes around the
+# encoding traps.
 #
 # Five invariants, implemented as follows:
 #   1. The body is read from a FILE (--body-file, UTF-8, no BOM) — never
@@ -185,11 +185,10 @@
 #   tooling/milestone-reconcile.sh / tooling/merge-gate-legs.sh /
 #   tooling/closing-keyword-guard.sh. This script's five invariants (the
 #   byte-safe MR-note recipe) are fully covered, for every AGENT role, by the
-#   `mr_thread_create` / `mr_thread_reply` MCP tools (see
-#   `docs/mcp-coverage-matrix.md` §4 / §8 — "the human escape hatch only").
+#   `mr_thread_create` / `mr_thread_reply` MCP tools ("the human escape hatch only").
 #   No role's SKILL.md or agent-def instructs it to run this script; it
 #   remains only as the documented recipe for a human operating at a
-#   terminal without the MCP server (`docs/gitlab-field-lessons.md`). If a
+#   terminal without the MCP server. If a
 #   future change makes an agent run this script directly, give it the same
 #   PAT-file fallback then — not preemptively, on a script no agent runs.
 #
@@ -422,7 +421,7 @@ json_escape_string() {
 # and nothing else besides CR") — so the count falls straight out of the
 # byte-length delta, with no per-byte scan needed. Reading the whole file
 # into a shell variable this way is safe here (unlike passing it through an
-# external program's argv, docs/gitlab-field-lessons.md) ONLY for the encoding reason:
+# external program's argv) ONLY for the encoding reason:
 # it never crosses a process boundary, and the only further use of the
 # variable is `printf '%s' ... > file`, a shell builtin that writes the
 # bytes back out unchanged. It is NOT safe for a NUL byte, a completely

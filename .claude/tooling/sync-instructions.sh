@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -60,10 +60,22 @@
 # (a layer name, a tag, a bootstrap.sh invocation), never a third party's
 # note body, so it carries none of the closing-keyword risk that changed the
 # adoption-notes side.
-# The printed adopt command is complete and copy-pasteable on its own: the
-# consumer's real `--target`/`--tag`/`--source-url` plus its FULL current
-# effective layer set with the new layer added — `--layers` is a set, not an
-# addition, so a partial invocation would prune every layer already vendored.
+# The printed adopt instruction is complete on its own: the sync entry point's
+# own `--layers <full set>` argument (locally) or the `AGENT_CORE_LAYERS`
+# variable (CI button) with the consumer's FULL current effective layer set
+# plus the new layer — a set, not an addition, so a partial value is refused
+# (see below) rather than silently pruning.
+#
+# Explicit layer set (Task #763). `--layers <set>` (or, for the CI button,
+# the AGENT_CORE_LAYERS pipeline variable) is handed to apply.sh as its
+# `--layers`, so a layer adopted this way and the files bootstrap.sh seeds for
+# it land in the one bump commit. Absent: the consumer's current `# layers:`
+# set, exactly as before. A set that omits a layer already in that line is
+# refused up front, naming it, before the clone, any branch or any write.
+# A layer the explicit set names is not reported as "new" (the decision is
+# made), so the turnkey command has nothing to pause on for it. NOTE: the
+# argument is read by the sync script the consumer already vendors, i.e. it
+# works once that copy is the version carrying this feature.
 #
 # AGENT_CORE_SYNC_DRY_RUN (Task #405) — rehearsal/bounding mode, unset for
 # both real entry points (the CI sync-button job, the local slash command).
@@ -193,8 +205,7 @@
 # script passes across the curl/git argv boundary (MR title, branch names,
 # URLs) must stay pure ASCII: on a Windows host a non-ASCII argv value handed
 # to the native curl binary gets transcoded to ANSI, producing invalid UTF-8
-# in the request body that GitLab rejects outright (docs/gitlab-field-lessons.md,
-# the argv-boundary trap) — CI runs on Linux and never sees this, so it only
+# in the request body that GitLab rejects outright (the argv-boundary trap) — CI runs on Linux and never sees this, so it only
 # surfaces when this script is run/tested locally. The MR **description** is
 # the one value here that routinely carries non-ASCII text (spliced-in
 # adoption-note prose) — it is therefore never passed via argv, and never via
@@ -255,8 +266,7 @@
 # Classified hybrid (ci + agent), Task #445 — the CI `sync-instructions`
 # button and the documented `/sync-instructions` local command are the SAME
 # script, zero logic fork; the other of the two bootstrap.sh-hardcoded
-# scripts (see instructions-drift.sh). See
-# docs/decisions/tooling-execution-contexts.md.
+# scripts (see instructions-drift.sh).
 # ---------------------------------------------------------------------------
 main() {
 set -euo pipefail
@@ -365,6 +375,53 @@ SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:
 # no usable baseline, so it stays silent (see discover_new_layers()).
 LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
 PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+
+# Explicit layer set (--layers <set> flag, else the AGENT_CORE_LAYERS variable —
+# the CI button's only way in, a pipeline variable reaches this script as a
+# plain environment variable). Same syntax as bootstrap.sh --layers: a full,
+# comma-separated SET, never an addition. Without it the re-vendor keeps the
+# consumer's current `# layers:` set (apply.sh reads it itself). Validated
+# here, before the clone, the branch probe and apply.sh — i.e. before anything
+# is written: a set that omits a layer the manifest already carries would make
+# bootstrap.sh prune that layer's files, and removing a layer is not something
+# a sync does.
+EXPLICIT_LAYERS="${AGENT_CORE_LAYERS:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --layers)
+      [ $# -ge 2 ] || { echo "ERROR: --layers needs a value (a comma-separated layer set)" >&2; exit 1; }
+      EXPLICIT_LAYERS="$2"; shift 2 ;;
+    --layers=*) EXPLICIT_LAYERS="${1#--layers=}"; shift ;;
+    *) echo "ERROR: unknown argument '$1' (only --layers <set> is accepted)" >&2; exit 1 ;;
+  esac
+done
+# Whitespace carries no meaning in a set; dropping it also makes the
+# membership tests below exact-match on whole layer names.
+EXPLICIT_LAYERS="$(printf '%s' "$EXPLICIT_LAYERS" | tr -d '[:space:]')"
+LAYERS_LINE_NORM="$(printf '%s' "$LAYERS_LINE" | tr -d '[:space:]')"
+if [ -n "$EXPLICIT_LAYERS" ]; then
+  case "$EXPLICIT_LAYERS" in
+    *[!A-Za-z0-9_/.,-]*|,*|*,|*,,*)
+      echo "ERROR: invalid layer set '$EXPLICIT_LAYERS' — expected comma-separated layer names" \
+        "such as core,tooling,stack/java (no empty entries)" >&2
+      exit 1 ;;
+  esac
+  DROPPED_LAYERS=""
+  for existing_layer in $(printf '%s' "$LAYERS_LINE_NORM" | tr ',' ' '); do
+    case ",$EXPLICIT_LAYERS," in
+      *",$existing_layer,"*) ;;
+      *) DROPPED_LAYERS="${DROPPED_LAYERS:+$DROPPED_LAYERS,}$existing_layer" ;;
+    esac
+  done
+  if [ -n "$DROPPED_LAYERS" ]; then
+    echo "ERROR: the requested layer set '$EXPLICIT_LAYERS' drops layer(s) this repository already" \
+      "vendors: $DROPPED_LAYERS. --layers / AGENT_CORE_LAYERS is the FULL set; it may add layers," \
+      "never remove them. Current set: $LAYERS_LINE_NORM. Nothing was changed." >&2
+    exit 1
+  fi
+  echo "Layer set: $EXPLICIT_LAYERS (explicit; the manifest's current set is ${LAYERS_LINE_NORM:-unrecorded})"
+fi
+EFFECTIVE_LAYERS="${EXPLICIT_LAYERS:-$LAYERS_LINE_NORM}"
 
 # Fails loudly if $2 (the value of $1, named for the error message rather than
 # re-dereferencing a variable) is not pure printable ASCII: byte range
@@ -622,8 +679,7 @@ NEW_LAYERS_BEGIN_MARKER="=== agent-core new layers ==="
 NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
 
 # Lists the "layer" directories present in a checked-out agent-core working
-# tree $1, in the same shape docs/reference.md's "The layer seam" section
-# documents: `stack/<name>/` (one layer per stack subdirectory), and — per
+# tree $1, in the same shape the layer seam uses: `stack/<name>/` (one layer per stack subdirectory), and — per
 # bootstrap.sh's own destination-mapping `case`, which special-cases only
 # `core/*` and `tooling/commands/*` — any other top-level directory would
 # equally be its own standalone `--layers` value, the same way `stack/<name>/`
@@ -742,7 +798,7 @@ discover_new_layers() {
   body="$(
     while IFS= read -r layer; do
       [ -n "$layer" ] || continue
-      case ",$LAYERS_LINE," in *",$layer,"*) continue ;; esac
+      case ",$EFFECTIVE_LAYERS," in *",$layer,"*) continue ;; esac
       printf '%s\n' "$old_layers" | grep -qxF "$layer" && continue
       echo
       echo "---"
@@ -751,11 +807,10 @@ discover_new_layers() {
         "previous pin, $PREVIOUS_TAG_LINE)."
       echo
       echo "Nothing vendors this on its own — \`--layers\` is a SET, not an addition, so adopting it" \
-        "means re-running bootstrap.sh with your full current layer set PLUS this one:"
-      echo
-      echo '```'
-      echo "./bootstrap.sh --target . --tag $TAG --source-url $SOURCE_URL --layers $LAYERS_LINE,$layer"
-      echo '```'
+        "means re-running the sync with your full current layer set PLUS this one. Locally:" \
+        "\`/sync-instructions --layers $EFFECTIVE_LAYERS,$layer\` (or the turnkey variant with the same" \
+        "argument); in the CI button, set the \`AGENT_CORE_LAYERS\` variable to \`$EFFECTIVE_LAYERS,$layer\`" \
+        "when pressing it. The new layer and its seeded files then land in the same bump commit."
     done <<< "$new_layers"
   )"
 
@@ -771,6 +826,22 @@ discover_new_layers() {
   echo
   echo "$NEW_LAYERS_END_MARKER"
 }
+
+# Every name in an explicit set must be a layer the target tag actually ships
+# (core and tooling, plus what discover_layers() finds). Checked here — after the
+# clone, before apply.sh — because apply.sh switches the working copy to the
+# bump branch before bootstrap.sh would reject a typo, leaving the consumer
+# parked on that branch after a mistake in the argument.
+if [ -n "$EXPLICIT_LAYERS" ]; then
+  SHIPPED_LAYERS="$(printf 'core\ntooling\n%s\n' "$(discover_layers "$CLONE_DIR")")"
+  for requested_layer in $(printf '%s' "$EXPLICIT_LAYERS" | tr ',' ' '); do
+    if ! printf '%s\n' "$SHIPPED_LAYERS" | grep -qxF "$requested_layer"; then
+      echo "ERROR: layer '$requested_layer' does not exist at $TAG — nothing was changed." >&2
+      echo "       Layers shipped at $TAG: $(printf '%s\n' "$SHIPPED_LAYERS" | grep -v '^$' | tr '\n' ' ')" >&2
+      exit 1
+    fi
+  done
+fi
 
 echo "== checking for layers new in this sync range (Task #139) =="
 NEW_LAYERS_OUTPUT="$(discover_new_layers "$CLONE_DIR")"
@@ -897,7 +968,8 @@ build_adoption_section() {
 echo "== running agent-core@$TAG's own tooling/apply.sh =="
 APPLY_OUTPUT="$(GIT_AUTHOR_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_AUTHOR_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
   GIT_COMMITTER_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
-  bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL")"
+  bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL" \
+    ${EXPLICIT_LAYERS:+--layers "$EXPLICIT_LAYERS"})"
 printf '%s\n' "$APPLY_OUTPUT"
 
 ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGIN_MARKER" -v e="$ADOPTION_NOTES_END_MARKER" '
@@ -1008,8 +1080,8 @@ assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 # splicing that in, Task #641), and on a Windows host BOTH argv and the
 # environment block cross
 # the same ANSI-transcoding boundary when a native process is spawned from
-# Git Bash, corrupting UTF-8 before GitLab ever sees it (docs/gitlab-field-lessons.md,
-# the argv-boundary trap named in this script's own header) — that rules out
+# Git Bash, corrupting UTF-8 before GitLab ever sees it (the
+# argv-boundary trap named in this script's own header) — that rules out
 # both description=$MR_DESC and an env-var handoff equally. A POSIX temp path
 # (the earlier MR_DESC_FILE/mktemp idiom, description@<file>) does not work
 # either: Git Bash's mktemp returns a path inside MSYS's virtual mount

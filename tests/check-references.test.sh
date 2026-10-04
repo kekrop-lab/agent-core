@@ -43,6 +43,8 @@ new_repo() {
   printf '# Target\n\n<!-- id: first-part -->\n## 1. First\n\ntext\n\n<!-- id: second-part -->\n## 2. Second\n\n## 3. Unanchored\n' > "$R/core/target.md"
   : > "$R/scripts/real.sh"
   : > "$R/docs/note.md"
+  # An existing docs/assets folder: the shipped stack/docs layer names it as a consumer convention.
+  mkdir -p "$R/docs/assets" && : > "$R/docs/assets/a.png"
   printf '%s\n' "$R"
 }
 
@@ -101,6 +103,7 @@ run_table() {
   shipped_doc "$P-anchor-pass" 'See core/target.md#first-part for details.' "$S" pass
   shipped_doc "$P-anchor-basename-pass" 'See `target.md#second-part`.' "$S" pass
   shipped_doc "$P-file-missing-fail" 'See nothing.md#first-part for details.' "$S" fail 'does not exist'
+  # PROC-AUTH-6: a missing or unplaced anchor fails the check
   shipped_doc "$P-anchor-missing-fail" 'See core/target.md#no-such-part for details.' "$S" fail 'no anchor "no-such-part"'
   shipped_doc "$P-anchor-unplaced-fail" 'See core/target.md#unanchored for details.' "$S" fail 'no anchor "unanchored"'
   # same-file anchor
@@ -111,7 +114,7 @@ run_table() {
   shipped_doc "$P-malformed-slug-fail" "$(printf '<!-- id: Bad_Slug -->\n## 1. A\n')" "$S" fail 'malformed anchor slug'
   shipped_doc "$P-anchor-not-above-heading-fail" "$(printf '<!-- id: lonely -->\n\nplain text\n')" "$S" fail 'not directly above a heading'
   # a rule-tag bullet may carry an anchor and defines (never references) its tag
-  # section numbers are rejected as references
+  # section numbers are rejected as references (PROC-AUTH-6)
   shipped_doc "$P-section-number-fail" 'See core/target.md §2 for details.' "$S" fail 'section-number reference'
   shipped_doc "$P-bare-section-number-fail" 'See §2 above.' "$S" fail 'section-number reference'
   shipped_doc "$P-section-number-allow-pass" 'The overrides are numbered by §2. <!-- check-references: allow -->' "$S" pass
@@ -134,6 +137,7 @@ run_table() {
   shipped_doc "$P-shipped-docs-bare-dir-pass" 'See `docs/` for why.' "$S" pass
   shipped_doc "$P-shipped-docs-fragment-fail" 'See docs/note.md#x here.' "$S" fail "must not reference this repository's docs/"
   shipped_doc "$P-shipped-docs-consumer-pass" 'The lock is docs/facts.lock and docs/assets/a.png on the consumer side.' "$S" pass
+  shipped_doc "$P-shipped-docs-assets-convention-pass" 'A conventional place such as `docs/assets/` or docs/assets/a.png.' "$S" pass
   shipped_doc "$P-shipped-docs-allow-pass" 'See docs/note.md for why. <!-- check-references: allow -->' "$S" pass
   shipped_doc "$P-shipped-docs-nested-pass" 'Lands in stack/docs/note.md or docs-translated/ru/docs/note.md.' "$S" pass
   own_doc "$P-own-docs-existing-pass" 'See `docs/note.md`.' "$S" pass

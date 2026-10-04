@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-update.cjs — `milestone_update` (#593). Edits an EXISTING
  * milestone's "title" and/or "description" — the missing repair path found
@@ -33,8 +33,8 @@
  * no distinguishing reason, and this repository treats an unexplained
  * duplicate the same as an unexplained gap. The consequence is carried in
  * full: `policy.cjs`'s `ARCHITECT_ONLY_TOOLS` swaps the name (same class,
- * same authority — no policy change), `docs/mcp-gitlab.md`'s milestone list
- * is updated, and this is the recorded adoption note the change carries
+ * same authority — no policy change), the tool lists that name it
+ * are updated, and this is the recorded adoption note the change carries
  * forward. the release plan's milestone-reconciled step's own "(or rename the pre-created
  * best-guess one, preserving its assignments)" needs NO wording change: it
  * never named a tool, only the operation — renaming a milestone (giving it a

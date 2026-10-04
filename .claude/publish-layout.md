@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 # Publish Layout Contract — Shared Directory Layout for Published Reports
 
 Portable, cross-stack contract for any CI job that publishes a browsable report (Qodana's SARIF/HTML
@@ -19,8 +19,7 @@ which GitLab instance, or which producer is doing the publishing.
 
 **The publishing host itself is an instance prerequisite, not a vendored layer** — stood up once per
 GitLab instance, the same way the instance's own CI runner is, and documented rather than shipped as
-instruction content to any consumer repository; agent-core's own `docs/reports-host.md` records one way
-to satisfy the contract below (a self-contained compose block) as a starting point, never an obligation.
+instruction content to any consumer repository.
 
 ## Two storage modes, and only two
 

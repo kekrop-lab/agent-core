@@ -9,13 +9,12 @@ THIS file only on reuse — `SKILL.md` stays untouched.
 
 ## What the tech-writer maintains here
 * `README.md` — the layer seam (summary), bootstrap usage pointers, contribution rule, and
-  current-consumers list; `docs/reference.md` — detailed layer seam and bootstrap mechanics. Keep them
+  current-consumers list; `docs/vendoring/` — the detailed layer seam and bootstrap mechanics as `VEN-*` facts. Keep them
   actualized whenever a layer, a role, or a consumer is added/removed (same "stale docs = not done"
   bar as a consumer's release checklist).
 * Each `core/skills/<role>/SKILL.md` and `core/agents/<role>.md` — the seven roles' portable
   behavioral contracts. A change here is a **tag-worthy** edit: every consumer only sees it on its
-  next `bootstrap.sh` re-run at a new pinned tag (docs/reference.md "`bootstrap.sh` — flag reference and
-  mechanics").
+  next `bootstrap.sh` re-run at a new pinned tag (fact `VEN-BOOT-7`).
 * `stack/<name>/*.md` — stack-specific instruction facts (e.g. `stack/java/testing.md`,
   `stack/java/build-gates.md`).
 

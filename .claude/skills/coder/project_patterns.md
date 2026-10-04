@@ -171,8 +171,8 @@ rather than with one invented blanket answer.
 * Cheap leg (`manifesto.md#commit-discipline`, `.claude/workflow_overrides.md#commit-discipline-override`): there is no compiler and no
   lint gate — run `sh scripts/cheap-gate.sh` from the repo root before every commit, whatever tree the
   change touches. It runs the drift guard (source copy) and the light CI checks (`check-task-numbers`,
-  the CI-facts / script-API / MCP-matrix drift checks, `check-core-budget`, `check-references`), all of them even after a
-  failure. Clean-success signature (last line): `cheap-gate: OK (7/7 checks passed)`.
+  the CI-facts / script-API / MCP-matrix drift checks, `check-core-budget`, `check-references`, `check-contract-coverage`), all of them even after a
+  failure. Clean-success signature (last line): `cheap-gate: OK (8/8 checks passed)`.
 * **For a change under `tooling/mcp-gitlab/**` or `tests/**`: run the test file(s) your change touches
   or that exercise the module you changed** (`sh tests/mcp-gitlab-<module>.test.sh`, or the specific
   file(s) your Task added/modified), from the repo root, before handoff — this is this project's
@@ -204,11 +204,11 @@ rather than with one invented blanket answer.
 ## Authoring reading — read before touching these surfaces
 
 * **Before changing `tooling/hooks/`, `tooling/mcp-gitlab/` or a shell/Node script that authenticates against
-  GitLab, read `docs/tooling-authoring.md`:** how a dispatched sub-session's hooks run (from the main
+  GitLab, read TOOL-HOOKRT-1..9 and TOOL-CRED-1..3 (`docs/tooling/`):** how a dispatched sub-session's hooks run (from the main
   checkout, never your worktree), why a hook or MCP-server edit takes effect only from the next session and
   is proved by a direct subprocess run, and the `curl -K` shapes that keep a token off argv.
-* **Before editing `core/**/*.md`, `stack/**/*.md` or `tooling/**/*.md`, read `docs/instruction-authoring.md`:**
+* **Before editing `core/**/*.md`, `stack/**/*.md` or `tooling/**/*.md`, read the facts PROC-AUTH-1 to PROC-AUTH-9 (`docs/process/instruction-authoring.md`):**
   rules not rationale, no tracker numbers in a vendored `*.md`, mechanics belong to what implements them.
-* **A new CI job** is declared in `docs/ci-facts.md` (the `ci-job-facts` block); **a new script that reaches
-  the GitLab API on its own** in `docs/script-api.md` (the `script-api-facts` block). Neither lives in
+* **A new CI job** is declared in `scripts/registry/ci-job-facts.json` (the CI job registry, `docs/ci/registry.md`); **a new script that reaches
+  the GitLab API on its own** in `scripts/registry/script-api-facts.json` (the script-api registry, TOOL-SAPI-1). Neither lives in
   `project_params.md` any more; `check-ci-params-drift` / `check-script-api-facts-drift` read them there.

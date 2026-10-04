@@ -55,6 +55,10 @@
 # already states for its own step: a real rehearsal on a throwaway consumer
 # is what end-to-end coverage is for, not a fast per-commit oracle.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-WIRE-6 (the block content and the per-target *.bat line)
+#   VEN-WIRE-8 (consumer content survives byte-for-byte, CRLF included)
 # Usage: bash tests/bootstrap-gitattributes-block.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.

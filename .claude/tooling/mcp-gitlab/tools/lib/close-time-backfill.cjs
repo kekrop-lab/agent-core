@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * AGENT-CORE TASK #674 (Issue #671, Ask item 1) — READ THIS BEFORE THE
  * PARAGRAPHS BELOW, WHICH IT NARROWS. Two changes, both measured at a

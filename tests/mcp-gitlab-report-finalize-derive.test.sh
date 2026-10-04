@@ -1,4 +1,17 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-CLOSE-1 — reworkCap is written onto the report caps
+#   MCP-CLOSE-3 — code.tests_added derived from testsAdded
+#   MCP-CLOSE-4 — a pattern count over a diff with no body is refused
+#   MCP-CLOSE-6 — the merge request is derived, or an ambiguous/unresolvable one refused
+#   MCP-CLOSE-7 — the derived array lists every value not taken from the caller
+#   MCP-CLOSE-8 — report_finalize nextSteps names item_close
+#   MCP-REP-8 — MCP_GITLAB_CLAUDE_PROJECTS_DIR moves the transcript root through the environment
+#
+# Report facts checked here (docs/report/*.md):
+#   REP-MINE-3 - a "none" mined-fields answer is refused
+#   REP-MINE-9 - code.tests_added is derived from the declared testsAdded rule and overrides the caller
+#   REP-SCHEMA-10 - both close-time answers are required and a missing one is refused saying what to write
 # ---------------------------------------------------------------------------
 # Oracle for what report_finalize DERIVES instead of asking the caller for
 # (agent-core Task #702), and for the next step its result names:

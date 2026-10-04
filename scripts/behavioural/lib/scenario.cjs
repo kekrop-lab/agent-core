@@ -6,7 +6,7 @@
  * validated at load time, before any session starts, because a typo found
  * after a paid run is a wasted run.
  *
- * Shape (docs/behavioural-tests.md is the author-facing version):
+ * Shape (docs/ci/behavioural-scenarios.md, CI-SCN-7..12, is the author-facing version):
  *   {
  *     "id": "kebab-case-unique",
  *     "description": "one sentence: the rule under test",

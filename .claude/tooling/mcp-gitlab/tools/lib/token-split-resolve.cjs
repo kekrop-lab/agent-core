@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-resolve.cjs — `report_finalize`'s own token-split
  * resolution (Task #540, the consuming half of Issue #537's SETTLED
@@ -98,8 +98,7 @@
  *
  * A SESSION_ID THIS SERVER COULD NOT DERIVE MUST NEVER WIDEN STEP 0/0.5's
  * OWN SEARCH (agent-core Task #613, corrected across two rework rounds —
- * `docs/task-report.md`'s own "Recorded live" bullet has the write-side
- * decision record; this paragraph states the FINAL, narrower shape, not the
+ * this paragraph states the FINAL, narrower shape, not the
  * rework round 1 attempt that shipped first and was itself found too broad).
  * Before Task #613, `session_id` was REQUIRED, non-empty, caller input at
  * append time — so a `dispatches[]` entry with a recorded `agent_id` NEVER
@@ -193,7 +192,7 @@
  * Distinguishing them needs secondary, out-of-band correlation this
  * function deliberately does not attempt (e.g. grepping every local
  * sub-agent transcript for the Task's own branch name, the way Task #544's
- * own investigation did by hand — `docs/decisions/task-close.md`) — the
+ * own investigation did by hand) — the
  * exact "reconstruction" class of guess this repository's own investigation
  * record ruled out of scope for automatic tooling. So this function's own
  * step 3 still only ever produces `TRANSCRIPT_GONE` or

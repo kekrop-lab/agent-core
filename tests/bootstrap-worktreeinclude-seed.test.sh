@@ -5,7 +5,7 @@
 # <target>/.worktreeinclude, once, via the existing never-overwrite
 # seed_project_file() mechanism — NOT a managed block (that is #398's
 # .gitattributes mechanism; a different thing by design, see
-# docs/reference.md).
+# fact VEN-SEED-7).
 #
 # Three pieces of REAL bootstrap.sh text are extracted and exercised directly
 # (the same anchor/range extraction technique already established by
@@ -39,6 +39,10 @@
 # same reasoning tests/bootstrap-mcp-json.test.sh already states for its own
 # step.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-SEED-1 (cases 2, 3: an existing destination is left byte-for-byte alone)
+#   VEN-SEED-3 (case 1: the VENDORED header is dropped from the seeded copy)
 # Usage: bash tests/bootstrap-worktreeinclude-seed.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.

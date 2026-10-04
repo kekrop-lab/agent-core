@@ -6,7 +6,7 @@
 # `node server.cjs` directly. Same shape and spirit as
 # tests/mcp-gitlab-server.test.sh: at the repository ROOT, outside every
 # vendored layer, driving the WORKING TREE copy of `supervisor.cjs` as a
-# real subprocess — docs/tooling-authoring.md §3's own reason this has to be a fresh
+# real subprocess — TOOL-HOOKRT-6's own reason this has to be a fresh
 # subprocess rather than a call through any already-running session's MCP
 # connection ("build the oracle to invoke the wrapper ... directly as
 # subprocesses").
@@ -139,6 +139,16 @@
 # Usage: sh tests/mcp-gitlab-supervisor.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-DIAG-2 — the wrapper keeps stdin/stdout untouched and captures only stderr
+#   MCP-DIAG-6 — a heartbeat line while the child is alive
+#   MCP-DIAG-7 — timestamped, pid-paired supervisor log lines
+#   MCP-DIAG-11 — a logging failure never takes the server down
+#   MCP-DIAG-13 — secret-shaped environment values are redacted from captured stderr
+#   MCP-DIAG-15 — the child is spawned with the fatal-error report enabled
+#   MCP-DIAG-17 — reports are redacted at startup and after every child exit
+#   MCP-DIAG-18 — report retention is bounded
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

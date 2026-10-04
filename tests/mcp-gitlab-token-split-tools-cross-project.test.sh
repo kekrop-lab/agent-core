@@ -1,4 +1,9 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-TRDIR-1 - a (task, seq) match spanning more than one transcripts directory is never trusted
+#   REP-TRDIR-2 - a transcripts directory of another project is refused; each directory is verified alone
+#   REP-TRDIR-3 - only web_url in an mcp-gitlab tool result counts as membership evidence
+#   REP-TRDIR-4 - no evidence passes as unverified, and every directory is described VERIFIED or UNVERIFIED
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #601 (Issue #595): the SAME bare-Task-iid
 # cross-project collision agent-core Task #600 measured and fixed in

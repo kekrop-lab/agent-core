@@ -1,4 +1,10 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-MINE-1 - the six GitLab-side fields are computed from tracker data by pure mining functions
+#   REP-MINE-6 - threads are bucketed into one round per dispatch window; finalizeUpperBound yields no round
+#   REP-MINE-7 - pipelines is one record per run with kind mr or branch
+#   REP-MINE-8 - code counts come from the branch diff; an unreadable diff is refused
+#   REP-MINE-11 - timing is mined from label events and the closing instant is stamped
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/mcp-gitlab/tools/lib/report-mining.cjs
 # (Task #477 — report_finalize mines route/timing/review/qa/pipelines/code

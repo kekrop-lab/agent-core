@@ -1,6 +1,6 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# task-numbers guard — the mechanical check behind docs/instruction-authoring.md's rule
+# task-numbers guard — the mechanical check behind rule PROC-AUTH-2 (docs/process/instruction-authoring.md)
 # that a vendored instruction file carries no task-number references: a
 # consumer has its own tracker and its own numbering, so a bare "#254" left
 # in a shipped *.md file resolves to nothing over there.
@@ -165,7 +165,7 @@ HIT_COUNT="$(wc -l < "$HITS_FILE" | tr -d ' ')"
 if [ "$HIT_COUNT" -gt 0 ]; then
   sed 's/^/FOUND: /' "$HITS_FILE"
   echo ""
-  echo "ERROR: $HIT_COUNT task-number reference(s) found in $FILE_COUNT scanned .md file(s) under '$REPO/core', '$REPO/stack' and/or '$REPO/tooling' (docs/instruction-authoring.md: a vendored instruction file carries no task-number references) — restate the rule without the number, move the rationale to docs/, delete it if it carries nothing, or mark a genuine exception on that line with '$EXEMPT_MARKER'." >&2
+  echo "ERROR: $HIT_COUNT task-number reference(s) found in $FILE_COUNT scanned .md file(s) under '$REPO/core', '$REPO/stack' and/or '$REPO/tooling' (PROC-AUTH-2: a vendored instruction file carries no task-number references) — restate the rule without the number, move the rationale to docs/, delete it if it carries nothing, or mark a genuine exception on that line with '$EXEMPT_MARKER'." >&2
   exit 1
 fi
 

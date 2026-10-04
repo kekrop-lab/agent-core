@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for scripts/check-task-numbers.sh — the mechanical
-# guard behind docs/instruction-authoring.md's "a vendored instruction file carries no
+# guard behind PROC-AUTH-2 and PROC-AUTH-3 (docs/process/instruction-authoring.md): "a vendored instruction file carries no
 # task-number references" rule.
 #
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
@@ -97,7 +97,7 @@ FAIL [$A_LABEL]: expected $A_EXPECT, fed [$A_INPUT], guard exited $A_RC:
 $(printf '%s\n' "$A_OUTPUT" | sed 's/^/    /')"
 }
 
-# --- MUST be caught -----------------------------------------------------
+# --- MUST be caught (PROC-AUTH-2: a vendored instruction file carries no tracker number) ---
 run_case "task-word-bare"        "See Task #254 for context."                        caught
 run_case "parenthesized"         "(#345) superseding #337's compromise."             caught
 run_case "start-of-line"         "#12 is the earliest reference in this doc."        caught

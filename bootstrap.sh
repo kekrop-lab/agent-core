@@ -140,7 +140,7 @@
 #      DISPATCHED sub-session (whose only GitLab channel is
 #      tooling/mcp-gitlab/) skip the interactive ".mcp.json server: Pending
 #      approval" prompt it has no way to answer — see
-#      docs/mcp-gitlab.md's "Approval" section for the one thing this array
+#      MCP-REG-12..14 for the one thing this array
 #      alone does NOT cover (this machine's own one-time workspace-trust
 #      decision for the target directory, which no file can seed) — PLUS the
 #      top-level
@@ -199,10 +199,10 @@
 #      .claude/tooling/mcp-gitlab/supervisor.cjs`, --mcp-server-path override
 #      below — Task #498 changed the default from the bare `server.cjs` it
 #      wraps, so a crash and a refusal both leave evidence,
-#      docs/mcp-gitlab.md's "Diagnostics" section) instead of the source
+#      MCP-DIAG-1..2) instead of the source
 #      tree's bare `tooling/mcp-gitlab/supervisor.cjs` path a hand-copy would
 #      leave behind (Task #290 — closes the exact class of manual transcription
-#      #274 already caught, and the four env values docs/mcp-gitlab.md used to
+#      #274 already caught, and the four env values a hand-written registration used to
 #      ask a consumer to fix by hand: host, project id, role, secrets dir).
 #      Coordinates (GitLab host + numeric project id) come from EITHER
 #      --mcp-host/--mcp-project-id (both required together) OR, when neither is
@@ -238,7 +238,7 @@
 #      step), commit, re-run (or `/sync-instructions`) to arm — printed here
 #      rather than left for the consumer to infer, and never "solved" by
 #      reading the working tree instead, which is exactly the weakening
-#      docs/mcp-gitlab.md's own fail-closed host-discovery section explains
+#      MCP-FENCE-5 and MCP-FENCE-6 (the fail-closed host discovery) explain
 #      the danger of.
 #
 # This script itself is NOT vendored into a consumer: it is the low-level
@@ -318,7 +318,7 @@
 #   --mcp-secrets-dir  OPTIONAL. Sets MCP_GITLAB_SECRETS_DIR on every generated
 #              entry, overriding the default each server resolves on its own
 #              (.claude/secrets/gitlab, relative to the launching session's own
-#              project root — see docs/mcp-gitlab.md). Omitted: the key is
+#              project root — see MCP-ID-4..6). Omitted: the key is
 #              never set or touched at all; the default already resolves
 #              correctly for the ordinary layout, in the main checkout and in
 #              a worktree alike (project_params.md §3).
@@ -345,7 +345,7 @@
 #              ordinary consumer's vendored copy of the supervising wrapper
 #              lives at (Task #498 — it launches the actual `server.cjs`
 #              sitting next to it, capturing its stderr and exit code/signal;
-#              see docs/mcp-gitlab.md's "Diagnostics" section). THIS
+#              see MCP-DIAG-2 and MCP-REG-3). THIS
 #              repository's own self-re-vendor (workflow_overrides.md §12)
 #              needs no override at all: its .mcp.json already carries all
 #              seven role entries at its own source-tree path
@@ -1053,7 +1053,7 @@ validate_ci_fragment_jobs() {
           # "clash" of intent — it is a legitimate thing to want. But this
           # splice mechanism is a verbatim concatenation, never a
           # YAML-mapping merge (deliberately — see the module's own
-          # docs/reference.md), so it cannot actually serve two fragments
+          # facts VEN-BOOT-14 and VEN-SEAM-9), so it cannot actually serve two fragments
           # defining the same one of these keys: the second occurrence would
           # not merge into the first once parsed, it would silently replace
           # it. A case this mechanism cannot serve must fail loudly rather
@@ -1799,7 +1799,7 @@ wire_gitlab_ci() {
     # breaking for them costs far more than two seconds costs everyone. An
     # optional flag/variable to let a consumer point these jobs at their own
     # image was weighed too and rejected — it does not earn a new knob at
-    # this size of win. See docs/reference.md ("Drift guard" / the CI jobs)
+    # this size of win. See fact VEN-SYNC-6
     # for the consumer-facing version of this note.
     #
     # `diffutils` was in this list until this same Task, on the assumption
@@ -2084,9 +2084,10 @@ wire_settings_json() {
   merge_js="$(mktemp)"
   # A JSON read-merge-write, done with a JSON parser rather than sed/awk: the
   # consumer's other settings (model, permissions, its own hooks) must survive
-  # untouched. Identification is by SCRIPT FILENAME, not by full path, so an
-  # older hand-copied wiring (.claude/hooks/...) is migrated to the vendored
-  # .claude/tooling/hooks/... path instead of being duplicated. Also sets the
+  # untouched. Identification is by SCRIPT FILENAME, not by full path, so a
+  # hook entry already present under another directory is recognised and
+  # never duplicated; no settings-entry migration from an older
+  # .claude/hooks/ layout is performed (removed in Task #405). Also sets the
   # two Claude Code notification keys (agentPushNotifEnabled,
   # inputNeededNotifEnabled) and the top-level model key to true / "opus"
   # respectively, but ONLY when a key is absent — unlike the hook entries
@@ -2456,7 +2457,7 @@ function removeMarker(groups, marker) {
  * `gitlab-fence.cjs` denies every direct `glab`/`curl`/`wget` call and every
  * reference to a secrets-directory path, with NO replacement for any of
  * those operations beyond `tooling/mcp-gitlab/` — a separate, manually
- * adopted MCP server (`.mcp.json`, `docs/mcp-gitlab.md`). Its file-tool
+ * adopted MCP server (`.mcp.json`, facts MCP-REG-2..3). Its file-tool
  * sibling `gitlab-secrets-file-fence.cjs` (#273, GITLAB_SECRETS_FILE_FENCE
  * above) denies the SAME secrets-path reference on Read/Write/Edit/Glob/
  * Grep and is gated on the IDENTICAL condition below for the identical
@@ -2926,14 +2927,14 @@ if (armGitlabFence) {
     'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): DISARMED — no determinable ' +
       'GitLab host in a committed .mcp.json at ' +
       targetDir +
-      '; a previously-wired entry was removed. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to arm it.',
+      '; a previously-wired entry was removed. Adopt tooling/mcp-gitlab/ (see MCP-REG-2..3) and re-run to arm it.',
   );
 } else {
   console.log(
     'gitlab-fence hooks (gitlab-fence.cjs + gitlab-secrets-file-fence.cjs): NOT wired — no determinable ' +
       'GitLab host in a committed .mcp.json at ' +
       targetDir +
-      '. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to arm it.',
+      '. Adopt tooling/mcp-gitlab/ (see MCP-REG-2..3) and re-run to arm it.',
   );
 }
 
@@ -2941,7 +2942,7 @@ if (armGitlabFence) {
 // the gitlab-fence block above, on the shared mcpJsonResult/armGitlabFence
 // condition, plus its own distinct ARMING CHECK FAILED for a policy.cjs load
 // failure specifically (mcpJsonResult.ran can be true while
-// MCP_APPROVAL_ROLES is still null). See docs/mcp-gitlab.md "Approval" for
+// MCP_APPROVAL_ROLES is still null). See MCP-REG-12..14 for
 // the operator-facing setup step this note is a pointer to, and
 // field-notes.md's own MCP-approval section for the symptom this exists to
 // short-circuit.
@@ -2969,7 +2970,7 @@ if (!mcpJsonResult.ran) {
       ' mcp-gitlab-<role> server name(s) listed. This alone is NOT enough: this machine must ALSO have ' +
       'already granted this project directory its own one-time workspace-trust decision (run `claude` ' +
       'interactively here at least once and accept its trust prompt) before a dispatched sub-session can ' +
-      'actually reach these tools — see docs/mcp-gitlab.md "Approval".',
+      'actually reach these tools — see MCP-REG-12..14.',
   );
 } else if (approvalRemoved) {
   console.log(
@@ -2983,7 +2984,7 @@ if (!mcpJsonResult.ran) {
     'MCP server pre-approval (.claude/settings.json enabledMcpjsonServers): NOT wired — no determinable ' +
       'GitLab host in a committed .mcp.json at ' +
       targetDir +
-      '. Adopt tooling/mcp-gitlab/ (see docs/mcp-gitlab.md) and re-run to wire it.',
+      '. Adopt tooling/mcp-gitlab/ (see MCP-REG-2..3) and re-run to wire it.',
   );
 }
 
@@ -3453,7 +3454,12 @@ mcp_extract_param_row() {
   # "no trailing `/api`" does — grep -F's substring match on $label alone does
   # not care, and the greedy regex below resolves to the last pair regardless
   # of how many earlier pairs the line holds).
-  grep -F "| $label" "$file" 2>/dev/null | tail -1 | \
+  # `|| true`: a table with no such row makes grep exit 1, and under this
+  # script's `set -euo pipefail` that would abort the whole run silently from
+  # the caller's `$(...)` assignment. An absent row is the legitimate "no
+  # coordinates" outcome (an empty string, handled as a skip by the caller),
+  # never a failure (#787, MCP-REG-8).
+  { grep -F "| $label" "$file" 2>/dev/null || true; } | tail -1 | \
     sed -E 's/^.*`([^`]*)`[[:space:]]*\|[[:space:]]*$/\1/'
 }
 
@@ -3517,7 +3523,7 @@ if (!host || !projectId) {
 
 // Single source for the role list — the SAME tooling/mcp-gitlab/policy.cjs
 // export tooling/mcp-gitlab/context.cjs itself validates MCP_GITLAB_ROLE
-// against at runtime (docs/mcp-gitlab.md, "Role resolution"), read from the
+// against at runtime (MCP-ID-1..3), read from the
 // copy step 2 of THIS SAME run already vendored to the target's own
 // .claude/tooling/mcp-gitlab/policy.cjs — never a second, hand-typed copy of
 // the seven role names that could drift from it.
@@ -3655,12 +3661,12 @@ if (original === null) {
 // The hard constraint, restated at the one point a consumer actually sees it
 // (Task #290): generating (or refreshing) .mcp.json in the working tree does
 // NOT arm gitlab-fence.cjs / gitlab-secrets-file-fence.cjs — that check reads
-// .mcp.json from git HEAD, on purpose (docs/mcp-gitlab.md, "Fail-closed host
-// discovery"), never the working tree this run just wrote. Weakening that to
+// .mcp.json from git HEAD, on purpose (MCP-FENCE-5, MCP-FENCE-6: fail-closed host
+// discovery), never the working tree this run just wrote. Weakening that to
 // collapse this into a single pass is exactly what Task #290 forbids.
 console.log(
   '.mcp.json: NOT yet armed — commit this file, then re-run bootstrap.sh (or press ' +
-    '/sync-instructions) so gitlab-fence.cjs reads it from git HEAD. See docs/mcp-gitlab.md.',
+    '/sync-instructions) so gitlab-fence.cjs reads it from git HEAD. See MCP-REG-10.',
 );
 MCP_NODE_EOF
   node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_PROJECT_CONFIG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE"

@@ -1,0 +1,8 @@
+node scripts/behavioural/run.cjs --validate          # free: load + validate every scenario
+node scripts/behavioural/run.cjs --list
+node scripts/behavioural/run.cjs --dry-run           # free: build scratch repos, print the commands
+node scripts/behavioural/run.cjs                     # REAL run, all scenarios
+node scripts/behavioural/run.cjs --only id,id        # real run, selected
+node scripts/behavioural/run.cjs --jobs 4            # real run, up to 4 sessions at once (wall-clock only)
+node scripts/behavioural/run.cjs --runs 1 --only id  # DEVELOPMENT: one run per scenario; never for a baseline
+node scripts/behavioural/run.cjs --from-transcript <id> <transcript.jsonl>   # free: re-judge a saved run

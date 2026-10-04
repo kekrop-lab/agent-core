@@ -1,0 +1,83 @@
+### VEN-SEAM-1 — The core layer is the project-agnostic behavioural contract copied verbatim into every consumer
+- **kind:** info
+
+`core/` holds the manifesto, one `SKILL.md` per role (architect, coder, devops, qa, reviewer, runner, tech-writer), `field-notes.md` (portable GitLab, git and Claude Code operating mechanics), `workflow.md` (the portable workflow methodology, carrying no project facts), `templates/` and `commands/`. It states how a role behaves, never which stack or project it works on.
+Per-role dispatch definitions `core/agents/<role>.md` are generated, never hand-edited; there is no `architect.md` there because the Architect is never a sub-agent.
+
+### VEN-SEAM-2 — Core templates are skeletons that are seeded out and filled in, never edited in place
+- **kind:** info
+
+`core/templates/` holds skeletons for the project-specific files the portable layer references but cannot ship filled in: `workflow_overrides.md`, `project_params.md`, `project_patterns/<role>.md` and `AGENTS.md` (seeded by `bootstrap.sh`), plus `agent_config.md` (copied by hand).
+The templates themselves are vendored like any other core file, under `.claude/templates/`, and are drift-guarded.
+
+### VEN-SEAM-3 — Core commands are portable prose that lands under .claude/commands/
+- **kind:** info
+
+`core/commands/` ships `dispatch.md`, `close.md`, `turnkey.md` and `release-turnkey.md` (the four human gates of orchestrated dispatch; each is a short pointer, what a gate authorizes lives once in the Architect core) and `onboard.md` (a one-time interview that fills `project_params.md`, the seven `project_patterns.md` files and `AGENTS.md` Part 2 section 1).
+They ship with core, not tooling, because they are prose, not machinery, and land at `.claude/commands/` through the ordinary `core/` prefix strip.
+
+### VEN-SEAM-4 — The tooling layer is the executable layer vendored unconditionally with core
+- **kind:** info
+
+`tooling/` ships scripts, not prose: `apply.sh`, `instructions-drift.sh`, `sync-instructions.sh`, `provision-tracker.sh`, `provision-identities.sh`, `milestone-reconcile.sh`, `closing-keyword-guard.sh`, `post-mr-note.sh`, the hooks under `tooling/hooks/` and the slash commands `sync-instructions.md` and `sync-instructions-turnkey.md`.
+It is vendored into `.claude/tooling/` under the same manifest and the same drift guard as prose layers, so the tooling cannot drift per consumer. Its only carve-out: `tooling/commands/*` lands at `.claude/commands/`.
+
+### VEN-SEAM-5 — Stack layers carry stack facts and reach roles through a generic index
+- **kind:** info
+
+`stack/<stack>/` is stack-specific but project-agnostic (`stack/java/` holds the Maven, JUnit5 and AssertJ conventions). A consumer selects it in `--layers`, not through a pointer in a core `SKILL.md`: core is copied verbatim and cannot carry a consumer-specific reference without drifting.
+Each stack ships a machine-facing `index.md` (a bare role to file routing table that every role's `SKILL.md` reads generically, naming no stack) and a human-facing `README.md` that is never auto-read. A role's `project_patterns.md` stays per-project for facts the stack cannot know.
+
+### VEN-SEAM-6 — The stack/modules layer is the opt-in module lifecycle, not a stack
+- **kind:** info
+
+`stack/modules/` has the shape of a stack layer but delivers the module lifecycle (one change is one module, Active or Frozen, Bucket A or Bucket B review closure): one file per role plus a project-owned override file that always wins.
+A project without modules never selects it and receives no module text at all.
+
+### VEN-SEAM-7 — The stack/docs layer is the opt-in documentation contract
+- **kind:** info
+
+Selecting `stack/docs` vendors the fact-format contract, the checker script and the impact hook, wires the hook into `.claude/settings.json`, seeds the project-owned `.claude/docs-facts.json` once and adds the blocking `docs-facts-check` job to the managed block of `.gitlab-ci.yml`.
+Deselecting it removes all of that except the seeded config. A project that does not select it receives no file, hook, CI job or config from this layer.
+
+### VEN-SEAM-8 — The report-publishing host is an instance prerequisite, not a layer
+- **kind:** info
+
+The former `reports-host/` layer was retired because it forced an unanswerable question (which repository owns infrastructure vendored nowhere in particular). A report host is documented as an instance prerequisite (facts REP-HOST-1 to REP-HOST-11, in `docs/report/host.md` on master), the same category as the runner's `config.toml`, and is never vendored.
+One mechanical trace survives on purpose: `header_for()` in `bootstrap.sh` still has the `*.conf` VENDORED-header case (nginx has no HTML comment syntax); that fix is generic.
+
+### VEN-SEAM-9 — A layer ships its own CI jobs as top-level files under its ci/ directory
+- **kind:** info
+
+Any layer (`core/ci/*.yml`, `tooling/ci/*.yml`, `stack/<name>/ci/*.yml`) may ship CI job fragments directly under its own `ci/` directory. They are copied like every other file of the layer (covered by the manifest and the drift guard) and additionally spliced verbatim into the agent-core managed block of `.gitlab-ci.yml`.
+No layer name is hardcoded in `bootstrap.sh` for this: the mechanism walks whichever layers `--layers` selects. Every runnable job a fragment defines must be namespaced `<layer-basename>-` (for example `java-verify` in `stack/java/ci/`).
+
+### VEN-SEAM-10 — A fragment job extends a project-owned hook named .<job>-project
+- **kind:** info
+
+A job-level `variables:` default cannot express a `services:` entry or an extra `rules:`/`tags:` list, and the managed block regenerates the fragment verbatim. So a fragment's job `<job>` extends a hidden job `.<job>-project` that lives outside the managed block, in the consumer's own part of `.gitlab-ci.yml`, where it is theirs to fill in.
+Renaming a hook later is a breaking change to the layer contract: it detaches every consumer's filled-in hook, and GitLab then fails loudly on the unresolved `extends:` target.
+
+### VEN-SEAM-11 — A missing project-owned CI hook is seeded once as a no-op stub and never again
+- **kind:** req
+
+When a selected layer's fragment `extends:` a dot-prefixed `.<job>-project` hook that is not defined in the consumer's own `.gitlab-ci.yml`, `bootstrap.sh` seeds `.<job>-project:` with `  variables: {}` there, with a comment saying it is project-owned (a bare `{}` is rejected by GitLab CE CI Lint, "config can't be blank").
+A repeat run never duplicates it and a hand-filled hook survives verbatim. The hook name is read from the fragment's own `extends:` line, never hardcoded. Presence is checked only in the consumer's own file, never through an `include:` chain: a hook moved into an included file is re-seeded and the duplicate key fails GitLab lint loudly.
+
+### VEN-SEAM-12 — The adoption directory is not a layer and is never vendored
+- **kind:** info
+
+`adoption/v<X.Y.Z>.md` (one file per release that asks something of a consumer; a missing file means the release asks nothing; `adoption/README.md` is the format spec) sits at the repository root, outside every layer tree.
+That makes "not vendored" true by construction: the copy loop maps every file of a selected layer to `.claude/<layer-path>` with no path-level exclusion, so a directory under a layer would be vendored and drift-guarded in every consumer. The notes are read directly from the tag's own tree, which the sync path has already cloned.
+
+### VEN-SEAM-13 — apply.sh prints the adoption notes of the version range it applies
+- **kind:** req
+
+`apply.sh` collects every `adoption/vX.Y.Z.md` strictly newer than the target's previous pin and up to and including the tag being applied, oldest first, and prints them to stdout between `ADOPTION_NOTES_BEGIN_MARKER` and `ADOPTION_NOTES_END_MARKER`, only once there is something to commit.
+A first vendor with no previous pin, and an idempotent re-press where the pin already equals the tag, both print nothing.
+
+### VEN-SEAM-14 — Project-specific content is never vendored and is seeded once from templates
+- **kind:** info
+
+Per-project and never vendored: the project-context part of a consumer's `AGENTS.md`, `workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md` (only with the modules layer), each role's `project_patterns.md`, the root `CLAUDE.md` (seeded directly, there is no template for two fixed lines) and the git-ignored `agent_config.md`.
+This repository carries no opinion on a project's module map, tracker host or release mechanics; it carries only what is true across every consumer.

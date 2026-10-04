@@ -52,7 +52,7 @@
         "id": "behavioural-pre-release",
         "after": "assemble-cores",
         "title": "Behavioural scenarios run against the assembled cores",
-        "instruction": "Run `node scripts/behavioural/run.cjs` on {branch} (docs/behavioural-tests.md). It spends real money, so it is a manual pre-release step, never a pipeline job. Every scenario must PASS at its declared threshold; a FAIL is a finding to triage like the expensive tier's (fix now / accept for now / defer), a rule the instructions do not make a role obey."
+        "instruction": "Run `node scripts/behavioural/run.cjs` on {branch} (CI-BEH-21, CI-BEH-2). It spends real money, so it is a manual pre-release step, never a pipeline job. Every scenario must PASS at its declared threshold; a FAIL is a finding to triage like the expensive tier's (fix now / accept for now / defer), a rule the instructions do not make a role obey."
       },
       {
         "id": "revendor-rehearsal",

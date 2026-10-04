@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 // apply-measured-token-splits.cjs — writes a MEASURED (never averaged, never
 // hand-typed) `dispatches[]` five-way token split onto an ALREADY-FINALIZED
 // `kekrop-task-report/1` report, sourced from LOCAL Claude Code session
@@ -477,8 +477,7 @@ function sameSplit(entry, values) {
  * Measured directly against this project's own 15-mixed-report population:
  * seven such entries (#450 seq6, #451 seq5, #454 seq8, #456 seq4, #457
  * seq6, #458 seq4, #463 seq2) each produced exactly this shape of false
- * positive before this fix, and correctly resolve to UNRESOLVED after it —
- * see `docs/residual-token-split-repair-run.md`'s own corrected account.
+ * positive before this fix, and correctly resolve to UNRESOLVED after it.
  */
 function buildWindowsForReport(report) {
   const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];

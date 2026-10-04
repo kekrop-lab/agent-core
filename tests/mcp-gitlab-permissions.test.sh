@@ -1,4 +1,6 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-CORR-3 - report_correct_mined_fields is Architect-only (section 10)
 # ---------------------------------------------------------------------------
 # Table-driven oracle for the role-permission matrix added to
 # tooling/mcp-gitlab/policy.cjs by #262 ("the server enforces who may do
@@ -73,7 +75,7 @@
 #      seven WRITE tools (report_open, report_append_dispatch,
 #      report_finalize, park_ask, park_answer, comment_post, comment_update)
 #      refused for a non-Architect role, per the Architect's own routing
-#      decision (docs/task-report.md, workflow.md §3/§11).
+#      decision (REP-DISP-1, REP-DISP-2, workflow.md §3/§11).
 #  10. #270's permanent cross-check (checkToolModulesRegistered /
 #      "tool-modules-consistency"): every name in READ_TOOLS,
 #      ARCHITECT_ONLY_TOOLS or any ROLE_TOOL_MATRIX entry has a REAL,
@@ -118,6 +120,10 @@
 # Usage: sh tests/mcp-gitlab-permissions.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-ID-10 — the role-to-tool matrix is enforced
+#   MCP-MR-19 — mr_label_verify is add-only: action "remove" is refused for Reviewer and QA
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -448,7 +454,7 @@ assert_contains "routing: architect allowed protected_branch_protect" '"ok":true
 #    READ_TOOLS -- proven here with Runner, the most restricted role, the
 #    same way section 9 above proves branch_get with Runner rather than a
 #    role that might carry its own carve-out. The seven WRITE tools are
-#    Architect-only (docs/task-report.md's "dispatches ... known only to the
+#    Architect-only (REP-DISP-1, REP-DISP-2 -- "dispatches ... known only to the
 #    orchestrating Architect"; workflow.md §11's "an execution role stops
 #    and returns its question") -- refused for a non-Architect role by the
 #    same default-deny posture as any other tool absent from that role's
@@ -469,6 +475,13 @@ assert_contains "routing: coder allowed comments_list (reads)" '"ok":true' "$CLI
 run_cli coder report_open '{}'
 assert_contains "routing: coder refused report_open (Architect-only)" '"ok":false' "$CLI_OUT"
 assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+
+# REP-CORR-3: report_correct_mined_fields is Architect-only; a role without
+# that permission is refused rather than borrowing another identity.
+run_cli coder report_correct_mined_fields '{}'
+assert_contains "routing: coder refused report_correct_mined_fields (REP-CORR-3)" '"ok":false' "$CLI_OUT"
+run_cli architect report_correct_mined_fields '{}'
+assert_contains "routing: architect allowed report_correct_mined_fields (REP-CORR-3)" '"ok":true' "$CLI_OUT"
 
 # =====================================================================
 # 11. ARCHITECT_ONLY_TOOLS consistency (#257 review, MR !282, Major

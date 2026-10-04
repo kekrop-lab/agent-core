@@ -97,6 +97,13 @@
 # Usage: sh tests/mcp-gitlab-client.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-ID-3 — a missing PAT file names the exact path and never falls back
+#   MCP-ID-5 — a worktree falls back to the same role's PAT in the main checkout
+#   MCP-SAFE-1 — outgoing strings are LF-normalized once
+#   MCP-SAFE-2 — a verify block re-fetches and a mismatch is an error
+#   MCP-SAFE-6 — the PAT is scrubbed from every result and error
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

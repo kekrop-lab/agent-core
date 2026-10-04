@@ -1,5 +1,11 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/execution-contexts.md): TOOL-CTX-1 (every runnable root-level script carries
+# a marker: real tree plus a synthetic failing case), TOOL-CTX-2(anchored marker matcher: the decoy case),
+# TOOL-CTX-8 (permitted vs denied buckets), TOOL-CTX-9 (unreadable script denied), TOOL-CTX-10 (wrapped
+# invocations), TOOL-CTX-11 (cwd tracking across cd/pushd), TOOL-CTX-12 (architect-only gated on cwd),
+# TOOL-CTX-15 (recognition in a linked worktree's own copy).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/script-allowlist-guard.cjs (Task #438) — the
 # PreToolUse Bash hook that turns the script fence into an ALLOWLIST: an
 # invocation of a script directly under a `tooling`/`.claude/tooling`
@@ -573,6 +579,35 @@ run_case "live-tree/architect-only-script-permitted-from-main-checkout" "$REPO_R
   "node tooling/remine-report-fields.cjs --help" allow
 run_case_cwd "live-tree/architect-only-script-denied-from-worktree" "$REPO_ROOT" \
   "node $REPO_ROOT/tooling/remine-report-fields.cjs --help" "$REPO_ROOT/.claude/worktrees/fake-dispatch" deny
+
+# TOOL-CTX-1 over the REAL tree: every runnable root-level tooling/*.sh and
+# tooling/*.cjs declares a Classified <bucket> marker. The exemption list is
+# the library modules that are only require()d and never run by a session or
+# CI; it is kept short on purpose, so a new unmarked script turns this red.
+CTX1_EXEMPT=" transcript-message-cache.cjs "
+unmarked_scripts() {
+  for f in "$1"/tooling/*.sh "$1"/tooling/*.cjs; do
+    [ -f "$f" ] || continue
+    case "$CTX1_EXEMPT" in *" $(basename "$f") "*) continue ;; esac
+    grep -E -q 'Classified (human-only|agent-facing|ci-only|hybrid|vendoring-engine|architect-only)([^A-Za-z0-9_-]|$)' "$f" || echo "$f"
+  done
+}
+
+CTX1_REAL="$(unmarked_scripts "$REPO_ROOT")"
+if [ -n "$CTX1_REAL" ]; then
+  fail "TOOL-CTX-1: root-level tooling script(s) without a Classified marker: $CTX1_REAL"
+fi
+
+# The check must be able to fail: a synthetic unmarked script (and a decoy
+# marker with an unknown bucket word) is reported.
+CTX1_SYN="$WORK_DIR/ctx1-project"
+mkdir -p "$CTX1_SYN/tooling"
+printf '#!/bin/sh\n# Classified hybrid, Task #1 -- ok.\n' > "$CTX1_SYN/tooling/marked.sh"
+printf '#!/bin/sh\n# no marker here\n' > "$CTX1_SYN/tooling/unmarked.sh"
+printf '// Classified ENFORCED, Task #1\n' > "$CTX1_SYN/tooling/decoy.cjs"
+printf '// library\n' > "$CTX1_SYN/tooling/transcript-message-cache.cjs"
+CTX1_SYN_OUT="$(unmarked_scripts "$CTX1_SYN" | sed 's|.*/||' | sort | tr '\n' ' ')"
+[ "$CTX1_SYN_OUT" = "decoy.cjs unmarked.sh " ] || fail "TOOL-CTX-1: synthetic tree reported '$CTX1_SYN_OUT', expected 'decoy.cjs unmarked.sh '"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "ERROR: one or more script-allowlist-guard.cjs cases failed" >&2

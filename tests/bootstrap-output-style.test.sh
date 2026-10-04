@@ -18,6 +18,11 @@
 # machinery. CI picks it up through the bootstrap-output-style-test job in .gitlab-ci.yml. Needs bash, git
 # and node; no token, no network beyond the local --source read.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-CORE-6 (cases 1, 2, 3: the key is set only when absent)
+#   VEN-CORE-7 (case 3: the end-of-run warning naming the value found and both ways out)
+#   VEN-CORE-8 (cases 4, 5, 6: a retired Architect-core SessionStart entry is removed, every other one stays)
 # Usage: bash tests/bootstrap-output-style.test.sh
 # Exit: 0 and one OK line on a clean run; a failure lists every failed case and exits non-zero.
 # ---------------------------------------------------------------------------

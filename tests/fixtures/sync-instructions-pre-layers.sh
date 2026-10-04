@@ -192,8 +192,8 @@
 # script passes across the curl/git argv boundary (MR title, branch names,
 # URLs) must stay pure ASCII: on a Windows host a non-ASCII argv value handed
 # to the native curl binary gets transcoded to ANSI, producing invalid UTF-8
-# in the request body that GitLab rejects outright (docs/gitlab-field-lessons.md,
-# the argv-boundary trap) — CI runs on Linux and never sees this, so it only
+# in the request body that GitLab rejects outright (the
+# argv-boundary trap) — CI runs on Linux and never sees this, so it only
 # surfaces when this script is run/tested locally. The MR **description** is
 # the one value here that routinely carries non-ASCII text (spliced-in
 # adoption-note prose) — it is therefore never passed via argv, and never via
@@ -255,7 +255,7 @@
 # button and the documented `/sync-instructions` local command are the SAME
 # script, zero logic fork; the other of the two bootstrap.sh-hardcoded
 # scripts (see instructions-drift.sh). See
-# docs/decisions/tooling-execution-contexts.md.
+# the execution-context marker convention.
 # ---------------------------------------------------------------------------
 main() {
 set -euo pipefail
@@ -621,7 +621,7 @@ NEW_LAYERS_BEGIN_MARKER="=== agent-core new layers ==="
 NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
 
 # Lists the "layer" directories present in a checked-out agent-core working
-# tree $1, in the same shape docs/reference.md's "The layer seam" section
+# tree $1, in the same shape fact VEN-SEAM-5 (the layer seam)
 # documents: `stack/<name>/` (one layer per stack subdirectory), and — per
 # bootstrap.sh's own destination-mapping `case`, which special-cases only
 # `core/*` and `tooling/commands/*` — any other top-level directory would
@@ -1007,8 +1007,8 @@ assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 # splicing that in, Task #641), and on a Windows host BOTH argv and the
 # environment block cross
 # the same ANSI-transcoding boundary when a native process is spawned from
-# Git Bash, corrupting UTF-8 before GitLab ever sees it (docs/gitlab-field-lessons.md,
-# the argv-boundary trap named in this script's own header) — that rules out
+# Git Bash, corrupting UTF-8 before GitLab ever sees it (the
+# argv-boundary trap named in this script's own header) — that rules out
 # both description=$MR_DESC and an env-var handoff equally. A POSIX temp path
 # (the earlier MR_DESC_FILE/mktemp idiom, description@<file>) does not work
 # either: Git Bash's mktemp returns a path inside MSYS's virtual mount

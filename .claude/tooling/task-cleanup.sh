@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # task-cleanup.sh — the local cleanup the Architect runs ONCE, at close, for a
 # Task whose branch is already merged and named explicitly:
@@ -56,7 +56,7 @@
 # 2 stopped on something unsafe (report on stdout).
 #
 # Classified agent-facing, Task #690 — run by the Architect once per Task at
-# close (the item_close next-step line, docs/task-report.md), never by CI and never
+# close (the item_close next-step line), never by CI and never
 # as a background sweep.
 # ---------------------------------------------------------------------------
 set -eu

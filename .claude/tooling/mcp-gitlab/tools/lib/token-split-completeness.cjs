@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-completeness.cjs — the ONE shared definition of
  * whether a `dispatches[]` entry already carries a COMPLETE, measured
@@ -86,8 +86,7 @@ function isCompleteSplit(entry) {
  * measured population), every one of them permanently unrecoverable: the
  * carrying Task closed before its own project's earliest surviving local
  * session transcript, so no five-way breakdown can ever be mined for it
- * from this machine's own data (Task #546, `docs/sibling-projects-
- * token-split-repair-run.md` §6).
+ * from this machine's own data (Task #546).
  *
  * Before this predicate existed, NEITHER of the two checks that matter saw
  * this shape for what it is: `validateTokenSplitPresence`'s own

@@ -42,6 +42,9 @@
 # addition to sh/awk/diff every table-driven oracle in this directory already
 # assumes.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-SYNC-4 (cases b, c, f: orphan file, no git checkout, hash mismatch)
 # Usage: sh tests/instructions-drift.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
@@ -255,6 +258,19 @@ run_guard "$CASE_E_DIR"
 assert_eq "case-e: exit code (orphan sibling added under the SAME genuinely-vendored name)" "1" "$GUARD_RC"
 assert_contains "case-e: file-list drift reported" "$GUARD_OUT" "ERROR: vendored file set on disk does not match"
 assert_contains "case-e: orphan path named in the diff" "$GUARD_OUT" ".claude/stack/java/orphan.md"
+
+# =====================================================================
+# Case (f): a hand-edited vendored file -- the content no longer matches the
+# manifest hash (VEN-SYNC-4). The guard must go red and name the file.
+# =====================================================================
+CASE_F_DIR="$WORK_DIR/case-f-hash-mismatch"
+build_fixture "$CASE_F_DIR"
+printf 'a hand edit of a vendored file
+' >> "$CASE_F_DIR/.claude/vendored-one.md"
+git_commit "$CASE_F_DIR" "hand-edit a vendored file"
+run_guard "$CASE_F_DIR"
+assert_eq "case-f: exit code (vendored file edited, manifest hash stale)" "1" "$GUARD_RC"
+assert_contains "case-f: the edited file is named" "$GUARD_OUT" ".claude/vendored-one.md"
 
 # =====================================================================
 # Report

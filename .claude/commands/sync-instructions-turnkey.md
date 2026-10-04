@@ -1,8 +1,8 @@
 ---
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
-argument-hint: [tag]
+argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -17,10 +17,11 @@ project where a `.claude/` sync can genuinely change agent behaviour in a way wo
 that is your project, use `/sync-instructions` and merge by hand instead.
 
 **Mandatory pause when adoption notes are present, or a layer newly available in the sync range is not
-yet vendored here.** If the sync range includes adoption notes and/or such a new-layer
+yet vendored here and not named by your own `--layers`.** If the sync range includes adoption notes and/or such a new-layer
 report, the command stops at Step B to let you review them before proceeding to merge — a newly
 available layer is a decision exactly like an adoption note, and this command never adopts one on its
-own judgment. A documented pause on a decision is correct; if you do not want to accept a note's changes,
+own judgment. A layer you named yourself in `--layers` on this run is already decided: it is vendored in
+the sync commit and does not trigger the pause. A documented pause on a decision is correct; if you do not want to accept a note's changes,
 or do not want the new layer, you can abort here and investigate further. Only when both are absent does
 the command run completely unpaused end to end.
 
@@ -37,13 +38,14 @@ what it requires from the session running this command.
 ### Step A — the sync
 
 Read `.claude/commands/sync-instructions.md` and execute its bash block **exactly as written** —
-including passing `$ARGUMENTS` straight through as the optional tag override, and every precondition it
-states (clean working tree, a resolvable token, etc.). **Do not copy that block into this file** — a
+including passing `$ARGUMENTS` straight through (an optional tag override and an optional explicit
+`--layers <set>`, which it parses itself; if an `AGENT_CORE_LAYERS` variable is also exported in your
+shell, the argument wins), and every precondition it states (clean working tree, a resolvable token, etc.). **Do not copy that block into this file** — a
 second copy is a second thing to fix. A step is defined once and referenced, as every gate command
 points at the Architect core instead of repeating it.
 
-Note the tag Step A actually synced to (`TAG` below): either `$ARGUMENTS` verbatim, if you passed one,
-or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
+Note the tag Step A actually synced to (`TAG` below): either the tag you passed in `$ARGUMENTS`, if you
+passed one, or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
 
 * If Step A's script exits non-zero, **stop here** and report its error — do not proceed to Step B.
 * If it reports "Already up to date ... — nothing to push, nothing to open" and exits, **still proceed
@@ -84,18 +86,16 @@ agent-core new layers ===` markers, **you must review it before proceeding to me
 section names a layer that became available somewhere in this sync range and that this working copy has
 not vendored (and had not had the option to vendor before the range began — a layer you already declined
 earlier is never reported again, see `tooling/sync-instructions.sh`'s own header for the exact bound),
-together with the exact, runnable `bootstrap.sh` command that adopts it. This command **never runs that
-adopt command for you** — presenting it and letting you decide is the whole point, same as for an
-adoption note. Read what the layer is for (its own `README.md`, or `docs/reference.md`'s "The layer
-seam" in the agent-core source) and decide:
+together with the exact `--layers` set that adopts it. This command **never adopts it for you** —
+presenting it and letting you decide is the whole point, same as for an adoption note. Read what the layer is for (its own `README.md`) and decide:
 
 * If you do not want the layer, do nothing — proceeding to Step C merges the sync without it, exactly as
   if the layer did not exist. Nothing about declining it here changes how it is (or is not) reported on a
   future sync: it is not reported again either way, because by the time of your next sync it will no
   longer be new-in-range.
-* If you want it, you may run the printed `bootstrap.sh` command yourself, in a separate step, either
-  before or after proceeding to Step C — adopting the layer is never bundled into this command's own
-  merge.
+* If you want it, run `/sync-instructions-turnkey --layers <the printed set>` (or
+  `/sync-instructions --layers ...`) in a separate step — the layer lands in a sync commit of its own
+  choosing, never one this run decided for you.
 
 **No adoption notes and no new-layer report means nothing in this range requires a decision** — proceed
 to Step C.
@@ -156,7 +156,7 @@ git pull
 
 # GitLab already deleted the remote branch itself (remove_source_branch=true
 # on the bump-MR) — never `git push origin --delete`, it fails with "remote
-# ref does not exist" (docs/gitlab-field-lessons.md). Only the local branch needs
+# ref does not exist". Only the local branch needs
 # cleanup, and only if it is still there (e.g. Step C found nothing to merge).
 git branch -d "chore/agent-core-${TAG}" 2>/dev/null || true
 ```
@@ -172,7 +172,7 @@ decide you do not want to accept a note's changes, or do not want a reported lay
 the sync commit exists on the branch but the default branch is untouched, so you can investigate further
 or use `/sync-instructions` for the non-automated variant instead. If you proceed with Steps C and D, you
 have accepted the sync: address the adoption items afterward (though most are safe to ignore, as their
-notes say), and separately run the printed `bootstrap.sh` command later if you decide you want a reported
+notes say), and run a later sync with `--layers <the printed set>` if you decide you want a reported
 layer after all — declining it now does not foreclose adopting it in a later, deliberate step.
 
 ### Results

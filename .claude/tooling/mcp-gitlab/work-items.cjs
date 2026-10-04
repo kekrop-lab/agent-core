@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/work-items.cjs — the GraphQL/REST plumbing shared by the five
  * work-item tools (#252, child of the mcp-gitlab server Issue #248):
@@ -12,7 +12,7 @@
  * reasoning, not repeated here).
  *
  * WHY GraphQL for creation and hierarchy, REST for everything else
- * (docs/gitlab-field-lessons.md): "Tasks are GraphQL-only. The REST issues API cannot
+ * — "Tasks are GraphQL-only. The REST issues API cannot
  * create or move a work item of type Task." Once created, a Task (like an
  * Issue) is addressable via REST `projects/:id/issues/<iid>` for
  * everything else — title, description, labels, milestone — so this module

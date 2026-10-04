@@ -1,5 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
+# Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-5 (remote repoint, credential-shaped
+# argument) and TOOL-HOOKS-6 (force push, hook-skipping flags).
+# ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/git-bans-guard.cjs (Task #381) — the PreToolUse
 # Bash hook that denies, UNCONDITIONALLY and for every session (not scoped
 # to a dispatched execution role the way tests/worktree-isolation-guard.test.sh's

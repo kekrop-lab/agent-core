@@ -1,4 +1,13 @@
 #!/bin/sh
+# Report facts checked here (docs/report/*.md):
+#   REP-CLOSE-7 - item_close parent sweep: reported, left open with another open child, closed as the last child
+#   REP-TIME-2 - handoff_signal bills the role's own windows and reports loggedWindows/failedWindows (3a2)
+#   REP-TIME-3 - the label is added first and billing second, so a retry never bills twice (3a6)
+#   REP-TIME-5 - the label history is read once before the signal's own label add, with no clock comparison (3a8)
+#   REP-TIME-7 - a signal also bills the role's earlier closed, unaccounted windows (fixture 133)
+#   REP-TIME-8 - a closed window is billed only when the label history shows no earlier signal of that role (3a4)
+#   REP-TIME-9 - a still-open window an earlier signal billed is billed only for the increment (3a5)
+#   REP-TIME-10 - handoff_accept places timeLogged / timeLogAttemptFailed from loggedWindows / failedWindows (3a3, 3a7)
 # ---------------------------------------------------------------------------
 # Oracle for the three-owned-operations tool family added under
 # tooling/mcp-gitlab/tools/ by #253 (parent #248, deps #249/#250/#251/#252/
@@ -239,6 +248,13 @@
 # Usage: sh tests/mcp-gitlab-status.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-STAT-1 — status_transition couples label removals into one request
+#   MCP-STAT-2 — a dispatchable status needs a round declaration and an open report
+#   MCP-STAT-3 — a new round closes an open window, report written before the label
+#   MCP-STAT-4 — handoff_signal adds exactly one signal label
+#   MCP-STAT-5 — handoff_accept removes the label and advances in one request
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -1799,7 +1815,7 @@ async function main() {
   // load-bearing: round 3's fix compared this MCP process's own local clock
   // against this timestamp and could tie or lose to it on a zero-latency
   // stub, which is why `afterQ2Q1` had been swapped for `beforeQ2Q1` for that
-  // round only (see docs/decisions/task-close.md's own "Task #610 rework
+  // round only (see REP-TIME-5 and REP-TIME-6, the former "Task #610 rework
   // round 3" entry for that history). Round 4 reconciles by SNAPSHOT ORDER,
   // never a timestamp comparison of any kind (step 2 fetches this Task's own
   // resource_label_events feed before its own label is ever added, and this

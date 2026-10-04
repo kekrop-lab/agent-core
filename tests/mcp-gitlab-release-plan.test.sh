@@ -1,4 +1,13 @@
 #!/bin/sh
+# Docs facts checked here (docs/mcp):
+#   MCP-PLAN-1 — release_plan is read-only and reports every step and the next action
+#   MCP-PLAN-2 — an unverifiable step is manual
+#   MCP-PLAN-4 — expensive-tier step
+#   MCP-PLAN-5 — tag-and-release and milestone-reconciled steps
+#   MCP-PLAN-6 — adoption-notes is always manual
+#   MCP-PLAN-7 — the validated releasePlan config block
+#   MCP-PLAN-8 — added release steps and their checks
+#   MCP-PLAN-9 — expectedSettings
 # ---------------------------------------------------------------------------
 # Oracle for tooling/mcp-gitlab/tools/release-plan.cjs and its two libs,
 # tools/lib/release-plan-steps.cjs (the step list + the "releasePlan" config

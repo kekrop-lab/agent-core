@@ -7,7 +7,7 @@
 # as its sibling oracles in this family: at the repository ROOT, outside
 # every vendored layer, driving WORKING TREE copies as real subprocesses —
 # never through any already-running session's own MCP connection
-# (docs/tooling-authoring.md §3).
+# (TOOL-HOOKRT-6).
 #
 # Scenarios:
 #   1. UNIT LEVEL — call-journal.cjs's own record()/journalFilePath():
@@ -36,6 +36,12 @@
 # Usage: sh tests/mcp-gitlab-call-journal.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-DIAG-3 — every tool call is journaled with outcome and memory use
+#   MCP-DIAG-4 — the outcome is ok, refusal, error or disconnect
+#   MCP-DIAG-5 — a client disconnect is journaled
+#   MCP-DIAG-13 — secret-shaped values are redacted from the journal reason
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

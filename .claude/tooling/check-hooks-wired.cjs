@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * tooling/check-hooks-wired.cjs — proves, from the two real artifacts a
  * live Claude Code session actually reads, that every hook path
@@ -228,7 +228,7 @@
  * Classified ci-only, Task #445 — wired only in CI (the `wire-check` stage
  * job, and `revendor-rehearsal`); needs no GitLab token at all (pure local
  * filesystem/JSON diff); no role's SKILL.md or agent-def names it as
- * something to run directly. See docs/decisions/tooling-execution-contexts.md.
+ * something to run directly.
  */
 
 'use strict';
@@ -463,7 +463,7 @@ const GITLAB_FENCE_HOOKS = ['gitlab-fence.cjs', 'gitlab-secrets-file-fence.cjs']
  * the project has no determinable GitLab host, none when it has one (or when that cannot be told).
  * Uses gitlab-host-discovery.cjs from this script's OWN tooling tree (`hooks/` beside it) — the same
  * function bootstrap.sh's mcpJsonCommitted() calls, so the arming rule has exactly one definition. The
- * path is a `path.join(__dirname, ...)` literal on purpose: the script-api drift scanner follows only
+ * path is a `path.join(__dirname, ...)` literal on purpose: this repository's API-reach drift scanner follows only
  * that shape, never a path computed from a flag. A consumer runs the vendored copy of this script, so
  * the module is the vendored one; this repository runs it from source, so it is the source one.
  */

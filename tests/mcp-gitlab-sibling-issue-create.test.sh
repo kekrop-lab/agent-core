@@ -126,6 +126,11 @@
 # Usage: sh tests/mcp-gitlab-sibling-issue-create.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts checked here (docs/mcp):
+#   MCP-STAT-7 — sibling_issue_create files an Issue in another project with limited labels
+#   MCP-STAT-8 — the repo label is read from the sibling's committed .mcp.json
+#   MCP-STAT-9 — each refusal names what to fix
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -209,7 +214,7 @@ const DEFAULT_BRANCH = 'main';
 
 // Builds one ".mcp.json"-shaped object, agreeing on MCP_GITLAB_REPO_LABEL
 // across every named server entry — the ordinary, well-formed shape
-// bootstrap.sh --mcp-repo-label produces (docs/mcp-gitlab.md "Registration").
+// bootstrap.sh --mcp-repo-label produces (MCP-REG-2..6).
 function mcpJsonAgreeing(repoLabel, serverNames) {
   const mcpServers = {};
   for (const name of serverNames) {

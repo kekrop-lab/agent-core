@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # pipeline-wait — blocks until ONE pipeline reaches a terminal state, then
 # exits. Its EXIT is meant to be the wake-up event an orchestrated run
@@ -129,8 +129,7 @@
 # Classified agent-facing, Task #497 — launched as a background process by
 # the Architect (or a dispatched role acting on its behalf) between a merge
 # and the head pipeline it started; architect.pat/agent.pat local
-# slash-command resolution above; not wired into any CI job. See
-# docs/decisions/tooling-execution-contexts.md.
+# slash-command resolution above; not wired into any CI job.
 # ---------------------------------------------------------------------------
 set -eu
 

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-hit-journal — the ONE writer of the local rule-hit journal (Task
@@ -42,8 +42,7 @@
  * require itself in try/catch, as every hook-side library here does.
  *
  * Classified agent-facing, Task #719 — a library every hook and the MCP
- * server require; a role may also call it directly to inspect the journal;
- * see docs/decisions/tooling-execution-contexts.md.
+ * server require; a role may also call it directly to inspect the journal.
  */
 
 const fs = require('fs');

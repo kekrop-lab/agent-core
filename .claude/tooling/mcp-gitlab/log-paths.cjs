@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
 /*
  * log-paths.cjs — the one place `supervisor.cjs` and `call-journal.cjs`
  * both resolve WHERE their own log files live, so the directory is a
@@ -15,8 +15,8 @@
  * correctly for the main checkout"). Claude Code spawns this server family
  * with `cwd` set to the project root that `.mcp.json` lives in, whether
  * that root is the main checkout or a session's own dispatched worktree —
- * the same launch mechanics `docs/mcp-gitlab.md` already documents for the
- * server itself, unchanged by this Task.
+ * the same launch mechanics as for the server itself, unchanged by this
+ * Task.
  *
  * `MCP_GITLAB_LOG_DIR`, when set, is used VERBATIM (resolved to an
  * absolute path) and no further lookup is attempted — the identical

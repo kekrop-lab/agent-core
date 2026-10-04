@@ -1,0 +1,66 @@
+### VEN-MOD-1 — The module lifecycle is an opt-in layer, not part of the universal core
+- **kind:** info
+
+Decided because the module lifecycle model and its overrides template were imported into the always-loaded chain, so every session of every role carried about two thirds of the universal core in module text whether or not the project had modules.
+The model lives in `stack/modules/`, vendored only when a consumer selects it in `--layers`, and read through the same generic `index.md` role table the stack layers use. A consumer without the layer receives no module, freeze or review-closure text.
+
+### VEN-MOD-2 — The modules layer has one file per role and every rule keeps its old section number
+- **kind:** info
+
+Files: `coder.md`, `review-closure.md` (Reviewer and QA), `architect.md` and, on demand, `freeze.md`; one imperative line per rule, each tagged `§N` with its old section number.
+Old rule homes: section 0 (scope) in `architect.md`; section 1 (modules map, one change is one module) in `architect.md`, `coder.md`, `review-closure.md`; section 2 (Active and Frozen) in all three; section 3 (entry criteria, fixed freeze order) in `freeze.md`; section 4 (Bucket A and B, decision ledger) in `review-closure.md` and `architect.md`; section 5 (defect fix, re-open, re-freeze) in `architect.md`, `coder.md`, `review-closure.md`, `freeze.md`.
+
+### VEN-MOD-3 — A numbered section of the project-owned override file replaces the rules tagged with that number wholesale
+- **kind:** info
+
+`.claude/module-lifecycle_overrides.md` is project-owned and wins: a `## N.` section replaces every rule tagged `§N`. Each role file opens by telling its role to read it. Sections are numbered by the rule they replace and never renumbered, so an existing consumer override keeps meaning what it meant and a sequential numbering cannot make references lie silently.
+The file is no longer imported into `AGENTS.md`. Its template lives in the layer, and the authoring guidance in `stack/modules/README.md`.
+
+### VEN-MOD-4 — The overrides file is seeded only when the modules layer is selected
+- **kind:** req
+
+`.claude/module-lifecycle_overrides.md` is seeded from `.claude/stack/modules/templates/module-lifecycle_overrides.md`, only when the layer is selected, and ships filled with "no deviations". A project without modules records that with `"noModules": true` and does not select the layer.
+
+### VEN-MOD-5 — The module-label rule lives in the architect file of the layer
+- **kind:** info
+
+A project without modules never sees the rule. `label_create` keeps refusing `module::*` for a project that declares `"noModules": true`, and keeps the user-agreement rule in its own description.
+
+### VEN-MOD-6 — A bootstrap run warns about a dangling module-lifecycle import in a consumer synced before the layer existed
+- **kind:** req
+
+Such a consumer has its vendored `.claude/module-lifecycle.md` pruned as stale and keeps an `@module-lifecycle.md` import in its own `.claude/AGENTS.md` that loads nothing. The module-lifecycle state check at the end of `bootstrap.sh` warns about that import.
+
+### VEN-MOD-7 — A bootstrap run warns when a project shows signs of modules while the layer is not selected
+- **kind:** req
+
+Signs: an override file with no active `## 0.` section, or a filled `## Module map` in the Architect's `project_patterns.md`, with `"noModules": true` not declared. A config that merely does not set `noModules` is used only as the silencing condition and is never a sign on its own: the shipped config template carries `"noModules": false`, so it would warn every fresh consumer.
+
+### VEN-MOD-8 — Module rules left the manifesto, the cores and the templates in favour of the layer files
+- **kind:** info
+
+The multi-module edit lock and the freeze wording of the expensive gate leg are gone from `core/manifesto.md` (their rule is `stack/modules/coder.md` section 1 and `freeze.md`); the manifesto keeps the gap at section 6. The Coder, Reviewer and Architect cores lost their one-module, Frozen-observation and freeze-trigger lines to the layer files.
+`core/workflow.md` sections 1, 2, 5 and 7 and `core/templates/project_params.md` now say nothing module-specific; `/onboard` writes a `## Module map` into the Architect's `project_patterns.md` only when the answer is "modules".
+
+### VEN-MOD-9 — Frozen narrows review to the checkable bucket because unbounded review never terminates
+- **kind:** info
+
+A stable module attracts unbounded polish, and a review with no terminating condition is re-litigated on every MR that brushes past it. Bucket A (a finding with an oracle) is a terminating condition a machine can check. Freezing is not a reward, a quality badge or a ban on touching the code; it is where review stops.
+A module with no oracle cannot be frozen: narrowing review to an empty bucket disables review.
+
+### VEN-MOD-10 — The freeze order is fixed so that silencing the reviewer never hides an open Bucket A
+- **kind:** info
+
+Landing the decision batch (step 1) before the automated safety net of step 2 exists would hide Bucket A, not close it: a finding with no oracle behind it yet is still open whatever the reviewer was told to stop reporting.
+The expensive leg runs at the freeze so a module is never frozen on the cheap leg alone. Entry criterion 5 is a number because it is the one criterion checked against a count instead of judged.
+
+### VEN-MOD-11 — The decision ledger keeps a closed Bucket B finding auditable and a re-open names what it does not reopen
+- **kind:** info
+
+A Bucket-B finding closed by decision must not vanish with its resolved thread: recorded, a freeze can be audited later and the finding is never re-reported; without the "do not re-report" rule the ledger is a diary nobody consults and every freeze re-litigates the previous one.
+A re-open states which entries it does not reopen, because silence is not evidence a decision still holds.
+
+### VEN-MOD-12 — A second module in a Task is asked about before acting and the axis is the codebase shape
+- **kind:** info
+
+The freeze state of the second module is what makes the question expensive to answer after the fact, so a Task that needs one stops and asks. The axis for having modules is the shape of the codebase, never its language: a polyglot monorepo of packages has modules, a single-module service does not. Build and test commands per stack live in `stack/<name>/` and `project_params.md`.

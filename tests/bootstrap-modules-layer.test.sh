@@ -23,6 +23,11 @@
 # Lives at the repository ROOT, outside every vendored layer; picked up by the
 # bootstrap-modules-layer-test CI job. Needs bash, git and node on PATH; no network.
 #
+#
+# Docs facts (docs/vendoring/) this file checks, named by ID:
+#   VEN-MOD-4 (Part B: the override file is seeded once, only with the layer selected)
+#   VEN-MOD-6 (Part A: the dangling @module-lifecycle.md import warning)
+#   VEN-MOD-7 (Part A: the signs-of-modules warning and its silencing conditions)
 # Usage: bash tests/bootstrap-modules-layer.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
 # ---------------------------------------------------------------------------

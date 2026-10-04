@@ -1,30 +1,28 @@
 #!/usr/bin/env node
 /*
  * scripts/check-mcp-coverage-matrix-drift.cjs — Task #591: a mechanical
- * check that `docs/mcp-coverage-matrix.md` names every MCP tool this
- * server registers and every script that reaches GitLab's own API on its
- * own (never through the MCP server) — so the matrix stops being a
- * point-in-time snapshot ("53 registered tools", 2026-08-24) and becomes a
- * standing, self-correcting inventory instead. Modeled directly on
- * `scripts/check-ci-params-drift.cjs` and `scripts/check-script-api-facts-
- * drift.cjs` (the DECLARED FIELDS ONLY, no-prose-fallback model) — this
- * file repeats that shape, it does not invent a new one.
+ * check that `scripts/registry/mcp-coverage-facts.json` names every MCP
+ * tool this server registers and every script that reaches GitLab's own
+ * API on its own (never through the MCP server) — so the coverage
+ * inventory stops being a point-in-time snapshot ("53 registered tools",
+ * 2026-08-24) and becomes a standing, self-correcting one instead. Modeled
+ * directly on `scripts/check-ci-params-drift.cjs` and
+ * `scripts/check-script-api-facts-drift.cjs` (the DECLARED FIELDS ONLY,
+ * no-prose-fallback model) — this file repeats that shape, it does not
+ * invent a new one. The rule the registry enforces is described in the
+ * facts MCP-COV-8..11 (`docs/mcp/coverage.md`).
  *
- * WHY THIS EXISTS. `docs/mcp-coverage-matrix.md` §1 states, of itself,
- * "#280's own description says '46 registered tools' — that number is
- * stale; it is 53" — a hand-counted fact that goes stale again the moment
- * one more tool ships, exactly the "gap closed in prose and open in code"
- * failure shape §9 of that same file names as the reason the matrix exists
- * at all. This checker turns the count into a set-comparison a pipeline
- * runs on every MR, so a new tool or a new GitLab-reaching script without a
- * matrix row is a red pipeline, not a stale sentence nobody re-derives.
+ * WHY THIS EXISTS. A hand-counted tool total goes stale the moment one
+ * more tool ships — the "gap closed in prose and open in code" failure
+ * shape the coverage facts (MCP-COV-1..3) name as the reason the inventory
+ * exists at all. This checker turns the count into a set-comparison a
+ * pipeline runs on every MR, so a new tool or a new GitLab-reaching script
+ * without a registry entry is a red pipeline, not a stale sentence nobody
+ * re-derives.
  *
- * THE MODEL: FIELDS, NEVER PROSE — NO FALLBACK. `docs/mcp-coverage-
- * matrix.md` carries exactly one fenced code block, opened with the literal
- * fence line
- * ```mcp-coverage-facts
- * and closed with a bare ``` — containing a JSON array, one object per
- * entry, with exactly these keys:
+ * THE MODEL: FIELDS, NEVER PROSE — NO FALLBACK. The registry file
+ * `scripts/registry/mcp-coverage-facts.json` is a single JSON array, one
+ * object per entry, with exactly these keys:
  *   kind  - "tool" or "script" (string)
  *   name  - required, and ONLY present, when kind is "tool": the tool's own
  *           registered name (e.g. "work_item_create"), exactly as
@@ -32,13 +30,11 @@
  *           *.cjs` module
  *   path  - required, and ONLY present, when kind is "script": the file's
  *           own repo-relative path (e.g. "tooling/post-mr-note.sh"),
- *           exactly the same identifier `docs/script-api.md`'s own
- *           `script-api-facts` block already declares it under
- * This checker parses THIS BLOCK ONLY. There is no secondary path that
- * reads the surrounding markdown prose, before or after the block, under
- * any condition — not for a missing entry, not as a fallback when the
- * block itself is absent. A missing or unparsable block is a fatal, loud
- * refusal (exit 2), never a silent "nothing to check".
+ *           exactly the same identifier the script-api registry
+ *           (`scripts/registry/script-api-facts.json`) already declares it under
+ * This checker parses THIS FILE ONLY. A missing, unparsable or non-array
+ * registry is a fatal, loud refusal (exit 2), never a silent "nothing to
+ * check".
  *
  * WHAT COUNTS AS "THE TREE", FOR EACH KIND — REUSE, NOT REINVENTION:
  *   - Tools: every `.cjs` file directly under `tooling/mcp-gitlab/tools/`
@@ -59,7 +55,7 @@
  *     exported `listCandidateFiles()` + `detectApiReaching()` exactly as
  *     that script's own CLI does — never a second, independently
  *     maintained heuristic that could quietly diverge from the one
- *     `docs/script-api.md`'s own `script-api-facts` block is already
+ *     the script-api registry (`scripts/registry/script-api-facts.json`) is already
  *     mechanically checked against. A script whose own require()-graph
  *     reach is ambiguous (that sibling's own `unresolvable_require_target`
  *     finding) is excluded from the "real" set here, on purpose — it is
@@ -70,7 +66,7 @@
  * NOT A LIVE GITLAB CALL ITSELF — A DECLARED FALSE POSITIVE, ON PURPOSE.
  * This file issues no GitLab API request of its own; it only reads two
  * local sources (this repository's own tooling/mcp-gitlab/tools/ directory
- * listing, and docs/mcp-coverage-matrix.md) plus, transitively, whatever
+ * listing, and the registry file) plus, transitively, whatever
  * check-script-api-facts-drift.cjs's own listCandidateFiles()/
  * detectApiReaching() do. That sibling's own header text literally quotes
  * the strings its own API_SIGNAL_RE looks for ("api/v4", "PRIVATE-TOKEN")
@@ -80,7 +76,7 @@
  * repository's script-api-facts sweep against THIS file, exactly the cost
  * that sweep's own header names, as a hypothetical, for scripts/
  * install.sh.in. This file has its own script-api-facts entry in
- * docs/script-api.md recording exactly this — a declared,
+ * scripts/registry/script-api-facts.json recording exactly this — a declared,
  * accepted false positive, never a real endpoint.
  *
  * WHAT THIS SCRIPT MECHANICALLY VERIFIES:
@@ -99,24 +95,24 @@
  * precedents' own "WHAT REMAINS TRUSTED"/"WHAT THIS SCRIPT DOES NOT VERIFY"
  * sections):
  *   - That a listed script GENUINELY reaches GitLab, or a listed tool
- *     GENUINELY applies the rule prose elsewhere in this matrix credits it
- *     with — this script proves the DOCUMENT and the TREE agree on WHICH
+ *     GENUINELY applies the rule prose in the coverage facts credits it
+ *     with — this script proves the REGISTRY and the TREE agree on WHICH
  *     names exist, never that either one's own claims about a name are
- *     correct. The reverse pass (docs/mcp-coverage-matrix.md §6 — "a tool
- *     with no rule") stays a human, judgement-driven audit; nothing here
- *     replaces it.
- *   - `docs/script-api.md`'s own `script-api-facts` declaration
+ *     correct. The reverse pass (MCP-COV-3 — "a tool with no
+ *     rule") stays a human, judgement-driven audit; nothing here replaces
+ *     it.
+ *   - the script-api registry `scripts/registry/script-api-facts.json`
  *     itself — this script trusts `check-script-api-facts-drift.cjs`'s own
- *     sweep of the real tree, not that document; the sibling CI job already
- *     keeps that document honest against the same tree.
+ *     sweep of the real tree, not that file; the sibling CI job already
+ *     keeps that file honest against the same tree.
  *   - Every role-routing fact (`READ_TOOLS` / `ARCHITECT_ONLY_TOOLS` /
  *     `ROLE_TOOL_MATRIX` in `policy.cjs`) — this script has no opinion on
  *     WHO may call a tool, only on whether the tool's own NAME appears in
- *     the matrix at all.
+ *     the registry at all.
  *
  * Usage:
  *   node scripts/check-mcp-coverage-matrix-drift.cjs
- *     [--matrix <path>]     default: docs/mcp-coverage-matrix.md under cwd
+ *     [--registry <path>]   default: scripts/registry/mcp-coverage-facts.json under cwd
  *     [--tools-dir <path>]  default: tooling/mcp-gitlab/tools under cwd
  *     [--repo-root <path>]  default: cwd — passed straight through to
  *                            check-script-api-facts-drift.cjs's own
@@ -131,8 +127,8 @@
  * GitLab-reaching script has a matching, agreeing entry and vice versa; one
  * FOUND: line per finding and exit 1 otherwise; exit 2 on a fatal
  * parse/schema problem that makes comparison impossible at all (no
- * `mcp-coverage-facts` block, more than one, invalid JSON, a malformed
- * top-level shape, or a missing tools directory).
+ * registry file, invalid JSON, a malformed top-level shape, or a missing
+ * tools directory).
  */
 
 'use strict';
@@ -206,46 +202,18 @@ function listRealApiReachingScripts(repoRoot) {
 }
 
 /* ---------------------------------------------------------------------- *
- * docs/mcp-coverage-matrix.md extraction — the "mcp-coverage-facts" fenced
- * block ONLY.
+ * Registry extraction — the whole file is one JSON array, nothing else.
  * ---------------------------------------------------------------------- */
 
-const FENCE_OPEN = '```mcp-coverage-facts';
-const FENCE_CLOSE = '```';
-
 function parseManifest(rawText) {
-  const text = normalizeNewlines(rawText);
-  const lines = text.split('\n');
-  const openIdx = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_OPEN) openIdx.push(i);
-  }
-  if (openIdx.length === 0) {
-    return { ok: false, fatal: `no ${FENCE_OPEN} block found in mcp-coverage-matrix.md` };
-  }
-  if (openIdx.length > 1) {
-    return { ok: false, fatal: `${openIdx.length} ${FENCE_OPEN} blocks found — exactly one is required` };
-  }
-  const start = openIdx[0] + 1;
-  let end = -1;
-  for (let i = start; i < lines.length; i++) {
-    if (lines[i].trim() === FENCE_CLOSE) {
-      end = i;
-      break;
-    }
-  }
-  if (end === -1) {
-    return { ok: false, fatal: `${FENCE_OPEN} block is never closed with a bare ${FENCE_CLOSE}` };
-  }
-  const jsonText = lines.slice(start, end).join('\n');
   let data;
   try {
-    data = JSON.parse(jsonText);
+    data = JSON.parse(normalizeNewlines(rawText));
   } catch (e) {
-    return { ok: false, fatal: `mcp-coverage-facts block is not valid JSON: ${e.message}` };
+    return { ok: false, fatal: `mcp-coverage-facts registry is not valid JSON: ${e.message}` };
   }
   if (!Array.isArray(data)) {
-    return { ok: false, fatal: 'mcp-coverage-facts block must be a JSON array' };
+    return { ok: false, fatal: 'mcp-coverage-facts registry must be a JSON array' };
   }
   return { ok: true, entries: data };
 }
@@ -340,13 +308,13 @@ function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage();
 
-  let matrixPath = path.join(process.cwd(), 'docs', 'mcp-coverage-matrix.md');
+  let registryPath = path.join(process.cwd(), 'scripts', 'registry', 'mcp-coverage-facts.json');
   let toolsDir = path.join(process.cwd(), 'tooling', 'mcp-gitlab', 'tools');
   let repoRoot = process.cwd();
 
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--matrix') {
-      matrixPath = argv[++i];
+    if (argv[i] === '--registry') {
+      registryPath = argv[++i];
     } else if (argv[i] === '--tools-dir') {
       toolsDir = argv[++i];
     } else if (argv[i] === '--repo-root') {
@@ -357,12 +325,12 @@ function main() {
     }
   }
 
-  if (!fs.existsSync(matrixPath)) {
-    process.stderr.write(`ERROR: mcp-coverage-matrix.md not found at ${matrixPath}\n`);
+  if (!fs.existsSync(registryPath)) {
+    process.stderr.write(`ERROR: mcp-coverage-facts registry not found at ${registryPath}\n`);
     process.exit(2);
   }
 
-  const manifest = parseManifest(fs.readFileSync(matrixPath, 'utf8'));
+  const manifest = parseManifest(fs.readFileSync(registryPath, 'utf8'));
   if (!manifest.ok) {
     process.stderr.write(`ERROR: ${manifest.fatal}\n`);
     process.exit(2);
@@ -381,8 +349,8 @@ function main() {
   const findings = compare(manifest.entries, realTools, realScripts);
 
   process.stdout.write(
-    'NOTE: not mechanically checked — that a listed name/path is DESCRIBED correctly elsewhere in the ' +
-      'matrix, only that it exists on both sides. See docs/mcp-coverage-matrix.md §6 for the (human) ' +
+    'NOTE: not mechanically checked — that a listed name/path is DESCRIBED correctly in the ' +
+      'coverage facts, only that it exists on both sides. See MCP-COV-3 for the (human) ' +
       'reverse-pass audit this script does not replace.\n',
   );
 
@@ -411,6 +379,4 @@ module.exports = {
   parseManifest,
   validateEntry,
   compare,
-  FENCE_OPEN,
-  FENCE_CLOSE,
 };

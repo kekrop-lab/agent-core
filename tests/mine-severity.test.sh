@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for tooling/mine-severity.cjs — see #218 (the canonical
-# four-level scale and the accepted thread-tag shapes in docs/task-report.md,
+# four-level scale and the accepted thread-tag shapes in REP-MINE-5,
 # core/skills/reviewer/SKILL.md "Threads" and core/skills/qa/SKILL.md "Findings") and #219
 # (the matcher this file is the proof of work for). Mining is a mechanical
 # tool now, not agentic reading — this oracle is what lets it stay that way.

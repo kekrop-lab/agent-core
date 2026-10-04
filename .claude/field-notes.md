@@ -1,12 +1,12 @@
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
 A role reaches GitLab one of two ways, never a third improvised one: through the MCP server
-(`tooling/mcp-gitlab/`, `docs/mcp-gitlab.md`) for anything it composes itself, or by running one of a
+(`tooling/mcp-gitlab/`) for anything it composes itself, or by running one of a
 project's own small, explicitly declared set of scripts that reach GitLab on their own account
-(`docs/mcp-gitlab.md`'s threat-model paragraph; which scripts, and their credential boundary, a
-project's own `project_params.md`, "Release & versioning"). A role never hand-assembles a
+(which scripts, and their credential boundary, a
+project's own `project_params.md#release-and-versioning`). A role never hand-assembles a
 `glab`/`curl`/GraphQL call itself, and an operation neither the MCP nor a declared script covers is an
 escalation (each role's own identity fail-stop step), never grounds to assemble one anyway. **Before
 treating a tool's absence from the prompt as that escalation, measure the
@@ -15,13 +15,13 @@ channel first — see `health`'s description.** This file is reference material 
 Project facts (hosts, project ids, label ids, module names) never belong here — they live in each
 consumer's own docs.
 
-**§4 and §5 are deliberately absent, not renumbered: sections are referenced by number.** The retired
-`glab`/shell recipes live in `docs/gitlab-field-lessons.md`, a frozen file no agent loads.
+**§4 and §5 are deliberately absent, not renumbered: sections keep their numbers.** The retired <!-- check-references: allow -->
+`glab`/shell recipes are retired; no agent loads them.
 
 ## 1. GitLab work items (Issues/Tasks)
 
 What GitLab itself does to history that already exists is the one consequence no tool can ever close
-(the retired mechanics are in `docs/gitlab-field-lessons.md`):
+(the retired mechanics are not part of this file):
 
 * **Deleting a project label anonymizes its entire history — renaming it rewrites that history live.**
   A label's `resource_label_events` rows survive the label's own deletion, but each row's `label` object
@@ -34,6 +34,7 @@ What GitLab itself does to history that already exists is the one consequence no
 
 ## 3. Windows/PowerShell CLI quoting & encoding traps
 
+<!-- id: token-and-identity-discipline -->
 ## 6. `glab`/token/identity discipline
 
 The MCP server and a project's declared script channel each hold their own credential; a role never
@@ -46,6 +47,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   measured case) means the role escalates exactly as it would for any other ambiguity — it never reaches
   for another role's token or a shared/ambient credential instead.
 
+<!-- id: git-identity-and-workdir-isolation -->
 ## 7. Git identity & workdir isolation across parallel/dispatched sessions
 
 * **Never put the token on the `git push` command line, in ANY form — not a bare credentialed URL
@@ -71,7 +73,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   carries it; it is read from a file or fed on stdin instead.
 * **More than one repo-writing session sharing a single (non-worktree) working copy will collide** —
   the checked-out branch and uncommitted edits of one session can be clobbered by another. This is why
-  isolation now defaults to every dispatch, not only a concurrent one (`workflow.md` §11): a solo
+  isolation now defaults to every dispatch, not only a concurrent one (`workflow.md#orchestrated-dispatch`): a solo
   dispatch isolated in its own worktree can never hit this collision, and the Architect no longer has to
   correctly judge "is this one concurrent?" on every dispatch to avoid it. This applies to any orchestrating session's own git operations too — don't switch
   branches or stash in a shared working copy while a dispatched session is actively using it.
@@ -89,8 +91,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   EVEN a bare, standalone `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute
   --git-common-dir)")/.claude/secrets/gitlab"` assignment with no push anywhere in the same command,
   denied with "this command names git in a form too complex to verify that it stays inside the
-  worktree" — verified empirically, from inside an actual dispatched worktree
-  (`docs/decisions/worktree-push-recipe.md`'s "Sandbox behaviour" section records the exact forms tried).
+  worktree" — verified empirically, from inside an actual dispatched worktree.
   A GitLab MCP server built on this project's own `tooling/mcp-gitlab/` conventions resolves the
   identical fallback automatically on the READ side (its own `createClient()`), so nothing needs to be
   composed by hand there at all — the shell/`git` side is the one a role still composes by hand, for
@@ -100,7 +101,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   a variable form (e.g. a standalone `cat "$SECRETS_DIR/x.pat"`) is invisible to it and would print the
   token: this is discipline, not fence coverage.
 * **A linked worktree is a fresh checkout: git-ignored files (the local agent config, credentials) are NOT
-  in it.** A `.worktreeinclude` (format: `docs/reference.md`) is the fix; a project without one must copy the git-ignored
+  in it.** A `.worktreeinclude` is the fix; a project without one must copy the git-ignored
   files its dispatched roles read into the worktree before dispatching (which files: `project_params.md`).
   The PAT is the exception — a role resolves it itself, from `git`, and `.claude/secrets/` is never
   listed in a `.worktreeinclude`.
@@ -124,7 +125,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   is never the answer: `git checkout <task-branch>` hits the identical refusal, and moving a branch's
   checkout needs the holding worktree removed, which is not this role's decision.
 * **Cleanup: a finished sub-session's worktree is the Architect's own step, at close — one call of
-  `tooling/task-cleanup.sh <task-branch>`** (`workflow.md` §4 states what it does and when it stops).
+  `tooling/task-cleanup.sh <task-branch>`** (`workflow.md#branch-per-task` states what it does and when it stops).
   It is deliberately not a background sweep: only the session closing a Task knows its sub-session is
   finished and not about to be reused for a rework round in place, and no `git worktree list` field
   (`locked` included, next bullet) stands in for that. The directory and the placeholder branch under it
@@ -176,7 +177,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   default. A hand-created worktree also falls outside the harness's own automatic sweep, which clears
   only the worktrees it created itself — so the manual path silently disabled cleanup on top of
   scattering directories. A harness genuinely lacking the parameter is therefore an escalation to the
-  user (`manifesto.md` §3, `architect/SKILL.md` §6), never an improvised worktree path of your own.
+  user (`manifesto.md#zero-hallucination`, `architect/SKILL.md#gates-and-dispatch`), never an improvised worktree path of your own.
 
 ## 8. Commit-message mechanics (Bash tool)
 
@@ -186,6 +187,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   the only moment a wrong subject is still cheap to fix, since a pushed commit needs an amend plus a
   force-push, which is its own gated action.
 
+<!-- id: ci-wait-and-notifications -->
 ## 9. CI-wait & notification discipline
 
 * **A wake-up needs either a blocking call that returns, or a process whose exit is the event — reading
@@ -203,8 +205,8 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
     `mr_merge` calls — `mr_merge` already waits on its own legs internally.
   * **The background process (`tooling/pipeline-wait.sh`), whose EXIT is the wake-up event — the
     orchestrating session's own tool, never a dispatched execution role's, and never at the end of a
-    turn** (`workflow.md` §11 owns the rule and its scope). For when the agent wants to keep working
-    while it waits (dispatching, filing, reading — the ordinary case in `workflow.md` §11's round loop,
+    turn** (`workflow.md#orchestrated-dispatch` owns the rule and its scope). For when the agent wants to keep working
+    while it waits (dispatching, filing, reading — the ordinary case in `workflow.md#orchestrated-dispatch`'s round loop,
     where something else is almost always already in flight), and for any wait longer than
     `pipeline_wait`'s own per-call ceiling can reach — a session that stays alive after starting it, not
     one about to hand off. `manual`/`blocked` is its own exit code there too (5), distinct from success
@@ -213,8 +215,7 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
 * **Arranging the wake-up is the agent's own duty; nothing mechanical catches an agent that skips it.** A
   hook sees the tool calls that happen, never the one that does not, and a `git push` is a shell command,
   not a tool, so none of the three forms above attaches to it. The obligation sits on the next-step tools
-  (merge, hand off, tag) that nobody waits for a pipeline without. Why this is not built as a hook:
-  `docs/decisions/field-notes.md` §9.
+  (merge, hand off, tag) that nobody waits for a pipeline without.
 * **Lead any pipeline-related message with an explicit status marker** (e.g. "running" / "green" /
   "red: job X failed") and the live pipeline/MR URL, so the human can watch independently rather than
   waiting on a silent poll.
@@ -228,14 +229,13 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
 
 * **Never run an unscoped `find /` (or any filesystem-root walk) from Git-Bash on a Windows host.** It
   walks the live registry mount and leaves orphaned `find.exe` processes holding tens of millions of
-  handles; `bash-host-guard.cjs` denies it. Scope the search to the project path. The measured incident
-  and the manual cleanup diagnostic for a human: `docs/decisions/field-notes.md` §10.
+  handles; `bash-host-guard.cjs` denies it. Scope the search to the project path.
 
+<!-- id: mcp-approval-for-dispatch -->
 ## 11. MCP server approval for a dispatched sub-session
 
-Setup-time material, moved out of the per-session instructions: the two approval gates (workspace trust,
-server pre-approval) and how a dispatched sub-session inherits them are `docs/mcp-gitlab.md` "Approval";
-`bootstrap.sh` writes the pre-approval half itself, `/onboard` checks the connection.
+Setup-time material, moved out of the per-session instructions: `bootstrap.sh` writes the server
+pre-approval half itself, `/onboard` checks the connection.
 
 ## 12. Session-start loading: MCP server, hooks, settings
 
@@ -243,14 +243,11 @@ A running session loads the MCP server, the hooks and `settings.json` once, at i
 that changes any of them prints the restart notice itself (`tooling/apply.sh`, and the bump-MR
 description) — nothing to remember here.
 
-* **Hook and MCP authors:** when an edit to a hook, `settings.json` or the MCP server takes effect, and how to
-  prove a just-edited hook's verdict: `docs/tooling-authoring.md` §3 (a maintainer's page of this repository,
-  not shipped to consumers).
-
+<!-- id: adhoc-verification -->
 ## 13. Ad-hoc verification & scratch output
 
 **Not GitLab-specific, not a shell-quoting/encoding trap — a distinct topic of its own, not a fit for
-any of §1-§12 above.** It is about WHERE a manual, uncommitted check leaves its files, on any project,
+any section above.** It is about WHERE a manual, uncommitted check leaves its files, on any project,
 any OS, any tool.
 
 * **An ad-hoc verification (a manual reproduction, a one-off diagnostic run — anything that is not a

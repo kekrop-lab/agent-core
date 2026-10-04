@@ -9,8 +9,8 @@
 # subject is .cjs and the cases compare structured values).
 #
 # Deliberately at the repository ROOT, outside every vendored layer: the
-# runner is project-specific (scripts/, never vendored — docs/behavioural-
-# tests.md records why), so nothing here joins .claude/instructions.yml.
+# runner is project-specific (scripts/, never vendored — CI-BEH-5 records
+# why), so nothing here joins .claude/instructions.yml.
 # No `claude` session is started, no network, no token: the REAL headless
 # runs cost money and are a manual pre-release step, not a pipeline job.
 # Needs node and git (the fixture builds a small scratch repository).

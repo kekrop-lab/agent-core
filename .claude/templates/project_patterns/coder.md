@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core -->
 # Coder — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -34,14 +34,14 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 * Immutability / encapsulation rules this project actually enforces: `<...>`
 * `<Any pattern the Reviewer will reject on sight — state it here, not in the review.>`
 
-## Exception idiom (SKILL "Code")
+## Exception idiom (coder/SKILL.md#code)
 
 * Base type for project errors: `<e.g. IllegalArgumentException for contract violations,
   <Project>Exception for domain failures>`
 * Validation placement: `<e.g. fail-fast in constructors/builders, never in getters>`
 * Message contract: `<what an error message must name — the violated rule, the offending value, ...>`
 
-## Test stack for new code (SKILL "Test Coverage Policy")
+## Test stack for new code (coder/SKILL.md#test-coverage-policy)
 
 The Coder writes basic happy-path tests for NEW code only; legacy coverage is QA's.
 
@@ -51,5 +51,5 @@ The Coder writes basic happy-path tests for NEW code only; legacy coverage is QA
 
 ## Quality gate before every commit
 
-* Cheap leg (`manifesto.md` §7): `<command>` — must be warning-clean.
+* Cheap leg (`manifesto.md#commit-discipline`): `<command>` — must be warning-clean.
 * `<Known-noise exceptions, if any, and why they are acceptable.>`
