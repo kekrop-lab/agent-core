@@ -124,6 +124,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-ID-10 — the role-to-tool matrix is enforced
 #   MCP-MR-19 — mr_label_verify is add-only: action "remove" is refused for Reviewer and QA
+#   MCP-MR-24 — the Reviewer may add review::no-behaviour-change via mr_label_verify, QA may not
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -302,6 +303,12 @@ assert_contains "narrowing: reviewer refusal names the narrowing rule" '"rule":"
 run_cli qa mr_label_verify '{"action":"add","label":"review::not-applicable"}'
 assert_contains "narrowing: qa refused adding review::not-applicable" '"ok":false' "$CLI_OUT"
 assert_contains "narrowing: qa refusal names the narrowing rule" '"rule":"permission-narrow"' "$CLI_OUT"
+
+# #801 (MCP-MR-24): the Reviewer may add the chore verdict label; QA may not.
+run_cli reviewer mr_label_verify '{"action":"add","label":"review::no-behaviour-change"}'
+assert_contains "narrowing: reviewer allowed adding review::no-behaviour-change" '"ok":true' "$CLI_OUT"
+run_cli qa mr_label_verify '{"action":"add","label":"review::no-behaviour-change"}'
+assert_contains "narrowing: qa refused adding review::no-behaviour-change" '"rule":"permission-narrow"' "$CLI_OUT"
 
 run_cli coder mr_label_verify '{"action":"add","label":"review::not-applicable"}'
 assert_contains "coder: refused review::not-applicable (not on this role's matrix at all)" '"ok":false' "$CLI_OUT"

@@ -67,8 +67,8 @@ function deriveSessionId() {
     warning:
       'CLAUDE_CODE_SESSION_ID is absent/empty in this MCP server\'s own process environment — this ' +
       'dispatches[] entry persists "session_id": null. The close-time token-split resolver falls through ' +
-      'to its role/task-scoped fallback for this entry, exactly as for a pre-#551 entry recorded with no ' +
-      'session_id at all (agent-core Task #613).',
+      'to its role/task-scoped fallback for this entry, exactly as for an older entry recorded with no ' +
+      'session_id at all.',
   };
 }
 

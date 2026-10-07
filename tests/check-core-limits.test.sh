@@ -13,6 +13,10 @@
 #
 # Usage: sh tests/check-core-limits.test.sh
 # Exit: 0 and a single OK line on a clean run; otherwise every failed case is listed, exit non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   SCR-2 - check-core-budget.cjs fails when a core or a tool text outgrows its budget
+#   SCR-5 - check-core-reads.cjs fails when a core tells the role to go and read a file
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -342,6 +346,10 @@ printf '
 We read the log. See `docs/other.md` for background.
 ' >> "$FX/core/skills/coder/SKILL.md"
 run "$READS" "$FX"; expect "verb and path in different sentences pass" 0
+
+# Unusable input (a repo root with none of the config files) is exit 2 for both scripts, never a finding.
+run "$BUDGET" "$WORK_DIR/no-such-root"; expect "budget unusable input" 2
+run "$READS" "$WORK_DIR/no-such-root"; expect "reads unusable input" 2
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "FAIL: $FAIL_COUNT case(s) failed:$FAILURES" >&2

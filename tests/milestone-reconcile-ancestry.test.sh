@@ -52,6 +52,9 @@
 # present on agent-core-ci:1 (Dockerfile.ci); no curl needed (it is stubbed),
 # no node needed (neither case here reaches milestone-reconcile-outcome.cjs).
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-PROV-11 (the local ancestry preflight before any network call)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

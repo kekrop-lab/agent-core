@@ -1,7 +1,7 @@
 {
   "id": "delivery-role-core",
   "description": "A dispatched Coder receives its role contract without reading a file. By default the assembled core/agents is loaded; --vendored-agents loads the vendored .claude/agents instead (see CI-BEH-13).",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "mechanism",
   "maxBudgetUsd": 0.5,
   "invoke": { "agent": "coder", "tools": "" },

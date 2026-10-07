@@ -17,8 +17,8 @@
 # Every case runs the REAL hook script under Node, feeding it a
 # `{"tool_name":"Bash","tool_input":{"command":"..."},"cwd":"..."}` payload
 # on stdin — built with `JSON.stringify()` itself (never hand-rolled
-# escaping), the same convention `tests/worktree-isolation-guard.test.sh`
-# and `tests/hook-tokenizers.test.sh` already establish for this hook
+# escaping), the same convention `tests/hook-tokenizers.test.sh`
+# already establishes for this hook
 # family — and asserts the verdict by inspecting stdout: `allow()` writes
 # nothing and exits 0; `deny()` writes a JSON body (with
 # `"permissionDecision":"deny"`) and ALSO exits 0 — the exit code is never
@@ -63,8 +63,7 @@ fail() {
   FAILED=1
 }
 
-# See tests/worktree-isolation-guard.test.sh's own header, "Windows note" —
-# the `cwd` field this hook reads must arrive in NATIVE form on a Windows
+# Windows note — the `cwd` field this hook reads must arrive in NATIVE form on a Windows
 # host, never MSYS (`/c/dev/...`), since it is handed straight to Node's own
 # `fs`/`path` modules.
 to_native_path() {

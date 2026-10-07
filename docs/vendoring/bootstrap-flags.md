@@ -91,3 +91,10 @@ Layer files are read with `git show` without checking the tag out, so it is safe
 - **kind:** req
 
 The wiring writers rewrite a file only when the result actually differs, and the seeding step writes nothing once every project-owned file exists.
+
+### VEN-BOOT-18 — The VENDORED header lands on its own line at a fixed position and every other byte of the source arrives unchanged
+- **kind:** req
+
+The header follows the closing `---` of a frontmatter file, sits on line 2 of a file starting with a `#!` shebang, and is line 1 of any other file. A file that opens frontmatter and never closes it is delivered unstamped, byte for byte.
+It is its own line even when the closing `---` or a lone shebang line is the file's last bytes with no trailing newline, and even when the last byte is a NUL.
+Apart from that inserted line the destination equals the source byte for byte, a raw NUL byte included: the splice uses `head`, `tail`, `cat` and a bash read loop, never `awk`, which on the busybox userland of the CI `alpine` image turns a NUL into a line feed. Checked by byte comparison and sha256 against an expectation computed independently; the vendored `commit-identity-guard.cjs` source holds no NUL byte.

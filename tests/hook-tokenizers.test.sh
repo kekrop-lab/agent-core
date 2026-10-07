@@ -2405,11 +2405,8 @@ run_cm_missing_resolve_case "quote-characters-elsewhere-no-word-splice-allowed" 
 # this family unimpeded. These cases prove the fix, exactly at the new
 # bound and one past it, for every guard THIS file already covers
 # (glab-identity.cjs, bash-host-guard.cjs, gitlab-fence.cjs,
-# commit-message-guard.cjs) — git-bans-guard.cjs and
-# worktree-isolation-guard.cjs get the identical cases in their OWN test
-# files, which already carry the fixtures (a scratch git repo, in
-# worktree-isolation-guard.test.sh's case a transcript + linked worktree
-# too) those two hooks need and this file does not build.
+# commit-message-guard.cjs) — git-bans-guard.cjs gets the identical cases in its OWN test
+# file, which already carries the fixtures that hook needs and this file does not build.
 #
 # nest_subst <n> <inner-command> — wraps <inner-command> in <n> nested
 # `echo "$(...)"` command-substitution layers, one $(...) level per

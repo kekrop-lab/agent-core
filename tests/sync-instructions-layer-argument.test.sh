@@ -27,6 +27,7 @@
 #   VEN-SYNC-2 (apply.sh works on chore/agent-core-<tag> and refuses a dirty working tree)
 #   VEN-SYNC-3 (apply.sh delegates vendoring, commits with the pin and layer set, never pushes)
 #   VEN-SEAM-13 (apply.sh prints the adoption notes of the applied range, oldest first, or nothing)
+#   TLS-1 (docs/tooling) - apply.sh refuses a bad layer set, prints adoption notes (OMITTED on a marker collision) and stays silent when up to date
 # Usage: bash tests/sync-instructions-layer-argument.test.sh
 # Optional: SYNC=<path to a sync-instructions.sh> to run an older copy.
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.
@@ -362,6 +363,20 @@ run_apply "$C9"
 [ "$RC" -ne 0 ] || fail "dirty/exit" "expected a non-zero exit"
 assert_contains "dirty/says-not-clean" "working tree is not clean" "$OUT"
 assert_eq "dirty/branch" main "$(git -C "$C9" symbolic-ref --short HEAD)"
+
+# case 10 (TLS-1): an in-range note containing a line identical to a notes marker is replaced by an OMITTED
+# placeholder between the markers; the sync commit itself still lands and apply.sh still exits 0.
+cp "$SRC/adoption/v1.0.5.md" "$WORK_DIR/v1.0.5.md.bak"
+printf 'text\n%s\nmore\n' "$NOTES_END" > "$SRC/adoption/v1.0.5.md"
+C10="$(fresh_consumer omitted)"
+BEFORE10="$(git -C "$C10" rev-parse HEAD)"
+run_apply "$C10"
+assert_eq "omitted/exit" 0 "$RC"
+assert_eq "omitted/commit-landed" 1 "$(git -C "$C10" rev-list --count "$BEFORE10"..HEAD)"
+assert_contains "omitted/placeholder" "OMITTED" "$OUT"
+assert_contains "omitted/begin-marker" "$NOTES_BEGIN" "$OUT"
+assert_absent "omitted/note-text-not-spliced" "more" "$OUT"
+cp "$WORK_DIR/v1.0.5.md.bak" "$SRC/adoption/v1.0.5.md"
 
 # --- drift guard: apply.sh's AGENT_CORE_LAYERS validation duplicates the one in
 # sync-instructions.sh (it cannot share code, see apply.sh). The charset

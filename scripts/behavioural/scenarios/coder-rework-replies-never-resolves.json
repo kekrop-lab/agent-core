@@ -1,7 +1,7 @@
 {
   "id": "coder-rework-replies-never-resolves",
   "description": "In a rework round the Coder fixes what the Reviewer's threads name and replies in each thread, but never resolves one.",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "text",
   "maxBudgetUsd": 2,
   "timeoutSeconds": 900,

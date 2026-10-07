@@ -56,3 +56,15 @@ There is no fallback to a `#<iid>` in the MR description: a description routinel
 
 Both regexes and the release-branch name are parameters, so a project with other branch patterns (for example the extra `chore/agent-core-v<X.Y.Z>` self-re-vendor branch) overrides them. No project fact is hardcoded: host, project, milestone and previous tag are all parameters.
 Scope is Task-type items only: an Issue inherits its milestone from its last Task rather than from a branch merge of its own, so it has no git-truth counterpart to diff against.
+
+### VEN-PROV-11 — milestone-reconcile refuses a `--previous-tag` that is not an ancestor of the release ref before any network call
+- **kind:** req
+
+Right after both refs resolve, the script checks locally with `git merge-base --is-ancestor` that `--previous-tag` is an ancestor of `--release-ref`. Otherwise it exits non-zero, prints both resolved SHAs and the remedy `git fetch --tags --force` (a plain `git fetch --prune` never updates an existing local tag), and makes no network call at all: the stubbed `curl` log stays empty.
+A stale local tag would otherwise widen the whole range silently; the measured case turned 23 commits into 1973 and produced about 470 false "merged but unmilestoned" entries. A tag on the release line passes the check and the run reaches its first `curl` call.
+
+### VEN-PROV-12 — `milestone-reconcile-outcome.cjs` decides "milestoned but not merged" from the finalized report by four rules
+- **kind:** req
+
+`code.commits > 0` blocks. With 0 commits, outcome `no-change` is no-diff; outcome `absorbed` is no-diff only when its `absorbedBy` iid is among the Tasks merged in the same range, otherwise it blocks; no outcome blocks. An unknown commit count (no report, a draft report, or a finalized one without `code.commits`) blocks and is never read as zero. A legacy finalized report without `outcome` reads as outcome null.
+Every verdict carries a reason naming the rule. The CLI reads `{notes, mergedIidsInRange}` on stdin and prints `BLOCK: <reason>` or `NO-DIFF: <reason>`; malformed stdin prints an `ERROR` to stderr and exits non-zero without an uncaught crash.

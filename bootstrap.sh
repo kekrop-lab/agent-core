@@ -723,8 +723,8 @@ preflight_tooling() {
   if [ -f "$ci_abs" ]; then
     # Refuse to guess if the block was half-deleted: with a begin marker and no
     # end marker, stripping "the block" would eat the rest of the file.
-    if tr -d '\r' < "$ci_abs" | grep -Fxq "$CI_BEGIN" \
-       && ! tr -d '\r' < "$ci_abs" | grep -Fxq "$CI_END"; then
+    if grep -Fxq "$CI_BEGIN" < <(tr -d '\r' < "$ci_abs") \
+       && ! grep -Fxq "$CI_END" < <(tr -d '\r' < "$ci_abs"); then
       echo "ERROR: $ci_abs has the agent-core begin marker but no end marker;" >&2
       echo "       restore or remove the block by hand, then re-run." >&2
       exit 1
@@ -743,7 +743,7 @@ preflight_tooling() {
     remainder="$(mktemp)"
     ci_strip_managed_block "$ci_abs" "$remainder"
     for job in instructions-drift sync-instructions; do
-      if tr -d '\r' < "$remainder" | grep -qE "^${job}:"; then
+      if grep -qE "^${job}:" < <(tr -d '\r' < "$remainder"); then
         rm -f "$remainder"
         echo "ERROR: $ci_abs already defines its own '$job' job outside the" >&2
         echo "       agent-core managed block. GitLab would silently keep only one of the two" >&2
@@ -769,8 +769,8 @@ preflight_gitattributes() {
   local gitattr_abs="$TARGET/.gitattributes"
 
   if [ -f "$gitattr_abs" ]; then
-    if tr -d '\r' < "$gitattr_abs" | grep -Fxq "$GITATTR_BEGIN" \
-       && ! tr -d '\r' < "$gitattr_abs" | grep -Fxq "$GITATTR_END"; then
+    if grep -Fxq "$GITATTR_BEGIN" < <(tr -d '\r' < "$gitattr_abs") \
+       && ! grep -Fxq "$GITATTR_END" < <(tr -d '\r' < "$gitattr_abs"); then
       echo "ERROR: $gitattr_abs has the agent-core begin marker but no end marker;" >&2
       echo "       restore or remove the block by hand, then re-run." >&2
       exit 1
@@ -791,8 +791,8 @@ preflight_gitignore() {
   local gitignore_abs="$TARGET/.gitignore"
 
   if [ -f "$gitignore_abs" ]; then
-    if tr -d '\r' < "$gitignore_abs" | grep -Fxq "$GITIGNORE_BEGIN" \
-       && ! tr -d '\r' < "$gitignore_abs" | grep -Fxq "$GITIGNORE_END"; then
+    if grep -Fxq "$GITIGNORE_BEGIN" < <(tr -d '\r' < "$gitignore_abs") \
+       && ! grep -Fxq "$GITIGNORE_END" < <(tr -d '\r' < "$gitignore_abs"); then
       echo "ERROR: $gitignore_abs has the agent-core begin marker but no end marker;" >&2
       echo "       restore or remove the block by hand, then re-run." >&2
       exit 1
@@ -1150,7 +1150,7 @@ preflight_ci_fragment_collisions() {
   remainder="$(mktemp)"
   ci_strip_managed_block "$ci_abs" "$remainder"
   for job in "${CI_FRAGMENT_JOBS_ALL[@]}"; do
-    if tr -d '\r' < "$remainder" | grep -qE "^${job}:"; then
+    if grep -qE "^${job}:" < <(tr -d '\r' < "$remainder"); then
       rm -f "$remainder"
       echo "ERROR: $ci_abs already defines its own top-level '$job' key outside the" >&2
       echo "       agent-core managed block. GitLab would silently keep only one of the two" >&2
@@ -1176,7 +1176,7 @@ SOURCE_URL="${SOURCE_URL_ARG:-$CANONICAL_SOURCE_URL}"
 # in $SOURCE_URL — the default is already clean, but an explicit
 # --source-url override should never be trusted blindly either.
 SOURCE_URL="$(printf '%s' "$SOURCE_URL" | sed -E 's#^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@]*@#\1#')"
-if printf '%s' "$SOURCE_URL" | grep -qE '^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*@'; then
+if grep -qE '^[a-zA-Z][a-zA-Z0-9+.-]*://[^/]*@' <<<"$SOURCE_URL"; then
   echo "ERROR: refusing to write a source URL that still carries userinfo after sanitization: $SOURCE_URL" >&2
   exit 1
 fi
@@ -1335,7 +1335,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
            # header unconditionally instead of hunting for a closing marker
            # that these files are never guaranteed to have.
            *.yml|*.yaml) false ;;
-           *) head -n1 "$RAW_TMP" | grep -q '^---$' ;;
+           *) grep -q '^---$' < <(head -n1 "$RAW_TMP") ;;
          esac; then
       # Frontmatter file (SKILL.md / agents/<role>.md): the header goes
       # immediately AFTER the closing '---' — frontmatter must stay first or
@@ -1410,7 +1410,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
         } > "$DEST_ABS"
         rm -f "$HEAD_TMP"
       fi
-    elif head -n1 "$RAW_TMP" | grep -q '^#!'; then
+    elif grep -q '^#!' < <(head -n1 "$RAW_TMP"); then
       # Executable (tooling/*.sh, tooling/hooks/*.cjs): the shebang MUST stay
       # on line 1, so the header goes on line 2. Byte-transparent split (#446,
       # same `awk`-is-not-8-bit-clean reasoning as the frontmatter branch
@@ -1598,12 +1598,12 @@ detect_ci_stage() {
 
   if [ -z "$stages" ]; then
     echo "test"
-  elif printf '%s\n' "$stages" | grep -qx 'verify'; then
+  elif grep -qx 'verify' <<<"$stages"; then
     echo "verify"
-  elif printf '%s\n' "$stages" | grep -qx 'test'; then
+  elif grep -qx 'test' <<<"$stages"; then
     echo "test"
   else
-    printf '%s\n' "$stages" | head -n1
+    head -n1 <<<"$stages"
   fi
 }
 
@@ -1665,7 +1665,7 @@ seed_ci_project_hooks() {
   [ "${#CI_PROJECT_HOOKS[@]}" -gt 0 ] || return 0
 
   for hook in "${CI_PROJECT_HOOKS[@]}"; do
-    if [ -s "$remainder" ] && tr -d '\r' < "$remainder" | grep -qE "^${hook}:"; then
+    if [ -s "$remainder" ] && grep -qE "^${hook}:" < <(tr -d '\r' < "$remainder"); then
       continue
     fi
     {
@@ -1890,7 +1890,7 @@ wire_gitlab_ci() {
 # every consumer's own .gitattributes. `.git` is pruned so an unrelated .bat
 # blob sitting only in history (not checked out) never counts.
 target_has_bat_files() {
-  find "$TARGET" -path "$TARGET/.git" -prune -o -type f -iname '*.bat' -print 2>/dev/null | grep -q .
+  grep -q . < <(find "$TARGET" -path "$TARGET/.git" -prune -o -type f -iname '*.bat' -print 2>/dev/null)
 }
 
 # Consumer wiring for .gitattributes (Task #398) — the same marker-delimited,
@@ -2191,26 +2191,13 @@ const COMMIT_IDENTITY_GUARD = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/commit-identity-guard.cjs"',
   statusMessage: 'commit-identity-guard (deny a git commit whose author/committer identity does not match project_params.md §7)',
 };
-// worktree-isolation-guard.cjs (#356) — wired UNCONDITIONALLY, same reasoning
-// as BASH_HOST_GUARD/COMMIT_MESSAGE_GUARD above: it has nothing to do with
-// MCP adoption either way (it protects the shared checkout's own branch
-// state via plain `git`, gitlab-fence.cjs's own one carve-out), so there is
-// no "adopted the replacement" condition to gate on. See that hook's own
-// header comment for the full rationale.
-const WORKTREE_ISOLATION_GUARD = {
-  type: 'command',
-  shell: 'bash',
-  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs"',
-  statusMessage: 'worktree-isolation-guard (deny a dispatched role\'s checkout/switch/stash/reset/branch -f on the shared checkout)',
-};
 // git-bans-guard.cjs (#381) — wired UNCONDITIONALLY, same reasoning as
-// WORKTREE_ISOLATION_GUARD/COMMIT_MESSAGE_GUARD/COMMIT_IDENTITY_GUARD above:
+// COMMIT_MESSAGE_GUARD/COMMIT_IDENTITY_GUARD above:
 // it has nothing to do with MCP adoption either way (it protects the
 // network + this project's own gates via plain `git`, gitlab-fence.cjs's own
 // one carve-out), so there is no "adopted the replacement" condition to gate
 // on. Fires for EVERY session, not only a dispatched execution role — see
-// that hook's own header comment ("NOT worktree-isolation-guard.cjs") for
-// why its own role-scoping does not apply here.
+// that hook's own header comment.
 const GIT_BANS_GUARD = {
   type: 'command',
   shell: 'bash',
@@ -2218,7 +2205,7 @@ const GIT_BANS_GUARD = {
   statusMessage: 'git-bans-guard (deny git remote set-url, a credential-shaped git argument, a force-push, or --no-verify)',
 };
 // vendored-file-write-fence.cjs (#382) — wired UNCONDITIONALLY, same
-// reasoning as WORKTREE_ISOLATION_GUARD/COMMIT_MESSAGE_GUARD/
+// reasoning as COMMIT_MESSAGE_GUARD/
 // COMMIT_IDENTITY_GUARD above: it has nothing to do with MCP adoption
 // either way (it protects .claude/instructions.yml's own listed paths via
 // the harness's own Write/Edit tools, never a glab/curl/secrets-path
@@ -2235,7 +2222,7 @@ const VENDORED_FILE_WRITE_FENCE = {
   statusMessage: 'vendored-file-write-fence (deny a hand Write/Edit of a .claude/instructions.yml-listed file; fix lands in core/ or stack/<name>/)',
 };
 // script-allowlist-guard.cjs (#438) — wired UNCONDITIONALLY, same reasoning
-// as WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE
+// as GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE
 // above: it has nothing to do with MCP adoption either way (it reads a
 // target script's own Classified header marker directly off disk, never a
 // glab/curl/secrets-path concern), so there is no "adopted the replacement"
@@ -2249,13 +2236,13 @@ const SCRIPT_ALLOWLIST_GUARD = {
   statusMessage: 'script-allowlist-guard (deny running a tooling/ script not Classified agent-facing/hybrid)',
 };
 // push-credential-guard.cjs (#449) — wired UNCONDITIONALLY, same reasoning
-// as WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/SCRIPT_ALLOWLIST_GUARD above:
+// as GIT_BANS_GUARD/SCRIPT_ALLOWLIST_GUARD above:
 // it has nothing to do with MCP adoption either way (it protects the push
 // credential configuration on a plain `git push`, gitlab-fence.cjs's own
 // one carve-out), so there is no "adopted the replacement" condition to
 // gate on. Fires for EVERY session, the Architect's own included — see
 // that hook's own header comment ("THE ARCHITECT IS NOT CARVED OUT") for
-// why its sibling worktree-isolation-guard.cjs's own role-scoping does not
+// why a role-scoped hook's own role-scoping does not
 // apply here.
 const PUSH_CREDENTIAL_GUARD = {
   type: 'command',
@@ -2290,7 +2277,7 @@ const SUBAGENT_TOKEN_JOURNAL = {
   statusMessage: "subagent-token-journal (append this dispatch's own token split to the local durable journal; never fails a dispatch)",
 };
 // dispatch-guard.cjs (#586) — wired UNCONDITIONALLY, same reasoning as
-// WORKTREE_ISOLATION_GUARD/GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE above:
+// GIT_BANS_GUARD/VENDORED_FILE_WRITE_FENCE above:
 // it has nothing to do with MCP adoption either way (it reads only the
 // Agent tool's own tool_input, never a glab/curl/secrets-path concern), so
 // there is no "adopted the replacement" condition to gate on. Matcher
@@ -2618,7 +2605,9 @@ upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bas
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDENTITY_GUARD, 'Bash');
-upsert(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs', WORKTREE_ISOLATION_GUARD, 'Bash');
+// worktree-isolation-guard.cjs was removed (#803): it unconditionally allowed since #465. Its wiring, shipped by
+// earlier tags, is dropped on re-sync so no consumer keeps a hook that points at a file no longer vendored.
+const worktreeIsolationGuardRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs');
 upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash');
 upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
 upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
@@ -2989,6 +2978,9 @@ if (!mcpJsonResult.ran) {
 }
 
 // Reported on every run, including the value-unchanged early exit below, like the fence lines above.
+if (worktreeIsolationGuardRemoved) {
+  console.log('hook wiring: removed the PreToolUse entry of worktree-isolation-guard.cjs — the hook is no longer shipped (it only ever allowed)');
+}
 if (retiredArchitectHookRemoved) {
   console.log(
     'hook wiring: removed the SessionStart entry that printed the Architect core — it is now the output ' +

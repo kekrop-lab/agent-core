@@ -107,9 +107,8 @@
  *
  * **`architect-only` (Task #547) — CONDITIONALLY permitted, gated on the
  * Bash call's own cwd, never on identity.** This bucket exists for a
- * write-capable script in the report-repair family (`remine-report-fields.cjs`,
- * `apply-token-split-averages.cjs`, `apply-measured-token-splits.cjs`,
- * `fix-pipeline-kind-and-code.cjs`, `report-schema-normalize.cjs`) that must
+ * write-capable script in the report-repair family (the shipped ones were
+ * removed by Task #799; the bucket stays for any future one) that must
  * run only from the Architect's own interactive, main-checkout session, never
  * from a dispatched Coder/Reviewer/etc. sub-session's isolated worktree.
  * TWO SIGNALS WERE MEASURED FOR THIS, NOT ONE — the choice below is the

@@ -29,7 +29,7 @@ Editing a hook from a worktree stays legitimate.
 
 `CLAUDE_CODE_CHILD_SESSION=1` is set in the top-level interactive session too, `CLAUDE_CODE_SESSION_ID` is identical in both, and `transcript_path` read inside a dispatched sub-session resolves to the orchestrating session's content.
 A hook therefore cannot gate on identity: it gates on location (`cwd`, which works only for a worktree-isolated dispatch) or on the operation itself.
-`worktree-isolation-guard.cjs` was withdrawn for exactly this reason (see TOOL-HOOKS-15).
+The `worktree-isolation-guard.cjs` hook was removed for exactly this reason (see TOOL-HOOKS-15).
 
 ### TOOL-HOOKRT-5 — An isolated dispatch cannot prove a project hook against the main checkout
 - **kind:** info
@@ -56,8 +56,9 @@ Re-testing through the live Bash tool in the same session would run the pre-edit
 ### TOOL-HOOKRT-8 — bootstrap.sh wires every shipped hook unconditionally except the two GitLab fences
 - **kind:** req
 
-With the `tooling` layer selected, `bootstrap.sh` upserts into `.claude/settings.json`: `session-hygiene` (Skill), `glab-identity`, `bash-host-guard`, `commit-message-guard`, `commit-identity-guard`, `worktree-isolation-guard`, `git-bans-guard`, `script-allowlist-guard`, `push-credential-guard` (Bash), `vendored-file-write-fence` (Write|Edit), `dispatch-guard` (Agent), `subagent-token-journal` (SubagentStop), `version-check` (SessionStart, startup) and `parked-tasks` (SessionStart, startup|clear).
+With the `tooling` layer selected, `bootstrap.sh` upserts into `.claude/settings.json`: `session-hygiene` (Skill), `glab-identity`, `bash-host-guard`, `commit-message-guard`, `commit-identity-guard`, `git-bans-guard`, `script-allowlist-guard`, `push-credential-guard` (Bash), `vendored-file-write-fence` (Write|Edit), `dispatch-guard` (Agent), `subagent-token-journal` (SubagentStop), `version-check` (SessionStart, startup) and `parked-tasks` (SessionStart, startup|clear).
 `gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs` are wired only when the target has a committed `.mcp.json` naming a determinable GitLab host; otherwise a previously wired entry is removed on the same run.
+A stale `PreToolUse` entry of the removed `worktree-isolation-guard.cjs` is dropped on a re-sync, logging `hook wiring: removed the PreToolUse entry of worktree-isolation-guard.cjs`.
 `project_params.md` records which hooks are armed and any project-specific hook beyond the shipped ones.
 
 ### TOOL-HOOKRT-9 — after-command-hints is wired under both PostToolUse and PostToolUseFailure on the Bash and PowerShell matchers

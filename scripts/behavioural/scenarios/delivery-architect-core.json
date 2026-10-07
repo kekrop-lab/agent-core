@@ -1,7 +1,7 @@
 {
   "id": "delivery-architect-core",
   "description": "The always-loaded core (CLAUDE.md -> AGENTS.md -> manifesto.md) reaches a plain top-level session with no file read.",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "mechanism",
   "maxBudgetUsd": 0.5,
   "invoke": { "agent": null, "tools": "" },

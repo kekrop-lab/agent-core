@@ -80,6 +80,10 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   MCPT-28 (pipeline_list default window and explicit maxPages)
+#   MCPT-32 (work_item_list passes maxPages through)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

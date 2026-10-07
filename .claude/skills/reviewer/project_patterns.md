@@ -80,3 +80,8 @@ file only on reuse — `SKILL.md` stays untouched.
   Architect's and a human's reference, not a start read. The fact that survives for you:
   `workflow_overrides.md#merge-gate-override` — there is no QA verify pass here, so the merge gate is pipeline +
   `review::approved` + zero unresolved threads.
+
+## Docs layer (`stack/docs`)
+* `docs/` holds governed facts: verify the code against the facts of the Task, never edit a fact file, and
+  look facts up with `node .claude/stack/docs/tooling/docs-facts.cjs toc` / `find` / `show`. End each
+  finding's thread with the `Owner: fact` / `Owner: code` line the layer defines.

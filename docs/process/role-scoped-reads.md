@@ -22,12 +22,6 @@ The only read the cores still name is the project's own `project_patterns.md` of
 Measured on fresh headless sessions of the same launcher, the first-call context of every role was smaller with the assembled cores than with the vendored loaders, and the reads smaller than a compliant start's.
 Against what real dispatches read before, the Coder and Reviewer start moderately lighter; the large saving against a compliant start describes a read that real dispatches mostly skipped. The Tech-Writer, DevOps and Runner samples were single digits and are examples, not medians.
 
-### PROC-READS-5 — The start-context measurement is reproducible with scripts/measure-start-context.cjs
-- **kind:** info
-
-Mode `before` reads the sub-session transcripts under the Claude projects directory read-only, and prints aggregates only: no transcript text is copied into the repository. Mode `run` starts fresh headless sessions per role and tree against a stub tracker server and costs real money; `report` rebuilds the tables.
-An instruction read costs the growth of the context across the call that receives it. Cost weights are assumed relative prices, not measured on the host.
-
 ### PROC-READS-6 — A whole-file Read is silently truncated by the harness, so ranged reads are sized by lines
 - **kind:** info
 

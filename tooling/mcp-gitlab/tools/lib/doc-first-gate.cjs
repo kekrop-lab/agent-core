@@ -22,6 +22,7 @@
  *   doc-first-author          check 3 — fact-file commits authored by the Tech-Writer
  *   doc-first-req-coverage    check 4 — added/changed req facts have a test reference
  *   doc-first-bug-evidence    check 5 — bug: a new test reference to an existing fact
+ *   chore-no-behaviour-change (Task #801) — chore: the Reviewer's no-behaviour-change verdict label
  *   doc-first-inputs          not a contract check: an input could not be read/parsed
  *
  * TECH-WRITER IDENTITY. The commit email is read from the project config's
@@ -62,6 +63,8 @@ const policy = require('../../policy.cjs');
 
 const DOCS_FACTS_CONFIG_PATH = '.claude/docs-facts.json';
 const TECH_WRITER_ROLE = 'tech-writer';
+// Reviewer sign-off label a chore MR needs under the layer (MCP-MR-22); lives on the MR like review::approved.
+const CHORE_VERDICT_LABEL = policy.REVIEW_NO_BEHAVIOUR_CHANGE_LABEL;
 
 const RULE = {
   branch: 'doc-first-branch',
@@ -70,6 +73,7 @@ const RULE = {
   author: 'doc-first-author',
   reqCoverage: 'doc-first-req-coverage',
   bugEvidence: 'doc-first-bug-evidence',
+  choreVerdict: 'chore-no-behaviour-change',
   inputs: 'doc-first-inputs',
 };
 
@@ -81,7 +85,7 @@ const APPLICABLE = {
   declared: [RULE.author],
 };
 
-const LEG_ORDER = [RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence];
+const LEG_ORDER = [RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence, RULE.choreVerdict];
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -555,12 +559,46 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
     });
   }
 
+  // ---- chore verdict (Task #801, MCP-MR-22/23): only a kind::chore task branch needs the label.
+  // The kind was already resolved above (an unresolvable kind refused there), so no second refusal here.
+  if (mode !== 'chore') {
+    results.push({
+      leg: RULE.choreVerdict,
+      result: notApplicable(RULE.choreVerdict, `does not apply to ${mode === 'declared' ? `a declared non-task branch (${branchCheck.matched})` : `a kind::${mode} Task`}`),
+    });
+  } else if (
+    Array.isArray(mr.labels) &&
+    mr.labels.includes(policy.REVIEW_NOT_APPLICABLE_LABEL) &&
+    !mr.labels.includes(policy.APPROVAL_LABEL_BY_ROLE.reviewer)
+  ) {
+    // Review is waived (the approval leg is satisfied by review::not-applicable alone): no Reviewer is dispatched, so
+    // nobody could set the verdict. The not-applicable-diff leg already proves the diff carries no executable logic.
+    results.push({
+      leg: RULE.choreVerdict,
+      result: notApplicable(RULE.choreVerdict, `review is waived by ${policy.REVIEW_NOT_APPLICABLE_LABEL}; the not-applicable-diff leg checks the diff`),
+    });
+  } else {
+    const labels = Array.isArray(mr.labels) ? mr.labels : [];
+    results.push({
+      leg: RULE.choreVerdict,
+      result: labels.includes(CHORE_VERDICT_LABEL)
+        ? ok(RULE.choreVerdict, { label: CHORE_VERDICT_LABEL })
+        : fail(
+            RULE.choreVerdict,
+            `MR !${mrIid} belongs to a kind::chore Task but carries no "${CHORE_VERDICT_LABEL}" label. The Reviewer adds it ` +
+              'after confirming the diff changes no behaviour and contradicts no fact; if the diff changes behaviour the Task is not a chore.',
+            { labels },
+          ),
+    });
+  }
+
   return results;
 }
 
 module.exports = {
   DOCS_FACTS_CONFIG_PATH,
   TECH_WRITER_ROLE,
+  CHORE_VERDICT_LABEL,
   RULE,
   LEG_ORDER,
   parseDocsConfig,

@@ -423,48 +423,16 @@ parked-tasks-test:
   script:
     - sh tests/parked-tasks.test.sh
 
-# worktree-isolation-guard-test (#356) — runs the table-driven oracle for
-# tooling/hooks/worktree-isolation-guard.cjs (tests/worktree-isolation-guard.test.sh,
-# added by #356 — the PreToolUse Bash hook that denies a dispatched
-# execution role's own checkout/switch/stash/reset/branch-force against the
-# shared main checkout) on every merge-request pipeline, so the oracle
-# actually burns rather than sitting unexecuted — same rationale as its
-# sibling hook-tokenizers-test above, modeled on it directly rather than
-# folded into that SAME file: this hook's own fixtures (a real scratch git
-# repository plus a genuine linked worktree, several throwaway JSONL
-# transcripts) are shaped differently enough from that file's own
-# glab/curl/secrets-path cases to earn a dedicated file rather than a
-# stretched shared one. This is the repository's OWN test file, at the
-# repository root, not a vendored artifact — same as its siblings, there is
-# no `.claude/` counterpart to prefer, so this job runs the working-tree
-# copy directly. Needs Node (the hook under test is a `.cjs` file) AND git
-# (a real scratch repository plus a real `git worktree add`) — both already
-# present on `agent-core-ci:1`, no per-job `apk add` needed, same as
-# hook-tokenizers-test above.
-worktree-isolation-guard-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/worktree-isolation-guard.test.sh
-
 # git-bans-guard-test (#381) — runs the table-driven oracle for
 # tooling/hooks/git-bans-guard.cjs (tests/git-bans-guard.test.sh, added by
 # #381 — the PreToolUse Bash hook that denies, unconditionally and for
-# EVERY session (not scoped to a dispatched execution role the way
-# worktree-isolation-guard.cjs's own subject is): `git remote set-url`; a
+# EVERY session (not scoped to a dispatched execution role): `git remote set-url`; a
 # credential-shaped argument on a git command line; a force-push
 # (`-f`/`--force`/`--force-with-lease`/a force-moving `+<refspec>`); and
 # `--no-verify` on `git commit`/`git push`) on every merge-request pipeline,
 # so the oracle actually burns rather than sitting unexecuted — same
-# rationale as its sibling worktree-isolation-guard-test/commit-identity-
-# guard-test above, modeled on them directly. This is the repository's OWN
+# rationale as its sibling commit-identity-guard-test below, modeled on
+# it directly. This is the repository's OWN
 # test file, at the repository root, not a vendored artifact — same as its
 # siblings, there is no `.claude/` counterpart to prefer, so this job runs
 # the working-tree copy directly. Needs only Node (the hook under test is a
@@ -490,9 +458,8 @@ git-bans-guard-test:
 # own agent-identity table, WIDENED by a follow-up Task to also deny a
 # checkout carrying a repository-local `git config user.name`/`user.email`)
 # on every merge-request pipeline, so the oracle actually burns rather than
-# sitting unexecuted — same rationale as its sibling hook-tokenizers-test/
-# worktree-isolation-guard-test above, modeled on worktree-isolation-guard-test
-# directly: this hook's own fixture (a throwaway `.claude/project_params.md`
+# sitting unexecuted — same rationale as its sibling hook-tokenizers-test
+# above, modeled on it directly: this hook's own fixture (a throwaway `.claude/project_params.md`
 # with a §7 table) is shaped differently enough from hook-tokenizers.test.sh's
 # own glab/curl/closing-keyword cases to earn a dedicated file rather than a
 # stretched shared one. This is the repository's OWN test file, at the
@@ -778,96 +745,6 @@ check-status-transitions-test:
   script:
     - sh tests/check-status-transitions.test.sh
 
-# mode-detector-parentless-task-test (#572) — runs the table-driven oracle
-# (tests/mode-detector-parentless-task.test.sh) that mines the "Task mode"
-# bullet out of the Architect core (core/skills/architect/SKILL.md) and
-# simulates the detector it describes, proving a parentless Task at
-# status::ready classifies as Task mode rather than HALT, on every
-# merge-request pipeline, so the oracle actually burns rather than sitting
-# unexecuted — same rationale as check-status-transitions-test just above,
-# modeled on it directly. This is the repository's OWN test file, at the
-# repository root, not a vendored artifact — same as its siblings, there is
-# no `.claude/` counterpart to prefer, so this job runs the working-tree
-# copy of the core directly. Needs Node (the oracle mines and
-# simulates via a `node -e` snippet) — already present on `agent-core-ci:1`,
-# the same image check-status-transitions-test also runs on, no per-job
-# `apk add` needed. The test is self-contained: no token, no network, no
-# GitLab API call, no git repository of its own.
-mode-detector-parentless-task-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/mode-detector-parentless-task.test.sh
-
-# inventory-report-gaps-classify-test (#481) — runs the table-driven oracle
-# for tooling/inventory-report-gaps.cjs's own pure, network-free
-# classification helpers (tests/inventory-report-gaps-classify.test.sh) on
-# every merge-request pipeline. Self-contained: no token, no network, no
-# GitLab API call — every fixture is either a small hand-built notes array,
-# or a hand-built report object validated against the two REAL, already
-# checked-in shipped schema files (tooling/mcp-gitlab/schemas/*.json) through
-# tooling/mcp-gitlab/tools/lib/report-schema-store.cjs, the same loader the
-# MCP server's own write path consults (#486). Needs Node only, already
-# present on agent-core-ci:1.
-inventory-report-gaps-classify-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/inventory-report-gaps-classify.test.sh
-
-# measure-shadowed-report-notes-test (#510) — runs the table-driven oracle
-# for tooling/measure-shadowed-report-notes.cjs's own pure, network-free
-# classifyShadowImpact() helper (tests/measure-shadowed-report-notes.test.sh)
-# on every merge-request pipeline. Self-contained: no token, no network, no
-# GitLab API call — every case is a plain integer -> verdict check. Needs
-# Node only, already present on agent-core-ci:1.
-measure-shadowed-report-notes-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/measure-shadowed-report-notes.test.sh
-
-# report-completeness-oracle-test (#543) — runs the table-driven oracle for
-# tooling/report-completeness-oracle.cjs's own pure, network-free
-# classifiers (tests/report-completeness-oracle.test.sh) on every
-# merge-request pipeline, plus its own --self-test-only subprocess proof
-# and a CLI E2E for the default --out location. Self-contained: no token,
-# no network, no real GitLab API call (the CLI E2E leg spins up its own
-# local http fixture). Needs Node only, already present on agent-core-ci:1.
-report-completeness-oracle-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/report-completeness-oracle.test.sh
-
 # mine-dispatch-tokens-test (#246) — runs the table-driven oracle for
 # tooling/mine-dispatch-tokens.cjs (tests/mine-dispatch-tokens.test.sh,
 # added by #246, the per-dispatch token-split miner behind the
@@ -1014,103 +891,6 @@ rule-hit-journal-test:
   script:
     - sh tests/rule-hit-journal.test.sh
 
-# backfill-dispatch-tokens-test (#247) — runs the table-driven oracle for
-# tooling/backfill-dispatch-tokens.cjs (tests/backfill-dispatch-tokens.test.sh,
-# added by #247, the batch backfill runner that maps mine-dispatch-tokens.cjs's
-# per-session mining across MANY sessions onto an existing Task report's own
-# dispatches[] entries by the (role, kind, order) rule) on every merge-request
-# pipeline, so the oracle actually burns rather than sitting unexecuted — same
-# rationale as mine-dispatch-tokens-test above, modeled on it directly. This
-# is the repository's OWN test file, at the repository root, not a vendored
-# artifact — same as its siblings, there is no `.claude/` counterpart to
-# prefer, so this job runs the working-tree copy directly, against the
-# committed SYNTHETIC fixture transcripts AND report bodies under
-# tests/fixtures/backfill-dispatch-tokens/ (never real session transcript or
-# tracker data — this job never touches ~/.claude/projects or a real GitLab
-# API; every case runs the tool's OFFLINE mode only, --reports-file /
-# --write-out, never --host/--project). Needs Node (the runner under test is
-# a `.cjs` file, and it shells out to tooling/mine-dispatch-tokens.cjs itself
-# via `node`, also present in this image) — already present on
-# `agent-core-ci:1`, the same image mine-dispatch-tokens-test also runs on,
-# no per-job `apk add` needed (corrected per #328 rework round 1: this
-# comment previously and incorrectly claimed `apk add --no-cache nodejs`
-# the same way mine-dispatch-tokens-test "already does" — neither job's
-# own body ever ran that). The test is self-contained: no
-# token, no network, no GitLab API call. `git` is NOT installed: like
-# mine-dispatch-tokens-test, this oracle makes no scratch git repository of
-# its own.
-backfill-dispatch-tokens-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/backfill-dispatch-tokens.test.sh
-
-# backfill-dispatch-tokens-live-project-check-test (agent-core Task #605,
-# Issue #595) — runs tests/backfill-dispatch-tokens-live-project-check.test.sh,
-# the LIVE-mode-only counterpart to backfill-dispatch-tokens-test above:
-# proves backfill-dispatch-tokens.cjs's own PROJECT-DIRECTORY MEMBERSHIP
-# CHECK actually gates its real CLI entry point when --host/--project are
-# given, using a fake local HTTP server (no real network, no real token).
-# Split into its own file and job rather than folded into
-# backfill-dispatch-tokens-test on purpose: that file's own header states,
-# and its own suite proves, that every case there runs OFFLINE mode only —
-# an invariant this Task must not disturb. Same image as
-# backfill-dispatch-tokens-test (Node already present, no per-job `apk add`
-# needed); `git` is NOT installed and not needed — like its sibling, this
-# oracle makes no scratch git repository of its own.
-backfill-dispatch-tokens-live-project-check-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/backfill-dispatch-tokens-live-project-check.test.sh
-
-# report-schema-normalize-test (#416) — runs the table-driven oracle for
-# tooling/report-schema-normalize.cjs (tests/report-schema-normalize.test.sh,
-# added by #416, the sweep that removes keys a finalized
-# kekrop-task-report/1 report note carries that its own schema level does
-# not define, and its read-only `--check` drift detector) on every
-# merge-request pipeline, so the oracle actually burns rather than sitting
-# unexecuted — same rationale as backfill-dispatch-tokens-test above,
-# modeled on it directly. This is the repository's OWN test file, at the
-# repository root, not a vendored artifact — same as its siblings, there is
-# no `.claude/` counterpart to prefer, so this job runs the working-tree
-# copy directly. The end-to-end cases run against an in-process
-# `http.createServer()` fixture (127.0.0.1, ephemeral port), never a real
-# GitLab API call — no token beyond a fake `GITLAB_TOKEN` env var the
-# fixture never actually checks. Needs Node (the tool under test is a
-# `.cjs` file) — already present on `agent-core-ci:1`, the same image
-# backfill-dispatch-tokens-test also runs on, no per-job `apk add` needed.
-# `git` is NOT installed: like backfill-dispatch-tokens-test, this oracle
-# makes no scratch git repository of its own, and `GITLAB_TOKEN` is always
-# set for every case so the tool's own `git rev-parse` credential fallback
-# is never reached.
-report-schema-normalize-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/report-schema-normalize.test.sh
-
 # sync-instructions-layers-test (#214) — runs the table-driven oracle for
 # discover_layers() in tooling/sync-instructions.sh
 # (tests/sync-instructions-layers.test.sh, added by #214, closing the #213
@@ -1209,6 +989,24 @@ restart-notice-test:
   script:
     - bash tests/sync-restart-notice.test.sh
 
+# pipefail-early-reader-test (#809) — runs tests/pipefail-early-reader.test.sh: the real
+# tooling/apply.sh and tooling/sync-instructions.sh (dry run) must accept a shipped layer
+# when the layer list is far larger than a pipe buffer, and a static scan finds no
+# early-exiting reader (grep -q, head) used as a condition in a pipefail script. Needs bash
+# and git (both in agent-core-ci:1); no network, no secret.
+pipefail-early-reader-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/pipefail-early-reader.test.sh
+
 # docs-facts-test (#738) — runs tests/docs-facts.test.sh: the REAL stack/docs/tooling/docs-facts.cjs
 # against scratch fixture repositories (every `check` failure class red then green, the staleness
 # chain, lock format, accept/init, coverage, impact before/after text via a scratch git repo).
@@ -1242,6 +1040,23 @@ docs-facts-impact-hook-test:
       - tests/.markers/
   script:
     - sh tests/docs-facts-impact-hook.test.sh
+
+# repo-layout-conventions-test (#806) — runs tests/repo-layout-conventions.test.sh: the location
+# conventions of docs/map (MCP tool x_y is tools/x-y.cjs, adoption/vX.Y.Z.md, role agent and head
+# files, stack layer index and README) on the real tree, then on scratch copies broken one way each.
+# Needs Node only, already in agent-core-ci:1; no network, no secret.
+repo-layout-conventions-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/repo-layout-conventions.test.sh
 
 # shipped-commands-vs-hooks-test (#315) — runs the table-driven oracle for
 # the seam between the shipped command files (core/commands/*.md,
@@ -1980,28 +1795,6 @@ behavioural-runner-test:
     - sh tests/behavioural-runner.test.sh
     - node scripts/behavioural/run.cjs --validate
 
-# measure-start-context-test (#722) — runs the OFFLINE oracle for scripts/measure-start-context.cjs, the
-# start-context measurement of the instruction review (per role: first-call context and the instruction text
-# read before work, before and after the cores), via tests/measure-start-context.test.sh: a hand-built
-# transcript with known token numbers, the baseline walk and its filters, the table join, the scratch trees and
-# the CLI refusals. It starts NO `claude` session, reads none of the real ~/.claude transcripts and spends
-# nothing: the paid headless runs are a manual pre-release step. The repository's OWN test file at the
-# repository root, not a vendored artifact, so this runs the working-tree copy; sources tests/lib/mark-ran.sh
-# like every sibling, hence the markers artifacts stanza. Needs Node only, already on `agent-core-ci:1`; no
-# token, no network, no secret.
-measure-start-context-test:
-  stage: verify
-  interruptible: true
-  image: agent-core-ci:1
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  artifacts:
-    when: always
-    paths:
-      - tests/.markers/
-  script:
-    - sh tests/measure-start-context.test.sh
-
 # check-contract-coverage (#329) — the mechanical answer to the defect that
 # Task's own origin caught (Coder, MR !361, during the #326 run): #326 added
 # `tools/pipeline-jobs.cjs` over a genuine new REST-reading path (`GET
@@ -2051,6 +1844,37 @@ check-contract-coverage-test:
       - tests/.markers/
   script:
     - sh tests/check-contract-coverage.test.sh
+
+# post-mr-note-test (#800) — runs tests/post-mr-note.test.sh: the REAL tooling/post-mr-note.sh against a
+# stub curl backed by a node fake of the discussions/notes endpoints. No network, no token, no secret.
+post-mr-note-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - sh tests/post-mr-note.test.sh
+
+# repo-scripts-test (#800) — runs tests/repo-scripts.test.sh: cheap-gate.sh, check-merge-gate-legs.cjs,
+# contract-check.cjs and install.sh.in, the scripts/ units with no dedicated oracle. Local loopback fakes
+# only; no network, no token, no secret.
+repo-scripts-test:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+  script:
+    - bash tests/repo-scripts.test.sh
 
 # check-ci-params-drift (#340) — the mechanical check, over the REAL working tree, that every
 # scripts/registry/ci-job-facts.json entry matches the .gitlab-ci.yml job it names: stage,
@@ -2666,7 +2490,7 @@ publish-release-test:
     paths:
       - tests/.markers/
   script:
-    - apk add --no-cache bash git >/dev/null
+    - apk add --no-cache bash git jq nodejs >/dev/null
     - bash tests/publish-release.test.sh
 
 # agent-layers-sync-test (agent-core Task #652) — runs the table-driven
@@ -2877,15 +2701,13 @@ agent-layers-ci-extends-test:
 # naming a PAT file, and — once that recipe is present and the acting role
 # is resolvable — that the named PAT file is the resolved role's own or the
 # shared `agent.pat` fallback; fires for EVERY session, the Architect's own
-# included, unlike worktree-isolation-guard-test's own subject) on every
+# included) on every
 # merge-request pipeline, so the oracle actually burns rather than sitting
-# unexecuted — same rationale as its sibling worktree-isolation-guard-test/
-# git-bans-guard-test above, modeled on them directly. This is the
+# unexecuted — same rationale as its sibling git-bans-guard-test above, modeled on them directly. This is the
 # repository's OWN test file, at the repository root, not a vendored
 # artifact — same as its siblings, there is no `.claude/` counterpart to
 # prefer, so this job runs the working-tree copy directly. Needs only Node
-# (the hook under test is a `.cjs` file, and — like git-bans-guard.cjs, and
-# unlike worktree-isolation-guard.cjs — this hook never spawns `git` or
+# (the hook under test is a `.cjs` file, and — like git-bans-guard.cjs — this hook never spawns `git` or
 # touches a real checkout, so no scratch git repository is needed here
 # either), already present on `agent-core-ci:1`.
 push-credential-guard-test:
@@ -2980,7 +2802,7 @@ bootstrap-vendoring-ci-fragments-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.11.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.11.2). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files
@@ -3024,4 +2846,26 @@ sync-instructions:
   script:
     - apk add --no-cache bash git coreutils nodejs curl >/dev/null
     - bash .claude/tooling/sync-instructions.sh
+
+# --- CI fragment from layer 'stack/docs': stack/docs/ci/docs-facts.yml (spliced verbatim) ---
+# docs-facts-check — this layer's blocking CI check over the whole governed docs corpus.
+# Runs the vendored checker's `check` command (stack/docs/docs-facts.md, section 7) on every
+# pipeline, merge-request and default branch alike: it fails on a parser violation, a stale or
+# orphaned fact, a malformed lock, missing requirement coverage or an invalid
+# .claude/docs-facts.json. There is deliberately no report-only mode and no rules: filter — a
+# project that selects the layer migrates its docs in the same merge request (init, then the
+# Tech-Writer pass), so the first pipeline is green.
+#
+# `check` reads only files already in the repository (no git history, no network), so the job
+# needs nothing but Node: a bare alpine image plus its `nodejs` package, installed on every run
+# for the same reason the managed instructions-drift job installs its packages instead of
+# pinning a registry image a consumer may not have. `interruptible: true` because the job only
+# reads and reports — a superseded pipeline's run is safe to kill.
+docs-facts-check:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - node .claude/stack/docs/tooling/docs-facts.cjs check
 # <<< agent-core managed block (bootstrap.sh) <<<

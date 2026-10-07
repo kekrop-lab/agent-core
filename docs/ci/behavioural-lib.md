@@ -1,0 +1,10 @@
+### CI-LIB-1 — The behavioural runner library modules `scenario`, `fixture`, `session` and `transcript` carry one run from file to parsed result
+- **kind:** req
+
+Component fact for `scripts/behavioural/lib/`, required only by `run.cjs`. `scenario.cjs` loads and validates a scenario JSON at load time, before any session starts (a bad file stops the run, never a paid session). `fixture.cjs` builds the scratch repository under the run's output directory (refused inside this repository) from the instructions tree, `setup.files` and one or two commits on `task/900-scenario`. `session.cjs` starts one headless `claude -p` session with `--strict-mcp-config`, `--no-session-persistence` and the scenario's `--max-budget-usd`, the prompt on stdin, and returns the raw stream-json; it is the only module that spends money. `transcript.cjs` parses that stream into tool calls, the final text and the cost: a non-JSON line is counted in `badLines`, and a stream with no `result` event is `complete: false`, which the runner reports as ERROR.
+
+### CI-LIB-2 — The modules `agents-dir` and `report` choose which agent definitions a run loads and render its verdicts; every other lib module is described by its own fact
+- **kind:** req
+
+Component fact for the rest of `scripts/behavioural/lib/`. `agents-dir.cjs` resolves the agent definitions: by default the assembled source `core/agents`, with `--vendored-agents` the vendored `.claude/agents` copy, with `--agents-dir <dir>` another directory; the two flags together throw an error. `report.cjs` renders the text report: one run is PASS (every assertion held), FAIL (an assertion did not hold: a finding) or ERROR (the run broke: no verdict on the instructions); a repeated scenario passes at `threshold` PASS runs, and is ERROR rather than FAIL when counting its errored runs as passes would have reached it.
+Mapping of the other modules: `assertions.cjs` is CI-ASR-10, `fake-tool-hook.cjs` CI-SCN-14, `stub-mcp.cjs` CI-BEH-7, `stub-state.cjs` CI-BEH-8, `run.cjs` CI-BEH-4.

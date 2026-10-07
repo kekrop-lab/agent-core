@@ -20,8 +20,8 @@ rather than with one invented blanket answer.
   (`tooling/mcp-gitlab/**/*.cjs`) as well as `tooling/hooks/*.cjs` and the sibling helper scripts
   directly under `tooling/`; `tests/**/*.cjs` — the `.cjs` test harnesses/fixtures). These globs are the
   rule, not a snapshot of today's tree — read them, never a name list, when you need to know what
-  counts as Node/`.cjs` surface here. No Java, no JVM, no `stack/<name>/` layer selected for this repo's
-  own `.claude/` — `stack/java/` is authored here for other people's projects, it is not a fact about
+  counts as Node/`.cjs` surface here. No Java, no JVM; the only `stack/<name>/` layer selected for this repo's
+  own `.claude/` is `stack/docs` (see "Docs layer" below) — `stack/java/` is authored here for other people's projects, it is not a fact about
   this code.
 * **Node has no package manager surface here.** There is no `package.json` anywhere in this repository
   and none is to be added: every `.cjs` file uses only Node's built-in modules, never a third-party
@@ -40,7 +40,7 @@ rather than with one invented blanket answer.
   this repo authors for consumers); `tooling/**` (every shell script and every `.cjs` module, the whole
   `tooling/mcp-gitlab/` server included); `tests/**` (the repository's own table-driven oracle suite,
   including its fixtures — genuinely routine Coder work, see "Test stack for new code" below); plus
-  `bootstrap.sh`, `README.md`, `docs/**`, and the per-project files under `.claude/` listed below.
+  `bootstrap.sh`, `README.md`, and the per-project files under `.claude/` listed below.
 * **Off-limits: every vendored file under `.claude/` that `.claude/instructions.yml` lists**, and
   `.claude/instructions.yml` itself. Those are under the drift guard and are NEVER hand-edited — a hand
   edit changes the hash and turns the pipeline red. A fix for anything in them lands in `core/` or
@@ -212,3 +212,13 @@ rather than with one invented blanket answer.
 * **A new CI job** is declared in `scripts/registry/ci-job-facts.json` (the CI job registry, `docs/ci/registry.md`); **a new script that reaches
   the GitLab API on its own** in `scripts/registry/script-api-facts.json` (the script-api registry, TOOL-SAPI-1). Neither lives in
   `project_params.md` any more; `check-ci-params-drift` / `check-script-api-facts-drift` read them there.
+
+## Docs layer (`stack/docs`)
+
+* The fact files under `docs/` are owned by the Tech-Writer alone. **Never edit a
+  fact file**; a needed fact change is handed back to the Architect for a Tech-Writer round.
+* `docs/facts.lock` is script-owned, never hand-edited: after adding a test that names a fact, run
+  `node .claude/stack/docs/tooling/docs-facts.cjs accept <ID>` so the new reference is in the lock.
+* Look facts up with `node .claude/stack/docs/tooling/docs-facts.cjs toc` / `find <terms>` / `show <ID>`
+  instead of reading `docs/` wholesale.
+* A `kind::bug` fix adds at least one new test under `tests/` that references the violated fact.

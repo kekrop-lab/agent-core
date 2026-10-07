@@ -51,8 +51,8 @@
  *
  * REUSE OVER RE-DERIVATION. Every caller of this predicate MUST call this
  * function rather than re-deriving the check inline — that duplication is
- * the exact defect this file exists to close. `backfill-dispatch-
- * tokens.cjs` and `apply-measured-token-splits.cjs` both require this
+ * the exact defect this file exists to close. The two batch scripts that
+ * once shared it (removed by Task #799) both required this
  * module rather than defining their own copy, so a future change to the
  * rule (or a future third caller) has exactly one place to look, and the
  * two existing callers can never silently drift apart on this question

@@ -125,6 +125,12 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   MCP-PAGE-1 (list readers return the whole collection)
+#   MCP-PAGE-2 (the last page comes from X-Next-Page)
+#   MCP-PAGE-3 (exhausting the bound is a refusal naming it)
+#   MCPT-28 (the pipeline_list part: the default window and the explicit walk)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
@@ -409,6 +415,16 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
+
+  // MCP-PAGE-1: mr_list's page walk (mr-support.cjs) and the existing-label read (labels.cjs) delegate
+  // to the one shared walker instead of carrying a page loop of their own.
+  for (const rel of ['tools/lib/mr-support.cjs', 'labels.cjs']) {
+    const src = fs.readFileSync(path.join(mcpDir, rel), 'utf8');
+    assertTrue('delegates-to-restPaginated-' + rel, /restPaginated\(client,/.test(src),
+      rel + ' does not call restPaginated(client, ...)');
+    assertTrue('no-own-page-loop-' + rel, !/x-next-page/i.test(src) && !/\bpage\s*\+=\s*1\b|\bpage\+\+/.test(src),
+      rel + ' carries its own page loop');
+  }
 
   // =====================================================================
   // Case 1: milestone_list

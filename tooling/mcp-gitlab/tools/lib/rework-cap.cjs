@@ -88,7 +88,7 @@ const VERIFIER_ROLES = ['reviewer', 'qa'];
 const OVERRIDE_CAP_SCHEMA = {
   type: 'object',
   description:
-    'The explicit, recorded way past the rework cap (agent-core Task #703). Only meaningful when this round would ' +
+    'The explicit, recorded way past the rework cap. Only meaningful when this round would ' +
     'be refused for exceeding the cap; ignored otherwise. "answerNoteId" is the id of the Task comment holding ' +
     'the user\'s answer to the park question (park_answer) — it must exist on this Task and be a ' +
     'kekrop-task-park/1 answer, else the call is refused. "grantRounds" (default 1) is how many beyond-cap ' +

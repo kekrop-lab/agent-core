@@ -73,3 +73,10 @@ Only those three fields are correctable. `started` and `ended` stay permanently 
 - **kind:** req
 
 A report whose `report_finalize` never succeeded keeps the branch `report_open` wrote, and finalize mines the diff before persisting, so a bogus stored branch would block finalization with no other repair path. The correction shares the corrections array and shape of its siblings and accepts only what MCP-REP-1 allows.
+
+### MCP-REP-16 — `findReportNote` returns the one report note of a Task, reads a missing `draft` key as finalized, and refuses a duplicate
+- **kind:** req
+
+Given a Task's notes, `findReportNote` returns `null` for no `kekrop-task-report/1` note, an empty list included. A report with `draft: true` or `draft: false` comes back as stored.
+A report fence with no `draft` key comes back with `draft: false`, never `undefined`, because `report_open` has always written the key, so its absence can only mean a note written before the field existed; every other key of it is unchanged.
+Two or more report notes on one Task are an error that names every matching note id, whatever their draft states, never a silent pick of one. A Task with exactly one such note, draft or without a `draft` key, does not trigger it.

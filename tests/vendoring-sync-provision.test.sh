@@ -32,6 +32,7 @@
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the vendoring-facts-test CI job.
 # Needs bash, git, node, awk, sed; no network, no token, no GitLab.
+#   TLS-15 (docs/tooling) - sync-instructions.sh resolves its credential, reports new layers and stops before the push in dry-run
 #
 # Usage: bash tests/vendoring-sync-provision.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
@@ -417,6 +418,9 @@ git -C "$AC" "${GIT_ID[@]}" commit -q -m v1.0.0
 git -C "$AC" tag v1.0.0
 echo core-v2 > "$AC/core/a.md"
 echo "note text of v1.1.0" > "$AC/adoption/v1.1.0.md"
+# A layer that exists only from v1.1.0 on: the sync must announce it as new (TLS-15).
+mkdir -p "$AC/stack/xlayer"
+echo x > "$AC/stack/xlayer/a.md"
 git -C "$AC" add -A
 git -C "$AC" "${GIT_ID[@]}" commit -q -m v1.1.0
 git -C "$AC" tag v1.1.0
@@ -540,6 +544,13 @@ assert_has "VEN-SYNC-9 the run says it opened it" "$OUT" "Opened bump-MR: chore/
 # the commit is attributed to whoever pressed the button, with nothing written to the git config.
 assert_has "VEN-SYNC-10 the MR description carries the adoption section heading" "$LOG_PRESS" "## Adoption notes for this sync"
 assert_has "VEN-SYNC-10 the MR description links the note at its own tag" "$LOG_PRESS" "/-/blob/v1.1.0/adoption/v1.1.0.md"
+# TLS-15: a layer that exists at the target tag, not at the previous pin and not in `# layers:` is printed between
+# the new-layer markers and put into the MR description.
+assert_has "TLS-15 the new layer is announced between its markers" "$OUT" "=== agent-core new layers ==="
+assert_has "TLS-15 the new layer block names the layer" "$OUT" "New layer -- stack/xlayer"
+assert_has "TLS-15 the new layer block closes" "$OUT" "=== end agent-core new layers ==="
+assert_has "TLS-15 the MR description carries the new-layer section" "$LOG_PRESS" "## New layers available in this sync"
+assert_has "TLS-15 the MR description names the layer" "$LOG_PRESS" "New layer -- stack/xlayer"
 POST_LINES="$(grep '^POST ' "$FAKE_LOG" || true)"
 assert_eq "VEN-SYNC-10 the MR description never carries the note text" "0" "$(count_in "$POST_LINES" 'note text of v1.1.0')"
 assert_eq "VEN-SYNC-13 the sync commit is attributed to the user who pressed the button" "Pressed By <presser@example.invalid>" "$(git -C "$D" log -1 --format='%an <%ae>')"
@@ -563,6 +574,40 @@ run_sync "$D" AGENT_CORE_TAG=v1.1.0
 assert_eq "VEN-SYNC-9 an open MR exists: exit 0" "0" "$RC"
 assert_has "VEN-SYNC-9 an open MR exists: creation skipped" "$OUT" "An open MR for chore/agent-core-v1.1.0 already exists — skipping MR creation"
 assert_eq "VEN-SYNC-9 an open MR exists: no second one is opened" "0" "$(grep -c '^POST ' "$FAKE_LOG" || true)"
+
+# TLS-15: the credential. No AGENT_CORE_SYNC_TOKEN -> architect.pat, then agent.pat, under the main worktree's
+# .claude/secrets/gitlab/ (CR and LF stripped); never CI_JOB_TOKEN; neither file -> a failure naming the problem.
+pat_consumer() { # <name> -> $D, with the secrets directory git-excluded so the tree stays clean
+  new_consumer "$1" "$OWN_URL"
+  mkdir -p "$D/.claude/secrets/gitlab"
+  printf '.claude/secrets/\n' >> "$D/.git/info/exclude"
+}
+pat_consumer patboth
+printf 'file-ARCH-tok\r\n' > "$D/.claude/secrets/gitlab/architect.pat"
+printf 'file-AGENT-tok\n' > "$D/.claude/secrets/gitlab/agent.pat"
+rules_reset
+rule 'GET */projects/1/merge_requests ?*' 200 '[]'
+rule 'POST */projects/1/merge_requests ?*' 201 '{"iid":6}'
+run_sync "$D" AGENT_CORE_SYNC_TOKEN= AGENT_CORE_TAG=v1.1.0
+assert_eq "TLS-15 PAT file fallback: exit" "0" "$RC"
+assert_has "TLS-15 architect.pat is used first, CR/LF stripped" "$(log_text)" "CLONE_URL https://oauth2:file-ARCH-tok@gitlab.example.invalid/ac/instructions.git"
+assert_eq "TLS-15 agent.pat is not used when architect.pat exists" "0" "$(grep -c 'file-AGENT-tok' "$FAKE_LOG" || true)"
+pat_consumer patagent
+printf 'file-AGENT-tok\n' > "$D/.claude/secrets/gitlab/agent.pat"
+run_sync "$D" AGENT_CORE_SYNC_TOKEN= AGENT_CORE_TAG=v1.1.0
+assert_eq "TLS-15 agent.pat fallback: exit" "0" "$RC"
+assert_has "TLS-15 agent.pat is used when architect.pat is absent" "$(log_text)" "CLONE_URL https://oauth2:file-AGENT-tok@gitlab.example.invalid/ac/instructions.git"
+pat_consumer patnone
+run_sync "$D" AGENT_CORE_SYNC_TOKEN= CI_JOB_TOKEN=job-SECRET-9 AGENT_CORE_TAG=v1.1.0
+assert_eq "TLS-15 no token and no PAT file: exit" "1" "$RC"
+assert_has "TLS-15 no token and no PAT file: message" "$OUT" "no PAT file was found"
+assert_eq "TLS-15 CI_JOB_TOKEN is never used as a fallback" "0" "$(printf '%s\n%s\n' "$OUT" "$(cat "$FAKE_LOG")" | grep -c 'job-SECRET-9' || true)"
+# AGENT_CORE_SYNC_DRY_RUN needs no token and exits before the push and the MR call.
+new_consumer dryrun "$OWN_URL"
+run_sync "$D" AGENT_CORE_SYNC_TOKEN= AGENT_CORE_SYNC_DRY_RUN=1 AGENT_CORE_TAG=v1.1.0
+assert_eq "TLS-15 dry run without a token: exit" "0" "$RC"
+assert_has "TLS-15 dry run stops locally" "$OUT" "AGENT_CORE_SYNC_DRY_RUN: sync landed locally"
+assert_eq "TLS-15 dry run pushes nothing and calls no API" "0" "$(grep -c '^\(PUSH\|POST\|GET http\)' "$FAKE_LOG" || true)"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "OK: provision-tracker creates only the absent labels (re-run no-op, dry run writes nothing); provision-identities adds the missing membership and token per role, is idempotent per user, refuses an un-ignored secrets directory and prints the manual recipe without an administrator token; milestone-reconcile derives git truth by commit ancestry over paginated REST pages and two target branches, buckets every MR by its source branch alone and blocks on the three lists while the no-diff list never does; the sync button resolves the tag and the manifest's source, sends the token only to its own host, honours the in-network override for the consumer's own endpoints only, opens one bump merge request and exits cleanly when already up to date"

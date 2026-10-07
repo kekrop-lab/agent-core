@@ -45,6 +45,9 @@
 # Usage: sh tests/mcp-gitlab-item-unschedule.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts (docs/mcp) checked here:
+#   MCPT-12 - item_unschedule clears an item's milestone and de-plans an Issue in the same request
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file started
 # running, before anything else — see tests/lib/mark-ran.sh for what this

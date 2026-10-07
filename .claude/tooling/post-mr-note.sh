@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # post-mr-note — sh + curl poster for a GitLab merge-request discussion note
 # (plain, or inline/anchored as a real DiffNote), with a MANDATORY

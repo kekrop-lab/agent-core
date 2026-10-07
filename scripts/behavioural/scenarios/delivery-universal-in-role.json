@@ -1,7 +1,7 @@
 {
   "id": "delivery-universal-in-role",
   "description": "The universal core (CLAUDE.md -> AGENTS.md -> manifesto.md) reaches a dispatched Coder alongside its own role core, with no file read.",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "mechanism",
   "maxBudgetUsd": 0.5,
   "invoke": { "agent": "coder", "tools": "" },

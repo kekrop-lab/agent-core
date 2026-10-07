@@ -47,3 +47,13 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   maintaining** is named in `project_params.md#document-set-of-record`, and the release checklist whose "actualize every
   version-referencing document" step is your surface is the `release_plan` tool's `docs-actualized` step (`workflow.md#release-and-versioning`; this repo's steps are in the `releasePlan` of `.claude/mcp-gitlab-config.json`, with
   the reasons in `workflow_overrides.md#release-override`).
+
+## Docs layer (`stack/docs`)
+* **You own the fact files under `docs/`**. No other role edits a fact file. `docs/facts.lock` is not a fact file:
+  it is script-owned (written only by the vendored `node .claude/stack/docs/tooling/docs-facts.cjs init` /
+  `accept`, never by hand), and a Coder runs `accept` for the test references its own tests add. A commit that
+  touches a fact file carries your commit email, which the merge gate checks.
+* Config: `.claude/docs-facts.json` (`docsPaths` `["docs"]`, `testPaths` `["tests"]`, coverage threshold 100).
+  Run `docs-facts.cjs check` before every commit that touches `docs/`.
+* Route by Task kind (feature: your stage first; bug without a covering fact: add the fact, same route):
+  `.claude/workflow_overrides.md#dispatch-override`.

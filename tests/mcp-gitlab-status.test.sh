@@ -255,6 +255,9 @@
 #   MCP-STAT-3 — a new round closes an open window, report written before the label
 #   MCP-STAT-4 — handoff_signal adds exactly one signal label
 #   MCP-STAT-5 — handoff_accept removes the label and advances in one request
+#   MCPT-9  - item_block adds the blocked label (idempotent, refuses a bad or unknown iid)
+#   MCPT-10 - item_unblock removes blocked only when every internal dependency is closed
+#   MCPT-11 - item_reopen reopens a closed Task or Issue at a legal status in one request
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -675,6 +678,12 @@ items.get(118).parentIid = 117;
 seed(66, 'Issue', 'item_reopen: Issue happy path', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
 items.get(66).state = 'closed';
 seed(67, 'Issue', 'item_reopen: Issue still open', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+// item_reopen refusal fixtures (MCPT-11): a closed Issue (illegal re-entry label) and a closed item of a type that is neither
+// a Task nor an Issue.
+seed(190, 'Issue', 'item_reopen: Issue, illegal re-entry', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
+items.get(190).state = 'closed';
+seed(191, 'Incident', 'item_reopen: not a Task or an Issue', ['kind::chore', 'repo::agent-core']);
+items.get(191).state = 'closed';
 
 // ---- merge_requests fixture (mr_label_verify, #270) ---------------------
 const mergeRequests = new Map();
@@ -2244,6 +2253,22 @@ async function main() {
   }
   assertTrue('block-happy-now-blocked', items.get(40).labels.has('blocked'), Array.from(items.get(40).labels).join(','));
 
+  // item_block refusals (MCPT-9): a non-positive iid is refused before any request, an iid that does not
+  // exist on the project is refused with no write.
+  requestLog.length = 0;
+  const blockZero = await itemBlock.handler({ iid: 0 });
+  assertTrue('block-nonpositive-iid-refused', blockZero.isError === true && /positive integer/.test(textOf(blockZero)), JSON.stringify(blockZero));
+  assertEq('block-nonpositive-iid-made-no-request', requestLog.length, 0);
+  const blockMissing = await itemBlock.handler({ iid: 99999 });
+  assertTrue('block-nonexistent-iid-refused', blockMissing.isError === true && /does not exist/.test(textOf(blockMissing)), JSON.stringify(blockMissing));
+  assertEq('block-nonexistent-iid-no-put-sent', requestsMatching('PUT', /\/issues\/99999$/).length, 0);
+
+  // item_block is idempotent: a second call on the item just blocked succeeds and sends no further write.
+  requestLog.length = 0;
+  const blockAgain = await itemBlock.handler({ iid: 40 });
+  assertTrue('block-idempotent-ok', blockAgain.isError === false, JSON.stringify(blockAgain));
+  assertEq('block-idempotent-no-put-sent', requestsMatching('PUT', /\/issues\/40$/).length, 0);
+
   // =====================================================================
   // 6. FINAL, #335: handoff_signal on someone else's Task is ALLOWED, not
   //    refused — narrowHandoffOwnTaskOnly no longer exists at all (deleted,
@@ -2630,6 +2655,20 @@ async function main() {
   const reopenIssueStillOpen = await itemReopen.handler({ iid: 67, to: 'issue::backlog' });
   assertTrue('item-reopen-issue-still-open-refused', reopenIssueStillOpen.isError === true, JSON.stringify(reopenIssueStillOpen));
   assertEq('item-reopen-issue-still-open-no-put-sent', requestsMatching('PUT', /\/issues\/67$/).length, 0);
+
+  // item_reopen refusals (MCPT-11): an item that does not exist, one that is neither a Task nor an Issue, and a
+  // `to` that is not a legal re-entry (Task and Issue arms) are each refused with no write.
+  requestLog.length = 0;
+  const reopenMissing = await itemReopen.handler({ iid: 99999, to: 'status::backlog' });
+  assertTrue('item-reopen-nonexistent-refused', reopenMissing.isError === true && /does not exist/.test(textOf(reopenMissing)), JSON.stringify(reopenMissing));
+  const reopenWrongType = await itemReopen.handler({ iid: 191, to: 'status::backlog' });
+  assertTrue('item-reopen-wrong-type-refused', reopenWrongType.isError === true && /not a Task or an Issue/.test(textOf(reopenWrongType)), JSON.stringify(reopenWrongType));
+  const reopenTaskBadTo = await itemReopen.handler({ iid: 61, to: 'status::bogus' });
+  assertTrue('item-reopen-task-illegal-entry-refused', reopenTaskBadTo.isError === true, JSON.stringify(reopenTaskBadTo));
+  const reopenIssueBadTo = await itemReopen.handler({ iid: 190, to: 'issue::resolved' });
+  assertTrue('item-reopen-issue-illegal-entry-refused', reopenIssueBadTo.isError === true && /not an entry state/.test(textOf(reopenIssueBadTo)), JSON.stringify(reopenIssueBadTo));
+  assertEq('item-reopen-refusals-sent-no-put', requestsMatching('PUT', /\/issues\/(99999|191|61|190)$/).length, 0);
+  assertTrue('item-reopen-refusals-left-items-closed', items.get(61).state === 'closed' && items.get(190).state === 'closed', items.get(61).state + '/' + items.get(190).state);
 
   // =====================================================================
   // 10. mr_label_verify (#270): happy path — one PUT, add_labels only.

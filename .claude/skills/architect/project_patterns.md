@@ -60,3 +60,9 @@ stays untouched.
   repo declares no `closeSteps`, so nothing here needs saying. *No backfill* (reports start with #11; earlier
   Tasks stay without one, user-decided 2026-08-01): no longer a delta here either — REP-SCHEMA-8
   states the no-backfill stance for every consumer.
+
+## Docs layer (`stack/docs`)
+* The layer is on here: file and route Tasks by kind as `.claude/workflow_overrides.md#dispatch-override`
+  records (feature: Tech-Writer -> Coder -> Reviewer; bug: a new test naming the violated fact; chore:
+  fact files only in Tech-Writer commits). Check a reported defect against the facts with
+  `docs-facts.cjs find` / `show` before filing it as a bug.

@@ -107,12 +107,19 @@ Routing deltas specific to this repository:
   cannot tell "not used here" from "forgotten": an explicit stub is the only way to say it.
 * **Runner** has never been dispatched for ordinary Task work — the one exception is a single,
   non-isolated probe dispatch under Task #457 (2026-09-02), launched to measure whether
-  `CLAUDE_CODE_CHILD_SESSION` reaches `worktree-isolation-guard.cjs`'s own process from a
+  `CLAUDE_CODE_CHILD_SESSION` reaches a hook's own process from a
   non-isolated dispatch (PROC-NOTES-4 records the finding). That probe, not a Task branch, is
   what its report's `dispatches[]` entry records.
-* **No `stack/<name>/` layer is selected** for this repository's own `.claude/` — it is markdown + bash.
-  The `stack/java/` layer is authored here for other people's projects; it is not a fact about this
-  repository's code.
+* **The `stack/docs` layer is selected** for this repository's own `.claude/` (`.claude/docs-facts.json`
+  exists, so the merge gate evaluates the doc-first legs). `stack/java/` and `stack/modules/` are not:
+  the `stack/java/` layer is authored here for other people's projects; it is not a fact about this
+  repository's code. The route the layer gives by Task kind applies here unchanged (no doc-first leg is
+  overridden):
+  * `kind::feature`: Tech-Writer (changes or adds the `docs/` facts) -> Coder (implements) -> Reviewer, in
+    the same Task and branch.
+  * `kind::bug`: no Tech-Writer stage; at least one new test (under `tests/`) references the fact the bug
+    violates. A bug no fact covers is a missing requirement and takes the feature route.
+  * `kind::chore`: no doc requirement, but a fact file changes only in a commit the Tech-Writer authored.
 * **The Reviewer is not dispatched for a Task whose MR will be measurement-only** (Task #516, the same
   decision #merge-gate-override above records the merge-gate side of). When the Architect already knows, at dispatch time,
   that a Task's own output is a measurement with nothing else to review — the entire value of the diff is

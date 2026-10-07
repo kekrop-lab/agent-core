@@ -40,6 +40,9 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, what was fed, and what the function/script actually did) and
 # exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-8 - merge-gate-legs.sh reports which merge-gate legs the host enforces
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -152,7 +155,7 @@ case "$URL" in
   *protected_branches*) cp "$FAKE_BRANCH_BODY_FILE" "$OUT_FILE" ;;
   *) cp "$FAKE_PROJECT_BODY_FILE" "$OUT_FILE" ;;
 esac
-printf '200'
+printf '%s' "${FAKE_HTTP_CODE:-200}"
 STUB
 chmod +x "$STUB_BIN_DIR/curl"
 
@@ -232,6 +235,32 @@ assert_gate "a lone named discipline-only leg does not fail the exit code" 0 \
 run_gate "$PROJECT_LEG1_AND_LEG4_OFF" "$BRANCH_ENFORCED" --accept-discipline 1
 assert_gate "one named + one UNNAMED discipline-only leg still keeps the exit red" 1 \
   "SUMMARY: some legs are discipline-only - see the compensating steps above."
+
+# --- the per-leg report and the transport-error exit (TLS-8) -----------------
+
+run_gate "$PROJECT_ALL_ON" "$BRANCH_ENFORCED"
+for LEG_TEXT in "pipeline" "discussion" "remove" "ENFORCED"; do
+  printf '%s' "$GATE_OUTPUT" | grep -qi "$LEG_TEXT" || {
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [leg report names $LEG_TEXT]: $GATE_OUTPUT"
+  }
+done
+
+# A non-200 answer is a transport error: exit 1, an ERROR line on stderr, and no leg report at all.
+set +e
+GATE_OUTPUT="$(PATH="$STUB_BIN_DIR:$PATH" FAKE_HTTP_CODE=500 \
+  FAKE_PROJECT_BODY_FILE="$GATE_PROJ_FILE" FAKE_BRANCH_BODY_FILE="$GATE_BRANCH_FILE" \
+  GITLAB_TOKEN="dummy-token" \
+  sh "$GATE_SCRIPT" --host "http://fake-gitlab.invalid" --project "grp/proj" --branch main 2>&1)"
+GATE_RC=$?
+set -e
+assert_gate "a transport error exits 1 with an ERROR line" 1 "ERROR: GET projects/grp/proj failed with HTTP 500"
+if printf '%s' "$GATE_OUTPUT" | grep -q "ENFORCED\|SUMMARY"; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [transport error prints no leg report]: $GATE_OUTPUT"
+fi
 
 # ===========================================================================
 # Part 3: --accept-discipline validation (no stub curl or token needed - this

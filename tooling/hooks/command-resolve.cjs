@@ -126,7 +126,7 @@
  * recorded here because this is the ONE place it is made, not
  * re-litigated per hook). Previously, EVERY consumer of this bound
  * (`gitlab-fence.cjs`, `commit-message-guard.cjs`, `commit-identity-guard.cjs`,
- * `git-bans-guard.cjs`, `worktree-isolation-guard.cjs`, `bash-host-guard.cjs`,
+ * `git-bans-guard.cjs`, `bash-host-guard.cjs`,
  * `glab-identity.cjs`) treated hitting `MAX_RECURSION_DEPTH` the same way: stop recursing and
  * silently answer as if nothing further was there — i.e. ALLOW. Measured
  * live: a banned command (an unauthenticated `glab` call, in the

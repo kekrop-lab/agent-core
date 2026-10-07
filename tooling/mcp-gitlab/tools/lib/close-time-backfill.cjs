@@ -378,7 +378,7 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
           unconfirmed: true,
           reason:
             'could not read this Task\'s own resource_label_events feed to reconcile against a possible prior ' +
-            'role-side add_spent_time call (agent-core Task #610) — not backfilled without that confirmation; ' +
+            'role-side add_spent_time call — not backfilled without that confirmation; ' +
             'its time stays honestly unwritten rather than risking a double count',
         });
         continue;
@@ -395,7 +395,7 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
           unconfirmed: true,
           reason:
             'a handoff::question or handoff::done signal by this window\'s own role landed at or after the ' +
-            'window\'s start (agent-core Task #610, widened by #674 to no upper bound) — that role\'s ' +
+            'window\'s start, with no upper bound on how late it landed — that role\'s ' +
             'handoff_signal call already had its one chance to bill this window itself, however late it landed; ' +
             'not backfilled again to avoid a double count, even though no "timeLogged" marker was ever placed ' +
             'for it (the Architect never got to accept this round\'s handoff before the Task closed)',

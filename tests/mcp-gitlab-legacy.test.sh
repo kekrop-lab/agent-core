@@ -68,6 +68,9 @@
 # Usage: sh tests/mcp-gitlab-legacy.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts (docs/mcp) checked here:
+#   MCPT-31 - work_item_get reports depends-on as {format, entries, raw}, absent and none distinct
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

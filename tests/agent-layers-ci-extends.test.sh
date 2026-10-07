@@ -43,6 +43,9 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (label, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-STK-6 (java-agent-layers-check extends the same hooks as java-verify and shadows nothing)
+
 # Execution-evidence marker: records that this file started running, before
 # anything else -- see tests/lib/mark-ran.sh for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

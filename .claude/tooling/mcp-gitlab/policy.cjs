@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1592,6 +1592,7 @@ const ARCHITECT_ONLY_TOOLS = [
   'milestone_create',
   'milestone_update', // #593 — replaces milestone_rename (removed): title and/or description, one tool
   'milestone_close',
+  'milestone_reopen', // #788 — the inverse of milestone_close
   // label_create / labels_ensure (#261) landed on master after this list
   // was first written on #257's own branch and were merged in afterwards
   // — genuinely Architect-only in ROLE_TOOL_MATRIX already, just missing

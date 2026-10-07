@@ -36,6 +36,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-DIAG-19 — every server refusal is recorded in the rule-hit journal
 #   MCP-DIAG-20 — a rule-hit line carries only allowlisted tokens
+#   TLS-14 - rule-registry.cjs declares the rule ids and classes each as protective or procedural
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333) — see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

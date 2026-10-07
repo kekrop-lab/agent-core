@@ -61,7 +61,7 @@ module.exports = {
     'Lists this project\'s protected-branch rules (GET projects/:id/protected_branches): pattern/name, ' +
     'push/merge access levels, allow_force_push. A project with none configured returns an empty list, never ' +
     'an error. Read-only — no update/delete for protected refs exists in this tool family; ' +
-    'protected_branch_protect (#647) is create-only.',
+    'protected_branch_protect is create-only.',
   inputSchema: {
     type: 'object',
     properties: {

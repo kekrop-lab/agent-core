@@ -15,9 +15,8 @@
 # Every assertion below runs against the REAL working-tree module, via a
 # small Node harness (module-cases.cjs, written under this file's own
 # WORK_DIR) that requires it directly and prints one PASS/FAIL line per
-# check — the same idiom tests/backfill-dispatch-tokens.test.sh already
-# uses for a check that needs to load and compare JSON, not just tokenize
-# one command string. The harness ALSO cross-checks
+# check — the idiom for a check that needs to load and compare JSON, not
+# just tokenize one command string. The harness ALSO cross-checks
 # mineTranscriptUsage()'s own output against tooling/mine-dispatch-tokens.
 # cjs's real CLI, run as a real subprocess against the SAME committed
 # fixture transcript (tests/fixtures/mine-dispatch-tokens/session-fixture/

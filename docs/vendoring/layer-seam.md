@@ -81,3 +81,15 @@ A first vendor with no previous pin, and an idempotent re-press where the pin al
 
 Per-project and never vendored: the project-context part of a consumer's `AGENTS.md`, `workflow_overrides.md`, `project_params.md`, `module-lifecycle_overrides.md` (only with the modules layer), each role's `project_patterns.md`, the root `CLAUDE.md` (seeded directly, there is no template for two fixed lines) and the git-ignored `agent_config.md`.
 This repository carries no opinion on a project's module map, tracker host or release mechanics; it carries only what is true across every consumer.
+
+### VEN-SEAM-15 — No fenced `bash` block of a shipped slash command is denied by a wired Bash PreToolUse hook
+- **kind:** req
+
+The command files are every `.md` directly under `core/commands/` and `tooling/commands/`, found by glob so a new command is covered with no list to edit. Each fenced `bash` block is extracted in order, `$ARGUMENTS` is replaced by a benign literal, and the block is fed as a Bash tool payload to `glab-identity`, `bash-host-guard`, `gitlab-fence`, `commit-message-guard`, `commit-identity-guard` and `git-bans-guard`.
+Any `"permissionDecision":"deny"` on a hook's stdout fails the check (the exit code is no signal). This proves what those hooks catch, not that a command never calls `glab` or `curl`: a call nested in a `$(...)` substitution is invisible to the tokenizing guards by design.
+
+### VEN-SEAM-16 — A shipped slash command contains no exclamation mark directly followed by a backtick
+- **kind:** req
+
+Claude Code's slash-command preprocessor expands that two-character sequence as a bash-execution directive while loading the file, before any of it is read as instructions; it aborted an invocation once. Every line of every `.md` directly under `core/commands/` and `tooling/commands/` is scanned, prose included, and a hit is reported with file, line number and text.
+Only that directive is linted: `$ARGUMENTS` substitutions and `@path` references are not.

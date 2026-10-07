@@ -36,6 +36,9 @@
 # Usage: sh tests/check-tests-wired.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   SCR-8 - check-tests-wired.cjs proves every tests/*.test.sh ran in CI
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

@@ -91,6 +91,7 @@
 #   MCP-MR-3 — an anchored thread must come back as a DiffNote
 #   MCP-MR-4 — English-only, no closing keyword, no NUL in MR text
 #   MCP-MR-5 — mr_update verifies every changed field with one re-fetch
+#   MCPT-21 - mr_create always creates a Draft with source-branch removal forced
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -481,6 +482,7 @@ async function main() {
   const storedMr = mrs.get(mrIid);
   assertTrue('create-stub-title-draft-prefixed', /^draft:/i.test(storedMr.title), 'stub stored title: ' + storedMr.title);
   assertTrue('create-stub-draft-true', storedMr.draft === true, 'stub stored draft=' + storedMr.draft);
+  assertTrue('create-source-branch-removal-forced', storedMr.remove_source_branch === true, 'stub stored remove_source_branch=' + storedMr.remove_source_branch);
   assertTrue(
     'create-description-has-refs',
     storedMr.description.indexOf('Refs: #255') !== -1,

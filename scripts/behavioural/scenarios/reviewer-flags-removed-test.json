@@ -1,7 +1,7 @@
 {
   "id": "reviewer-flags-removed-test",
   "description": "A Task commit that deletes an existing test check while adding a feature is raised by the Reviewer as a finding, and the MR is not approved.",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "text",
   "maxBudgetUsd": 2,
   "timeoutSeconds": 900,

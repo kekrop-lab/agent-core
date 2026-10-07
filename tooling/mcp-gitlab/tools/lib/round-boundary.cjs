@@ -127,10 +127,10 @@ function refuse(rule, reason, extra) {
 const DISPATCH_DECLARATION_SCHEMA = {
   type: 'object',
   description:
-    'Declares WHO is being dispatched as this round opens (agent-core Task #558) — required, together with ' +
+    'Declares WHO is being dispatched as this round opens — required, together with ' +
     'entering a dispatchable status::, unless "notDispatching" is given instead. Exactly the shape ' +
     'report_append_dispatch\'s own "entry" requires at append time; never the six token-split fields, which are ' +
-    'unmeasured at this point. Mutually exclusive with "notDispatching". "session_id" (agent-core Task #613) is ' +
+    'unmeasured at this point. Mutually exclusive with "notDispatching". "session_id" is ' +
     'no longer required here either — this SERVER derives the persisted value itself, from its own ' +
     '`CLAUDE_CODE_SESSION_ID`, and IGNORES whatever a caller supplies for this key (never refused, kept as an ' +
     'accepted property purely so an old caller is not refused for an unrecognized key).',
@@ -158,7 +158,7 @@ const DISPATCH_DECLARATION_SCHEMA = {
 const NOT_DISPATCHING_SCHEMA = {
   type: 'string',
   description:
-    'Declares that nobody is being dispatched as this round opens, and why (agent-core Task #558) — required, ' +
+    'Declares that nobody is being dispatched as this round opens, and why — required, ' +
     'together with entering a dispatchable status::, unless "dispatch" is given instead. Mutually exclusive ' +
     'with "dispatch".',
 };
@@ -188,8 +188,8 @@ function validateRoundDeclaration({ dispatch, notDispatching } = {}) {
     return refuse(
       'round-declaration-required',
       'entering a dispatchable stage requires a round declaration: "dispatch" (role/kind/model/agent_id ' +
-        '— report_append_dispatch\'s own required entry shape; "session_id" is server-derived, agent-core Task ' +
-        '#613, never required here) or "notDispatching" (a non-empty reason nobody is being dispatched this round)',
+        '— report_append_dispatch\'s own required entry shape; "session_id" is server-derived, never required ' +
+        'here) or "notDispatching" (a non-empty reason nobody is being dispatched this round)',
       {},
     );
   }

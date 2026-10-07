@@ -33,6 +33,13 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-STK-5 (a re-vendor keeps the manifest line and a foreign agent-layer directory)
+#   TOOL-VEND-5 (the prune candidate set is the old manifest, nothing the consumer owns)
+#   TOOL-CIFRAG-2 (the java fragment job is namespaced)
+#   TOOL-CIFRAG-3 (no duplicate top-level key; the real preflight accepts the fragment)
+#   VEN-BOOT-14 (the fragment preflight)
+
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
 set -euo pipefail

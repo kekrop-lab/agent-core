@@ -22,15 +22,13 @@
 # exits 0; `deny()` writes a JSON body (with `"permissionDecision":"deny"`)
 # and ALSO exits 0 — the exit code is never the signal here.
 #
-# No scratch git repository is needed — unlike worktree-isolation-guard.cjs
-# (needs a real checkout to resolve main-vs-worktree), this hook never
+# No scratch git repository is needed — this hook never
 # touches the filesystem or spawns `git` itself and does not care which
 # checkout `cwd` names; `cwd` is still included in every payload for shape
 # parity with the sibling oracles, but this hook never reads it. A
 # throwaway transcript file (`banner_transcript()` below — the fixture
-# recipe `tests/worktree-isolation-guard.test.sh` originated at Task #356,
-# retired from THAT file at #456 once its own hook stopped reading a
-# transcript at all, but still needed HERE) stands in for the shared
+# recipe originated at Task #356 in the since-removed isolation hook's own
+# test) stands in for the shared
 # transcript this hook's own `./active-role.cjs` scans for "whichever role
 # is currently active" — used ONLY to make this hook's remedy text name a
 # PAT file, never to gate anything (`active-role.cjs`'s own header, "NOW A
@@ -65,8 +63,8 @@ fail() {
 
 # ---------------------------------------------------------------------------
 # Fixtures: throwaway single-entry JSONL transcripts (the recipe
-# tests/worktree-isolation-guard.test.sh originated at Task #356 and no
-# longer needs itself as of #456 — see this file's own header comment).
+# originated at Task #356 in the since-removed isolation hook's own test —
+# see this file's own header comment).
 # ---------------------------------------------------------------------------
 banner_transcript() {
   # $1 = role token, $2 = output file
@@ -263,8 +261,8 @@ run_case "non-git-command-with-push-word/coder" \
   "echo git push origin" "$CODER_TRANSCRIPT" allow
 
 # ---------------------------------------------------------------------------
-# Here-doc BODY recursion — the same class git-bans-guard.cjs and
-# worktree-isolation-guard.cjs already close for their own subjects: a
+# Here-doc BODY recursion — the same class git-bans-guard.cjs
+# already closes for its own subject: a
 # `sh <<EOF ... EOF` invocation feeds its script from stdin, never via `-c`,
 # so a bare `git push` hidden inside such a body must still be caught.
 # ---------------------------------------------------------------------------

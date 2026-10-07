@@ -9,8 +9,8 @@
 # Cases:
 #   1. Wiring: no CI definition in this repository (the root .gitlab-ci.yml
 #      and every shipped CI template under stack/*/ci/) executes
-#      mine-dispatch-tokens.cjs or backfill-dispatch-tokens.cjs as a pipeline
-#      step. A CI job may only run their test files (`sh tests/*.test.sh`),
+#      mine-dispatch-tokens.cjs as a pipeline
+#      step. A CI job may only run its test file (`sh tests/*.test.sh`),
 #      which use committed synthetic fixtures; a comment naming the tools is
 #      not a step.
 #   2. Read-only: mining a transcript leaves every byte of the transcript

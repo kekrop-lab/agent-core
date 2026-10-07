@@ -15,6 +15,9 @@
 # Usage: sh tests/check-status-transitions.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-5 - check-status-transitions.cjs audits a Task's label events against the status graph
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

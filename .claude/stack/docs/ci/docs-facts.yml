@@ -1,0 +1,21 @@
+# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+# docs-facts-check — this layer's blocking CI check over the whole governed docs corpus.
+# Runs the vendored checker's `check` command (stack/docs/docs-facts.md, section 7) on every
+# pipeline, merge-request and default branch alike: it fails on a parser violation, a stale or
+# orphaned fact, a malformed lock, missing requirement coverage or an invalid
+# .claude/docs-facts.json. There is deliberately no report-only mode and no rules: filter — a
+# project that selects the layer migrates its docs in the same merge request (init, then the
+# Tech-Writer pass), so the first pipeline is green.
+#
+# `check` reads only files already in the repository (no git history, no network), so the job
+# needs nothing but Node: a bare alpine image plus its `nodejs` package, installed on every run
+# for the same reason the managed instructions-drift job installs its packages instead of
+# pinning a registry image a consumer may not have. `interruptible: true` because the job only
+# reads and reports — a superseded pipeline's run is safe to kill.
+docs-facts-check:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - node .claude/stack/docs/tooling/docs-facts.cjs check

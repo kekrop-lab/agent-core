@@ -72,6 +72,9 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-BOOT-18 (header position, byte-for-byte delivery, NUL safety)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
@@ -429,6 +432,26 @@ node -e '
 
 assert_byte_identical "shebang, NUL is the whole file's own last byte, no trailing newline: header lands on its own line, not glued onto the NUL" "$SHEBANG_NULEOL_DEST" "$SHEBANG_NULEOL_EXPECTED"
 assert_hash_matches "shebang, NUL is the whole file's own last byte, no trailing newline: sha256 also matches (second, independent mechanism)" "$SHEBANG_NULEOL_DEST" "$SHEBANG_NULEOL_EXPECTED"
+
+# === Case 8: neither a shebang nor a frontmatter opener — the header is line 1 and
+# every source byte, an embedded raw NUL included, follows it unchanged (VEN-BOOT-18). ======
+PLAIN_SRC="$WORK_DIR/plain-src.cjs"
+node -e '
+  const fs = require("fs");
+  fs.writeFileSync(process.argv[1], Buffer.from("const a = 1;\n\x00\nconst b = 2;\n", "binary"));
+' "$PLAIN_SRC"
+PLAIN_DEST="$WORK_DIR/plain-out.cjs"
+run_stamp "tooling/example.cjs" "$PLAIN_SRC" "$SHEBANG_HEADER" "$PLAIN_DEST"
+
+PLAIN_EXPECTED="$WORK_DIR/plain-expected.cjs"
+node -e '
+  const fs = require("fs");
+  const src = fs.readFileSync(process.argv[1]);
+  fs.writeFileSync(process.argv[3], Buffer.concat([Buffer.from(process.argv[2] + "\n"), src]));
+' "$PLAIN_SRC" "$SHEBANG_HEADER" "$PLAIN_EXPECTED"
+
+assert_byte_identical "plain file: header is line 1, every other byte unchanged" "$PLAIN_DEST" "$PLAIN_EXPECTED"
+assert_hash_matches "plain file: sha256 also matches (second, independent mechanism)" "$PLAIN_DEST" "$PLAIN_EXPECTED"
 
 # === Mechanical regression guard: the guard file itself carries no raw
 # NUL byte any more (the Task's own explicit ask) ===========================

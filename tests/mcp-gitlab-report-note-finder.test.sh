@@ -20,9 +20,7 @@
 # stub HTTP server — `findReportNote` takes a plain array of
 # `{id, body}`-shaped notes (exactly `tools/lib/notes.cjs`'s own `listNotes`
 # return shape) and returns/throws synchronously, so this oracle drives it
-# directly, the same "require the real module, feed it fixtures" idiom
-# tests/mcp-gitlab-report-schema-store.test.sh already uses for a sibling
-# function in the same file. Runs against the WORKING TREE copy of
+# directly (the "require the real module, feed it fixtures" idiom). Runs against the WORKING TREE copy of
 # tooling/mcp-gitlab/tools/lib/report-schema.cjs, never a vendored
 # `.claude/` copy. Deliberately at the repository ROOT, outside every
 # vendored layer — nothing here is added to .claude/instructions.yml and the
@@ -48,6 +46,9 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   MCP-REP-16 (findReportNote: one note, missing draft key, duplicate refusal)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

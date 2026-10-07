@@ -20,6 +20,10 @@
 #        DRIFT_SH=<path> bash tests/drift-seeded-project-files.test.sh   (run a mutated guard copy)
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-SEED-6 (seeded files are outside the drift guard)
+#   VEN-SYNC-4 (the guard reports no orphan on a correct tree)
+
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
 set -euo pipefail

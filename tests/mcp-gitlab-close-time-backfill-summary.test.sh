@@ -24,8 +24,7 @@
 # sweep around it (backfillUntrackedDispatchWindows) needs a live report
 # fixture and a fake GitLab client to exercise meaningfully and is left
 # untested here, per this project's own coder/project_patterns.md "Test
-# stack for new code" (the same split tests/mcp-gitlab-detect-timing-
-# closed-drop.test.sh already draws for its own module).
+# stack for new code".
 #
 # The "realistic worst case" is derived from the SAME role list the server
 # itself validates dispatches[].role against (tooling/mcp-gitlab/policy.cjs

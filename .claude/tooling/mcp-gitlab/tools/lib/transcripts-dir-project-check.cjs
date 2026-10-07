@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/transcripts-dir-project-check.cjs — verifies that an operator-
  * named local Claude Code project-transcript directory (--transcripts-dir)

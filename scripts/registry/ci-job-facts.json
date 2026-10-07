@@ -123,17 +123,6 @@
     "successSignature": "OK: all parked-tasks.test.sh cases passed (four categories incl. label-missing via user comment and via park-answer note, system notes ignored, waiting-only, none parked is silent, GET-only with PAT, failures 401/refused/hang/no-PAT/no-config each one bounded line exit 0 without token leak, no architect server is silent)"
   },
   {
-    "job": "worktree-isolation-guard-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/worktree-isolation-guard.test.sh"
-    ],
-    "successSignature": "OK: worktree-isolation-guard.cjs is withdrawn as of #465 and unconditionally allows every case it used to deny (direct, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike), including the exact shape that used to regress the Architect's own interactive session in the main checkout"
-  },
-  {
     "job": "git-bans-guard-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -310,50 +299,6 @@
     "successSignature": "OK: all check-status-transitions.cjs table-driven cases passed"
   },
   {
-    "job": "mode-detector-parentless-task-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/mode-detector-parentless-task.test.sh"
-    ],
-    "successSignature": "OK: the Architect core detects a parentless status::ready Task as Task mode, never HALT (5 scenario(s), plus no second detector in the 4 gate command files)"
-  },
-  {
-    "job": "inventory-report-gaps-classify-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/inventory-report-gaps-classify.test.sh"
-    ],
-    "successSignature": "OK: all inventory-report-gaps.cjs classifier table-driven cases passed (classifyTaskNotes found/none/legacy/ambiguous-error/unparseable-error + normalizeSchemaPath/ruleSummary/schemaGapClassKey + classifyReportAgainstSchema valid/missing-required/nullable-not-a-gap against the real shipped schema files + detectImplausibility hit/no-mr/real-commits/outcome-present-not-flagged + closeGatePathForRule/classifyAgainstCloseGate clean/token-split-unmeasured/mr-null-no-outcome against the real validateFinalizedCompleteness + describeSchemaGapRepairCost/describeCloseGateRepairCost + unionOfClasses/unionOfClassMap/buildClassSample)"
-  },
-  {
-    "job": "measure-shadowed-report-notes-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/measure-shadowed-report-notes.test.sh"
-    ],
-    "successSignature": "OK: all measure-shadowed-report-notes.cjs classifier table-driven cases passed (classifyShadowImpact zero/one/two/many + non-empty detail)"
-  },
-  {
-    "job": "report-completeness-oracle-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/report-completeness-oracle.test.sh"
-    ],
-    "successSignature": "OK: all report-completeness-oracle.cjs table-driven cases passed (module self-test subprocess + classifyDispatchEntry/classifyDispatchesForReport/classifyTiming/enumerateReportNotes/measureTaskFromNotes/aggregateProject/mergeProjectSummaries + default --out outside the working tree)"
-  },
-  {
     "job": "mine-dispatch-tokens-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -363,28 +308,6 @@
       "sh tests/mine-dispatch-tokens.test.sh"
     ],
     "successSignature": "OK: all mine-dispatch-tokens.cjs table-driven cases passed"
-  },
-  {
-    "job": "backfill-dispatch-tokens-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/backfill-dispatch-tokens.test.sh"
-    ],
-    "successSignature": "OK: all backfill-dispatch-tokens.cjs table-driven cases passed"
-  },
-  {
-    "job": "backfill-dispatch-tokens-live-project-check-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/backfill-dispatch-tokens-live-project-check.test.sh"
-    ],
-    "successSignature": "OK: backfill-dispatch-tokens.cjs LIVE mode refuses a wholly-foreign --transcripts-dir before ever listing a single Task from GitLab (agent-core Task #605)"
   },
   {
     "job": "dispatch-token-journal-test",
@@ -429,17 +352,6 @@
       "sh tests/rule-hit-journal.test.sh"
     ],
     "successSignature": "OK: rule-hit journal writer shape/no-secret/fail-safe, hook + server wiring, registry pin, refusal extractor and report all passed"
-  },
-  {
-    "job": "report-schema-normalize-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/report-schema-normalize.test.sh"
-    ],
-    "successSignature": "OK: report-schema-normalize.cjs: all cases passed"
   },
   {
     "job": "sync-instructions-layers-test",
@@ -490,6 +402,17 @@
     "successSignature": "OK: sync restart notice -- server/hook/settings changes print and carry into the MR description; markdown-only syncs stay silent (6 case groups)"
   },
   {
+    "job": "pipefail-early-reader-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/pipefail-early-reader.test.sh"
+    ],
+    "successSignature": "OK: shipped layers accepted under a 100 KB list (apply.sh, sync-instructions.sh layer argument and previous-pin comparison), absent layer still refused, no early-exiting reader in a pipefail condition"
+  },
+  {
     "job": "docs-facts-test",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -510,6 +433,17 @@
       "sh tests/docs-facts-impact-hook.test.sh"
     ],
     "successSignature": "OK: docs-facts-impact hook - $CASES assertions: non-docs path silent"
+  },
+  {
+    "job": "repo-layout-conventions-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/repo-layout-conventions.test.sh"
+    ],
+    "successSignature": "OK: repo layout conventions - $CASES assertions: MCP tool name to file name both ways"
   },
   {
     "job": "shipped-commands-vs-hooks-test",
@@ -785,17 +719,6 @@
     "successSignature": null
   },
   {
-    "job": "measure-start-context-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/measure-start-context.test.sh"
-    ],
-    "successSignature": null
-  },
-  {
     "job": "check-contract-coverage",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -818,6 +741,28 @@
     "successSignature": "OK: all check-contract-coverage.cjs table-driven cases passed (mention-covered + restPaginated + fetchAllPages + uncovered-reported + delete-only-ignored + commented-out-call-ignored + url-in-string-detected + negative-comment-not-covered + get-call-no-method-key-detected + exclusion-with-reason + exclusion-with-empty-reason + breakdown-by-zone)"
   },
   {
+    "job": "post-mr-note-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/post-mr-note.test.sh"
+    ],
+    "successSignature": "OK: post-mr-note.sh oracle passed (CRLF body normalised and verified, UTF-8 round trip, NUL byte rejected with no request, anchored post must be a DiffNote, rejected request, mismatching stored body, --verify-existing posts nothing, --discussion-id reply)"
+  },
+  {
+    "job": "repo-scripts-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash tests/repo-scripts.test.sh"
+    ],
+    "successSignature": "OK: repo-scripts oracle passed (cheap-gate order/verdict/sweep/no-write, check-merge-gate-legs self-test + match + divergence + NOT_COVERED + transport error + missing token/block + GET-only + blinded predicate halts, contract-check self-test + blinded #286 halts + missing token + live mismatch non-zero, install.sh.in template refusal + all prerequisites at once + -h + unknown argument)"
+  },
+  {
     "job": "instructions-drift",
     "stage": "verify",
     "image": "alpine:3.20",
@@ -831,6 +776,20 @@
       "sh .claude/tooling/instructions-drift.sh"
     ],
     "successSignature": "OK: vendored hashes and file list match $MANIFEST"
+  },
+  {
+    "job": "docs-facts-check",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "default",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "node .claude/stack/docs/tooling/docs-facts.cjs check"
+    ],
+    "successSignature": null
   },
   {
     "job": "sync-instructions",
@@ -1101,7 +1060,7 @@
     "command": [
       "sh tests/gitignore-diagnostic-reports.test.sh"
     ],
-    "successSignature": "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth and leaves neighbouring legitimate .json files alone, and its dedicated report-gap-inventory*.json entry claims those two root files"
+    "successSignature": "OK: .gitignore's report.*.json entry claims Node's default diagnostic-report shape at any depth and leaves neighbouring legitimate .json files alone"
   },
   {
     "job": "instructions-drift-test",
@@ -1125,14 +1084,16 @@
     "image": "alpine:3.20",
     "installs": [
       "bash",
-      "git"
+      "git",
+      "jq",
+      "nodejs"
     ],
     "rules": "mr",
     "command": [
-      "apk add --no-cache bash git >/dev/null",
+      "apk add --no-cache bash git jq nodejs >/dev/null",
       "bash tests/publish-release.test.sh"
     ],
-    "successSignature": "OK: publish-release.sh publishes a first release as one synthetic commit plus tag, is a no-op once the tag exists, reuses the public master tip (no second commit) when a retry follows a partial publish with the same tree and 'Release <tag>' message, chains a new commit for another tree or another message, fails loud on an unreachable remote, refuses a same-tag same-subject tip with another tree, and reuses a checkout whose scratch ref is non-fast-forward, and the inverted-tree-comparison, removed-tree-clause and non-forced-fetch mutants are all caught"
+    "successSignature": "OK: publish-release.sh publishes a first release as one synthetic commit plus tag, is a no-op once the tag exists, reuses the public master tip (no second commit) when a retry follows a partial publish with the same tree and 'Release <tag>' message, chains a new commit for another tree or another message, fails loud on an unreachable remote, refuses a same-tag same-subject tip with another tree, and reuses a checkout whose scratch ref is non-fast-forward, and the inverted-tree-comparison, removed-tree-clause and non-forced-fetch mutants are all caught, and the API phase passes (default branch repointed once, Release created from the private notes with the rendered installer attached, a re-run writes nothing, a Release without the asset only gains the link, fallback notes, FAILED lines for an unexpected status, a missing private credential and an unreachable private API, a missing required variable exits with the :? message, and a wrong or missing redirect fails closed without any network)"
   },
   {
     "job": "agent-layers-sync-test",

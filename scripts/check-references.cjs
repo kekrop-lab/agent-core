@@ -194,7 +194,7 @@ function resolveFile(token, fromRel) {
 }
 
 // docs/ paths the shipped stack/docs layer names as a convention for consumers, never as a file of this repo.
-const CONSUMER_DOCS_CONVENTIONS = ['docs/assets'];
+const CONSUMER_DOCS_CONVENTIONS = ['docs/assets', 'docs/facts.lock'];
 
 // --- git-ignored / consumer-side paths -------------------------------------
 const VENDORED_SUBTREES = ['tooling', 'skills', 'agents', 'commands', 'templates', 'stack', 'output-styles'];
@@ -266,6 +266,7 @@ function wrappedDocsRef(lines, idx) {
   const head = WRAP_HEAD_RE.exec(next.replace(WRAP_PREFIX_RE, ''));
   if (!head) return null;
   const dp = (tail[0] + head[0]).replace(/#.*$/, '').replace(/[.,;:)]+$/, '').replace(/\/+$/, '');
+  if (CONSUMER_DOCS_CONVENTIONS.some((c) => dp === c || dp.startsWith(c + '/'))) return null;
   return fileSet.has(dp) || dirSet.has(dp) ? dp : null;
 }
 
@@ -372,6 +373,7 @@ function scanDocsOnly(rel, findings) {
     let m;
     while ((m = DOCS_REF_RE.exec(line))) {
       const dp = m[0].replace(/#.*$/, '').replace(/[.,;:)]+$/, '').replace(/\/+$/, '');
+      if (CONSUMER_DOCS_CONVENTIONS.some((c) => dp === c || dp.startsWith(c + '/'))) continue;
       if (fileSet.has(dp) || dirSet.has(dp)) findings.push(`${rel}:${idx + 1}: ${dp} — shipped instructions must not reference this repository's docs/`);
     }
     const wrapped = wrappedDocsRef(readLines(rel), idx);

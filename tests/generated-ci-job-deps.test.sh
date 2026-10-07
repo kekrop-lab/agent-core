@@ -61,6 +61,9 @@
 # case (label, package sets, and the exact missing/undeclared packages) and
 # exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-WIRE-13 (each fixed job installs exactly the packages its script declares)
+
 # Execution-evidence marker: records that this file started running, before
 # anything else — see tests/lib/mark-ran.sh for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

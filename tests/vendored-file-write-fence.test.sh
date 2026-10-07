@@ -13,8 +13,8 @@
 # Every case runs the REAL hook script under Node, feeding it a
 # `{"tool_name":"Write"|"Edit","tool_input":{"file_path":"..."},"cwd":"..."}`
 # payload on stdin — built with `JSON.stringify()` itself, the same
-# convention `tests/commit-identity-guard.test.sh` and
-# `tests/worktree-isolation-guard.test.sh` already establish for this hook
+# convention `tests/commit-identity-guard.test.sh`
+# already establishes for this hook
 # family — and asserts the verdict by inspecting stdout: `allow()` writes
 # nothing and exits 0; `deny()` writes a JSON body (with
 # `"permissionDecision":"deny"`) and ALSO exits 0 — the exit code is never
@@ -55,8 +55,7 @@ fail() {
   FAILED=1
 }
 
-# See tests/commit-identity-guard.test.sh's own header, "Windows note" (via
-# tests/worktree-isolation-guard.test.sh) — the `cwd` field this hook reads
+# See tests/commit-identity-guard.test.sh's own header, "Windows note" — the `cwd` field this hook reads
 # must arrive in NATIVE form on a Windows host, never MSYS (`/c/dev/...`),
 # since it is handed straight to Node's own `fs`/`path` modules.
 to_native_path() {

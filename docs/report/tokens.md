@@ -60,18 +60,6 @@ It keeps only the last usage record seen for a `message.id`, because a partial c
 An agent that no `<role> · #<iid> · <subject>` label attributes is skipped for merging, and reported as a count with its `agentId` list, never spread into another dispatch's totals and never silently dropped.
 It emits raw counts (the five fields and each agent's first and last timestamp) and never a rate, currency figure or cost estimate.
 
-### REP-TOKEN-10 — Mined entries map onto a report's dispatches by role, kind and order within the Task
-- **kind:** req
-
-The position within the Task's own dispatch sequence disambiguates repeated `role`+`kind` pairs, such as two rework rounds by one role; timestamp proximity to a guessed round boundary is not used.
-
-### REP-TOKEN-11 — One resumed agent's messages are partitioned across its rounds by each round's recorded start
-- **kind:** req
-
-`tooling/backfill-dispatch-tokens.cjs` builds a windows file from a report's own `dispatches[]` and drives the miner with it.
-A message belongs to the round whose `started` was the last at or before the message's timestamp; `ended` is never an upper cut, so a message between one round's close and the next round's start is not dropped.
-A round whose timing is unusable (missing, or a zero-length auto-closed window) still cuts its neighbours but is never a destination; its messages are counted as unattributable.
-
 ### REP-TOKEN-12 — Without a windows file a resumed agent's rounds collapse into one summed record
 - **kind:** info
 
@@ -79,17 +67,11 @@ Resuming a role's sub-session across rounds is the norm, so one `agentId` can sp
 The single mined record then carries the summed usage under the last label, which fills the first same-`(role, kind)` position with an inflated sum and leaves later ones `null`; a report alone cannot show this.
 Decision: keep `agentId` attribution as the default and mark the limit, rather than rewrite the miner to time-window slicing, which adds a boundary-misattribution failure mode with no per-message ground truth to verify against.
 
-### REP-TOKEN-13 — The miner and backfill run only on the machine that holds the transcripts, never in CI
+### REP-TOKEN-13 — The miner runs only on the machine that holds the transcripts, never in CI
 - **kind:** req
 
 Transcripts live under `~/.claude/projects/...` on the machine that ran the dispatch and are absent from a CI job's filesystem.
 The miner is a local, read-only, on-demand tool, never wired into a pipeline.
-
-### REP-TOKEN-14 — The backfill never touches an entry whose token split is already complete
-- **kind:** req
-
-`isCompleteSplit()` skips any entry with all six token fields present and non-null, matched or not, before the mined cursor is consulted.
-Decision: a resumed agent's collapsed mining unit can present itself as a legitimate match and silently outrank a correct smaller stored figure; entry-level protection subsumes the earlier report-level rule (run only over reports with no token fields) and also lets a report with one incomplete entry be backfilled safely.
 
 ### REP-TOKEN-15 — The all-null sweep runs on every report-touching call, not once at close
 - **kind:** req
@@ -116,3 +98,15 @@ No fifth reason was added: the vocabulary already drew the distinction, and the 
 
 `tooling/transcript-message-cache.cjs` keeps per-message records because the window set changes on almost every call that sweeps, which would invalidate a cache keyed to one window configuration; re-bucketing an in-memory set against the new windows (`bucketMessages()`) is cheap.
 A cached scalar total cannot be re-bucketed against a changed window list at all.
+
+### REP-TOKEN-19 — The transcript message cache answers exactly what one cold full read of the append-only transcript would
+- **kind:** req
+
+`getMessagesIncremental` keeps one sidecar next to each transcript and reads only the tail past its stored offset. After any sequence of appends its answer equals a single cold full read made at the end (`dedupMessages` of `mine-dispatch-tokens.cjs`); a later line for an already-seen `message.id` overwrites it and never sums, so 55 replaces 5.
+A trailing line without its newline is not counted until the newline arrives. A transcript that shrank is read in full again and drops the stale entries. A transcript that does not exist throws, never an invented empty answer.
+
+### REP-TOKEN-20 — The transcript message cache changes only the cost of a sweep, never its answer
+- **kind:** req
+
+A cold read opens the transcript once; a warm sweep over an unchanged transcript opens it zero times, counted by the module's test-only open counter and not inferred from timing, and returns the cold answer. Ten consecutive warm sweeps are identical to one.
+Deleting the sidecar changes nothing but cost: the answer is the same and a real open is paid again. `bucketAgentMessagesCached` returns the same `byWindow` and `unbucketed` as the uncached `bucketAgentMessages` over the same transcript and windows.

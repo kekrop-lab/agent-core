@@ -40,7 +40,7 @@ module.exports = {
     'anything else (missing, false, or a non-boolean) is a refused ' +
     'precondition returned as a tool result, not a transport error. On success, ' +
     'the result also names the session_id this server itself derives for a ' +
-    'dispatch entry (agent-core Task #613) — "sessionId" the value read from ' +
+    'dispatch entry — "sessionId" the value read from ' +
     'this process\'s own CLAUDE_CODE_SESSION_ID, or null plus a non-empty ' +
     '"sessionIdWarning" when that variable is absent/empty in this process\'s ' +
     'own environment.',

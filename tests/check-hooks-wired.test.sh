@@ -37,6 +37,9 @@
 # Usage: sh tests/check-hooks-wired.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-3 - check-hooks-wired.cjs proves every hook path exists and every hook file is reachable
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: records that this file started running, before
 # anything else — see tests/lib/mark-ran.sh for what this writes and why.

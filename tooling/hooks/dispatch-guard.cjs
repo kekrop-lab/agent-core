@@ -5,8 +5,9 @@
  * same `allow()`/`deny()` helpers writing the identical `hookSpecificOutput`
  * JSON shape, same fail-open discipline, same header-comment density.
  *
- * WHY A GUARD IS POSSIBLE HERE, WHERE #465's WASN'T (see
- * `worktree-isolation-guard.cjs`'s own header for that earlier attempt). The
+ * WHY A GUARD IS POSSIBLE HERE, WHERE #465's WASN'T (the earlier
+ * shared-checkout isolation hook, since removed, could not tell a
+ * dispatched session from the interactive one). The
  * `Agent` tool is called ONLY by the orchestrating (Architect) session — an
  * execution role's own tool allowlist never carries it — so this hook never
  * needs the dispatched-vs-interactive predicate #465 exhausted every

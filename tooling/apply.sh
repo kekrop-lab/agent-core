@@ -260,7 +260,9 @@ if [ -n "$LAYERS" ]; then
     done
   )"
   for requested_layer in $(printf '%s' "$ENV_LAYERS" | tr ',' ' '); do
-    if ! printf '%s\n' "$SHIPPED_LAYERS" | grep -qxF "$requested_layer"; then
+    # Here-string, not a pipe into grep -q: under pipefail an early-matching reader
+    # kills the writer with SIGPIPE and the "!" flips for a shipped layer (#809).
+    if ! grep -qxF "$requested_layer" <<<"$SHIPPED_LAYERS"; then
       echo "ERROR: layer '$requested_layer' does not exist at $TAG — nothing was changed." >&2
       echo "       Layers shipped at $TAG: $(printf '%s\n' "$SHIPPED_LAYERS" | grep -v '^$' | tr '\n' ' ')" >&2
       exit 1

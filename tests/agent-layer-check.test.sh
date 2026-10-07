@@ -20,6 +20,9 @@
 # Usage: sh tests/agent-layer-check.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/vendoring) checked here:
+#   VEN-STK-4 - AgentLayerCheck.java validates one agent-layer directory and reports its marker
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else -- see tests/lib/mark-ran.sh

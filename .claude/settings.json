@@ -73,17 +73,6 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/worktree-isolation-guard.cjs\"",
-            "statusMessage": "worktree-isolation-guard (withdrawn — unconditionally allows; see tooling/hooks/worktree-isolation-guard.cjs)"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "shell": "bash",
             "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/commit-identity-guard.cjs\"",
             "statusMessage": "commit-identity-guard (deny a git commit whose author/committer identity does not match project_params.md §7)"
           }
@@ -154,6 +143,17 @@
             "shell": "bash",
             "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/after-command-hints.cjs\"",
             "statusMessage": "after-command-hints (git-action hints: push after commit, own-branch reminder, placeholder-worktree recipe, failure causes, shell-trap hints)"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/stack/docs/tooling/hooks/docs-facts-impact.cjs\"",
+            "statusMessage": "docs-facts-impact (after a docs edit, deliver what the edit made stale)"
           }
         ]
       }

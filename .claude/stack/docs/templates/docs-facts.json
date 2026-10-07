@@ -1,0 +1,12 @@
+{
+  "docsPaths": ["docs"],
+  "testPaths": [],
+  "lockPath": "docs/facts.lock",
+  "baseRef": "origin/HEAD",
+  "limits": { "factsPerFile": 50, "bodyLines": 10, "bodyChars": 1000 },
+  "coverageThreshold": 100,
+  "translationPath": "docs-translated",
+  "translationChunk": 40,
+  "consistency": { "maxFactsPerPack": 200, "maxContextFacts": 50 },
+  "search": { "maxTocLines": 500, "maxResults": 20, "maxDepth": 3 }
+}

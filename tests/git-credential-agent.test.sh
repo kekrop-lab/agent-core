@@ -26,6 +26,9 @@
 # Usage: sh tests/git-credential-agent.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-7 - the credential helper answers the credential protocol from a role's PAT file
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -133,6 +136,25 @@ fi
 if out=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$TMPDIR/missing.pat" get 2>/dev/null); then
   fail "get/missing-pat-file: expected non-zero exit, got success"
 fi
+
+# An empty PAT file, an unknown operation and a wrong argument count each exit 1 with one ERROR line on
+# stderr (the usage for a wrong count), empty stdout, and never print the token.
+: > "$TMPDIR/empty.pat"
+refused_case() { # <name> <pat-file> <operation>
+  err=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$2" "$3" 2>&1 >"$TMPDIR/vout") && fail "get/$1: expected non-zero exit"
+  [ ! -s "$TMPDIR/vout" ] || fail "get/$1: expected empty stdout"
+  case "$err" in ERROR:*) ;; *) fail "get/$1: expected an ERROR: line on stderr, got: $err" ;; esac
+  case "$err" in *glpat-testtoken-0001*) fail "get/$1: a diagnostic printed the token" ;; esac
+}
+refused_case empty-pat "$TMPDIR/empty.pat" get
+refused_case unknown-op "$PAT_FILE" fetch
+err=$(printf '\n' | sh "$HELPER" 'localhost:8929' "$PAT_FILE" 2>&1 >/dev/null) && fail "wrong-arg-count: expected non-zero exit"
+case "$err" in *Usage:*) ;; *) fail "wrong-arg-count: expected the usage on stderr, got: $err" ;; esac
+
+# CR and LF are stripped from the token (a PAT file saved with CRLF endings).
+printf 'glpat-crlf-0002\r\n' > "$TMPDIR/crlf.pat"
+got=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$TMPDIR/crlf.pat" get)
+[ "$got" = "$(printf 'username=token\npassword=glpat-crlf-0002')" ] || fail "get/crlf-pat: CR/LF not stripped from the token, got: $got"
 
 # ---------------------------------------------------------------------------
 # Case group 2 — token absent from a traced command line

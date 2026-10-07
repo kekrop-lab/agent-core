@@ -190,7 +190,7 @@ function loadAndCacheProjectConfig() {
     throw new Error(
       'mcp-gitlab misconfiguration: environment variable MCP_GITLAB_PROJECT_CONFIG is required and not set ' +
         `(expected a path such as "${DEFAULT_PROJECT_CONFIG_PATH}") — this project's own machine-readable ` +
-        'config file is mandatory (agent-core Task #578); fill it in, then wire the env var (bootstrap.sh sets ' +
+        'config file is mandatory; fill it in, then wire the env var (bootstrap.sh sets ' +
         'it on every server entry unconditionally, defaulting to that same path, unless --mcp-project-config ' +
         'names a different one)',
     );

@@ -265,6 +265,8 @@
 #   MCP-REP-10 — every report write is schema-validated before it is persisted
 #   MCP-REP-12 — report_correct_mined_fields records every change
 #   MCP-STAT-6 — park_answer adds handoff::answered as a second call; a failure between is refused
+#   MCPT-33 - report_open creates the draft report or reuses the open draft
+#   MCPT-34 - report_finalize closes an open report from two caller answers and what it derives
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

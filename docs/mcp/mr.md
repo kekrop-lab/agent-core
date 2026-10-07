@@ -56,7 +56,7 @@ Each named job's own status in the head pipeline is checked before merging (see 
 ### MCP-MR-12 — `mr_merge_checks` is a read-only dry run of the same gate that reports pass, fail or not-applicable for every leg
 - **kind:** req
 
-A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
+A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the chore verdict leg (MCP-MR-22), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
 
 ### MCP-MR-13 — `mr_merge_checks` never waits for a pipeline
 - **kind:** req
@@ -91,7 +91,7 @@ For a superseded, abandoned or mistakenly opened MR. It refuses naming whether t
 ### MCP-MR-19 — `mr_label_verify` adds one sign-off label to an MR and never removes a label
 - **kind:** req
 
-It adds a single `review::approved` or `qa::passed` label; `action` must be the literal `"add"`, otherwise it is refused before any network call. Who may add which label is narrowed per role by `narrowApprovalLabelOnly` in `policy.cjs`. The sign-off labels live on the MR, never on the Task.
+It adds a single `review::approved`, `qa::passed` or `review::no-behaviour-change` label; `action` must be the literal `"add"`, otherwise it is refused before any network call. Who may add which label is narrowed per role by `narrowApprovalLabelOnly` in `policy.cjs`. The sign-off labels live on the MR, never on the Task.
 It sends `PUT .../merge_requests/:iid` with `add_labels` and no verify block; a label name is not free text, so the corruption class verification guards does not apply.
 
 ### MCP-MR-20 — The comment tools cover notes and discussion threads on work items and MRs
@@ -103,3 +103,33 @@ It sends `PUT .../merge_requests/:iid` with `add_labels` and no verify block; a 
 - **kind:** info
 
 The branch tools are `branch_create`, `branch_get`, `branch_delete` and `branch_compare`. `branch_create` accepts the task-branch pattern `task/<iid>-<slug>`, the release-branch pattern and the other declared branch names, and does not look the iid up.
+
+### MCP-MR-22 — A chore Task's task branch is refused without the `review::no-behaviour-change` label
+- **kind:** req
+- **depends:** MCP-MR-12, MCP-MR-16
+
+Both `mr_merge` and `mr_merge_checks` evaluate a leg under the rule `chore-no-behaviour-change`, through `tools/lib/merge-gate.cjs`. When the leg applies and the MR carries no `review::no-behaviour-change` label, `mr_merge` refuses naming the rule, and `mr_merge_checks` reports it failed. With the label the leg passes. The leg is independent of the approval leg: `review::approved` does not satisfy it, and the label does not satisfy `review::approved`.
+
+### MCP-MR-23 — The chore verdict leg is not-applicable outside a chore task branch with a Reviewer in a docs-layer project
+- **kind:** req
+- **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-22
+
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature` or `kind::bug`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+
+### MCP-MR-24 — The `review::no-behaviour-change` label lives on the MR with the same lifetime as `review::approved`
+- **kind:** req
+- **depends:** MCP-MR-19, MCP-MR-22
+
+It is a Reviewer sign-off label added to the MR with `mr_label_verify`, never to the Task, and no tool removes it. A new push does not clear it, exactly as it does not clear `review::approved`; no leg compares it to the head commit. The label is part of the vocabulary `labels_ensure` creates, so it exists in every project that has the label vocabulary.
+
+### MCP-MR-25 — The executed-test-count leg refuses a head pipeline that ran fewer tests than the target branch, unless the MR description declares the removal
+- **kind:** req
+
+In `mr_merge` and in its dry run `mr_merge_checks`, the `test-count` leg compares `total.count` of the MR head pipeline's test report summary with that of the latest successful pipeline on the target branch, looked up with `ref=<target_branch>` and `status=success`. Fewer tests with no declaration is refused with rule `test-count` naming both counts, and the dry run reports it as fail. Equal or more passes and both counts are stated.
+A description line beginning `Tests-removed:` with a non-empty reason declares a deliberate removal: the leg passes and the dry run reports the `declaredReason`. The key is case-insensitive and a CRLF description works; an empty reason, a mid-line mention and a different key are not declarations.
+
+### MCP-MR-26 — A test count that cannot be measured never blocks a merge
+- **kind:** req
+
+The `test-count` leg is `not-applicable` with a `test count not measurable` reason, and the merge proceeds, when the MR side or the target side has no report (GitLab answers a count of 0, never an error, for a pipeline that uploaded none), when the `test_report_summary` request fails with 404, when the target branch has no successful pipeline, or when listing that branch's pipelines fails.
+In the dry run a head pipeline that is still running is also not measurable: its report is not final, so it is never compared.

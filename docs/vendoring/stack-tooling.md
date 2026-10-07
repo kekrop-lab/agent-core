@@ -1,0 +1,37 @@
+### VEN-STK-1 — `stack/docs/tooling/docs-facts.cjs` is the checker CLI of the docs layer, with one exit-code contract for all its commands
+- **kind:** req
+
+Run from the repository root (or with `--root <dir>`); Node core only. Commands: `check` (the CI job `docs-facts-check` and a pre-commit step: parser, limits, lock, staleness, orphans, coverage), `impact` (what the working tree made stale), `accept <ID...>` and `init` (the only writers of `docs/facts.lock`), `scopes`, `pack <scope> [--part N]`, `toc [<area>]`, `find <words...>`, `show <ID> [--deps N]`, `translate-plan <lang>` and `translate-apply <lang> <file>`. Configuration is `.claude/docs-facts.json`.
+Exit 0 success; 1 the command found failures (a named file and line, a stale, orphaned or uncovered fact, a limit exceeded) or refused; 2 usage error. The contract of record is `stack/docs/docs-facts.md`; where script and contract differ, the contract wins.
+
+### VEN-STK-2 — `stack/docs/tooling/hooks/docs-facts-impact.cjs` hands a docs edit's stale facts back to the agent after the edit
+- **kind:** req
+
+A `PostToolUse` hook on `Edit`, `Write` and `MultiEdit`, wired by bootstrap when the docs layer is selected. Input is the hook's stdin JSON. When the edited file is a `*.md` under a configured `docsPaths` directory (not the lock) or a repo file recorded as an asset in the lock, and the project has `.claude/docs-facts.json`, it runs `docs-facts.cjs impact` from the project root found by walking up from the edited file (the worktree, not the hook's own checkout) and returns a non-empty parcel as `additionalContext`, capped at 20000 characters.
+It is silent on an unparsable payload, another tool, an unrelated file, no config or an empty parcel. A failing or timed-out `impact` (20 s) is reported in the delivered context. It always exits 0 and never denies.
+
+### VEN-STK-3 — `stack/java/tooling/agent-layers-sync.sh` syncs third-party agent-layer zips into `.claude/stack/<artifactId>/`
+- **kind:** req
+
+Consumer-side, run by hand or, with `--check`, by the CI job of `stack/java/ci/agent-layers-sync.yml`. Input: the `# agent-layers:` line of `.claude/instructions.yml` (`groupId:artifactId` pairs, no version); absent or empty means off, exit 0. It resolves each version through Maven for this build, downloads the `agent-layer` zip, runs `AgentLayerCheck.java` on it, compares the layer's `agent-core-min-version` marker with the manifest's `# tag:` pin, and replaces the directory wholesale; it never runs `git add` or `commit`. Options `--check`, `--manifest`, `--pom`, `--target-root`, `--settings`, `--agent-layer-check`, `-h`.
+`--check` writes nothing and exits non-zero naming every differing artifact and file. Failures, each named: an artifactId equal to a vendored `stack/<name>` layer (refused before any network call), a failed layer validation, an unmet or unparsable-pin marker minimum.
+
+### VEN-STK-4 — `stack/java/tooling/AgentLayerCheck.java` validates one agent-layer directory and reports its compatibility marker
+- **kind:** req
+
+Single-file Java 11+ program (`java AgentLayerCheck.java <layer-dir> [--marker-only]`), run by a producer library's build and by `agent-layers-sync.sh`. Full mode requires the directory, its `index.md`, a role table naming at least one file, every named file present, and an optional marker `<!-- agent-core-min-version: vX.Y.Z -->` that is unique and before the role table; success is one `OK:` line on stdout, exit 0.
+`--marker-only` skips the completeness checks and prints `MARKER_ABSENT` or `MARKER_VERSION=<X.Y.Z>` (no leading `v`), exit 0. Any failure, including a malformed, duplicate or misplaced marker, is exactly one `ERROR:` line on stderr and exit 1; a usage error prints `Usage:` to stderr and exits 1.
+
+### VEN-STK-5 — A re-vendor keeps the consumer's `# agent-layers:` manifest line and leaves a synced agent-layer directory alone
+- **kind:** req
+
+The `# agent-layers:` line of `.claude/instructions.yml` is consumer-owned data: `bootstrap.sh` carries it forward verbatim on every re-vendor, writes none for a consumer that never declared one, and a first vendor of `stack/java` adds none.
+A `.claude/stack/<artifactId>/` directory that `agent-layers-sync.sh` populated for a foreign artifact is neither pruned nor rewritten by that re-vendor, and `bootstrap.sh` does not report it as stale. The layer's own `stack/java` tooling stays vendored.
+Checked with two real `bootstrap.sh --tag HEAD` runs over one scratch git repository, the manifest line and a foreign layer directory added between them.
+
+### VEN-STK-6 — `java-agent-layers-check` extends the same two hooks in the same order as `java-verify` and shadows nothing they supply
+- **kind:** req
+
+In `stack/java/ci/agent-layers-sync.yml` the job has `extends: [.java-verify-defaults, .java-verify-project]`, identical to `java-verify` in `stack/java/ci/java-verify.yml`, so the one documented place to pin `JAVA_VERIFY_IMAGE`, the project hook, reaches both jobs.
+The job declares no `image:` and no `variables.JAVA_VERIFY_IMAGE` of its own, and `.java-verify-defaults` carries no `script`, `before_script`, `rules` or `artifacts` key that could leak into the job through `extends`.
+Checked structurally on the real fragment text; GitLab's own merge algorithm is not re-implemented.

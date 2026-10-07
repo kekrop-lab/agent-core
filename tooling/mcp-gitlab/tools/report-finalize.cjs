@@ -254,7 +254,7 @@ module.exports = {
       mr: {
         type: ['integer', 'null'],
         description:
-          'Optional (Task #702) — the merge request iid. Omit it and it is resolved from the branch the report ' +
+          'Optional — the merge request iid. Omit it and it is resolved from the branch the report ' +
           'records; pass an integer to name one explicitly, or null for a Task that shipped a decision instead of ' +
           'a diff (then "outcome" is required). An explicit value always wins over the derivation.',
       },
@@ -288,7 +288,7 @@ module.exports = {
       followUps: {
         type: 'array',
         description:
-          'Optional (Task #575) — the structured sibling of followUpsText: the tails THIS Task itself ' +
+          'Optional — the structured sibling of followUpsText: the tails THIS Task itself ' +
           'directly produced, as [{iid, shape}] where shape is "task" (a follow-up Task) or "issue" (a new ' +
           'Issue) — never an ordinary child Task, which is already visible through the hierarchy widget. ' +
           'Omit this argument entirely to leave the field genuinely absent on the persisted report (never ' +
@@ -299,7 +299,7 @@ module.exports = {
       fields: {
         type: 'object',
         description:
-          'Optional (Task #702; was required by #344) — the mined-field object (any subset of route/timing/' +
+          'Optional — the mined-field object (any subset of route/timing/' +
           'review/qa/pipelines/code), kept for backward compatibility: omit it. Only the sub-fields ' +
           'tools/lib/report-schema.cjs\'s AUTHORED_SUBFIELDS declares — review.cap/qa.cap/code.tests_added — are ' +
           'honoured, and each only when this project\'s config does not declare it (reworkCap/testsAdded are ' +
@@ -312,7 +312,7 @@ module.exports = {
       outcome: {
         type: ['object', 'null'],
         description:
-          'Optional (#347) — the decision-without-diff outcome: {"value":"no-change"} or ' +
+          'Optional — the decision-without-diff outcome: {"value":"no-change"} or ' +
           '{"value":"absorbed","absorbedBy":<iid>}. Only accepted when THIS call\'s code.commits is exactly 0; ' +
           'refused otherwise. Omitted or null — the ordinary case, code.commits above 0 — means no outcome to ' +
           'record, and persists as null for backward compatibility with every report finalized before this ' +
@@ -322,7 +322,7 @@ module.exports = {
       tokensUnavailable: {
         type: ['string', 'null'],
         description:
-          'REMOVED (Task #540) — #479\'s own caller-supplied escape is gone. report_finalize now resolves an ' +
+          'REMOVED — the caller-supplied escape is gone. report_finalize now resolves an ' +
           'unmeasured dispatches[] entry\'s token split itself (the local dispatch-token-journal, then the local ' +
           'sub-agent transcript directly, then, only if neither has data, a machine-readable reason it writes ' +
           'itself) — the agent supplies nothing here, ever, any more. Declared here ONLY so a call still passing ' +
@@ -332,7 +332,7 @@ module.exports = {
       assertedFields: {
         type: ['object', 'null'],
         description:
-          'Optional (#486) — the ONE escape when mining itself genuinely produced null for route/timing/' +
+          'Optional — the ONE escape when mining itself genuinely produced null for route/timing/' +
           'pipelines/code (never review/qa/mr, each of which already has its own null-is-legitimate rule). ' +
           'Maps a field name to {value, reason}: "value" the caller-asserted replacement (validated against the ' +
           'identical shape mining\'s own output is checked against), "reason" a required non-empty explanation. ' +
@@ -365,9 +365,9 @@ module.exports = {
     // silently dropped.
     if (Object.prototype.hasOwnProperty.call(args, 'tokensUnavailable')) {
       return errorResult(
-        'token-split-unavailable-argument-removed: the "tokensUnavailable" argument is gone (Task #540) — ' +
+        'token-split-unavailable-argument-removed: the "tokensUnavailable" argument is gone — ' +
           'report_finalize now resolves dispatches[]\'s token split itself, in order: the local dispatch-token-' +
-          'journal (Task #539), then the local sub-agent transcript directly, then, only if neither has data, a ' +
+          'journal, then the local sub-agent transcript directly, then, only if neither has data, a ' +
           'machine-readable reason it writes itself (tools/lib/token-split-reason.cjs) — the caller supplies ' +
           'nothing here any more; remove this argument from the call',
       );

@@ -82,6 +82,7 @@
 #
 # Docs facts checked here (docs/mcp):
 #   MCP-WI-16 — label_create refuses structural names and collisions
+#   MCPT-15 - labels_ensure creates every missing mandatory label and touches no existing one
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

@@ -35,7 +35,7 @@ The Reviewer and Runner agent definitions grant no `Write` or `Edit` tool, so "r
 - **kind:** info
 
 `git config user.name/email` set is not denied as an invocation: it is caught only at the next commit-creating command by the repository-local identity leg (TOOL-HOOKS-3). `git remote set-url` and the `remote.<name>.url` set forms are denied (TOOL-HOOKS-5).
-Not covered by any hook: `git branch -D` (the prose says `-d`), forcing `git worktree remove`, a manual `git worktree add` fallback, and switching branches or stashing in a shared working copy, since `worktree-isolation-guard` was withdrawn (TOOL-HOOKS-15).
+Not covered by any hook: `git branch -D` (the prose says `-d`), forcing `git worktree remove`, a manual `git worktree add` fallback, and switching branches or stashing in a shared working copy, since the `worktree-isolation-guard` hook was removed (TOOL-HOOKS-15).
 A role working only on its own Task's branch, and never reaching into another worktree through Read, Write or Edit, is likewise instruction-level discipline.
 
 ### TOOL-AUDIT-7 — Credential and secrets-path discipline is partly mechanism and partly load-bearing prose

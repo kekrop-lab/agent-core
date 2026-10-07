@@ -45,6 +45,8 @@ new_repo() {
   : > "$R/docs/note.md"
   # An existing docs/assets folder: the shipped stack/docs layer names it as a consumer convention.
   mkdir -p "$R/docs/assets" && : > "$R/docs/assets/a.png"
+  # An existing docs/facts.lock: this repository now runs the layer, so the lock exists here too, yet a shipped mention stays a consumer path.
+  : > "$R/docs/facts.lock"
   printf '%s\n' "$R"
 }
 
@@ -182,6 +184,10 @@ run_table() {
   shipped_file "$P-nonmd-sh-docs-existing-fail" core/x.sh '# see docs/note.md for why' "$S" fail "must not reference this repository's docs/"
   shipped_file "$P-nonmd-yml-docs-existing-fail" stack/java/ci/x.yml '# docs/note.md, "The layer seam"' "$S" fail 'stack/java/ci/x.yml:1'
   shipped_file "$P-nonmd-docs-consumer-pass" tooling/x.cjs '// the lock is docs/facts.lock on the consumer side' "$S" pass
+  # the consumer-convention exemption must hold in the non-markdown scan as well, with the files really present
+  shipped_file "$P-nonmd-docs-lock-existing-pass" tooling/x.cjs '// the lock is docs/facts.lock on the consumer side' "$S" pass
+  shipped_file "$P-nonmd-docs-assets-existing-pass" tooling/x.cjs '// assets live in docs/assets/a.png on the consumer side' "$S" pass
+  shipped_file "$P-nonmd-docs-nonexempt-existing-fail" tooling/x.cjs '// see docs/note.md and docs/facts.lock' "$S" fail 'docs/note.md'
   shipped_file "$P-nonmd-docs-allow-pass" tooling/x.cjs '// see docs/note.md <!-- check-references: allow -->' "$S" pass
   shipped_file "$P-nonmd-docs-nested-pass" stack/docs/tooling/x.cjs '// lands in stack/docs/note.md' "$S" pass
   shipped_file "$P-nonmd-own-tier-pass" scripts/x.cjs '// see docs/note.md for why' "$S" pass

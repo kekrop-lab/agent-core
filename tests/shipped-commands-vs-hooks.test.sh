@@ -28,16 +28,6 @@
 #      does — every hook here calls `process.exit(0)` on EITHER verdict, so
 #      the exit code is never the signal) are copied from that same sibling
 #      file's `payload_for()` / `assert_case()` idiom, not reinvented.
-#      **`worktree-isolation-guard.cjs` (#356), also wired on the Bash
-#      matcher, is deliberately NOT in this list** — it never even reaches
-#      its own git-subcommand check without a `transcript_path` naming an
-#      active EXECUTION role (see that hook's own header), a field this
-#      harness's minimal payload never supplies on purpose (a shipped
-#      command file has no real dispatched-role transcript to simulate
-#      here), so adding it to this list would only ever assert "allow",
-#      which is not a check. That hook has its own dedicated oracle instead
-#      (`tests/worktree-isolation-guard.test.sh`), fixture-built exactly for
-#      the fields it actually reads.
 #   4. Fails red on any `deny`, printing the offending command file, which
 #      block (1-indexed), which hook denied it, and that hook's own
 #      `permissionDecisionReason` text.
@@ -84,6 +74,9 @@
 # case (file, block, hook, the fed command, and the hook's own reason text)
 # and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   VEN-SEAM-15 (no shipped bash block is denied by a wired Bash hook)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

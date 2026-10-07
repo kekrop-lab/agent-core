@@ -614,7 +614,7 @@ async function main() {
     r7.isError === true && /token-split-unavailable-argument-removed/.test(r7.content[0].text),
     JSON.stringify(r7),
   );
-  assertTrue('case7-names-replacement', /Task #540/.test(r7.content[0].text) && /Task #539/.test(r7.content[0].text), JSON.stringify(r7));
+  assertTrue('case7-names-replacement', /dispatch-token-journal/.test(r7.content[0].text) && /sub-agent transcript/.test(r7.content[0].text) && /token-split-reason\.cjs/.test(r7.content[0].text), JSON.stringify(r7));
   const t7After = JSON.parse((await reportGet.handler({ taskIid: t7 })).content[0].text).report;
   assertTrue('case7-still-draft', t7After.draft === true, JSON.stringify(t7After));
 

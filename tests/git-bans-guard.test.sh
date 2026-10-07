@@ -5,8 +5,7 @@
 # ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/git-bans-guard.cjs (Task #381) — the PreToolUse
 # Bash hook that denies, UNCONDITIONALLY and for every session (not scoped
-# to a dispatched execution role the way tests/worktree-isolation-guard.test.sh's
-# own subject is): `git remote set-url`; a credential-shaped argument
+# to a dispatched execution role): `git remote set-url`; a credential-shaped argument
 # (`://<user>:<secret>@`) anywhere on a `git` command line; `git push
 # --force`/`-f`/`--force-with-lease`/a force-moving `+<refspec>`; and
 # `--no-verify` (`git commit`'s own `-n` alias included, `git push`
@@ -15,16 +14,14 @@
 # Every case runs the REAL hook script under Node, feeding it a
 # `{"tool_name":"Bash","tool_input":{"command":"..."}}` payload on stdin —
 # built with `JSON.stringify()` itself (never hand-rolled escaping), the
-# same convention `tests/worktree-isolation-guard.test.sh` and
-# `tests/commit-identity-guard.test.sh` already establish for this hook
+# same convention `tests/commit-identity-guard.test.sh` already establishes for this hook
 # family — and asserts the verdict by inspecting stdout: `allow()` writes
 # nothing and exits 0; `deny()` writes a JSON body (with
 # `"permissionDecision":"deny"`) and ALSO exits 0 — the exit code is never
 # the signal here.
 #
 # No scratch git repository or fixture file is needed — unlike
-# worktree-isolation-guard.cjs (needs a real checkout to resolve
-# main-vs-worktree) or commit-identity-guard.cjs (needs a real
+# commit-identity-guard.cjs (needs a real
 # .claude/project_params.md §7 table and, for its WIDENED leg, a real
 # `git config --local`), this hook is a pure command-string parser: it
 # never touches the filesystem or spawns `git` itself. `cwd`/`transcript_path`

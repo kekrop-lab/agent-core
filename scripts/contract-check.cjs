@@ -5342,24 +5342,6 @@ const NOT_COVERED = [
       ' now warns about generally.',
   },
   {
-    // Task #552 (Issue #537's closing pass) — the token-split averaging
-    // backfill's own shared corpus/averaging module, new under
-    // tooling/mcp-gitlab/tools/lib/ (its two root-level tooling/*.cjs
-    // callers, apply-token-split-averages.cjs/apply-legacy-scalar-token-
-    // split.cjs, are outside this checker's own scanned tree, but this
-    // shared lib file lives inside it).
-    file: 'tests/mcp-gitlab-token-split-average-corpus.test.sh',
-    endpoints:
-      'GET .../issues (list, issue_type=task&state=all, paginated) — tools/lib/token-split-average-corpus.cjs' +
-      '\'s own scanProjectForCorpus, reading only each returned issue\'s own `.iid` (to iterate ' +
-      'every Task and locate its report note via the already-covered rest-note/listNotes path) — REST ' +
-      'shape only, no new vocabulary beyond rest-issue above, the identical reasoning legacy.test.sh\'s own ' +
-      'entry above already gives for the same list endpoint. This file\'s own table-driven test exercises ' +
-      'the pure corpus-building/averaging/ratio-split arithmetic only (groupKey, computeGroupAverages, ' +
-      'splitKnownTotalByRatios, ...) — never this network call — so no live shape comparison exists for it ' +
-      'here either.',
-  },
-  {
     file: 'tests/mcp-gitlab-work-items.test.sh',
     endpoints:
       'GraphQL workItemCreate(...) and workItemUpdate(...) mutations; POST .../issues/:iid/links; PUT .../issues/:iid ' +

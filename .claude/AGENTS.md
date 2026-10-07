@@ -25,8 +25,10 @@ recursive by construction, and deliberately so:
   git-ignored `agent_config.md`, stay per-project; they are never vendored, even though "the project"
   and "the vendoring source" happen to be the same repository here.
 
-`stack/<name>/` layers (`stack/java/`, and the opt-in `stack/modules/`) are NOT selected for this
-repo's own `.claude/` — this is a markdown + bash project with no modules, no layer applies.
+Exactly one `stack/<name>/` layer is selected for this repo's own `.claude/`: **`stack/docs`** (the
+doc-first layer; `.claude/instructions.yml` lists it, `.claude/docs-facts.json` configures it, and `docs/`
+holds only governed fact files). `stack/java/` and the opt-in `stack/modules/` are NOT selected — this is
+a markdown + bash project with no Java source and no modules.
 
 ## Document Map & Rule Routing
 
@@ -143,6 +145,12 @@ repo's own `.claude/` — this is a markdown + bash project with no modules, no 
   no execution oracle to verify against. Its `project_patterns.md` says so explicitly, because the
   `qa/SKILL.md#start` fail-stop HALTs a role on a missing or empty `project_patterns.md`: an
   explicit stub is the only way to record "not used here" without blocking the role.
+* **The `stack/docs` layer is on, so the fact files under `docs/` are the Tech-Writer's alone.** Only the Tech-Writer edits a
+  fact file under `docs/`; every other role never edits one and looks facts up
+  with `docs-facts.cjs toc` / `find` / `show` (the vendored path `.claude/stack/docs/tooling/docs-facts.cjs`).
+  `docs/facts.lock` is not a fact file but script-owned: written only by `docs-facts.cjs init` / `accept`,
+  never by hand; the Coder runs `accept <ID>` for the test references its own tests add.
+  The route by Task kind is recorded in `.claude/workflow_overrides.md#dispatch-override`.
 
 <!-- id: module-lifecycle -->
 **4. Module lifecycle — an opt-in layer this repository does not select**

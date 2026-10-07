@@ -78,6 +78,10 @@
 # case (name, what was fed, and what the oracle actually found) and exits
 # non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   TLS-15 (new layers are discovered and reported)
+#   VEN-SYNC-10 (adoption links, never the note text)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

@@ -76,7 +76,7 @@ module.exports = {
     'DISTINCT tool from report_correct_mined_fields, deliberately: those are mined COMPUTATIONS over ' +
     'immutable tracker history, these three are AUTHORED facts the Architect records at close time, a ' +
     'different kind of fact correctable for a different reason (a sentence can be rewritten, a list ' +
-    're-listed, neither "recomputed"). "followUps" (Task #575) is the structured sibling of ' +
+    're-listed, neither "recomputed"). "followUps" is the structured sibling of ' +
     '"followUpsText" — which tails this Task itself directly produced, as [{iid, shape}] — joining this ' +
     'same tool rather than a dedicated one because it is exactly as authored as its prose sibling; the ' +
     'server never checks the two agree with each other. Never a silent overwrite: every call appends one ' +

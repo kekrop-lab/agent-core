@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core identity provisioning — the symmetric counterpart of
 # provision-tracker.sh: instead of the label taxonomy, this creates the
@@ -184,6 +184,20 @@ done
 [ -n "$PROJECT" ] || { echo "ERROR: --project is required" >&2; exit 1; }
 [ -n "$HOST" ]    || { echo "ERROR: --host is required" >&2; exit 1; }
 
+# --token-ttl-days feeds shell arithmetic in expiry_date(), where an unvalidated string would be
+# evaluated as an expression (command execution included), a bare word as a variable (-> 0) and a
+# leading-zero value as octal (fact VEN-PROV-9). Digits only, checked before anything is minted.
+case "$TOKEN_TTL_DAYS" in
+  ''|*[!0-9]*)
+    echo "ERROR: --token-ttl-days must be a non-negative integer (got '$TOKEN_TTL_DAYS')" >&2; exit 1 ;;
+esac
+# Strip leading zeros so "08" is decimal 8, not an invalid octal literal; keep one digit for "0".
+while [ "${#TOKEN_TTL_DAYS}" -gt 1 ] && [ "${TOKEN_TTL_DAYS#0}" != "$TOKEN_TTL_DAYS" ]; do
+  TOKEN_TTL_DAYS="${TOKEN_TTL_DAYS#0}"
+done
+# 10+ digits would risk overflowing 64-bit arithmetic into a bogus date.
+[ "${#TOKEN_TTL_DAYS}" -le 9 ] || { echo "ERROR: --token-ttl-days is too large (at most 9 digits)" >&2; exit 1; }
+
 # --repo-root is resolved to an ABSOLUTE path immediately, once, so it is
 # unambiguous for the rest of this script regardless of what it was given as
 # (relative, absolute, or the untouched "." default) and regardless of any
@@ -289,7 +303,10 @@ ARCH_EMAIL=""
 ARCH_PAT=""
 if [ -n "$ARCH_ANCHOR" ]; then
   ARCH_WINDOW="$(printf '%s\n' "$SECTION_7" | sed -n "${ARCH_ANCHOR},$((ARCH_ANCHOR + 1))p" | tr '\n' ' ')"
-  ARCH_TOKENS="$(printf '%s\n' "$ARCH_WINDOW" | grep -o '`[^`]*`' | sed 's/^`//; s/`$//')"
+  # `|| true`: a window with no backtick span makes grep exit 1, which aborted silently under
+  # set -e/pipefail (VEN-PROV-10). Empty tokens fall into the `*.pat` backstop below and the
+  # WARNING after it: the Architect identity is skipped, never a hard failure.
+  ARCH_TOKENS="$(printf '%s\n' "$ARCH_WINDOW" | grep -o '`[^`]*`' | sed 's/^`//; s/`$//' || true)"
   ARCH_USER="$(printf '%s\n' "$ARCH_TOKENS" | tail -3 | sed -n '1p')"
   ARCH_EMAIL="$(printf '%s\n' "$ARCH_TOKENS" | tail -3 | sed -n '2p')"
   ARCH_PAT="$(printf '%s\n' "$ARCH_TOKENS" | tail -3 | sed -n '3p')"
@@ -308,12 +325,25 @@ if [ -z "$ARCH_USER" ]; then
 fi
 
 # --- expiry -------------------------------------------------------------
+# Portable across GNU, BSD and BusyBox `date` (fact VEN-PROV-9): the only `date` feature used is
+# `+%s`, which all three support. GNU `-d "+N days"` and BSD `-v+Nd` are mutually unsupported and
+# BusyBox has neither (#789), so the day arithmetic is done in plain shell: epoch seconds -> days
+# since 1970-01-01, add the TTL, convert back to a civil date (Hinnant's civil_from_days).
 expiry_date() {
-  if date -u -d "+${TOKEN_TTL_DAYS} days" +%Y-%m-%d >/dev/null 2>&1; then
-    date -u -d "+${TOKEN_TTL_DAYS} days" +%Y-%m-%d
-  else
-    date -u -v"+${TOKEN_TTL_DAYS}d" +%Y-%m-%d
-  fi
+  local now days z era doe yoe y doy mp d m
+  now="$(date -u +%s)"
+  days=$(( now / 86400 + TOKEN_TTL_DAYS ))
+  z=$(( days + 719468 ))
+  era=$(( z / 146097 ))
+  doe=$(( z - era * 146097 ))
+  yoe=$(( (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365 ))
+  y=$(( yoe + era * 400 ))
+  doy=$(( doe - (365 * yoe + yoe / 4 - yoe / 100) ))
+  mp=$(( (5 * doy + 2) / 153 ))
+  d=$(( doy - (153 * mp + 2) / 5 + 1 ))
+  if [ "$mp" -lt 10 ]; then m=$(( mp + 3 )); else m=$(( mp - 9 )); fi
+  if [ "$m" -le 2 ]; then y=$(( y + 1 )); fi
+  printf '%04d-%02d-%02d\n' "$y" "$m" "$d"
 }
 
 # --- the manual recipe (no admin available, or none proven) ----------------
@@ -379,7 +409,9 @@ case "$USER_HTTP_CODE" in
     exit 1
     ;;
 esac
-IS_ADMIN="$(grep -o '"is_admin":[a-z]*' "$RESP_FILE" | head -1 | sed 's/.*://')"
+# GitLab omits `is_admin` for a non-admin caller, so a missing field is the designed non-admin outcome
+# (manual recipe below), not a failure; without `|| true` grep's exit 1 aborted silently (VEN-PROV-10).
+IS_ADMIN="$(grep -o '"is_admin":[a-z]*' "$RESP_FILE" | head -1 | sed 's/.*://' || true)"
 if [ "$IS_ADMIN" != "true" ]; then
   echo "-- GITLAB_ADMIN_TOKEN authenticates, but is not an instance-administrator token."
   print_manual_recipe
@@ -442,7 +474,10 @@ provision_identity() {
     FAILED=$((FAILED + 1))
     return
   fi
-  user_id="$(grep -o '"id":[0-9]*' "$RESP_FILE" | head -1 | sed 's/[^0-9]*//')"
+  # An empty lookup (`[]`, user absent) makes grep exit 1, which aborted the script silently under
+  # set -e/pipefail (#786). `|| true` is scoped to this one extraction; a real lookup failure is
+  # already caught by the HTTP-status check above.
+  user_id="$(grep -o '"id":[0-9]*' "$RESP_FILE" | head -1 | sed 's/[^0-9]*//' || true)"
 
   if [ -z "$user_id" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -457,7 +492,15 @@ provision_identity() {
         --data-urlencode "reset_password=false" \
         "$API/users")"
       if [ "$http_code" = "201" ]; then
-        user_id="$(grep -o '"id":[0-9]*' "$RESP_FILE" | head -1 | sed 's/[^0-9]*//')"
+        # A 201 without an id is a real failure: name it and stop (VEN-PROV-10). `|| true` only keeps
+        # grep's exit 1 from aborting silently under set -e/pipefail; the empty check below is the guard.
+        user_id="$(grep -o '"id":[0-9]*' "$RESP_FILE" | head -1 | sed 's/[^0-9]*//' || true)"
+        if [ -z "$user_id" ]; then
+          echo "ERROR  : POST /users returned 201 for '$username' but the response carried no readable 'id' field (missing user id)" >&2
+          cat "$RESP_FILE" >&2
+          FAILED=$((FAILED + 1))
+          return
+        fi
         echo "created: user $username (id $user_id)"
         CREATED_USERS=$((CREATED_USERS + 1))
       else
@@ -535,7 +578,7 @@ provision_identity() {
     FAILED=$((FAILED + 1))
     return
   fi
-  token_value="$(grep -o '"token":"[^"]*"' "$RESP_FILE" | head -1 | sed 's/^"token":"//; s/"$//')"
+  token_value="$(grep -o '"token":"[^"]*"' "$RESP_FILE" | head -1 | sed 's/^"token":"//; s/"$//' || true)"
   if [ -z "$token_value" ]; then
     echo "ERROR  : token minted for '$username' but the response carried no readable 'token' field" >&2
     FAILED=$((FAILED + 1))

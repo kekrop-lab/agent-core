@@ -27,9 +27,8 @@
 # THE FIX PROVEN HERE: both steps now mark a window `excluded: true`
 # whenever `tools/lib/window-usability.cjs`'s own shared `isUsableWindow`
 # says it is not usable (started/ended both present, and not a GUESSED
-# bound) — the SAME predicate `backfill-dispatch-tokens.cjs`/
-# `apply-measured-token-splits.cjs` already share, reused rather than a
-# third local `ended !== null` copy. An excluded window still fully
+# bound) — the shared predicate, reused rather than a
+# second local `ended !== null` copy. An excluded window still fully
 # participates in the partition walk as a BOUNDARY (so a still-running
 # round's own real-time messages can never bleed backward into an earlier,
 # already-closed round's own count either) — it is simply never a

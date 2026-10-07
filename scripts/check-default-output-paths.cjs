@@ -11,7 +11,7 @@
  * covers a commit made through this harness. #531/#532/#533 each swept this
  * class by hand instead, task by task, and each pass found instances the
  * previous one had not named (#533's own sweep found six default-log flags
- * in report-schema-normalize.cjs where its own Task text named one). A CI
+ * in one script where its own Task text named one). A CI
  * check has neither limitation: it fires on every MR pipeline regardless of
  * how the commit was made, and it re-enumerates the whole tree fresh on
  * every run rather than trusting a name list typed by a prior sweep. See
@@ -801,23 +801,6 @@ function analyzeFile(repoRoot, relPath) {
  * ---------------------------------------------------------------------- */
 
 const KNOWN_EXEMPTIONS = [
-  {
-    file: 'tooling/report-schema-normalize.cjs',
-    constant: 'DEFAULT_BASELINE_FILE',
-    reason:
-      'Checked-in acceptance data for --check, refreshed only via an explicit --dump-baseline <path> — never a scratch dump (Task #534).',
-  },
-  {
-    file: 'tooling/inventory-report-gaps.cjs',
-    constant: 'DEFAULT_OUT_FILE',
-    reason:
-      'Committed artifact of the one-off repair runs (Task #581), refreshed in place by design (Task #534).',
-  },
-  {
-    file: 'tooling/inventory-report-gaps.cjs',
-    constant: 'DEFAULT_GROUP_OUT_FILE',
-    reason: 'Same committed-artifact contract as DEFAULT_OUT_FILE above, for the --group sweep (Task #534).',
-  },
   {
     file: 'tooling/mcp-gitlab/log-paths.cjs',
     constant: 'DEFAULT_LOG_DIR',

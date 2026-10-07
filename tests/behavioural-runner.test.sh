@@ -18,6 +18,10 @@
 # Usage: sh tests/behavioural-runner.test.sh
 # Exit: 0 and one OK line on a clean run; a failing case is listed by label
 # and the exit is non-zero.
+#
+# Docs facts (docs/ci) checked here:
+#   CI-LIB-1 - runner lib modules scenario, fixture, session and transcript (cases in tests/lib/behavioural-runner-cases.cjs)
+#   CI-LIB-2 - agents-dir and report: agent definition choice and PASS/FAIL/ERROR verdicts
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333) — see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

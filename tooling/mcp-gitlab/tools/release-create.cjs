@@ -90,7 +90,7 @@ module.exports = {
     'refuse-on-collision rule. After the write, a separate GET .../repository/tags/<tag> confirms the tag ' +
     'object itself is genuinely annotated (non-empty "message"); a lightweight tag at this point is a ' +
     'refused result naming that the tag exists lightweight while the Release object was created. ' +
-    '"attachToExistingTag" (#562) is a SEPARATE REPAIR MODE, default false/absent (ordinary behaviour above ' +
+    '"attachToExistingTag" is a SEPARATE REPAIR MODE, default false/absent (ordinary behaviour above ' +
     'is unchanged): set true only to attach a Release to a tag an out-of-band tag_create already minted. In ' +
     'this mode the tag is REQUIRED to already exist (refused if not — never an alternative create path), ' +
     '"ref"/"tagMessage" are refused if given at all (neither can apply to a pre-existing tag), a pre-existing ' +
@@ -123,7 +123,7 @@ module.exports = {
       attachToExistingTag: {
         type: 'boolean',
         description:
-          '#562 repair mode, default false. true: attach a Release to a tag that already exists (refused if ' +
+          'Repair mode, default false. true: attach a Release to a tag that already exists (refused if ' +
           'it does not) — "ref"/"tagMessage" become invalid inputs in this mode and are refused if given; a ' +
           'pre-existing lightweight tag is reported, not refused; the success result carries an explicit ' +
           'warning that the tag pipeline already ran without a Release to read.',

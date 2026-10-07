@@ -203,7 +203,7 @@ const LOGGED_WINDOWS_SCHEMA = {
     additionalProperties: false,
   },
   description:
-    'Optional (agent-core Task #610) — the dispatches[] seq(s), with the exact seconds billed, that the ' +
+    'Optional — the dispatches[] seq(s), with the exact seconds billed, that the ' +
     'just-signalling role reported logging ITSELF, in its own handoff_signal result ("spentTime.loggedWindows"). ' +
     'Pass that array straight through, unmodified — never re-derived, never guessed. Marks each named seq\'s ' +
     '"timeLogged" on the report note, which only the Architect can write (it owns that note, unlike the role ' +
@@ -228,7 +228,7 @@ const FAILED_WINDOWS_SCHEMA = {
     additionalProperties: false,
   },
   description:
-    'Optional (agent-core Task #610 rework round 3) — the dispatches[] seq(s) the just-signalling role reported ' +
+    'Optional — the dispatches[] seq(s) the just-signalling role reported ' +
     'ATTEMPTING to bill but failing, in its own handoff_signal result ("spentTime.failedWindows"). Pass that ' +
     'array straight through, unmodified. Marks each named seq\'s "timeLogAttemptFailed" on the report note — ' +
     'never "timeLogged", since nothing was actually billed — so close-time-backfill.cjs\'s own ' +

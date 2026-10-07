@@ -95,12 +95,12 @@ There is no escape-hatch marker; a deliberate non-isolated spawn means temporari
 `alive`: some launch has a live child and no exit line (evidence from any launch counts, since the log is shared by every session). `unknown`: no launch line could be read (never a refusal). `dead`: launches are logged and none has a live child, the only refusing verdict.
 Every error direction lands on `alive` or `unknown` (a missed outage, never a false refusal); `MCP_GITLAB_LOG_DIR` counts only as seen in the hook's own process environment.
 
-### TOOL-HOOKS-15 — worktree-isolation-guard is withdrawn and unconditionally allows, because no predicate separates a dispatched role from the interactive session
+### TOOL-HOOKS-15 — The worktree-isolation-guard hook was removed, because no predicate separates a dispatched role from the interactive session
 - **kind:** info
 
 It once denied a dispatched role's `checkout`/`switch`/`stash`/`reset`/`branch -f` against the shared checkout while exempting the Architect. Every candidate signal failed by measurement: the transcript banner (resolves to the orchestrating Architect), `CLAUDE_CODE_CHILD_SESSION` (set in the interactive session too), `CLAUDE_CODE_SESSION_ID` (identical in both) and `transcript_path`.
 Denying whenever any linked worktree exists was rejected: it would block the Architect's recovery exactly when it is needed.
-The file stays in place and wired with a single unconditional `allow()`, to avoid re-threading `settings.json`, the CI wiring check and its test for a hook that denies nothing.
+The hook was first reduced to an unconditional `allow()`, then deleted with its test, CI job and wiring; a re-sync removes a consumer's stale entry (TOOL-HOOKRT-8).
 
 ### TOOL-HOOKS-16 — The advisory and journaling hooks never block a tool call
 - **kind:** info
@@ -113,3 +113,48 @@ The file stays in place and wired with a single unconditional `allow()`, to avoi
 - **kind:** info
 
 `command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation) and `active-role.cjs` (best-effort acting-role resolution used only to make a remedy text more specific) are required by the guards and wired nowhere.
+
+### TOOL-HOOKS-18 — `parked-tasks.cjs` sorts open parked Tasks into three headed buckets and makes only read requests
+- **kind:** req
+
+Each Task at `status::awaiting-answer` goes under `ANSWERED (handoff::answered) — act on these first`; under `ANSWERED, handoff::answered MISSING`, when it lacks that label and its newest non-system comment is from a non-agent author or is a `kekrop-task-park/1` answer; or under `WAITING on the user`. The recovery text for the missing label names the tracker web UI and says never to repeat `park_answer`.
+A system note newer than the question is not a user comment. With only waiting Tasks there is no act-first heading, and with nothing parked the hook prints nothing and exits 0. It sends only GET requests with the PAT header, and a Task already carrying `handoff::answered` triggers no notes request.
+
+### TOOL-HOOKS-19 — `parked-tasks.cjs` fails open with one line and is silent for a project without an architect server
+- **kind:** req
+
+On HTTP 401, a refused connection, a server that hangs past the overall deadline (the output names the deadline, for example `1500 ms`), a missing PAT file or an unreadable agent-identity config, the hook prints exactly one line starting `Parked-Tasks check did not run: ` and exits 0, so the session is never blocked, and the token appears in neither stdout nor stderr.
+A project that declares no `mcp-gitlab-architect` server has no tracker channel to ask: the hook is silent, which is not a failure.
+
+### TOOL-HOOKS-20 — `version-check.cjs` warns when the pin is behind the latest tag and caches every successful live lookup
+- **kind:** req
+
+On a live success with the pinned tag behind, the hook prints `WARN agent-core: pinned <pin>, latest <latest>` with no cache marker; with the pin current it stays silent. Either way it writes `.claude/version-check-cache.json` with `source`, `latest` and a `checkedAt` timestamp, and it exits 0.
+
+### TOOL-HOOKS-21 — `version-check.cjs` answers from a same-source cache when the live lookup fails or times out, and stays silent without one
+- **kind:** req
+
+When `git ls-remote` fails or times out and the cache is for the same source, the warning is served from it marked `(cached, checked <date>)`. A timeout keeps the hook near its lookup budget (about 1 s under a 1000 ms override against a 5 s hang), never the full hang.
+With no cache, a cache that is not valid JSON, or a cache recorded for another source, the hook prints nothing. It exits 0 in every case.
+
+### TOOL-HOOKS-22 — `version-check.cjs` refreshes the cache in the background after a failed live lookup and survives a failed cache write
+- **kind:** req
+
+When the live lookup fails, a background retry writes the fresh `latest` into the cache for the next session, while the hook's own run still exits 0.
+The cache is written to a temporary file and renamed. If the rename fails (forced by a directory at the cache path), the hook still exits 0, leaves that directory untouched, and leaves no `.version-check-cache.json.*.tmp` file behind.
+
+### TOOL-HOOKS-23 — `subagent-token-journal.cjs` appends one journal line per finished dispatch with the numbers `mine-dispatch-tokens.cjs` computes
+- **kind:** req
+
+For a well-formed `SubagentStop` payload the hook appends exactly one line, schema `dispatch-token-journal/1`, with the five token numbers, `started`, `ended` and the `agent_transcript_path` as provenance; the numbers equal those of `mine-dispatch-tokens.cjs --agent-id` over the same transcript. A `description` of the form `<role> · #<iid> · <title>` supplies `task`, `role` and `kind`; a payload with no string `description` still journals, with those three null.
+The hook prints nothing on stdout.
+
+### TOOL-HOOKS-24 — `subagent-token-journal.cjs` never fails a dispatch
+- **kind:** req
+
+Whatever the payload or the disk, the hook exits 0 and writes nothing to stderr: malformed stdin, no `agent_transcript_path`, a transcript file that no longer exists (no journal file is created), a transcript with a truncated line in the middle (one line is still journaled from the readable lines) and a journal path blocked by a directory.
+
+### TOOL-HOOKS-25 — A resumed agent's second stop journals only that round's own usage
+- **kind:** req
+
+For two `SubagentStop` payloads with the same `agent_id` over a transcript that grew in between, the second journal line carries the delta against the first line's numbers, not the cumulative transcript total, and its `started` equals the first line's `ended`. The earlier line is found by `agent_id`.

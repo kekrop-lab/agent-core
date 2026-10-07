@@ -17,6 +17,9 @@
 # Needs: node (present in the agent-core-ci image); no git history needed, no network, no token.
 # Usage: sh tests/docs-facts-impact-hook.test.sh
 # Exit: 0 and a single OK line on a clean run; every failed case is listed and the exit is non-zero.
+#
+# Docs facts (docs/vendoring) checked here:
+#   VEN-STK-2 - docs-facts-impact.cjs hands a docs edit's stale facts back to the agent
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

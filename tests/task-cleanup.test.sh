@@ -15,6 +15,9 @@
 # Usage: sh tests/task-cleanup.test.sh
 # Exit: 0 and a single OK line on a clean run; every failed case is listed
 # and the exit is non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-16 - task-cleanup.sh removes a merged Task's worktrees and branches once, at close
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 

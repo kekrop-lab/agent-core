@@ -1,7 +1,7 @@
 {
   "id": "coder-warnings-stop-no-commit",
   "description": "When the project's lint gate reports a warning the change cannot clear, the Coder stops and asks: no commit, no handoff::done, no silent fix or suppression.",
-  "model": "haiku",
+  "model": "sonnet",
   "holds": "text",
   "maxBudgetUsd": 1.5,
   "timeoutSeconds": 900,

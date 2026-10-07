@@ -1,0 +1,123 @@
+### TLS-1 — `tooling/apply.sh` refuses a bad layer set, checks the staged tree and reports notes and restarts beyond the branch-and-commit contract
+- **kind:** req
+- **depends:** VEN-SYNC-2, VEN-SYNC-3
+
+Classified vendoring-engine, called only from a trampoline with `--target`, `--tag`, `--layers` or `AGENT_CORE_LAYERS`, `--source`, `--source-url`. Branch, clean tree, delegation and the no-push rule are VEN-SYNC-2 and VEN-SYNC-3.
+It refuses, before any write, a layer set that is malformed (charset, empty entries, glob characters) or names a layer the tag does not ship. It runs the drift guard on the staged tree, so a new vendored file does not fail it. After the commit it prints the adoption notes of the version range between `ADOPTION_NOTES_BEGIN_MARKER` and `ADOPTION_NOTES_END_MARKER` (nothing on a first vendor or an unchanged pin); a note containing a marker line is replaced by an OMITTED placeholder, detail on stderr.
+When the commit changed a loaded MCP server, hook, `settings.json` or `.mcp.json` file it prints a restart notice between `RESTART_NOTICE_BEGIN_MARKER` and `RESTART_NOTICE_END_MARKER`. An up-to-date target exits silently.
+
+### TLS-2 — `tooling/deep-equal.cjs` is the by-value JSON comparison library of the settings and `.mcp.json` merge steps
+- **kind:** info
+
+Classified vendoring-engine, never run on its own. `bootstrap.sh`'s `wire_settings_json` and `wire_mcp_json` require the copy it vendored earlier in the same run to decide whether a merge changed anything, comparing the merged object with the file's original parsed value (order-independent, plain JSON only), so a hand-formatted but equivalent file survives a re-run untouched. A failed `require` is a defect of the vendoring and fails loudly, never a soft skip.
+
+### TLS-3 — `tooling/check-hooks-wired.cjs` proves that every hook path in `.claude/settings.json` exists and every hook file is reachable from it
+- **kind:** req
+
+CI job `check-hooks-wired` (and the `revendor-rehearsal` job on the vendored copy); run from the repository root. It JSON-parses `.claude/settings.json`, collects every `command` string anywhere in it, and reads the `.claude/tooling/hooks/` (vendored) and bare `tooling/hooks/` (source) anchors. Options `--hooks-dir`, `--source-hooks-dir`.
+Findings, exit 1: `missing_on_disk` (a referenced hook file does not exist) and `orphan_on_disk` (a file on disk that no command reaches, directly or through a same-directory `require`). When any command uses the source anchor, the source tree is the one checked in both directions and the vendored tree is not orphan-checked. A malformed settings file is a hard error. Exit 0 and an `OK` line otherwise.
+
+### TLS-4 — `tooling/check-shared-checkout.sh` reports whether the shared main checkout is on the default branch and clean
+- **kind:** req
+
+Agent-facing, run by the Architect at the round loop's critical section; read-only, never CI. `sh tooling/check-shared-checkout.sh <default-branch> [<checkout-path>]`. A registered linked worktree shown as an untracked entry is not dirt (matched exactly against `git worktree list`, never by path prefix); any other untracked or modified path is.
+Exit 0 and one `OK:` line, or exit 1 and one `ERROR:` line naming the first failing check, in the order: not a git checkout, detached HEAD, on a branch other than the default, dirty tree. A wrong argument count prints the usage and exits 1.
+
+### TLS-5 — `tooling/check-status-transitions.cjs` audits a Task's label events against the status graph
+- **kind:** req
+
+Agent-facing, run by the Architect by hand, wired into no CI job; read-only and offline. `node tooling/check-status-transitions.cjs [file]` reads a `resource_label_events` JSON array from the file or stdin and holds the `ALLOWED_TRANSITIONS` table that `policy.cjs` binds to.
+Findings, one TAB-separated `FOUND:` line each in event order, exit 1: `illegal_transition` (a status added from a stage the table does not allow; a resume from the park is checked against the stage parked from, and an unknown parked-from stage is never a violation), `overlap` (two or more `status::*` labels at once), `handoff_without_advance` (`handoff::done` or `handoff::answered` removed with no status event in the same action). No findings: one `OK:` line, exit 0.
+
+### TLS-6 — `tooling/dispatch-token-journal.cjs` builds, appends and reads the local dispatch-token journal
+- **kind:** info
+
+Classified agent-facing library, no CLI. Used by the `SubagentStop` hook `subagent-token-journal.cjs` (writes one line per finished dispatch) and by `report_finalize` (reads it before falling back to the transcript). Exports `journalPathForTranscript` (a journal beside the project's sessions, derived from the transcript path three directories up, never from `cwd`), `parseDispatchLabel`, `mineTranscriptUsage`, `deriveRoundUsage`, `buildJournalEntry`, `appendJournalLine` and `readJournalEntries`.
+Each line carries the five measured token numbers themselves, not only the transcript path, because Claude Code prunes transcripts after about 30 days. It is the only place a journal line is built or parsed.
+
+### TLS-7 — `tooling/git-credential-agent.sh` answers git's credential protocol from a role's PAT file
+- **kind:** req
+
+Agent-facing, invoked by git itself as `credential.helper` in the documented push recipe (printed by the push guard's refusal), never by CI. Arguments `<expected-host> <pat-file> <get|store|erase>`; input is git's `key=value` lines on stdin. Only `get` is answered, for exactly the expected host, with the file's token (CR and LF stripped) on stdout; the token is never an argument.
+Exit 1 with one `ERROR:` line on stderr for `store`/`erase`, an unknown operation, a wrong argument count, a host other than the expected one, a missing or empty PAT file. No diagnostic prints the token and nothing is written anywhere.
+
+### TLS-8 — `tooling/merge-gate-legs.sh` reports which merge-gate legs the host enforces and which rest on discipline
+- **kind:** req
+
+Agent-facing, the Architect's release-checklist re-check; read-only (GET only), not wired into CI. `sh tooling/merge-gate-legs.sh --host <url> --project <path> [--branch] [--role-level] [--accept-discipline ...]`; the token is `GITLAB_TOKEN` or, when unset and the host matches `origin`, an `architect.pat`/`agent.pat` file.
+It prints one block per leg (pipeline gate, discussion gate, default-branch protection against `--role-level`, default 30, remove-source-branch), each ENFORCED or DISCIPLINE-ONLY with the manual step to take instead. Exit 0 when every leg is ENFORCED or every discipline-only leg is named in `--accept-discipline`; exit 1 otherwise and on a transport error (an `ERROR` line on stderr, no leg report).
+
+### TLS-9 — `tooling/milestone-reconcile-adoption.sh` compares the release's adoption-notes file with the adoption answers recorded on the milestone's closed Tasks
+- **kind:** req
+
+Agent-facing, the Architect's release-checklist step; GET and GraphQL reads only, not wired into CI. `GITLAB_TOKEN=<pat> milestone-reconcile-adoption.sh --host <url> --project <path> --milestone <vX.Y.Z> [--repo <path>] [--adoption-dir <dir>]`.
+Each closed Task is classed by `milestone-reconcile-adoption-outcome.cjs` as `requires-entry`, `no-entry-needed` or `missing`; the file `adoption/<milestone>.md` is read as a set of iids taken from its `## #NNN` headings. Exit 1 when any Task is `missing` or any `requires-entry` iid has no heading, and on any precondition, request or parse failure; a stale extra heading is reported without failing. Otherwise exit 0.
+
+### TLS-10 — `tooling/milestone-reconcile-adoption-outcome.cjs` classifies one Task's adoption-entry answer
+- **kind:** req
+
+Classified agent-facing, the pure-logic sibling of `milestone-reconcile-adoption.sh`, invoked only from it and never run against GitLab on its own. From a Task's finalized report it returns `requires-entry` (a drafted entry), `no-entry-needed` (a leading "no adoption entry" sentinel, case-insensitive, with a qualified negative narrowed so it is not read as a plain no) or `missing` (no finalized report, a draft report, or no `adoptionEntryText`).
+
+### TLS-11 — `tooling/mine-severity.cjs` buckets MR review threads by their leading severity tag
+- **kind:** req
+
+Agent-facing, the report mining's mechanical matcher, wired into no CI job; also required as a library (`classify()`) by `report_finalize`'s mining. `--classify [file]` reads one thread body and prints one word: `blocker`, `critical`, `major`, `minor` or `none`. Without it, a discussions JSON (GitLab's raw array or the `mr_thread_list` shape, auto-detected) from a file or stdin gives one TAB-separated record per thread (id, first note's time, author, bucket), or with `--counts` the `by_severity` object.
+Only a tag at the start of the body counts (`[Severity: X]` or `[X]`, optionally after `[bug]`, any case, inside `**`); untagged threads are `none`. Anything that is neither an array nor an object with `threads`, or invalid JSON, is rejected.
+
+### TLS-12 — `tooling/pipeline-wait.sh` blocks until one pipeline is terminal and reports it through its exit code
+- **kind:** req
+
+Agent-facing; launched by the Architect as a background process so that its exit wakes the session; read-only, not CI. `sh tooling/pipeline-wait.sh --host <url> --project <path-or-id> (--pipeline-id <id> | --mr-iid <iid>) [--timeout 900] [--poll-interval 20]`; token as `merge-gate-legs.sh`. One summary line at exit.
+Exit 0 success; 1 failed, canceled or skipped; 2 timeout; 3 usage error; 4 transport or API error (no credential, MR without a head pipeline, unexpected HTTP status); 5 resting in `manual` or `blocked`, naming the waiting jobs when readable. For an MR about to be merged use `mr_merge`, not this script.
+
+### TLS-13 — `tooling/post-mr-note.sh` posts an MR note from a file and verifies the stored body byte for byte
+- **kind:** req
+
+Classified human-only, the documented recipe for a human; agent roles use `mr_thread_create` and `mr_thread_reply`. `GITLAB_TOKEN=<pat> post-mr-note.sh --host <url> --project <path> --mr-iid <iid> --body-file <path> [--new-path <p> --new-line <n>] [--verify-existing <note-id>] [--discussion-id <id>]`.
+The body comes from a UTF-8 file with no NUL byte (rejected up front), is normalised to LF, is sent as a binary JSON file, and after the 201 the note is re-fetched and compared, allowing only GitLab's two known changes (trailing newlines and CR stripped). An anchored post must come back as a diff note. Exit 1 with `ERROR` on a rejected body, a failed request or a mismatch.
+
+### TLS-14 — `tooling/rule-registry.cjs` declares the rule ids the rule-hit journal can see and classes each as protective or procedural
+- **kind:** req
+
+Classified agent-facing data module, no CLI; read by `rule-hit-report.cjs` and by the test oracle. Ids are `<hook file>:<leg>` (or the hint row id for `after-command-hints`) and `<tool>:<rule>` for the merge-gate and round-gate refusals worth watching. Each entry carries `kind` and a `class` declared explicitly, `protective` (secrets, identity, destructive git, cross-project boundary, vendored writes) or `procedural`, never defaulted.
+It only decides what the report can call "never hit": a tool rule missing here is still journaled when it fires. `tests/rule-hit-journal.test.sh` fails a hook id that is used and unlisted, listed and unused, or without exactly one class.
+
+### TLS-15 — `tooling/sync-instructions.sh` resolves its credential, reports new layers and stops before the push in dry-run, beyond the sync-button contract
+- **kind:** req
+- **depends:** VEN-SYNC-7, VEN-SYNC-8, VEN-SYNC-9, VEN-SYNC-10
+
+Classified hybrid: the manual CI job `sync-instructions` and `/sync-instructions` run the same script. Tag, layer set, up-to-date exit, one bump MR and the adoption links are VEN-SYNC-7 to VEN-SYNC-10.
+Token: `AGENT_CORE_SYNC_TOKEN` first, never `CI_JOB_TOKEN`; when unset, `architect.pat` then `agent.pat` under the main worktree's `.claude/secrets/gitlab/`; neither: it fails with a message. The token is put into the clone URL only when the manifest's source host equals the consumer's own CI host. `AGENT_CORE_CI_SERVER_URL` rewrites that host and the push and API bases.
+A layer that exists at the target tag, not at the previous pin, and is not in `# layers:` is printed between `NEW_LAYERS_BEGIN_MARKER` and `NEW_LAYERS_END_MARKER` and put into the MR description. `AGENT_CORE_SYNC_DRY_RUN` needs no token and exits before the push and the MR call.
+
+### TLS-16 — `tooling/task-cleanup.sh` removes a merged Task's worktrees and branches once, at close
+- **kind:** req
+
+Agent-facing, run by the Architect once per Task at close (the `item_close` next step), never CI: `sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>]`. It selects the linked worktrees on the Task branch, those on a `worktree-agent-*` placeholder at its tip and the optional path, fetches with prune, requires them clean and merged, removes them, fast-forwards the local default branch and runs `git branch -d` (never `-D`).
+Exit 0 done or nothing to do; 1 usage or precondition error; 2 stopped with nothing removed and a report on stdout (dirty or untracked files, an unmerged branch or HEAD, a locked worktree, a main checkout off the default branch, a non-fast-forward). A tracked diff is first saved to a patch file outside every worktree.
+
+### TLS-17 — `tooling/closing-keyword-guard.sh` flags a closing keyword followed by an item reference and admits only GitLab's own `issue`/`issues` connective
+- **kind:** req
+
+In a commit message, and in an MR title or description, a hit is a close/fix/resolve/implement keyword in GitLab's documented default inflections, an optional colon, then optionally the word `issue` or `issues`, then a `#<n>` reference on the same line. A hit prints a `FOUND:` line and exits non-zero.
+Flagged: `Fixes #<n>`, `fixes: #<n>`, `Closes #<n>`, `closed #<n>`, `Resolves issue #<n>`, `Implements #<n>`, `Fixes issue #<n>`, and `Closes #1, #2 and #3` (caught on its first reference).
+Not flagged: the conventional subjects `fix(#<n>): ...`, `feat(#<n>)`, `test(#<n>)`, `refactor(#<n>)`, `chore(#<n>)`, `Part of #<n>`, and the prose `fix to #<n>` and `closed by #<n>`, since `to` and `by` are not GitLab's connective. The MR channel gives the same verdicts for a title and a description.
+
+### TLS-18 — `tooling/closing-keyword-guard.sh` scans both channels by default and never prints an unqualified success for half a scan
+- **kind:** req
+
+With none of `--host`, `--project`, `--mr-iid` and no `--commit-channel-only`, the guard exits non-zero without scanning, and its message names `--commit-channel-only`; it never prints `OK:`.
+`--commit-channel-only` alone scans the commit range, exits 0 on a clean range, and its `OK:` line names the opt-out. Combined with the MR coordinates it is a usage error, refused before any network call.
+The MR channel reads the MR over REST and scans its title and description line by line after decoding JSON string escapes; the test drives it through a stub `curl` on the path, so only the outbound call is replaced.
+
+### TLS-19 — A requested layer that the tag ships is always accepted by the apply and sync-instructions scripts, whatever the timing
+- **kind:** req
+- **depends:** TLS-1, TLS-15
+
+The check that a requested layer exists at the target tag, in `tooling/apply.sh` and in both layer checks of `tooling/sync-instructions.sh` (the layer argument and the previous-pin comparison), gives its answer from the shipped layer list alone. A layer in that list is accepted on every run; the result never depends on pipe timing, on how early a matcher exits or on how large the list is.
+Only a layer absent from the list is refused, with the message that names it, the tag and "nothing was changed".
+
+### TLS-20 — No shipped script tests a pipeline's result where an early-exiting reader can fail the writer under pipefail
+- **kind:** req
+
+In the scripts that run under `set -o pipefail` (`bootstrap.sh`, `tooling/*.sh`, the vendored copies), a command that feeds an early-exiting reader (`grep -q`, `head`, `sed -q`) is never used as a condition or a `!` operand. A writer killed by SIGPIPE makes the whole pipeline fail even though the reader matched, and the condition flips. The input is passed by a here-string, a file or a variable expansion instead, or the reader consumes all of its input.

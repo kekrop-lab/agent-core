@@ -44,6 +44,9 @@
 # Usage: bash tests/agent-layers-sync.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/vendoring) checked here:
+#   VEN-STK-3 - agent-layers-sync.sh syncs third-party agent-layer zips into .claude/stack/<artifactId>/
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 

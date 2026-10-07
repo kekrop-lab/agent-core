@@ -93,6 +93,9 @@
 # Usage: sh tests/milestone-reconcile-adoption-state.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-9 - milestone-reconcile-adoption.sh compares the adoption-notes file with the closed Tasks' answers
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -423,6 +426,46 @@ assert_contains "case6-extra-903" "$TARGET_OUTPUT" "EXTRA (informational, never 
 assert_contains "case6-extra-names-903" "$TARGET_OUTPUT" "#903"
 assert_contains "case6-final-error" "$TARGET_OUTPUT" "ERROR: adoption notes for 'v9.9.9' are not reconciled"
 
+rm -rf "$WORK_DIR/adoption"
+
+# ===== Case 7: a stale EXTRA heading is reported but never fails (TLS-9) ======
+# #901 requires an entry and its heading is present; #903 has a heading but no required Task. Exit 0,
+# the extra heading named as informational.
+TASKLIST_ONE_REQUIRED_FILE="$WORK_DIR/tasklist-one-required.json"
+printf '{"data":{"project":{"issues":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"iid":"901","state":"closed"}]}}}}' > "$TASKLIST_ONE_REQUIRED_FILE"
+mkdir -p "$WORK_DIR/adoption"
+cat > "$WORK_DIR/adoption/v9.9.9.md" <<'MD'
+# v9.9.9
+
+## #901 — The required entry
+
+Text.
+
+## #903 — A stale section for a Task that needs none
+
+Text.
+MD
+run_target "$TASKLIST_ONE_REQUIRED_FILE"
+if [ "$TARGET_RC" -ne 0 ]; then
+  fail "case7-extra-heading-exit-zero" "a stale extra heading must not fail the run, got exit $TARGET_RC:
+$(printf '%s\n' "$TARGET_OUTPUT" | sed 's/^/    /')"
+fi
+assert_contains "case7-extra-reported" "$TARGET_OUTPUT" "EXTRA (informational, never blocks)"
+assert_contains "case7-extra-names-903" "$TARGET_OUTPUT" "#903"
+assert_contains "case7-missing-none" "$TARGET_OUTPUT" "MISSING: none"
+rm -rf "$WORK_DIR/adoption"
+
+# ===== Case 8: a closed Task with no finalized report is `missing` and fails (TLS-9) =====
+TASKLIST_NO_REPORT_FILE="$WORK_DIR/tasklist-no-report.json"
+printf '{"data":{"project":{"issues":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"iid":"950","state":"closed"}]}}}}' > "$TASKLIST_NO_REPORT_FILE"
+mkdir -p "$WORK_DIR/adoption"
+printf '# v9.9.9\n' > "$WORK_DIR/adoption/v9.9.9.md"
+run_target "$TASKLIST_NO_REPORT_FILE"
+if [ "$TARGET_RC" -eq 0 ]; then
+  fail "case8-missing-task-exit-nonzero" "a closed Task without a finalized report must fail the run, got exit 0:
+$(printf '%s\n' "$TARGET_OUTPUT" | sed 's/^/    /')"
+fi
+assert_contains "case8-names-950" "$TARGET_OUTPUT" "#950"
 rm -rf "$WORK_DIR/adoption"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

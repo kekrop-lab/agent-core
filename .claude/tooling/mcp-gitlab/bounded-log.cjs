@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
 /*
  * bounded-log.cjs — the one size-bounded, rotating append-only log writer
  * both diagnostic surfaces this Task adds (`supervisor.cjs`'s captured

@@ -50,8 +50,7 @@
 #
 # Self-contained: NO real network call and NO real GitLab token. Cases 1-4
 # exercise report-schema-store.cjs's validateReportDocument/
-# validateFinalizedReport directly (the same technique
-# tests/mcp-gitlab-report-schema-store.test.sh already uses) — pure, no I/O
+# validateFinalizedReport directly — pure, no I/O
 # beyond reading the schema files themselves. Case 5 exercises
 # validateBranchArgument directly (pure, no I/O) for the branch half, and
 # still calls report-finalize.cjs's own real `.handler()` function directly

@@ -287,9 +287,10 @@ wired() {
   ' "$SETTINGS" "$1" "$2"
 }
 assert_eq "HOOKRT-8: session-hygiene wired on PreToolUse Skill" "Skill" "$(wired PreToolUse session-hygiene.cjs)"
-for h in glab-identity bash-host-guard commit-message-guard commit-identity-guard worktree-isolation-guard git-bans-guard script-allowlist-guard push-credential-guard; do
+for h in glab-identity bash-host-guard commit-message-guard commit-identity-guard git-bans-guard script-allowlist-guard push-credential-guard; do
   assert_eq "HOOKRT-8: $h wired on PreToolUse Bash" "Bash" "$(wired PreToolUse "$h.cjs")"
 done
+assert_eq "HOOKRT-8: the removed worktree-isolation-guard is not wired (#803)" "" "$(wired PreToolUse worktree-isolation-guard.cjs)"
 assert_eq "HOOKRT-8: vendored-file-write-fence wired on Write|Edit" "Write|Edit" "$(wired PreToolUse vendored-file-write-fence.cjs)"
 assert_eq "HOOKRT-8: dispatch-guard wired on Agent" "Agent" "$(wired PreToolUse dispatch-guard.cjs)"
 assert_eq "HOOKRT-8: subagent-token-journal wired on SubagentStop" "yes" "$([ -n "$(node -e '
@@ -310,8 +311,22 @@ assert_eq "HOOKRT-9: docs-facts-impact wired on PostToolUse Edit|Write|MultiEdit
 # stage did not flip because the seeded hooks were ignored by stage detection).
 # ---------------------------------------------------------------------------
 cp "$CI_FILE" "$WORK_DIR/ci-after-run1.yml"
+# #803: a settings.json still wiring the removed worktree-isolation-guard (shipped by earlier tags) loses
+# exactly that entry on this re-sync; every other hook entry stays.
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  const s = JSON.parse(fs.readFileSync(f, "utf8"));
+  s.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", shell: "bash",
+    command: "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/worktree-isolation-guard.cjs\"", statusMessage: "old" }] });
+  fs.writeFileSync(f, JSON.stringify(s, null, 2) + "\n");
+' "$SETTINGS"
+assert_eq "HOOKRT-8: (setup) the old entry is present before the re-sync" "Bash" "$(wired PreToolUse worktree-isolation-guard.cjs)"
 run_bootstrap "$TARGET" "$BASE_SRC" "$LAYERS_ALL"
 assert_eq "A2: bootstrap exit code" "0" "$RUN_RC"
+assert_eq "HOOKRT-8: a re-sync drops a still-wired worktree-isolation-guard entry (#803)" "" "$(wired PreToolUse worktree-isolation-guard.cjs)"
+assert_eq "HOOKRT-8: the re-sync keeps the other Bash hooks wired (#803)" "Bash" "$(wired PreToolUse git-bans-guard.cjs)"
+assert_contains "HOOKRT-8: the re-sync reports the removal (#803)" "$RUN_OUT" "removed the PreToolUse entry of worktree-isolation-guard.cjs"
 assert_file_eq "PHOOK-4: the second run leaves .gitlab-ci.yml byte-identical" "$WORK_DIR/ci-after-run1.yml" "$CI_FILE"
 assert_contains "PHOOK-4: stage detection still reads 'no consumer content' (stage: verify, not the test fallback)" "$(cat "$CI_FILE")" "  - verify"
 assert_eq "PHOOK-4: no flip to the fallback stage" "no" "$(yesno grep -q -x '  - test' "$CI_FILE")"

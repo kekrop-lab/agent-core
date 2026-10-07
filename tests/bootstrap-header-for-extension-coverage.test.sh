@@ -57,6 +57,10 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   TOOL-VEND-3 (every vendored extension has its own explicit header_for case)
+#   TOOL-VEND-1 (the cased extensions are the ones the header syntax table lists)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.

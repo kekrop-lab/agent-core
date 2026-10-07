@@ -77,6 +77,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-REP-1 — a branch is explicit null or a real name
 #   MCP-REP-15 — report_correct_branch repairs a stored branch
+#   MCPT-33 - report_open takes an explicit null branch and refuses placeholders
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file started
 # running, before anything else — see tests/lib/mark-ran.sh for what this

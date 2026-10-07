@@ -98,3 +98,8 @@ file only on reuse — `SKILL.md` stays untouched.
   `scripts/registry/ci-job-facts.json`, **a script's declared GitLab-API reach** in `scripts/registry/script-api-facts.json` — both split out of
   `project_params.md#quality-gate-commands`. Add or change the entry in the same commit as the job or script; the
   `check-ci-params-drift` and `check-script-api-facts-drift` jobs compare them against the real tree.
+
+## Docs layer (`stack/docs`)
+* Never edit a fact file under `docs/` (Tech-Writer's); `docs/facts.lock` is script-owned (`init` / `accept` only), never hand-edited; look facts up with
+  `node .claude/stack/docs/tooling/docs-facts.cjs toc` / `find` / `show`. The `docs-facts-check` job
+  comes from the vendored layer fragment in `.gitlab-ci.yml`'s managed block: never hand-edit it.

@@ -29,13 +29,13 @@ An item clearing all of those bars is inert as a closed record, and closing alre
 Managing CI/CD variables sits above an execution identity's project role, and GitLab CE has no such permission separable from Maintainer, which also grants push and merge to protected branches.
 Raising an execution role would turn a platform-enforced merge-gate leg back into human discipline and would grant standing read access to every masked variable, since masking affects job-log output only and not API reads. The Architect performs CI/CD variable management.
 
-### PROC-WF-6 — worktree-isolation-guard.cjs unconditionally allows because no signal tells a dispatched session from the Architect
+### PROC-WF-6 — The hook that denied a dispatched role's branch verbs in the shared checkout was removed, because no signal tells a dispatched session from the Architect
 - **kind:** info
 
-The hook once denied a dispatched role's branch-mutating git commands (`checkout`, `switch`, `stash`, `reset`, a force-moving `branch -f`) against the shared checkout. It is now a single `allow()`, still wired so `check-hooks-wired.cjs` flags nothing and a future real signal has a home.
-Both mechanisms tried failed: the transcript banner resolves to the orchestrating Architect, and `CLAUDE_CODE_CHILD_SESSION` is set in the top-level session too (PROC-NOTES-4). The invariant is again enforced by instruction text alone.
+The removed `worktree-isolation-guard.cjs` denied a dispatched role's `checkout`, `switch`, `stash`, `reset` and a force-moving `branch -f` against the shared checkout. Both signals tried failed: the transcript banner resolves to the orchestrating Architect, and `CLAUDE_CODE_CHILD_SESSION` is set in the top-level session too (PROC-NOTES-4). It was reduced to an unconditional `allow()` and later deleted with its test and CI job.
+Isolation is enforced by `dispatch-guard.cjs` (every fresh spawn must carry `isolation: "worktree"`) and by `tooling/check-shared-checkout.sh` after a resumed round; not switching branches in a shared checkout is otherwise instruction text alone.
 
-### PROC-WF-7 — Denying branch verbs whenever a linked worktree exists was rejected for the isolation guard
+### PROC-WF-7 — Denying branch verbs whenever a linked worktree exists was rejected for the since-removed isolation guard
 - **kind:** info
 
 The signal-free alternative (plain `git worktree list`) was rejected on its own merits: it would deny the Architect's own recovery work in the main checkout at exactly the moment an active isolated dispatch makes that recovery necessary.
@@ -57,3 +57,18 @@ The project once routed Tasks to a terminal `status::closed` label instead of re
 
 An MR whose whole value is a measurement cannot be independently re-verified: a re-run is the same model executing the same measurement again. The Reviewer is deliberately given no credential path to re-run one (no `reviewer.pat` in any script's resolution order, no cross-project read channel).
 The skip is therefore a rule, not a per-MR judgment: the Architect alone adds `review::not-applicable` to the MR, and `mr_merge` checks it against the diff. A Task whose diff is anything but a pure measurement gets the ordinary Reviewer dispatch.
+
+### PROC-WF-11 — Under the docs layer the Reviewer answers two questions on every MR of a chore Task
+- **kind:** info
+- **depends:** MCP-MR-22
+
+The `kind::chore` label is the Architect's unverified claim: the layer gives a chore no doc requirement, and `req` facts catch only a chore that breaks described behaviour. So in a project with the `stack/docs` layer the Reviewer looks up the facts related to the changed code (`docs-facts.cjs find` and `show`) and answers: does the diff change behaviour, and does it contradict any fact.
+
+### PROC-WF-12 — The Reviewer's chore verdict has three outcomes
+- **kind:** info
+- **depends:** PROC-WF-11
+
+1. Behaviour changes: an MR thread "not a chore", no approval and no label. The Architect relabels the Task feature or bug, and it takes that kind's route (facts first).
+2. A fact is contradicted: an ordinary blocking thread.
+3. Neither: the Reviewer adds `review::no-behaviour-change` to the MR beside `review::approved`. The merge gate refuses a chore MR without it (MCP-MR-22).
+The duty applies only under the docs layer; without it the label is neither asked for nor checked (MCP-MR-23).

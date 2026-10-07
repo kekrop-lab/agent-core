@@ -3,6 +3,9 @@
 #   MCP-MR-15 — the doc-first legs are not-applicable without the config at the MR head
 #   MCP-MR-16 — the Task kind comes from the source branch's Task
 #   MCP-MR-17 — the author check reads the Tech-Writer email from the project config
+#   MCP-MR-22 — a chore Task's task branch is refused without the review::no-behaviour-change label
+#   MCP-MR-23 — the chore verdict leg is not-applicable outside a chore task branch in a docs-layer project
+#   MCP-MR-24 — the label lives on the MR, independent of review::approved
 # ---------------------------------------------------------------------------
 # Oracle for the doc-first merge-gate legs (Task #749, child of Issue #746):
 # tooling/mcp-gitlab/tools/lib/doc-first-gate.cjs, wired into mr_merge and
@@ -50,6 +53,10 @@
 #      fact whose assets changed (hash, added, removed) counts as changed for check 4;
 #      a malformed assets value in the lock fails closed; the lock is read in every
 #      mode (a declared branch with no head lock still passes).
+#   M. chore verdict leg (Task #801; MCP-MR-22/23/24): a chore task branch without
+#      review::no-behaviour-change is refused naming chore-no-behaviour-change through
+#      mr_merge and reported failed by mr_merge_checks; with it merges; feature, bug,
+#      declared non-task branches and a project without the layer are not-applicable.
 #   J. through the tools: mr_merge refuses on the first failing doc-first leg
 #      naming its rule and never merges; a compliant fixture merges once.
 #
@@ -149,6 +156,7 @@ function scenario(over) {
       lockPath: 'docs/facts.lock', // where the stub serves the lock (must equal config.lockPath)
       headLockRaw: null, // verbatim lock text, overriding headLock
       jobs: [{ id: 1, name: 'e2e', status: 'success' }],
+      mrLabels: ['review::approved', 'review::no-behaviour-change'],
     },
     over || {},
   );
@@ -170,7 +178,7 @@ function mrObject(iid) {
     draft: sc.titleSent === undefined,
     source_branch: sc.branch,
     target_branch: 'main',
-    labels: ['review::approved'],
+    labels: sc.mrLabels,
     head_pipeline: { id: 900, status: 'success' },
     sha: HEAD,
     changes_count: sc.changesCount !== null ? sc.changesCount : String(sc.diffPaths.length),
@@ -333,7 +341,7 @@ async function main() {
   // ============================ A. layer not selected ==========================
   {
     const r = await legs({ config: null, commits: [{ sha: 'c1', email: CODER, paths: [CODE, FACT] }] });
-    check('A-six-legs', r.out.length === 6, JSON.stringify(r.out.map((l) => l.leg)));
+    check('A-six-legs', r.out.length === 7, JSON.stringify(r.out.map((l) => l.leg)));
     check('A-all-not-applicable', r.out.every((l) => isNA(l.result)), JSON.stringify(r.out));
     check('A-no-failure-even-with-bad-commit', failing(r.byRule).length === 0, JSON.stringify(r.byRule));
 
@@ -441,7 +449,7 @@ async function main() {
       ],
     });
     onlyFails('C-merge-commit-ignored-for-2-and-3', r.byRule, []);
-    check('C-no-inputs-failure', r.out.length === 6, JSON.stringify(r.out));
+    check('C-no-inputs-failure', r.out.length === 7, JSON.stringify(r.out));
     // and a merge commit sitting BEFORE the first fact commit does not satisfy or break ordering
     const r2 = await legs({
       commits: [
@@ -563,7 +571,7 @@ async function main() {
     onlyFails('G-task-with-unknown-kind-refused', r.byRule, ['doc-first-branch']);
     r = await legs({ taskStatus: 404 });
     onlyFails('G-task-unreadable-refused', r.byRule, ['doc-first-branch']);
-    check('G-rest-not-evaluated-after-refusal', r.out.length === 6 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
+    check('G-rest-not-evaluated-after-refusal', r.out.length === 7 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
   }
 
   // ============================ H. Tech-Writer identity =========================
@@ -660,7 +668,7 @@ async function main() {
     inputsOnly('K6-wrong-version', await legs({ commits: c1, headLockRaw: lockRaw({ version: 2 }) }));
     inputsOnly('K6-malformed-tests-entry', await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: 'R-A-1' } }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: { 'R-A-1': '2'.repeat(16) } } }) });
-    check('K6-well-formed-lock-passes-validation', r.out.length === 6, JSON.stringify(r.out));
+    check('K6-well-formed-lock-passes-validation', r.out.length === 7, JSON.stringify(r.out));
   }
 
   // ============================ L. assets (Task #750) ===========================
@@ -736,7 +744,7 @@ async function main() {
     inputsOnly('L5-assets-non-string-hash', await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: 5 }) }));
     inputsOnly('L5-assets-empty-path', await legs({ commits: c1, headLockRaw: lockRaw({ '': H1 }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: H1 }) });
-    check('L5-well-formed-assets-pass-validation', r.out.length === 6 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
+    check('L5-well-formed-assets-pass-validation', r.out.length === 7 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
 
     // the lock is read in every mode: a declared branch sees assets too, and tolerates an absent head lock.
     r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: withAsset, baseLock: withAsset });
@@ -791,6 +799,71 @@ async function main() {
     check('J-barrier-played-once-when-doc-first-green', barrierRuns.isError === true && /\(barrier-started\)/.test(barrierRuns.content[0].text) && playCalls === 1 && mergeCalls === 0, JSON.stringify(barrierRuns) + ' plays=' + playCalls);
   }
 
+  // ============================ M. chore verdict leg (Task #801) =================
+  // MCP-MR-22: a chore task branch is refused without review::no-behaviour-change, through both tools.
+  // MCP-MR-23: not-applicable for feature, bug, declared non-task branches and a project without the layer.
+  // MCP-MR-24: the label is the MR's, independent of review::approved (neither satisfies the other).
+  {
+    const VERDICT = 'chore-no-behaviour-change';
+    const chore = { taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] };
+    let r = await legs(Object.assign({}, chore, { mrLabels: ['review::approved', 'review::no-behaviour-change'] }));
+    check('M22-chore-with-label-passes', isPass(r.byRule[VERDICT]), JSON.stringify(r.byRule[VERDICT]));
+    onlyFails('M22-chore-with-label-green', r.byRule, []);
+    r = await legs(Object.assign({}, chore, { mrLabels: ['review::approved'] }));
+    check('M22-chore-without-label-fails-naming-leg', r.byRule[VERDICT] && r.byRule[VERDICT].ok === false && r.byRule[VERDICT].rule === VERDICT && /review::no-behaviour-change/.test(r.byRule[VERDICT].reason), JSON.stringify(r.byRule[VERDICT]));
+    onlyFails('M22-chore-without-label-only-this-leg-fails', r.byRule, [VERDICT]);
+    r = await legs(Object.assign({}, chore, { mrLabels: ['review::no-behaviour-change'] }));
+    check('M24-label-does-not-replace-approval-here-and-is-enough-for-leg', isPass(r.byRule[VERDICT]), JSON.stringify(r.byRule[VERDICT]));
+    r = await legs(Object.assign({}, chore, { mrLabels: ['qa::passed'] }));
+    check('M22-other-sign-offs-do-not-satisfy', r.byRule[VERDICT] && r.byRule[VERDICT].ok === false, JSON.stringify(r.byRule[VERDICT]));
+    // MCP-MR-23: review waived by review::not-applicable (and no review::approved) -> not-applicable, never a refusal.
+    r = await legs(Object.assign({}, chore, { mrLabels: ['review::not-applicable'] }));
+    check('M23-review-waived-not-applicable', isNA(r.byRule[VERDICT]), JSON.stringify(r.byRule[VERDICT]));
+    // With review::approved beside it the waiver is not what satisfies approval: the verdict is required again.
+    r = await legs(Object.assign({}, chore, { mrLabels: ['review::approved', 'review::not-applicable'] }));
+    check('M23-approved-beside-waiver-still-required', r.byRule[VERDICT] && r.byRule[VERDICT].ok === false, JSON.stringify(r.byRule[VERDICT]));
+
+    for (const [name, over] of [
+      ['feature', { taskLabels: ['kind::feature'], commits: [{ sha: 'c1', email: TW, paths: [FACT] }, { sha: 'c2', email: CODER, paths: [CODE] }] }],
+      ['bug', { taskLabels: ['kind::bug'], commits: [{ sha: 'c1', email: CODER, paths: [CODE, TEST] }], headLock: { facts: { 'R-A-1': ['1'.repeat(16), 'req'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: { facts: { 'R-A-1': ['1'.repeat(16), 'req'] }, tests: {} } }],
+      ['release-branch', { branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] }],
+      ['revendor-branch', { branch: 'chore/agent-core-v1.2.3', commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] }],
+      ['extra-branch', { branch: 'hotfix/urgent-thing', commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] }],
+    ]) {
+      r = await legs(Object.assign({}, over, { mrLabels: ['review::approved'] }));
+      check('M23-' + name + '-not-applicable', isNA(r.byRule[VERDICT]), JSON.stringify(r.byRule[VERDICT]));
+    }
+    r = await legs({ config: null, taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }], mrLabels: ['review::approved'] });
+    check('M23-no-layer-not-applicable', isNA(r.byRule[VERDICT]), JSON.stringify(r.byRule[VERDICT]));
+    // An unresolvable kind is refused by the doc-first branch leg alone: no second refusal from this leg.
+    r = await legs({ taskLabels: [], mrLabels: ['review::approved'] });
+    onlyFails('M23-unresolvable-kind-single-refusal', r.byRule, ['doc-first-branch']);
+
+    // Through the tools.
+    sc = scenario(Object.assign({}, chore, { mrLabels: ['review::approved'] }));
+    mergeCalls = 0;
+    const refused = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('M22-mr-merge-refuses-naming-leg', refused.isError === true && /\(chore-no-behaviour-change\)/.test(refused.content[0].text) && mergeCalls === 0, JSON.stringify(refused) + ' merges=' + mergeCalls);
+    const dry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    const row = dry.legs.find((l) => l.rule === VERDICT);
+    check('M22-checks-reports-fail', row && row.status === 'fail', JSON.stringify(row));
+    sc = scenario(Object.assign({}, chore, { mrLabels: ['review::approved', 'review::no-behaviour-change'] }));
+    mergeCalls = 0;
+    const merged = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('M22-mr-merge-merges-with-label', merged.isError === false && mergeCalls === 1, JSON.stringify(merged) + ' merges=' + mergeCalls);
+    const dry2 = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    check('M22-checks-reports-pass', dry2.legs.find((l) => l.rule === VERDICT).status === 'pass', JSON.stringify(dry2.legs));
+    // MCP-MR-24: the label alone never replaces review::approved.
+    sc = scenario(Object.assign({}, chore, { mrLabels: ['review::no-behaviour-change'] }));
+    mergeCalls = 0;
+    const noApproval = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('M24-label-never-replaces-approval', noApproval.isError === true && /\(approval\)/.test(noApproval.content[0].text) && mergeCalls === 0, JSON.stringify(noApproval));
+    // Feature MR through mr_merge_checks: the leg is reported not-applicable.
+    sc = scenario({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }, { sha: 'c2', email: CODER, paths: [CODE] }], mrLabels: ['review::approved'] });
+    const dry3 = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    check('M23-checks-reports-not-applicable', dry3.legs.find((l) => l.rule === VERDICT).status === 'not-applicable', JSON.stringify(dry3.legs));
+  }
+
   server.close();
 
   if (failCount > 0) {
@@ -802,7 +875,7 @@ async function main() {
   process.stdout.write(
     'OK: all mcp-gitlab-doc-first-gate.test.sh cases passed (layer absent -> six not-applicable legs, also through mr_merge_checks, ' +
       'a failing/malformed config read fails closed; feature checks 1-4 each red then green; merge commits never read; bug check 5 ' +
-      'plus 2/3/4; chore 3/4 only; declared non-task branches (release, re-vendor, extra-branches) check 3 only; undeclared branch and ' +
+      'plus 2/3/4; chore 3/4 and the verdict leg; declared non-task branches (release, re-vendor, extra-branches) check 3 only; undeclared branch and ' +
       'unresolvable Task kind refused; missing Tech-Writer email refused naming the config key; truncated MR file list fails closed; ' +
       'mr_merge refuses on the first doc-first leg without merging and a compliant fixture merges once; ' +
       'assets: an asset path in either lock is a fact file for checks 1-3 and never code, a changed/added/removed asset hash ' +

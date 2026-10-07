@@ -23,6 +23,9 @@
 # Needs: node and git (both present in the agent-core-ci image); no network, no token.
 # Usage: sh tests/docs-facts.test.sh
 # Exit: 0 and a single OK line on a clean run; every failed case is listed and the exit is non-zero.
+#
+# Docs facts (docs/vendoring) checked here:
+#   VEN-STK-1 - docs-facts.cjs is the checker CLI with one exit-code contract
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"

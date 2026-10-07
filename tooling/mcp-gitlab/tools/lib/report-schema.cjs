@@ -337,7 +337,7 @@ function validateEndedNotBeforeStarted(started, ended) {
       'dispatch-window-order',
       `"ended" (${ended}) is earlier than this entry's own "started" (${started}) — a dispatch cannot end before it starts. ` +
         "This server's own clock stamped both values; seeing this refusal fire means the host clock moved backward between " +
-        'the two calls, not that a caller supplied a bad value (neither tool accepts one — #349).',
+        'the two calls, not that a caller supplied a bad value (neither tool accepts one).',
       { started, ended },
     );
   }
@@ -435,7 +435,7 @@ function validateDispatchEntry(entry) {
     return refuse(
       'dispatch-entry-unknown-field',
       `entry carries unrecognized/forbidden key(s) ${JSON.stringify(unknown)} — an entry may only ever carry ${JSON.stringify(DISPATCH_ENTRY_INPUT_FIELDS)}. ` +
-        '"started"/"ended" are never caller input (#349): this server stamps both itself, from its own clock.',
+        '"started"/"ended" are never caller input: this server stamps both itself, from its own clock.',
       { unknown, allowed: DISPATCH_ENTRY_INPUT_FIELDS },
     );
   }
@@ -602,7 +602,7 @@ function validateDispatchPatch(patch) {
     return refuse(
       'dispatch-patch-unknown-field',
       `patch carries unrecognized/forbidden key(s) ${JSON.stringify(unknown)} — a patch may only ever touch ${JSON.stringify(DISPATCH_PATCH_FIELDS)}. ` +
-        '"ended" is never caller input (#349): pass "close: true" to request the window be closed — this server stamps ' +
+        '"ended" is never caller input: pass "close: true" to request the window be closed — this server stamps ' +
         'the actual timestamp itself, from its own clock.',
       { unknown, allowed: DISPATCH_PATCH_FIELDS },
     );
@@ -1324,8 +1324,8 @@ function validateTokenSplitPresence(dispatches, tokensUnavailable) {
     `dispatches[] carries ${unmeasured.length} unmeasured entr${unmeasured.length === 1 ? 'y' : 'ies'} (seq ` +
       `${JSON.stringify(seqs)}) with an all-null or legacy scalar-only token split and no "tokensUnavailable" ` +
       'reason recorded — one measured entry elsewhere in dispatches[] never exempts another that stayed silently ' +
-      'empty or scalar-only (agent-core Task #541, widened to the legacy scalar-only shape by Task #550). ' +
-      'report_finalize (Task #540) resolves an unmeasured split itself and writes a machine-readable reason ' +
+      'empty or scalar-only (this covers the legacy scalar-only shape too). ' +
+      'report_finalize resolves an unmeasured split itself and writes a machine-readable reason ' +
       '(tools/lib/token-split-reason.cjs) whenever it genuinely cannot — re-run it, or repair this report directly, ' +
       'before this Task can close',
     { seqs, unmeasuredCount: unmeasured.length },
@@ -1613,9 +1613,9 @@ function refuseFieldsRequired() {
       'report_finalize mines these itself, from GitLab, unconditionally; only the sub-fields ' +
       'AUTHORED_SUBFIELDS declares — review.cap/qa.cap/code.tests_added — are actually caller-supplied). ' +
       'An omitted fields argument used to be silently accepted and produced a report ' +
-      'indistinguishable from a deliberate "nothing to mine" (agent-core Task #344) — it is refused outright now, ' +
+      'indistinguishable from a deliberate "nothing to mine" — it is refused outright now, ' +
       'never guessed at. The literal sentinel string "none" used to be the one honest way to declare a genuine ' +
-      '"nothing to mine" Task — withdrawn by Task #478 once mining became unconditional: there is no longer a ' +
+      '"nothing to mine" Task — withdrawn once mining became unconditional: there is no longer a ' +
       'Task this argument can honestly declare has nothing to mine.',
     {},
   );
@@ -1651,10 +1651,10 @@ function validateMinedFieldsShape(fields) {
   if (keys.length === 0) {
     return refuse(
       'mined-fields-empty',
-      'fields is an empty object — that is exactly as silent as an omitted argument (#344); name at least one ' +
+      'fields is an empty object — that is exactly as silent as an omitted argument; name at least one ' +
         'real field. Only the sub-fields AUTHORED_SUBFIELDS declares (review.cap/qa.cap/code.tests_added) are ' +
         'actually honoured by report_finalize any more — every other value is validated then discarded, ' +
-        'mining now runs unconditionally (Task #477/#478) — but the argument itself still cannot be silently ' +
+        'mining now runs unconditionally — but the argument itself still cannot be silently ' +
         'empty',
       { fields },
     );
@@ -1703,8 +1703,8 @@ function validateMinedFields(fields) {
   if (fields === 'none') {
     return refuse(
       'mined-fields-none-removed',
-      '"none" is no longer accepted (Task #478) — report_finalize mines route/timing/review/qa/pipelines/code ' +
-        'unconditionally now (Task #477), so "this Task has nothing to mine" is no longer a claim a caller is ' +
+      '"none" is no longer accepted — report_finalize mines route/timing/review/qa/pipelines/code ' +
+        'unconditionally now, so "this Task has nothing to mine" is no longer a claim a caller is ' +
         'in a position to make (timing in particular is minable from resource_label_events, which exist for ' +
         'every Task). Pass the mined-field object instead — only the sub-fields AUTHORED_SUBFIELDS declares ' +
         '(review.cap/qa.cap/code.tests_added) are actually honoured; every other value is validated then ' +
@@ -1730,7 +1730,7 @@ function validateMinedFieldsCorrection(fields) {
   if (fields === 'none') {
     return refuse(
       'mined-fields-invalid',
-      '"none" is not accepted anywhere any more — Task #478 withdrew it from report_finalize too, and it was ' +
+      '"none" is not accepted anywhere any more — report_finalize withdrew it too, and it was ' +
         'never meaningful here: a correction must name at least one mined field actually being corrected',
       { fields },
     );
@@ -1854,9 +1854,9 @@ function validateMinedFieldsCorrection(fields) {
  * first pass did (505 already-finalized reports, before that first pass
  * repaired them). Moving the carry-forward HERE, into the one place every
  * caller of `applyMinedFieldsCorrection` actually goes through, closes the
- * gap for good — `tooling/remine-report-fields.cjs` now calls this exact
- * function too (see its own header), never a second implementation that
- * could drift from this one.
+ * gap for good — the batch script that first carried the fix (removed by
+ * Task #799) called this exact function too, never a second implementation
+ * that could drift from this one.
  *
  * WRITTEN GENERALLY — by key-diff, never by hardcoding the name
  * `tests_added` — because `tests_added` merely happens to be the only key
@@ -2277,7 +2277,7 @@ const JSON_FENCE_OPEN = '```json\n';
 // caller reading through `report_get` does, never just a quiet absence of
 // the two prose paragraphs above.
 const LEGACY_ANSWERS_UNRECOVERABLE_NOTE =
-  '**Note:** this report was migrated from the pre-#350 prose format, but its adoption-entry/follow-ups ' +
+  '**Note:** this report was migrated from the earlier prose format, but its adoption-entry/follow-ups ' +
   'answers could not be safely recovered — the note carried literally one of the two paragraph markers, ' +
   'never both, a shape a genuine report_finalize call can never produce. Recorded explicitly as ' +
   '`legacyAnswersUnrecoverable: true` in the JSON fence below, never left silently indistinguishable from ' +
@@ -2663,7 +2663,7 @@ function validateFinalizedCompleteness(report) {
     return refuse(
       'finalized-mr-null',
       '"mr" is null but "outcome" is absent — a finalized report with no merge request must record why via ' +
-        '"outcome" (a decision recorded with no shipped diff, #347), never leave "mr" null with no explanation',
+        '"outcome" (a decision recorded with no shipped diff), never leave "mr" null with no explanation',
       {},
     );
   }
@@ -2844,7 +2844,7 @@ function validateTestsAddedRequired(fieldsToApply) {
   if (typeof code.tests_added !== 'number') {
     return refuse(
       'code-tests-added-required',
-      'fields.code.tests_added is required at report_finalize (agent-core Issue #606 / Task #607) — count the ' +
+      'fields.code.tests_added is required at report_finalize — count the ' +
         "test methods this Task's own diff adds and pass that number; pass 0 when the project has no discrete " +
         'test methods to count. To stop passing it by hand, declare the project\'s rule once in its config file ' +
         '(.claude/mcp-gitlab-config.json): "testsAdded": {"fixed": 0} for a project with no discrete test methods, ' +

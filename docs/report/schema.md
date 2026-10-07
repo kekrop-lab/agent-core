@@ -125,4 +125,11 @@ They live in each consumer's `project_patterns.md` (role bindings such as the Re
 `dispatchesUnavailable` is `{"reason": ...}`, additive and optional, absent-as-null on a report predating it, with no schema version bump.
 It is set only when `dispatches` is empty and a real dispatch happened but no local record of it (journal, parent-session notification, sub-agent transcript join) can be attributed any more; never a default for an ordinary decision-only Task.
 `reason` is one of the closed set of REP-TOKEN-4, not a second vocabulary; `validateDispatchesUnavailable` also checks that `dispatches` is empty, which the JSON file does not express.
-Only `tooling/restore-missing-dispatches.cjs --mark-unavailable` writes it, as a retroactive repair of a finalized report, never `report_finalize` or another live write path.
+No tool in this repository writes it today: the retroactive repair script that did was removed, and `report_finalize` and the other live write paths never did. The schema and `validateDispatchesUnavailable` still accept it on a stored report.
+
+### REP-SCHEMA-20 — The report schemas accept a null or absent `followUpsText` and `adoptionEntryText`, while the write gates still refuse to write a null
+- **kind:** req
+
+The base document schema types `followUpsText` as string or `null` and describes what `null` means; neither it nor the finalized-completeness profile lists `followUpsText` in `required`. A finalized report validates against both with `followUpsText: null`, with both `followUpsText` and `adoptionEntryText` null, and with no `followUpsText` key at all, so the historical finalized reports need no data edit.
+`null` means nobody ever answered the follow-ups question, which is not the same as the absent key of a report that predates the field.
+`report_finalize` still refuses a null `followUpsText` argument, and `report_correct_authored_text` still refuses a null `followUpsText` or `adoptionEntryText` value; each refusal names the field.

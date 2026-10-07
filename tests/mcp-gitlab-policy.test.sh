@@ -22,6 +22,16 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
+# Docs facts this file checks, named by ID:
+#   MCP-POL-1 (verdicts name the rule; closed enums)
+#   MCP-POL-2 (the Task status graph)
+#   MCP-POL-3 (the Issue status graph)
+#   MCP-POL-4 (the label-set rules)
+#   MCP-POL-5 (tag and branch name patterns)
+#   MCP-POL-6 (the shared branch-name validator)
+#   MCP-POL-7 (the depends-on block)
+#   MCP-POL-8 (description render and parse)
+
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
@@ -314,6 +324,46 @@ cat > "$DESC_EN_BAD_FILE" <<'JSON'
 JSON
 RENDERED_EN_BAD="$(node "$SCRIPT" render-description "$DESC_EN_BAD_FILE")"
 assert_contains "description: English mode with diverging summary/english refused" '"ok":false' "$RENDERED_EN_BAD"
+
+# =====================================================================
+# Remaining parts of the documented rules (MCP-POL-1, 4, 6, 7, 8): the verdict names its rule, the
+# finite kind set, a non-empty model id, the repo and kind label rules, the order and the extras of
+# the tried branch patterns, an empty external link, and the three required description fields.
+# =====================================================================
+run_cli work-item-type Epic
+assert_contains "MCP-POL-1: a refusal names the rule that fired" '"rule":"work-item-type"' "$CLI_OUT"
+run_cli kind feature
+assert_contains "MCP-POL-1: kind feature accepted" '"ok":true' "$CLI_OUT"
+run_cli kind chore
+assert_contains "MCP-POL-1: kind chore accepted" '"ok":true' "$CLI_OUT"
+run_cli model sonnet ""
+assert_contains "MCP-POL-1: an empty model id is refused" '"ok":false' "$CLI_OUT"
+assert_contains "MCP-POL-1: the empty-id refusal names its rule" '"rule":"model-id"' "$CLI_OUT"
+
+run_cli labels task 'status::impl,kind::chore'
+assert_contains "MCP-POL-4: no repo label refused, rule named" 'exactly-one-repo' "$CLI_OUT"
+run_cli labels task 'status::impl,repo::agent-core'
+assert_contains "MCP-POL-4: no kind label refused, rule named" 'exactly-one-kind' "$CLI_OUT"
+
+run_cli branch-name nope '{"extra-branches":["^feature\/[a-z-]+$"]}'
+TRIED_ORDER="$(printf '%s' "$CLI_OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).tried.map(t=>t.label).join(",")))')"
+assert_eq "MCP-POL-6: patterns are tried task, release, re-vendor, then each extra, and a refusal lists them all" \
+  "task-branch,release-branch,re-vendor-branch,extra-branch[0]" "$TRIED_ORDER"
+
+EXTERNAL_EMPTY_FILE="$WORK_DIR/depends-on-external-empty.json"
+printf '%s' '[{"link":"","kind":"external"}]' > "$EXTERNAL_EMPTY_FILE"
+EXTERNAL_EMPTY_RESULT="$(node "$SCRIPT" depends-on-serialize "$EXTERNAL_EMPTY_FILE")"
+assert_contains "MCP-POL-7: an empty external link is refused" '"ok":false' "$EXTERNAL_EMPTY_RESULT"
+
+NO_ENGLISH_FILE="$WORK_DIR/description-no-english.json"
+printf '%s' '{"summary":"x","summaryLanguage":"en","dependsOn":[]}' > "$NO_ENGLISH_FILE"
+assert_contains "MCP-POL-8: english is required" '"ok":false' "$(node "$SCRIPT" render-description "$NO_ENGLISH_FILE")"
+NO_LANGUAGE_FILE="$WORK_DIR/description-no-language.json"
+printf '%s' '{"summary":"x","english":"x","dependsOn":[]}' > "$NO_LANGUAGE_FILE"
+assert_contains "MCP-POL-8: summaryLanguage is required" '"ok":false' "$(node "$SCRIPT" render-description "$NO_LANGUAGE_FILE")"
+NO_SUMMARY_FILE="$WORK_DIR/description-no-summary.json"
+printf '%s' '{"summaryLanguage":"en","english":"x","dependsOn":[]}' > "$NO_SUMMARY_FILE"
+assert_contains "MCP-POL-8: summary is required" '"ok":false' "$(node "$SCRIPT" render-description "$NO_SUMMARY_FILE")"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

@@ -130,7 +130,7 @@ module.exports = {
     'read against status::awaiting-answer, modelled on handoff::done. These are two sequential HTTP calls, not ' +
     'one atomic request: if the label add fails after the note has posted, this call returns isError:true so the ' +
     'failure is never silent, and the Task is left with the answer comment but no handoff::answered. No other ' +
-    'tool in this family can set handoff::answered (as of #345, label_add/label_remove/work_item_update/' +
+    'tool in this family can set handoff::answered (label_add/label_remove/work_item_update/' +
     'work_item_create all consult one shared structural-family guard and refuse the handoff:: family on ' +
     'purpose) — recovery needs a human/Architect action in the tracker itself, never a ' +
     "retry of park_answer (it would duplicate the answer comment, since createNote is not idempotent). Set " +

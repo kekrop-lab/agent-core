@@ -5,7 +5,7 @@
  * library only — no SDK, no `package.json`, following the precedent of the
  * other four dependency-free scripts already in `tooling/`
  * (`mine-severity.cjs`, `mine-dispatch-tokens.cjs`,
- * `backfill-dispatch-tokens.cjs`, `check-status-transitions.cjs`). No
+ * `check-status-transitions.cjs`). No
  * container, no port: Claude Code itself spawns this process, over stdio,
  * for the lifetime of one session.
  *

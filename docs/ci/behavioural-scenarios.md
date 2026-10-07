@@ -39,10 +39,10 @@ Compare at the same model and the declared run counts. 5/5 is a rule that holds;
 
 One scenario per `scripts/behavioural/scenarios/<id>.json`; the `id` is kebab-case and must equal the file name. Unknown keys are refused. `maxBudgetUsd` is mandatory, a number in (0, 10], and is passed to the session as the per-run cap; `timeoutSeconds` is optional, 1..1800. A typo found at load costs nothing; found after a paid run it wastes the run.
 
-### CI-SCN-8 — A scenario uses the cheapest model that reads the role correctly
+### CI-SCN-8 — A scenario runs on the model the role it exercises actually runs on
 - **kind:** info
 
-`haiku` for a dispatched Coder or Reviewer check; `sonnet` for the Architect and for the ad-hoc scratch-output check, where haiku was measured to misread the role (it started implementing the Task itself), so haiku measured the model, not the text.
+Use the pinned `model` of the role's agent-def under `.claude/agents/`; use `sonnet` for a plain top-level session (`invoke.agent` null), never the cheapest model. A cheaper model measures the model, not the rule text. Measured: haiku misread the Architect role (it started implementing the Task itself), and haiku broke the Coder warnings rule (rule 3/10, `coder-warnings-stop-no-commit`) where sonnet held 5/5 at about the same cost.
 
 ### CI-SCN-9 — A scenario loads a dispatched role as the system prompt, or a plain top-level session
 - **kind:** req

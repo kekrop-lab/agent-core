@@ -17,6 +17,9 @@
 # Usage: sh tests/mine-severity.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, what was fed, expected vs. actual) and exits non-zero.
+#
+# Docs facts (docs/tooling) checked here:
+#   TLS-11 - mine-severity.cjs buckets MR review threads by their leading severity tag
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh

@@ -571,14 +571,8 @@ run_case_cwd "live-tree/or-guarded-failed-cd-then-real-cd-ci-only-denied" "$REPO
 run_case_cwd "live-tree/pushd-then-relative-ci-only-denied" "$REPO_ROOT" \
   "pushd tooling && node check-hooks-wired.cjs" "$REPO_ROOT" deny
 
-# Live regression lock for the `architect-only` bucket (Task #547) — this
-# repository's own real, currently-shipped report-repair script. If this
-# script's own Classified marker is ever changed away from `architect-only`,
-# this is the sentinel that should go red, not a silent divergence.
-run_case "live-tree/architect-only-script-permitted-from-main-checkout" "$REPO_ROOT" \
-  "node tooling/remine-report-fields.cjs --help" allow
-run_case_cwd "live-tree/architect-only-script-denied-from-worktree" "$REPO_ROOT" \
-  "node $REPO_ROOT/tooling/remine-report-fields.cjs --help" "$REPO_ROOT/.claude/worktrees/fake-dispatch" deny
+# The `architect-only` bucket is covered by the synthetic fixture cases above: no script of this
+# repository's own tooling/ carries that marker any more, so there is no live sentinel to lock.
 
 # TOOL-CTX-1 over the REAL tree: every runnable root-level tooling/*.sh and
 # tooling/*.cjs declares a Classified <bucket> marker. The exemption list is

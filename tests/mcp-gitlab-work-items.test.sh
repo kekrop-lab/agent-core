@@ -218,6 +218,8 @@
 #   MCP-WI-10 — work_item_create links its dependencies after the item exists
 #   MCP-WI-11 — work_item_links lists links and reports divergence
 #   MCP-WI-12 — work_item_link_remove removes one relates_to link
+#   MCPT-31 - work_item_get returns one Task or Issue parsed into parts (with mcp-gitlab-legacy and mcp-gitlab-assignee)
+#   MCPT-32 - work_item_list: an invalid state is refused naming it (no-parent path: tests/mcp-gitlab-work-item-list-state.test.sh, bug #804)
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -868,6 +870,7 @@ const server = http.createServer((req, res) => {
 
     if (req.method === 'GET' && pathname === projectBase + '/issues') {
       const stateFilter = url.searchParams.get('state');
+      globalThis.__lastIssuesStateParam = stateFilter; // lets a case see what state value reached GitLab
       const labelsFilter = url.searchParams.get('labels');
       const milestoneFilter = url.searchParams.get('milestone');
       let list = Array.from(items.values());
@@ -1565,6 +1568,22 @@ async function main() {
     'list-by-label-includes-updated-item',
     jsonOf(listByLabel).items.some((it) => it.iid === created.iid),
     JSON.stringify(jsonOf(listByLabel)),
+  );
+
+  // MCPT-32. Each result is exactly {iid, title, state, type, labels, milestone}; with "parent", a state word other
+  // than opened/closed is refused naming it; the no-parent path and the before-any-request property are pinned in
+  // tests/mcp-gitlab-work-item-list-state.test.sh (bug #804).
+  assertTrue(
+    'list-item-shape',
+    jsonOf(listByLabel).items.length > 0 &&
+      jsonOf(listByLabel).items.every((it) => JSON.stringify(Object.keys(it).sort()) === JSON.stringify(['iid', 'labels', 'milestone', 'state', 'title', 'type'])),
+    JSON.stringify(jsonOf(listByLabel).items[0]),
+  );
+  const listBadState = await workItemList.handler({ parent: 10, state: 'bogus-state' });
+  assertTrue(
+    'list-invalid-state-with-parent-refused-naming-it',
+    listBadState.isError === true && textOf(listBadState).includes('bogus-state'),
+    JSON.stringify(listBadState),
   );
 
   const listByMilestone = await workItemCreate.handler(validCreateArgs({ title: 'Milestoned Task', milestoneId: 5 }));

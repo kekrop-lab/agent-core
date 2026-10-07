@@ -289,7 +289,7 @@ Applies only to a project that selected the layer. The documentation is the syst
 
 * **`kind::feature`**: doc-first in the SAME Task and branch. Route: Tech-Writer (changes or adds the facts) -> Coder (implements) -> Reviewer. The Architect records the requirement, clarified answers included, in the Task description (never as a fact); the Tech-Writer turns it into `req` facts in the Task's first stage. No human approves the facts inside the run: a wrong fact is found by the user in use and returns as a requirement change (#requirement-change).
 * **`kind::bug`**: no Tech-Writer stage. At least one new test references the fact the bug violates. If no fact covers the behaviour, the bug revealed a missing requirement: the Tech-Writer adds the fact in the same Task (route Tech-Writer -> Coder -> Reviewer, as for a feature) and the new test references it.
-* **`kind::chore`**: no doc requirement (no behaviour change, by definition). A chore still may not change a fact file except in a commit the Tech-Writer authored (#who-edits-what, #merge-gate-checks check 3).
+* **`kind::chore`**: no doc requirement (no behaviour change, by definition). A chore still may not change a fact file except in a commit the Tech-Writer authored (#who-edits-what, #merge-gate-checks check 3). The kind is only the Architect's claim, so the Reviewer verifies it on every chore MR (#chore-verdict).
 
 <!-- id: requirement-change -->
 ### 15.2 Bug or requirement change
@@ -305,6 +305,13 @@ Before filing a reported defect, the Architect checks the report against the fac
 ### 15.3 Review findings go to their owner
 
 The Reviewer verifies the code against the facts of the Task (the facts the MR added or changed, and the facts they depend on) and marks each finding with a final line of its thread body, after the Solution and leaving the template's leading `**[Severity: ...]**` line first: exactly `Owner: fact` (the fact is wrong, missing, ambiguous or contradicts the Task) or `Owner: code` (the code deviates from the facts). The two words are fixed English tokens, kept verbatim whatever `communication_language` is; a finding without the line is routed to the Coder. The Architect sends fact defects to the Tech-Writer and code defects to the Coder; when both kinds are open, the Tech-Writer round comes first. Each implementer role has its own rework counter, with the same cap value (implemented by the per-role rework cap): a Tech-Writer round never spends the Coder's rounds, and the reverse.
+
+<!-- id: chore-verdict -->
+**Chore verdict (Reviewer duty).** On every MR of a `kind::chore` Task the Reviewer looks up the facts related to the changed code (`find`, `show`, #searching-the-docs) and answers two questions: does the diff change behaviour, and does it contradict any fact.
+
+1. Behaviour changes: an MR thread "not a chore", no approval and no label. The Architect relabels the Task `kind::feature` or `kind::bug`, and it takes that kind's route (facts first).
+2. A fact is contradicted: an ordinary blocking thread (`Owner: fact` or `Owner: code`, as above).
+3. Neither: the Reviewer adds the label `review::no-behaviour-change` to the MR with `mr_label_verify`, beside `review::approved`. It lives on the MR with the same lifetime as `review::approved`, and check 7 refuses a chore MR without it.
 
 <!-- id: who-edits-what -->
 ### 15.4 Who edits what
@@ -331,13 +338,14 @@ The Reviewer verifies the code against the facts of the Task (the facts the MR a
 3. **Author (every MR).** Every MR commit that touches a fact file must be authored with the Tech-Writer's commit identity, as the project declares it (the email its `project_params.md` records for the role; the config key the gate reads is the merge gate's to name). The comparison is the commit's author email against that email, exact match after lower-casing both; the author name and the committer are not checked.
 4. **Requirements are covered.** Every added or changed `req` fact has at least one test reference at head: its ID appears under some test file in the head lock's `tests`.
 5. **Bug evidence (bug only).** A bug MR must add at least one test reference, a (test file, fact ID) pair present in the head lock and absent from the base lock, whose ID names a fact existing at head (a fact added by this MR counts).
-6. **Branch rule.** A task branch (`task/<iid>-<slug>`) takes its kind from the Task's `kind::` label, read at merge time: feature gets checks 1-4, bug gets 2-5, chore gets 3 and 4; a task branch whose Task carries no `kind::` label is refused. A branch of the project's declared branch set that is not a task branch (release, re-vendor/sync, `naming["extra-branches"]`) gets check 3 only (no coverage, no kind-based check); "only" names which checks apply, not which inputs are read: the lock is still read and a malformed one still refuses (Inputs). A branch outside the declared set is refused.
+6. **Branch rule.** A task branch (`task/<iid>-<slug>`) takes its kind from the Task's `kind::` label, read at merge time: feature gets checks 1-4, bug gets 2-5, chore gets 3, 4 and 7; a task branch whose Task carries no `kind::` label is refused. A branch of the project's declared branch set that is not a task branch (release, re-vendor/sync, `naming["extra-branches"]`) gets check 3 only (no coverage, no kind-based check); "only" names which checks apply, not which inputs are read: the lock is still read and a malformed one still refuses (Inputs). A branch outside the declared set is refused.
+7. **Chore verdict (chore only).** The MR of a `kind::chore` task branch must carry the label `review::no-behaviour-change` (#chore-verdict); without it the MR is refused under the rule `chore-no-behaviour-change`. The check is not applicable to feature and bug Tasks, to declared non-task branches, to a project without `.claude/docs-facts.json` at the MR head, and to an MR whose review is waived by `review::not-applicable` (the `not-applicable-diff` leg already proves the diff changes no executable logic; no one sets the verdict label for it). It is independent of `review::approved`: neither label satisfies the other.
 
 `docs-facts.cjs check` (CI) separately guarantees the lock is current, so the lock read at head is trustworthy.
 
 ### 15.6 The honest limits
 
-* The Task kind is the Architect's call: a feature mislabelled as a chore, or a requirement change mislabelled as a bug, passes the gate; only review catches it.
+* The Task kind is the Architect's call: a feature mislabelled as a chore, or a requirement change mislabelled as a bug, passes the gate; only review catches it. For a chore this is the Reviewer's verdict (#chore-verdict), enforced as a label but still the Reviewer's judgement, not a check of the diff.
 * A merge done by hand in the GitLab UI bypasses `mr_merge`; only GitLab's own merge permissions close that.
 * Test coverage checks that a test file names the fact ID, never what the test asserts. "Changed" is a file-diff or lock fact, so a whitespace-only edit of a fact file satisfies check 1.
 * An MR that deletes `.claude/docs-facts.json` switches the gate off at its own head; the deletion is visible in the diff and in review, and nothing else stops it.

@@ -119,9 +119,7 @@
  *     idiom and every direct Node http(s) call in this tree sends the PAT
  *     under);
  *   - a Node `https.request(`/`http.request(` call (the LIVE-mode shape
- *     `tooling/backfill-dispatch-tokens.cjs`, `tooling/report-schema-
- *     normalize.cjs` and `scripts/contract-check.cjs` each use, no curl
- *     involved at all);
+ *     `scripts/contract-check.cjs` uses, no curl involved at all);
  *   - a bare `fetch(` call (none currently in this tree, kept as a signal
  *     since it is the other idiomatic Node HTTP shape).
  * This is a POSITIVE-EVIDENCE sweep — a hit means "this text looks like it
