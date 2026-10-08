@@ -1,9 +1,8 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * active-role — the single "which role is currently active in this
- * session" resolver, extracted out of `tooling/hooks/worktree-isolation-
- * guard.cjs` (its original, already-reviewed home, Task #356) at Task #449,
- * once `tooling/hooks/push-credential-guard.cjs` turned out to need the
+ * session" resolver, extracted out of a since-removed isolation hook (its
+ * original, already-reviewed home, Task #356) at Task #449, once `tooling/hooks/push-credential-guard.cjs` turned out to need the
  * IDENTICAL resolution. Same "one table, one source" discipline this
  * project already applies to its shared tokenizer (`shell-tokenize.cjs`,
  * #204), its shared wrapper resolver (`command-resolve.cjs`, #276) and its
@@ -14,11 +13,10 @@
  *
  * NOW A COSMETIC-ONLY RESOLVER (Task #456) — its one remaining consumer is
  * `push-credential-guard.cjs`, and only to NAME a PAT file in a ready-to-paste
- * remedy string, never to gate anything. `worktree-isolation-guard.cjs`
- * (the hook this module was originally extracted OUT OF) stopped calling it
- * entirely at #456, once measurement showed WHY it could never have worked
- * there: see that hook's own header, "ROLE RESOLUTION REMOVED", for the full
- * account. This module's own resolution mechanic (below) is UNCHANGED by
+ * remedy string, never to gate anything. The isolation hook this module was
+ * originally extracted OUT OF stopped calling it entirely at #456, once
+ * measurement showed it could never have worked there (the reason is the
+ * banner limitation below); that hook has since been removed. This module's own resolution mechanic (below) is UNCHANGED by
  * that — `resolveActiveRole()` still does exactly what it always did, and
  * still degrades a caller's own UX-only feature (a friendlier error message)
  * rather than anything load-bearing, which is why it remains safe to keep
@@ -37,7 +35,7 @@
  * documents (`shell-tokenize.cjs`, `command-resolve.cjs`).
  *
  * WHAT THIS RESOLVES, AND WHY THE LAST BANNER IS TRUSTED — unchanged from
- * `worktree-isolation-guard.cjs`'s own original header, restated here since
+ * the removed isolation hook's own original header, restated here since
  * this is still the one source: every role, the Architect included, stamps a
  * `[Claude Log | <Role>]` banner exactly once, into the shared transcript a
  * dispatched sub-session and its dispatching session both write into
@@ -54,21 +52,20 @@
  * does not fail to resolve — it resolves CONFIDENTLY to the orchestrating
  * Architect's own last banner, every single time, for as long as that
  * sub-session runs. This is fatal for any caller that needs to know the
- * DISPATCHED role's own identity while it is acting (`worktree-isolation-
- * guard.cjs`'s former use, removed at #456); it is merely cosmetically wrong
+ * DISPATCHED role's own identity while it is acting (the removed isolation
+ * hook's former use, dropped at #456); it is merely cosmetically wrong
  * for a caller that only prints the resolved name into a suggested remedy
  * (`push-credential-guard.cjs`'s only remaining use).
  *
  * `KNOWN_ROLES` — the seven role tokens `[Claude Log | <Role>]` ever
  * carries (`manifesto.md` §4 / `session-hygiene.cjs`'s own identical set).
  * `EXECUTION_ROLES` (every role but the Architect) is GONE as of #456 — it
- * existed only for `worktree-isolation-guard.cjs`'s own former gating use,
- * which no longer calls this module at all; do not re-add it speculatively
- * if a future caller wants an "execution role" predicate — see that hook's
- * own header for why a transcript-banner-based one is the wrong tool for
- * that job in the first place, and reconsider from the `CLAUDE_CODE_CHILD_SESSION`
- * environment signal (used directly by that hook, not through this module)
- * instead.
+ * existed only for the removed isolation hook's own former gating use; do
+ * not re-add it speculatively if a future caller wants an "execution role"
+ * predicate — a transcript-banner-based one is the wrong tool for that job
+ * in the first place (see the banner limitation above), and the
+ * `CLAUDE_CODE_CHILD_SESSION` environment signal was measured not to separate
+ * dispatched from interactive sessions either (#457).
  */
 
 'use strict';

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * script-allowlist-guard — a PreToolUse hook on the Bash tool (Task #438,
  * Issue #433's "allowlist, not denylist" move). Denies an attempt to run a
@@ -108,9 +108,8 @@
  *
  * **`architect-only` (Task #547) — CONDITIONALLY permitted, gated on the
  * Bash call's own cwd, never on identity.** This bucket exists for a
- * write-capable script in the report-repair family (`remine-report-fields.cjs`,
- * `apply-token-split-averages.cjs`, `apply-measured-token-splits.cjs`,
- * `fix-pipeline-kind-and-code.cjs`, `report-schema-normalize.cjs`) that must
+ * write-capable script in the report-repair family (the shipped ones were
+ * removed by Task #799; the bucket stays for any future one) that must
  * run only from the Architect's own interactive, main-checkout session, never
  * from a dispatched Coder/Reviewer/etc. sub-session's isolated worktree.
  * TWO SIGNALS WERE MEASURED FOR THIS, NOT ONE — the choice below is the

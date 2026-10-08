@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branch-protect.cjs — `protected_branch_protect` (Task
  * #647, child of Issue #644). Architect-only. The one CREATE tool this
@@ -160,7 +160,7 @@ module.exports = {
   name: 'protected_branch_protect',
   description:
     'Creates a protected-branch rule for a branch name or wildcard pattern (e.g. "chore/release-v*") — the ' +
-    'ONLY create in this family (Task #647, child of Issue #644): no update, no unprotect, anywhere here. ' +
+    'ONLY create in this family: no update, no unprotect, anywhere here. ' +
     'Three outcomes: no rule with this exact "name" -> creates it, reporting {before: null, after: <rule>}; ' +
     'a rule with this exact "name" already exists and matches (push level, merge level, force-push, each a ' +
     'plain role-level grant) -> success, no write, reported unchanged; a rule with this "name" exists and ' +

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-dispatch-entry.cjs — `report_correct_dispatch_entry`
  * (agent-core Task #470): the ONLY way to change a `dispatches[]` entry's
@@ -90,7 +90,7 @@ module.exports = {
     'report\'s own EXISTING "corrections" array (reused, never a second array) recording "at" ' +
     '(server-stamped), the caller\'s own "reason", and — for every field touched — both the superseded ' +
     '"from" value and the new "to" value; the superseded value is retained, never dropped. DELIBERATE ' +
-    'DEVIATION from report_correct_mined_fields (Task #470 comment 21338, not open for re-litigation): this ' +
+    'DEVIATION from report_correct_mined_fields: this ' +
     'tool works on a DRAFT report as well as a finalized one — the live case that motivated it was found on a ' +
     'draft, a minute after the entry was appended, and requiring finalization first would be the wrong shape. ' +
     'Refuses an unknown "seq", a missing/empty "reason", a missing/empty/unrecognized-key "fields" object, an ' +

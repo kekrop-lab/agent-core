@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
@@ -492,7 +492,7 @@
  * not catch"). That tokenizer change ripples into every OTHER consumer of
  * `shell-tokenize.cjs`'s substitution surfacing too (`glab-identity.cjs`,
  * `bash-host-guard.cjs`, `commit-message-guard.cjs`, `git-bans-guard.cjs`,
- * `commit-identity-guard.cjs`, `worktree-isolation-guard.cjs`) — a change of
+ * `commit-identity-guard.cjs`) — a change of
  * that shape and blast radius is this Task's own explicitly out-of-scope
  * territory ("Do not change what the fence forbids — only where it looks",
  * the same discipline #328 already applies to unifying `tests/*.test.sh`

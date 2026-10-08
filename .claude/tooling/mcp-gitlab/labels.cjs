@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/labels.cjs — the mandatory-label-family provisioner behind the
  * `labels_ensure` and `label_create` tools (#261, child of the mcp-gitlab
@@ -150,7 +150,7 @@ const ISSUE_STATUS_LABEL_NAMES = Array.from(
 const BLOCKED_LABEL_NAME = policy.BLOCKED_LABEL;
 
 // The one hand-typed set — see header comment: nothing in policy.cjs governs
-// these seven, so there is nothing to derive them from.
+// these eight, so there is nothing to derive them from.
 const SIGNALLING_LABEL_NAMES = [
   'handoff::done',
   'handoff::answered',
@@ -158,6 +158,7 @@ const SIGNALLING_LABEL_NAMES = [
   'qa::passed',
   'review::approved',
   'review::not-applicable',
+  'review::no-behaviour-change',
   'follow-up',
 ];
 
@@ -242,6 +243,12 @@ const LABEL_METADATA = {
       'Review is skipped for this MR because its entire value is a measurement no independent re-run could add ' +
       'anything to (workflow_overrides.md §6/§11). Architect-only; mr_merge accepts it in place of review::approved ' +
       'ONLY after confirming the MR\'s own changed paths touch no executable logic.',
+  },
+  'review::no-behaviour-change': {
+    color: '#2980B9',
+    description:
+      "Reviewer's chore verdict on the MR under the stack/docs layer: the diff changes no behaviour and contradicts no fact. " +
+      "Required by mr_merge on a kind::chore Task's MR; lives on the MR beside review::approved, never on the Task.",
   },
   blocked: {
     color: '#D9534F',

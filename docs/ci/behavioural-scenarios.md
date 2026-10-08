@@ -52,7 +52,7 @@ Use the pinned `model` of the role's agent-def under `.claude/agents/`; use `son
 ### CI-SCN-10 — The scratch repository is a hermetic copy of the instruction tree
 - **kind:** req
 
-`setup.claudeDir` copies the instruction tree and `CLAUDE.md`; secrets, the machine's `agent_config.md` and worktrees are never copied. `hooks: true` also copies `tooling/` and keeps the project's PreToolUse guards wired; by default they are stripped so the run is hermetic.
+`setup.claudeDir` copies the instruction tree and `CLAUDE.md`; secrets, the machine's `agent_config.md`, worktrees and the top-level `.claude/logs/` are never copied (the logs are this machine's hook logs and must not leak into a scratch repository; a nested `logs` directory is still copied). `hooks: true` also copies `tooling/` and keeps the project's PreToolUse guards wired; by default they are stripped so the run is hermetic.
 
 ### CI-SCN-11 — The scratch repository starts on a task branch, with an optional base commit for review scenarios
 - **kind:** req

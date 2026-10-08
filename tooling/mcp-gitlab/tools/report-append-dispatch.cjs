@@ -65,7 +65,7 @@ const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs')
 // for the full design record. NEVER a new dispatches[] entry, never a second
 // report comment — resolveTokenSplit only ever fills an already-null entry's
 // token fields in place.
-const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+const { resolveTokenSplit, applySweepToReport } = require('./lib/token-split-resolve.cjs');
 // agent-core Task #613: session_id is server-derived, never caller input —
 // see session-id.cjs's own header. The handler still surfaces the derived
 // value's own warning (an unavailable CLAUDE_CODE_SESSION_ID) in the result,
@@ -76,6 +76,8 @@ const { deriveSessionId } = require('./lib/session-id.cjs');
 // step round-boundary.cjs runs (tools/lib/rework-cap.cjs owns the loop key, mergeOnly and overrideCap).
 const reworkCap = require('./lib/rework-cap.cjs');
 const { summarizeCap } = require('./lib/round-boundary.cjs');
+// agent-core Task #811: the declared model is checked against the role's pinned model (REP-DISP-19/21).
+const modelPin = require('./lib/model-pin.cjs');
 
 module.exports = {
   name: 'report_append_dispatch',
@@ -98,7 +100,9 @@ module.exports = {
     'A rework entry beyond the project\'s rework cap (config key reworkCap, default 3, counted per loop and ' +
     'implementer role) is refused naming the loop, role, count, cap and park step; "overrideCap" names the ' +
     'user\'s park answer comment and is the explicit, recorded way past it; entry.mergeOnly:true marks a ' +
-    'rework round that only merges the default branch and is never counted.',
+    'rework round that only merges the default branch and is never counted. ' +
+    'A model family differing from the role\'s pinned agent-definition "model:" is refused (override: ' +
+    '"overrideModel"); a transcript recording another model id later yields a "corrections" entry.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -171,6 +175,7 @@ module.exports = {
         additionalProperties: false,
       },
       overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
+      overrideModel: modelPin.OVERRIDE_MODEL_SCHEMA,
     },
     required: ['taskIid', 'entry'],
     additionalProperties: false,
@@ -185,6 +190,10 @@ module.exports = {
     if (!validation.ok) {
       return errorResult(`${validation.rule}: ${validation.reason} — ${JSON.stringify(validation)}`);
     }
+
+    // #811: the declared model against the role's pinned model, before anything is read or written.
+    const modelCheck = modelPin.evaluate({ role: entry.role, model: entry.model, overrideModel: args.overrideModel });
+    if (!modelCheck.ok) return errorResult(`${modelCheck.rule}: ${modelCheck.reason} — ${JSON.stringify(modelCheck)}`);
 
     const notes = await listNotes(client, ctx.projectId, taskIid);
     const found = findReportNote(notes);
@@ -222,6 +231,7 @@ module.exports = {
     // auto-assigned last-writer-wins in this function's own hands.
     const built = buildDispatchEntry(nextSeq, entry);
     if (capResult.capOverride) built.capOverride = capResult.capOverride;
+    if (modelCheck.modelOverride) built.modelOverride = modelCheck.modelOverride;
     report.dispatches = closedDispatches.concat([built]);
 
     // agent-core Task #613: surfaced ONCE more, here, purely for the
@@ -249,7 +259,7 @@ module.exports = {
     // entry is guaranteed to stay unmeasured until a LATER sweep call sees
     // it with a real "ended".
     const tokenSplitSweep = resolveTokenSplit({ dispatches: report.dispatches, taskIid });
-    report.dispatches = tokenSplitSweep.dispatches;
+    applySweepToReport(report, tokenSplitSweep);
 
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);
@@ -271,6 +281,9 @@ module.exports = {
       report,
       closedSeqs,
       tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
+      modelVerification: modelCheck.verification,
+      modelCorrectedSeqs: tokenSplitSweep.modelCorrectedSeqs,
+      modelUnverifiedSeqs: tokenSplitSweep.modelUnverifiedSeqs,
       sessionIdWarning,
       reworkCap: summarizeCap(capResult),
     });

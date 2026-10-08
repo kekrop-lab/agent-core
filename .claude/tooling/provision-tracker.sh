@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -27,7 +27,7 @@
 #            contract does not define)
 #   issue::backlog|planned|resolved
 #   handoff::done, handoff::answered, handoff::question, qa::passed,
-#           review::approved, review::not-applicable, blocked, follow-up
+#           review::approved, review::not-applicable, review::no-behaviour-change, blocked, follow-up
 #
 # `review::approved` is provisioned here (an Architect decision) because it is
 # a PROJECT-level label on the reference project, not the group-level one it
@@ -161,6 +161,7 @@ handoff::question|#E67E22|An execution role's other end-of-dispatch signal, alon
 qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolved, adversarial tests green; architect may merge. Symmetric to review::approved
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
 review::not-applicable|#8E44AD|Review is skipped for this MR because its entire value is a measurement no independent re-run could add anything to (workflow_overrides.md §6/§11). Architect-only; mr_merge accepts it in place of review::approved ONLY after confirming the MR's own changed paths touch no executable logic.
+review::no-behaviour-change|#2980B9|Reviewer's chore verdict on the MR under the stack/docs layer: the diff changes no behaviour and contradicts no fact. Required by mr_merge on a kind::chore Task's MR; lives on the MR beside review::approved, never on the Task.
 blocked|#D9534F|Visual marker: this task has at least one open dependency (depends-on line stays authoritative for same-project deps; label is authoritative, hand-maintained, for cross-project ones)
 follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on records only a known dependency (never inferred). Filter to review in bulk what was created on your behalf
 EOF

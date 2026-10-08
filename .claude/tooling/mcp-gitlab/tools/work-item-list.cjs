@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-list.cjs — `work_item_list` (#252). Filtered reads
  * (state, labels, milestone, parent) for the sweeps the Architect runs.
@@ -56,6 +56,12 @@ module.exports = {
     if (a.labels !== undefined && !Array.isArray(a.labels)) {
       return ctxLib.refusedResult('"labels" must be an array of label names when given');
     }
+    // Validate "state" on BOTH paths before any request (#804): without "parent" the
+    // value goes straight to GitLab's REST filter, which answers an unknown word
+    // with an empty list instead of a refusal.
+    if (typeof a.state === 'string' && a.state.trim() !== '' && !wi.graphqlStateFromRestFilter(a.state)) {
+      return ctxLib.refusedResult(`"state" must be "opened" or "closed" when given, got ${JSON.stringify(a.state)}`);
+    }
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();
 
@@ -73,9 +79,6 @@ module.exports = {
           // Comparing them directly always disagreed and returned an empty
           // list with no refusal (#286) — translate the filter value first.
           const wantedState = wi.graphqlStateFromRestFilter(a.state);
-          if (!wantedState) {
-            return ctxLib.refusedResult(`"state" must be "opened" or "closed" when given, got ${JSON.stringify(a.state)}`);
-          }
           children = children.filter((c) => c.state === wantedState);
         }
         if (Array.isArray(a.labels) && a.labels.length > 0) {

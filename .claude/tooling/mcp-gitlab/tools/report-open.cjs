@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/report-open.cjs — `report_open`: creates the draft execution-report
  * comment on a Task at its first dispatch (#254, the "recorded live" principle).
@@ -86,11 +86,11 @@ module.exports = {
     'Creates the draft kekrop-task-report/1 comment on a Task at its first dispatch. If the Task ' +
     'already carries an OPEN (draft) report note — the redo of a dispatch whose earlier session died ' +
     'before ever finalizing — this REUSES that same note (refreshing branch/issue to this call\'s own ' +
-    'values) and returns it with "reused": true, rather than minting a second one (#513: the ' +
+    'values) and returns it with "reused": true, rather than minting a second one (the ' +
     'one-Task-one-report invariant is enforced here, at write time, never by deleting anything — the ' +
     'existing draft\'s own dispatches[] always survive untouched). Still refuses outright if the Task\'s ' +
     'report is already FINALIZED (draft:false) — call report_append_dispatch or report_finalize for an ' +
-    'in-progress one instead. "branch" accepts explicit null (#517) for a decision-only Task that never ' +
+    'in-progress one instead. "branch" accepts explicit null for a decision-only Task that never ' +
     'grew one — never an empty/whitespace string, and never an obviously bogus placeholder ("null"/"none", ' +
     'case/whitespace-insensitive), both refused loudly rather than stored as if they were a real branch name.',
   inputSchema: {

@@ -446,7 +446,8 @@ const { isUsableWindow } = require('./window-usability.cjs');
 // the other four report-touching call sites already fetch/persist a report
 // as their own primary job and call `resolveTokenSplit` directly.
 const { listNotes } = require('./notes.cjs');
-const { findReportNote } = require('./report-schema.cjs');
+const { findReportNote, applyDispatchEntryCorrection } = require('./report-schema.cjs');
+const { familyOfModelString } = require('./model-pin.cjs');
 const { persistReport } = require('./report-persist.cjs');
 
 const RAW_TOKEN_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h'];
@@ -696,6 +697,99 @@ function applyUsage(entry, usage) {
 }
 
 /**
+ * agent-core Task #811 (facts REP-DISP-20 / REP-DISP-21): the model a sub-agent transcript actually records,
+ * compared with the model stored on the entry at the moment the entry's token split is resolved.
+ *
+ * The transcript is located by the entry's OWN recorded `agent_id` (journal `agent_transcript_path` for that exact
+ * agent, or the exact `agent-<id>.jsonl` file of the entry's own session) — never by role or Task iid. Exactly one
+ * still-existing candidate is required; none or several is "cannot verify", never a guess.
+ */
+const TRANSCRIPT_MODEL_CORRECTION_REASON = 'measured from the sub-agent transcript';
+
+/** The most frequent `"model":"claude-..."` value in a transcript file, or null (no model field, unreadable). Escaped JSON inside tool inputs never matches: its quotes carry a backslash. */
+function readTranscriptModel(transcriptPath) {
+  let text;
+  try {
+    text = fs.readFileSync(transcriptPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const counts = new Map();
+  for (const m of text.matchAll(/"model":"(claude-[A-Za-z0-9._-]+)"/g)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+  let best = null;
+  for (const [id, n] of counts) if (best === null || n >= counts.get(best)) best = id;
+  return best;
+}
+
+function transcriptPathForEntry(d, root) {
+  const found = new Set();
+  for (const j of journalEntriesForAgent(d.session_id, d.agent_id, root)) {
+    if (typeof j.agent_transcript_path === 'string' && fs.existsSync(j.agent_transcript_path)) found.add(j.agent_transcript_path);
+  }
+  if (typeof d.session_id === 'string' && d.session_id !== '' && !isSessionIdUnavailableMarked(d)) {
+    for (const t of transcriptPathsForAgent(d.session_id, d.agent_id, root)) found.add(t.transcriptPath);
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/**
+ * For every seq in `resolvedSeqs` whose entry carries an `agent_id`: reads the transcript's model id; a difference
+ * from the stored `model.id` is written through `applyDispatchEntryCorrection` (the REP-CORR-6 mechanism, one
+ * `corrections` entry per corrected seq, `from` kept) — never a silent overwrite. Nothing to compare (no
+ * transcript, no model field, an id naming no known family) leaves the entry untouched and lists the seq as
+ * unverified. Returns `{dispatches, corrections, correctedSeqs, unverifiedSeqs}`.
+ */
+function verifyModelsFromTranscripts(list, resolvedSeqs, root) {
+  let pseudo = { dispatches: list, corrections: [] };
+  const correctedSeqs = [];
+  const unverifiedSeqs = [];
+  for (const seq of resolvedSeqs) {
+    const index = pseudo.dispatches.findIndex((d) => d.seq === seq);
+    if (index === -1) continue;
+    const d = pseudo.dispatches[index];
+    // Role-keyed resolution has no exact transcript key: the model cannot be compared, and REP-DISP-21 requires that
+    // to be visible (listed as unverified), never silent.
+    if (typeof d.agent_id !== 'string' || d.agent_id === '') {
+      unverifiedSeqs.push(seq);
+      continue;
+    }
+    const transcriptPath = transcriptPathForEntry(d, root);
+    const measuredId = transcriptPath ? readTranscriptModel(transcriptPath) : null;
+    const measuredFamily = measuredId ? familyOfModelString(measuredId) : null;
+    if (measuredId === null || measuredFamily === null) {
+      unverifiedSeqs.push(seq);
+      continue;
+    }
+    const stored = d.model && typeof d.model === 'object' ? d.model : {};
+    if (stored.id === measuredId && stored.family === measuredFamily) continue;
+    pseudo = applyDispatchEntryCorrection(
+      pseudo,
+      seq,
+      index,
+      { model: { family: measuredFamily, id: measuredId } },
+      TRANSCRIPT_MODEL_CORRECTION_REASON,
+    ).report;
+    correctedSeqs.push(seq);
+  }
+  return { dispatches: pseudo.dispatches, corrections: pseudo.corrections, correctedSeqs, unverifiedSeqs };
+}
+
+/**
+ * Folds one `resolveTokenSplit` result into `report`, in place: the swept `dispatches[]` plus any transcript-model
+ * corrections appended to the report's own `corrections[]`. The one place a caller does this, so a correction can
+ * never be computed and then dropped by a caller that only copies `dispatches`.
+ */
+function applySweepToReport(report, sweep) {
+  report.dispatches = sweep.dispatches;
+  if (Array.isArray(sweep.corrections) && sweep.corrections.length > 0) {
+    report.corrections = (Array.isArray(report.corrections) ? report.corrections : []).concat(sweep.corrections);
+  }
+  return report;
+}
+
+const NO_MODEL_RESULT = { corrections: [], modelCorrectedSeqs: [], modelUnverifiedSeqs: [] };
+
+/**
  * The whole three-step resolution for one report's `dispatches[]`
  * (Task #540's own contract, this file's own header). Never mutates the
  * caller's own array/entries — every entry in the returned `dispatches` is
@@ -721,12 +815,12 @@ function applyUsage(entry, usage) {
 function resolveTokenSplit({ dispatches, taskIid }) {
   const list = Array.isArray(dispatches) ? dispatches.map((d) => Object.assign({}, d)) : [];
   if (list.length === 0) {
-    return { dispatches: list, reason: null, resolvedSeqs: [] };
+    return Object.assign({ dispatches: list, reason: null, resolvedSeqs: [] }, NO_MODEL_RESULT);
   }
 
   const unmeasured = list.map((d, index) => ({ d, index })).filter(({ d }) => isUnmeasured(d));
   if (unmeasured.length === 0) {
-    return { dispatches: list, reason: null, resolvedSeqs: [] };
+    return Object.assign({ dispatches: list, reason: null, resolvedSeqs: [] }, NO_MODEL_RESULT);
   }
 
   const root = resolveProjectsRoot();
@@ -1213,7 +1307,16 @@ function resolveTokenSplit({ dispatches, taskIid }) {
       : TOKEN_SPLIT_UNMEASURABLE_REASON.DISPATCH_INTERRUPTED_UNREADABLE;
   }
 
-  return { dispatches: list, reason, resolvedSeqs };
+  // #811: compare the transcript's recorded model with each newly resolved entry's stored one.
+  const modelStep = verifyModelsFromTranscripts(list, resolvedSeqs, root);
+  return {
+    dispatches: modelStep.dispatches,
+    reason,
+    resolvedSeqs,
+    corrections: modelStep.corrections,
+    modelCorrectedSeqs: modelStep.correctedSeqs,
+    modelUnverifiedSeqs: modelStep.unverifiedSeqs,
+  };
 }
 
 /**
@@ -1265,10 +1368,11 @@ async function sweepAndPersistTokenSplit(client, projectId, taskIid) {
   }
 
   const dispatches = Array.isArray(found.report.dispatches) ? found.report.dispatches : [];
-  let swept;
+  let sweep;
   let resolvedSeqs;
   try {
-    ({ dispatches: swept, resolvedSeqs } = resolveTokenSplit({ dispatches, taskIid }));
+    sweep = resolveTokenSplit({ dispatches, taskIid });
+    resolvedSeqs = sweep.resolvedSeqs;
   } catch (e) {
     // Genuinely never observed (resolveTokenSplit's own "NEVER REFUSES"
     // contract has no error return of its own), but this function's own
@@ -1284,7 +1388,8 @@ async function sweepAndPersistTokenSplit(client, projectId, taskIid) {
     return { attempted: true, resolvedSeqs: [] };
   }
 
-  const updatedReport = Object.assign({}, found.report, { dispatches: swept });
+  const updatedReport = Object.assign({}, found.report);
+  applySweepToReport(updatedReport, sweep);
   const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
   if (!persisted.ok) {
     return { attempted: true, resolvedSeqs, persistFailed: true, reason: `${persisted.rule}: ${persisted.reason}` };
@@ -1300,5 +1405,6 @@ module.exports = {
   transcriptPathsForAgent,
   isUnmeasured,
   resolveTokenSplit,
+  applySweepToReport,
   sweepAndPersistTokenSplit,
 };

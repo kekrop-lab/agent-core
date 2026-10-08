@@ -218,7 +218,7 @@ const {
 const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 const { mineReportFields } = require('./lib/report-mining.cjs');
-const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+const { resolveTokenSplit, applySweepToReport } = require('./lib/token-split-resolve.cjs');
 const { backfillUntrackedDispatchWindows } = require('./lib/close-time-backfill.cjs');
 const { restPaginated } = require('../gitlab.cjs');
 const closeConfig = require('./lib/close-config.cjs');
@@ -458,7 +458,8 @@ module.exports = {
     // #479's own refusal check used to state here). NEVER refuses — see
     // tools/lib/token-split-resolve.cjs's own header.
     const tokenSplitResolution = resolveTokenSplit({ dispatches: found.report.dispatches, taskIid });
-    const reportWithResolvedDispatches = Object.assign({}, found.report, { dispatches: tokenSplitResolution.dispatches });
+    const reportWithResolvedDispatches = Object.assign({}, found.report);
+    applySweepToReport(reportWithResolvedDispatches, tokenSplitResolution);
 
     // Task #477/#478: mine route/timing/review/qa/pipelines/code from
     // GitLab itself — UNCONDITIONALLY, on every call, now that `fields:

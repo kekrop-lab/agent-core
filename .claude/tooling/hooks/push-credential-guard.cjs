@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
  * Denies a resolved `git push` invocation unless its own command line
@@ -23,12 +23,10 @@
  *     argument, a force-push, `--no-verify`, `remote set-url` — a bare
  *     `git push` carries none of those; there is nothing for that guard's
  *     four legs to catch here.
- *   - `worktree-isolation-guard.cjs` covers WHICH CHECKOUT a command runs
- *     in, not WHICH IDENTITY it runs as, and is deliberately scoped to a
- *     dispatched sub-session only — in this ecosystem's model, always one of
- *     the six execution roles, never the Architect (see that hook's own
- *     header) — this guard is NOT so scoped (see "THE ARCHITECT IS NOT
- *     CARVED OUT" below).
+ *   - A shared-checkout isolation hook (withdrawn at #465, removed at #803)
+ *     covered WHICH CHECKOUT a command runs in, not WHICH IDENTITY it runs
+ *     as, and was scoped to a dispatched sub-session only — this guard is
+ *     NOT so scoped (see "THE ARCHITECT IS NOT CARVED OUT" below).
  *
  * WHY A NEW SIBLING FILE, NOT A MERGE — same precedent `git-bans-guard.cjs`'s
  * own header already recorded for the identical question: every prior leg
@@ -37,17 +35,16 @@
  * (branch state / message content / author identity / network+gate-bypass
  * / now: push credential configuration).
  *
- * THE ARCHITECT IS NOT CARVED OUT. `worktree-isolation-guard.cjs` exempts
+ * THE ARCHITECT IS NOT CARVED OUT. The removed branch-state hook exempted
  * the interactive Architect session because recovering a corrupted shared
  * checkout is its own job and blocking it would remove the only recovery
- * path (that hook's own header, "Deliberately scoped"). No such argument
- * exists here: an Architect pushing bare has the identical defect (#448's
+ * path. No such argument exists here: an Architect pushing bare has the identical defect (#448's
  * own header names the orchestrating Architect explicitly — it works in
  * the main checkout and pushes merges/tags from there, which no
  * worktree-based measure ever reaches), and it has no legitimate need to
  * push without naming its own PAT. Every role is checked alike.
  *
- * ALSO, UNLIKE `worktree-isolation-guard.cjs`: this guard does NOT care
+ * ALSO, UNLIKE a branch-state guard: this guard does NOT care
  * which checkout (main vs. a linked worktree) the call runs in — the
  * credential-configuration defect is identical either way, so there is no
  * `isMainCheckout()`-style cwd check here at all.
@@ -156,8 +153,8 @@
  * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
  * substitution bodies, here-doc bodies), `./command-resolve.cjs`
  * (env/wrapper/`sh -c`/`eval`/subshell resolution) and `./active-role.cjs`
- * (the "which role is active" resolver `worktree-isolation-guard.cjs`
- * originated, extracted at this same Task rather than re-derived — see
+ * (the "which role is active" resolver, originally extracted from the
+ * since-removed isolation hook at this same Task rather than re-derived — see
  * that module's own header) — used HERE only to make the ready-to-paste
  * remedy name the acting role's own PAT file when resolvable, never to
  * gate anything (see "REMOVED, DELIBERATELY" above). `require()`d the
@@ -205,9 +202,8 @@
  *   - Global git options this guard does not recognize as such (anything
  *     `-`-prefixed that is not `-C`/`-c`/`--work-tree`/`--git-dir`/a
  *     self-contained `--foo=bar` token) are skipped one token at a time —
- *     `worktree-isolation-guard.cjs`'s own `isMutatingGitInvocation()` and
- *     `git-bans-guard.cjs`'s own `skipGlobalOptions()` already document and
- *     accept the identical shape of gap.
+ *     `git-bans-guard.cjs`'s own `skipGlobalOptions()` already documents and
+ *     accepts the identical shape of gap.
  *   - Bundled short flags on `push` itself are not inspected at all — this
  *     guard's own check never looks at `push`'s own argv beyond reusing
  *     it verbatim in the remedy text, so there is nothing here for a

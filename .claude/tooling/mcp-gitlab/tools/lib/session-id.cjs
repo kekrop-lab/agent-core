@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/lib/session-id.cjs — derives the dispatch `session_id` this server
  * itself persists onto a `dispatches[]` entry (agent-core Task #613,
@@ -68,8 +68,8 @@ function deriveSessionId() {
     warning:
       'CLAUDE_CODE_SESSION_ID is absent/empty in this MCP server\'s own process environment — this ' +
       'dispatches[] entry persists "session_id": null. The close-time token-split resolver falls through ' +
-      'to its role/task-scoped fallback for this entry, exactly as for a pre-#551 entry recorded with no ' +
-      'session_id at all (agent-core Task #613).',
+      'to its role/task-scoped fallback for this entry, exactly as for an older entry recorded with no ' +
+      'session_id at all.',
   };
 }
 

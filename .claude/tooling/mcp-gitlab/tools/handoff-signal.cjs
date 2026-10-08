@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * AGENT-CORE TASK #674 (Issue #671, Ask item 1) — TWO CHANGES TO THE
  * BILLING BELOW, WHICH THE ROUND-BY-ROUND ACCOUNT FURTHER DOWN DOES NOT YET
@@ -502,8 +502,8 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileEvents
             unconfirmed: true,
             reason:
               'could not read this Task\'s own resource_label_events feed to reconcile against a possible ' +
-              'earlier signal of this same role already having billed this window (agent-core Task #610 rework ' +
-              'round 1) — not re-billed without that confirmation; its time stays exactly as already recorded ' +
+              'earlier signal of this same role already having billed this window ' +
+              '(first reconcile pass) — not re-billed without that confirmation; its time stays exactly as already recorded ' +
               'rather than risking a double count',
           });
           continue;
@@ -520,7 +520,7 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileEvents
             unconfirmed: true,
             reason:
               'a handoff::question or handoff::done signal from this same role already landed at or after this ' +
-              'window\'s start (agent-core Task #610 rework round 1, widened by #674 to no upper bound) — an ' +
+              'window\'s start, with no upper bound on how late it landed — an ' +
               'earlier signal already had its one chance to bill this window itself, however late it landed; ' +
               'not billed again to avoid a double count, even though no "timeLogged" marker was ever placed for ' +
               'it (the round that closed this window was not accepted via handoff_accept)',
@@ -558,7 +558,7 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileEvents
           reason:
             'could not read this Task\'s own resource_label_events feed to reconcile against a possible ' +
             'earlier signal of this same role already having billed part of this still-open window ' +
-            '(agent-core Task #610 rework round 2) — not billed without that confirmation; its time stays ' +
+            '(still-open window pass) — not billed without that confirmation; its time stays ' +
             'exactly as already recorded rather than risking a double count',
         });
         continue;
@@ -683,7 +683,7 @@ module.exports = {
         type: 'string',
         enum: ['done', 'question'],
         description:
-          'Which end-of-dispatch signal to add (#567): "done" (the default — the role finished its step) or ' +
+          'Which end-of-dispatch signal to add: "done" (the default — the role finished its step) or ' +
           '"question" (the role is escalating an ambiguity per workflow.md §11 — its ONE tracker act for an ' +
           'escalation, mirroring "done" for a finished step). Never call this twice for the same round with two ' +
           'different kinds.',

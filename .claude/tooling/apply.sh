@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.
@@ -261,7 +261,9 @@ if [ -n "$LAYERS" ]; then
     done
   )"
   for requested_layer in $(printf '%s' "$ENV_LAYERS" | tr ',' ' '); do
-    if ! printf '%s\n' "$SHIPPED_LAYERS" | grep -qxF "$requested_layer"; then
+    # Here-string, not a pipe into grep -q: under pipefail an early-matching reader
+    # kills the writer with SIGPIPE and the "!" flips for a shipped layer (#809).
+    if ! grep -qxF "$requested_layer" <<<"$SHIPPED_LAYERS"; then
       echo "ERROR: layer '$requested_layer' does not exist at $TAG — nothing was changed." >&2
       echo "       Layers shipped at $TAG: $(printf '%s\n' "$SHIPPED_LAYERS" | grep -v '^$' | tr '\n' ' ')" >&2
       exit 1

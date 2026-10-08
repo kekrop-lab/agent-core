@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash tool (Task #381). Denies
  * four `git` invocation shapes that were, before this Task, forbidden ONLY
@@ -9,30 +9,27 @@
  * turned up exactly one hit, `version-check.cjs`'s own unrelated
  * `git ls-remote`. Sibling hooks already covered `git commit`'s message
  * (`commit-message-guard.cjs`) and its author/committer identity
- * (`commit-identity-guard.cjs`), and the shared checkout's own branch state
- * (`worktree-isolation-guard.cjs`) — none of them, and no other guard, ever
+ * (`commit-identity-guard.cjs`) — neither of them, and no other guard, ever
  * looked at `git remote`, a credential on a `git` command line, or a
  * force-push/`--no-verify` shape at all.
  *
  * WHY A NEW SIBLING FILE, NOT A MERGE INTO AN EXISTING GUARD (Task #381's
  * own first "scope of work" item — Architect decision, recorded here per
  * that item's own instruction). Every prior leg of this hook class landed
- * as its own file (`commit-message-guard.cjs`, `commit-identity-guard.cjs`,
- * `worktree-isolation-guard.cjs`), never folded into a neighbour, and this
+ * as its own file (`commit-message-guard.cjs`, `commit-identity-guard.cjs`), never folded into a neighbour, and this
  * guard's own subject keeps that precedent rather than breaking it:
- *   - NOT `worktree-isolation-guard.cjs` — that hook's property is the
- *     shared checkout's own BRANCH STATE (which ref is checked out, whether
- *     it was force-moved) and is deliberately scoped to a DISPATCHED
- *     EXECUTION ROLE only (never the Architect's own interactive session —
- *     see that hook's own header, "Deliberately scoped"). This guard's
+ *   - NOT a shared-checkout isolation hook (one existed, was withdrawn at
+ *     #465 and removed at #803) — its property was the shared checkout's own
+ *     BRANCH STATE (which ref is checked out, whether it was force-moved),
+ *     scoped to a DISPATCHED EXECUTION ROLE only. This guard's
  *     four legs are about the NETWORK (a leaked credential, a repointed
  *     remote) and about BYPASSING THIS PROJECT'S OWN GATES (a force-push,
  *     `--no-verify`) — an entirely different property, and one that binds
  *     EVERY session, the Architect's own included (`manifesto.md` §7 names
  *     no role carve-out for either ban). Task #381's own boundary line is
- *     explicit: "do not widen `worktree-isolation-guard`'s verb set — that
- *     guard is about branch state, this one is about the network and about
- *     bypassing gates."
+ *     explicit: do not widen the branch-state hook's verb set — that guard
+ *     is about branch state, this one is about the network and about
+ *     bypassing gates.
  *   - NOT `commit-identity-guard.cjs` — that hook's property is WHO authored
  *     a commit (an attribution defect, repairable only by a force-push the
  *     release checklist does not itself authorize). This guard's properties
@@ -50,18 +47,16 @@
  *     #379's own property (attribution) stayed inside `commit-identity-
  *     guard.cjs`; this Task's four properties (network + gate-bypass) get
  *     their own file instead of being folded into that one, or into
- *     `worktree-isolation-guard.cjs`, on the strength of the same
- *     "different property, different file" precedent both existing splits
- *     already established.
+ *     a branch-state hook, on the strength of the same "different
+ *     property, different file" precedent.
  *
  * THE FOUR LEGS (Task #381's own "scope of work" item 2) — every one of
- * them a git INVOCATION shape, matched the same way `worktree-isolation-
- * guard.cjs` matches its own `checkout`/`switch`/`stash`/`reset`/
- * `branch -f`: resolve the segment's command via `command-resolve.cjs`,
+ * them a git INVOCATION shape, matched the way the removed branch-state hook
+ * matched its own `checkout`/`switch`/`stash`/`reset`/`branch -f`: resolve the segment's command via `command-resolve.cjs`,
  * confirm the resolved command word is `git`, then inspect its own argv.
- * UNLIKE `worktree-isolation-guard.cjs`, this guard fires for EVERY
- * session, not only a dispatched execution role — see "NOT worktree-
- * isolation-guard.cjs" above for why that scoping does not apply here.
+ * UNLIKE that branch-state hook, this guard fires for EVERY
+ * session, not only a dispatched execution role — see "NOT a shared-checkout
+ * isolation hook" above for why that scoping does not apply here.
  *
  *   1. `git remote set-url` — denied UNCONDITIONALLY, no escape at all
  *      (there is no legitimate reason to ever run it in a shared checkout).
@@ -163,8 +158,8 @@
  * as a `-c` operand, and this Task's own scope never asked for a general
  * stdin-content tracer.
  *
- * Segment/recursion shape — modeled directly on `worktree-isolation-
- * guard.cjs`'s own `checkSegment()`/`evaluateCommandString()` pair (same
+ * Segment/recursion shape — modeled directly on the removed branch-state
+ * hook's own `checkSegment()`/`evaluateCommandString()` pair (same
  * task: "recognize a `git <verb>`-shaped invocation, wrapped or not, and
  * return a deny message or `null`"), NOT `commit-identity-guard.cjs`'s own
  * exported-`Map` recursion: none of this guard's four legs needs to track
@@ -198,9 +193,8 @@
  *   - Global git options this guard does not recognize as such (anything
  *     `-`-prefixed that is not `-C`/`-c`/`--work-tree`/`--git-dir`/a
  *     self-contained `--foo=bar` token) are skipped one token at a time,
- *     the SAME best-effort direction `worktree-isolation-guard.cjs`'s own
- *     `isMutatingGitInvocation()` already documents and accepts for the
- *     identical shape of gap.
+ *     the SAME best-effort direction the removed branch-state hook took for
+ *     the identical shape of gap.
  *   - `git config [--replace-all] remote.<name>.url <value>` and the
  *     `remote.<name>.pushurl` spelling ARE covered as of rework round 1
  *     (Reviewer Minor finding, folded in by the Architect) — see leg 1
@@ -335,8 +329,8 @@ const NO_VERIFY_FLAGS = {
 /**
  * Resolves the index, among `gitArgs` (the tokens AFTER the resolved
  * command word `git` itself), past git's own GLOBAL options up to the first
- * subcommand candidate. Mirrors `worktree-isolation-guard.cjs`'s own
- * `isMutatingGitInvocation()` global-option skip (same documented,
+ * subcommand candidate. Mirrors the removed branch-state hook's
+ * global-option skip (same documented,
  * accepted gap for an unrecognized global-flag shape).
  */
 function skipGlobalOptions(gitArgs) {
@@ -536,7 +530,7 @@ function noVerifyDenyMessage(subcommand, dashNAlso) {
  * Evaluates one already-tokenized segment. Returns a deny message or
  * `null`. `depth` bounds the `sh -c`/`bash -c`/`eval` recursion, the same
  * shared bound (`commandResolve.MAX_RECURSION_DEPTH`) every sibling in this
- * family uses. Modeled directly on `worktree-isolation-guard.cjs`'s own
+ * family uses. Modeled directly on the removed branch-state hook's own
  * `checkSegment()` — see header comment, "Segment/recursion shape".
  */
 function checkSegment(segment, depth) {

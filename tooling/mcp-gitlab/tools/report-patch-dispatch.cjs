@@ -133,7 +133,7 @@ const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 // agent-core Task #602: every report-touching call also sweeps dispatches[]'s
 // own all-null entries — see tools/lib/token-split-resolve.cjs's own header.
-const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+const { resolveTokenSplit, applySweepToReport } = require('./lib/token-split-resolve.cjs');
 
 module.exports = {
   name: 'report_patch_dispatch',
@@ -277,7 +277,7 @@ module.exports = {
     // just closed (patch.close: true), whose own window only just became
     // attributable. See tools/lib/token-split-resolve.cjs's own header.
     const tokenSplitSweep = resolveTokenSplit({ dispatches: report.dispatches, taskIid });
-    report.dispatches = tokenSplitSweep.dispatches;
+    applySweepToReport(report, tokenSplitSweep);
 
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);

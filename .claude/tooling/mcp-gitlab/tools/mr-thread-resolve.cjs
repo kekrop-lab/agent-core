@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/mr-thread-resolve.cjs — the "mr_thread_resolve" tool (#255, child of
  * the mcp-gitlab server Issue #248). Marks one discussion RESOLVED — never
@@ -39,7 +39,7 @@ module.exports = {
   name: 'mr_thread_resolve',
   description:
     'Marks one MR discussion thread RESOLVED. There is no "unresolve" — only the thread\'s author resolves ' +
-    'it, and only after verifying the fix (workflow.md §6). Own-thread authorship IS enforced (#335) — the ' +
+    'it, and only after verifying the fix (workflow.md §6). Own-thread authorship IS enforced — the ' +
     'permission gate in front of this handler compares who actually authored the thread against who is ' +
     'actually calling, both read live from GitLab — but this handler itself performs no such check.',
   inputSchema: {

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branches-list.cjs — `protected_branches_list` (#430, child
  * of the #426 audit). Lists this project's protected-branch rules
@@ -62,7 +62,7 @@ module.exports = {
     'Lists this project\'s protected-branch rules (GET projects/:id/protected_branches): pattern/name, ' +
     'push/merge access levels, allow_force_push. A project with none configured returns an empty list, never ' +
     'an error. Read-only — no update/delete for protected refs exists in this tool family; ' +
-    'protected_branch_protect (#647) is create-only.',
+    'protected_branch_protect is create-only.',
   inputSchema: {
     type: 'object',
     properties: {

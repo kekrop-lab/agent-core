@@ -461,8 +461,8 @@ assert_contains "routing: architect allowed protected_branch_protect" '"ok":true
 #    READ_TOOLS -- proven here with Runner, the most restricted role, the
 #    same way section 9 above proves branch_get with Runner rather than a
 #    role that might carry its own carve-out. The seven WRITE tools are
-#    Architect-only (REP-DISP-1, REP-DISP-2 -- "dispatches ... known only to the
-#    orchestrating Architect"; workflow.md §11's "an execution role stops
+#    Architect-only (REP-DISP-1, REP-DISP-2 -- "dispatches ... supplied by the
+#    orchestrating Architect at dispatch time"; workflow.md §11's "an execution role stops
 #    and returns its question") -- refused for a non-Architect role by the
 #    same default-deny posture as any other tool absent from that role's
 #    own matrix entry. One write tool (report_open) is exercised here; all

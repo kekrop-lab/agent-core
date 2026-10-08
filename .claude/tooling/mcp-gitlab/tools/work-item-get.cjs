@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-get.cjs — `work_item_get` (#252). Returns PARSED
  * structure, never a raw GitLab payload for a caller to parse by hand
@@ -34,7 +34,7 @@ module.exports = {
   description:
     'Reads one Task or Issue by iid and returns it PARSED: description split into its two parts (summary + ' +
     'english) plus legacy/language-block flags, depends-on reported as {format, entries, raw} — permanently ' +
-    'tolerant of the pre-#263 legacy item format, never fabricating a value where none exists (absent vs. an ' +
+    'tolerant of the legacy item format, never fabricating a value where none exists (absent vs. an ' +
     'explicit "none" are distinct formats) — labels split by family (kind/status/repo/blocked/others), parent, ' +
     'milestone, children, and the current assignee ({username, id}, or explicit null when unassigned — GitLab ' +
     'CE carries at most one, never a raw array) — never a raw markdown description or an unparsed label array.',

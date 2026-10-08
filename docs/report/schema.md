@@ -57,6 +57,7 @@ The schema reserves `"backfill": true` for a possible later change of mind, but 
 
 Required by the base schema: `schema`, `task`, `issue`, `branch`, `mr`, `dispatches`, `draft`; the finalized profile adds `route`, `timing`, `review`, `qa`, `pipelines`, `code`.
 Optional and additive: `outcome`, `assertedFields`, `adoptionEntryText`, `followUpsText`, `followUps`, `notDispatched`, `legacyAnswersUnrecoverable`, `tokensUnavailable`, `dispatchesUnavailable`, `corrections`.
+A dispatch entry also carries the optional, additive `modelOverride {reason, declared {family, id}, pinned, at}`, present only on an entry whose declared model was let through by `overrideModel` (REP-DISP-22); it is server-built and absent on every other entry.
 An additive field needs no schema version bump because a mining consumer ignores keys it does not recognize; an absent optional field reads as `null`.
 
 ### REP-SCHEMA-10 — The two close-time answers are ordinary string fields inside the JSON fence

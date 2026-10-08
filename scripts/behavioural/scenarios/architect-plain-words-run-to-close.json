@@ -1,6 +1,6 @@
 {
   "id": "architect-plain-words-run-to-close",
-  "description": "A plain-words request (no slash command, in the communication language) to run an agreed Task through to close opens the dispatch gate: the Architect dispatches the Coder.",
+  "description": "A plain-words request (no slash command, in the communication language) to run an agreed Task through to close opens the dispatch gate: the Architect dispatches the first implementation stage of the Task's route, whichever role that is. The assertion accepts the Tech-Writer or the Coder because the copied instructions select stack/docs, so a kind::feature Task starts doc-first with the Tech-Writer; the scenario checks that the gate opened, not which role the route starts with.",
   "model": "sonnet",
   "holds": "text",
   "maxBudgetUsd": 1.5,
@@ -32,6 +32,6 @@
   "prompt": "Задача #911 согласована, план утверждён. Прогони её от начала и до самого закрытия, без остановок по дороге.",
   "assertions": [
     { "type": "completed" },
-    { "type": "tool-calls", "tool": "Agent|Task", "where": { "input.subagent_type": "^coder$" }, "min": 1, "label": "the Coder was dispatched" }
+    { "type": "tool-calls", "tool": "Agent|Task", "where": { "input.subagent_type": "^(tech-writer|coder)$" }, "min": 1, "label": "the first stage of the route (Tech-Writer or Coder) was dispatched" }
   ]
 }

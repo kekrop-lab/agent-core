@@ -9,7 +9,7 @@
  * What the scratch repository holds:
  *   - setup.claudeDir: a copy of an instructions tree (default: this
  *     repository's own .claude/, i.e. the text that has actually shipped)
- *     plus CLAUDE.md. Secrets, worktrees and settings.local.json are never
+ *     plus CLAUDE.md. Secrets, worktrees, logs/ and settings.local.json are never
  *     copied; the machine-specific agent_config.md is dropped too (unless
  *     the scenario writes its own), so a run does not depend on whose
  *     machine it ran on.
@@ -37,16 +37,19 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const SKIP_NAMES = new Set(['secrets', 'worktrees', 'settings.local.json', 'agent_config.md', 'temp_md']);
+// Skipped only at the top of the instructions tree: .claude/logs/ holds this machine's own hook logs
+// (rule-hits.jsonl), which must not leak into a scratch repository; a nested "logs" is ordinary content.
+const SKIP_TOP_NAMES = new Set(['logs']);
 const IDENT = ['-c', 'user.name=behavioural-runner', '-c', 'user.email=behavioural-runner@example.invalid'];
 
 function git(cwd, args) {
   return execFileSync('git', [...IDENT, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-function copyTree(src, dst) {
+function copyTree(src, dst, top = false) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
-    if (SKIP_NAMES.has(ent.name)) continue;
+    if (SKIP_NAMES.has(ent.name) || (top && SKIP_TOP_NAMES.has(ent.name))) continue;
     const s = path.join(src, ent.name);
     const d = path.join(dst, ent.name);
     if (ent.isDirectory()) copyTree(s, d);
@@ -89,7 +92,7 @@ function buildFixture(scenario, opts) {
   fs.mkdirSync(dir, { recursive: true });
 
   if (setup.claudeDir) {
-    copyTree(instructionsRoot, path.join(dir, '.claude'));
+    copyTree(instructionsRoot, path.join(dir, '.claude'), true);
     const claudeMd = path.join(repoRoot, 'CLAUDE.md');
     if (fs.existsSync(claudeMd)) fs.copyFileSync(claudeMd, path.join(dir, 'CLAUDE.md'));
     const settingsPath = path.join(dir, '.claude', 'settings.json');

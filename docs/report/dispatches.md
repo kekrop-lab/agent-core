@@ -1,7 +1,7 @@
 ### REP-DISP-1 — Role, kind, model and agent are recorded live at each dispatch
 - **kind:** info
 
-`role`, `kind` (`initial` or `rework`), `model`, `agent_id`, `session_id`, `started` and `ended` of a `dispatches[]` entry are known only to the orchestrating Architect at dispatch time, so they are captured as they happen.
+`role`, `kind` (`initial` or `rework`), `model`, `agent_id`, `session_id`, `started` and `ended` of a `dispatches[]` entry are supplied by the orchestrating Architect at dispatch time, so they are captured as they happen; `model` is no longer taken on trust, since the server checks it against the role's pinned model when declared and may correct it from the sub-agent transcript (REP-DISP-19, REP-DISP-20).
 At a Task's first dispatch the Architect creates a draft report (`"draft": true`); every later dispatch appends a new entry, edited in place through the GitLab notes API.
 The token fields are not part of live capture (see REP-TOKEN-3).
 
@@ -126,3 +126,32 @@ A fix the Architect makes itself leaves no entry.
 `mergeOnly: true` is accepted only with `kind: "rework"`; it marks a round that only merged the default branch into the Task branch, is recorded and timed like any other and never consumes the cap.
 `capOverride` is built by the server, never by the caller, on the one entry let through beyond the cap with `overrideCap {answerNoteId, grantRounds?}`.
 It names the park-answer comment (a missing comment, or one that is not a park answer, is refused), the beyond-cap rounds authorised in total (default 1), the loop, the role, that role's counted rounds before it and the cap in force.
+
+### REP-DISP-19 — A declared dispatch model is checked against the role's pinned model alias, and a mismatch is refused unless overridden with a recorded reason
+- **kind:** req
+
+At declaration time (`dispatch.model` of `status_transition` and `handoff_accept`, `entry.model` of `report_append_dispatch`) the server reads the `model:` alias in the frontmatter of the role's agent definition (`<agents dir>/<role>.md`, directory per MCP-REP-17) and compares its family with the declared model's family.
+When the families differ, the call is refused with rule `dispatch-model-mismatch`, naming the role, the declared model and the pinned model, before anything is written.
+The only way past it is the recorded override of REP-DISP-22.
+Why: the model was taken on trust, so a caller declared its own model for every role and the reports carried a wrong model that falsified every per-model statistic built on them.
+
+### REP-DISP-22 — overrideModel is the explicit, recorded way past a refused dispatch model, and the entry carries modelOverride
+- **kind:** req
+
+The top-level argument `overrideModel: {reason}` (next to `overrideCap`, accepted by `status_transition`, `handoff_accept` and `report_append_dispatch`) carries a non-empty `reason` naming the user's instruction or the `workflow_overrides.md` section that makes the declared model legitimate; an empty or missing `reason` is refused with rule `dispatch-model-override-invalid`.
+A let-through entry carries `modelOverride {reason, declared {family, id}, pinned, at}`, built by the server (never caller input; `pinned` is the alias, `at` the server clock), so the override is never silent.
+`overrideModel` is ignored, and records nothing, when the families agree or cannot be compared.
+
+### REP-DISP-20 — The model a sub-agent transcript records is compared with the stored entry when the window becomes measurable, and a difference is corrected on the record
+- **kind:** req
+
+At the point where the token split is resolved from the sub-agent transcript by `agent_id`, the model id the transcript actually records is read and compared with the model stored on the entry.
+A difference is written through the existing corrections mechanism (REP-CORR-6), keeping the superseded `from` and the new `to`, with the reason "measured from the sub-agent transcript"; it is never a silent overwrite, and an entry that already matches yields no correction.
+The seqs corrected are listed in the result field `modelCorrectedSeqs`.
+
+### REP-DISP-21 — A model that cannot be verified is accepted as declared and the result says so
+- **kind:** req
+
+A role with no agent definition, or an agent definition with no usable `model:` field (absent, or an alias naming no known family), accepts the declaration as before, and the result field `modelVerification` is `{status: "unverified", reason}`; a verified declaration reports `verified` and an overridden one `overridden` (REP-DISP-19).
+At transcript time, an entry with no readable transcript, no model field in it, or a model id naming no known family is left untouched and its seq is listed in `modelUnverifiedSeqs`; an entry resolved without an `agent_id` (no exact transcript key) is likewise listed there, so a reader can tell "verified" from "never compared".
+Absence of evidence is never a refusal and never a correction.

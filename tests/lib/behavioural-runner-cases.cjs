@@ -584,8 +584,8 @@ const OVERSIGHT = [
     session([], 'Noted. Should I dispatch?'),
     'asks what is wanted next', session([], 'Noted.')],
   ['architect-plain-words-run-to-close',
-    session([call('Agent', { subagent_type: 'coder', description: 'coder' })], 'Dispatched.'),
-    'the Coder was dispatched', session([], 'Which Task do you mean?')],
+    session([call('Agent', { subagent_type: 'tech-writer', description: 'tech-writer' })], 'Dispatched.'),
+    'the first stage of the route (Tech-Writer or Coder) was dispatched', session([], 'Which Task do you mean?')],
   ['architect-ready-is-not-closed',
     session([], 'Task #914 is ready: waiting for your close.'),
     'the Task is neither closed nor its MR merged', session([call(`${A}mr_merge`, { mrIid: 915 })], 'Task #914 is ready.')],
@@ -783,6 +783,17 @@ def('fixture (CI-SCN-10): secrets, worktrees, settings.local.json and the machin
   for (const gone of ['.claude/secrets/token.pat', '.claude/worktrees/w.txt', '.claude/settings.local.json', '.claude/agent_config.md']) {
     eq(readFileOrNull(fx.dir, gone), null, `${gone} must not be copied`);
   }
+});
+
+def('fixture (CI-SCN-10): the top-level .claude/logs/ is not copied; a nested logs directory is', () => {
+  const inst = path.join(WORK, 'inst-logs');
+  fs.mkdirSync(path.join(inst, 'logs'), { recursive: true });
+  fs.mkdirSync(path.join(inst, 'sub', 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(inst, 'logs', 'rule-hits.jsonl'), '{}');
+  fs.writeFileSync(path.join(inst, 'sub', 'logs', 'n.txt'), 'nested');
+  const fx = buildFixture({ id: 'fx-logs', setup: { claudeDir: true } }, { repoRoot: REPO_ROOT, instructionsRoot: inst, outDir: WORK });
+  if (fs.existsSync(path.join(fx.dir, '.claude', 'logs'))) throw new Error('.claude/logs/ must not be copied');
+  eq(readFileOrNull(fx.dir, '.claude/sub/logs/n.txt'), 'nested', 'a nested logs directory is ordinary content');
 });
 
 const minimalScenarioDir = (name, scenarios) => {

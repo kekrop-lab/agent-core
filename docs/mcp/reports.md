@@ -6,7 +6,7 @@
 ### MCP-REP-2 — `report_append_dispatch` stamps `started` from the server clock and persists `ended` as null
 - **kind:** req
 
-It appends one dispatch (role, kind, model; the token split may be left open for a dispatch in flight). `started` is the server's clock at the instant the call is handled, never caller input, and `ended` is always persisted `null` (window open). An entry carrying any key other than role, kind, model and the six token fields, in particular `started` or `ended`, is refused rather than silently dropped.
+It appends one dispatch (role, kind, model; the token split may be left open for a dispatch in flight). The declared model is first checked against the role's pinned agent-definition model, refused on a family mismatch unless `overrideModel {reason}` is passed (REP-DISP-19, REP-DISP-22), and the result carries `modelVerification`, `modelCorrectedSeqs` and `modelUnverifiedSeqs` (REP-DISP-20, REP-DISP-21). `started` is the server's clock at the instant the call is handled, never caller input, and `ended` is always persisted `null` (window open). An entry carrying any key other than role, kind, model and the six token fields, in particular `started` or `ended`, is refused rather than silently dropped.
 
 ### MCP-REP-3 — `report_append_dispatch` auto-closes any other dispatch window that is still open
 - **kind:** req
@@ -37,6 +37,11 @@ Order: the local dispatch-token journal a `SubagentStop` hook wrote at dispatch 
 - **kind:** req
 
 It overrides the default `~/.claude/projects` and is used verbatim. It is never a tool argument: no tool's `inputSchema` accepts a root or path for it, so a caller cannot redirect the server at a directory of its choosing and feed it a fabricated measurement. The report tests point it at a directory that deliberately does not exist, so a test run never scans the machine's real transcript history.
+
+### MCP-REP-17 — `MCP_GITLAB_AGENTS_DIR` moves the agent-definition directory the model pin is read from, and only through the server's environment
+- **kind:** req
+
+The directory holding `<role>.md` is `MCP_GITLAB_AGENTS_DIR` used verbatim when set and non-empty, else `<cwd>/.claude/agents`; it is never a tool argument. A role name that is not a plain token (path separators, dots) is never turned into a path. Where the pin is read from decides whether the model check of REP-DISP-19 runs at all: a missing file or directory is "unverified" (REP-DISP-21), not a refusal.
 
 ### MCP-REP-9 — `report_finalize` refuses a null mined field that has no matching `assertedFields` entry
 - **kind:** req

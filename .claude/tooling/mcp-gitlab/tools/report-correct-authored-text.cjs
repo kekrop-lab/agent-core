@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-authored-text.cjs — `report_correct_authored_text`
  * (agent-core Task #447, joined by `followUps` under agent-core Task #575):
@@ -77,7 +77,7 @@ module.exports = {
     'DISTINCT tool from report_correct_mined_fields, deliberately: those are mined COMPUTATIONS over ' +
     'immutable tracker history, these three are AUTHORED facts the Architect records at close time, a ' +
     'different kind of fact correctable for a different reason (a sentence can be rewritten, a list ' +
-    're-listed, neither "recomputed"). "followUps" (Task #575) is the structured sibling of ' +
+    're-listed, neither "recomputed"). "followUps" is the structured sibling of ' +
     '"followUpsText" — which tails this Task itself directly produced, as [{iid, shape}] — joining this ' +
     'same tool rather than a dedicated one because it is exactly as authored as its prose sibling; the ' +
     'server never checks the two agree with each other. Never a silent overwrite: every call appends one ' +

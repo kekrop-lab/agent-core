@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -799,7 +799,7 @@ discover_new_layers() {
     while IFS= read -r layer; do
       [ -n "$layer" ] || continue
       case ",$EFFECTIVE_LAYERS," in *",$layer,"*) continue ;; esac
-      printf '%s\n' "$old_layers" | grep -qxF "$layer" && continue
+      grep -qxF "$layer" <<<"$old_layers" && continue
       echo
       echo "---"
       echo
@@ -835,7 +835,8 @@ discover_new_layers() {
 if [ -n "$EXPLICIT_LAYERS" ]; then
   SHIPPED_LAYERS="$(printf 'core\ntooling\n%s\n' "$(discover_layers "$CLONE_DIR")")"
   for requested_layer in $(printf '%s' "$EXPLICIT_LAYERS" | tr ',' ' '); do
-    if ! printf '%s\n' "$SHIPPED_LAYERS" | grep -qxF "$requested_layer"; then
+    # Here-string, not a pipe into grep -q (SIGPIPE under pipefail flips the "!", #809).
+    if ! grep -qxF "$requested_layer" <<<"$SHIPPED_LAYERS"; then
       echo "ERROR: layer '$requested_layer' does not exist at $TAG — nothing was changed." >&2
       echo "       Layers shipped at $TAG: $(printf '%s\n' "$SHIPPED_LAYERS" | grep -v '^$' | tr '\n' ' ')" >&2
       exit 1

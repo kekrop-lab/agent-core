@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -2004,6 +2004,12 @@ const APPROVAL_LABEL_BY_ROLE = { reviewer: 'review::approved', qa: 'qa::passed' 
 // (FULL_ACCESS_ROLES, unnarrowed) may ever add it via mr_label_verify.
 const REVIEW_NOT_APPLICABLE_LABEL = 'review::not-applicable';
 
+// #801: the Reviewer's second sign-off label, the chore verdict under the stack/docs layer
+// (MCP-MR-22/24). Unlike REVIEW_NOT_APPLICABLE_LABEL the Reviewer itself may add it; the merge
+// gate's chore-no-behaviour-change leg (doc-first-gate.cjs) requires it on a chore Task's MR.
+const REVIEW_NO_BEHAVIOUR_CHANGE_LABEL = 'review::no-behaviour-change';
+const EXTRA_APPROVAL_LABELS_BY_ROLE = { reviewer: [REVIEW_NO_BEHAVIOUR_CHANGE_LABEL] };
+
 /**
  * Narrowing rule: Reviewer/QA may only ADD their own role's verify label —
  * never a different label, and never a removal (labels are additive-only
@@ -2016,12 +2022,14 @@ function narrowApprovalLabelOnly(args, context, role) {
   if (action !== 'add') {
     return refuse('permission-narrow', 'mr_label_verify may only ADD a label, never remove one', { action });
   }
-  if (label !== expected) {
-    return refuse('permission-narrow', `role "${role}" may only add the "${expected}" label via mr_label_verify`, {
-      role,
-      label,
-      allowed: expected,
-    });
+  const extra = EXTRA_APPROVAL_LABELS_BY_ROLE[role] || [];
+  if (label !== expected && !extra.includes(label)) {
+    const allowed = [expected].concat(extra);
+    return refuse(
+      'permission-narrow',
+      `role "${role}" may only add the ${allowed.map((l) => `"${l}"`).join(' or ')} label via mr_label_verify`,
+      { role, label, allowed: extra.length === 0 ? expected : allowed },
+    );
   }
   return null;
 }
@@ -2599,6 +2607,7 @@ module.exports = {
   TOOL_SUGGESTIONS,
   APPROVAL_LABEL_BY_ROLE,
   REVIEW_NOT_APPLICABLE_LABEL,
+  REVIEW_NO_BEHAVIOUR_CHANGE_LABEL,
   permittedToolsFor,
   checkToolPermission,
   checkArchitectOnlyToolsConsistency,

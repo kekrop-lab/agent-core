@@ -100,7 +100,7 @@ const { persistReport } = require('./report-persist.cjs');
 // both of which open a round only through this function) covers "status_
 // transition carrying a dispatch declaration" AND handoff_accept's own
 // identical round-open, without a second wiring in either caller.
-const { resolveTokenSplit } = require('./token-split-resolve.cjs');
+const { resolveTokenSplit, applySweepToReport } = require('./token-split-resolve.cjs');
 // agent-core Task #613: session_id is server-derived, never caller input —
 // buildDispatchEntry (report-schema.cjs) already ignores declaration.
 // session_id when building the persisted entry; this module surfaces the
@@ -110,6 +110,8 @@ const { resolveTokenSplit } = require('./token-split-resolve.cjs');
 const { deriveSessionId } = require('./session-id.cjs');
 // agent-core Task #703: the rework-cap step, run right after the open-report check below and before any write.
 const reworkCap = require('./rework-cap.cjs');
+// agent-core Task #811: the declared model is checked against the role's pinned model (REP-DISP-19/21).
+const modelPin = require('./model-pin.cjs');
 
 function refuse(rule, reason, extra) {
   return Object.assign({ ok: false, rule, reason }, extra || {});
@@ -270,6 +272,17 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
     if (!capResult.ok) return capResult;
   }
 
+  // #811: the declared model against the role's pinned model — a refusal here happens before any write too.
+  let modelCheck = null;
+  if (declaration.dispatch) {
+    modelCheck = modelPin.evaluate({
+      role: declaration.dispatch.role,
+      model: declaration.dispatch.model,
+      overrideModel: options && options.overrideModel,
+    });
+    if (!modelCheck.ok) return modelCheck;
+  }
+
   const { dispatches: closedDispatches, closedSeqs } = autoCloseOpenWindowsForNewRound(report.dispatches, endedOverride);
 
   const updatedReport = Object.assign({}, report, { dispatches: closedDispatches });
@@ -282,6 +295,7 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
     const nextSeq = (closedDispatches || []).length + 1;
     const built = buildDispatchEntry(nextSeq, declaration.dispatch);
     if (capResult && capResult.capOverride) built.capOverride = capResult.capOverride;
+    if (modelCheck && modelCheck.modelOverride) built.modelOverride = modelCheck.modelOverride;
     updatedReport.dispatches = closedDispatches.concat([built]);
     sessionIdWarning = deriveSessionId().warning;
   } else {
@@ -294,7 +308,7 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
   // just closed above, whose own window only just became attributable. See
   // tools/lib/token-split-resolve.cjs's own header.
   const tokenSplitSweep = resolveTokenSplit({ dispatches: updatedReport.dispatches, taskIid });
-  updatedReport.dispatches = tokenSplitSweep.dispatches;
+  applySweepToReport(updatedReport, tokenSplitSweep);
 
   const persisted = await persistReport(client, projectId, taskIid, found.note.id, updatedReport);
   if (!persisted.ok) return persisted;
@@ -305,6 +319,9 @@ async function openRound(client, projectId, taskIid, to, declaration, endedOverr
     report: updatedReport,
     closedSeqs,
     tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
+    modelVerification: modelCheck ? modelCheck.verification : null,
+    modelCorrectedSeqs: tokenSplitSweep.modelCorrectedSeqs,
+    modelUnverifiedSeqs: tokenSplitSweep.modelUnverifiedSeqs,
     sessionIdWarning,
     reworkCap: capResult ? summarizeCap(capResult) : null,
   };

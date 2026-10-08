@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/server.cjs — the stdio JSON-RPC skeleton for this repository's
  * own GitLab MCP server (#248, this Task: #250). Node, `.cjs`, standard
  * library only — no SDK, no `package.json`, following the precedent of the
  * other four dependency-free scripts already in `tooling/`
  * (`mine-severity.cjs`, `mine-dispatch-tokens.cjs`,
- * `backfill-dispatch-tokens.cjs`, `check-status-transitions.cjs`). No
+ * `check-status-transitions.cjs`). No
  * container, no port: Claude Code itself spawns this process, over stdio,
  * for the lifetime of one session.
  *

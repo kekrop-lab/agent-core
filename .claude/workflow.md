@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -530,11 +530,13 @@ another role's token or the shared `glab` config.
 
 * **One session = one role** (`manifesto.md#single-role-per-session`) — handoff only through Tasks.
 * **The Architect's whole assembled role contract is the output style `architect`** (`.claude/output-styles/architect.md`, generated before release, never hand-edited), selected by `"outputStyle": "architect"` in `.claude/settings.json`. It is part of the main session's system prompt: the default Claude Code prompt is kept, no size cap applies, it survives compaction, and a dispatched sub-session never receives it. Only one output style can be active; a project that already runs its own keeps it, and the Architect core is then not active until the project merges the two (`bootstrap.sh` warns at the end of a sync).
-* **`worktree-isolation-guard.cjs`** (PreToolUse, `Bash`) — **WITHDRAWN: it unconditionally allows, permanently.**
-  Nothing this project has found distinguishes the Architect's own interactive session from a dispatched
-  one, so there is nothing left to gate it on. It stays
-  wired as a single `allow()`. **The rule it used to enforce is now instruction text alone:** a dispatched
-  execution role never switches, stashes, or resets the shared checkout, or force-moves a branch there.
+* **Shared-checkout isolation has no PreToolUse hook.** A hook that denied a dispatched role's own branch-mutating
+  `git` command was withdrawn because nothing available to it distinguishes the Architect's own interactive
+  session from a dispatched one. **The rule it used to enforce is
+  instruction text:** a dispatched execution role never switches, stashes, or resets the shared checkout, or
+  force-moves a branch there. The mechanical parts are `dispatch-guard.cjs` (every fresh role spawn must
+  carry `isolation: "worktree"`) and `tooling/check-shared-checkout.sh` (a check after resumed rounds,
+  #orchestrated-dispatch).
 * The shipped hooks under `tooling/hooks/` are wired into `.claude/settings.json` by `bootstrap.sh`; each
   hook's refusal text states what it denies and why. Any project-specific hook beyond them is recorded in
   `project_params.md#project-hooks`, including what it blocks, and `project_params.md#project-hooks`
@@ -556,9 +558,9 @@ IS the defect, held to ordinary severity rules like any real bug.
   downstream re-checks whether a raw mutation or a leaked token already happened. `gitlab-secrets-file-fence.cjs`'s
   documented bare-`Glob` path-enumeration gap is a non-breach, not a gap in this sense — it never exposes
   the file's *content*.
-* `bash-host-guard.cjs`, `worktree-isolation-guard.cjs` and `push-credential-guard.cjs` are likewise
+* `bash-host-guard.cjs` and `push-credential-guard.cjs` are likewise
   **boundaries with no detector**: each is the only thing standing in front of its own mutation (spawning
-  the runaway `find`; a branch-mutating command against the shared checkout; a `git push` reaching the
+  the runaway `find`; a `git push` reaching the
   remote under whichever identity the ambient credential manager happens to answer with) — a gap in any of
   them is the underlying defect, not a cheap early catch. Nothing downstream re-checks a push's own
   credential configuration once it has already gone out: `commit-identity-guard.cjs` checks the pushed
@@ -770,11 +772,10 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     isolation can never be confirmed under either mode — a live multi-round run has measured it landing
     both ways, one round apart (Mechanic point 2 above), which is exactly why a mechanical check earns
     its keep here rather than a rule either "always isolated" or "always not" could stand in for.
-    **`worktree-isolation-guard.cjs` (#hooks-and-session-hygiene) is withdrawn** — it used to
-    add a narrower, before-the-fact denial of a role's own branch-mutating `git` command against the
-    shared checkout, layered on top of this after-the-fact sample; no signal available to it ever
-    distinguished the one caller it needed to exempt (#hooks-and-session-hygiene), so this check is the only mechanical
-    backstop this property has, detecting rather than preventing.
+    No before-the-fact hook denies a role's own branch-mutating `git` command against the shared checkout
+    (the one that did was withdrawn: no signal available to it distinguished the one caller it needed to
+    exempt, #hooks-and-session-hygiene), so this check is the only mechanical backstop this property has,
+    detecting rather than preventing.
   * **The critical section: shared-checkout check, then frontier recompute, then merge — serialized, one
     at a time.** Check the shared checkout first (above). Then, in this order (never reversed, since
     the start check reads `blocked` as part of its own predicate): **first**, remove `blocked` (#status-lifecycle) from
@@ -878,8 +879,7 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     for the measured reasons no manual fallback is offered.
   * **Confirming isolation, mechanically:** the dispatch call named `isolation: "worktree"` for every
     item being dispatched. An item this cannot be confirmed for does not enter the batch — that is the
-    harness-unsupported escalation immediately above, never a silent fallback to an unisolated dispatch. `worktree-isolation-guard.cjs` (#hooks-and-session-hygiene), which used to back this
-    precondition, is withdrawn — but **`dispatch-guard.cjs` (#hooks-and-session-hygiene) now backs it again, for exactly the
+    harness-unsupported escalation immediately above, never a silent fallback to an unisolated dispatch. **`dispatch-guard.cjs` (#hooks-and-session-hygiene) backs this precondition for exactly the
     fresh-spawn case this bullet covers:** it denies the `Agent` call itself when a role dispatch's own
     `isolation` is not exactly `"worktree"`, with no escape hatch. So checking it here is no longer the
     whole belt on its own — it is a detector in front of that hook's own boundary. **"Confirmed" describes

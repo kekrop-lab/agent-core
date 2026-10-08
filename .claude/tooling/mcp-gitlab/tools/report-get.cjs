@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
 /*
  * tools/report-get.cjs — `report_get`: returns a Task's parsed
  * kekrop-task-report/1 report object, including its `adoptionEntryText`/
@@ -57,8 +57,8 @@ module.exports = {
     "Returns a Task's parsed kekrop-task-report/1 report object, ALWAYS together with " +
     "adoptionEntryText and followUpsText (both null before the report is finalized — " +
     'they are ordinary fields inside the JSON fence, populated only at report_finalize ' +
-    'time) and legacyAnswersUnrecoverable (true only for a report migrated from the old ' +
-    'pre-#350 prose format whose single-marker shape could not be safely recovered — ' +
+    'time) and legacyAnswersUnrecoverable (true only for a report migrated from the ' +
+    'older prose format whose single-marker shape could not be safely recovered — ' +
     'distinguishes "answers unrecoverable, legacy shape" from "no answer recorded" instead ' +
     'of leaving both read back as an indistinguishable null/null; false otherwise). Refuses ' +
     'if the Task carries no report comment.',

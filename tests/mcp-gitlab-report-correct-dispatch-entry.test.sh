@@ -296,6 +296,9 @@ async function main() {
   // never intend to exercise that (tools/lib/token-split-resolve.cjs's own
   // MCP_GITLAB_CLAUDE_PROJECTS_DIR override).
   process.env.MCP_GITLAB_CLAUDE_PROJECTS_DIR = path.join(workDir, 'no-such-claude-projects');
+  // Task #811: this file declares a deliberately "typo'd" model on purpose; point the declaration-time model check
+  // at a directory with no agent definitions so it stays unverifiable here (tools/lib/model-pin.cjs).
+  process.env.MCP_GITLAB_AGENTS_DIR = path.join(workDir, 'no-such-agents');
 
   let taskIid = 400;
   async function freshOpenTask() {
