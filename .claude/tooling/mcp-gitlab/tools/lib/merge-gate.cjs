@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
@@ -231,141 +231,6 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
       pollCount: waited.pollCount,
       webUrl: waited.webUrl,
     },
-  );
-}
-
-// ---------------------------------------------------------------------------
-// leg: executed test count (#662, child of Issue #661) — the MR head
-// pipeline vs. the target branch's latest SUCCESSFUL pipeline, both read off
-// GitLab's own pipeline `test_report_summary` (`total.count`). A green
-// pipeline proves the tests that ran passed, never that the tests which
-// should have run did run: a changed discovery pattern, a moved directory or
-// a skipped module can make tests silently vanish while every role reports
-// green.
-//
-// OUTCOMES, never collapsed:
-//   * measured, MR count >= target count             -> pass, both counts stated
-//   * measured, MR count <  target count, declared   -> pass, both counts + the declared reason
-//   * measured, MR count <  target count, undeclared -> FAIL, rule "test-count"
-//   * either side not measurable                     -> "not-applicable" (never
-//     a silent pass, never a block), the reason naming exactly which side/why
-//
-// "Not measurable" is deliberately broad, because this leg must be
-// non-breaking by construction for a project that emits no JUnit report at
-// all (this repository's own shell tests, a stack/java consumer that has not
-// enabled the optional `reports: junit:` hook): head pipeline missing or not
-// yet green, the summary request failing (404 / expired report), a summary
-// without an integer `total.count`, a count of 0 (GitLab answers 0, never an
-// error, when no report was uploaded — "no report" and "zero tests" are
-// indistinguishable on this endpoint, so 0 is treated as "no report"), no
-// successful pipeline on the target branch yet.
-// ---------------------------------------------------------------------------
-
-/**
- * The ONE machine-matchable declaration spelling: a line of the MR
- * description starting with `Tests-removed:` followed by a non-empty reason.
- * Case-insensitive on the key, one line, never inferred from prose.
- */
-const TEST_COUNT_DECLARATION_RE = /^[ \t]*Tests-removed:[ \t]*(\S.*?)[ \t]*$/im;
-
-/** Returns the declared reason (trimmed) from an MR description, or null when none is declared. */
-function parseTestRemovalDeclaration(description) {
-  if (typeof description !== 'string') return null;
-  const m = TEST_COUNT_DECLARATION_RE.exec(description.replace(/\r\n/g, '\n'));
-  return m ? m[1] : null;
-}
-
-function notMeasurable(reason, extra) {
-  return notApplicable('test-count', `test count not measurable: ${reason}`, Object.assign({ measurable: false }, extra || {}));
-}
-
-/** Reads one pipeline's total executed test count. Resolves `{count}` (a positive integer) or `{reason}` (why it is not measurable) — never throws on an HTTP error. */
-async function readTestCount(client, projectId, pipelineId, what) {
-  let summary;
-  try {
-    const res = await client.rest({
-      method: 'GET',
-      path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}/test_report_summary`),
-    });
-    summary = res.json;
-  } catch (err) {
-    return { reason: `${what} pipeline #${pipelineId}'s test_report_summary could not be read (${err.message})` };
-  }
-  const total = summary && typeof summary === 'object' ? summary.total : null;
-  const count = total && typeof total === 'object' ? total.count : undefined;
-  if (!Number.isInteger(count) || count < 0) {
-    return { reason: `${what} pipeline #${pipelineId}'s test_report_summary carries no integer total.count (got ${JSON.stringify(count)})` };
-  }
-  if (count === 0) {
-    return { reason: `${what} pipeline #${pipelineId} reports 0 tests — no JUnit test report was uploaded, or it has expired` };
-  }
-  return { count };
-}
-
-/**
- * `pipeline` is the MR's head pipeline `{id, status}` — `status` must be the
- * CURRENT one (mr_merge passes the status its own wait just observed, never
- * the possibly stale value from the first MR read). A pipeline that is not
- * yet "success" has no final report, so it is "not measurable", never compared.
- */
-async function evaluateTestCountLeg({ client, projectId, mr, pipeline, mrIid }) {
-  if (!pipeline || typeof pipeline !== 'object' || !pipeline.id) {
-    return notMeasurable(`MR !${mrIid} has no head pipeline reported`);
-  }
-  if (pipeline.status !== 'success') {
-    return notMeasurable(
-      `MR !${mrIid}'s head pipeline #${pipeline.id} is "${pipeline.status}", not "success" — its test report is not final`,
-      { mrPipelineId: pipeline.id },
-    );
-  }
-  const mine = await readTestCount(client, projectId, pipeline.id, 'MR head');
-  if (mine.reason) return notMeasurable(mine.reason, { mrPipelineId: pipeline.id });
-
-  const targetBranch = mr && typeof mr.target_branch === 'string' ? mr.target_branch : '';
-  if (targetBranch === '') {
-    return notMeasurable(`MR !${mrIid} reports no target_branch`, { mrTestCount: mine.count, mrPipelineId: pipeline.id });
-  }
-  let targetPipelines;
-  try {
-    const res = await client.rest({
-      method: 'GET',
-      path: ctxLib.projectPath(projectId, '/pipelines'),
-      query: { ref: targetBranch, status: 'success', per_page: 1 },
-    });
-    targetPipelines = res.json;
-  } catch (err) {
-    return notMeasurable(
-      `the latest pipeline on target branch "${targetBranch}" could not be listed (${err.message})`,
-      { mrTestCount: mine.count, mrPipelineId: pipeline.id },
-    );
-  }
-  if (!Array.isArray(targetPipelines) || targetPipelines.length === 0 || !targetPipelines[0] || !targetPipelines[0].id) {
-    return notMeasurable(
-      `target branch "${targetBranch}" has no successful pipeline to compare against`,
-      { mrTestCount: mine.count, mrPipelineId: pipeline.id },
-    );
-  }
-  const targetPipelineId = targetPipelines[0].id;
-  const theirs = await readTestCount(client, projectId, targetPipelineId, `target branch "${targetBranch}"`);
-  if (theirs.reason) {
-    return notMeasurable(theirs.reason, { mrTestCount: mine.count, mrPipelineId: pipeline.id, targetPipelineId });
-  }
-
-  const counts = {
-    mrTestCount: mine.count, targetTestCount: theirs.count, mrPipelineId: pipeline.id, targetPipelineId, targetBranch,
-  };
-  if (mine.count >= theirs.count) return ok('test-count', counts);
-
-  const declaredReason = parseTestRemovalDeclaration(mr && mr.description);
-  if (declaredReason !== null) return ok('test-count', Object.assign({ declaredReason }, counts));
-
-  return fail(
-    'test-count',
-    `MR !${mrIid}'s head pipeline #${pipeline.id} executed ${mine.count} test(s), fewer than the ${theirs.count} the latest ` +
-      `successful pipeline #${targetPipelineId} on "${targetBranch}" executed — tests may have silently stopped running. ` +
-      'If the removal is deliberate, declare it with one line in the MR description: "Tests-removed: <reason>"; ' +
-      'otherwise find out why they vanished.',
-    counts,
   );
 }
 
@@ -952,9 +817,6 @@ module.exports = {
   evaluatePipelineExistsLeg,
   evaluatePipelineStatusLeg,
   evaluatePipelineStatusLegWait,
-  TEST_COUNT_DECLARATION_RE,
-  parseTestRemovalDeclaration,
-  evaluateTestCountLeg,
   evaluateBarrierLeg,
   evaluateApprovalLeg,
   evaluateNotApplicableDiffLeg,

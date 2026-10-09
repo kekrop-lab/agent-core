@@ -15,6 +15,7 @@ A read tool for every role; `GET /repository/compare`. Inputs `from` (base) and 
 
 ### MCPT-4 — `branch_create` cuts a branch whose name matches a declared pattern, from a given ref or the live default branch
 - **kind:** req
+- **depends:** MCP-MR-21
 
 Architect-only; `POST /repository/branches`. Input `name`, optional `ref`. The name must match the task-branch, release-branch, re-vendor or project `naming["extra-branches"]` pattern, else the refusal lists every pattern tried and no request is made (the Task iid is not checked against a real Task, MCP-MR-21). Without `ref` the project's default branch is looked up live; if that fails the call is refused.
 
@@ -40,6 +41,7 @@ Architect-only. Inputs `taskIid`, `noteId`, `text`; a non-positive id or an empt
 
 ### MCPT-9 — `item_block` adds the `blocked` label and is the only way it is set
 - **kind:** req
+- **depends:** MCP-WI-14
 
 Architect-only. Input `iid` of a Task or Issue. It is idempotent: an item that already carries `blocked` succeeds with no write. A non-positive iid or an iid that does not exist on the project is refused. The label is removed again only by `item_unblock` or, when every dependency closes, by `item_close` (MCP-WI-14).
 
@@ -75,6 +77,7 @@ Architect-only; no input. It idempotently creates the kind, status, issue and si
 
 ### MCPT-16 — `milestone_create` creates a milestone and verifies it by read-back
 - **kind:** req
+- **depends:** MCP-REL-8
 
 Architect-only; `POST /milestones`. Input `title` (non-empty, else refused), optional `description`, `dueDate`, `startDate`. The created milestone is re-read and compared. Later changes go through `milestone_update` (MCP-REL-8), `milestone_close` and `milestone_reopen`.
 
@@ -95,11 +98,13 @@ A read tool for every role. Input `milestoneId` (positive integer, else refused)
 
 ### MCPT-20 — `milestone_close` closes a milestone only when none of its items is open
 - **kind:** req
+- **depends:** MCP-REL-13
 
 Architect-only. Input `milestoneId`. It lists the milestone's items first and refuses, with no mutation, while any is open; otherwise it sets the milestone closed. `milestone_reopen` is the way back (MCP-REL-13).
 
 ### MCPT-21 — `mr_create` creates one merge request that is always a Draft, from a validated branch and description parts
 - **kind:** req
+- **depends:** MCP-MR-4
 
 Available to the implementing roles (Coder, DevOps, Tech-Writer) and the Architect. Inputs `sourceBranch`, `targetBranch`, `title`, `description` of `{why, refs}`; `draft` is ignored. The source branch must match a declared pattern; the MR is created as a Draft with source-branch removal forced; a closing keyword or a non-Latin letter in the title or description is refused (MCP-MR-4). A refusal names the rule.
 
@@ -125,6 +130,7 @@ Available to Reviewer, QA and the Architect. Inputs `mrIid`, `discussionId`. The
 
 ### MCPT-26 — `park_ask` posts the `kekrop-task-park/1` question comment on a Task
 - **kind:** req
+- **depends:** MCP-STAT-6
 
 Architect-only. Inputs `taskIid`, `role`, `stage`, `text`. It refuses an unknown role, a stage not shaped `status::*` and an empty text, naming the rule; the answer side is `park_answer` (MCP-STAT-6).
 
@@ -145,6 +151,7 @@ A read tool for every role. Input `taskIid`. The result is the parsed `kekrop-ta
 
 ### MCPT-30 — `tag_delete` deletes a tag by name and reports GitLab's refusal as is
 - **kind:** req
+- **depends:** MCP-REL-6
 
 Architect-only; `DELETE /repository/tags/:name`. Input `name`; empty is refused. There is no naming check and no existence probe, and a protected-tag rule's refusal is returned verbatim. It never touches a Release (`release_delete`, MCP-REL-6).
 
@@ -155,16 +162,19 @@ A read tool for every role. Input `iid`. The result has the description split in
 
 ### MCPT-32 — `work_item_list` lists Tasks and Issues by state, labels, milestone title or parent
 - **kind:** req
+- **depends:** MCP-WI-3
 
 A read tool for every role. Optional inputs `state` (`opened` or `closed`), `labels` (ANDed), `milestoneTitle`, `parent` (children read from the hierarchy widget) and `maxPages`. Each result is `{iid, title, state, type, labels, milestone}`; with `parent` given, the `state` word is mapped to GraphQL's vocabulary (MCP-WI-3). On both paths, with and without `parent`, any `state` other than `opened` or `closed` is refused before any request, naming the invalid state and the allowed values.
 
 ### MCPT-33 — `report_open` creates a Task's draft execution report at its first dispatch, or reuses the open draft
 - **kind:** req
+- **depends:** MCP-REP-1
 
 Architect-only. Inputs `taskIid`, `issue`, `branch`. It posts the draft `kekrop-task-report/1` comment. A Task that already has an open draft gets that same note back, with `branch` and `issue` refreshed and `reused: true`, so one Task never holds two reports and the draft's `dispatches[]` survive. A finalized report is refused, pointing to `report_append_dispatch` and `report_finalize`. `branch` may be an explicit `null`; an empty string or a placeholder such as `"null"` or `"none"` is refused (MCP-REP-1).
 
 ### MCPT-34 — `report_finalize` closes a Task's open report from two caller answers and everything else it derives
 - **kind:** req
+- **depends:** MCP-REP-5
 
 Architect-only. Required: `taskIid`, `adoptionEntryText`, `followUpsText`. Optional: `mr` (an integer, or `null` for a decision-only Task, which then needs `outcome` `no-change` or `absorbed` with `absorbedBy`, accepted only when mined `code.commits` is 0), `followUps`, `fields` (only `code.tests_added` when the project declares no `testsAdded` rule), `assertedFields`. It mines the GitLab-side fields itself (MCP-REP-5), records the answers, sets `mr` and flips `draft` to false.
 Refused: a report not open or already finalized, a missing answer, a malformed `fields` or `outcome` (an empty object or `"none"` too), the removed `tokensUnavailable`, a report failing the shipped schema (field path named).

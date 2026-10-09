@@ -42,6 +42,7 @@ Deselecting it removes all of that except the seeded config. A project that does
 
 ### VEN-SEAM-8 — The report-publishing host is an instance prerequisite, not a layer
 - **kind:** info
+- **depends:** REP-HOST-1, REP-HOST-11
 
 The former `reports-host/` layer was retired because it forced an unanswerable question (which repository owns infrastructure vendored nowhere in particular). A report host is documented as an instance prerequisite (facts REP-HOST-1 to REP-HOST-11, in `docs/report/host.md` on master), the same category as the runner's `config.toml`, and is never vendored.
 One mechanical trace survives on purpose: `header_for()` in `bootstrap.sh` still has the `*.conf` VENDORED-header case (nginx has no HTML comment syntax); that fix is generic.

@@ -35,3 +35,38 @@ Checked with two real `bootstrap.sh --tag HEAD` runs over one scratch git reposi
 In `stack/java/ci/agent-layers-sync.yml` the job has `extends: [.java-verify-defaults, .java-verify-project]`, identical to `java-verify` in `stack/java/ci/java-verify.yml`, so the one documented place to pin `JAVA_VERIFY_IMAGE`, the project hook, reaches both jobs.
 The job declares no `image:` and no `variables.JAVA_VERIFY_IMAGE` of its own, and `.java-verify-defaults` carries no `script`, `before_script`, `rules` or `artifacts` key that could leak into the job through `extends`.
 Checked structurally on the real fragment text; GitLab's own merge algorithm is not re-implemented.
+
+### VEN-STK-7 — `docs-facts.cjs check` fails a fact whose body names another existing fact that its `depends` omits
+- **kind:** req
+- **depends:** VEN-STK-1
+
+Every ID-grammar token in a fact's body that names an existing fact other than the fact itself must appear in that fact's `depends`; mentions count wherever they stand in the body, code spans included.
+A token is a maximal run of `[A-Za-z0-9-]`: `I-M-1.` and `(I-M-1)` contain the token `I-M-1`, while `I-M-1-based`, `XI-M-1` and `I-M-1-` do not; such a glued reference is left to the Tech-Writer's semantic-link duty, not to `check`.
+A missing entry is a `check` failure (exit 1) naming the file and line, the mentioning fact and the missing ID. Adding the ID to `depends` clears it.
+
+### VEN-STK-8 — `docs-facts.cjs check` ignores an ID-shaped body token that names no fact, and a fact's mention of itself
+- **kind:** req
+- **depends:** VEN-STK-1
+
+A token that matches the ID grammar but names no fact (for example `SHA-256`, `UTF-8`, or the ID of a removed fact) is never a missing dependency. A fact naming its own ID in its body is likewise not required to list itself.
+Neither case changes the exit code of `check`.
+
+### VEN-STK-9 — `docs-facts.cjs` allows cycles in `depends`
+- **kind:** req
+- **depends:** VEN-STK-1
+
+Facts may depend on each other in a ring of any length; `check` reports no cycle error, and `impact`, `accept` and `show --deps` terminate on one, listing each fact once.
+Staleness stays one hop: a changed fact makes stale only itself and the facts that directly list it in `depends`, never the whole ring.
+
+### VEN-STK-10 — `docs-facts.cjs check` still fails a fact that lists itself in `depends`
+- **kind:** req
+- **depends:** VEN-STK-1
+
+A `depends` entry equal to the fact's own ID is a `check` failure (exit 1) naming the file, line and fact, even though cycles through other facts are allowed.
+
+### VEN-STK-11 — `docs-facts.cjs` lock commands keep running while a mention entry is missing from `depends`
+- **kind:** req
+- **depends:** VEN-STK-1, VEN-STK-7
+
+While a body mention is missing from `depends`, `init`, `impact` and `accept` still run and exit 0; only `check` reports the missing entry, so entries can be added and accepted one fact at a time.
+They refuse (exit 1) on a parser violation, a `depends` entry naming no fact, a duplicate ID or an asset that cannot be hashed.

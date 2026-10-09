@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -25,9 +25,9 @@ produces confident, wrong, hard-to-undo actions against a real tracker.
   answer; an invented command is not.
 * #release-and-versioning (release & versioning) — **before the first release**.
 
-Only #branching-and-concurrency, #merge-strategy and #project-hooks ship fully answered. #label-vocabulary ships the label set the `tooling` layer provisions, with three
-per-project slots (project-specific user labels, `repo::`, and whether your instance's auto-created `status::closed` is
-actually used) to fill in as your project acquires them. Change a shipped answer only where your project
+Only #branching-and-concurrency, #merge-strategy and #project-hooks ship fully answered. #label-vocabulary points at where the vendored label set is defined and created, with three
+per-project slots (project-specific user labels, `repo::`, and whether your instance's
+auto-created `status::closed` is actually used) to fill in as your project acquires them. Change a shipped answer only where your project
 genuinely differs, and delete nothing — an empty section reads as "unanswered".
 
 ---
@@ -49,14 +49,12 @@ projects/<id>/...` call a human runs at a terminal) substitutes; find it on the 
 <!-- id: label-vocabulary -->
 ## 2. Label vocabulary (`workflow.md#work-item-taxonomy`, `workflow.md#status-lifecycle`)
 
-Default: exactly what the `tooling` layer's `provision-tracker.sh` creates. Edit only if your project
-provisioned something else.
+The vendored label families (`kind::`, `issue::`, `status::` and the signalling labels) are not listed
+here: `workflow.md#work-item-taxonomy` and `workflow.md#status-lifecycle` define them, and `labels_ensure`
+(the MCP tool) and the `tooling` layer's `provision-tracker.sh` create the mandatory set from code. A filled
+copy of the values would be project-owned and silently go stale at the next re-vendor. Fill in only what is
+the project's own. The vendored families are closed and extended only by a change upstream in this repository:
 
-* `kind::` — `chore`, `feature`, `bug`, `change`
-* `issue::` — `backlog`, `planned`, `resolved`
-* `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
-* signalling — `handoff::done`, `handoff::answered`, `handoff::question`, `review::approved`, `qa::passed`,
-  `blocked`, `follow-up`
 * project-specific user labels — created organically by the Architect only, after the user agreed to
   each one. Currently in use: `<none yet>`
 * `repo::` — group-level, shared across the group. This project's marker: `<repo::your-repo>`

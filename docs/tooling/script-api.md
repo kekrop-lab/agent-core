@@ -16,6 +16,7 @@ The point of the last field is that an undeclared direct API call is an invisibl
 
 ### TOOL-SAPI-3 — executionContext is checked against the script's own Classified marker, and scripts-directory entries carry a fixed sentinel
 - **kind:** req
+- **depends:** TOOL-CTX-2
 
 For a `tooling/*.sh` or `tooling/*.cjs` entry the checker re-greps the file's `Classified <bucket>` marker (TOOL-CTX-2) on every run and fails when it is absent or differs from the declared value; the header is authoritative and the declaration derives from it.
 A `scripts/*` entry carries `"ci-only-by-directory"`, because `scripts/` was never marked: it is this repository's own never-vendored release and CI-publish tier and the path itself declares who runs it. Nothing is cross-checked there.
@@ -57,6 +58,7 @@ A script that reaches the API only through such a gap needs a declaration writte
 
 ### TOOL-SAPI-9 — The checker does not verify credentials, endpoint completeness or anything under hooks, the MCP server or commands
 - **kind:** info
+- **depends:** TOOL-CTX-17
 
 Not verified: that `endpoints` is the complete list a script calls; that `credential` is true of the running code (the credential-boundary audit owns that, TOOL-CTX-17); that a `no-tool-possible` script has no legitimate tool alternative today.
 Out of scope by directory: `tooling/hooks/**`, `tooling/mcp-gitlab/**`, `tooling/commands/**`, and any `tooling` or `scripts` file that never trips the signal (a pure local-logic tool needs no row).

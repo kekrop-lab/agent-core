@@ -6,6 +6,7 @@ It replaced a SessionStart hook that printed the text, because that hook's outpu
 
 ### PROC-ARCH-2 — The Architect core keeps only judgment that no tool can make
 - **kind:** info
+- **depends:** PROC-AUTH-4
 
 It keeps what authorizes what, what is a real dependency, which shape a loose end takes, when to park, when to resume rather than respawn, never choosing a model, and how a run starts, runs, stops and resumes.
 A rule that a tool or hook already enforces and explains on refusal is not restated there (PROC-AUTH-4).
@@ -52,5 +53,6 @@ The shared-checkout check is `tooling/check-shared-checkout.sh`. The core keeps 
 
 ### PROC-ARCH-10 — The Architect has no authority to delete a work item
 - **kind:** info
+- **depends:** PROC-WF-2
 
 The core says nobody deletes an Issue or Task; the argument is PROC-WF-2.

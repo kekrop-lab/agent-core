@@ -23,6 +23,7 @@ Creating a GitLab user and minting a token for them are admin-only operations on
 
 ### VEN-PROV-10 — Every provision-identities failure exits non-zero with a stderr line naming what failed
 - **kind:** req
+- **depends:** VEN-PROV-2, VEN-PROV-3
 
 A provision-identities failure (a GitLab call that errors, a response lacking an expected field such as the created user's id or the minted token, a refused precondition) prints a stderr line naming what failed and ends the run non-zero. It never exits silently and never continues with an empty value where the value is required.
 A failure that concerns one identity (a user, membership or token call, or a response lacking its field) is counted, that identity is abandoned, and the remaining identities are still processed; a real run then exits non-zero after the last one. A failure outside any one identity (an unauthenticated admin token, an unreadable params file or section, a `/.claude/secrets/` that is not git-ignored) exits non-zero at once.

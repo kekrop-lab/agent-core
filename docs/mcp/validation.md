@@ -43,6 +43,7 @@ A caller reads a description without access to this repository's tracker, so suc
 
 ### MCP-VAL-9 — No refusal, error or warning text a tool returns carries a tracker reference of this repository
 - **kind:** req
+- **depends:** MCP-VAL-8
 
 The fixed wording of every refusal, error and warning an MCP tool returns to its caller, for every role, is free of a tracker reference: no `#` followed by two or more digits, and no word `Task` followed by a number with or without `#`.
 A caller's agent reads this text at run time without access to this repository's tracker, so a number in it is history that tells it nothing. A value the tool interpolates from the caller's own project (an item iid it was asked about) is not part of the fixed wording and is outside the rule. It is a sibling of MCP-VAL-8, which covers descriptions only, so each fact stays one checkable claim over one surface.

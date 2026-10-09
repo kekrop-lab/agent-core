@@ -28,6 +28,7 @@ It does not resolve `-C`, `-c`, `--reuse-message`, `--reedit-message`, `--fixup`
 
 ### TOOL-HOOKS-5 — A git command that repoints a remote or carries a credential-shaped argument is denied in every session
 - **kind:** req
+- **depends:** TOOL-CRED-7
 
 `git-bans-guard.cjs` denies `git remote set-url` and the `git config [--replace-all] remote.<name>.url`/`pushurl` set forms (a plain `--get` read stays allowed), and any argument of the shape `://<user>:<secret>@` anywhere on a resolved `git` command line, matched by regex shape only and never echoing the matched value.
 Every worktree shares one `.git/config`, so a rewritten remote URL repoints every other checkout's pushes. It binds the Architect's own session too, unlike a branch-state guard.
@@ -47,6 +48,7 @@ Not recognized: bundled short flags (`-fn`), a script piped into a shell's stdin
 When `shell-tokenize.cjs` or `command-resolve.cjs` is missing or throws at load, they allow the call: a guard that dies at load would break every Bash call in a session, which is worse than the class of defect it exists to reduce.
 ### TOOL-HOOKS-8 — gitlab-fence denies glab, direct curl or wget to the project's GitLab host, and any reference to the secrets directory in every session
 - **kind:** req
+- **depends:** TOOL-CTX-16
 
 `gitlab-fence.cjs` is armed only when the committed `.mcp.json` names a determinable GitLab host. Each refusal names the `mcp__mcp-gitlab-<role>__*` tool to use instead.
 `git` is the one carve-out, because the MCP does not cover git itself and the credential helper is invoked by git internally.
@@ -97,6 +99,7 @@ Every error direction lands on `alive` or `unknown` (a missed outage, never a fa
 
 ### TOOL-HOOKS-15 — The worktree-isolation-guard hook was removed, because no predicate separates a dispatched role from the interactive session
 - **kind:** info
+- **depends:** TOOL-HOOKRT-8
 
 It once denied a dispatched role's `checkout`/`switch`/`stash`/`reset`/`branch -f` against the shared checkout while exempting the Architect. Every candidate signal failed by measurement: the transcript banner (resolves to the orchestrating Architect), `CLAUDE_CODE_CHILD_SESSION` (set in the interactive session too), `CLAUDE_CODE_SESSION_ID` (identical in both) and `transcript_path`.
 Denying whenever any linked worktree exists was rejected: it would block the Architect's recovery exactly when it is needed.

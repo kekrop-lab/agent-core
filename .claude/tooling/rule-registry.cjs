@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -101,7 +101,6 @@ const TOOL_REFUSALS = {
     'pipeline-awaiting-action',
     'pipeline-running',
     'sha',
-    'test-count',
     'unresolved-threads',
   ],
   status_transition: ROUND_REFUSALS,
@@ -167,7 +166,6 @@ const PROCEDURAL = {
     'pipeline-awaiting-action',
     'pipeline-running',
     'sha',
-    'test-count',
     'unresolved-threads',
   ],
   status_transition: ROUND_REFUSALS,

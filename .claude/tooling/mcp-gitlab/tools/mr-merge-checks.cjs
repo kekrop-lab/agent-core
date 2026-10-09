@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
  * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate
@@ -98,11 +98,8 @@ module.exports = {
     '"pipeline-awaiting-action" naming the blocking jobs); branch currency; declared barrier jobs (reported, ' +
     'never played); approval (review::approved / review::not-applicable, and qa::passed when requireQaPassed), ' +
     'both under rule "approval"; the review::not-applicable diff check; unresolved-thread count; closing ' +
-    'keywords in the MR title/description and every commit in the range; executed test count (rule ' +
-    '"test-count": fewer tests than the target branch\'s latest successful pipeline, with no ' +
-    '"Tests-removed: <reason>" line in the MR description, is a fail; both counts are stated when measured). ' +
-    'A leg that does not apply (no barrier declared, a re-vendor MR\'s approval leg, requireQaPassed false, ' +
-    'a test count that is not measurable) is "not-applicable", never "pass", and never blocks. GitLab\'s own ' +
+    'keywords in the MR title/description and every commit in the range. ' +
+    'A leg that does not apply (no barrier declared, a re-vendor MR\'s approval leg, requireQaPassed false) is "not-applicable", never "pass", and never blocks. GitLab\'s own ' +
     'mergeability checks come back verbatim in a separate "host" section, independent of "legs".',
   inputSchema: {
     type: 'object',
@@ -175,13 +172,6 @@ module.exports = {
         client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: true,
       });
       legs.push(toLegEntry('barrier', barrierResult));
-
-      // ---- leg: executed test count vs. the target branch (#662) — read-
-      // only (GETs only); a head pipeline not yet green is "not measurable",
-      // never compared, since its report is not final -----------------------
-      legs.push(toLegEntry('test-count', await mergeGate.evaluateTestCountLeg({
-        client, projectId, mr, pipeline, mrIid: a.mrIid,
-      })));
 
       // ---- leg: approval label(s) — review::approved/review::not-applicable
       // plus qa::passed when requireQaPassed, both under rule "approval",

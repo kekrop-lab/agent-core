@@ -12,6 +12,7 @@ GitLab holds it in structured primitives rather than prose that a session must r
 
 ### PROC-PLATFORM-3 — Review threads and the execution report persist what no session remembers
 - **kind:** info
+- **depends:** REP-SCHEMA-15
 
 GitLab-native MR discussions keep a Reviewer's findings and the Coder's replies across any number of rework rounds: a finding from round 1 is still there, unresolved until its author resolves it, for a Coder dispatched fresh in round 3.
 The execution report (`kekrop-task-report/1`) is the one place where a Task's own history (who worked it, how long, how many rounds, what shipped) is recorded as later-queryable fact. Fields such as the `outcome` of a Task that ships a decision (REP-SCHEMA-15) exist because a fact not captured there cannot be recovered later.

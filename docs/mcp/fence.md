@@ -75,5 +75,6 @@ bootstrap.sh wires the two fences conditionally on a committed `.mcp.json` at HE
 
 ### MCP-FENCE-16 — The fence resolves `sh -c` but cannot see inside a script file
 - **kind:** info
+- **depends:** MCP-COV-7
 
 Vendored scripts such as `tooling/post-mr-note.sh`, `tooling/merge-gate-legs.sh` and `tooling/sync-instructions.sh` reach the GitLab host with `curl` through one authenticated `curl -K -` wrapper each, which keeps the token off the command line by feeding the header through stdin. The fence is a boundary against a direct call and a non-boundary one level down; the set of such scripts is the declared, drift-checked inventory of MCP-COV-7.

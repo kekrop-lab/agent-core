@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-checks.cjs — the READ half of release_plan (agent-core Task #705): for every step
  * that can be checked against the host, the GitLab reads that decide whether it is done, and the evidence
@@ -6,7 +6,9 @@
  * READ-ONLY by construction: every request here is a GET, and nothing in this file can mutate anything.
  * Never auto-discovered as a tool (a file under tools/lib/ is invisible to server.cjs's scan).
  *
- * A check returns { state, evidence, instruction? } with state one of "done" | "pending" | "manual".
+ * A check returns { state, evidence, instruction? } with state one of "done" | "pending" | "manual" | "not-applicable".
+ *   - "not-applicable": the fact the step compares is not measurable on this project (executed-tests only); the
+ *     evidence names which side and why, so it is never a silent "done".
  *   - "pending": the host says the step is not done; `instruction` (optional) replaces the step's own text
  *     when the host's answer calls for something more specific (e.g. "the pipeline is still running: wait").
  *   - "manual": the tool cannot decide; a check degrades to this rather than guess (an absent adoption-notes
@@ -44,6 +46,14 @@ const SETTING_FIELD = {
   onlyAllowMergeIfPipelineSucceeds: 'only_allow_merge_if_pipeline_succeeds',
   onlyAllowMergeIfAllDiscussionsAreResolved: 'only_allow_merge_if_all_discussions_are_resolved',
 };
+
+const SEMVER_TAG = /^v(\d+)\.(\d+)\.(\d+)$/;
+const semverParts = (tag) => {
+  const m = SEMVER_TAG.exec(tag);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+};
+// Numeric component order: v2.10.0 is above v2.9.0, which a string comparison gets backwards.
+const compareSemver = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 8) : String(sha));
 
@@ -126,6 +136,28 @@ function createFacts(client, projectId, vars) {
         const headSha = head && head.commit ? head.commit.id : null;
         return headSha ? all.filter((p) => p.sha === headSha) : all;
       }),
+    // Every tag of the project, any order; the caller picks by semver, never by the host's string order.
+    tags: () => once('tags', () => restPaginated(client, path('/repository/tags'), { search: '^v' }, { perPage: 100, maxPages: 10 })),
+    // The newest SUCCESSFUL pipelines listed with ref=<branch>. Listing by ref keeps working after the host deleted
+    // the branch (verified live), which is what lets a release be compared against its predecessor's branch.
+    successPipelinesByRef: (ref) =>
+      once(`successPipelines:${ref}`, async () => {
+        const rows = await list(path('/pipelines'), { ref, status: 'success', order_by: 'id', sort: 'desc' });
+        return rows.slice().sort((a, b) => b.id - a.id);
+      }),
+    // total.count of one pipeline's test report: { count } or { reason } (a report that is absent, empty or without
+    // an integer count). A 404 is "absent"; any other failure throws and degrades the step to manual.
+    testCount: (pipelineId) =>
+      once(`testCount:${pipelineId}`, async () => {
+        const res = await getOrNull(path(`/pipelines/${pipelineId}/test_report_summary`));
+        if (!res) return { reason: `pipeline #${pipelineId} has no test report (the host answers 404)` };
+        const total = res.json && typeof res.json === 'object' ? res.json.total : null;
+        const count = total && typeof total === 'object' ? total.count : undefined;
+        if (!Number.isInteger(count) || count < 0) return { reason: `pipeline #${pipelineId}'s test report carries no integer total.count (got ${JSON.stringify(count)})` };
+        // GitLab answers 0, never an error, when no report was uploaded: "no report" and "zero tests" look the same.
+        if (count === 0) return { reason: `pipeline #${pipelineId} reports 0 tests (no JUnit report uploaded, or it expired)` };
+        return { count };
+      }),
     tagPipelines: () => once('tagPipelines', () => list(path('/pipelines'), { ref: vars.tag, order_by: 'id', sort: 'desc' })),
     jobs: (pipelineId) => once(`jobs:${pipelineId}`, () => restPaginated(client, path(`/pipelines/${pipelineId}/jobs`), undefined, { perPage: 100, maxPages: 5 })),
   };
@@ -195,6 +227,43 @@ const BUILTIN_CHECKS = {
     if (RUNNING.has(p.status)) return { state: 'pending', evidence: label, instruction: `The release branch pipeline is still running: wait for it with pipeline_wait on pipelineId ${p.id} (repeat the call until it returns a terminal status). The release MR does not open before it is green.` };
     if (AWAITING_ACTION.has(p.status)) return { state: 'pending', evidence: label, instruction: `Pipeline #${p.id} rests in "${p.status}": it needs a deliberate act (play its manual jobs with job_play), waiting will not move it.` };
     return { state: 'pending', evidence: label };
+  },
+
+  // The executed test count of the release branch pipeline against the previous release's. A green pipeline shows
+  // the tests that ran passed, not that the tests which should have run did; this is the once-per-release look.
+  async 'executed-tests'(facts) {
+    const waits = 'it waits for expensive-tier';
+    const b = await facts.branch();
+    if (!b && !((await facts.releaseMrMerged()) || (await facts.tag()))) {
+      return { state: 'pending', evidence: `branch ${facts.vars.branch} does not exist, so it has no pipeline; ${waits}` };
+    }
+    // Branch gone after its release MR merged: the same pipelines are still listed by ref, so read them as before.
+    const pipes = await facts.branchPipelines(facts.vars.branch);
+    if (pipes.length === 0) return { state: 'pending', evidence: `no pipeline exists for ${facts.vars.branch}; ${waits}` };
+    const cur = pipes[0];
+    if (cur.status !== 'success') return { state: 'pending', evidence: `pipeline #${cur.id} for ${short(cur.sha)} is ${cur.status}; ${waits}` };
+    const notMeasurable = (why) => ({ state: 'not-applicable', evidence: `test count not measurable: ${why}` });
+
+    const mine = await facts.testCount(cur.id);
+    if (mine.reason) return notMeasurable(`release branch side: ${mine.reason}`);
+
+    const target = semverParts(facts.vars.tag);
+    const previous = (await facts.tags())
+      .map((t) => ({ name: t.name, parts: semverParts(t.name) }))
+      .filter((t) => t.parts && compareSemver(t.parts, target) < 0)
+      .sort((x, y) => compareSemver(y.parts, x.parts))[0];
+    if (!previous) return notMeasurable(`baseline side: no vA.B.C tag below ${facts.vars.tag} exists, so there is no previous release`);
+
+    const prevBranch = `chore/release-${previous.name}`;
+    const basePipes = await facts.successPipelinesByRef(prevBranch);
+    if (basePipes.length === 0) return notMeasurable(`baseline side: no successful pipeline is listed for ${prevBranch} (the branch of ${previous.name})`);
+    const base = basePipes[0];
+    const theirs = await facts.testCount(base.id);
+    if (theirs.reason) return notMeasurable(`baseline side: ${theirs.reason}`);
+
+    const counts = `${mine.count} test(s) in pipeline #${cur.id} (${facts.vars.branch}) against ${theirs.count} in pipeline #${base.id} (${prevBranch}, release ${previous.name})`;
+    if (mine.count >= theirs.count) return { state: 'done', evidence: counts };
+    return { state: 'manual', evidence: `fewer tests than the previous release: ${counts}` };
   },
 
   async 'adoption-notes'(facts, ctx) {

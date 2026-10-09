@@ -26,6 +26,11 @@
 #
 # Docs facts (docs/vendoring) checked here:
 #   VEN-STK-1 - docs-facts.cjs is the checker CLI with one exit-code contract
+#   VEN-STK-7 - check fails a body mention of an existing fact that depends omits
+#   VEN-STK-8 - check ignores an ID-shaped token naming no fact, and a fact's mention of itself
+#   VEN-STK-9 - depends cycles are allowed; staleness stays one hop; impact, accept, show --deps terminate
+#   VEN-STK-10 - check still fails a fact that lists itself in depends
+#   VEN-STK-11 - while a mention entry is missing, init, impact and accept still run and only check reports it
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -375,10 +380,17 @@ cp "$WORK_DIR/b.orig" "$D/docs/b.md"; expect_green "dangling removed"
 
 cp "$D/docs/a.md" "$WORK_DIR/a.orig"
 { printf '### R-A-1 — First\n- **kind:** req\n- **depends:** R-B-1\n\nFirst rule text.\n'; sed -n '5,$p' "$WORK_DIR/a.orig"; } > "$D/docs/a.md"
-expect_red "dependency cycle" 'dependency cycle: R-A-1 -> R-B-1'
-cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "cycle removed"
+# VEN-STK-9: this was the "dependency cycle" case (R-A-1 -> R-B-1 -> R-A-2 -> R-A-1); cycles are allowed now,
+# so the new edge is only a dependency that was added, cleared by accepting the fact.
+run check
+assert_not_contains "a depends cycle is no check error" 'dependency cycle'
+assert_contains "the new edge is an ordinary added dependency" 'R-A-1: dependency R-B-1 was added'
+run accept R-A-1; expect_green "three-fact cycle (inverted old case) is green once accepted"
+cp "$WORK_DIR/a.orig" "$D/docs/a.md"; run accept R-A-1; expect_green "cycle removed"
+# VEN-STK-10: a fact listing itself stays an error even though cycles through other facts are allowed.
 sed 's/depends:[*][*] R-A-1/depends:** R-A-2/' "$WORK_DIR/a.orig" > "$D/docs/a.md"
 expect_red "self dependency" 'depends on itself'
+assert_contains "self dependency names file, line and fact" 'docs/a.md:8: fact R-A-2 depends on itself'
 cp "$WORK_DIR/a.orig" "$D/docs/a.md"; expect_green "self dependency removed"
 
 # ---------------------------------------------------------------- limits
@@ -1488,10 +1500,292 @@ base_lock_assets '{"docs/assets/m.png":"0123456789abcdef"}'
 expect_red "lock asset hash that differs from the file" "asset docs/assets/m.png changed (0123456789abcdef"
 run init; expect_green "init starts over from a bad lock"
 
+# ---------------------------------------------------------------- mention implies depends, cycles allowed
+# All fixtures here are `info` facts, so coverage never enters the problem counts.
+put() { # file under docs/, content on stdin
+  cat > "$D/docs/$1"
+}
+
+# VEN-STK-7: a body mention of an existing fact must be listed in depends
+fresh
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+
+First line.
+Second line builds on I-M-1, twice: I-M-1.
+EOF
+run init; assert_rc "init is not blocked by a missing mention" 0
+expect_red "mention missing from depends" 'docs/m.md:10: fact I-M-2 mentions I-M-1 in its body but does not list it in depends'
+assert_eq "the mention is reported once, as the only problem" "1" "$(problem_count)"
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+- **depends:** I-M-1
+
+First line.
+Second line builds on I-M-1, twice: I-M-1.
+EOF
+expect_red "adding the entry makes the fact stale until accepted" 'I-M-2: dependency I-M-1 was added'
+assert_not_contains "no mention problem remains" 'mentions I-M-1'
+run accept I-M-2; expect_green "mention recorded in depends"
+# a code span counts like any other text; two missing IDs are two problems, each named
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+
+Uses the identifier `I-M-1` in code.
+
+### I-M-3 — Three
+- **kind:** info
+
+Names (I-M-1) and I-M-2.
+EOF
+run init
+expect_red "mention inside a code span" 'docs/m.md:9: fact I-M-2 mentions I-M-1'
+assert_contains "second fact, first missing ID" 'docs/m.md:14: fact I-M-3 mentions I-M-1'
+assert_contains "second fact, second missing ID" 'docs/m.md:14: fact I-M-3 mentions I-M-2'
+assert_eq "three missing entries are three problems" "3" "$(problem_count)"
+# a mention that sits in a different file is found too, and a title is not the body
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+EOF
+put n.md <<'EOF'
+### I-N-1 — About I-M-1 in the title only
+- **kind:** info
+
+Another file names I-M-1.
+EOF
+run init
+expect_red "mention across files" 'docs/n.md:4: fact I-N-1 mentions I-M-1'
+assert_eq "the title mention adds no problem" "1" "$(problem_count)"
+
+# VEN-STK-11: a missing mention is reported by check alone: impact, accept and init keep working, so the missing
+# entries can be added and accepted fact by fact (contract: what stops the lock commands).
+fresh
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+
+Builds on I-M-1.
+EOF
+run init; assert_rc "init with a missing mention" 0
+sed 's/^Plain text\.$/Plain text, revised./' "$D/docs/m.md" > "$WORK_DIR/m.new"
+cp "$WORK_DIR/m.new" "$D/docs/m.md"
+run check
+assert_rc "check is red" 1
+assert_contains "check reports the mention" 'docs/m.md:9: fact I-M-2 mentions I-M-1'
+assert_contains "check also reports the stale fact" 'I-M-1 is a changed fact'
+run impact
+assert_rc "impact works with a missing mention" 0
+assert_contains "impact delivers the parcel" 'I-M-1 (docs/m.md:1) [changed]'
+assert_not_contains "impact does not report the mention" 'mentions'
+run accept I-M-1
+assert_rc "accept works with a missing mention" 0
+assert_contains "accept confirms" 'accepted: I-M-1'
+run check
+assert_eq "only the mention is left for check" "1" "$(problem_count)"
+assert_contains "and it is the mention" 'fact I-M-2 mentions I-M-1'
+run init; assert_rc "init works again with a missing mention" 0
+sed '/^### I-M-2/{n;s/$/\n- **depends:** I-M-1/;}' "$D/docs/m.md" > "$WORK_DIR/m.fix"
+cp "$WORK_DIR/m.fix" "$D/docs/m.md"
+run accept I-M-2; expect_green "entry added and accepted"
+
+# VEN-STK-11, the refusal half: on a corpus they cannot read reliably init, impact and accept refuse
+# (exit 1) and leave the lock as it was. A depends entry naming no fact and a duplicate ID are two of
+# the causes; the parser-violation and asset causes are pinned by the cases that refuse a free-standing
+# heading and a missing asset above.
+refuses() { # name: init, impact and accept I-M-1 each refuse and the lock stays byte-identical
+  before="$(cat "$D/docs/facts.lock")"
+  run init; assert_rc "$1: init refuses" 1; assert_contains "$1: init names the reason" 'the docs cannot be read reliably'
+  run impact; assert_rc "$1: impact refuses" 1; assert_contains "$1: impact names the reason" 'the docs cannot be read reliably'
+  run accept I-M-1; assert_rc "$1: accept refuses" 1; assert_contains "$1: accept names the reason" 'the docs cannot be read reliably'
+  assert_eq "$1: the lock is unchanged by the refusals" "$before" "$(cat "$D/docs/facts.lock")"
+}
+fresh
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+- **depends:** I-M-1
+
+Second.
+EOF
+run init; assert_rc "init of the refusal fixture" 0
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+- **depends:** I-M-1, I-M-9
+
+Second.
+EOF
+expect_red "depends entry naming no fact" 'depends on I-M-9, which names no fact'
+refuses "depends entry naming no fact"
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Plain text.
+
+### I-M-2 — Two
+- **kind:** info
+- **depends:** I-M-1
+
+Second.
+EOF
+put n.md <<'EOF'
+### I-M-1 — Same ID elsewhere
+- **kind:** info
+
+Different body.
+EOF
+expect_red "duplicate ID" 'duplicate ID I-M-1'
+refuses "duplicate ID"
+
+# VEN-STK-8: ID-shaped tokens naming no fact, and a fact's own ID, are ignored
+fresh
+put m.md <<'EOF'
+### I-M-1 — One
+- **kind:** info
+
+Hashes use SHA-256 and text is UTF-8; the removed I-GONE-9 and I-M-10 name nothing, nor does I-M-1-X.
+
+### I-M-2 — Two
+- **kind:** info
+
+This fact, I-M-2, names itself and SHA-256 again.
+EOF
+run init
+expect_green "tokens that name no fact and a self mention"
+assert_not_contains "no mention problem is reported" 'mentions'
+
+# VEN-STK-9: cycles through other facts are allowed, of any length
+fresh
+put c.md <<'EOF'
+### I-C-1 — Left
+- **kind:** info
+- **depends:** I-C-2
+
+Pairs with I-C-2.
+
+### I-C-2 — Right
+- **kind:** info
+- **depends:** I-C-1
+
+Pairs with I-C-1.
+EOF
+put d.md <<'EOF'
+### I-D-1 — First
+- **kind:** info
+- **depends:** I-D-2
+
+Leads to I-D-2.
+
+### I-D-2 — Second
+- **kind:** info
+- **depends:** I-D-3
+
+Leads to I-D-3.
+
+### I-D-3 — Third
+- **kind:** info
+- **depends:** I-D-1
+
+Leads back to I-D-1.
+EOF
+printf '{ "testPaths": ["tests"], "search": { "maxDepth": 5 } }\n' > "$D/.claude/docs-facts.json"
+run init; assert_rc "init over two cycles" 0
+expect_green "a two-fact and a three-fact cycle"
+assert_not_contains "no cycle error" 'cycle'
+# two-fact cycle: a body change makes exactly the changed fact and its direct dependent stale
+sed 's/^Pairs with I-C-2\.$/Pairs with I-C-2, revised./' "$D/docs/c.md" > "$WORK_DIR/c.new"
+cp "$WORK_DIR/c.new" "$D/docs/c.md"
+expect_red "change in a two-fact cycle" 'I-C-1 is a changed fact'
+assert_contains "the partner is stale through its dependency" 'I-C-2: dependency I-C-1 changed'
+assert_eq "exactly the two facts are stale" "2" "$(problem_count)"
+run impact
+assert_rc "impact on a cycle terminates" 0
+assert_contains "impact counts one changed and one dependent item" 'IMPACT: 1 changed/new fact(s), 1 other stale item(s), 0 orphan(s)'
+assert_eq "impact lists the changed fact once" "1" "$(printf '%s\n' "$OUT" | grep -c '^I-C-1 (docs/c.md')"
+assert_eq "impact lists the stale partner once" "1" "$(printf '%s\n' "$OUT" | grep -c '^I-C-2 (docs/c.md')"
+run accept I-C-2
+assert_rc "accept the partner without any body change" 0
+run check
+assert_contains "the changed fact is still the only open item" 'I-C-1 is a changed fact'
+assert_eq "accepting the partner leaves one problem" "1" "$(problem_count)"
+run accept I-C-1
+assert_rc "accept the changed fact" 0
+expect_green "no further fact turns stale after both accepts"
+run impact
+assert_eq "impact is empty afterwards" "" "$OUT"
+# three-fact ring I-D-1 -> I-D-2 -> I-D-3 -> I-D-1: change of I-D-1 stales it and the fact that lists it (I-D-3)
+sed 's/^Leads to I-D-2\.$/Leads to I-D-2, revised./' "$D/docs/d.md" > "$WORK_DIR/d.new"
+cp "$WORK_DIR/d.new" "$D/docs/d.md"
+expect_red "change in a three-fact ring" 'I-D-1 is a changed fact'
+assert_contains "the direct dependent is stale" 'I-D-3: dependency I-D-1 changed'
+assert_not_contains "the middle fact is not stale" 'I-D-2'
+assert_eq "exactly two of the three are stale, not the whole ring" "2" "$(problem_count)"
+run accept I-D-3; run accept I-D-1
+expect_green "ring settled by accepting the two stale facts"
+# show --deps terminates on a cycle and lists each fact once
+run show I-C-1 --deps 5
+assert_rc "show --deps 5 on a two-fact cycle" 0
+assert_eq "the partner is listed once, the fact itself never as a dependency" "1" "$(printf '%s\n' "$OUT" | grep -c '^DEPENDENCY (depth')"
+assert_contains "the partner is the dependency" 'DEPENDENCY (depth 1) I-C-2'
+run show I-D-1 --deps 5
+assert_rc "show --deps 5 on a three-fact ring" 0
+assert_eq "each other fact of the ring once" "2" "$(printf '%s\n' "$OUT" | grep -c '^DEPENDENCY (depth')"
+assert_contains "depth 2 reaches the third fact" 'DEPENDENCY (depth 2) I-D-3'
+assert_contains "dependents are listed once" 'DEPENDENTS (direct): I-D-3'
+
+# VEN-STK-10 beside a cycle: the self-dependency is still the only error
+put e.md <<'EOF'
+### I-E-1 — Alone
+- **kind:** info
+- **depends:** I-E-1
+
+Self-referencing.
+EOF
+run init
+expect_red "self dependency next to cycles" 'docs/e.md:3: fact I-E-1 depends on itself'
+assert_not_contains "a self dependency is not reported as a cycle" 'cycle'
+
 # ---------------------------------------------------------------- report
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "FAILED: $FAIL_COUNT of $CASES assertions" >&2
   exit 1
 fi
-echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests"
+echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red"

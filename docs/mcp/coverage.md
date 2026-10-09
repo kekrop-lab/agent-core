@@ -10,6 +10,7 @@ The coverage inventory exists because a gap closed in prose and open in code is 
 
 ### MCP-COV-3 — Coverage is audited in both directions, because a rule documented in prose can go unapplied by the tool that owns the operation
 - **kind:** info
+- **depends:** MCP-ID-11
 
 The forward pass enumerates operations and finds their tools; the reverse pass walks every tool asking whether a documented rule goes unapplied. A green structural sweep is not coverage evidence (MCP-ID-11), since it inspects no handler. A fixture that contradicts the real API makes a suite a second source of false confidence.
 
@@ -30,6 +31,7 @@ Commit, push through `tooling/git-credential-agent.sh`, merging the default bran
 
 ### MCP-COV-7 — What no MCP tool covers is declared in the script-api registry and checked by a drift script
 - **kind:** info
+- **depends:** TOOL-SAPI-1
 
 The script-api registry `scripts/registry/script-api-facts.json` (TOOL-SAPI-1) carries one row per script under `tooling/` or `scripts/` that reaches this project's GitLab API directly: the endpoints, the credential, and why no tool covers it (a structural reason that will not change, or a genuine gap another Task tracks). `scripts/check-script-api-facts-drift.cjs` fails the pipeline when a script reaches the API without an entry, or an entry's declared execution context drifts from the script's own `Classified` header marker.
 
@@ -50,5 +52,6 @@ Tools are read from each `.cjs` module directly under `tooling/mcp-gitlab/tools/
 
 ### MCP-COV-11 — The coverage registry proves that names agree with the tree, not that a tool applies its rule
 - **kind:** info
+- **depends:** MCP-COV-3
 
 It does not verify that a listed script genuinely reaches GitLab, that a listed tool applies a rule documented elsewhere, or who may call a tool (`READ_TOOLS`, `ARCHITECT_ONLY_TOOLS` and `ROLE_TOOL_MATRIX` are outside its opinion). The reverse-pass audit of MCP-COV-3 stays a human, judgement-driven check.

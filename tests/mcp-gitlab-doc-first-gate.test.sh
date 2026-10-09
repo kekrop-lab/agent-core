@@ -7,14 +7,14 @@
 #   MCP-MR-23 — the chore verdict leg is not-applicable outside a chore task branch in a docs-layer project
 #   MCP-MR-24 — the label lives on the MR, independent of review::approved
 #   MCP-MR-12 — the dry run reports the new legs (bug verdict, kind legs) like the real gate
-#   MCP-MR-27 — a bug MR whose diff contains any fact file is refused under doc-first-bug-no-fact-file
+#   MCP-MR-27 — a bug MR that adds, removes, edits or demotes a fact is refused under doc-first-bug-facts-kept (measured over the locks)
 #   MCP-MR-28 — every new test reference of a bug MR must name a fact listed in the Task's Facts field
 #   MCP-MR-29 — a bug Task's task branch is refused without review::bug-confirmed (rule bug-confirmed)
 #   MCP-MR-30 — the bug verdict leg is not-applicable outside a bug task branch in a docs-layer project
 #   MCP-MR-31 — the label lives on the MR with the lifetime of review::approved (who may add it: permissions test)
-#   MCP-MR-32 — a fact is edited or removed when its lock entry differs between base and head, whatever its kind
-#   MCP-MR-33 — a feature or chore MR that edits or removes an existing fact is refused under doc-first-existing-facts-kept
-#   MCP-MR-34 — a change MR edits or removes at least one fact and lists every one in the Facts field
+#   MCP-MR-32 — a fact is edited on a changed body or a req -> info demotion, removed when absent from the head lock; info -> req, depends, assets are metadata
+#   MCP-MR-33 — a chore MR that edits or removes an existing fact is refused under doc-first-existing-facts-kept
+#   MCP-MR-34 — a change or feature MR lists every edited or removed fact in the Facts field (doc-first-change-facts); a change adds no fact; a feature adds one (doc-first-feature-adds-fact)
 #   MCP-MR-35 — the Facts field is read at merge time; a malformed one fails closed as doc-first-inputs, a failed Task read refuses under doc-first-branch
 #   MCP-MR-36 — a refusal names its rule and every offending file, fact ID or label, identically in both tools
 # ---------------------------------------------------------------------------
@@ -68,9 +68,9 @@
 #      review::no-behaviour-change is refused naming chore-no-behaviour-change through
 #      mr_merge and reported failed by mr_merge_checks; with it merges; feature, bug,
 #      declared non-task branches and a project without the layer are not-applicable.
-#   N. kind legs (Task #818): bug (no fact file, new test references listed in the Task's Facts
-#      field, review::bug-confirmed), feature/chore (no existing fact edited or removed, either
-#      fact kind), change (at least one edited/removed fact, all listed), a malformed Facts field
+#   N. kind legs (Task #818, #827): bug (no fact added, removed, edited or demoted over the locks; metadata passes, new test references listed in the Task's Facts
+#      field, review::bug-confirmed), chore (no existing fact edited or removed, either
+#      fact kind), change (edits listed, none added), feature (adds a fact, edits listed), a malformed Facts field
 #      failing closed, the not-applicable cases, and both merge tools reporting the same refusals.
 #   J. through the tools: mr_merge refuses on the first failing doc-first leg
 #      naming its rule and never merges; a compliant fixture merges once.
@@ -143,7 +143,8 @@ function lockText(spec) {
   if (spec === null) return null;
   const facts = {};
   for (const [id, v] of Object.entries(spec.facts || {})) {
-    facts[id] = { fingerprint: v[0], depends: {}, kind: v[1] };
+    // depends is { dependencyID: that dependency's fingerprint } exactly as docs-facts.cjs writes it (v[3], optional)
+    facts[id] = { fingerprint: v[0], depends: v[3] || {}, kind: v[1] };
     if (v[2]) facts[id].assets = v[2]; // optional repo-file asset hashes (Task #750)
   }
   const tests = {};
@@ -177,6 +178,12 @@ function scenario(over) {
     },
     over || {},
   );
+  // A feature adds at least one fact (doc-first-feature-adds-fact, Task #827): unless a case sets its own head lock,
+  // give a feature's head lock one fact the base lock lacks, so the legs under test are not masked by that rule.
+  // A case that tests the rule itself (or a feature adding nothing) passes noNewFact.
+  if (!s.noNewFact && s.headLock && s.headLockRaw === null && s.taskLabels.filter((l) => l === 'kind::feature').length === 1) {
+    s.headLock = { facts: Object.assign({ 'F-NEW-1': ['9'.repeat(16), 'info'] }, s.headLock.facts), tests: s.headLock.tests };
+  }
   if (s.diffPaths === null) {
     const set = new Set();
     for (const c of s.commits) if (!c.merge) for (const p of c.paths) set.add(typeof p === 'string' ? p : p.new);
@@ -359,7 +366,7 @@ async function main() {
   // ============================ A. layer not selected ==========================
   {
     const r = await legs({ config: null, commits: [{ sha: 'c1', email: CODER, paths: [CODE, FACT] }] });
-    check('A-all-legs-listed', r.out.length === 11, JSON.stringify(r.out.map((l) => l.leg)));
+    check('A-all-legs-listed', r.out.length === 12, JSON.stringify(r.out.map((l) => l.leg)));
     check('A-all-not-applicable', r.out.every((l) => isNA(l.result)), JSON.stringify(r.out));
     check('A-no-failure-even-with-bad-commit', failing(r.byRule).length === 0, JSON.stringify(r.byRule));
 
@@ -376,7 +383,7 @@ async function main() {
     check('A-tool-ok', res.isError === false, JSON.stringify(res));
     const report = JSON.parse(res.content[0].text);
     const rows = report.legs.filter((l) => l.rule.indexOf('doc-first-') === 0);
-    check('A-tool-nine-rows', rows.length === 9, JSON.stringify(report.legs.map((l) => l.leg)));
+    check('A-tool-ten-rows', rows.length === 10, JSON.stringify(report.legs.map((l) => l.leg)));
     check('A-tool-rows-not-applicable', rows.every((l) => l.status === 'not-applicable'), JSON.stringify(rows));
   }
 
@@ -447,7 +454,8 @@ async function main() {
     });
     onlyFails('B4-info-fact-needs-nothing', r.byRule, []);
     r = await legs({
-      taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [{ sha: 'c1', email: TW, paths: [FACT] }],
+      // info -> req alone is metadata (not an edit), yet the req fact still needs a test under check 4
+      commits: [{ sha: 'c1', email: TW, paths: [FACT] }],
       headLock: { facts: { 'R-A-1': ['1'.repeat(16), 'req'] }, tests: {} },
       baseLock: { facts: { 'R-A-1': ['1'.repeat(16), 'info'] }, tests: {} },
     });
@@ -467,7 +475,7 @@ async function main() {
       ],
     });
     onlyFails('C-merge-commit-ignored-for-2-and-3', r.byRule, []);
-    check('C-no-inputs-failure', r.out.length === 11, JSON.stringify(r.out));
+    check('C-no-inputs-failure', r.out.length === 12, JSON.stringify(r.out));
     // and a merge commit sitting BEFORE the first fact commit does not satisfy or break ordering
     const r2 = await legs({
       commits: [
@@ -513,7 +521,7 @@ async function main() {
       headLock: { facts: lockWithFact.facts, tests: { [TEST]: ['R-A-1'] } },
       baseLock: { facts: {}, tests: {} },
     });
-    onlyFails('D5-fact-added-by-this-mr-refused-by-no-fact-file', r.byRule, ['doc-first-bug-no-fact-file']);
+    onlyFails('D5-fact-added-by-this-mr-refused-by-no-fact-file', r.byRule, ['doc-first-bug-facts-kept']);
     // rule 3(c) applies to a bug too
     r = await legs({
       taskLabels: ['kind::bug'], taskFacts: ['R-A-1'],
@@ -521,7 +529,7 @@ async function main() {
       headLock: { facts: lockWithFact.facts, tests: { [TEST]: ['R-A-1'] } },
       baseLock: lockWithFact,
     });
-    onlyFails('D3-bug-non-tech-writer-fact-commit', r.byRule, ['doc-first-author', 'doc-first-bug-no-fact-file']);
+    onlyFails('D3-bug-non-tech-writer-fact-commit', r.byRule, ['doc-first-author']);
     // check 2 applies to a bug that touches both
     r = await legs({
       taskLabels: ['kind::bug'], taskFacts: ['R-A-1'],
@@ -529,7 +537,7 @@ async function main() {
       headLock: { facts: lockWithFact.facts, tests: { [TEST]: ['R-A-1'] } },
       baseLock: lockWithFact,
     });
-    onlyFails('D2-bug-code-before-facts', r.byRule, ['doc-first-facts-first', 'doc-first-bug-no-fact-file']);
+    onlyFails('D2-bug-code-before-facts', r.byRule, ['doc-first-facts-first']);
     // check 4 applies to a bug (a new req fact without a test)
     r = await legs({
       taskLabels: ['kind::bug'], taskFacts: ['R-A-1'],
@@ -537,7 +545,7 @@ async function main() {
       headLock: { facts: { 'R-A-1': ['1'.repeat(16), 'req'], 'R-A-2': ['3'.repeat(16), 'req'] }, tests: { [TEST]: ['R-A-1'] } },
       baseLock: lockWithFact,
     });
-    onlyFails('D4-bug-uncovered-new-req', r.byRule, ['doc-first-req-coverage', 'doc-first-bug-no-fact-file']);
+    onlyFails('D4-bug-uncovered-new-req', r.byRule, ['doc-first-req-coverage', 'doc-first-bug-facts-kept']);
   }
 
   // ============================ E. chore ========================================
@@ -589,7 +597,7 @@ async function main() {
     onlyFails('G-task-with-unknown-kind-refused', r.byRule, ['doc-first-branch']);
     r = await legs({ taskStatus: 404 });
     onlyFails('G-task-unreadable-refused', r.byRule, ['doc-first-branch']);
-    check('G-rest-not-evaluated-after-refusal', r.out.length === 11 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
+    check('G-rest-not-evaluated-after-refusal', r.out.length === 12 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
   }
 
   // ============================ H. Tech-Writer identity =========================
@@ -686,7 +694,7 @@ async function main() {
     inputsOnly('K6-wrong-version', await legs({ commits: c1, headLockRaw: lockRaw({ version: 2 }) }));
     inputsOnly('K6-malformed-tests-entry', await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: 'R-A-1' } }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: { 'R-A-1': '2'.repeat(16) } } }) });
-    check('K6-well-formed-lock-passes-validation', r.out.length === 11, JSON.stringify(r.out));
+    check('K6-well-formed-lock-passes-validation', r.out.length === 12, JSON.stringify(r.out));
   }
 
   // ============================ L. assets (Task #750) ===========================
@@ -698,6 +706,9 @@ async function main() {
     const FP = '1'.repeat(16);
     const withAsset = { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H1 }] }, tests: {} };
     const noAsset = { facts: { 'I-A-1': [FP, 'info'] }, tests: {} };
+    // A kind::change needs a real edit (a changed body); an asset change alone is metadata (MCP-MR-32).
+    const FP2 = '2'.repeat(16);
+    const editedWithAsset = { facts: { 'I-A-1': [FP2, 'info', { [ASSET]: H1 }] }, tests: {} };
 
     // check 3: an asset commit must be the Tech-Writer's; a file the lock does not list is plain code.
     let r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: withAsset, baseLock: withAsset });
@@ -708,14 +719,14 @@ async function main() {
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: noAsset, baseLock: noAsset });
     onlyFails('L3-unlisted-file-is-code-not-a-fact-file', r.byRule, ['doc-first-code-needs-docs']);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [SRC_ASSET] }], headLock: { facts: { 'I-A-1': [FP, 'info', { [SRC_ASSET]: H1 }] }, tests: {} }, baseLock: noAsset });
-    onlyFails('L3-asset-outside-docs-still-a-fact-file', r.byRule, ['doc-first-author', 'doc-first-existing-facts-kept']);
+    onlyFails('L3-asset-outside-docs-still-a-fact-file', r.byRule, ['doc-first-author']);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: noAsset, baseLock: withAsset });
-    onlyFails('L3-asset-listed-only-in-base-lock-counts', r.byRule, ['doc-first-author', 'doc-first-existing-facts-kept']);
+    onlyFails('L3-asset-listed-only-in-base-lock-counts', r.byRule, ['doc-first-author']);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: withAsset, baseLock: noAsset });
-    onlyFails('L3-asset-listed-only-in-head-lock-counts', r.byRule, ['doc-first-author', 'doc-first-existing-facts-kept']);
+    onlyFails('L3-asset-listed-only-in-head-lock-counts', r.byRule, ['doc-first-author']);
 
     // check 1: an asset change is the docs change a feature's code needs.
-    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['I-A-1'], commits: [{ sha: 'c1', email: TW, paths: [ASSET] }, { sha: 'c2', email: CODER, paths: [CODE] }], headLock: withAsset, baseLock: noAsset });
+    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['I-A-1'], commits: [{ sha: 'c1', email: TW, paths: [ASSET] }, { sha: 'c2', email: CODER, paths: [CODE] }], headLock: editedWithAsset, baseLock: noAsset });
     onlyFails('L1-asset-change-satisfies-code-needs-docs', r.byRule, []);
     check('L1-counts-one-fact-file-change', r.byRule['doc-first-code-needs-docs'].factFileChanges === 1 && r.byRule['doc-first-code-needs-docs'].codeChanges === 1, JSON.stringify(r.byRule['doc-first-code-needs-docs']));
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [ASSET] }, { sha: 'c2', email: CODER, paths: [CODE] }], headLock: noAsset, baseLock: noAsset });
@@ -723,33 +734,33 @@ async function main() {
 
     // check 2: the asset commit precedes every code commit; one commit touching both does not count.
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [CODE] }, { sha: 'c2', email: TW, paths: [ASSET] }], headLock: withAsset, baseLock: noAsset });
-    onlyFails('L2-code-before-asset', r.byRule, ['doc-first-facts-first', 'doc-first-existing-facts-kept']);
+    onlyFails('L2-code-before-asset', r.byRule, ['doc-first-facts-first']);
     check('L2-names-offending-commit', /c1/.test(r.byRule['doc-first-facts-first'].reason), r.byRule['doc-first-facts-first'].reason);
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [ASSET, CODE] }], headLock: withAsset, baseLock: noAsset });
-    onlyFails('L2-single-commit-with-asset-and-code', r.byRule, ['doc-first-facts-first', 'doc-first-existing-facts-kept']);
+    onlyFails('L2-single-commit-with-asset-and-code', r.byRule, ['doc-first-facts-first']);
 
     // check 4: a req fact whose assets changed is a changed fact; external links are not in the lock.
     const req = (assets) => ({ facts: { 'R-A-1': [FP, 'req', assets] }, tests: {} });
     const c1 = [{ sha: 'c1', email: TW, paths: [ASSET] }];
     r = await legs({ commits: c1, headLock: req({ [ASSET]: H2 }), baseLock: req({ [ASSET]: H1 }) });
-    onlyFails('L4-changed-asset-hash-needs-a-test', r.byRule, ['doc-first-req-coverage', 'doc-first-existing-facts-kept']);
+    onlyFails('L4-changed-asset-hash-needs-a-test', r.byRule, ['doc-first-req-coverage']);
     check('L4-names-fact-id', /R-A-1/.test(r.byRule['doc-first-req-coverage'].reason), r.byRule['doc-first-req-coverage'].reason);
     r = await legs({ commits: c1, headLock: req({ [ASSET]: H1 }), baseLock: req({ [ASSET]: H1 }) });
     onlyFails('L4-unchanged-asset-needs-nothing', r.byRule, []);
     r = await legs({ commits: c1, headLock: req({ [ASSET]: H1 }), baseLock: req(undefined) });
-    onlyFails('L4-added-asset-needs-a-test', r.byRule, ['doc-first-req-coverage', 'doc-first-existing-facts-kept']);
+    onlyFails('L4-added-asset-needs-a-test', r.byRule, ['doc-first-req-coverage']);
     r = await legs({ commits: c1, headLock: req(undefined), baseLock: req({ [ASSET]: H1 }) });
-    onlyFails('L4-removed-asset-needs-a-test', r.byRule, ['doc-first-req-coverage', 'doc-first-existing-facts-kept']);
+    onlyFails('L4-removed-asset-needs-a-test', r.byRule, ['doc-first-req-coverage']);
     r = await legs({ commits: c1, headLock: req({ [ASSET]: H1, 'docs/assets/two.png': H2 }), baseLock: req({ [ASSET]: H1 }) });
-    onlyFails('L4-second-asset-added-needs-a-test', r.byRule, ['doc-first-req-coverage', 'doc-first-existing-facts-kept']);
+    onlyFails('L4-second-asset-added-needs-a-test', r.byRule, ['doc-first-req-coverage']);
     r = await legs({
       taskLabels: ['kind::change'], taskFacts: ['R-A-1'],
       commits: [{ sha: 'c1', email: TW, paths: [ASSET] }, { sha: 'c2', email: CODER, paths: [TEST] }],
-      headLock: { facts: { 'R-A-1': [FP, 'req', { [ASSET]: H2 }] }, tests: { [TEST]: ['R-A-1'] } },
+      headLock: { facts: { 'R-A-1': [FP2, 'req', { [ASSET]: H2 }] }, tests: { [TEST]: ['R-A-1'] } },
       baseLock: req({ [ASSET]: H1 }),
     });
     onlyFails('L4-changed-asset-with-test-green', r.byRule, []);
-    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['I-A-1'], commits: c1, headLock: { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H2 }] }, tests: {} }, baseLock: { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H1 }] }, tests: {} } });
+    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['I-A-1'], commits: c1, headLock: { facts: { 'I-A-1': [FP2, 'info', { [ASSET]: H2 }] }, tests: {} }, baseLock: { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H1 }] }, tests: {} } });
     onlyFails('L4-info-fact-asset-change-needs-nothing', r.byRule, []);
 
     // lock validation: a malformed assets value fails closed.
@@ -763,7 +774,7 @@ async function main() {
     inputsOnly('L5-assets-non-string-hash', await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: 5 }) }));
     inputsOnly('L5-assets-empty-path', await legs({ commits: c1, headLockRaw: lockRaw({ '': H1 }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: H1 }) });
-    check('L5-well-formed-assets-pass-validation', r.out.length === 11 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
+    check('L5-well-formed-assets-pass-validation', r.out.length === 12 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
 
     // the lock is read in every mode: a declared branch sees assets too, and tolerates an absent head lock.
     r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: withAsset, baseLock: withAsset });
@@ -779,7 +790,7 @@ async function main() {
     onlyFails('L7-chore-asset-commit-by-non-tech-writer', r.byRule, ['doc-first-author']);
     // a bug: an asset commit after code fails facts first like a fact-file commit.
     r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['I-A-1'], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }, { sha: 'c2', email: TW, paths: [ASSET] }], headLock: { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H1 }] }, tests: { [TEST]: ['I-A-1'] } }, baseLock: noAsset });
-    onlyFails('L7-bug-code-before-asset', r.byRule, ['doc-first-facts-first', 'doc-first-bug-no-fact-file']);
+    onlyFails('L7-bug-code-before-asset', r.byRule, ['doc-first-facts-first']);
   }
 
   // ============================ J. through the tools ============================
@@ -794,8 +805,8 @@ async function main() {
     const checks = await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false });
     const report = JSON.parse(checks.content[0].text);
     const docRows = report.legs.filter((l) => l.rule.indexOf('doc-first-') === 0);
-    check('J-checks-nine-rows', docRows.length === 9, JSON.stringify(docRows));
-    check('J-checks-feature-rows', docRows.filter((l) => l.status === 'pass').length === 6 && docRows.filter((l) => l.status === 'not-applicable').length === 3, JSON.stringify(docRows));
+    check('J-checks-ten-rows', docRows.length === 10, JSON.stringify(docRows));
+    check('J-checks-feature-rows', docRows.filter((l) => l.status === 'pass').length === 7 && docRows.filter((l) => l.status === 'not-applicable').length === 3, JSON.stringify(docRows));
     const merged = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
     check('J-compliant-merges', merged.isError === false && mergeCalls === 1, JSON.stringify(merged) + ' calls=' + mergeCalls);
 
@@ -895,22 +906,71 @@ async function main() {
     const added = { facts: Object.assign({}, base.facts, { 'I-A-9': [FPa, 'info'] }), tests: {} };
     const twFact = { sha: 'c1', email: TW, paths: [FACT] };
     const coderCode = { sha: 'c2', email: CODER, paths: [CODE, TEST] };
-    const rule27 = 'doc-first-bug-no-fact-file';
+    const rule27 = 'doc-first-bug-facts-kept';
     const rule28 = 'doc-first-bug-evidence';
     const rule29 = 'bug-confirmed';
     const rule33 = 'doc-first-existing-facts-kept';
     const rule34 = 'doc-first-change-facts';
+    const ruleAdds = 'doc-first-feature-adds-fact';
 
-    // ---- MCP-MR-27: a bug MR touching a fact file is refused, whoever authored the commit.
+    // ---- MCP-MR-27 / 32: a bug MR adds, removes, edits or demotes no fact; measured over the locks, never the diff.
+    // A fact file in the diff is no longer a refusal by itself: only a lock difference of the kinds MCP-MR-32 names is.
     let r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: { facts: base.facts, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
-    onlyFails('N27-bug-touching-fact-file-refused', r.byRule, [rule27]);
-    check('N27-names-rule-and-file', r.byRule[rule27].rule === rule27 && /docs\/area\/topic\.md/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
-    check('N27-author-check-passes-yet-leg-refuses', isPass(r.byRule['doc-first-author']), JSON.stringify(r.byRule['doc-first-author']));
-    // every offending file is listed, an asset file included
+    onlyFails('N27-fact-file-in-diff-with-unchanged-locks-is-not-refused', r.byRule, []);
+    // metadata on existing facts passes: info -> req, a depends entry added, one removed, an asset changed
+    const FPd = '4'.repeat(16);
     const ASSET = 'docs/assets/mock.png';
-    const withAsset = { facts: { 'I-A-1': [FPa, 'info', { [ASSET]: 'a'.repeat(16) }] }, tests: { [TEST]: ['I-A-1'] } };
-    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['I-A-1'], commits: [twFact, { sha: 'c3', email: TW, paths: [ASSET] }, coderCode], headLock: withAsset, baseLock: { facts: { 'I-A-1': [FPa, 'info', { [ASSET]: 'a'.repeat(16) }] }, tests: {} } });
-    check('N27-lists-every-offender', r.byRule[rule27].ok === false && /topic\.md/.test(r.byRule[rule27].reason) && /mock\.png/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
+    const metaBase = {
+      facts: {
+        'I-M-1': [FPa, 'info'],
+        'R-M-2': [FPa, 'req', null, {}],
+        'R-M-3': [FPa, 'req', null, { 'R-M-2': FPa }],
+        'I-M-4': [FPa, 'info', { [ASSET]: 'a'.repeat(16) }],
+        'R-A-1': [FPa, 'req'],
+      },
+      tests: {},
+    };
+    const metaHead = {
+      facts: {
+        'I-M-1': [FPa, 'req'],
+        'R-M-2': [FPa, 'req', null, { 'R-A-1': FPa }],
+        'R-M-3': [FPa, 'req', null, {}],
+        'I-M-4': [FPa, 'info', { [ASSET]: 'b'.repeat(16) }],
+        'R-A-1': [FPa, 'req'],
+      },
+      tests: { [TEST]: ['R-A-1', 'I-M-1', 'R-M-2', 'R-M-3'] },
+    };
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1', 'I-M-1', 'R-M-2', 'R-M-3'], commits: [twFact, coderCode], headLock: metaHead, baseLock: metaBase });
+    onlyFails('N27-bug-metadata-changes-not-refused', r.byRule, []);
+    check('N27-metadata-leg-passes', isPass(r.byRule[rule27]), JSON.stringify(r.byRule[rule27]));
+    // The route for a bug that flips a fact's kind (Task #827): the Tech-Writer's fact-file commit comes first, the
+    // code commit after it; checks 2, 3 and 11 all pass. The same flip authored by the Coder is refused by check 3 only.
+    const flipBase = { facts: { 'I-A-1': [FPa, 'info'] }, tests: {} };
+    const flipHead = { facts: { 'I-A-1': [FPa, 'req'] }, tests: { [TEST]: ['I-A-1'] } };
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['I-A-1'], commits: [twFact, coderCode], headLock: flipHead, baseLock: flipBase });
+    onlyFails('N27-bug-tech-writer-kind-flip-first-passes', r.byRule, []);
+    check('N27-flip-checks-2-3-11-pass', isPass(r.byRule['doc-first-facts-first']) && isPass(r.byRule['doc-first-author']) && isPass(r.byRule[rule27]), JSON.stringify(r.byRule));
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['I-A-1'], commits: [{ sha: 'c1', email: CODER, paths: [FACT] }, coderCode], headLock: flipHead, baseLock: flipBase });
+    onlyFails('N27-bug-coder-authored-kind-flip-refused-by-check-3', r.byRule, ['doc-first-author']);
+    check('N27-flip-names-the-commit', /c1/.test(r.byRule['doc-first-author'].reason), JSON.stringify(r.byRule['doc-first-author']));
+    // a req -> info demotion is an edit: refused, naming the fact
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [coderCode], headLock: { facts: { 'R-A-1': [FPa, 'info'], 'I-A-1': base.facts['I-A-1'], 'R-A-2': base.facts['R-A-2'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
+    onlyFails('N27-bug-demoting-a-req-refused', r.byRule, [rule27]);
+    check('N27-names-rule-and-demoted-fact', r.byRule[rule27].rule === rule27 && /R-A-1 \(edited\)/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
+    // a changed body is refused, naming the fact
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: editReq, baseLock: base });
+    onlyFails('N27-bug-changing-a-body-refused', r.byRule, [rule27]);
+    check('N27-names-rule-and-edited-fact', /R-A-1 \(edited\)/.test(r.byRule[rule27].reason) && r.byRule[rule27].editedFacts.join() === 'R-A-1', JSON.stringify(r.byRule[rule27]));
+    check('N27-author-check-passes-yet-leg-refuses', isPass(r.byRule['doc-first-author']), JSON.stringify(r.byRule['doc-first-author']));
+    // a fact added, and a fact removed, are refused; every offender is listed
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: { facts: Object.assign({}, added.facts), tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
+    onlyFails('N27-bug-adding-a-fact-refused', r.byRule, [rule27]);
+    check('N27-names-added-fact', /I-A-9 \(added\)/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: { facts: removed.facts, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
+    onlyFails('N27-bug-removing-a-fact-refused', r.byRule, [rule27]);
+    check('N27-names-removed-fact', /I-A-1 \(removed\)/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
+    r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: { facts: { 'R-A-1': [FPb, 'req'], 'I-A-9': [FPa, 'info'], 'R-A-2': [FPa, 'req'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
+    check('N27-lists-every-offender', r.byRule[rule27].ok === false && /R-A-1 \(edited\)/.test(r.byRule[rule27].reason) && /I-A-9 \(added\)/.test(r.byRule[rule27].reason) && /I-A-1 \(removed\)/.test(r.byRule[rule27].reason), JSON.stringify(r.byRule[rule27]));
     // a bug whose diff holds only code and the lock is clean
     r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['R-A-1'], commits: [{ sha: 'c1', email: CODER, paths: [CODE, TEST, LOCK, 'docs-translated/ru/area/topic.md'] }], headLock: { facts: base.facts, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
     onlyFails('N27-lock-and-translation-are-not-fact-files', r.byRule, []);
@@ -987,9 +1047,9 @@ async function main() {
     check('N35-malformed-field-bug-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false && /Facts field/.test(r.out[0].result.reason), JSON.stringify(r.out));
     r = await legs({ taskLabels: ['kind::change'], taskDescriptionRaw: malformed, commits: [twFact, { sha: 'c2', email: CODER, paths: [TEST] }], headLock: editReq, baseLock: base });
     check('N35-malformed-field-change-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
-    // A feature never reads the field, so a malformed one cannot affect it.
+    // A feature lists its edited facts in the field too (MCP-MR-34), so a malformed field fails it closed.
     r = await legs({ taskLabels: ['kind::feature'], taskDescriptionRaw: malformed, commits: [twFact] });
-    onlyFails('N35-feature-ignores-the-field', r.byRule, []);
+    check('N35-malformed-field-feature-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
     // A Task read that fails is refused (the kind and the field come from the same read), never passed.
     r = await legs(Object.assign({}, goodBug, { taskStatus: 500 }));
     check('N35-failed-task-read-refuses', failing(r.byRule).length > 0 && r.byRule['doc-first-branch'].ok === false, JSON.stringify(r.byRule));
@@ -999,41 +1059,75 @@ async function main() {
     const evid = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
     check('N36-mr-merge-refuses-bug-evidence', evid.isError === true && /\(doc-first-bug-evidence\)/.test(evid.content[0].text) && /R-A-1/.test(evid.content[0].text) && mergeCalls === 0, JSON.stringify(evid));
 
-    // ---- MCP-MR-32 / 33: feature and chore edit or remove no existing fact, of either kind.
-    for (const kind of ['feature', 'chore']) {
-      const own = { taskLabels: ['kind::' + kind], commits: [twFact] };
-      r = await legs(Object.assign({}, own, { headLock: editReq, baseLock: base }));
-      check('N33-' + kind + '-edited-req-fact-refused', r.byRule[rule33].ok === false && r.byRule[rule33].rule === rule33 && /R-A-1/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
-      r = await legs(Object.assign({}, own, { headLock: editInfo, baseLock: base }));
-      check('N33-' + kind + '-edited-info-fact-refused', r.byRule[rule33].ok === false && /I-A-1/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
-      r = await legs(Object.assign({}, own, { headLock: removed, baseLock: base }));
-      check('N33-' + kind + '-removed-fact-refused', r.byRule[rule33].ok === false && /I-A-1/.test(r.byRule[rule33].reason) && /removed/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
-      // kind and assets differ -> edited, even with an identical fingerprint
-      r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPa, 'info'] }, tests: {} }, baseLock: { facts: { 'R-A-1': [FPa, 'req'] }, tests: {} } }));
-      check('N32-' + kind + '-kind-change-is-an-edit', r.byRule[rule33].ok === false, JSON.stringify(r.byRule[rule33]));
-      r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPa, 'info', { 'docs/a.png': 'a'.repeat(16) }] }, tests: {} }, baseLock: { facts: { 'R-A-1': [FPa, 'info'] }, tests: {} } }));
-      check('N32-' + kind + '-assets-change-is-an-edit', r.byRule[rule33].ok === false, JSON.stringify(r.byRule[rule33]));
-      // every offender is listed, not only the first
-      r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPb, 'req'], 'I-A-1': [FPb, 'info'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: base }));
-      check('N36-' + kind + '-lists-every-offender', /R-A-1/.test(r.byRule[rule33].reason) && /I-A-1/.test(r.byRule[rule33].reason) && /R-A-2/.test(r.byRule[rule33].reason), r.byRule[rule33].reason);
-      // adding a fact and leaving the rest alone is not refused; an absent base lock is an empty lock
-      r = await legs(Object.assign({}, own, { headLock: added, baseLock: base }));
-      check('N33-' + kind + '-adding-a-fact-passes', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
-      r = await legs(Object.assign({}, own, { headLock: base, baseLock: null }));
-      check('N32-' + kind + '-absent-base-lock-edits-nothing', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
-    }
-    r = await legs({ taskLabels: ['kind::feature'], commits: [twFact, coderCode], headLock: editReq, baseLock: base });
-    onlyFails('N33-feature-edit-only-this-leg-fails', r.byRule, [rule33]);
-    check('N33-feature-change-leg-not-applicable', isNA(r.byRule[rule34]), JSON.stringify(r.byRule[rule34]));
-    // The same edit on a kind::change Task that lists the fact passes.
+    // ---- MCP-MR-32 / 33: a chore edits or removes no existing fact, of either kind.
+    const own = { taskLabels: ['kind::chore'], commits: [twFact] };
+    r = await legs(Object.assign({}, own, { headLock: editReq, baseLock: base }));
+    check('N33-chore-edited-req-fact-refused', r.byRule[rule33].ok === false && r.byRule[rule33].rule === rule33 && /R-A-1/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
+    r = await legs(Object.assign({}, own, { headLock: editInfo, baseLock: base }));
+    check('N33-chore-edited-info-fact-refused', r.byRule[rule33].ok === false && /I-A-1/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
+    r = await legs(Object.assign({}, own, { headLock: removed, baseLock: base }));
+    check('N33-chore-removed-fact-refused', r.byRule[rule33].ok === false && /I-A-1/.test(r.byRule[rule33].reason) && /removed/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
+    // a demotion (req -> info) is an edit, even with an identical fingerprint
+    r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPa, 'info'] }, tests: {} }, baseLock: { facts: { 'R-A-1': [FPa, 'req'] }, tests: {} } }));
+    check('N32-chore-demotion-is-an-edit', r.byRule[rule33].ok === false && /R-A-1/.test(r.byRule[rule33].reason), JSON.stringify(r.byRule[rule33]));
+    // metadata is no edit: info -> req alone (the req fact is covered), a depends entry, an asset change
+    r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPa, 'req'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: { facts: { 'R-A-1': [FPa, 'info'] }, tests: {} } }));
+    check('N32-chore-info-to-req-alone-is-not-an-edit', isPass(r.byRule[rule33]) && isPass(r.byRule['doc-first-req-coverage']), JSON.stringify(r.byRule));
+    r = await legs(Object.assign({}, own, { headLock: { facts: { 'I-A-1': [FPa, 'info', null, { 'R-A-1': FPa }] }, tests: {} }, baseLock: { facts: { 'I-A-1': [FPa, 'info'] }, tests: {} } }));
+    check('N32-chore-depends-change-is-not-an-edit', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
+    r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPa, 'info', { 'docs/a.png': 'a'.repeat(16) }] }, tests: {} }, baseLock: { facts: { 'R-A-1': [FPa, 'info'] }, tests: {} } }));
+    check('N32-chore-assets-change-is-not-an-edit', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
+    // every offender is listed, not only the first
+    r = await legs(Object.assign({}, own, { headLock: { facts: { 'R-A-1': [FPb, 'req'], 'I-A-1': [FPb, 'info'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: base }));
+    check('N36-chore-lists-every-offender', /R-A-1/.test(r.byRule[rule33].reason) && /I-A-1/.test(r.byRule[rule33].reason) && /R-A-2/.test(r.byRule[rule33].reason), r.byRule[rule33].reason);
+    // adding a fact and leaving the rest alone is not refused; an absent base lock is an empty lock
+    r = await legs(Object.assign({}, own, { headLock: added, baseLock: base }));
+    check('N33-chore-adding-a-fact-passes', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
+    r = await legs(Object.assign({}, own, { headLock: base, baseLock: null }));
+    check('N32-chore-absent-base-lock-edits-nothing', isPass(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
+    r = await legs({ taskLabels: ['kind::chore'], commits: [twFact], headLock: added, baseLock: base });
+    onlyFails('N33-chore-adding-a-fact-in-tech-writer-commit-passes', r.byRule, []);
+    // the chore leg does not apply to a feature or a change (they list their edits instead, MCP-MR-34)
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: Object.assign({}, editReq, { facts: Object.assign({ 'I-A-9': [FPa, 'info'] }, editReq.facts) }), baseLock: base });
+    check('N33-leg-not-applicable-to-feature', isNA(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
     r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact, coderCode], headLock: editReq, baseLock: base });
     onlyFails('N34-same-edit-on-change-task-listing-it-passes', r.byRule, []);
     check('N34-existing-kept-leg-not-applicable-to-change', isNA(r.byRule[rule33]), JSON.stringify(r.byRule[rule33]));
-    // chore adding a fact in a Tech-Writer commit passes
-    r = await legs({ taskLabels: ['kind::chore'], commits: [twFact], headLock: added, baseLock: base });
-    onlyFails('N33-chore-adding-a-fact-in-tech-writer-commit-passes', r.byRule, []);
 
-    // ---- MCP-MR-34: a change MR edits or removes at least one fact and lists every one.
+    // ---- MCP-MR-34 / 32: a feature adds at least one fact, may edit existing ones, and lists every edit.
+    const five = { facts: { 'I-F-1': [FPa, 'info'], 'I-F-2': [FPa, 'info'], 'I-F-3': [FPa, 'info'], 'I-F-4': [FPa, 'info'], 'I-F-5': [FPa, 'info'] }, tests: {} };
+    const fiveEdited = { facts: { 'I-F-1': [FPb, 'info'], 'I-F-2': [FPb, 'info'], 'I-F-3': [FPb, 'info'], 'I-F-4': [FPb, 'info'], 'I-F-5': [FPb, 'info'], 'I-F-9': [FPa, 'info'] }, tests: {} };
+    const allFive = ['I-F-1', 'I-F-2', 'I-F-3', 'I-F-4', 'I-F-5'];
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: allFive, noNewFact: true, commits: [twFact, coderCode], headLock: fiveEdited, baseLock: five });
+    onlyFails('N34-feature-one-added-five-edited-all-listed-passes', r.byRule, []);
+    check('N34-feature-legs-pass', isPass(r.byRule[rule34]) && isPass(r.byRule[ruleAdds]) && isNA(r.byRule[rule33]), JSON.stringify(r.byRule));
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: allFive.slice(0, 4), noNewFact: true, commits: [twFact, coderCode], headLock: fiveEdited, baseLock: five });
+    onlyFails('N34-feature-edited-fact-missing-from-field-refused', r.byRule, [rule34]);
+    check('N34-feature-names-rule-and-id', r.byRule[rule34].rule === rule34 && /\(check 10\): I-F-5\./.test(r.byRule[rule34].reason), JSON.stringify(r.byRule[rule34]));
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: null, noNewFact: true, commits: [twFact, coderCode], headLock: fiveEdited, baseLock: five });
+    onlyFails('N34-feature-absent-field-lists-nothing', r.byRule, [rule34]);
+    // a feature that only adds facts needs no listing
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: null, noNewFact: true, commits: [twFact, coderCode], headLock: added, baseLock: base });
+    onlyFails('N34-feature-only-adding-needs-no-listing', r.byRule, []);
+    // a feature removing a fact lists it too
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: ['I-A-1'], noNewFact: true, commits: [twFact, coderCode], headLock: { facts: Object.assign({ 'I-A-9': [FPa, 'info'] }, removed.facts), tests: {} }, baseLock: base });
+    onlyFails('N34-feature-removal-listed-passes', r.byRule, []);
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: [], noNewFact: true, commits: [twFact, coderCode], headLock: { facts: Object.assign({ 'I-A-9': [FPa, 'info'] }, removed.facts), tests: {} }, baseLock: base });
+    onlyFails('N34-feature-removal-unlisted-refused', r.byRule, [rule34]);
+    check('N34-feature-removal-names-id', /I-A-1/.test(r.byRule[rule34].reason), JSON.stringify(r.byRule[rule34]));
+    // a feature adding no fact is refused under doc-first-feature-adds-fact, edits or none
+    r = await legs({ taskLabels: ['kind::feature'], taskFacts: ['R-A-1'], noNewFact: true, commits: [twFact, coderCode], headLock: editReq, baseLock: base });
+    onlyFails('N34-feature-adding-no-fact-refused', r.byRule, [ruleAdds]);
+    check('N34-feature-names-the-new-rule', r.byRule[ruleAdds].rule === ruleAdds && /adds no fact/.test(r.byRule[ruleAdds].reason), JSON.stringify(r.byRule[ruleAdds]));
+    r = await legs({ taskLabels: ['kind::feature'], noNewFact: true, commits: [twFact], headLock: base, baseLock: base });
+    onlyFails('N34-feature-touching-no-lock-entry-refused', r.byRule, [ruleAdds]);
+    // the new rule applies to a feature only
+    for (const kind of ['bug', 'chore', 'change']) {
+      r = await legs({ taskLabels: ['kind::' + kind], taskFacts: ['R-A-1'], commits: [twFact], headLock: editReq, baseLock: base });
+      check('N34-' + kind + '-feature-rule-not-applicable', isNA(r.byRule[ruleAdds]), JSON.stringify(r.byRule[ruleAdds]));
+    }
+
+    // ---- MCP-MR-34: a change MR edits or removes at least one fact, adds none, and lists every one.
     r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact], headLock: { facts: { 'R-A-1': [FPb, 'req'], 'I-A-1': [FPb, 'info'], 'R-A-2': [FPa, 'req'] }, tests: { [TEST]: ['R-A-1'] } }, baseLock: base });
     onlyFails('N34-edited-fact-missing-from-field-refused', r.byRule, [rule34]);
     check('N34-names-rule-and-id', r.byRule[rule34].rule === rule34 && /\(check 10\): I-A-1\./.test(r.byRule[rule34].reason), JSON.stringify(r.byRule[rule34]));
@@ -1043,9 +1137,15 @@ async function main() {
     onlyFails('N34-removed-fact-listed-passes', r.byRule, []);
     r = await legs({ taskLabels: ['kind::change'], taskFacts: null, commits: [twFact], headLock: editReq, baseLock: base });
     onlyFails('N34-absent-field-lists-nothing', r.byRule, [rule34]);
-    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact], headLock: added, baseLock: base });
+    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact], headLock: base, baseLock: base });
     onlyFails('N34-change-editing-no-existing-fact-refused', r.byRule, [rule34]);
     check('N34-says-none-was-found', /no existing fact/.test(r.byRule[rule34].reason) && r.byRule[rule34].rule === rule34, JSON.stringify(r.byRule[rule34]));
+    // a change that only adds a fact, or that edits listed facts and also adds one, is a feature: refused naming the added fact
+    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact], headLock: added, baseLock: base });
+    onlyFails('N34-change-only-adding-a-fact-refused', r.byRule, [rule34]);
+    r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1'], commits: [twFact], headLock: { facts: Object.assign({ 'I-A-9': [FPa, 'info'] }, editReq.facts), tests: editReq.tests }, baseLock: base });
+    onlyFails('N34-change-editing-and-adding-a-fact-refused', r.byRule, [rule34]);
+    check('N34-change-adding-names-rule-and-fact', r.byRule[rule34].rule === rule34 && /adds fact\(s\) \(check 10\): I-A-9/.test(r.byRule[rule34].reason) && /feature/.test(r.byRule[rule34].reason), JSON.stringify(r.byRule[rule34]));
     r = await legs({ taskLabels: ['kind::change'], taskFacts: ['R-A-1', 'R-A-2', 'I-A-1'], commits: [twFact], headLock: editReq, baseLock: base });
     onlyFails('N34-listed-but-unedited-facts-are-not-a-refusal', r.byRule, []);
     // checks 1-4 apply as for a feature
@@ -1067,26 +1167,34 @@ async function main() {
     sc = scenario({ taskLabels: ['kind::feature'], commits: [twFact], headLock: removed, baseLock: base });
     mergeCalls = 0;
     const feat = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
-    check('N36-mr-merge-refuses-feature-removal', feat.isError === true && /\(doc-first-existing-facts-kept\)/.test(feat.content[0].text) && /I-A-1/.test(feat.content[0].text) && mergeCalls === 0, JSON.stringify(feat));
+    check('N36-mr-merge-refuses-feature-unlisted-removal', feat.isError === true && /\(doc-first-change-facts\)/.test(feat.content[0].text) && /I-A-1/.test(feat.content[0].text) && mergeCalls === 0, JSON.stringify(feat));
+    const featDry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    check('N36-checks-reports-the-feature-refusal', featDry.legs.find((l) => l.rule === rule34).status === 'fail' && /I-A-1/.test(JSON.stringify(featDry.legs.find((l) => l.rule === rule34))), JSON.stringify(featDry.legs));
+    sc = scenario({ taskLabels: ['kind::feature'], taskFacts: ['I-A-1'], noNewFact: true, commits: [twFact], headLock: removed, baseLock: base });
+    mergeCalls = 0;
+    const feat2 = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('N36-mr-merge-refuses-feature-adding-no-fact', feat2.isError === true && /\(doc-first-feature-adds-fact\)/.test(feat2.content[0].text) && mergeCalls === 0, JSON.stringify(feat2));
+    const feat2Dry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    check('N36-checks-reports-the-feature-adds-fact-refusal', feat2Dry.legs.find((l) => l.rule === ruleAdds).status === 'fail', JSON.stringify(feat2Dry.legs));
 
     // ---- MCP-MR-15: a project without .claude/docs-facts.json: none of the new legs applies, through both tools.
     r = await legs({ config: null, taskLabels: ['kind::bug'], commits: [twFact, coderCode], headLock: editReq, baseLock: base, mrLabels: ['review::approved'] });
-    check('N15-no-layer-all-new-legs-not-applicable', [rule27, rule28, rule29, rule33, rule34].every((k) => isNA(r.byRule[k])), JSON.stringify(r.byRule));
+    check('N15-no-layer-all-new-legs-not-applicable', [rule27, rule28, rule29, rule33, rule34, ruleAdds].every((k) => isNA(r.byRule[k])), JSON.stringify(r.byRule));
     sc = scenario({ config: null, taskLabels: ['kind::bug'], commits: [twFact, coderCode], headLock: editReq, baseLock: base, mrLabels: ['review::approved'] });
     mergeCalls = 0;
     const noLayer = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
     check('N15-no-layer-mr-merge-merges', noLayer.isError === false && mergeCalls === 1, JSON.stringify(noLayer));
     const noLayerDry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
-    check('N12-checks-reports-every-new-leg-not-applicable', [rule27, rule28, rule29, rule33, rule34].every((k) => noLayerDry.legs.find((l) => l.rule === k).status === 'not-applicable'), JSON.stringify(noLayerDry.legs));
+    check('N12-checks-reports-every-new-leg-not-applicable', [rule27, rule28, rule29, rule33, rule34, ruleAdds].every((k) => noLayerDry.legs.find((l) => l.rule === k).status === 'not-applicable'), JSON.stringify(noLayerDry.legs));
 
     // ---- MCP-MR-16: each kind runs its own legs.
     const applicable = (kind, extra) => legs(Object.assign({ taskLabels: ['kind::' + kind], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] }, extra || {}));
     r = await applicable('feature', { commits: [twFact] });
-    check('N16-feature-runs-existing-kept-only', isPass(r.byRule[rule33]) && isNA(r.byRule[rule34]) && isNA(r.byRule[rule27]) && isNA(r.byRule[rule28]), JSON.stringify(r.byRule));
+    check('N16-feature-runs-change-facts-and-adds-fact', isPass(r.byRule[rule34]) && isPass(r.byRule[ruleAdds]) && isNA(r.byRule[rule33]) && isNA(r.byRule[rule27]) && isNA(r.byRule[rule28]), JSON.stringify(r.byRule));
     r = await applicable('chore');
-    check('N16-chore-runs-existing-kept-only', isPass(r.byRule[rule33]) && isNA(r.byRule[rule34]) && isNA(r.byRule[rule27]), JSON.stringify(r.byRule));
+    check('N16-chore-runs-existing-kept-only', isPass(r.byRule[rule33]) && isNA(r.byRule[rule34]) && isNA(r.byRule[rule27]) && isNA(r.byRule[ruleAdds]), JSON.stringify(r.byRule));
     r = await applicable('chore', { branch: 'chore/release-v1.2.3', taskLabels: [] });
-    check('N16-declared-branch-runs-none-of-them', [rule27, rule33, rule34].every((k) => isNA(r.byRule[k])), JSON.stringify(r.byRule));
+    check('N16-declared-branch-runs-none-of-them', [rule27, rule33, rule34, ruleAdds].every((k) => isNA(r.byRule[k])), JSON.stringify(r.byRule));
   }
 
   server.close();
@@ -1103,7 +1211,7 @@ async function main() {
       'plus 2/3/4; chore 3/4 and the verdict leg; declared non-task branches (release, re-vendor, extra-branches) check 3 only; undeclared branch and ' +
       'unresolvable Task kind refused; missing Tech-Writer email refused naming the config key; truncated MR file list fails closed; ' +
       'mr_merge refuses on the first doc-first leg without merging and a compliant fixture merges once; ' +
-      'kind legs: bug no-fact-file / evidence listed in the Facts field / bug-confirmed, feature+chore existing-facts-kept, change-facts; ' +
+      'kind legs: bug facts-kept / evidence listed in the Facts field / bug-confirmed, chore existing-facts-kept, change and feature change-facts, feature-adds-fact; ' +
       'assets: an asset path in either lock is a fact file for checks 1-3 and never code, a changed/added/removed asset hash ' +
       'makes a req fact changed for check 4, malformed lock assets fail closed)\n',
   );

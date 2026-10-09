@@ -42,5 +42,6 @@ The result's `derived` array carries `{field, value, from}` for each such value,
 
 ### MCP-CLOSE-9 — The rules for the two judgment answers live in the tool parameter descriptions and in the refusal text
 - **kind:** info
+- **depends:** REP-SCHEMA-6, REP-SCHEMA-7, REP-SCHEMA-10, REP-SCHEMA-13
 
 What an adoption entry is (and when "no adoption entry: <reason>" applies) and what counts as a follow-up (an explicit "no follow-ups" is an answer) are the parameter descriptions of `adoptionEntryText`, `followUpsText` and `followUps`. A missing answer's refusal says what to write. The report fields these answers fill are specified in REP-SCHEMA-10 and REP-SCHEMA-13, and the data principles behind the report in REP-SCHEMA-6 and REP-SCHEMA-7.

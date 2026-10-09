@@ -17,6 +17,7 @@ No environment variable and no field of the hook's payload (`tool_name`, `tool_i
 
 ### PROC-NOTES-4 — CLAUDE_CODE_CHILD_SESSION means launched by Claude Code, never dispatched
 - **kind:** info
+- **depends:** PROC-WF-6
 
 The variable is set in the top-level interactive session's own Bash environment too.
 A hook keyed on it was once measured to receive it in a non-isolated dispatch, for one branch-mutating verb in the main checkout, and that was misread as evidence that it identifies a dispatch. A one-off non-isolated Runner dispatch probed exactly this. The guard built on that reading denied the Architect's own main-checkout work (PROC-WF-6).

@@ -1,5 +1,6 @@
 ### MCP-POL-1 — The policy validators return a verdict object that names the rule, and the finite sets are closed enums
 - **kind:** req
+- **depends:** MCP-POL-9
 
 Every validator in `policy.cjs` returns an object with `ok` and the `rule` that fired, never a bare boolean. A refusal over a finite set also names the allowed values.
 The work-item type is exactly `Issue` or `Task` (a refusal for `Epic` names `["Issue","Task"]`). The `kind::` set is `chore`, `feature`, `bug`, `change` (MCP-POL-9); `constraint` is refused.
@@ -45,6 +46,7 @@ Parsing text that holds no such block is a refusal, never read as "none". Serial
 
 ### MCP-POL-8 — A description renders from a summary, its language, an English body and the depends-on block, and parses back to the same parts
 - **kind:** req
+- **depends:** MCP-POL-10
 
 All of `summary`, `summaryLanguage` and `english` are required. For a non-English language the text is `**RU:** <summary>`, a blank line, `---`, a blank line, the English body, then the depends-on block; parsing returns the same parts, a non-ASCII summary and the language included.
 For `summaryLanguage` `en` there is no header block, only the plain body and the depends-on block, and rendering refuses when `summary` differs from `english`, because one body cannot carry two English texts.

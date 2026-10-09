@@ -5,6 +5,7 @@ It changes a Task's `status::*` label. Resuming a Task out of `status::awaiting-
 
 ### MCP-STAT-10 — `status_transition` into `status::ready` refuses a `kind::bug` or `kind::change` Task without a valid Facts field when the docs layer is active
 - **kind:** req
+- **depends:** MCP-POL-10, MCP-WI-18
 
 With `.claude/docs-facts.json` at the default branch (the layer test of MCP-WI-18), a move into `status::ready` refuses a Task of `kind::bug` or `kind::change` whose Facts field (MCP-POL-10) is absent, explicitly empty, or names an ID missing from the fact corpus at the default branch, either fact kind counting as existing. The refusal names the rule `facts-field` and which of the three cases applies, naming the missing ID. `kind::feature` and `kind::chore` are not required to carry the field. With the layer absent the same Task passes, and a config or lock read that fails other than with a 404 fails closed. Only the entry into `status::ready` is gated here; later edits of the field are validated by MCP-WI-18.
 
@@ -25,11 +26,13 @@ Before the new window opens, any dispatch window still open on the report is aut
 
 ### MCP-STAT-5 — `handoff_accept` removes the handoff label and advances the status in one request, under the same round-declaration gate
 - **kind:** req
+- **depends:** MCP-STAT-2
 
 It is the Architect's coupled removal and status advance. The round-declaration gate of MCP-STAT-2 applies when the target status is dispatchable, since accepting a handoff usually advances straight into the next dispatchable stage. It also clears `handoff::question` unconditionally on the same PUT, closing the case where a question was never cleared by an intervening `status_transition`.
 
 ### MCP-STAT-6 — `park_answer` adds `handoff::answered` as a second, sequential call and a failure between the two has no in-family recovery tool
 - **kind:** req
+- **depends:** MCP-STAT-1
 
 It posts the answer comment, then adds the label; the two are not one atomic request. A failure between them is a refused tool result, never silent. `label_add`, `label_remove`, `work_item_update` and `work_item_create` structurally refuse the whole `handoff::` family, so recovery is a human or Architect action in the tracker, not a `park_answer` retry. Removal of the label on resume is the genuinely atomic part (MCP-STAT-1).
 

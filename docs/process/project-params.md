@@ -1,5 +1,6 @@
 ### PROC-PARAMS-1 — The kind::constraint, status::closed and status::in-progress labels were deleted despite anonymizing their history
 - **kind:** info
+- **depends:** PROC-WF-3
 
 Deleting a label anonymizes `resource_label_events` rather than erasing it: every surviving row that named one of the three now reads `label: null` (PROC-WF-3).
 The cost was accepted deliberately, in exchange for a vocabulary that no longer carries a kind the vendored model dropped or contradicts it with a terminal label of its own.
@@ -90,6 +91,7 @@ Lowering the protection was not an option: the exposure comes from the ref being
 
 ### PROC-PARAMS-16 — The Architect pushes the release branch, and a dispatched role commits and returns
 - **kind:** info
+- **depends:** PROC-PARAMS-15
 
 The alternative, lowering `push_access_level` to Developer so that every execution identity could push the release branch, was rejected: it would change nothing about the variable exposure of PROC-PARAMS-15, and it is a live, Owner-only, separately authorized settings mutation.
 The chosen route is documentation only: the Architect's Owner (50) level clears the Maintainer (40) bar.

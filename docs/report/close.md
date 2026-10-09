@@ -1,5 +1,6 @@
 ### REP-CLOSE-1 — Closing a Task is refused without a finalized, shape-valid and complete report
 - **kind:** req
+- **depends:** REP-CLOSE-2, REP-CLOSE-3
 
 `item_close`'s Task arm refuses when the Task carries no report, when the report is still a draft, when it fails the schema shape check, or when it fails the completeness check (REP-CLOSE-2, REP-CLOSE-3).
 The refusal names the missing step or field path.
@@ -14,6 +15,7 @@ The same non-null check is repeated at close time, so a later correction cannot 
 
 ### REP-CLOSE-3 — review, qa, mr and the token split are checked for completeness at close time only
 - **kind:** req
+- **depends:** REP-TOKEN-6
 
 `review` or `qa` may be `null` only when `dispatches[]` has no entry for that role that lacks `finalizeUpperBound` (keyed on that marker, not on bare `autoClosed`); the server verifies this from the report itself.
 `mr` may be `null` only when `outcome` is present.
@@ -63,6 +65,7 @@ The tool acts only on tracker facts it can read mechanically.
 
 ### REP-CLOSE-10 — Close-time steps and judgment answers live in the tools, not in a document read at close
 - **kind:** info
+- **depends:** MCP-CLOSE-1, MCP-CLOSE-8
 
 Each result names the next step: `report_finalize` names `item_close`, and `item_close` names the cleanup script (`tooling/task-cleanup.sh`, header and `nextSteps`).
 The adoption-entry answer is the `adoptionEntryText` parameter description of `report_finalize`; the follow-ups answers are its `followUpsText` and `followUps` descriptions.

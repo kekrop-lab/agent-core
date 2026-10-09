@@ -14,6 +14,7 @@ A consumer tells the meanings apart by whether `input`, `output`, `cache_read` a
 
 ### REP-TOKEN-3 — report_finalize measures the token split itself, from a journal first and a transcript second
 - **kind:** req
+- **depends:** REP-TOKEN-4
 
 For every entry still all-null it tries, in order, (1) the durable local journal a `SubagentStop` hook appends to when a dispatch finishes, which holds the numbers and not just a transcript path, then (2) the dispatched session's own local transcript with the same attribution as the miner, then (3) writes a machine-readable reason (REP-TOKEN-4) and finalizes regardless.
 The result is merged into the entry appended live, never a new entry.

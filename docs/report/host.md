@@ -77,6 +77,7 @@ Producer jobs, the runner mount and every `REPORTS_ROOT` variable stay untouched
 
 ### REP-HOST-11 — Renaming a single-tenant container is cheap, renaming its volume is not
 - **kind:** info
+- **depends:** REP-HOST-10
 - **assets:** docs/assets/report-host/commands.sh
 
 A container named after its first tenant misleads once a second tenant publishes: `docker rename` plus the compose service name and `container_name:` in the same pass, or the next `compose up` recreates the old name.

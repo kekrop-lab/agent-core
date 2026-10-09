@@ -29,6 +29,7 @@ Hand-coded rules remain only for what the dialect cannot express (cross-field ar
 
 ### REP-SCHEMA-5 — A finalized report must additionally satisfy a stricter completeness profile
 - **kind:** info
+- **depends:** REP-CLOSE-2
 
 `kekrop-task-report-1-finalized.schema.json` composes onto the base file with `allOf` and a local `$ref` and adds only a stricter `required` list that applies once `draft` is `false`.
 The shape is stated once, in the base file.
@@ -36,6 +37,7 @@ A key required by the profile may still hold `null` where the base schema allows
 
 ### REP-SCHEMA-6 — The report stores raw counts and per-event records, never derived ratios, and every field is mined or recorded live, never both
 - **kind:** info
+- **depends:** REP-DISP-1, REP-MINE-1
 
 Per-Issue roll-ups, cost, first-pass yield and trend lines are computed downstream by reporting tooling from the raw fields.
 Each field is either mined at close from the tracker (REP-MINE-1) or recorded live (`dispatches[]` fields, REP-DISP-1), and is never guessed.
@@ -54,6 +56,7 @@ The schema reserves `"backfill": true` for a possible later change of mind, but 
 
 ### REP-SCHEMA-9 — The top-level fields are fixed, and optional fields are additive without a version bump
 - **kind:** info
+- **depends:** REP-DISP-22
 
 Required by the base schema: `schema`, `task`, `issue`, `branch`, `mr`, `dispatches`, `draft`; the finalized profile adds `route`, `timing`, `review`, `qa`, `pipelines`, `code`.
 Optional and additive: `outcome`, `assertedFields`, `adoptionEntryText`, `followUpsText`, `followUps`, `notDispatched`, `legacyAnswersUnrecoverable`, `tokensUnavailable`, `dispatchesUnavailable`, `corrections`.
@@ -122,6 +125,7 @@ They live in each consumer's `project_patterns.md` (role bindings such as the Re
 
 ### REP-SCHEMA-19 — dispatchesUnavailable marks an empty dispatches array whose absence was investigated and is unrecoverable
 - **kind:** info
+- **depends:** REP-TOKEN-4
 
 `dispatchesUnavailable` is `{"reason": ...}`, additive and optional, absent-as-null on a report predating it, with no schema version bump.
 It is set only when `dispatches` is empty and a real dispatch happened but no local record of it (journal, parent-session notification, sub-agent transcript join) can be attributed any more; never a default for an ordinary decision-only Task.

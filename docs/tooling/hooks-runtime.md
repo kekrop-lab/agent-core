@@ -26,6 +26,7 @@ Editing a hook from a worktree stays legitimate.
 
 ### TOOL-HOOKRT-4 — No environment variable or PreToolUse payload field distinguishes a dispatched sub-session from the interactive session
 - **kind:** info
+- **depends:** TOOL-HOOKS-15
 
 `CLAUDE_CODE_CHILD_SESSION=1` is set in the top-level interactive session too, `CLAUDE_CODE_SESSION_ID` is identical in both, and `transcript_path` read inside a dispatched sub-session resolves to the orchestrating session's content.
 A hook therefore cannot gate on identity: it gates on location (`cwd`, which works only for a worktree-isolated dispatch) or on the operation itself.

@@ -34,6 +34,7 @@ That is the only normalization: job definitions are never reformatted or re-inde
 
 ### TOOL-CIFRAG-6 — The managed block is regenerated from scratch on every run, so a layer dropped from --layers stops contributing its jobs
 - **kind:** req
+- **depends:** TOOL-VEND-5
 
 No separate removal logic exists inside `.gitlab-ci.yml`: a deselected layer simply emits no section on the next run.
 Its vendored `ci/*.yml` files are removed by the ordinary stale-file pruning (TOOL-VEND-5), not by anything fragment-specific.

@@ -481,8 +481,25 @@ function buildModel(root, cfg) {
         `fact ${fact.id} body is ${fact.bodyLineCount} lines / ${fact.bodyChars} characters, over the limit of ${cfg.limits.bodyLines} lines / ${cfg.limits.bodyChars} characters; split the fact`, 'limit');
     }
     for (const dep of fact.depends) {
-      if (dep === fact.id) addErr(fact.file, fact.dependsLine, `fact ${fact.id} depends on itself`, 'cycle');
+      if (dep === fact.id) addErr(fact.file, fact.dependsLine, `fact ${fact.id} depends on itself`, 'self-dependency');
       else if (!facts.has(dep)) addErr(fact.file, fact.dependsLine, `fact ${fact.id} depends on ${dep}, which names no fact`, 'structure');
+    }
+    // Mention implies depends: a body token that is exactly the ID of another existing fact must be
+    // listed in this fact's depends, so a change of the mentioned fact reaches this one. Tokens are
+    // maximal runs of [A-Za-z0-9-] (the same whole-token rule as a test reference), so "SHA-256" or
+    // "UTF-8" count only if a fact of that name exists; a fact's own ID is ignored; code spans count
+    // like any other text. Each missing ID is reported once, at its first line. The class is
+    // 'mention', not 'structure': the docs stay readable, so impact and accept keep working while the
+    // missing entries are being added.
+    const listed = new Set(fact.depends);
+    const reported = new Set();
+    const bodyLines = fact.body.split('\n');
+    for (let i = 0; i < bodyLines.length; i++) {
+      for (const tok of bodyLines[i].match(/[A-Za-z0-9-]+/g) || []) {
+        if (tok === fact.id || listed.has(tok) || reported.has(tok) || !facts.has(tok)) continue;
+        reported.add(tok);
+        addErr(fact.file, fact.bodyLine + i, `fact ${fact.id} mentions ${tok} in its body but does not list it in depends; add ${tok} to the depends of ${fact.id}`, 'mention');
+      }
     }
   }
 
@@ -512,24 +529,9 @@ function buildModel(root, cfg) {
     fact.stamp = stampOf(fact.fp, fact.assetHashes);
   }
 
-  // Dependency cycles (self-dependencies are reported above, not repeated here).
-  const state = new Map();
-  const stack = [];
-  const visit = (id) => {
-    state.set(id, 1);
-    stack.push(id);
-    for (const dep of facts.get(id).depends) {
-      if (dep === id || !facts.has(dep)) continue;
-      if (state.get(dep) === 1) {
-        const cyc = stack.slice(stack.indexOf(dep)).concat(dep);
-        const f = facts.get(dep);
-        addErr(f.file, f.line, `dependency cycle: ${cyc.join(' -> ')}`, 'cycle');
-      } else if (!state.has(dep)) visit(dep);
-    }
-    stack.pop();
-    state.set(id, 2);
-  };
-  for (const id of [...facts.keys()].sort()) if (!state.has(id)) visit(id);
+  // No cycle detection: a depends cycle is legal, since every mention must now be recorded and mutual
+  // cross-references are a normal shape. Every traversal of depends is one hop or keeps a seen set, so
+  // none can loop; only a self-dependency is refused (above).
 
   // Test references (§5, §8).
   const docSet = new Set(docFiles);

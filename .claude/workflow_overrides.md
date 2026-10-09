@@ -115,11 +115,11 @@ Routing deltas specific to this repository:
   the `stack/java/` layer is authored here for other people's projects; it is not a fact about this
   repository's code. The route the layer gives by Task kind applies here unchanged (no doc-first leg is
   overridden):
-  * `kind::feature`: Tech-Writer (changes or adds the `docs/` facts) -> Coder (implements) -> Reviewer, in
+  * `kind::feature`: Tech-Writer (adds at least one new `docs/` fact; may also edit or remove existing ones, each listed in the Task's Facts field) -> Coder (implements) -> Reviewer, in
     the same Task and branch.
-  * `kind::change`: Tech-Writer (edits or removes at least one existing `docs/` fact) -> Coder -> Reviewer, in
+  * `kind::change`: Tech-Writer (adds no fact; edits or removes at least one existing `docs/` fact) -> Coder -> Reviewer, in
     the same Task and branch; the Task's Facts field lists those facts.
-  * `kind::bug`: no Tech-Writer stage and no `docs/` fact file in the MR; at least one new test (under `tests/`)
+  * `kind::bug`: no Tech-Writer stage unless the fix needs a metadata change of an existing fact (`info` -> `req`, `depends`, `assets`); then the Tech-Writer makes it first, in its own commit before any code commit, and the route is Tech-Writer -> tests (`status::tests`) -> Coder -> Reviewer. The MR adds no fact, removes none, edits no body and demotes no `req`; at least one new test (under `tests/`)
     references a fact named in the Task's Facts field, and the Reviewer adds `review::bug-confirmed`. A bug no
     existing fact covers is a missing requirement and takes the feature or change route.
   * `kind::chore`: no doc requirement, but a fact file changes only in a commit the Tech-Writer authored.

@@ -48,6 +48,7 @@ The registry is the whole of one JSON file; any other text can never move the ve
 
 ### CI-REG-10 — The drift check reports one line per finding and signals by exit code
 - **kind:** req
+- **depends:** CI-REG-9
 
 Exit 0 with a single OK line (plus NOTE lines naming what stays trusted) when every job and entry agree; one `FOUND:` line per finding and exit 1 otherwise. A malformed entry is a `malformed_entry` finding (exit 1), not a fatal refusal. Exit 2 only on the fatal problems of CI-REG-9.
 

@@ -1,5 +1,6 @@
 ### TOOL-CRED-1 — A tooling script that authenticates against GitLab never puts a token on any command line
 - **kind:** req
+- **depends:** TOOL-CRED-7
 
 A token readable in a process listing (`ps`) or landing in a log line is exposed whatever the command word is, so the rule covers `curl` and every other binary, not only `git`.
 Every vendored `curl` script under `tooling/` that authenticates against GitLab passes the token as a small `curl` config fed through `-K`, never as `--header "PRIVATE-TOKEN: ..."` on the command line.

@@ -5,6 +5,7 @@
 
 ### MCP-REP-2 — `report_append_dispatch` stamps `started` from the server clock and persists `ended` as null
 - **kind:** req
+- **depends:** REP-DISP-19, REP-DISP-20, REP-DISP-21, REP-DISP-22
 
 It appends one dispatch (role, kind, model; the token split may be left open for a dispatch in flight). The declared model is first checked against the role's pinned agent-definition model, refused on a family mismatch unless `overrideModel {reason}` is passed (REP-DISP-19, REP-DISP-22), and the result carries `modelVerification`, `modelCorrectedSeqs` and `modelUnverifiedSeqs` (REP-DISP-20, REP-DISP-21). `started` is the server's clock at the instant the call is handled, never caller input, and `ended` is always persisted `null` (window open). An entry carrying any key other than role, kind, model and the six token fields, in particular `started` or `ended`, is refused rather than silently dropped.
 
@@ -40,6 +41,7 @@ It overrides the default `~/.claude/projects` and is used verbatim. It is never 
 
 ### MCP-REP-17 — `MCP_GITLAB_AGENTS_DIR` moves the agent-definition directory the model pin is read from, and only through the server's environment
 - **kind:** req
+- **depends:** REP-DISP-19, REP-DISP-21
 
 The directory holding `<role>.md` is `MCP_GITLAB_AGENTS_DIR` used verbatim when set and non-empty, else `<cwd>/.claude/agents`; it is never a tool argument. A role name that is not a plain token (path separators, dots) is never turned into a path. Where the pin is read from decides whether the model check of REP-DISP-19 runs at all: a missing file or directory is "unverified" (REP-DISP-21), not a refusal.
 
@@ -76,6 +78,7 @@ Only those three fields are correctable. `started` and `ended` stay permanently 
 
 ### MCP-REP-15 — `report_correct_branch` repairs a stored branch value, on a draft report too
 - **kind:** req
+- **depends:** MCP-REP-1
 
 A report whose `report_finalize` never succeeded keeps the branch `report_open` wrote, and finalize mines the diff before persisting, so a bogus stored branch would block finalization with no other repair path. The correction shares the corrections array and shape of its siblings and accepts only what MCP-REP-1 allows.
 

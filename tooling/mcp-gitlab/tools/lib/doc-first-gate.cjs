@@ -22,9 +22,10 @@
  *   doc-first-author          check 3 — fact-file commits authored by the Tech-Writer
  *   doc-first-req-coverage    check 4 — added/changed req facts have a test reference
  *   doc-first-bug-evidence    check 5 — bug: a new test reference to an existing fact
- *   doc-first-bug-no-fact-file check 11 (Task #818) — bug: no fact file in the MR diff
- *   doc-first-existing-facts-kept check 9 — feature, chore: no existing fact edited or removed
- *   doc-first-change-facts    check 10 — change: at least one existing fact edited or removed, all listed in the Task's Facts field
+ *   doc-first-bug-facts-kept  check 11 (Task #818, #827) — bug: no fact added, removed, edited or demoted (measured over the locks)
+ *   doc-first-existing-facts-kept check 9 — chore: no existing fact edited or removed
+ *   doc-first-change-facts    check 10 — change: at least one fact edited or removed and none added; change and feature: every edited or removed fact listed in the Task's Facts field
+ *   doc-first-feature-adds-fact (Task #827) — feature: at least one fact added
  *   chore-no-behaviour-change (Task #801) — chore: the Reviewer's no-behaviour-change verdict label
  *   bug-confirmed             check 8 (Task #818) — bug: the Reviewer's bug verdict label
  *   doc-first-inputs          not a contract check: an input could not be read/parsed
@@ -81,9 +82,10 @@ const RULE = {
   author: 'doc-first-author',
   reqCoverage: 'doc-first-req-coverage',
   bugEvidence: 'doc-first-bug-evidence',
-  bugNoFactFile: 'doc-first-bug-no-fact-file',
+  bugFactsKept: 'doc-first-bug-facts-kept',
   existingFactsKept: 'doc-first-existing-facts-kept',
   changeFacts: 'doc-first-change-facts',
+  featureAddsFact: 'doc-first-feature-adds-fact',
   choreVerdict: 'chore-no-behaviour-change',
   bugVerdict: 'bug-confirmed',
   inputs: 'doc-first-inputs',
@@ -91,16 +93,16 @@ const RULE = {
 
 // Which checks (by rule) apply to which resolved mode — §15.5 check 6.
 const APPLICABLE = {
-  feature: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.existingFactsKept],
+  feature: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.changeFacts, RULE.featureAddsFact],
   change: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.changeFacts],
-  bug: [RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence, RULE.bugNoFactFile],
+  bug: [RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence, RULE.bugFactsKept],
   chore: [RULE.author, RULE.reqCoverage, RULE.existingFactsKept],
   declared: [RULE.author],
 };
 
 const LEG_ORDER = [
   RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence,
-  RULE.bugNoFactFile, RULE.existingFactsKept, RULE.changeFacts, RULE.choreVerdict, RULE.bugVerdict,
+  RULE.bugFactsKept, RULE.existingFactsKept, RULE.changeFacts, RULE.featureAddsFact, RULE.choreVerdict, RULE.bugVerdict,
 ];
 
 function ok(rule, extra) {
@@ -326,17 +328,22 @@ async function readTaskKind({ client, projectId, branch }) {
   return { kind: value, iid, description };
 }
 
-/** Edited and removed facts between two parsed locks (MCP-MR-32): measured over the locks, never the diff text, either fact kind. */
+/**
+ * Added, edited and removed facts between two parsed locks (MCP-MR-32): measured over the locks, never the diff text,
+ * either fact kind. Edited = a different body fingerprint, or kind req -> info (a demotion drops the coverage
+ * obligation, so it must be a visible decision). kind info -> req, depends and assets are metadata, never an edit.
+ */
 function factChanges(baseLock, headLock) {
   const edited = [];
   const removed = [];
+  const added = Object.keys(headLock.facts).filter((id) => !Object.prototype.hasOwnProperty.call(baseLock.facts, id));
   for (const id of Object.keys(baseLock.facts)) {
     const b = baseLock.facts[id];
     const h = headLock.facts[id];
     if (!h) removed.push(id);
-    else if (b.fingerprint !== h.fingerprint || b.kind !== h.kind || !sameAssets(assetsOf(b), assetsOf(h))) edited.push(id);
+    else if (b.fingerprint !== h.fingerprint || (b.kind === 'req' && h.kind === 'info')) edited.push(id);
   }
-  return { edited: edited.sort(), removed: removed.sort() };
+  return { added: added.sort(), edited: edited.sort(), removed: removed.sort() };
 }
 
 function listText(items, max) {
@@ -426,10 +433,10 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
   const active = new Set(APPLICABLE[mode]);
   const skip = (rule) => notApplicable(rule, `does not apply to ${mode === 'declared' ? `a declared non-task branch (${branchCheck.matched})` : `a kind::${mode} Task`} (§15.5 check 6)`);
 
-  // The Task's Facts field, as it is now (MCP-MR-35): read by the bug-evidence and change-facts legs only. An absent
+  // The Task's Facts field, as it is now (MCP-MR-35): read by the bug-evidence and change-facts legs only (change and feature). An absent
   // block is an empty list; a malformed one cannot be trusted either way, so the leg set fails closed.
   let taskFacts = [];
-  if (mode === 'bug' || mode === 'change') {
+  if (mode === 'bug' || mode === 'change' || mode === 'feature') {
     const parsed = parseFacts(taskDescription);
     if (!parsed.ok) {
       return inputsFailure(`MR !${mrIid}: the Facts field of Task #${taskIid} is malformed, so the kind::${mode} legs cannot read it: ${parsed.reason}`);
@@ -444,7 +451,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
   let baseLock = null;
   try {
     commits = await readMrCommits({ client, projectId, mrIid });
-    const needsDiff = active.has(RULE.codeNeedsDocs) || active.has(RULE.factsFirst) || active.has(RULE.bugNoFactFile);
+    const needsDiff = active.has(RULE.codeNeedsDocs) || active.has(RULE.factsFirst);
     if (needsDiff) diffPaths = await readMrDiffPaths({ client, projectId, mr, mrIid });
     // Read in every mode: the asset paths in either lock decide what is a fact file (checks 1-3). Only
     // checks 4/5 need the head lock to exist.
@@ -619,29 +626,28 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
     });
   }
 
-  // ---- check 11: a bug touches no fact file (MCP-MR-27). Author is irrelevant: a Tech-Writer commit does not satisfy it.
-  if (!active.has(RULE.bugNoFactFile)) {
-    results.push({ leg: RULE.bugNoFactFile, result: skip(RULE.bugNoFactFile) });
+  // ---- checks 11, 9, 10 and the feature-adds-fact rule (MCP-MR-27, 32..34), measured over the base and head locks.
+  const changes = factChanges(baseLock, headLock);
+  const touchedFacts = [...changes.edited.map((id) => `${id} (edited)`), ...changes.removed.map((id) => `${id} (removed)`)];
+  if (!active.has(RULE.bugFactsKept)) {
+    results.push({ leg: RULE.bugFactsKept, result: skip(RULE.bugFactsKept) });
   } else {
-    const touched = diffPaths.filter(cls.isFactFile).sort();
+    // Author is irrelevant: a Tech-Writer commit does not satisfy it. Metadata changes (info -> req, depends, assets) pass.
+    const offending = [...changes.added.map((id) => `${id} (added)`), ...touchedFacts];
     results.push({
-      leg: RULE.bugNoFactFile,
+      leg: RULE.bugFactsKept,
       result:
-        touched.length === 0
-          ? ok(RULE.bugNoFactFile)
+        offending.length === 0
+          ? ok(RULE.bugFactsKept)
           : fail(
-              RULE.bugNoFactFile,
-              `MR !${mrIid} (bug) touches fact file(s) (check 11): ${touched.join(', ')}. A bug violates an existing fact and changes none; ` +
-                'Fix: drop the fact-file changes from this MR. If the fact itself is wrong, the item is a kind::change (or a kind::feature ' +
+              RULE.bugFactsKept,
+              `MR !${mrIid} (bug) adds, removes, edits or demotes fact(s) (check 11): ${offending.join(', ')}. A bug violates an existing fact and changes none; ` +
+                'Fix: drop those fact changes from this MR. If the fact itself is wrong, the item is a kind::change (or a kind::feature ' +
                 'when a fact is missing): relabel the Task.',
-              { factFiles: touched },
+              { addedFacts: changes.added, editedFacts: changes.edited, removedFacts: changes.removed },
             ),
     });
   }
-
-  // ---- checks 9 and 10: existing facts (MCP-MR-32..34), measured over the base and head locks.
-  const changes = factChanges(baseLock, headLock);
-  const touchedFacts = [...changes.edited.map((id) => `${id} (edited)`), ...changes.removed.map((id) => `${id} (removed)`)];
   if (!active.has(RULE.existingFactsKept)) {
     results.push({ leg: RULE.existingFactsKept, result: skip(RULE.existingFactsKept) });
   } else {
@@ -652,8 +658,8 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
           ? ok(RULE.existingFactsKept)
           : fail(
               RULE.existingFactsKept,
-              `MR !${mrIid} (${mode}) edits or removes existing fact(s) (check 9): ${touchedFacts.join(', ')}. Only a kind::change Task may. ` +
-                'Fix: make the Task a kind::change listing these facts in its Facts field, or split the edit out.',
+              `MR !${mrIid} (${mode}) edits or removes existing fact(s) (check 9): ${touchedFacts.join(', ')}. Only a kind::change or kind::feature Task may. ` +
+                'Fix: make the Task a kind::change (or a kind::feature when the MR also adds a fact) listing these facts in its Facts field, or split the edit out.',
               { editedFacts: changes.edited, removedFacts: changes.removed },
             ),
     });
@@ -664,7 +670,14 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
     const listed = new Set(taskFacts);
     const unlistedFacts = [...changes.edited, ...changes.removed].filter((id) => !listed.has(id)).sort();
     let result;
-    if (touchedFacts.length === 0) {
+    if (mode === 'change' && changes.added.length > 0) {
+      result = fail(
+        RULE.changeFacts,
+        `MR !${mrIid} (change) adds fact(s) (check 10): ${listText(changes.added)}. A change adds no fact; an MR that adds one is a feature. ` +
+          'Fix: relabel the Task kind::feature, or drop the added fact(s).',
+        { addedFacts: changes.added },
+      );
+    } else if (mode === 'change' && touchedFacts.length === 0) {
       result = fail(
         RULE.changeFacts,
         `MR !${mrIid} (change) edits or removes no existing fact (check 10): none was found between the base and head locks. ` +
@@ -674,7 +687,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
     } else if (unlistedFacts.length > 0) {
       result = fail(
         RULE.changeFacts,
-        `MR !${mrIid} (change) edits or removes fact(s) the Task's Facts field does not list (check 10): ${unlistedFacts.join(', ')}. ` +
+        `MR !${mrIid} (${mode}) edits or removes fact(s) the Task's Facts field does not list (check 10): ${unlistedFacts.join(', ')}. ` +
           'Fix: add them to the Task\'s Facts field (it is read at merge time).',
         { unlistedFacts, taskFacts },
       );
@@ -682,6 +695,22 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
       result = ok(RULE.changeFacts, { editedFacts: changes.edited, removedFacts: changes.removed });
     }
     results.push({ leg: RULE.changeFacts, result });
+  }
+  if (!active.has(RULE.featureAddsFact)) {
+    results.push({ leg: RULE.featureAddsFact, result: skip(RULE.featureAddsFact) });
+  } else {
+    results.push({
+      leg: RULE.featureAddsFact,
+      result:
+        changes.added.length > 0
+          ? ok(RULE.featureAddsFact, { addedFacts: changes.added })
+          : fail(
+              RULE.featureAddsFact,
+              `MR !${mrIid} (feature) adds no fact (doc-first-feature-adds-fact): no fact is in the head lock and absent from the base lock. ` +
+                'Fix: a kind::feature Task adds at least one fact; if the MR only edits or removes existing facts the Task is a kind::change.',
+              { addedFacts: [] },
+            ),
+    });
   }
 
   // ---- chore verdict (Task #801, MCP-MR-22/23): only a kind::chore task branch needs the label.

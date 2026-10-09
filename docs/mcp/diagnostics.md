@@ -55,6 +55,7 @@ Relative to the launching session's project root (main checkout or dispatched wo
 
 ### MCP-DIAG-12 — The PAT is kept out of both logs by the client's own scrubbing
 - **kind:** info
+- **depends:** MCP-SAFE-6
 
 It is never in `process.env`, so `log-redact.cjs` cannot see it; `gitlab.cjs` redacts it at the point each error is constructed (MCP-SAFE-6), so a client error already carries no token when it reaches the journal's `reason` or the supervised process's stderr.
 

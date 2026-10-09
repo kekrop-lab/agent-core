@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-steps.cjs — the release checklist as DATA (agent-core Task #705): the ordered step
  * list `release_plan` walks, each step's instruction text, and the resolution of a project's own declared
@@ -26,6 +26,8 @@
  *   version-file             manual  DevOps sets the single-source version
  *   release-verification     manual  DevOps runs the release-verification recipe and reports the proof
  *   expensive-tier           check   the release branch's newest pipeline for its head commit is green
+ *   executed-tests           check   the release branch pipeline's executed test count is not below the
+ *                                    previous release's; a drop stays manual until the user accepts the reason
  *   adoption-notes           manual  the declared file's existence is evidence only: the undercount check
  *                                    of milestone-reconcile-adoption.sh has to be run and confirmed
  *   release-mr-merged        check   the release MR into the default branch is merged
@@ -143,6 +145,19 @@ const BUILTIN_STEPS = [
       'Re-run the release branch\'s pipeline after every such merge; the release MR does not open on a red branch. Arrange the ' +
       'wake-up explicitly: pipeline_wait for one bounded check, or tooling/pipeline-wait.sh as a background script when the tier ' +
       'is expected to run long.',
+  },
+  {
+    id: 'executed-tests',
+    title: 'Executed test count of the release branch pipeline not below the previous release\'s',
+    kind: 'check',
+    instruction:
+      'A green pipeline shows the tests that ran passed, not that the tests which should have run did. The step compares the ' +
+      'test count of the release branch pipeline with that of the previous release\'s branch pipeline. It waits while the ' +
+      'release branch pipeline is not green (see expensive-tier). It is not-applicable, with the reason as evidence, where a ' +
+      'side has no JUnit report or there is no previous release. When the count dropped the step stays manual: list the ' +
+      'milestone\'s merged MRs that removed test files or touched build or CI files, put both counts and those suspects in ' +
+      'front of the user, and pass executed-tests in confirmed only after the user has explicitly accepted the reason. Never ' +
+      'confirm it on your own judgment; no MR description line or config key turns a drop into done.',
   },
   {
     id: 'adoption-notes',

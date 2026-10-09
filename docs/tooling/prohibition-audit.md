@@ -19,6 +19,7 @@ A rule carried by a state-machine diagram, a table with no "must"/"never"/"only"
 
 ### TOOL-AUDIT-4 — Role and tracker authority is mostly mechanism-enforced, through the role matrix and the git and GitLab-CLI hooks
 - **kind:** info
+- **depends:** TOOL-HOOKS-5, TOOL-HOOKS-6, TOOL-HOOKS-8, TOOL-HOOKS-10, TOOL-HOOKS-12, TOOL-MCPENF-1
 
 Enforced by `policy.cjs` default-deny (TOOL-MCPENF-1, -2): execution roles are read-only on the tracker apart from adding `handoff::done`; only the Architect creates Issues, Tasks and labels, changes `status::*`, closes, merges, tags and handles milestones; a transition off the declared graph is inadmissible.
 Enforced by hooks: no `glab`, direct `curl`/`wget` to the host or secrets-path reference (TOOL-HOOKS-8, -9); no `--no-verify`, force push, remote repointing or credential on a git command line (TOOL-HOOKS-5, -6); no write to a vendored file (TOOL-HOOKS-10); no `Skill` mid-session role switch (TOOL-HOOKS-12).
@@ -27,12 +28,14 @@ A post-hoc tag correction is stopped by `tag_create` refusing an existing tag an
 
 ### TOOL-AUDIT-5 — Resolution and sign-off authority follow from which tools a role has, not from instructions
 - **kind:** info
+- **depends:** TOOL-MCPENF-2
 
 The Coder, DevOps and Tech-Writer cannot resolve a thread at all (`mr_thread_resolve` absent); Reviewer and QA resolve only their own threads, and add only their own approval label (TOOL-MCPENF-2, -3). No execution role can un-draft or merge an MR.
 The Reviewer and Runner agent definitions grant no `Write` or `Edit` tool, so "read-only on the filesystem" and the Runner's "zero fix" policy hold at the harness tool-allowlist level; the Tech-Writer has `Edit` with no file-type or path restriction.
 
 ### TOOL-AUDIT-6 — Several git prohibitions are only partly covered or not covered by any mechanism
 - **kind:** info
+- **depends:** TOOL-HOOKS-3, TOOL-HOOKS-5, TOOL-HOOKS-15
 
 `git config user.name/email` set is not denied as an invocation: it is caught only at the next commit-creating command by the repository-local identity leg (TOOL-HOOKS-3). `git remote set-url` and the `remote.<name>.url` set forms are denied (TOOL-HOOKS-5).
 Not covered by any hook: `git branch -D` (the prose says `-d`), forcing `git worktree remove`, a manual `git worktree add` fallback, and switching branches or stashing in a shared working copy, since the `worktree-isolation-guard` hook was removed (TOOL-HOOKS-15).
@@ -40,6 +43,7 @@ A role working only on its own Task's branch, and never reaching into another wo
 
 ### TOOL-AUDIT-7 — Credential and secrets-path discipline is partly mechanism and partly load-bearing prose
 - **kind:** info
+- **depends:** TOOL-HOOKS-5, TOOL-HOOKS-8
 
 Mechanism: the token on a git command line (TOOL-HOOKS-5), `glab auth login`/`glab config set token` (blanket `glab` denial where `gitlab-fence` is armed, TOOL-HOOKS-8), cancelling or retrying pipelines only through MCP tools.
 Prose only: which credential a call actually used (never fall back past the shared `agent.pat` to the ambient `glab` config, and never reach for another role's token on a permission floor); `$SECRETS_DIR/<role>.pat` outside a `git`/`glab` command, which the fence's literal substring match cannot see; keeping `.claude/secrets/` out of `.worktreeinclude`, which has no validator.
@@ -47,6 +51,7 @@ A confirmed-dead MCP server is still not grounds for a hand-built `glab`/`curl` 
 
 ### TOOL-AUDIT-8 — Tracker-discipline rules about timing and need are discretion, not mechanism
 - **kind:** info
+- **depends:** TOOL-MCPENF-6
 
 No tool checks: when the Architect may touch `blocked` (the two named moments); that no second Draft MR is opened alongside an existing one (`mr_create` has no duplicate-MR check); that a close happens only after a human gate; that an MR which must never merge is actually closed (only who may close is enforced); that a follow-up label is needed or not invented; that an opaque `depends-on` token holds no comma (the schema bars free prose, not a comma).
 Every other label mutation outside `blocked` is covered by TOOL-MCPENF-6. Who pushes to a protected release branch is enforced only where GitLab branch protection is configured.
@@ -58,6 +63,7 @@ Unenforced: a weakened, disabled or removed test (red-test protection, `@Disable
 Also unenforced because they would need a role-specific path fence nobody has built: the Coder, DevOps, QA and Tech-Writer production-code or business-logic isolation rules, and the cross-project filesystem and git boundary (no hook or hosting mechanism confines a session to one project's checkout).
 ### TOOL-AUDIT-10 — The module-lifecycle rules have almost no mechanical counterpart
 - **kind:** info
+- **depends:** TOOL-HOOKS-10, TOOL-MCPENF-9
 
 Only the label-creation restriction applies: an execution role cannot create any label, and `label_create` refuses a `module::*` name where the project config declares `"noModules": true`.
 Nothing checks that a module has an oracle before it is frozen, that no open Bucket-B item survives a freeze, that a reviewer does not re-report a ledger finding or promote a finding by rewording, or that new scope on a frozen module follows an explicit re-open before dispatch.

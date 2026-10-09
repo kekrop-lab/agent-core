@@ -1,5 +1,6 @@
 ### TOOL-CTX-1 — Every root-level tooling script that a session or CI can run declares who may run it in a Classified marker in its own header
 - **kind:** req
+- **depends:** TOOL-CTX-9
 - **assets:** docs/assets/tooling/classified-marker.txt
 
 The marker is `Classified <bucket>[ (<detail>)], Task #<iid> — <reason>.` inside the top-of-file header comment of each runnable root-level `tooling/*.sh` and `tooling/*.cjs`.
@@ -23,6 +24,7 @@ Where an explicit marker and an inferred signal (for example an `architect.pat` 
 
 ### TOOL-CTX-4 — The six buckets mean who runs a script: a human, an agent session, CI, both, the vendoring machinery, or only the Architect
 - **kind:** info
+- **depends:** TOOL-CTX-12
 
 `human-only`: a one-shot manual step or an "MCP is down" fallback, no CI and no agent session. `agent-facing`: a role runs it directly in a session. `ci-only`: wired only in CI (for example `check-hooks-wired.cjs`). `hybrid`: has both a CI path and an agent-session path (`closing-keyword-guard.sh`, `instructions-drift.sh`, `sync-instructions.sh`).
 `vendoring-engine`: machinery that runs only as a subprocess of a permitted entry point (`apply.sh`, `deep-equal.cjs`), never named as something a role runs directly.
@@ -30,6 +32,7 @@ Where an explicit marker and an inferred signal (for example an `architect.pat` 
 
 ### TOOL-CTX-5 — The tooling directory was not split physically by execution context because the path cost outweighed the gain
 - **kind:** info
+- **depends:** TOOL-CTX-1
 
 `tooling/` is vendored by file set in every consumer's `.claude/instructions.yml`, so a move reads as a missing entry and an orphan at once and needs an adoption note.
 `instructions-drift.sh` and `sync-instructions.sh` are named by literal path in `bootstrap.sh`'s generated managed-block CI jobs, so moving either needs a generator change; both are hybrid anyway.
@@ -43,6 +46,7 @@ Filing it CI-only would deny a documented legitimate use; filing it agent-facing
 
 ### TOOL-CTX-7 — Hooks, the MCP server, slash commands and the scripts directory are separated by directory rather than by marker
 - **kind:** info
+- **depends:** TOOL-SAPI-3
 
 `tooling/hooks/*` are wired by explicit name into `.claude/settings.json` and never invoked ad hoc; `tooling/mcp-gitlab/**` is launched by the harness's MCP config; `tooling/commands/*` has its own `bootstrap.sh` destination carve-out (`.claude/commands/`).
 `scripts/` at the repository root is not vendored: it is agent-core's own release and CI-publish tier, so its path alone declares who runs it. A `scripts/*` declaration therefore carries the fixed sentinel `ci-only-by-directory` instead of a marker (TOOL-SAPI-3).
@@ -91,6 +95,7 @@ The guard's header states the limit in the same breath as the capability, and of
 
 ### TOOL-CTX-14 — An identity-based architect-only check was measured and disproven
 - **kind:** info
+- **depends:** TOOL-HOOKRT-4
 
 `MCP_GITLAB_ROLE` is injected per server entry in `.mcp.json`, so it exists only inside the MCP server's own subprocess; `node -e "console.log(process.env.MCP_GITLAB_ROLE)"` from a dispatched Bash tool prints `undefined`, identically for the Architect, so the check would be a permanent no-op on the path it must police.
 `CLAUDE_CODE_CHILD_SESSION` and `CLAUDE_CODE_SESSION_ID` failed the same way for another guard (TOOL-HOOKRT-4).
@@ -105,6 +110,7 @@ This closes the reachability gap for every bucket: `human-only` and `ci-only` sc
 
 ### TOOL-CTX-16 — The allowlist hook catches confusion and drift, not a session that deliberately works around it
 - **kind:** info
+- **depends:** TOOL-CTX-17
 
 It catches a role that misread an instruction, a script run out of its context, or a new script nobody classified yet. It does not catch a wrapper script, a fenced script piped into a shell's stdin from a file, a body copied into an inline `-c`/`eval` string, or a renamed copy outside the recognized directory.
 No heuristic over shell text turns a scanner into a judge of intent, and the header offers no partial mitigation. The boundary that holds is the credential: a script meant for CI or a human fails from a session because it has no token (TOOL-CTX-17).

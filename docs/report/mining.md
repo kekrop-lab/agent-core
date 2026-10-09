@@ -7,6 +7,7 @@ A consumer that has not vendored the `tooling` layer computes them by hand.
 
 ### REP-MINE-2 — Mining moved inside report_finalize because validating a caller's value could not tell a measured one from a remembered one
 - **kind:** info
+- **depends:** REP-DISP-3
 
 The earlier principle was "validate, never compute".
 It held only while "outside the tool" meant a verifiable process; in practice it meant an agent's memory of the Task, and a misremembered report and a measured one validated identically because the check asked only whether the value was shaped like a mined field.
@@ -63,6 +64,7 @@ The declaration for this repository is `{"fixed": 0}`.
 
 ### REP-MINE-10 — The authored sub-fields are a declared map, not a special case in handler code
 - **kind:** info
+- **depends:** REP-CORR-3
 
 No portable, mechanical definition of "test method" exists across every stack, so mining it would replace one guessed fact with another.
 Decision: `AUTHORED_SUBFIELDS` (`{review: [cap], qa: [cap], code: [tests_added]}`) with a generic `applyAuthoredSubfields` replaced a bespoke `withCap()` helper; a new carve-out is one line in the map.
@@ -86,6 +88,7 @@ Withholding it from the open segment while using it for `timing.closed` would ha
 
 ### REP-MINE-13 — A mined number that comes back empty is written as zero, never null
 - **kind:** req
+- **depends:** REP-TOKEN-1
 
 Zero review rounds means `rounds: []` or `0` counts; `null` there is refused by `report_finalize`'s schema validation, naming the field path.
 Only the token-split fields of `dispatches[]` stay nullable, because "unmeasured" and "measured zero" are different facts there (REP-TOKEN-1); no mined field has that carve-out.

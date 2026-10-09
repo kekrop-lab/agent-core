@@ -70,6 +70,7 @@ A role never writes either marker; the report note's owner does.
 
 ### REP-TIME-11 — The close-time fallback bills a dead window under the closing identity with a marked summary
 - **kind:** req
+- **depends:** REP-TIME-8
 
 For a closed window never accounted whose role never signalled (REP-TIME-8), `report_finalize`'s close-time backfill writes the time under the calling Architect's own credential; the tool is Architect-only.
 The timelog summary reads `<role> <kind> round (dispatches[seq=N]), Task #<iid> (backfilled at close)`; the explanation of why the Architect's identity bills it is not in it, to fit GitLab's 255-character limit, and the real role stays on the `dispatches[]` entry.

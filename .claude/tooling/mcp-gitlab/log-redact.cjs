@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
 /*
  * log-redact.cjs — the one secret-redaction pass every line either
  * diagnostic surface this Task (#498) adds ever writes to disk goes

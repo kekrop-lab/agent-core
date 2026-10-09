@@ -6,7 +6,9 @@
       "kind": "req"
     },
     "CI-REG-10": {
-      "depends": {},
+      "depends": {
+        "CI-REG-9": "e8f10324f0f91f12"
+      },
       "fingerprint": "b1c9688d8aaebda8",
       "kind": "req"
     },
@@ -74,37 +76,67 @@
       "kind": "req"
     },
     "MAP-LAY-1": {
-      "depends": {},
+      "depends": {
+        "MAP-LOC-1": "a3b657f36970fd8a",
+        "MAP-LOC-10": "d3e72e32e64dc17a",
+        "MAP-STK-1": "49c4094fd0e14ed4",
+        "MAP-STK-7": "2454846eec36007c",
+        "SCR-8": "98dbec3ad89a2a12",
+        "VEN-BOOT-1": "96061bffb1676eec",
+        "VEN-SEAM-12": "827210df658f8b91"
+      },
       "fingerprint": "c8f7f9f51e49efb2",
       "kind": "info"
     },
     "MAP-LAY-2": {
-      "depends": {},
+      "depends": {
+        "VEN-SEED-4": "364f16c80d37de9e"
+      },
       "fingerprint": "5099b25ea828f480",
       "kind": "info"
     },
     "MAP-LAY-3": {
-      "depends": {},
+      "depends": {
+        "SCR-11": "51e0ec4762085479",
+        "SCR-12": "74d5cc272c8c6d2c",
+        "VEN-SYNC-16": "93e5333b67864808"
+      },
       "fingerprint": "c63b42aea8a60956",
       "kind": "info"
     },
     "MAP-LAY-4": {
-      "depends": {},
+      "depends": {
+        "MAP-STK-3": "818d89b5eb593748"
+      },
       "fingerprint": "1ab6f15bdb55ba3e",
       "kind": "info"
     },
     "MAP-LAY-5": {
-      "depends": {},
+      "depends": {
+        "CI-REG-1": "609cbc91c6e17d06",
+        "MCP-REG-2": "cbdfa65a73e9eb1c",
+        "TOOL-LCI-1": "8b166ca8c186ba2f",
+        "TOOL-LCI-3": "33468f1ff0334ff9",
+        "VEN-WIRE-2": "de9c394ad511ee82"
+      },
       "fingerprint": "f899012fb9e843e2",
       "kind": "info"
     },
     "MAP-LAY-6": {
-      "depends": {},
+      "depends": {
+        "TOOL-IGN-1": "92388420a77ed6d2",
+        "VEN-SEED-7": "72a4ee86cf5b71a2",
+        "VEN-SEED-8": "a300ede553e22fb2",
+        "VEN-WIRE-6": "8b83cb80550a072b"
+      },
       "fingerprint": "174b2d3e1cf8e6fb",
       "kind": "info"
     },
     "MAP-LOC-1": {
-      "depends": {},
+      "depends": {
+        "VEN-CORE-5": "9eed645a002a3b20",
+        "VEN-SEAM-1": "c731a3546c88e0eb"
+      },
       "fingerprint": "a3b657f36970fd8a",
       "kind": "req"
     },
@@ -133,6 +165,8 @@
     "MAP-LOC-3": {
       "depends": {
         "VEN-BOOT-15": "cddb0a6d7d0d9124",
+        "VEN-SEAM-15": "516ff22ba4c7df45",
+        "VEN-SEAM-16": "7b2d55d0a88229ae",
         "VEN-SEAM-3": "cbd9e75c330a6c1b",
         "VEN-SYNC-14": "fbb4101d76009fe3",
         "VEN-SYNC-15": "c9d7461f90e9d9c0"
@@ -141,18 +175,36 @@
       "kind": "info"
     },
     "MAP-LOC-4": {
-      "depends": {},
+      "depends": {
+        "MCP-COV-10": "346127602f7a88bd"
+      },
       "fingerprint": "95c879fdce53fbf5",
       "kind": "req"
     },
     "MAP-LOC-5": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-1": "80592fca816cbf14",
+        "TOOL-CTX-4": "01ee49019a69ea98",
+        "TOOL-HOOKS-17": "2ec66111f9e4d0d7",
+        "VEN-WIRE-10": "67411aec1966e3eb",
+        "VEN-WIRE-9": "f16a2a6c3ab0fb6d"
+      },
       "fingerprint": "b7e6009fae2d1ae6",
       "kind": "info"
     },
     "MAP-LOC-6": {
       "depends": {
-        "SCR-1": "bcd114cef949600b"
+        "CI-REG-1": "609cbc91c6e17d06",
+        "MCP-COV-8": "73c4888fb08d98cc",
+        "PROC-AUTH-2": "db0950a82e5b2ef7",
+        "PROC-AUTH-6": "da8d894381cebf8f",
+        "PROC-PARAMS-2": "1fecb9d0be3a8b42",
+        "SCR-1": "bcd114cef949600b",
+        "SCR-11": "51e0ec4762085479",
+        "SCR-12": "74d5cc272c8c6d2c",
+        "SCR-2": "131f0bd0f01cc4d5",
+        "SCR-5": "35c36e98ff1c58ae",
+        "TOOL-SAPI-1": "a4d65a7d8b26744d"
       },
       "fingerprint": "7dc221e60a6ee0d4",
       "kind": "info"
@@ -163,7 +215,15 @@
       "kind": "req"
     },
     "MAP-LOC-8": {
-      "depends": {},
+      "depends": {
+        "MCP-REG-2": "cbdfa65a73e9eb1c",
+        "MCPC-1": "d1f53bfbe06ac145",
+        "MCPC-2": "b81d8404925758b1",
+        "MCPC-3": "05f82e0c82149932",
+        "MCPC-9": "408e56db43b940f3",
+        "REP-SCHEMA-2": "2e66c65c8bfdaa36",
+        "REP-SCHEMA-5": "00eb27ee14f961d5"
+      },
       "fingerprint": "d9292eaaea8ff0c8",
       "kind": "info"
     },
@@ -179,7 +239,9 @@
       "kind": "info"
     },
     "MAP-STK-1": {
-      "depends": {},
+      "depends": {
+        "VEN-SEAM-5": "56d6f3e6fded3f35"
+      },
       "fingerprint": "49c4094fd0e14ed4",
       "kind": "req"
     },
@@ -189,22 +251,41 @@
       "kind": "info"
     },
     "MAP-STK-3": {
-      "depends": {},
+      "depends": {
+        "VEN-QOD-1": "db7beee0fb103d82",
+        "VEN-STK-3": "c6efb1bcdbae641a",
+        "VEN-STK-5": "f3d221739c09ce2a"
+      },
       "fingerprint": "818d89b5eb593748",
       "kind": "info"
     },
     "MAP-STK-4": {
-      "depends": {},
+      "depends": {
+        "TOOL-CIFRAG-2": "eab727b8a57c2425",
+        "VEN-STK-3": "c6efb1bcdbae641a",
+        "VEN-STK-4": "7c9162065b1fa730",
+        "VEN-STK-6": "5702f2de16ebc6f5"
+      },
       "fingerprint": "fe44748bc358afac",
       "kind": "info"
     },
     "MAP-STK-5": {
-      "depends": {},
+      "depends": {
+        "VEN-SEED-2": "f11f146e4f2ad80f",
+        "VEN-STK-1": "82d34f6c312e453d",
+        "VEN-STK-2": "e5c8919f3457d83b"
+      },
       "fingerprint": "0a8658230c443413",
       "kind": "info"
     },
     "MAP-STK-6": {
-      "depends": {},
+      "depends": {
+        "VEN-MOD-10": "9ff590c0e642e1b2",
+        "VEN-MOD-2": "7afdd8a9acc01b85",
+        "VEN-MOD-3": "981e59a0af30db66",
+        "VEN-MOD-4": "446f6f70b609c1a5",
+        "VEN-MOD-9": "dd019631851815d0"
+      },
       "fingerprint": "f304096e9daf4af1",
       "kind": "info"
     },
@@ -302,7 +383,12 @@
       "kind": "req"
     },
     "MCP-CLOSE-9": {
-      "depends": {},
+      "depends": {
+        "REP-SCHEMA-10": "cc4b0486f63d029a",
+        "REP-SCHEMA-13": "4cac91e703197311",
+        "REP-SCHEMA-6": "fd125cb6036ff80b",
+        "REP-SCHEMA-7": "02ac0b1604ceeb8b"
+      },
       "fingerprint": "db84eba5627948f2",
       "kind": "info"
     },
@@ -372,7 +458,9 @@
       "kind": "req"
     },
     "MCP-COV-11": {
-      "depends": {},
+      "depends": {
+        "MCP-COV-3": "85a77e01a2cb831f"
+      },
       "fingerprint": "4f5da214b85ef972",
       "kind": "info"
     },
@@ -382,7 +470,9 @@
       "kind": "info"
     },
     "MCP-COV-3": {
-      "depends": {},
+      "depends": {
+        "MCP-ID-11": "8f1e534beee2a694"
+      },
       "fingerprint": "85a77e01a2cb831f",
       "kind": "info"
     },
@@ -402,7 +492,9 @@
       "kind": "info"
     },
     "MCP-COV-7": {
-      "depends": {},
+      "depends": {
+        "TOOL-SAPI-1": "a4d65a7d8b26744d"
+      },
       "fingerprint": "928e0adf68ac6689",
       "kind": "info"
     },
@@ -432,7 +524,9 @@
       "kind": "req"
     },
     "MCP-DIAG-12": {
-      "depends": {},
+      "depends": {
+        "MCP-SAFE-6": "423cdfa591155890"
+      },
       "fingerprint": "c7b74f24e3a3d24e",
       "kind": "info"
     },
@@ -562,7 +656,9 @@
       "kind": "info"
     },
     "MCP-FENCE-16": {
-      "depends": {},
+      "depends": {
+        "MCP-COV-7": "928e0adf68ac6689"
+      },
       "fingerprint": "16be6734a0a68642",
       "kind": "info"
     },
@@ -717,12 +813,16 @@
       "kind": "req"
     },
     "MCP-MR-11": {
-      "depends": {},
+      "depends": {
+        "MCP-CONF-8": "749af18a38618d1c"
+      },
       "fingerprint": "f3b9a50c265ad3f8",
       "kind": "req"
     },
     "MCP-MR-12": {
-      "depends": {},
+      "depends": {
+        "MCP-MR-15": "dc41909ec943cdeb"
+      },
       "fingerprint": "83ae49ffbcbf12f8",
       "kind": "req"
     },
@@ -738,12 +838,12 @@
     },
     "MCP-MR-15": {
       "depends": {},
-      "fingerprint": "28905a03353657c8",
+      "fingerprint": "dc41909ec943cdeb",
       "kind": "req"
     },
     "MCP-MR-16": {
       "depends": {},
-      "fingerprint": "c5d181a0b6ff8eea",
+      "fingerprint": "6f039298682bec13",
       "kind": "req"
     },
     "MCP-MR-17": {
@@ -779,15 +879,15 @@
     "MCP-MR-22": {
       "depends": {
         "MCP-MR-12": "83ae49ffbcbf12f8",
-        "MCP-MR-16": "c5d181a0b6ff8eea"
+        "MCP-MR-16": "6f039298682bec13"
       },
       "fingerprint": "6c8bfde3419e6166",
       "kind": "req"
     },
     "MCP-MR-23": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8",
-        "MCP-MR-16": "c5d181a0b6ff8eea",
+        "MCP-MR-15": "dc41909ec943cdeb",
+        "MCP-MR-16": "6f039298682bec13",
         "MCP-MR-22": "6c8bfde3419e6166"
       },
       "fingerprint": "34c0701c3b3b64cc",
@@ -803,15 +903,16 @@
     },
     "MCP-MR-27": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8",
-        "MCP-MR-16": "c5d181a0b6ff8eea"
+        "MCP-MR-15": "dc41909ec943cdeb",
+        "MCP-MR-16": "6f039298682bec13",
+        "MCP-MR-32": "2757a0daf7e4e60d"
       },
-      "fingerprint": "68885235fae3faa9",
+      "fingerprint": "0319cc579dd241a5",
       "kind": "req"
     },
     "MCP-MR-28": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-15": "dc41909ec943cdeb",
         "MCP-MR-35": "cde545acc1e0d228"
       },
       "fingerprint": "140128f573774785",
@@ -820,7 +921,7 @@
     "MCP-MR-29": {
       "depends": {
         "MCP-MR-12": "83ae49ffbcbf12f8",
-        "MCP-MR-16": "c5d181a0b6ff8eea"
+        "MCP-MR-16": "6f039298682bec13"
       },
       "fingerprint": "d477856ceab2300c",
       "kind": "req"
@@ -832,8 +933,9 @@
     },
     "MCP-MR-30": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8",
-        "MCP-MR-16": "c5d181a0b6ff8eea",
+        "MCP-MR-15": "dc41909ec943cdeb",
+        "MCP-MR-16": "6f039298682bec13",
+        "MCP-MR-23": "34c0701c3b3b64cc",
         "MCP-MR-29": "d477856ceab2300c"
       },
       "fingerprint": "d749b8ba791ce5aa",
@@ -849,31 +951,33 @@
     },
     "MCP-MR-32": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8"
+        "MCP-MR-15": "dc41909ec943cdeb"
       },
-      "fingerprint": "7ee062aed3f6b137",
+      "fingerprint": "2757a0daf7e4e60d",
       "kind": "req"
     },
     "MCP-MR-33": {
       "depends": {
-        "MCP-MR-16": "c5d181a0b6ff8eea",
-        "MCP-MR-32": "7ee062aed3f6b137"
+        "MCP-MR-16": "6f039298682bec13",
+        "MCP-MR-32": "2757a0daf7e4e60d",
+        "MCP-MR-34": "0180218c3515b0eb"
       },
-      "fingerprint": "9453fc5fb17a1d5b",
+      "fingerprint": "2a18438eef537ab0",
       "kind": "req"
     },
     "MCP-MR-34": {
       "depends": {
-        "MCP-MR-16": "c5d181a0b6ff8eea",
-        "MCP-MR-32": "7ee062aed3f6b137",
+        "MCP-MR-16": "6f039298682bec13",
+        "MCP-MR-32": "2757a0daf7e4e60d",
         "MCP-MR-35": "cde545acc1e0d228"
       },
-      "fingerprint": "fd460d5a8c049460",
+      "fingerprint": "0180218c3515b0eb",
       "kind": "req"
     },
     "MCP-MR-35": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-15": "dc41909ec943cdeb",
+        "MCP-MR-16": "6f039298682bec13",
         "MCP-POL-10": "30d62e48cef8ee4e"
       },
       "fingerprint": "cde545acc1e0d228",
@@ -882,17 +986,18 @@
     "MCP-MR-36": {
       "depends": {
         "MCP-MR-12": "83ae49ffbcbf12f8",
-        "MCP-MR-27": "68885235fae3faa9",
+        "MCP-MR-27": "0319cc579dd241a5",
         "MCP-MR-29": "d477856ceab2300c",
-        "MCP-MR-33": "9453fc5fb17a1d5b",
-        "MCP-MR-34": "fd460d5a8c049460"
+        "MCP-MR-33": "2a18438eef537ab0",
+        "MCP-MR-34": "0180218c3515b0eb"
       },
-      "fingerprint": "0716a5e900ff72fd",
+      "fingerprint": "334b01487c3ca9b2",
       "kind": "req"
     },
     "MCP-MR-37": {
       "depends": {
-        "MCP-MR-24": "6e4a9ec20f6e57a9"
+        "MCP-MR-24": "6e4a9ec20f6e57a9",
+        "MCPC-1": "d1f53bfbe06ac145"
       },
       "fingerprint": "f1c71a157e638a25",
       "kind": "req"
@@ -1065,7 +1170,9 @@
       "kind": "req"
     },
     "MCP-POL-1": {
-      "depends": {},
+      "depends": {
+        "MCP-POL-9": "f58abbcbd063faa6"
+      },
       "fingerprint": "d6b58caa6fbbdedf",
       "kind": "req"
     },
@@ -1105,7 +1212,9 @@
       "kind": "req"
     },
     "MCP-POL-8": {
-      "depends": {},
+      "depends": {
+        "MCP-POL-10": "30d62e48cef8ee4e"
+      },
       "fingerprint": "4743f9fce87c4715",
       "kind": "req"
     },
@@ -1293,7 +1402,9 @@
       "kind": "req"
     },
     "MCP-REP-15": {
-      "depends": {},
+      "depends": {
+        "MCP-REP-1": "a0a5a1f10d94346d"
+      },
       "fingerprint": "7f3f345aada0ea73",
       "kind": "req"
     },
@@ -1303,12 +1414,20 @@
       "kind": "req"
     },
     "MCP-REP-17": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-19": "ec4082ab54942455",
+        "REP-DISP-21": "3c300c42a6ea85c1"
+      },
       "fingerprint": "52b59d3edc822673",
       "kind": "req"
     },
     "MCP-REP-2": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-19": "ec4082ab54942455",
+        "REP-DISP-20": "bd8b72c3167ef3ca",
+        "REP-DISP-21": "3c300c42a6ea85c1",
+        "REP-DISP-22": "3a1bb8c062d30011"
+      },
       "fingerprint": "f205ef266b621509",
       "kind": "req"
     },
@@ -1383,7 +1502,10 @@
       "kind": "req"
     },
     "MCP-STAT-10": {
-      "depends": {},
+      "depends": {
+        "MCP-POL-10": "30d62e48cef8ee4e",
+        "MCP-WI-18": "4fb2d7d49db172c0"
+      },
       "fingerprint": "ebb3df33ef7abe55",
       "kind": "req"
     },
@@ -1403,12 +1525,16 @@
       "kind": "req"
     },
     "MCP-STAT-5": {
-      "depends": {},
+      "depends": {
+        "MCP-STAT-2": "d3c6e4c2fe9ef938"
+      },
       "fingerprint": "f4a165a593562fa6",
       "kind": "req"
     },
     "MCP-STAT-6": {
-      "depends": {},
+      "depends": {
+        "MCP-STAT-1": "546b5b6fc2499aa3"
+      },
       "fingerprint": "c0d8914b58aa4536",
       "kind": "req"
     },
@@ -1468,7 +1594,9 @@
       "kind": "req"
     },
     "MCP-VAL-9": {
-      "depends": {},
+      "depends": {
+        "MCP-VAL-8": "354efdf78d6026e3"
+      },
       "fingerprint": "f00725c508889b4d",
       "kind": "req"
     },
@@ -1513,7 +1641,10 @@
       "kind": "req"
     },
     "MCP-WI-17": {
-      "depends": {},
+      "depends": {
+        "MCP-POL-10": "30d62e48cef8ee4e",
+        "MCP-WI-18": "4fb2d7d49db172c0"
+      },
       "fingerprint": "f662a73eec63e009",
       "kind": "req"
     },
@@ -1568,7 +1699,23 @@
       "kind": "info"
     },
     "MCPC-2": {
-      "depends": {},
+      "depends": {
+        "MCP-DIAG-1": "d9b4370d8a7fb525",
+        "MCP-DIAG-10": "d7381bc3c60101d1",
+        "MCP-DIAG-13": "dbf152bb46dfc2d4",
+        "MCP-DIAG-15": "4cb19d537f0372b8",
+        "MCP-DIAG-19": "875ef6a867eea7e2",
+        "MCP-DIAG-2": "0eca04aaec687e27",
+        "MCP-DIAG-3": "4d5ec54e6e0d4d42",
+        "MCP-ID-10": "a9bfe1708803280a",
+        "MCP-ID-2": "d8038d9ff8fa8eb5",
+        "MCP-SAFE-1": "7302dcaf42e0ee17",
+        "MCP-SAFE-2": "318ae89ee5b647cd",
+        "MCP-SAFE-6": "423cdfa591155890",
+        "MCP-VAL-1": "b6096dc4d361896b",
+        "MCP-WI-1": "1ba0b3aae2dbbb4e",
+        "MCPC-1": "d1f53bfbe06ac145"
+      },
       "fingerprint": "b81d8404925758b1",
       "kind": "info"
     },
@@ -1603,7 +1750,29 @@
       "kind": "info"
     },
     "MCPC-9": {
-      "depends": {},
+      "depends": {
+        "MCP-ADM-8": "9728aa27793ac62a",
+        "MCP-ID-2": "d8038d9ff8fa8eb5",
+        "MCP-MR-12": "83ae49ffbcbf12f8",
+        "MCP-MR-15": "dc41909ec943cdeb",
+        "MCP-MR-7": "580da56ad5aa62a0",
+        "MCP-PIPE-5": "dd27b38b80b429bd",
+        "MCP-PLAN-3": "3dae717458cfb64a",
+        "MCP-POL-10": "30d62e48cef8ee4e",
+        "MCP-REP-10": "a4d3f26efcbebc5a",
+        "MCP-REP-5": "6612fc1f10d91c66",
+        "MCP-STAT-10": "ebb3df33ef7abe55",
+        "MCP-STAT-2": "d3c6e4c2fe9ef938",
+        "MCP-VAL-4": "ff88ede4273345cf",
+        "MCP-WI-18": "4fb2d7d49db172c0",
+        "MCP-WI-6": "94679d60cc58094d",
+        "REP-DISP-14": "fd1d2f0e818fd444",
+        "REP-DISP-17": "9a4691123f5940b7",
+        "REP-DISP-7": "0491fd65ec6006fe",
+        "REP-MINE-1": "613dc449e74ecb00",
+        "REP-TIME-8": "0e91b0d7f35271ea",
+        "REP-TOKEN-4": "0ac7a037a0eaea43"
+      },
       "fingerprint": "408e56db43b940f3",
       "kind": "info"
     },
@@ -1643,7 +1812,9 @@
       "kind": "req"
     },
     "MCPT-16": {
-      "depends": {},
+      "depends": {
+        "MCP-REL-8": "b7acd9b035407356"
+      },
       "fingerprint": "54d55ad39a6b71c7",
       "kind": "req"
     },
@@ -1668,12 +1839,16 @@
       "kind": "req"
     },
     "MCPT-20": {
-      "depends": {},
+      "depends": {
+        "MCP-REL-13": "6a74d384bc89c90f"
+      },
       "fingerprint": "6b50f6822423a3bf",
       "kind": "req"
     },
     "MCPT-21": {
-      "depends": {},
+      "depends": {
+        "MCP-MR-4": "6d0bef4635f2f812"
+      },
       "fingerprint": "0648a36dc55ccf44",
       "kind": "req"
     },
@@ -1698,7 +1873,9 @@
       "kind": "req"
     },
     "MCPT-26": {
-      "depends": {},
+      "depends": {
+        "MCP-STAT-6": "c0d8914b58aa4536"
+      },
       "fingerprint": "0d88181c6e5bf70b",
       "kind": "req"
     },
@@ -1723,7 +1900,9 @@
       "kind": "req"
     },
     "MCPT-30": {
-      "depends": {},
+      "depends": {
+        "MCP-REL-6": "4ba51d6ce74ac35f"
+      },
       "fingerprint": "26c6d84466a44f5a",
       "kind": "req"
     },
@@ -1733,22 +1912,30 @@
       "kind": "req"
     },
     "MCPT-32": {
-      "depends": {},
+      "depends": {
+        "MCP-WI-3": "e0b0926cf07a8a71"
+      },
       "fingerprint": "a261fe168fc6da87",
       "kind": "req"
     },
     "MCPT-33": {
-      "depends": {},
+      "depends": {
+        "MCP-REP-1": "a0a5a1f10d94346d"
+      },
       "fingerprint": "cbb356bd5cc1cde7",
       "kind": "req"
     },
     "MCPT-34": {
-      "depends": {},
+      "depends": {
+        "MCP-REP-5": "6612fc1f10d91c66"
+      },
       "fingerprint": "b3b2a9e4bccd2aaf",
       "kind": "req"
     },
     "MCPT-4": {
-      "depends": {},
+      "depends": {
+        "MCP-MR-21": "db339abbc60fdfee"
+      },
       "fingerprint": "807608c28a88d564",
       "kind": "req"
     },
@@ -1773,7 +1960,9 @@
       "kind": "req"
     },
     "MCPT-9": {
-      "depends": {},
+      "depends": {
+        "MCP-WI-14": "47d4149f30289ac5"
+      },
       "fingerprint": "27b383ca30c0fd61",
       "kind": "req"
     },
@@ -1783,12 +1972,16 @@
       "kind": "info"
     },
     "PROC-ARCH-10": {
-      "depends": {},
+      "depends": {
+        "PROC-WF-2": "0ed013e0eaaffec1"
+      },
       "fingerprint": "59c284e089ce268f",
       "kind": "info"
     },
     "PROC-ARCH-2": {
-      "depends": {},
+      "depends": {
+        "PROC-AUTH-4": "4ee094bfc917cabf"
+      },
       "fingerprint": "63aa360e1db25e75",
       "kind": "info"
     },
@@ -1888,7 +2081,9 @@
       "kind": "info"
     },
     "PROC-NOTES-4": {
-      "depends": {},
+      "depends": {
+        "PROC-WF-6": "c7c621e1b9b004e8"
+      },
       "fingerprint": "f75b1db7da3d139a",
       "kind": "info"
     },
@@ -1918,7 +2113,9 @@
       "kind": "info"
     },
     "PROC-PARAMS-1": {
-      "depends": {},
+      "depends": {
+        "PROC-WF-3": "d086cf29eeada0be"
+      },
       "fingerprint": "76dacc4657298dd0",
       "kind": "info"
     },
@@ -1958,7 +2155,9 @@
       "kind": "info"
     },
     "PROC-PARAMS-16": {
-      "depends": {},
+      "depends": {
+        "PROC-PARAMS-15": "1982e9be12d85859"
+      },
       "fingerprint": "410f8659322a43df",
       "kind": "info"
     },
@@ -2018,7 +2217,9 @@
       "kind": "info"
     },
     "PROC-PLATFORM-3": {
-      "depends": {},
+      "depends": {
+        "REP-SCHEMA-15": "4c955ec7185cc8e7"
+      },
       "fingerprint": "aaee2270bbf2936c",
       "kind": "info"
     },
@@ -2101,6 +2302,8 @@
     },
     "PROC-WF-12": {
       "depends": {
+        "MCP-MR-22": "6c8bfde3419e6166",
+        "MCP-MR-23": "34c0701c3b3b64cc",
         "PROC-WF-11": "eed17f594ed17f50"
       },
       "fingerprint": "67d1995532d29544",
@@ -2108,25 +2311,25 @@
     },
     "PROC-WF-13": {
       "depends": {
-        "MCP-MR-15": "28905a03353657c8"
+        "MCP-MR-15": "dc41909ec943cdeb"
       },
-      "fingerprint": "6b09ac8f8e9d695a",
+      "fingerprint": "a6e73093c259a98c",
       "kind": "info"
     },
     "PROC-WF-14": {
       "depends": {
         "MCP-MR-22": "6c8bfde3419e6166",
         "PROC-WF-12": "67d1995532d29544",
-        "PROC-WF-13": "6b09ac8f8e9d695a"
+        "PROC-WF-13": "a6e73093c259a98c"
       },
       "fingerprint": "8fcc184f908a95c3",
       "kind": "info"
     },
     "PROC-WF-15": {
       "depends": {
-        "PROC-WF-13": "6b09ac8f8e9d695a"
+        "PROC-WF-13": "a6e73093c259a98c"
       },
-      "fingerprint": "3d7cbf355e99d3b8",
+      "fingerprint": "368f833b87f34db4",
       "kind": "info"
     },
     "PROC-WF-2": {
@@ -2165,17 +2368,25 @@
       "kind": "info"
     },
     "PROC-WF-9": {
-      "depends": {},
+      "depends": {
+        "PROC-WF-3": "d086cf29eeada0be"
+      },
       "fingerprint": "6b5b44b661379197",
       "kind": "info"
     },
     "REP-CLOSE-1": {
-      "depends": {},
+      "depends": {
+        "REP-CLOSE-2": "c7db565433891228",
+        "REP-CLOSE-3": "d5e4cd42c1c96a4c"
+      },
       "fingerprint": "a3d439ae7be11c1c",
       "kind": "req"
     },
     "REP-CLOSE-10": {
-      "depends": {},
+      "depends": {
+        "MCP-CLOSE-1": "2b0cb5432a650de5",
+        "MCP-CLOSE-8": "85ad34bdf097616d"
+      },
       "fingerprint": "a9a6cb0466db1a90",
       "kind": "info"
     },
@@ -2190,7 +2401,9 @@
       "kind": "req"
     },
     "REP-CLOSE-3": {
-      "depends": {},
+      "depends": {
+        "REP-TOKEN-6": "289723e3608d562c"
+      },
       "fingerprint": "d5e4cd42c1c96a4c",
       "kind": "req"
     },
@@ -2270,7 +2483,11 @@
       "kind": "info"
     },
     "REP-DISP-1": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-19": "ec4082ab54942455",
+        "REP-DISP-20": "bd8b72c3167ef3ca",
+        "REP-TOKEN-3": "5dbe99cee539dfe8"
+      },
       "fingerprint": "e3105a3b5fa506cb",
       "kind": "info"
     },
@@ -2320,7 +2537,9 @@
       "kind": "req"
     },
     "REP-DISP-19": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-22": "3a1bb8c062d30011"
+      },
       "fingerprint": "ec4082ab54942455",
       "kind": "req"
     },
@@ -2330,12 +2549,16 @@
       "kind": "req"
     },
     "REP-DISP-20": {
-      "depends": {},
+      "depends": {
+        "REP-CORR-6": "a8f18e2469dc3ab5"
+      },
       "fingerprint": "bd8b72c3167ef3ca",
       "kind": "req"
     },
     "REP-DISP-21": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-19": "ec4082ab54942455"
+      },
       "fingerprint": "3c300c42a6ea85c1",
       "kind": "req"
     },
@@ -2397,7 +2620,9 @@
       "assets": {
         "docs/assets/report-host/commands.sh": "631edfde7ff77615"
       },
-      "depends": {},
+      "depends": {
+        "REP-HOST-10": "c07d0e6272998ad9"
+      },
       "fingerprint": "cc4abba8ba169b8b",
       "kind": "info"
     },
@@ -2460,7 +2685,10 @@
       "kind": "info"
     },
     "REP-MAINT-5": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-8": "14e0cc8f5bf4e757",
+        "REP-SCHEMA-15": "4c955ec7185cc8e7"
+      },
       "fingerprint": "cbc29b7f5fa97f9f",
       "kind": "info"
     },
@@ -2470,7 +2698,9 @@
       "kind": "req"
     },
     "REP-MINE-10": {
-      "depends": {},
+      "depends": {
+        "REP-CORR-3": "f7aed3c6a9832951"
+      },
       "fingerprint": "3d886c0c2ced85ee",
       "kind": "info"
     },
@@ -2485,12 +2715,16 @@
       "kind": "info"
     },
     "REP-MINE-13": {
-      "depends": {},
+      "depends": {
+        "REP-TOKEN-1": "f727af5a8dc4507a"
+      },
       "fingerprint": "d8ffb7b3b1dc8d05",
       "kind": "req"
     },
     "REP-MINE-2": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-3": "1676474bd2bf9581"
+      },
       "fingerprint": "3fdd47f7eb33bd38",
       "kind": "info"
     },
@@ -2580,7 +2814,9 @@
       "kind": "info"
     },
     "REP-SCHEMA-19": {
-      "depends": {},
+      "depends": {
+        "REP-TOKEN-4": "0ac7a037a0eaea43"
+      },
       "fingerprint": "6d91c57282c4753a",
       "kind": "info"
     },
@@ -2605,12 +2841,17 @@
       "kind": "info"
     },
     "REP-SCHEMA-5": {
-      "depends": {},
+      "depends": {
+        "REP-CLOSE-2": "c7db565433891228"
+      },
       "fingerprint": "00eb27ee14f961d5",
       "kind": "info"
     },
     "REP-SCHEMA-6": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-1": "e3105a3b5fa506cb",
+        "REP-MINE-1": "613dc449e74ecb00"
+      },
       "fingerprint": "fd125cb6036ff80b",
       "kind": "info"
     },
@@ -2625,7 +2866,9 @@
       "kind": "info"
     },
     "REP-SCHEMA-9": {
-      "depends": {},
+      "depends": {
+        "REP-DISP-22": "3a1bb8c062d30011"
+      },
       "fingerprint": "c9a6c73f6372da67",
       "kind": "info"
     },
@@ -2640,7 +2883,9 @@
       "kind": "req"
     },
     "REP-TIME-11": {
-      "depends": {},
+      "depends": {
+        "REP-TIME-8": "0e91b0d7f35271ea"
+      },
       "fingerprint": "6cd75feddc4a3f95",
       "kind": "req"
     },
@@ -2755,7 +3000,9 @@
       "kind": "req"
     },
     "REP-TOKEN-3": {
-      "depends": {},
+      "depends": {
+        "REP-TOKEN-4": "0ac7a037a0eaea43"
+      },
       "fingerprint": "5dbe99cee539dfe8",
       "kind": "req"
     },
@@ -2973,7 +3220,10 @@
       "kind": "info"
     },
     "TOOL-AUDIT-10": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKS-10": "3e28f2cddcba3422",
+        "TOOL-MCPENF-9": "e15d9623993d59e4"
+      },
       "fingerprint": "bf15b1ebd8824946",
       "kind": "info"
     },
@@ -2993,27 +3243,45 @@
       "kind": "info"
     },
     "TOOL-AUDIT-4": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKS-10": "3e28f2cddcba3422",
+        "TOOL-HOOKS-12": "d04f30e9c166845b",
+        "TOOL-HOOKS-5": "17a1bb37c5522c37",
+        "TOOL-HOOKS-6": "bc80241d2fc8131f",
+        "TOOL-HOOKS-8": "06161be469933ccb",
+        "TOOL-MCPENF-1": "c0db7ecb816a8aa4"
+      },
       "fingerprint": "cc183432955e3e5b",
       "kind": "info"
     },
     "TOOL-AUDIT-5": {
-      "depends": {},
+      "depends": {
+        "TOOL-MCPENF-2": "6fbb7804f9a1b3c9"
+      },
       "fingerprint": "43f1e447e17609a7",
       "kind": "info"
     },
     "TOOL-AUDIT-6": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKS-15": "9828fa323dac25a8",
+        "TOOL-HOOKS-3": "a4a90cc7442d0461",
+        "TOOL-HOOKS-5": "17a1bb37c5522c37"
+      },
       "fingerprint": "d48150b3e7079447",
       "kind": "info"
     },
     "TOOL-AUDIT-7": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKS-5": "17a1bb37c5522c37",
+        "TOOL-HOOKS-8": "06161be469933ccb"
+      },
       "fingerprint": "53f3a30a08ded31e",
       "kind": "info"
     },
     "TOOL-AUDIT-8": {
-      "depends": {},
+      "depends": {
+        "TOOL-MCPENF-6": "2f5bbb49166ffc6a"
+      },
       "fingerprint": "700f2d6570cc4ade",
       "kind": "info"
     },
@@ -3048,12 +3316,16 @@
       "kind": "req"
     },
     "TOOL-CIFRAG-6": {
-      "depends": {},
+      "depends": {
+        "TOOL-VEND-5": "8d25ac9786f237cf"
+      },
       "fingerprint": "fce325cff3d771cf",
       "kind": "req"
     },
     "TOOL-CRED-1": {
-      "depends": {},
+      "depends": {
+        "TOOL-CRED-7": "fa3a047e9769fc60"
+      },
       "fingerprint": "3d07b4ce4b5226a0",
       "kind": "req"
     },
@@ -3124,7 +3396,9 @@
       "assets": {
         "docs/assets/tooling/classified-marker.txt": "00e4ede595a601b3"
       },
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-9": "e311885bfa55c628"
+      },
       "fingerprint": "cf1ac37822fbd967",
       "kind": "req"
     },
@@ -3149,7 +3423,9 @@
       "kind": "info"
     },
     "TOOL-CTX-14": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKRT-4": "82497cf29f22ac7f"
+      },
       "fingerprint": "445c8ffd6e7b8dcf",
       "kind": "info"
     },
@@ -3159,7 +3435,9 @@
       "kind": "req"
     },
     "TOOL-CTX-16": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-17": "bbca56d2ec00fe74"
+      },
       "fingerprint": "7031f9b9b0aab7a6",
       "kind": "info"
     },
@@ -3182,12 +3460,16 @@
       "kind": "info"
     },
     "TOOL-CTX-4": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-12": "dee5b87cc1510245"
+      },
       "fingerprint": "01ee49019a69ea98",
       "kind": "info"
     },
     "TOOL-CTX-5": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-1": "80592fca816cbf14"
+      },
       "fingerprint": "93bc65ef5b743a3a",
       "kind": "info"
     },
@@ -3197,7 +3479,9 @@
       "kind": "info"
     },
     "TOOL-CTX-7": {
-      "depends": {},
+      "depends": {
+        "TOOL-SAPI-3": "66bdf97a908fe129"
+      },
       "fingerprint": "ea3d0244f6159cb0",
       "kind": "info"
     },
@@ -3227,7 +3511,9 @@
       "kind": "info"
     },
     "TOOL-HOOKRT-4": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKS-15": "9828fa323dac25a8"
+      },
       "fingerprint": "82497cf29f22ac7f",
       "kind": "info"
     },
@@ -3287,7 +3573,9 @@
       "kind": "req"
     },
     "TOOL-HOOKS-15": {
-      "depends": {},
+      "depends": {
+        "TOOL-HOOKRT-8": "e14ecab91cb4f55a"
+      },
       "fingerprint": "9828fa323dac25a8",
       "kind": "info"
     },
@@ -3357,7 +3645,9 @@
       "kind": "req"
     },
     "TOOL-HOOKS-5": {
-      "depends": {},
+      "depends": {
+        "TOOL-CRED-7": "fa3a047e9769fc60"
+      },
       "fingerprint": "17a1bb37c5522c37",
       "kind": "req"
     },
@@ -3372,7 +3662,9 @@
       "kind": "info"
     },
     "TOOL-HOOKS-8": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-16": "7031f9b9b0aab7a6"
+      },
       "fingerprint": "06161be469933ccb",
       "kind": "req"
     },
@@ -3492,7 +3784,9 @@
       "kind": "info"
     },
     "TOOL-SAPI-3": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-2": "f38af50521e4184a"
+      },
       "fingerprint": "66bdf97a908fe129",
       "kind": "req"
     },
@@ -3522,7 +3816,9 @@
       "kind": "info"
     },
     "TOOL-SAPI-9": {
-      "depends": {},
+      "depends": {
+        "TOOL-CTX-17": "bbca56d2ec00fe74"
+      },
       "fingerprint": "81effdd5b960adba",
       "kind": "info"
     },
@@ -3752,7 +4048,10 @@
       "kind": "req"
     },
     "VEN-PROV-10": {
-      "depends": {},
+      "depends": {
+        "VEN-PROV-2": "986df8efb1ce494a",
+        "VEN-PROV-3": "c883d4afb0b2022e"
+      },
       "fingerprint": "03fe4c7cc643f127",
       "kind": "req"
     },
@@ -3892,7 +4191,10 @@
       "kind": "info"
     },
     "VEN-SEAM-8": {
-      "depends": {},
+      "depends": {
+        "REP-HOST-1": "ade52f32508bd822",
+        "REP-HOST-11": "4b07f710914283d2"
+      },
       "fingerprint": "4a4d359c1291c85f",
       "kind": "info"
     },
@@ -3946,6 +4248,21 @@
       "fingerprint": "82d34f6c312e453d",
       "kind": "req"
     },
+    "VEN-STK-10": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d"
+      },
+      "fingerprint": "1b78b150b243593d",
+      "kind": "req"
+    },
+    "VEN-STK-11": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d",
+        "VEN-STK-7": "ba690d7146db3249"
+      },
+      "fingerprint": "c7bc38158421b707",
+      "kind": "req"
+    },
     "VEN-STK-2": {
       "depends": {},
       "fingerprint": "e5c8919f3457d83b",
@@ -3969,6 +4286,27 @@
     "VEN-STK-6": {
       "depends": {},
       "fingerprint": "5702f2de16ebc6f5",
+      "kind": "req"
+    },
+    "VEN-STK-7": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d"
+      },
+      "fingerprint": "ba690d7146db3249",
+      "kind": "req"
+    },
+    "VEN-STK-8": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d"
+      },
+      "fingerprint": "22b605bc63e90c51",
+      "kind": "req"
+    },
+    "VEN-STK-9": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d"
+      },
+      "fingerprint": "61eea0b52d1e2d31",
       "kind": "req"
     },
     "VEN-SYNC-1": {
@@ -4296,7 +4634,12 @@
       "VEN-STK-2": "e5c8919f3457d83b"
     },
     "tests/docs-facts.test.sh": {
-      "VEN-STK-1": "82d34f6c312e453d"
+      "VEN-STK-1": "82d34f6c312e453d",
+      "VEN-STK-10": "1b78b150b243593d",
+      "VEN-STK-11": "c7bc38158421b707",
+      "VEN-STK-7": "ba690d7146db3249",
+      "VEN-STK-8": "22b605bc63e90c51",
+      "VEN-STK-9": "61eea0b52d1e2d31"
     },
     "tests/drift-seeded-project-files.test.sh": {
       "VEN-SEED-6": "5dfa08990164c941",
@@ -4381,22 +4724,22 @@
     },
     "tests/mcp-gitlab-doc-first-gate.test.sh": {
       "MCP-MR-12": "83ae49ffbcbf12f8",
-      "MCP-MR-15": "28905a03353657c8",
-      "MCP-MR-16": "c5d181a0b6ff8eea",
+      "MCP-MR-15": "dc41909ec943cdeb",
+      "MCP-MR-16": "6f039298682bec13",
       "MCP-MR-17": "33ed5d6c0d1ba0f3",
       "MCP-MR-22": "6c8bfde3419e6166",
       "MCP-MR-23": "34c0701c3b3b64cc",
       "MCP-MR-24": "6e4a9ec20f6e57a9",
-      "MCP-MR-27": "68885235fae3faa9",
+      "MCP-MR-27": "0319cc579dd241a5",
       "MCP-MR-28": "140128f573774785",
       "MCP-MR-29": "d477856ceab2300c",
       "MCP-MR-30": "d749b8ba791ce5aa",
       "MCP-MR-31": "8ad45ffffbe74158",
-      "MCP-MR-32": "7ee062aed3f6b137",
-      "MCP-MR-33": "9453fc5fb17a1d5b",
-      "MCP-MR-34": "fd460d5a8c049460",
+      "MCP-MR-32": "2757a0daf7e4e60d",
+      "MCP-MR-33": "2a18438eef537ab0",
+      "MCP-MR-34": "0180218c3515b0eb",
       "MCP-MR-35": "cde545acc1e0d228",
-      "MCP-MR-36": "0716a5e900ff72fd"
+      "MCP-MR-36": "334b01487c3ca9b2"
     },
     "tests/mcp-gitlab-facts-field.test.sh": {
       "MCP-POL-10": "30d62e48cef8ee4e",

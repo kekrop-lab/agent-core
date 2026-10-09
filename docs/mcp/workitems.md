@@ -80,6 +80,7 @@ It refuses a structural-family name, a name collision, and a `module::*` name wh
 
 ### MCP-WI-17 — A Task's Facts field is written by `work_item_create` / `work_item_update` and returned parsed by `work_item_get`, for Tasks only
 - **kind:** req
+- **depends:** MCP-POL-10, MCP-WI-18
 
 Both write tools accept an optional `facts` list of fact IDs (format: MCP-POL-10); `work_item_get` returns the parsed field as `facts`, `null` when absent and `[]` when explicitly empty. On `work_item_update` an omitted `facts` leaves the field as it is, and a given list (an empty one included) replaces it. An Issue never carries the field: a `facts` argument on an Issue is refused, naming the rule, and `work_item_get` on an Issue returns no `facts`. The field is accepted and returned whether or not the docs layer is active; the layer only decides what is required and validated (MCP-WI-18).
 
