@@ -419,7 +419,7 @@ module.exports = {
         type: 'string',
         description: 'Full path of the target project, e.g. "kekrop-lab/dashboards/dashboard" — never a numeric id or a URL.',
       },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug).' },
+      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
       title: { type: 'string' },
       english: {
         type: 'string',

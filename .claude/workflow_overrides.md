@@ -117,8 +117,11 @@ Routing deltas specific to this repository:
   overridden):
   * `kind::feature`: Tech-Writer (changes or adds the `docs/` facts) -> Coder (implements) -> Reviewer, in
     the same Task and branch.
-  * `kind::bug`: no Tech-Writer stage; at least one new test (under `tests/`) references the fact the bug
-    violates. A bug no fact covers is a missing requirement and takes the feature route.
+  * `kind::change`: Tech-Writer (edits or removes at least one existing `docs/` fact) -> Coder -> Reviewer, in
+    the same Task and branch; the Task's Facts field lists those facts.
+  * `kind::bug`: no Tech-Writer stage and no `docs/` fact file in the MR; at least one new test (under `tests/`)
+    references a fact named in the Task's Facts field, and the Reviewer adds `review::bug-confirmed`. A bug no
+    existing fact covers is a missing requirement and takes the feature or change route.
   * `kind::chore`: no doc requirement, but a fact file changes only in a commit the Tech-Writer authored.
 * **The Reviewer is not dispatched for a Task whose MR will be measurement-only** (Task #516, the same
   decision #merge-gate-override above records the merge-gate side of). When the Architect already knows, at dispatch time,

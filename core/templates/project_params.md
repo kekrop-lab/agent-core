@@ -51,7 +51,7 @@ projects/<id>/...` call a human runs at a terminal) substitutes; find it on the 
 Default: exactly what the `tooling` layer's `provision-tracker.sh` creates. Edit only if your project
 provisioned something else.
 
-* `kind::` — `chore`, `feature`, `bug`
+* `kind::` — `chore`, `feature`, `bug`, `change`
 * `issue::` — `backlog`, `planned`, `resolved`
 * `status::` — `backlog`, `planning`, `ready`, `impl`, `tests`, `review`, `verify`, `awaiting-answer`
 * signalling — `handoff::done`, `handoff::answered`, `handoff::question`, `review::approved`, `qa::passed`,

@@ -177,7 +177,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.11.4   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.12.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -665,7 +665,7 @@ GITLAB_TOKEN=<your-pat> .claude/tooling/provision-tracker.sh \
 ```
 
 Review the printed delta, then drop `--dry-run` to create the missing labels. The set is `kind::chore`,
-`kind::feature`, `kind::bug`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
+`kind::feature`, `kind::bug`, `kind::change`; `status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer`;
 `issue::backlog|planned|resolved`; and the signalling labels `handoff::done`, `handoff::answered`,
 `handoff::question`, `qa::passed`, `review::approved`, `blocked`, `follow-up`.
 

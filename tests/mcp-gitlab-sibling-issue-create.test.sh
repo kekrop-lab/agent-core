@@ -239,7 +239,7 @@ const PROJECTS = {
     // TWO repo::* labels visible (ancestor-group shape, case 11) — no
     // longer a refusal on its own; the tool must resolve "repo::dashboard"
     // from the ".mcp.json" declaration below, never by counting these.
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::dashboard', 'repo::some-other-project', 'status::backlog'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::dashboard', 'repo::some-other-project', 'status::backlog'],
     mcpJson: mcpJsonAgreeing('repo::dashboard', ['mcp-gitlab-architect', 'mcp-gitlab-coder']),
   },
   [NO_VENDOR_PATH]: {
@@ -251,25 +251,25 @@ const PROJECTS = {
   [NO_MCP_JSON_PATH]: {
     id: 52,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::no-mcp-json'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::no-mcp-json'],
     mcpJson: undefined, // marks "no file at all" — the stub 404s the raw route
   },
   [MALFORMED_MCP_JSON_PATH]: {
     id: 53,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::malformed'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::malformed'],
     mcpJsonRawOverride: 'this is not valid JSON at all {{{',
   },
   [UNDECLARED_PATH]: {
     id: 54,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::undeclared'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::undeclared'],
     mcpJson: { mcpServers: { 'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_HOST: 'x' } } } },
   },
   [MISMATCH_PATH]: {
     id: 55,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::mismatch-a', 'repo::mismatch-b'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::mismatch-a', 'repo::mismatch-b'],
     mcpJson: {
       mcpServers: {
         'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_REPO_LABEL: 'repo::mismatch-a' } },
@@ -280,7 +280,7 @@ const PROJECTS = {
   [INVALID_VALUE_PATH]: {
     id: 56,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change'],
     mcpJson: {
       mcpServers: {
         'mcp-gitlab-architect': { command: 'node', args: [], env: { MCP_GITLAB_REPO_LABEL: 'not-a-repo-label' } },
@@ -292,13 +292,13 @@ const PROJECTS = {
     defaultBranch: DEFAULT_BRANCH,
     // Well-formed repo::* value declared, but the target does NOT actually
     // carry that label itself (renamed/stale) — case 10.
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::something-else'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::something-else'],
     mcpJson: mcpJsonAgreeing('repo::stale', ['mcp-gitlab-architect']),
   },
   [NO_WRITE_PATH]: {
     id: 58,
     defaultBranch: DEFAULT_BRANCH,
-    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'repo::no-write'],
+    labels: ['kind::chore', 'kind::feature', 'kind::bug', 'kind::change', 'repo::no-write'],
     mcpJson: mcpJsonAgreeing('repo::no-write', ['mcp-gitlab-architect']),
   },
 };

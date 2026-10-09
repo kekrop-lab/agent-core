@@ -213,6 +213,10 @@ const { ALLOWED_TRANSITIONS: TASK_TRANSITIONS } = require(
 // Pure data/validation, deliberately free of any policy.cjs import, so this require cannot become a cycle.
 const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cjs');
 
+// The Facts field format (Task #817): a pure module with no require of its own, so this file stays free of the
+// GitLab client. The layer checks over the field live in tools/lib/facts-layer.cjs, which the tools require.
+const factsField = require('./tools/lib/facts-field.cjs');
+
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — every validator below returns one of these
 // two shapes, never a bare boolean.
@@ -245,7 +249,7 @@ function validateWorkItemType(value) {
 // recorded in its own project_params.md; that addition is a project VALUE
 // this module cannot see, so it is out of this enum's scope by design, not
 // an oversight.
-const KIND_VALUES = ['chore', 'feature', 'bug'];
+const KIND_VALUES = ['chore', 'feature', 'bug', 'change'];
 
 function validateKind(value) {
   if (KIND_VALUES.includes(value)) return ok('kind', { value });
@@ -846,7 +850,7 @@ const DESCRIPTION_HEADER_SEARCH_RE = /\*\*([A-Za-z]{2,}):\*\*[ \t]*([\s\S]*?)\n\
  * accepts a raw description string. See the file header comment for why
  * the English-language case additionally requires summary === english.
  */
-function renderDescription({ summary, summaryLanguage, english, dependsOn } = {}) {
+function renderDescription({ summary, summaryLanguage, english, dependsOn, facts } = {}) {
   if (typeof summary !== 'string' || summary.trim() === '') {
     return refuse('description-render', 'summary is required and must be a non-empty string', {});
   }
@@ -874,7 +878,16 @@ function renderDescription({ summary, summaryLanguage, english, dependsOn } = {}
     body = `**${lang.toUpperCase()}:** ${summary}\n\n---\n\n${english}`;
   }
 
-  const text = `${body}\n\n${dependsOnResult.text}`;
+  // The Facts block (Task descriptions only, MCP-POL-10) follows the depends-on block; `undefined` writes no block at
+  // all (absent), `[]` writes the explicit empty one.
+  let factsText = '';
+  if (facts !== undefined && facts !== null) {
+    const factsResult = factsField.serializeFacts(facts);
+    if (!factsResult.ok) return refuse('description-render', 'facts failed validation', { factsResult });
+    factsText = `\n\n${factsResult.text}`;
+  }
+
+  const text = `${body}\n\n${dependsOnResult.text}${factsText}`;
   return ok('description-render', { text });
 }
 
@@ -892,6 +905,9 @@ function parseDescription(text) {
   const dependsOnResult = parseDependsOn(text);
   if (!dependsOnResult.ok) return refuse('description-parse', 'depends-on block missing or invalid', { dependsOnResult });
 
+  const factsResult = factsField.parseFacts(text);
+  if (!factsResult.ok) return refuse('description-parse', 'facts block invalid', { factsResult });
+
   const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/\n+$/, '');
 
   const headerMatch = DESCRIPTION_HEADER_RE.exec(body);
@@ -899,7 +915,7 @@ function parseDescription(text) {
     const summaryLanguage = headerMatch[1].toLowerCase();
     const summary = headerMatch[2];
     const english = headerMatch[3];
-    return ok('description-parse', { summary, summaryLanguage, english, dependsOn: dependsOnResult.value });
+    return ok('description-parse', { summary, summaryLanguage, english, dependsOn: dependsOnResult.value, facts: factsResult.value });
   }
 
   // No header block: plain English, no separate summary (workflow.md §2).
@@ -908,6 +924,7 @@ function parseDescription(text) {
     summaryLanguage: 'en',
     english: body,
     dependsOn: dependsOnResult.value,
+    facts: factsResult.value,
   });
 }
 
@@ -952,6 +969,12 @@ function parseDescriptionLegacyTolerant(text) {
     return refuse('description-parse-legacy-tolerant', 'input must be a string', { value: text });
   }
 
+  // The Facts block is read on its own and never refuses this tolerant read: an unreadable block is reported as
+  // `factsError` with `facts` null, and the text is stripped of every such block so it cannot leak into a legacy body.
+  const factsResult = factsField.parseFacts(text);
+  const factsParts = factsResult.ok ? { facts: factsResult.value } : { facts: null, factsError: factsResult.reason };
+  text = factsField.stripFacts(text);
+
   const strict = parseDependsOn(text);
   if (strict.ok) {
     const body = text.slice(0, text.indexOf(strict.matchedText)).replace(/\n+$/, '');
@@ -964,7 +987,7 @@ function parseDescriptionLegacyTolerant(text) {
       Object.assign({}, parts, {
         noLanguageBlock: !headerMatch,
         dependsOn: { format: 'new', entries: strict.value, raw: null },
-      }),
+      }, factsParts),
     );
   }
 
@@ -975,7 +998,7 @@ function parseDescriptionLegacyTolerant(text) {
     Object.assign({ summary: parts.summary, summaryLanguage: parts.summaryLanguage, english: parts.english }, {
       noLanguageBlock: parts.noLanguageBlock,
       dependsOn: legacy,
-    }),
+    }, factsParts),
   );
 }
 
@@ -2007,7 +2030,9 @@ const REVIEW_NOT_APPLICABLE_LABEL = 'review::not-applicable';
 // (MCP-MR-22/24). Unlike REVIEW_NOT_APPLICABLE_LABEL the Reviewer itself may add it; the merge
 // gate's chore-no-behaviour-change leg (doc-first-gate.cjs) requires it on a chore Task's MR.
 const REVIEW_NO_BEHAVIOUR_CHANGE_LABEL = 'review::no-behaviour-change';
-const EXTRA_APPROVAL_LABELS_BY_ROLE = { reviewer: [REVIEW_NO_BEHAVIOUR_CHANGE_LABEL] };
+// The Reviewer's bug verdict (MCP-MR-29/31): same lifetime and exemptions, required on a kind::bug Task's MR.
+const REVIEW_BUG_CONFIRMED_LABEL = 'review::bug-confirmed';
+const EXTRA_APPROVAL_LABELS_BY_ROLE = { reviewer: [REVIEW_NO_BEHAVIOUR_CHANGE_LABEL, REVIEW_BUG_CONFIRMED_LABEL] };
 
 /**
  * Narrowing rule: Reviewer/QA may only ADD their own role's verify label —
@@ -2607,6 +2632,7 @@ module.exports = {
   APPROVAL_LABEL_BY_ROLE,
   REVIEW_NOT_APPLICABLE_LABEL,
   REVIEW_NO_BEHAVIOUR_CHANGE_LABEL,
+  REVIEW_BUG_CONFIRMED_LABEL,
   permittedToolsFor,
   checkToolPermission,
   checkArchitectOnlyToolsConsistency,

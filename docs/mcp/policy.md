@@ -2,7 +2,7 @@
 - **kind:** req
 
 Every validator in `policy.cjs` returns an object with `ok` and the `rule` that fired, never a bare boolean. A refusal over a finite set also names the allowed values.
-The work-item type is exactly `Issue` or `Task` (a refusal for `Epic` names `["Issue","Task"]`). The `kind::` set is `chore`, `feature`, `bug`; `constraint` is refused.
+The work-item type is exactly `Issue` or `Task` (a refusal for `Epic` names `["Issue","Task"]`). The `kind::` set is `chore`, `feature`, `bug`, `change` (MCP-POL-9); `constraint` is refused.
 A model is a closed family plus a free, non-empty exact id: a known family with a new exact id is accepted, so a new model release never changes the enum; an unknown family is refused.
 
 ### MCP-POL-2 — The Task status graph admits one entry state, the declared edges, a park that resumes only to its origin, and a removal-based close
@@ -48,3 +48,15 @@ Parsing text that holds no such block is a refusal, never read as "none". Serial
 
 All of `summary`, `summaryLanguage` and `english` are required. For a non-English language the text is `**RU:** <summary>`, a blank line, `---`, a blank line, the English body, then the depends-on block; parsing returns the same parts, a non-ASCII summary and the language included.
 For `summaryLanguage` `en` there is no header block, only the plain body and the depends-on block, and rendering refuses when `summary` differs from `english`, because one body cannot carry two English texts.
+A Task description may carry one more block after the depends-on block, the Facts block of MCP-POL-10; rendering and parsing keep it, or its absence, unchanged.
+
+### MCP-POL-10 — A Task's Facts field is a fenced `kekrop-facts/1` block of compact JSON, and an absent field is told apart from an explicit empty one
+- **kind:** req
+
+The fenced block's info string is the schema tag `kekrop-facts/1` and its body is one line of compact JSON array of fact IDs, each a non-empty string; it follows the depends-on block. The parsed field has three states: absent (no such block in the description; reported as `null`, never as `[]`), explicitly empty (`[]`) and a list of IDs. Parsing never fabricates a value: text without the block yields absent, not empty, and an entry that is not a non-empty string is a refusal. Unlike depends-on, an absent block is not a refusal, because no existing description carries the field. Serialize then parse returns the same list in the same order; the parser never drops or reorders an ID. The parser is an exported function of `tools/lib/`, so the merge gate reuses it rather than re-reading the text.
+
+### MCP-POL-9 — `change` is a portable kind: provisioned and accepted in every project, with or without the docs layer
+- **kind:** req
+
+`kind::change` joins `chore`, `feature` and `bug` in the closed kind set. `labels_ensure` creates `kind::change` when absent (a project that already has the other kind labels gets just this one), and `work_item_create`, `work_item_update` and `sibling_issue_create` accept `kind: "change"`; their parameter descriptions list all four kinds. None of this depends on `.claude/docs-facts.json`: the same call succeeds in a project without the docs layer. An unknown kind is still refused, naming the four allowed values.
+The label itself carries no rule beyond the set: how a `change` Task is routed and gated under the docs layer is defined elsewhere, not by this fact.

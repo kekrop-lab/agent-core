@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/mr-thread-create.cjs — the "mr_thread_create" tool (#255, child of
  * the mcp-gitlab server Issue #248). Creates one MR discussion thread,

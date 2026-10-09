@@ -1491,6 +1491,37 @@ async function main() {
     JSON.stringify(kindUpdated),
   );
 
+  // ===== Case 9a2: MCP-POL-9 — kind change is portable, no docs layer needed ===
+  assertTrue(
+    'kind-change-no-docs-layer',
+    !fs.existsSync(path.join(workDir, '.claude', 'docs-facts.json')),
+    'this fixture project must be one without .claude/docs-facts.json',
+  );
+  const changeCreateRes = await workItemCreate.handler(validCreateArgs({ title: 'A change Task', kind: 'change' }));
+  assertTrue('MCP-POL-9: create-kind-change-ok', changeCreateRes.isError === false, JSON.stringify(changeCreateRes));
+  assertTrue(
+    'MCP-POL-9: create-kind-change-label',
+    jsonOf(changeCreateRes).labels.kind === 'kind::change',
+    JSON.stringify(jsonOf(changeCreateRes)),
+  );
+  const changeUpdateRes = await workItemUpdate.handler({ iid: created.iid, kind: 'change' });
+  assertTrue(
+    'MCP-POL-9: update-kind-change-ok',
+    changeUpdateRes.isError === false && jsonOf(changeUpdateRes).labels.kind === 'kind::change',
+    JSON.stringify(changeUpdateRes),
+  );
+  // Restore the kind Case 9a left, so the later list-by-kind::bug case still sees this item.
+  await workItemUpdate.handler({ iid: created.iid, kind: 'bug' });
+  const beforeUnknownKind = items.size;
+  const unknownKindRes = await workItemCreate.handler(validCreateArgs({ kind: 'constraint' }));
+  assertTrue(
+    'MCP-POL-9: create-unknown-kind-still-refused',
+    unknownKindRes.isError === true &&
+      ['chore', 'feature', 'bug', 'change'].every((k) => textOf(unknownKindRes).includes(k)) &&
+      items.size === beforeUnknownKind,
+    JSON.stringify(unknownKindRes),
+  );
+
   // ===== Case 9b: status/repo/blocked are not accepted input on update ===
   const statusUpdateAttempt = await workItemUpdate.handler({ iid: created.iid, status: 'status::review' });
   assertTrue(

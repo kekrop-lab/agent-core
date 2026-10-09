@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/handoff-accept.cjs — `handoff_accept` (#253). The Architect's
  * coupled handoff-acceptance act (workflow.md §3): "Acting on a handoff is
@@ -185,6 +185,7 @@ const wi = require('../work-items.cjs');
 const gitlab = require('../gitlab.cjs');
 const roundBoundary = require('./lib/round-boundary.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
+const modelPin = require('./lib/model-pin.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
 const { markLoggedWindowsAndPersist } = require('./lib/logged-windows.cjs');
 
@@ -289,6 +290,7 @@ module.exports = {
     '"notDispatching" (why nobody is), and the Task must already carry an open report (the refusal names ' +
     'report_open). The assignee is derived from that declaration; there is no assignee argument, and the result ' +
     'names it as {outcome, role, username, id} (outcome "set", "untouched" or "role-not-configured"). ' +
+    'A "dispatch.model" family differing from the role\'s pinned "model:" is refused ("overrideModel" is the recorded way past). ' +
     'A declared rework "dispatch" beyond the rework cap (counted per loop and implementer role) is refused as in ' +
     'status_transition, and handoff::done stays untouched; "overrideCap" is the recorded way past it, and ' +
     '"dispatch.mergeOnly" marks a round that only merges the default branch and is never counted. ' +
@@ -311,6 +313,7 @@ module.exports = {
       dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
       notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
       overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
+      overrideModel: modelPin.OVERRIDE_MODEL_SCHEMA,
       loggedWindows: LOGGED_WINDOWS_SCHEMA,
       failedWindows: FAILED_WINDOWS_SCHEMA,
     },
@@ -366,6 +369,8 @@ module.exports = {
       // resolved, whether or not this acceptance actually opened a round.
       let tokenSplitResolvedSeqs = [];
       let reworkCapEcho = null;
+      // #811: the declared-model check's verdict and the transcript-model sweep, echoed like the other sweep results.
+      let modelEcho = { modelVerification: null, modelCorrectedSeqs: [], modelUnverifiedSeqs: [] };
       // agent-core Task #613: null unless this acceptance actually opens a
       // real dispatch AND this server's own CLAUDE_CODE_SESSION_ID was
       // unavailable — echoed back the same "automatic but never silent" way.
@@ -386,6 +391,7 @@ module.exports = {
         const endedFromSignal = await fetchHandoffSignalTimestamp(client, projectId, a.iid, HANDOFF_LABEL);
         const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, endedFromSignal, {
           overrideCap: a.overrideCap,
+          overrideModel: a.overrideModel,
         });
         if (!openResult.ok) {
           return ctxLib.refusedResult(
@@ -398,6 +404,11 @@ module.exports = {
         // see tools/lib/token-split-resolve.cjs's own header.
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
         reworkCapEcho = openResult.reworkCap || null;
+        modelEcho = {
+          modelVerification: openResult.modelVerification || null,
+          modelCorrectedSeqs: openResult.modelCorrectedSeqs || [],
+          modelUnverifiedSeqs: openResult.modelUnverifiedSeqs || [],
+        };
         sessionIdWarning = openResult.sessionIdWarning || null;
       }
 
@@ -445,6 +456,9 @@ module.exports = {
         assignee: assigneeLib.assigneeEcho(assigneeResult),
         tokenSplitResolvedSeqs,
         reworkCap: reworkCapEcho,
+        modelVerification: modelEcho.modelVerification,
+        modelCorrectedSeqs: modelEcho.modelCorrectedSeqs,
+        modelUnverifiedSeqs: modelEcho.modelUnverifiedSeqs,
         sessionIdWarning,
         timeLogMarking,
       });

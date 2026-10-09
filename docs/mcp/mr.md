@@ -56,7 +56,7 @@ Each named job's own status in the head pipeline is checked before merging (see 
 ### MCP-MR-12 — `mr_merge_checks` is a read-only dry run of the same gate that reports pass, fail or not-applicable for every leg
 - **kind:** req
 
-A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the chore verdict leg (MCP-MR-22), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
+A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
 
 ### MCP-MR-13 — `mr_merge_checks` never waits for a pipeline
 - **kind:** req
@@ -68,15 +68,20 @@ A non-terminal head pipeline is reported as a failed leg immediately, using the 
 
 `MergeRequest.mergeabilityChecks` (GraphQL, UPPER_SNAKE_CASE identifiers, statuses `SUCCESS`, `CHECKING`, `FAILED`, `INACTIVE`, `WARNING`) is rendered as received in `host`, never merged into the project's own `legs` list.
 
-### MCP-MR-15 — The six doc-first legs are not-applicable unless the project config exists at the MR head
+### MCP-MR-15 — The nine doc-first legs are not-applicable unless the project config exists at the MR head
 - **kind:** req
 
-`doc-first-branch`, `doc-first-code-needs-docs`, `doc-first-facts-first`, `doc-first-author`, `doc-first-req-coverage` and `doc-first-bug-evidence` are evaluated by both merge tools through `evaluateDocFirstLegs` in `tools/lib/doc-first-gate.cjs` and are all `not-applicable` unless `.claude/docs-facts.json` exists at the MR head. A config read that fails other than with a 404 fails closed as `doc-first-inputs`. The contract is `stack/docs/docs-facts.md` sections 15.5 and 15.6.
+`doc-first-branch`, `doc-first-code-needs-docs`, `doc-first-facts-first`, `doc-first-author`, `doc-first-req-coverage`, `doc-first-bug-evidence`, `doc-first-bug-no-fact-file`, `doc-first-existing-facts-kept` and `doc-first-change-facts` are evaluated by both merge tools through `evaluateDocFirstLegs` in `tools/lib/doc-first-gate.cjs` and are all `not-applicable` unless `.claude/docs-facts.json` exists at the MR head. A config read that fails other than with a 404 fails closed as `doc-first-inputs`. The contract is `stack/docs/docs-facts.md` sections 15.5 and 15.6.
 
 ### MCP-MR-16 — The doc-first gate takes the Task kind from the source branch's Task and refuses an undeclared branch
 - **kind:** req
 
-The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::`, is refused.
+The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch, read at merge time. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::`, is refused.
+The kind selects the doc-first legs (the numbers are the checks of `stack/docs/docs-facts.md` 15.5):
+- feature: checks 1-4 and 9 (`doc-first-existing-facts-kept`);
+- change: checks 1-4 and 10 (`doc-first-change-facts`);
+- bug: checks 2-5, 8 (`bug-confirmed`) and 11 (`doc-first-bug-no-fact-file`);
+- chore: checks 3, 4, 7 (`chore-no-behaviour-change`) and 9.
 
 ### MCP-MR-17 — The doc-first author check reads the Tech-Writer's commit email from the project config, never a hardcoded value
 - **kind:** req
@@ -91,7 +96,7 @@ For a superseded, abandoned or mistakenly opened MR. It refuses naming whether t
 ### MCP-MR-19 — `mr_label_verify` adds one sign-off label to an MR and never removes a label
 - **kind:** req
 
-It adds a single `review::approved`, `qa::passed` or `review::no-behaviour-change` label; `action` must be the literal `"add"`, otherwise it is refused before any network call. Who may add which label is narrowed per role by `narrowApprovalLabelOnly` in `policy.cjs`. The sign-off labels live on the MR, never on the Task.
+It adds a single `review::approved`, `qa::passed`, `review::no-behaviour-change` or `review::bug-confirmed` label; `action` must be the literal `"add"`, otherwise it is refused before any network call. Who may add which label is narrowed per role by `narrowApprovalLabelOnly` in `policy.cjs`. The sign-off labels live on the MR, never on the Task.
 It sends `PUT .../merge_requests/:iid` with `add_labels` and no verify block; a label name is not free text, so the corruption class verification guards does not apply.
 
 ### MCP-MR-20 — The comment tools cover notes and discussion threads on work items and MRs
@@ -114,7 +119,7 @@ Both `mr_merge` and `mr_merge_checks` evaluate a leg under the rule `chore-no-be
 - **kind:** req
 - **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-22
 
-The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature` or `kind::bug`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::bug` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
 
 ### MCP-MR-24 — The `review::no-behaviour-change` label lives on the MR with the same lifetime as `review::approved`
 - **kind:** req
@@ -133,3 +138,69 @@ A description line beginning `Tests-removed:` with a non-empty reason declares a
 
 The `test-count` leg is `not-applicable` with a `test count not measurable` reason, and the merge proceeds, when the MR side or the target side has no report (GitLab answers a count of 0, never an error, for a pipeline that uploaded none), when the `test_report_summary` request fails with 404, when the target branch has no successful pipeline, or when listing that branch's pipelines fails.
 In the dry run a head pipeline that is still running is also not measurable: its report is not final, so it is never compared.
+
+### MCP-MR-27 — A bug MR whose diff contains any fact file is refused under `doc-first-bug-no-fact-file`
+- **kind:** req
+- **depends:** MCP-MR-15, MCP-MR-16
+
+A fact file is the term of `stack/docs/docs-facts.md` 15.5, asset files of the base or head lock included; the lock file and the translation tree are not fact files. A bug MR may add, edit or remove none: each one found in the MR diff is named in the refusal. The leg does not look at who authored the commit, so a Tech-Writer commit does not satisfy it. It applies to a `kind::bug` task branch only; `mr_merge_checks` reports the same refusal as a failed leg.
+
+### MCP-MR-28 — Every new test reference of a bug MR must name a fact listed in the Task's Facts field, else it is refused under `doc-first-bug-evidence`
+- **kind:** req
+- **depends:** MCP-MR-15, MCP-MR-35
+
+The new test references are the pairs (test file, fact ID) present in the head lock and absent from the base lock, the same set `doc-first-bug-evidence` already requires to be non-empty for a bug MR. Each of them whose fact ID is not in the Task's Facts field is refused, naming the test file and the fact ID. An absent or empty field lists nothing, so any new reference is refused. A listed fact the new test does not reference is not a refusal.
+
+### MCP-MR-29 — A bug Task's task branch is refused without the `review::bug-confirmed` label under the rule `bug-confirmed`
+- **kind:** req
+- **depends:** MCP-MR-12, MCP-MR-16
+
+Both `mr_merge` and `mr_merge_checks` evaluate the leg through `tools/lib/merge-gate.cjs`. When it applies and the MR carries no `review::bug-confirmed` label, `mr_merge` refuses naming the rule and the missing label, and `mr_merge_checks` reports it failed. With the label the leg passes. The leg is independent of the approval leg and of `review::no-behaviour-change`: no other label satisfies it, and it satisfies none of them.
+
+### MCP-MR-30 — The bug verdict leg is not-applicable outside a bug task branch with a Reviewer in a docs-layer project
+- **kind:** req
+- **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-29
+
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::chore` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not). These are the exemptions of MCP-MR-23. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+
+### MCP-MR-31 — The `review::bug-confirmed` label lives on the MR with the same lifetime as `review::approved`
+- **kind:** req
+- **depends:** MCP-MR-19, MCP-MR-29
+
+It is a Reviewer sign-off label added to the MR with `mr_label_verify`, never to the Task, and no tool removes it. A new push does not clear it, and no leg compares it to the head commit. The Reviewer may add it, QA may not.
+
+### MCP-MR-32 — A fact is edited or removed when its lock entry differs between the base lock and the head lock, whatever its kind
+- **kind:** req
+- **depends:** MCP-MR-15
+
+Edited: the ID is present in both locks with a different fingerprint, `kind` or `assets`. Removed: the ID is present in the base lock and absent from the head lock. Both apply to `req` and `info` facts alike and are measured over the two locks, never over the diff text. An absent base lock is an empty lock, so nothing is then edited or removed. The two sets are shared by the legs of MCP-MR-33 and MCP-MR-34.
+
+### MCP-MR-33 — A feature or chore MR that edits or removes an existing fact is refused under `doc-first-existing-facts-kept`
+- **kind:** req
+- **depends:** MCP-MR-16, MCP-MR-32
+
+Every edited or removed fact (MCP-MR-32), of either kind, is named by its ID in the refusal; a needed edit makes the item a `kind::change`. Adding a fact is not refused by this leg (the author check of a chore is separate). The leg applies to `kind::feature` and `kind::chore` task branches only.
+
+### MCP-MR-34 — A change MR must edit or remove at least one existing fact and list every one in the Task's Facts field, else it is refused under `doc-first-change-facts`
+- **kind:** req
+- **depends:** MCP-MR-16, MCP-MR-32, MCP-MR-35
+
+An MR with no edited or removed fact is refused, the refusal saying none was found. Each edited or removed fact absent from the field is refused by its ID. A fact listed in the field that the MR does not edit or remove is not a refusal. Checks 1-4 (MCP-MR-16) apply as for a feature. The leg applies to `kind::change` task branches only.
+
+### MCP-MR-35 — The Task's Facts field is read at merge time; a malformed one fails closed as `doc-first-inputs`
+- **kind:** req
+- **depends:** MCP-MR-15, MCP-POL-10
+
+The legs of MCP-MR-28 and MCP-MR-34 read the field from the Task as it is when the merge tool runs, through the parser of MCP-POL-10, never from a copy taken at `status::ready`; a field edited after admission counts. An absent field is an empty list. A malformed field refuses as `doc-first-inputs` rather than passes. A Task read that fails refuses under `doc-first-branch` (MCP-MR-16), because the kind and the field come from that same read.
+
+### MCP-MR-36 — A refusal of a doc-first kind leg names its rule and the offending file, fact ID or missing label, identically in both merge tools
+- **kind:** req
+- **depends:** MCP-MR-12, MCP-MR-27, MCP-MR-29, MCP-MR-33, MCP-MR-34
+
+`mr_merge` refuses and `mr_merge_checks` reports a failed leg, each carrying the rule (`doc-first-bug-no-fact-file`, `doc-first-bug-evidence`, `bug-confirmed`, `doc-first-existing-facts-kept`, `doc-first-change-facts`) and the file path, fact ID or label name that caused it. Every offender is listed, not only the first.
+
+### MCP-MR-37 — `review::bug-confirmed` is part of the label vocabulary, so `labels_ensure` creates it in an already provisioned project
+- **kind:** req
+- **depends:** MCP-MR-24
+
+The label is in the catalogue of `labels.cjs` and in `tooling/provision-tracker.sh`, which must list the same set (MCPC-1), with the same colour family and a description as the other `review::` sign-off labels. Running `labels_ensure` on a project that lacks it creates only that label and edits none.

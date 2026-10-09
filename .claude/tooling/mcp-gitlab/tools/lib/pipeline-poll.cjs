@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/lib/pipeline-poll.cjs — the ONE pipeline-polling primitive this
  * server is built from (agent-core Task #634, child of Issue #632).

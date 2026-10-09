@@ -147,6 +147,7 @@ assert_eq "VEN-PROV-1 dry run without a token: no request at all" "" "$(log_text
 assert_eq "VEN-PROV-1 module::* labels are not provisioned" "0" "$(count_in "$LABEL_NAMES" "module::")"
 assert_eq "VEN-PROV-1 repo::* labels are not provisioned" "0" "$(count_in "$LABEL_NAMES" "repo::")"
 assert_has "VEN-PROV-1 the lifecycle statuses are in the taxonomy" "$LABEL_NAMES" "status::impl"
+assert_has "MCP-POL-9 the kind::change label is in the taxonomy" "$LABEL_NAMES" "kind::change"
 
 # two labels already exist: only the others are created
 rules_reset

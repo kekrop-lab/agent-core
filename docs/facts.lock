@@ -1019,7 +1019,7 @@
     },
     "MCP-MR-12": {
       "depends": {},
-      "fingerprint": "0e5b5827ac2ad7ea",
+      "fingerprint": "83ae49ffbcbf12f8",
       "kind": "req"
     },
     "MCP-MR-13": {
@@ -1034,12 +1034,12 @@
     },
     "MCP-MR-15": {
       "depends": {},
-      "fingerprint": "d9c438aea694d12b",
+      "fingerprint": "28905a03353657c8",
       "kind": "req"
     },
     "MCP-MR-16": {
       "depends": {},
-      "fingerprint": "6b536141e9be776d",
+      "fingerprint": "c5d181a0b6ff8eea",
       "kind": "req"
     },
     "MCP-MR-17": {
@@ -1054,7 +1054,7 @@
     },
     "MCP-MR-19": {
       "depends": {},
-      "fingerprint": "79e691835874c805",
+      "fingerprint": "6688ad9ae851d7a0",
       "kind": "req"
     },
     "MCP-MR-2": {
@@ -1074,24 +1074,24 @@
     },
     "MCP-MR-22": {
       "depends": {
-        "MCP-MR-12": "0e5b5827ac2ad7ea",
-        "MCP-MR-16": "6b536141e9be776d"
+        "MCP-MR-12": "83ae49ffbcbf12f8",
+        "MCP-MR-16": "c5d181a0b6ff8eea"
       },
       "fingerprint": "6c8bfde3419e6166",
       "kind": "req"
     },
     "MCP-MR-23": {
       "depends": {
-        "MCP-MR-15": "d9c438aea694d12b",
-        "MCP-MR-16": "6b536141e9be776d",
+        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-16": "c5d181a0b6ff8eea",
         "MCP-MR-22": "6c8bfde3419e6166"
       },
-      "fingerprint": "565a0e6bcdcb9808",
+      "fingerprint": "34c0701c3b3b64cc",
       "kind": "req"
     },
     "MCP-MR-24": {
       "depends": {
-        "MCP-MR-19": "79e691835874c805",
+        "MCP-MR-19": "6688ad9ae851d7a0",
         "MCP-MR-22": "6c8bfde3419e6166"
       },
       "fingerprint": "6e4a9ec20f6e57a9",
@@ -1107,9 +1107,100 @@
       "fingerprint": "00e037d21d520abc",
       "kind": "req"
     },
+    "MCP-MR-27": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-16": "c5d181a0b6ff8eea"
+      },
+      "fingerprint": "68885235fae3faa9",
+      "kind": "req"
+    },
+    "MCP-MR-28": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-35": "cde545acc1e0d228"
+      },
+      "fingerprint": "140128f573774785",
+      "kind": "req"
+    },
+    "MCP-MR-29": {
+      "depends": {
+        "MCP-MR-12": "83ae49ffbcbf12f8",
+        "MCP-MR-16": "c5d181a0b6ff8eea"
+      },
+      "fingerprint": "d477856ceab2300c",
+      "kind": "req"
+    },
     "MCP-MR-3": {
       "depends": {},
       "fingerprint": "04def3205b5f409f",
+      "kind": "req"
+    },
+    "MCP-MR-30": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8",
+        "MCP-MR-16": "c5d181a0b6ff8eea",
+        "MCP-MR-29": "d477856ceab2300c"
+      },
+      "fingerprint": "d749b8ba791ce5aa",
+      "kind": "req"
+    },
+    "MCP-MR-31": {
+      "depends": {
+        "MCP-MR-19": "6688ad9ae851d7a0",
+        "MCP-MR-29": "d477856ceab2300c"
+      },
+      "fingerprint": "8ad45ffffbe74158",
+      "kind": "req"
+    },
+    "MCP-MR-32": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8"
+      },
+      "fingerprint": "7ee062aed3f6b137",
+      "kind": "req"
+    },
+    "MCP-MR-33": {
+      "depends": {
+        "MCP-MR-16": "c5d181a0b6ff8eea",
+        "MCP-MR-32": "7ee062aed3f6b137"
+      },
+      "fingerprint": "9453fc5fb17a1d5b",
+      "kind": "req"
+    },
+    "MCP-MR-34": {
+      "depends": {
+        "MCP-MR-16": "c5d181a0b6ff8eea",
+        "MCP-MR-32": "7ee062aed3f6b137",
+        "MCP-MR-35": "cde545acc1e0d228"
+      },
+      "fingerprint": "fd460d5a8c049460",
+      "kind": "req"
+    },
+    "MCP-MR-35": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8",
+        "MCP-POL-10": "30d62e48cef8ee4e"
+      },
+      "fingerprint": "cde545acc1e0d228",
+      "kind": "req"
+    },
+    "MCP-MR-36": {
+      "depends": {
+        "MCP-MR-12": "83ae49ffbcbf12f8",
+        "MCP-MR-27": "68885235fae3faa9",
+        "MCP-MR-29": "d477856ceab2300c",
+        "MCP-MR-33": "9453fc5fb17a1d5b",
+        "MCP-MR-34": "fd460d5a8c049460"
+      },
+      "fingerprint": "0716a5e900ff72fd",
+      "kind": "req"
+    },
+    "MCP-MR-37": {
+      "depends": {
+        "MCP-MR-24": "6e4a9ec20f6e57a9"
+      },
+      "fingerprint": "f1c71a157e638a25",
       "kind": "req"
     },
     "MCP-MR-4": {
@@ -1259,7 +1350,12 @@
     },
     "MCP-POL-1": {
       "depends": {},
-      "fingerprint": "45606a9f648d0b74",
+      "fingerprint": "d6b58caa6fbbdedf",
+      "kind": "req"
+    },
+    "MCP-POL-10": {
+      "depends": {},
+      "fingerprint": "30d62e48cef8ee4e",
       "kind": "req"
     },
     "MCP-POL-2": {
@@ -1294,7 +1390,12 @@
     },
     "MCP-POL-8": {
       "depends": {},
-      "fingerprint": "4a3b8d3a803b85c8",
+      "fingerprint": "4743f9fce87c4715",
+      "kind": "req"
+    },
+    "MCP-POL-9": {
+      "depends": {},
+      "fingerprint": "f58abbcbd063faa6",
       "kind": "req"
     },
     "MCP-REG-1": {
@@ -1565,6 +1666,11 @@
       "fingerprint": "546b5b6fc2499aa3",
       "kind": "req"
     },
+    "MCP-STAT-10": {
+      "depends": {},
+      "fingerprint": "ebb3df33ef7abe55",
+      "kind": "req"
+    },
     "MCP-STAT-2": {
       "depends": {},
       "fingerprint": "d3c6e4c2fe9ef938",
@@ -1690,6 +1796,16 @@
       "fingerprint": "490f843f54baad58",
       "kind": "req"
     },
+    "MCP-WI-17": {
+      "depends": {},
+      "fingerprint": "f662a73eec63e009",
+      "kind": "req"
+    },
+    "MCP-WI-18": {
+      "depends": {},
+      "fingerprint": "4fb2d7d49db172c0",
+      "kind": "req"
+    },
     "MCP-WI-2": {
       "depends": {},
       "fingerprint": "bc5330f50612cb32",
@@ -1772,7 +1888,7 @@
     },
     "MCPC-9": {
       "depends": {},
-      "fingerprint": "d17ce200249c7eae",
+      "fingerprint": "408e56db43b940f3",
       "kind": "info"
     },
     "MCPT-1": {
@@ -2271,7 +2387,30 @@
       "depends": {
         "PROC-WF-11": "eed17f594ed17f50"
       },
-      "fingerprint": "a7225033bc52fa75",
+      "fingerprint": "67d1995532d29544",
+      "kind": "info"
+    },
+    "PROC-WF-13": {
+      "depends": {
+        "MCP-MR-15": "28905a03353657c8"
+      },
+      "fingerprint": "6b09ac8f8e9d695a",
+      "kind": "info"
+    },
+    "PROC-WF-14": {
+      "depends": {
+        "MCP-MR-22": "6c8bfde3419e6166",
+        "PROC-WF-12": "67d1995532d29544",
+        "PROC-WF-13": "6b09ac8f8e9d695a"
+      },
+      "fingerprint": "8fcc184f908a95c3",
+      "kind": "info"
+    },
+    "PROC-WF-15": {
+      "depends": {
+        "PROC-WF-13": "6b09ac8f8e9d695a"
+      },
+      "fingerprint": "3d7cbf355e99d3b8",
       "kind": "info"
     },
     "PROC-WF-2": {
@@ -3558,7 +3697,7 @@
     },
     "TOOL-MCPENF-2": {
       "depends": {},
-      "fingerprint": "6766257ae73276a0",
+      "fingerprint": "6fbb7804f9a1b3c9",
       "kind": "info"
     },
     "TOOL-MCPENF-3": {
@@ -4568,12 +4707,30 @@
       "TOOL-HOOKRT-6": "c1b5f04faf1ce96a"
     },
     "tests/mcp-gitlab-doc-first-gate.test.sh": {
-      "MCP-MR-15": "d9c438aea694d12b",
-      "MCP-MR-16": "6b536141e9be776d",
+      "MCP-MR-12": "83ae49ffbcbf12f8",
+      "MCP-MR-15": "28905a03353657c8",
+      "MCP-MR-16": "c5d181a0b6ff8eea",
       "MCP-MR-17": "33ed5d6c0d1ba0f3",
       "MCP-MR-22": "6c8bfde3419e6166",
-      "MCP-MR-23": "565a0e6bcdcb9808",
-      "MCP-MR-24": "6e4a9ec20f6e57a9"
+      "MCP-MR-23": "34c0701c3b3b64cc",
+      "MCP-MR-24": "6e4a9ec20f6e57a9",
+      "MCP-MR-27": "68885235fae3faa9",
+      "MCP-MR-28": "140128f573774785",
+      "MCP-MR-29": "d477856ceab2300c",
+      "MCP-MR-30": "d749b8ba791ce5aa",
+      "MCP-MR-31": "8ad45ffffbe74158",
+      "MCP-MR-32": "7ee062aed3f6b137",
+      "MCP-MR-33": "9453fc5fb17a1d5b",
+      "MCP-MR-34": "fd460d5a8c049460",
+      "MCP-MR-35": "cde545acc1e0d228",
+      "MCP-MR-36": "0716a5e900ff72fd"
+    },
+    "tests/mcp-gitlab-facts-field.test.sh": {
+      "MCP-POL-10": "30d62e48cef8ee4e",
+      "MCP-POL-8": "4743f9fce87c4715",
+      "MCP-STAT-10": "ebb3df33ef7abe55",
+      "MCP-WI-17": "f662a73eec63e009",
+      "MCP-WI-18": "4fb2d7d49db172c0"
     },
     "tests/mcp-gitlab-identity.test.sh": {
       "MCP-ID-1": "1ec81f303ba5feb1",
@@ -4605,6 +4762,8 @@
       "MCPT-14": "dc541402ddd4c602"
     },
     "tests/mcp-gitlab-labels-provision.test.sh": {
+      "MCP-MR-37": "f1c71a157e638a25",
+      "MCP-POL-9": "f58abbcbd063faa6",
       "MCP-WI-16": "490f843f54baad58",
       "MCPT-15": "96a689cf78693c57"
     },
@@ -4624,7 +4783,7 @@
     "tests/mcp-gitlab-merge.test.sh": {
       "MCP-MR-10": "e119106a76e322af",
       "MCP-MR-11": "f3b9a50c265ad3f8",
-      "MCP-MR-12": "0e5b5827ac2ad7ea",
+      "MCP-MR-12": "83ae49ffbcbf12f8",
       "MCP-MR-13": "390d2ae87c06e276",
       "MCP-MR-14": "e81555ae1bf6a825",
       "MCP-MR-6": "b4f11a2131f28db3",
@@ -4661,7 +4820,7 @@
     },
     "tests/mcp-gitlab-mr.test.sh": {
       "MCP-MR-1": "99a0f06e80d317a6",
-      "MCP-MR-19": "79e691835874c805",
+      "MCP-MR-19": "6688ad9ae851d7a0",
       "MCP-MR-3": "04def3205b5f409f",
       "MCP-MR-4": "6d0bef4635f2f812",
       "MCP-MR-5": "f2589f835826b533",
@@ -4675,8 +4834,9 @@
     },
     "tests/mcp-gitlab-permissions.test.sh": {
       "MCP-ID-10": "a9bfe1708803280a",
-      "MCP-MR-19": "79e691835874c805",
+      "MCP-MR-19": "6688ad9ae851d7a0",
       "MCP-MR-24": "6e4a9ec20f6e57a9",
+      "MCP-MR-31": "8ad45ffffbe74158",
       "REP-CORR-3": "f7aed3c6a9832951",
       "REP-DISP-1": "e3105a3b5fa506cb",
       "REP-DISP-2": "01cc0d98e39f1d85"
@@ -4689,14 +4849,15 @@
       "MCPT-32": "a261fe168fc6da87"
     },
     "tests/mcp-gitlab-policy.test.sh": {
-      "MCP-POL-1": "45606a9f648d0b74",
+      "MCP-POL-1": "d6b58caa6fbbdedf",
       "MCP-POL-2": "82344fb6a706d86b",
       "MCP-POL-3": "31c4885147c6f941",
       "MCP-POL-4": "3ebeee93b0de0dfd",
       "MCP-POL-5": "bcae9393ce1d6e45",
       "MCP-POL-6": "f75648df0af9d2c9",
       "MCP-POL-7": "415f75f451f6a4ab",
-      "MCP-POL-8": "4a3b8d3a803b85c8"
+      "MCP-POL-8": "4743f9fce87c4715",
+      "MCP-POL-9": "f58abbcbd063faa6"
     },
     "tests/mcp-gitlab-prerelease-names.test.sh": {
       "MCP-REL-1": "a63c75c3bff7c609"
@@ -4984,6 +5145,7 @@
     },
     "tests/mcp-gitlab-work-items.test.sh": {
       "MCP-CONF-9": "0ce3b34c50c701ef",
+      "MCP-POL-9": "f58abbcbd063faa6",
       "MCP-WI-1": "1ba0b3aae2dbbb4e",
       "MCP-WI-10": "5fa390cfbfe947ea",
       "MCP-WI-11": "3eaf3e3a077a3d86",
@@ -5149,6 +5311,7 @@
       "VEN-WIRE-9": "f16a2a6c3ab0fb6d"
     },
     "tests/vendoring-sync-provision.test.sh": {
+      "MCP-POL-9": "f58abbcbd063faa6",
       "TLS-15": "2f902d8c78282919",
       "VEN-PROV-1": "a5f97154d1ee3f5c",
       "VEN-PROV-3": "c883d4afb0b2022e",

@@ -125,6 +125,7 @@
 #   MCP-ID-10 — the role-to-tool matrix is enforced
 #   MCP-MR-19 — mr_label_verify is add-only: action "remove" is refused for Reviewer and QA
 #   MCP-MR-24 — the Reviewer may add review::no-behaviour-change via mr_label_verify, QA may not
+#   MCP-MR-31 — the Reviewer may add review::bug-confirmed via mr_label_verify, QA may not
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -309,6 +310,12 @@ run_cli reviewer mr_label_verify '{"action":"add","label":"review::no-behaviour-
 assert_contains "narrowing: reviewer allowed adding review::no-behaviour-change" '"ok":true' "$CLI_OUT"
 run_cli qa mr_label_verify '{"action":"add","label":"review::no-behaviour-change"}'
 assert_contains "narrowing: qa refused adding review::no-behaviour-change" '"rule":"permission-narrow"' "$CLI_OUT"
+
+# #818 (MCP-MR-19, MCP-MR-31): the Reviewer may add the bug verdict label; QA may not.
+run_cli reviewer mr_label_verify '{"action":"add","label":"review::bug-confirmed"}'
+assert_contains "narrowing: reviewer allowed adding review::bug-confirmed" '"ok":true' "$CLI_OUT"
+run_cli qa mr_label_verify '{"action":"add","label":"review::bug-confirmed"}'
+assert_contains "narrowing: qa refused adding review::bug-confirmed" '"rule":"permission-narrow"' "$CLI_OUT"
 
 run_cli coder mr_label_verify '{"action":"add","label":"review::not-applicable"}'
 assert_contains "coder: refused review::not-applicable (not on this role's matrix at all)" '"ok":false' "$CLI_OUT"

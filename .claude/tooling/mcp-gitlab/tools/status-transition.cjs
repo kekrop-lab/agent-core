@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/status-transition.cjs — `status_transition` (#253, one of the
  * "three owned operations" alongside item_block/item_unblock and
@@ -157,6 +157,7 @@ const roundBoundary = require('./lib/round-boundary.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
 const admissibility = require('./lib/admissibility.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
+const modelPin = require('./lib/model-pin.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
 const HANDOFF_QUESTION = 'handoff::question';
@@ -197,6 +198,7 @@ module.exports = {
       dispatch: roundBoundary.DISPATCH_DECLARATION_SCHEMA,
       notDispatching: roundBoundary.NOT_DISPATCHING_SCHEMA,
       overrideCap: reworkCap.OVERRIDE_CAP_SCHEMA,
+      overrideModel: modelPin.OVERRIDE_MODEL_SCHEMA,
     },
     required: ['iid', 'to'],
     additionalProperties: false,
@@ -284,14 +286,22 @@ module.exports = {
       // way as tokenSplitResolvedSeqs.
       let sessionIdWarning = null;
       let reworkCapEcho = null;
+      // #811: the declared-model check's verdict and the transcript-model sweep, echoed like the other sweep results.
+      let modelEcho = { modelVerification: null, modelCorrectedSeqs: [], modelUnverifiedSeqs: [] };
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
         declCheck = roundBoundary.validateRoundDeclaration({ dispatch: a.dispatch, notDispatching: a.notDispatching });
         if (!declCheck.ok) return ctxLib.refusedResult(declCheck.reason, declCheck);
         const openResult = await roundBoundary.openRound(client, projectId, a.iid, a.to, declCheck, undefined, {
           overrideCap: a.overrideCap,
+          overrideModel: a.overrideModel,
         });
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
         reworkCapEcho = openResult.reworkCap || null;
+        modelEcho = {
+          modelVerification: openResult.modelVerification || null,
+          modelCorrectedSeqs: openResult.modelCorrectedSeqs || [],
+          modelUnverifiedSeqs: openResult.modelUnverifiedSeqs || [],
+        };
         tokenSplitResolvedSeqs = openResult.tokenSplitResolvedSeqs || [];
         sessionIdWarning = openResult.sessionIdWarning || null;
       }
@@ -340,6 +350,9 @@ module.exports = {
         tokenSplitResolvedSeqs,
         sessionIdWarning,
         reworkCap: reworkCapEcho,
+        modelVerification: modelEcho.modelVerification,
+        modelCorrectedSeqs: modelEcho.modelCorrectedSeqs,
+        modelUnverifiedSeqs: modelEcho.modelUnverifiedSeqs,
       });
     });
   },

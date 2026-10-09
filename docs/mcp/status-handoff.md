@@ -3,6 +3,11 @@
 
 It changes a Task's `status::*` label. Resuming a Task out of `status::awaiting-answer` also removes `handoff::answered` in the same request, and every Task move clears `handoff::question` unconditionally, so both legitimate next moves of that label (into the park or into the next dispatch) need no separate call.
 
+### MCP-STAT-10 — `status_transition` into `status::ready` refuses a `kind::bug` or `kind::change` Task without a valid Facts field when the docs layer is active
+- **kind:** req
+
+With `.claude/docs-facts.json` at the default branch (the layer test of MCP-WI-18), a move into `status::ready` refuses a Task of `kind::bug` or `kind::change` whose Facts field (MCP-POL-10) is absent, explicitly empty, or names an ID missing from the fact corpus at the default branch, either fact kind counting as existing. The refusal names the rule `facts-field` and which of the three cases applies, naming the missing ID. `kind::feature` and `kind::chore` are not required to carry the field. With the layer absent the same Task passes, and a config or lock read that fails other than with a 404 fails closed. Only the entry into `status::ready` is gated here; later edits of the field are validated by MCP-WI-18.
+
 ### MCP-STAT-2 — Entering a dispatchable status requires a round declaration and an open execution report
 - **kind:** req
 

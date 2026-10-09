@@ -24,6 +24,7 @@
 # ---------------------------------------------------------------------------
 # Docs facts this file checks, named by ID:
 #   MCP-POL-1 (verdicts name the rule; closed enums)
+#   MCP-POL-9 (kind change is portable)
 #   MCP-POL-2 (the Task status graph)
 #   MCP-POL-3 (the Issue status graph)
 #   MCP-POL-4 (the label-set rules)
@@ -336,6 +337,11 @@ run_cli kind feature
 assert_contains "MCP-POL-1: kind feature accepted" '"ok":true' "$CLI_OUT"
 run_cli kind chore
 assert_contains "MCP-POL-1: kind chore accepted" '"ok":true' "$CLI_OUT"
+run_cli kind change
+assert_contains "MCP-POL-9: kind change accepted" '"ok":true' "$CLI_OUT"
+run_cli kind constraint
+assert_contains "MCP-POL-9: an unknown kind is still refused" '"ok":false' "$CLI_OUT"
+assert_contains "MCP-POL-9: the refusal names all four kinds" '"allowed":["chore","feature","bug","change"]' "$CLI_OUT"
 run_cli model sonnet ""
 assert_contains "MCP-POL-1: an empty model id is refused" '"ok":false' "$CLI_OUT"
 assert_contains "MCP-POL-1: the empty-id refusal names its rule" '"rule":"model-id"' "$CLI_OUT"

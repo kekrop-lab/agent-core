@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-adoption-outcome.cjs — the per-Task adoption-
  * entry classification `milestone-reconcile-adoption.sh` applies to every

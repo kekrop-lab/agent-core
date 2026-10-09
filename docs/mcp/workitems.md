@@ -77,3 +77,13 @@ It is a one-off tool with a dry-run and a real-run mode.
 - **kind:** req
 
 It refuses a structural-family name, a name collision, and a `module::*` name when the project declares `noModules`. Its description carries the rule that a label is created only after the user agreed to that specific label. No delete or rename tool exists. `labels_ensure` defines project-level labels and `label_events` reads a work item's label history.
+
+### MCP-WI-17 — A Task's Facts field is written by `work_item_create` / `work_item_update` and returned parsed by `work_item_get`, for Tasks only
+- **kind:** req
+
+Both write tools accept an optional `facts` list of fact IDs (format: MCP-POL-10); `work_item_get` returns the parsed field as `facts`, `null` when absent and `[]` when explicitly empty. On `work_item_update` an omitted `facts` leaves the field as it is, and a given list (an empty one included) replaces it. An Issue never carries the field: a `facts` argument on an Issue is refused, naming the rule, and `work_item_get` on an Issue returns no `facts`. The field is accepted and returned whether or not the docs layer is active; the layer only decides what is required and validated (MCP-WI-18).
+
+### MCP-WI-18 — Every write of the Facts field validates its IDs against the default branch's fact corpus when the docs layer is active
+- **kind:** req
+
+The layer is active when `.claude/docs-facts.json` exists at the project's default branch; the corpus is the lock file at that config's `lockPath`, read at the default branch, and a fact of either kind (`req` or `info`) is accepted. Every `work_item_create` or `work_item_update` that writes the field, at any status and after `status::ready` too, refuses an ID absent from the corpus, naming that ID. A write that leaves the field untouched is not validated. With the layer absent nothing is validated and no ID is looked up. A config or lock read that fails other than with a 404 fails closed, refusing the write naming the failed read, never reading it as "layer absent". The merge-gate use of the field is not defined here.

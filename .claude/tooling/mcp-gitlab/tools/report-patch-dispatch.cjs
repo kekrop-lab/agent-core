@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
  * of the two-beat scheme (#302 gap 1). Patches ONE
@@ -134,7 +134,7 @@ const { persistReport } = require('./lib/report-persist.cjs');
 const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs');
 // agent-core Task #602: every report-touching call also sweeps dispatches[]'s
 // own all-null entries — see tools/lib/token-split-resolve.cjs's own header.
-const { resolveTokenSplit } = require('./lib/token-split-resolve.cjs');
+const { resolveTokenSplit, applySweepToReport } = require('./lib/token-split-resolve.cjs');
 
 module.exports = {
   name: 'report_patch_dispatch',
@@ -278,7 +278,7 @@ module.exports = {
     // just closed (patch.close: true), whose own window only just became
     // attributable. See tools/lib/token-split-resolve.cjs's own header.
     const tokenSplitSweep = resolveTokenSplit({ dispatches: report.dispatches, taskIid });
-    report.dispatches = tokenSplitSweep.dispatches;
+    applySweepToReport(report, tokenSplitSweep);
 
     // #486: the single validate-then-persist chokepoint.
     const persisted = await persistReport(client, ctx.projectId, taskIid, found.note.id, report);

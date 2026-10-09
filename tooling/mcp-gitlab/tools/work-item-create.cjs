@@ -319,6 +319,8 @@ const { FOLLOW_UP_LABEL, structuralFamilyOf } = require('./lib/user-label-guard.
 const { buildHitRegex } = require('./lib/closing-keywords.cjs');
 const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
+const factsField = require('./lib/facts-field.cjs');
+const factsLayer = require('./lib/facts-layer.cjs');
 
 // A bare "#<digits>" reference — workflow.md §7's "plain `#N` reference".
 // Deliberately NARROWER than closing-keyword-guard.sh's own REF_RE (which
@@ -430,14 +432,15 @@ module.exports = {
     'rolled back: the result carries "linkSync" {added, failed} whenever any was attempted. Optional ' +
     '"estimateSeconds" (0 clears) is applied by a second, best-effort request after the item exists; ' +
     'its failure never rolls back the item, and the result still carries the new iid plus "estimate" ' +
-    '({ok:true, seconds, human} or {ok:false, requestedSeconds, error}). Returns the work_item_get ' +
+    '({ok:true, seconds, human} or {ok:false, requestedSeconds, error}). "facts" (Tasks only) names fact IDs ' +
+    'and is checked against the fact corpus when the docs layer is on. Returns the work_item_get ' +
     'structure plus those additions.',
   inputSchema: {
     type: 'object',
     properties: {
       type: { type: 'string', description: 'Work-item type: "Issue" or "Task".' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug).' },
+      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
       status: { type: 'string', description: 'The entry status:: (Task) or issue:: (Issue) label of that type\'s own graph.' },
       dependsOn: {
         type: 'array',
@@ -489,6 +492,7 @@ module.exports = {
           'never fails the whole call or rolls back the item — see the tool\'s own description for the ' +
           'returned "estimate" field shape on success vs. failure.',
       },
+      facts: factsField.INPUT_SCHEMA,
       labels: {
         type: 'array',
         description:
@@ -542,11 +546,24 @@ module.exports = {
       if (!estimateCheck.ok) return ctxLib.refusedResult(estimateCheck.reason, estimateCheck);
     }
 
+    // The Facts field (MCP-WI-17): Tasks only, shape-checked here; the corpus check needs the client, so it runs
+    // inside the handler below, before anything is created.
+    if (a.facts !== undefined && a.facts !== null) {
+      if (itemType !== 'Task') {
+        return ctxLib.refusedResult('an Issue never carries a Facts field (rule facts-field): "facts" is accepted on a Task only', {
+          rule: factsField.RULE,
+        });
+      }
+      const factsShape = factsField.validateFactsList(a.facts);
+      if (!factsShape.ok) return ctxLib.refusedResult(factsShape.reason, factsShape);
+    }
+
     const renderCheck = policy.renderDescription({
       summary: a.summary,
       summaryLanguage: a.summaryLanguage,
       english: a.english,
       dependsOn: a.dependsOn,
+      facts: a.facts,
     });
     if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
 
@@ -674,6 +691,17 @@ module.exports = {
           'this server has no MCP_GITLAB_REPO_LABEL configured — work_item_create cannot set the required repo::* label',
         );
       }
+
+      // Facts IDs are validated against the default branch's corpus when the docs layer is active (MCP-WI-18),
+      // before any parent/milestone lookup and long before the item is created.
+      const factsWrite = await factsLayer.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.facts,
+        'work_item_create',
+      );
+      if (!factsWrite.ok) return ctxLib.refusedResult(factsWrite.reason, factsWrite);
 
       const fullPath = await wi.fetchProjectFullPath(client, projectId);
 

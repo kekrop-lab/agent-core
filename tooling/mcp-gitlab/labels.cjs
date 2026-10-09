@@ -149,7 +149,7 @@ const ISSUE_STATUS_LABEL_NAMES = Array.from(
 const BLOCKED_LABEL_NAME = policy.BLOCKED_LABEL;
 
 // The one hand-typed set — see header comment: nothing in policy.cjs governs
-// these eight, so there is nothing to derive them from.
+// these nine, so there is nothing to derive them from.
 const SIGNALLING_LABEL_NAMES = [
   'handoff::done',
   'handoff::answered',
@@ -158,6 +158,7 @@ const SIGNALLING_LABEL_NAMES = [
   'review::approved',
   'review::not-applicable',
   'review::no-behaviour-change',
+  'review::bug-confirmed',
   'follow-up',
 ];
 
@@ -179,6 +180,7 @@ const LABEL_METADATA = {
     color: '#B03A2E',
     description: 'A defect found outside an active Task run (a defect found inside one is an MR thread, not an item)',
   },
+  'kind::change': { color: '#8E44AD', description: 'Changes previously specified behaviour (edits or removes an existing requirement)' },
   'status::backlog': { color: '#95A5A6', description: 'Created, not started' },
   'status::planning': { color: '#428BCA', description: 'Architect: plan + contracts' },
   'status::ready': {
@@ -248,6 +250,12 @@ const LABEL_METADATA = {
     description:
       "Reviewer's chore verdict on the MR under the stack/docs layer: the diff changes no behaviour and contradicts no fact. " +
       "Required by mr_merge on a kind::chore Task's MR; lives on the MR beside review::approved, never on the Task.",
+  },
+  'review::bug-confirmed': {
+    color: '#2980B9',
+    description:
+      "Reviewer's bug verdict on the MR under the stack/docs layer: the new test asserts what the Task's named facts say and the code now matches them. " +
+      "Required by mr_merge on a kind::bug Task's MR; lives on the MR beside review::approved, never on the Task.",
   },
   blocked: {
     color: '#D9534F',

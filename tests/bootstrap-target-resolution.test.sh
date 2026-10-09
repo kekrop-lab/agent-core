@@ -110,6 +110,8 @@ DEEP_EQUAL_SRC="$REPO_ROOT/tooling/deep-equal.cjs"
 [ -f "$GITLAB_HOST_DISCOVERY_SRC" ] || { echo "ERROR: gitlab-host-discovery.cjs not found at $GITLAB_HOST_DISCOVERY_SRC" >&2; exit 1; }
 RELEASE_PLAN_STEPS_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
 [ -f "$RELEASE_PLAN_STEPS_SRC" ] || { echo "ERROR: release-plan-steps.cjs not found at $RELEASE_PLAN_STEPS_SRC" >&2; exit 1; }
+FACTS_FIELD_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
+[ -f "$FACTS_FIELD_SRC" ] || { echo "ERROR: facts-field.cjs not found at $FACTS_FIELD_SRC" >&2; exit 1; }
 [ -f "$MCP_GITLAB_POLICY_SRC" ] || { echo "ERROR: policy.cjs not found at $MCP_GITLAB_POLICY_SRC" >&2; exit 1; }
 [ -f "$CHECK_STATUS_TRANSITIONS_SRC" ] || { echo "ERROR: check-status-transitions.cjs not found at $CHECK_STATUS_TRANSITIONS_SRC" >&2; exit 1; }
 [ -f "$DEEP_EQUAL_SRC" ] || { echo "ERROR: deep-equal.cjs not found at $DEEP_EQUAL_SRC" >&2; exit 1; }
@@ -250,6 +252,8 @@ make_git_target() {
     # policy.cjs also require()s tools/lib/release-plan-steps.cjs at load; a real bootstrap run vendors it.
     mkdir -p "$dir/.claude/tooling/mcp-gitlab/tools/lib"
     cp "$RELEASE_PLAN_STEPS_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
+    # Likewise tools/lib/facts-field.cjs (the Facts block format policy.cjs renders and parses).
+    cp "$FACTS_FIELD_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
   fi
   if [ -n "$mcp_json" ]; then
     printf '%s' "$mcp_json" > "$dir/.mcp.json"

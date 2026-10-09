@@ -114,6 +114,8 @@ cp "$REPO_ROOT/tooling/hooks/gitlab-host-discovery.cjs" "$BASE_SRC/tooling/hooks
 cp "$REPO_ROOT/tooling/mcp-gitlab/policy.cjs" "$BASE_SRC/tooling/mcp-gitlab/policy.cjs"
 cp "$REPO_ROOT/tooling/check-status-transitions.cjs" "$BASE_SRC/tooling/check-status-transitions.cjs"
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
+# policy.cjs also require()s tools/lib/facts-field.cjs at load (the Facts block format).
+cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
 
 # core: a markdown file with frontmatter (header after the closing ---).
 printf -- '---\nname: sample\n---\n# Sample skill\nBody.\n' > "$BASE_SRC/core/sample.md"

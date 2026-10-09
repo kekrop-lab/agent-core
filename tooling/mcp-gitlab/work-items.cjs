@@ -282,12 +282,20 @@ function shapeWorkItem(node) {
   const type = node.workItemType && node.workItemType.name;
   const { description, labelTitles, milestone, parent, children, assignees } = parseWidgets(node);
   const descParts = typeof description === 'string' ? policy.parseDescriptionLegacyTolerant(description) : null;
+  // The Facts field (MCP-WI-17) belongs to Tasks only: an Issue's shape carries no `facts` key at all. For a Task it
+  // is null when absent and [] when explicitly empty; an unreadable stored block is null plus a `factsError`.
+  const factsShape = {};
+  if (type === 'Task') {
+    factsShape.facts = descParts && descParts.ok ? descParts.facts : null;
+    if (descParts && descParts.ok && descParts.factsError) factsShape.factsError = descParts.factsError;
+  }
   return {
     iid: Number(node.iid),
     gid: node.id,
     type,
     title: node.title,
     state: node.state,
+    ...factsShape,
     description:
       descParts && descParts.ok
         ? {

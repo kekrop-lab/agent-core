@@ -82,6 +82,7 @@
 #
 # Docs facts checked here (docs/mcp):
 #   MCP-WI-16 — label_create refuses structural names and collisions
+#   MCP-MR-37 — review::bug-confirmed is in the label vocabulary; labels_ensure creates only it in an already provisioned project
 #   MCPT-15 - labels_ensure creates every missing mandatory label and touches no existing one
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
@@ -285,6 +286,7 @@ async function main() {
   for (const spec of labels.mandatoryLabelSpecs()) {
     assertTrue('run1-stub-has-' + spec.name, existingLabels.has(spec.name), spec.name + ' missing from stub after run1');
   }
+  assertTrue('MCP-POL-9: run1-provisioned-kind-change', existingLabels.has('kind::change'), 'kind::change missing from stub after run1');
   const postCountAfterRun1 = postCount;
   assertTrue(
     'run1-post-count-matches-created',
@@ -307,6 +309,35 @@ async function main() {
     postCount === postCountAfterRun1,
     'idempotent second run issued ' + (postCount - postCountAfterRun1) + ' additional POST(s)',
   );
+
+  // ---- Case 2b: MCP-POL-9 — a project that already has the other kind labels gets just kind::change
+  existingLabels.delete('kind::change');
+  const run3 = await ensureTool.handler(Object.assign({}, baseArgs, {}));
+  assertTrue('MCP-POL-9: run3-not-error', run3.isError === false, JSON.stringify(run3));
+  const run3Report = JSON.parse(run3.content[0].text.split('\n')[1]);
+  assertTrue(
+    'MCP-POL-9: run3-creates-only-kind-change',
+    run3Report.created.length === 1 && run3Report.created[0] === 'kind::change',
+    'created=' + JSON.stringify(run3Report.created),
+  );
+  for (const name of ['kind::chore', 'kind::feature', 'kind::bug']) {
+    assertTrue('MCP-POL-9: run3-already-existed-' + name, run3Report.alreadyExisted.includes(name), JSON.stringify(run3Report.alreadyExisted));
+  }
+  assertTrue('MCP-POL-9: run3-kind-change-back-on-stub', existingLabels.has('kind::change'), 'kind::change not re-created');
+
+  // ---- Case 2c: MCP-MR-37 — a project provisioned before review::bug-confirmed gets only that label
+  assertTrue('MCP-MR-37: catalogue-has-bug-confirmed', labels.mandatoryLabelSpecs().some((s) => s.name === 'review::bug-confirmed'), 'review::bug-confirmed is not in the mandatory catalogue');
+  existingLabels.delete('review::bug-confirmed');
+  const postsBeforeRun4 = postCount;
+  const run4 = await ensureTool.handler(Object.assign({}, baseArgs, {}));
+  assertTrue('MCP-MR-37: run4-not-error', run4.isError === false, JSON.stringify(run4));
+  const run4Report = JSON.parse(run4.content[0].text.split('\n')[1]);
+  assertTrue(
+    'MCP-MR-37: run4-creates-only-bug-confirmed',
+    run4Report.created.length === 1 && run4Report.created[0] === 'review::bug-confirmed' && postCount === postsBeforeRun4 + 1,
+    'created=' + JSON.stringify(run4Report.created) + ' posts=' + (postCount - postsBeforeRun4),
+  );
+  assertTrue('MCP-MR-37: run4-bug-confirmed-back-on-stub', existingLabels.has('review::bug-confirmed'), 'review::bug-confirmed not re-created');
 
   // ---- Case 3a: label_create refuses every structural-family name -------
   const structuralNames = [

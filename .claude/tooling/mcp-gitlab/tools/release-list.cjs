@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
 /*
  * tools/release-list.cjs — `release_list` (#429, child of the #426 audit),
  * the list-shaped sibling of `release_get`: lists every Release this project

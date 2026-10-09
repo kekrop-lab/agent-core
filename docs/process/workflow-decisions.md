@@ -68,7 +68,28 @@ The `kind::chore` label is the Architect's unverified claim: the layer gives a c
 - **kind:** info
 - **depends:** PROC-WF-11
 
-1. Behaviour changes: an MR thread "not a chore", no approval and no label. The Architect relabels the Task feature or bug, and it takes that kind's route (facts first).
+1. Behaviour changes: an MR thread "not a chore", no approval and no label. The Architect relabels the Task `kind::feature`, `kind::bug` or `kind::change`, and it takes that kind's route from its start (PROC-WF-14).
 2. A fact is contradicted: an ordinary blocking thread.
 3. Neither: the Reviewer adds `review::no-behaviour-change` to the MR beside `review::approved`. The merge gate refuses a chore MR without it (MCP-MR-22).
 The duty applies only under the docs layer; without it the label is neither asked for nor checked (MCP-MR-23).
+
+### PROC-WF-13 — A bug is an existing fact violated, and a bug MR never touches a fact file
+- **kind:** info
+- **depends:** MCP-MR-15
+
+Under the docs layer a `kind::bug` Task names the violated facts (`req` or `info`, at least one existing ID) in its Facts field, and its MR changes no fact file: no add, no edit, no removal. If no existing fact is violated the item is a missing or changed requirement, filed as `kind::feature` (only adds facts) or `kind::change` (edits or removes at least one existing fact, route Tech-Writer, Coder, Reviewer, compatibility decision recorded in the Task). A `kind::chore` may add a fact in a Tech-Writer commit but never edits or removes one.
+The Facts field belongs to Tasks only, is filled when a sibling or external item is taken into work, is checked at `status::ready` and again at merge, and may be edited after `status::ready`.
+
+### PROC-WF-14 — The Reviewer confirms every bug, and a wrong kind is restarted, not patched
+- **kind:** info
+- **depends:** PROC-WF-12, PROC-WF-13, MCP-MR-22
+
+On every MR of a `kind::bug` Task the Reviewer reads the named facts (not the Task text), confirms the new test asserts what they say and the code now matches, and adds `review::bug-confirmed` beside `review::approved`; otherwise it opens a thread "not a bug" and does not approve.
+After a "not a bug" or "not a chore" verdict the Architect relabels the Task by this procedure: close the MR, delete the branch, recreate the same-named branch from the default branch, and the Task takes the new kind's route from its start. The discarded commits are not reused by the gate; a test may be carried over by hand.
+
+### PROC-WF-15 — The merge gate refuses a doc-first kind violation under a named rule
+- **kind:** info
+- **depends:** PROC-WF-13
+
+The merge gate refuses a violation under a named rule: `doc-first-bug-no-fact-file` (a bug MR changes a fact file), `doc-first-existing-facts-kept` (a feature or chore MR edits or removes an existing fact), `doc-first-change-facts` (a change MR edits or removes no fact, or one not listed in the Facts field) and `bug-confirmed` (a bug MR without `review::bug-confirmed`).
+Edited and removed are measured over the base and head locks, for facts of either kind: "edited" is an ID present in both with a different fingerprint, kind or assets; "removed" is an ID present in the base lock and absent from the head lock.

@@ -157,6 +157,26 @@
               "at": { "type": "string" }
             }
           },
+          "modelOverride": {
+            "type": "object",
+            "description": "Additive, optional (agent-core Task #811) — present ONLY on a dispatch entry whose declared model family differed from the model its role's agent definition (.claude/agents/<role>.md 'model:') pins and was let through by an explicit 'overrideModel' argument. Server-built, never caller input: reason is the caller's own non-empty justification (the user's instruction or the workflow_overrides.md section), declared the model the entry records, pinned the agent definition's model alias, at the server's own clock. Absent on every entry whose declared model matched, could not be verified, or predates this field.",
+            "required": ["reason", "declared", "pinned", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "reason": { "type": "string", "minLength": 1 },
+              "declared": {
+                "type": "object",
+                "required": ["family", "id"],
+                "additionalProperties": false,
+                "properties": {
+                  "family": { "type": "string" },
+                  "id": { "type": "string" }
+                }
+              },
+              "pinned": { "type": "string" },
+              "at": { "type": "string" }
+            }
+          },
           "input": { "type": ["number", "null"] },
           "output": { "type": ["number", "null"] },
           "cache_read": { "type": ["number", "null"] },
