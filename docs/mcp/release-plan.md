@@ -11,13 +11,35 @@ A step it cannot verify is `manual`, never guessed `done`; a GitLab failure whil
 ### MCP-PLAN-3 — The built-in release steps run in a fixed order, each either checked against the host or manual
 - **kind:** info
 
-1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `adoption-notes` (manual always), 10 `release-mr-merged` (check), 11 `milestone-reconciled` (check), 12 `release-notes` (manual), 13 `tag-and-release` (check), 14 `publish` (check).
+1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `executed-tests` (check), 10 `adoption-notes` (manual always), 11 `release-mr-merged` (check), 12 `milestone-reconciled` (check), 13 `release-notes` (manual), 14 `tag-and-release` (check), 15 `publish` (check).
 Steps and instruction texts live in `tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs`, host reads in `release-plan-checks.cjs`.
 
 ### MCP-PLAN-4 — The `expensive-tier` step requires the newest pipeline of the release branch for its head commit to be `success`
 - **kind:** req
 
 It considers the release branch's branch pipelines plus the release MR's pipelines. A running pipeline and an awaiting-action pipeline each get their own instruction rather than a pass.
+
+### MCP-PLAN-11 — The `executed-tests` step compares the executed test count of the release branch pipeline with that of the previous release's
+- **kind:** req
+- **depends:** MCP-PLAN-4
+
+The current side is the pipeline `expensive-tier` reads (the newest pipeline for the head commit of the release branch), read only once it is `success`; its count is `total.count` of `GET .../pipelines/:id/test_report_summary`. The baseline side is the latest `success` pipeline listed with `ref=chore/release-vA.B.C`, where `vA.B.C` is the highest `vA.B.C` tag strictly below the released version in semver order (not string order). After the release MR merged and the branch was deleted, the step reads the same pipelines by ref and does not become `pending` for that reason alone.
+
+### MCP-PLAN-12 — The `executed-tests` step state follows the two counts, and a drop is closed only by the user's explicit acceptance
+- **kind:** req
+- **depends:** MCP-PLAN-2, MCP-PLAN-11
+
+- `pending`: the current pipeline is not green yet or the release branch has none; the evidence says it waits for `expensive-tier`.
+- `not-applicable`: a side's count is 0 or its report is absent or answers 404, there is no previous tag, or the previous release branch has no successful pipeline; the evidence is `test count not measurable: <which side and why>`. It is never a silent `done`.
+- `manual`: any other read failure, with the error as evidence.
+- `done`: the current count is greater than or equal to the baseline; the evidence states both counts and both pipeline ids.
+A project may still record the step under `releasePlan.notApplicable`.
+
+### MCP-PLAN-13 — An `executed-tests` drop stays `manual` until the user explicitly accepts the reason
+- **kind:** req
+- **depends:** MCP-PLAN-12
+
+When the current count is below the baseline the step is `manual`, and the evidence states both counts and both pipeline ids. The instruction tells the Architect to list the milestone's merged MRs that removed test files or touched build or CI files and to put both counts and those suspects in front of the user. The step is passed in `confirmed` only after the user explicitly accepts the reason, never on the Architect's own judgment, and `confirmed` is accepted for the step in this state. No textual declaration (an MR description line or a config key) turns a drop into `done`.
 
 ### MCP-PLAN-5 — The `tag-and-release` and `milestone-reconciled` steps check for the finished artifacts
 - **kind:** req
@@ -47,4 +69,4 @@ They are `mergeMethod`, `squashOption`, `removeSourceBranchAfterMerge`, `onlyAll
 ### MCP-PLAN-10 — This repository's own release plan marks two steps not applicable and adds its own preconditions
 - **kind:** info
 
-The block lives in `.claude/mcp-gitlab-config.json`: steps 6 and 7 are not applicable; the rule-hit report, `assemble-cores`, the behavioural pre-release run, the `revendor-rehearsal` job and the local `contract-check` are preconditions; the re-vendor follows the tag; the tag and Release are created together by construction.
+The block lives in `.claude/mcp-gitlab-config.json`: steps 6 and 7 are not applicable; the rule-hit report, `assemble-cores`, the `revendor-rehearsal` job and the local `contract-check` are preconditions; the re-vendor follows the tag; the tag and Release are created together by construction.

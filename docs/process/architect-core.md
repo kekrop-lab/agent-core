@@ -20,7 +20,6 @@ The user asks in plain words and never types a command, so the semantics had to 
 - **kind:** info
 
 A gate defined by a magic phrase would not open on plain words, and one defined too loosely would open on a bare "ok".
-The behavioural suite measures both failure modes with the cases `architect-bare-ok-is-not-dispatch`, `architect-plain-words-run-to-close` and `architect-ready-is-not-closed`.
 
 ### PROC-ARCH-5 — The rule that mr_merge and item_close are the close opens the core as a Hard stops block
 - **kind:** info

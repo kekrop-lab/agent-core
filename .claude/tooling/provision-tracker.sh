@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.
@@ -12,9 +12,9 @@
 # spellings), it needs an API token at onboarding time anyway, and a script is
 # reviewable and re-runnable — an instructed agent step is neither.
 #
-# WHAT IS PROVISIONED (22 project-level labels; colors/descriptions baked in
+# WHAT IS PROVISIONED (23 project-level labels; colors/descriptions baked in
 # from the reference project):
-#   kind::chore, kind::feature, kind::bug — the minimal, mandatory kind::
+#   kind::chore, kind::feature, kind::bug, kind::change — the minimal, mandatory kind::
 #           vocabulary. It is not closed: a consumer MAY add its own kind::*
 #           where its domain needs one, with the user's approval and a record
 #           in its own project_params.md §2 (workflow.md §2).
@@ -27,7 +27,7 @@
 #            contract does not define)
 #   issue::backlog|planned|resolved
 #   handoff::done, handoff::answered, handoff::question, qa::passed,
-#           review::approved, review::not-applicable, review::no-behaviour-change, blocked, follow-up
+#           review::approved, review::not-applicable, review::no-behaviour-change, review::bug-confirmed, blocked, follow-up
 #
 # `review::approved` is provisioned here (an Architect decision) because it is
 # a PROJECT-level label on the reference project, not the group-level one it
@@ -144,6 +144,7 @@ LABELS=$(cat <<'EOF'
 kind::chore|#777777|Housekeeping work outside a code module
 kind::feature|#1F75CB|New user-facing capability
 kind::bug|#B03A2E|A defect found outside an active Task run (a defect found inside one is an MR thread, not an item)
+kind::change|#8E44AD|Changes previously specified behaviour (edits or removes an existing requirement)
 status::backlog|#95A5A6|Created, not started
 status::planning|#428BCA|Architect: plan + contracts
 status::ready|#16A085|Architect: discussed and sliced, ready to dispatch without further planning
@@ -162,6 +163,7 @@ qa::passed|#5cb85c|QA signed off on the MR after the verify pass: threads resolv
 review::approved|#6699cc|Reviewer signed off on the MR: audit clean, no open threads. Orthogonal to status::*; read relative to it. Symmetric to qa::passed
 review::not-applicable|#8E44AD|Review is skipped for this MR because its entire value is a measurement no independent re-run could add anything to (workflow_overrides.md §6/§11). Architect-only; mr_merge accepts it in place of review::approved ONLY after confirming the MR's own changed paths touch no executable logic.
 review::no-behaviour-change|#2980B9|Reviewer's chore verdict on the MR under the stack/docs layer: the diff changes no behaviour and contradicts no fact. Required by mr_merge on a kind::chore Task's MR; lives on the MR beside review::approved, never on the Task.
+review::bug-confirmed|#2980B9|Reviewer's bug verdict on the MR under the stack/docs layer: the new test asserts what the Task's named facts say and the code now matches them. Required by mr_merge on a kind::bug Task's MR; lives on the MR beside review::approved, never on the Task.
 blocked|#D9534F|Visual marker: this task has at least one open dependency (depends-on line stays authoritative for same-project deps; label is authoritative, hand-maintained, for cross-project ones)
 follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on records only a known dependency (never inferred). Filter to review in bulk what was created on your behalf
 EOF

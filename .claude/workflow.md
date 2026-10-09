@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -60,8 +60,12 @@ rule-naming override (`manifesto.md#workflow-authority`). A bare "do it" is not 
 * **Labels** — roles depend on the exact spellings. The label tools refuse a structural-family name; the
   rule that a new user label is created only after the user agreed to it is carried by `label_create`'s own
   description. What no tool holds:
-  * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`. A consumer MAY add its
+  * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`, `change`. A consumer MAY add its
     own, with the user's approval and a record in its own `project_params.md` — never silently (#status-lifecycle, #creating-work-items).
+    `change` is a Task that changes previously specified behaviour. With the `stack/docs` layer: a Task whose MR
+    edits or removes at least one existing fact (`req` or `info`); it is routed as a `feature`, and the full rules
+    are in `stack/docs/docs-facts.md`. Without the layer: the Architect's judgement, nothing enforced. In both
+    cases the Task records a compatibility decision (breaking or not, any deprecation) in its description, as prose.
   * `repo::<...>` — group-level, shared across the group's projects; deliberately not provisioned per
     project (would shadow the shared label), and never discoverable by counting a project's own label
     listing (it echoes every `repo::` in the group). Declared instead in the project's committed
@@ -487,7 +491,8 @@ off the MR's own `review::approved` label, never off the Task's status.
     the `kind::bug` oracle rule below (red test committed first), so the two channels read as one rule.
   * **A `kind::bug` Task's oracle is two-sided.** It names a **reproduction** (a command or a test) and
     the **failure signature** that reproduction produces on the unfixed code, in addition to the success
-    signature after the fix (#commit-discipline).
+    signature after the fix (#commit-discipline). Under a layer that keeps requirements as facts, the oracle also
+    names the existing fact the code violates; with no such fact the item is not a bug.
   * **Red before green, as recorded proof.** Where the bug is encodable as a test, the reproducing test is
     pushed in its own commit ahead of the fix, so a pipeline exists for that commit and is red for the
     stated reason; the fix commit follows. Where it is not encodable (a race, an environment-only

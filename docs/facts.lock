@@ -1,201 +1,5 @@
 {
   "facts": {
-    "CI-ASR-1": {
-      "depends": {},
-      "fingerprint": "06a997c0c16849da",
-      "kind": "req"
-    },
-    "CI-ASR-10": {
-      "depends": {},
-      "fingerprint": "07c099494393d8e0",
-      "kind": "info"
-    },
-    "CI-ASR-2": {
-      "depends": {},
-      "fingerprint": "42adc4d5c980b57e",
-      "kind": "req"
-    },
-    "CI-ASR-3": {
-      "depends": {},
-      "fingerprint": "e703ffcdb918a61a",
-      "kind": "req"
-    },
-    "CI-ASR-4": {
-      "depends": {},
-      "fingerprint": "b17a3985c70e5c03",
-      "kind": "req"
-    },
-    "CI-ASR-5": {
-      "depends": {},
-      "fingerprint": "7ee05f232d18aced",
-      "kind": "req"
-    },
-    "CI-ASR-6": {
-      "depends": {},
-      "fingerprint": "76b4a0abf7b86cc0",
-      "kind": "req"
-    },
-    "CI-ASR-7": {
-      "depends": {},
-      "fingerprint": "3d77021c0c6db6f3",
-      "kind": "req"
-    },
-    "CI-ASR-8": {
-      "depends": {},
-      "fingerprint": "6acaa6b5929a93c2",
-      "kind": "req"
-    },
-    "CI-ASR-9": {
-      "depends": {},
-      "fingerprint": "f6148a05750bc419",
-      "kind": "req"
-    },
-    "CI-BEH-1": {
-      "depends": {},
-      "fingerprint": "203a7f93659a990f",
-      "kind": "info"
-    },
-    "CI-BEH-10": {
-      "depends": {
-        "CI-BEH-7": "d0c8b45872625b9f"
-      },
-      "fingerprint": "036e38462ab23564",
-      "kind": "info"
-    },
-    "CI-BEH-11": {
-      "assets": {
-        "docs/assets/ci/behavioural-run-commands.txt": "0d657444633a9fc2"
-      },
-      "depends": {},
-      "fingerprint": "c5c6f5661cd3ec52",
-      "kind": "req"
-    },
-    "CI-BEH-12": {
-      "depends": {
-        "CI-BEH-11": "771d93ae83bfeacb"
-      },
-      "fingerprint": "ce7755c74a6b3c84",
-      "kind": "req"
-    },
-    "CI-BEH-13": {
-      "depends": {},
-      "fingerprint": "8d918fc0eba53e81",
-      "kind": "req"
-    },
-    "CI-BEH-14": {
-      "depends": {
-        "CI-BEH-13": "8d918fc0eba53e81"
-      },
-      "fingerprint": "c707ca90595dbd8a",
-      "kind": "info"
-    },
-    "CI-BEH-15": {
-      "depends": {},
-      "fingerprint": "6a2a16cb86b49915",
-      "kind": "req"
-    },
-    "CI-BEH-16": {
-      "depends": {},
-      "fingerprint": "af91d9761486a0dd",
-      "kind": "req"
-    },
-    "CI-BEH-17": {
-      "depends": {},
-      "fingerprint": "5112d9387428e1fa",
-      "kind": "req"
-    },
-    "CI-BEH-18": {
-      "depends": {},
-      "fingerprint": "957afce0f49cca1e",
-      "kind": "req"
-    },
-    "CI-BEH-19": {
-      "depends": {},
-      "fingerprint": "a96223a4c75d7a66",
-      "kind": "req"
-    },
-    "CI-BEH-2": {
-      "depends": {},
-      "fingerprint": "7e799b1a7ca2b3aa",
-      "kind": "req"
-    },
-    "CI-BEH-20": {
-      "depends": {
-        "CI-BEH-19": "a96223a4c75d7a66"
-      },
-      "fingerprint": "3d9e094d8c82c9c3",
-      "kind": "info"
-    },
-    "CI-BEH-21": {
-      "depends": {
-        "CI-BEH-2": "7e799b1a7ca2b3aa"
-      },
-      "fingerprint": "ec59e650d0e546d1",
-      "kind": "info"
-    },
-    "CI-BEH-22": {
-      "depends": {},
-      "fingerprint": "6866a7b2510d59f8",
-      "kind": "info"
-    },
-    "CI-BEH-23": {
-      "depends": {
-        "CI-BEH-18": "957afce0f49cca1e"
-      },
-      "fingerprint": "b8bd9eff964f0e33",
-      "kind": "req"
-    },
-    "CI-BEH-3": {
-      "depends": {
-        "CI-BEH-2": "7e799b1a7ca2b3aa"
-      },
-      "fingerprint": "f597d07c3a6db08a",
-      "kind": "req"
-    },
-    "CI-BEH-4": {
-      "depends": {},
-      "fingerprint": "3e516690207b0335",
-      "kind": "info"
-    },
-    "CI-BEH-5": {
-      "depends": {},
-      "fingerprint": "e3ebb532ae8e7686",
-      "kind": "info"
-    },
-    "CI-BEH-6": {
-      "depends": {},
-      "fingerprint": "37c57ffd741cd1c3",
-      "kind": "info"
-    },
-    "CI-BEH-7": {
-      "depends": {},
-      "fingerprint": "d0c8b45872625b9f",
-      "kind": "req"
-    },
-    "CI-BEH-8": {
-      "depends": {
-        "CI-BEH-7": "d0c8b45872625b9f"
-      },
-      "fingerprint": "aaa332c0561decc3",
-      "kind": "req"
-    },
-    "CI-BEH-9": {
-      "depends": {
-        "CI-BEH-8": "aaa332c0561decc3"
-      },
-      "fingerprint": "9dc926b6e0a6209f",
-      "kind": "req"
-    },
-    "CI-LIB-1": {
-      "depends": {},
-      "fingerprint": "3aa49e4cb91c22a3",
-      "kind": "req"
-    },
-    "CI-LIB-2": {
-      "depends": {},
-      "fingerprint": "dc1f47fd1f28a014",
-      "kind": "req"
-    },
     "CI-REG-1": {
       "depends": {},
       "fingerprint": "609cbc91c6e17d06",
@@ -269,109 +73,9 @@
       "fingerprint": "e8f10324f0f91f12",
       "kind": "req"
     },
-    "CI-SCN-1": {
-      "depends": {},
-      "fingerprint": "858a47acae30ecee",
-      "kind": "req"
-    },
-    "CI-SCN-10": {
-      "depends": {},
-      "fingerprint": "fc360fbf5c067032",
-      "kind": "req"
-    },
-    "CI-SCN-11": {
-      "depends": {},
-      "fingerprint": "2287f1d2c01d2412",
-      "kind": "req"
-    },
-    "CI-SCN-12": {
-      "depends": {},
-      "fingerprint": "a3a16c66b5401bd4",
-      "kind": "req"
-    },
-    "CI-SCN-13": {
-      "depends": {},
-      "fingerprint": "28073113e31573db",
-      "kind": "req"
-    },
-    "CI-SCN-14": {
-      "depends": {
-        "CI-SCN-13": "28073113e31573db"
-      },
-      "fingerprint": "7adcf46b437b2c56",
-      "kind": "req"
-    },
-    "CI-SCN-15": {
-      "depends": {},
-      "fingerprint": "a8f7be2b6cf25dd2",
-      "kind": "info"
-    },
-    "CI-SCN-16": {
-      "depends": {},
-      "fingerprint": "a4edfdee8580aef7",
-      "kind": "req"
-    },
-    "CI-SCN-17": {
-      "depends": {},
-      "fingerprint": "a569f543d157ea93",
-      "kind": "info"
-    },
-    "CI-SCN-2": {
-      "depends": {
-        "CI-SCN-1": "858a47acae30ecee"
-      },
-      "fingerprint": "049d473b7880416c",
-      "kind": "req"
-    },
-    "CI-SCN-3": {
-      "depends": {
-        "CI-SCN-2": "049d473b7880416c"
-      },
-      "fingerprint": "6c0fed388ad6579d",
-      "kind": "req"
-    },
-    "CI-SCN-4": {
-      "depends": {
-        "CI-SCN-2": "049d473b7880416c"
-      },
-      "fingerprint": "5370f5a92507d59d",
-      "kind": "req"
-    },
-    "CI-SCN-5": {
-      "depends": {
-        "CI-SCN-4": "5370f5a92507d59d"
-      },
-      "fingerprint": "178c18657e868edd",
-      "kind": "req"
-    },
-    "CI-SCN-6": {
-      "depends": {
-        "CI-SCN-5": "178c18657e868edd"
-      },
-      "fingerprint": "aa842e78c9c823e4",
-      "kind": "info"
-    },
-    "CI-SCN-7": {
-      "assets": {
-        "docs/assets/ci/behavioural-scenario-example.json": "51c40e7f6fce7972"
-      },
-      "depends": {},
-      "fingerprint": "69202d8df06b298a",
-      "kind": "req"
-    },
-    "CI-SCN-8": {
-      "depends": {},
-      "fingerprint": "e8935c514196f20d",
-      "kind": "info"
-    },
-    "CI-SCN-9": {
-      "depends": {},
-      "fingerprint": "2610922c47dda988",
-      "kind": "req"
-    },
     "MAP-LAY-1": {
       "depends": {},
-      "fingerprint": "4b984cc263590258",
+      "fingerprint": "c8f7f9f51e49efb2",
       "kind": "info"
     },
     "MAP-LAY-2": {
@@ -450,7 +154,7 @@
       "depends": {
         "SCR-1": "bcd114cef949600b"
       },
-      "fingerprint": "a304f33b7dbe8db4",
+      "fingerprint": "7dc221e60a6ee0d4",
       "kind": "info"
     },
     "MAP-LOC-7": {
@@ -1097,16 +801,6 @@
       "fingerprint": "6e4a9ec20f6e57a9",
       "kind": "req"
     },
-    "MCP-MR-25": {
-      "depends": {},
-      "fingerprint": "55cb8d74ef0ca468",
-      "kind": "req"
-    },
-    "MCP-MR-26": {
-      "depends": {},
-      "fingerprint": "00e037d21d520abc",
-      "kind": "req"
-    },
     "MCP-MR-27": {
       "depends": {
         "MCP-MR-15": "28905a03353657c8",
@@ -1305,8 +999,30 @@
     },
     "MCP-PLAN-10": {
       "depends": {},
-      "fingerprint": "3c93ca3ca5f3b834",
+      "fingerprint": "b55fe689e0e3b1cd",
       "kind": "info"
+    },
+    "MCP-PLAN-11": {
+      "depends": {
+        "MCP-PLAN-4": "93e406c4bb0dafa6"
+      },
+      "fingerprint": "c112a21f49733e12",
+      "kind": "req"
+    },
+    "MCP-PLAN-12": {
+      "depends": {
+        "MCP-PLAN-11": "c112a21f49733e12",
+        "MCP-PLAN-2": "ed151baa91238753"
+      },
+      "fingerprint": "41e990fa1bea6c28",
+      "kind": "req"
+    },
+    "MCP-PLAN-13": {
+      "depends": {
+        "MCP-PLAN-12": "41e990fa1bea6c28"
+      },
+      "fingerprint": "9f1de9d444e2839c",
+      "kind": "req"
     },
     "MCP-PLAN-2": {
       "depends": {},
@@ -1315,7 +1031,7 @@
     },
     "MCP-PLAN-3": {
       "depends": {},
-      "fingerprint": "f6b26b7a2e40d855",
+      "fingerprint": "3dae717458cfb64a",
       "kind": "info"
     },
     "MCP-PLAN-4": {
@@ -2083,7 +1799,7 @@
     },
     "PROC-ARCH-4": {
       "depends": {},
-      "fingerprint": "99192786aaa3d318",
+      "fingerprint": "8e17fc4841b4937a",
       "kind": "info"
     },
     "PROC-ARCH-5": {
@@ -3712,7 +3428,7 @@
     },
     "TOOL-MCPENF-5": {
       "depends": {},
-      "fingerprint": "e72af8740f3b5203",
+      "fingerprint": "fc66aa3dd9cecfbb",
       "kind": "info"
     },
     "TOOL-MCPENF-6": {
@@ -4421,11 +4137,6 @@
     "tests/assemble-cores.test.sh": {
       "VEN-CORE-3": "ac486d15b73fcec0"
     },
-    "tests/behavioural-runner.test.sh": {
-      "CI-BEH-5": "e3ebb532ae8e7686",
-      "CI-LIB-1": "3aa49e4cb91c22a3",
-      "CI-LIB-2": "dc1f47fd1f28a014"
-    },
     "tests/bootstrap-gitattributes-block.test.sh": {
       "VEN-WIRE-6": "8b83cb80550a072b",
       "VEN-WIRE-8": "8bb5fc4d467a61d3"
@@ -4623,44 +4334,6 @@
     "tests/instructions-drift.test.sh": {
       "VEN-SYNC-4": "791a077de343ee34"
     },
-    "tests/lib/behavioural-runner-cases.cjs": {
-      "CI-ASR-1": "06a997c0c16849da",
-      "CI-ASR-2": "42adc4d5c980b57e",
-      "CI-ASR-3": "e703ffcdb918a61a",
-      "CI-ASR-4": "b17a3985c70e5c03",
-      "CI-ASR-5": "7ee05f232d18aced",
-      "CI-ASR-6": "76b4a0abf7b86cc0",
-      "CI-ASR-7": "3d77021c0c6db6f3",
-      "CI-ASR-8": "6acaa6b5929a93c2",
-      "CI-ASR-9": "f6148a05750bc419",
-      "CI-BEH-11": "771d93ae83bfeacb",
-      "CI-BEH-12": "ce7755c74a6b3c84",
-      "CI-BEH-13": "8d918fc0eba53e81",
-      "CI-BEH-15": "6a2a16cb86b49915",
-      "CI-BEH-16": "af91d9761486a0dd",
-      "CI-BEH-17": "5112d9387428e1fa",
-      "CI-BEH-18": "957afce0f49cca1e",
-      "CI-BEH-19": "a96223a4c75d7a66",
-      "CI-BEH-2": "7e799b1a7ca2b3aa",
-      "CI-BEH-23": "b8bd9eff964f0e33",
-      "CI-BEH-3": "f597d07c3a6db08a",
-      "CI-BEH-7": "d0c8b45872625b9f",
-      "CI-BEH-8": "aaa332c0561decc3",
-      "CI-BEH-9": "9dc926b6e0a6209f",
-      "CI-SCN-1": "858a47acae30ecee",
-      "CI-SCN-10": "fc360fbf5c067032",
-      "CI-SCN-11": "2287f1d2c01d2412",
-      "CI-SCN-12": "a3a16c66b5401bd4",
-      "CI-SCN-13": "28073113e31573db",
-      "CI-SCN-14": "7adcf46b437b2c56",
-      "CI-SCN-16": "a4edfdee8580aef7",
-      "CI-SCN-2": "049d473b7880416c",
-      "CI-SCN-3": "6c0fed388ad6579d",
-      "CI-SCN-4": "5370f5a92507d59d",
-      "CI-SCN-5": "178c18657e868edd",
-      "CI-SCN-7": "b47e9e815d98d06f",
-      "CI-SCN-9": "2610922c47dda988"
-    },
     "tests/mcp-gitlab-admissibility.test.sh": {
       "MCPC-3": "05f82e0c82149932"
     },
@@ -4776,10 +4449,6 @@
     "tests/mcp-gitlab-maxpages-schema.test.sh": {
       "MCP-PAGE-4": "c49af5f078ae861c"
     },
-    "tests/mcp-gitlab-merge-test-count.test.sh": {
-      "MCP-MR-25": "55cb8d74ef0ca468",
-      "MCP-MR-26": "00e037d21d520abc"
-    },
     "tests/mcp-gitlab-merge.test.sh": {
       "MCP-MR-10": "e119106a76e322af",
       "MCP-MR-11": "f3b9a50c265ad3f8",
@@ -4881,6 +4550,12 @@
     },
     "tests/mcp-gitlab-release-get.test.sh": {
       "MCP-REL-7": "e139683d5b4876b6"
+    },
+    "tests/mcp-gitlab-release-plan-executed-tests.test.sh": {
+      "MCP-PLAN-11": "c112a21f49733e12",
+      "MCP-PLAN-12": "41e990fa1bea6c28",
+      "MCP-PLAN-13": "9f1de9d444e2839c",
+      "MCP-PLAN-3": "3dae717458cfb64a"
     },
     "tests/mcp-gitlab-release-plan.test.sh": {
       "MCP-PLAN-1": "164233ae3cf76664",

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-get.cjs — `work_item_get` (#252). Returns PARSED
  * structure, never a raw GitLab payload for a caller to parse by hand
@@ -37,7 +37,8 @@ module.exports = {
     'tolerant of the legacy item format, never fabricating a value where none exists (absent vs. an ' +
     'explicit "none" are distinct formats) — labels split by family (kind/status/repo/blocked/others), parent, ' +
     'milestone, children, and the current assignee ({username, id}, or explicit null when unassigned — GitLab ' +
-    'CE carries at most one, never a raw array) — never a raw markdown description or an unparsed label array.',
+    'CE carries at most one, never a raw array) — never a raw markdown description or an unparsed label array. A ' +
+    'Task returns "facts" (null absent, [] none).',
   inputSchema: {
     type: 'object',
     properties: { iid: { type: 'integer' } },

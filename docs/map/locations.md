@@ -41,13 +41,13 @@ The server's own modules sit directly in `tooling/mcp-gitlab/` (`server.cjs`, `s
 `tooling/hooks/<name>.cjs` is one hook or one shared hook library; hooks are wired by name into `.claude/settings.json` (VEN-WIRE-9, VEN-WIRE-10), the behaviour of each is a `TOOL-HOOKS-*` fact, and the libraries that have no registration of their own are listed in TOOL-HOOKS-17. The runtime contract common to all hooks is `TOOL-HOOKRT-*`.
 `tooling/<name>.sh` and `tooling/<name>.cjs` are the scripts a session, CI or the vendoring machinery runs; each states who may run it in a `Classified` header marker (TOOL-CTX-1, TOOL-CTX-4). Most have a `TLS-*` fact titled with the file name; provisioning scripts are `VEN-PROV-*`, the miners and journals `REP-TOKEN-*`.
 
-### MAP-LOC-6 — This repository's own CI checks, registries, budgets and the behavioural runner are found by name under scripts/
+### MAP-LOC-6 — This repository's own CI checks, registries and budgets are found by name under scripts/
 - **kind:** info
 - **depends:** SCR-1
 
 `scripts/check-<what>.cjs` or `.sh` is one CI check (`SCR-*`, with `PROC-AUTH-2`, `PROC-AUTH-6`, `PROC-PARAMS-2`, `MCP-COV-8` and `TOOL-SAPI-1` for the ones whose rule is a process or coverage rule); `scripts/cheap-gate.sh` runs a subset of the checks, and SCR-1 owns the list.
 `scripts/registry/<name>.json` is a declared-fact registry compared with the tree by one checker: `ci-job-facts.json` by `check-ci-params-drift.cjs` (CI-REG-1), `mcp-coverage-facts.json` by `check-mcp-coverage-matrix-drift.cjs` (MCP-COV-8), `script-api-facts.json` by `check-script-api-facts-drift.cjs` (TOOL-SAPI-1). `core-budgets.json` is SCR-2's data and `core-read-allowlist.json` SCR-5's.
-The behavioural runner is `scripts/behavioural/run.cjs`, `scripts/behavioural/lib/<module>.cjs` and one `scripts/behavioural/scenarios/<id>.json` per scenario (CI-BEH-4, CI-SCN-7). The release scripts are `publish-release.sh` and `install.sh.in` (SCR-11, SCR-12).
+The release scripts are `publish-release.sh` and `install.sh.in` (SCR-11, SCR-12).
 
 ### MAP-LOC-7 — Every file in adoption/ except README.md is named vX.Y.Z.md after a release tag
 - **kind:** req

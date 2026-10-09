@@ -141,7 +141,7 @@ the notification duty and the escalation rule are NOT overridden.
 
 This repository's release steps are **declared in configuration, not here**: the `releasePlan` block of
 `.claude/mcp-gitlab-config.json` records what it removes (the old steps 3 and 4: no version file, nothing to
-build), what it adds (the rule-hit report read, `assemble-cores`, the behavioural pre-release run, the
+build), what it adds (the rule-hit report read, `assemble-cores`, the
 `revendor-rehearsal` and local `contract-check` preconditions, the re-vendor after the tag) and the
 adoption-notes path and merge-gate settings it expects; the `release_plan` tool walks them
 (`core/workflow.md#release-and-versioning`). Only the reasons the configuration cannot carry stay here:

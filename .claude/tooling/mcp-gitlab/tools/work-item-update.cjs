@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -158,6 +158,8 @@ const wi = require('../work-items.cjs');
 const { structuralFamilyOf } = require('./lib/user-label-guard.cjs');
 const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
+const factsField = require('./lib/facts-field.cjs');
+const factsLayer = require('./lib/facts-layer.cjs');
 
 module.exports = {
   name: 'work_item_update',
@@ -177,13 +179,14 @@ module.exports = {
     'the effective dependsOn or linked by a relates_to link that would survive the call; the refusal names ' +
     'the fix. "estimateSeconds" (0 clears) is applied by a second, best-effort request after every other ' +
     'change: the result\'s "estimate" is {ok:true, seconds, human} or {ok:false, requestedSeconds, error}, and ' +
-    'a failure there never undoes the rest. Returns the work_item_get structure plus those additions.',
+    'a failure there never undoes the rest. "facts" (Tasks only) replaces the Facts field and is ' +
+    'checked against the fact corpus when the docs layer is on; omitted, the field is kept. Returns the work_item_get structure plus those additions.',
   inputSchema: {
     type: 'object',
     properties: {
       iid: { type: 'integer', description: 'The work item to update.' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug).' },
+      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
       dependsOn: {
         type: 'array',
         description: 'Required together with summary/summaryLanguage/english when a description update is given. Each entry: {"link": <iid or external ref>, "kind": "task"|"issue"|"external"}.',
@@ -205,6 +208,7 @@ module.exports = {
       english: { type: 'string' },
       parent: { type: ['integer', 'null'], description: 'Optional new parent Issue iid (Task only), or null to clear it.' },
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
+      facts: factsField.INPUT_SCHEMA,
       estimateSeconds: {
         type: 'integer',
         description:
@@ -243,6 +247,13 @@ module.exports = {
         `work_item_update does not accept ${disallowed.map((k) => `"${k}"`).join(', ')} — structurally owned, ` +
           'or (status) its own separate operation, out of this tool\'s scope',
       );
+    }
+
+    // The Facts field (MCP-WI-17): shape-checked up front; the Task-only rule and the corpus check need the item and
+    // the client, so they run inside the handler below, before any write.
+    if (a.facts !== undefined && a.facts !== null) {
+      const factsShape = factsField.validateFactsList(a.facts);
+      if (!factsShape.ok) return ctxLib.refusedResult(factsShape.reason, factsShape);
     }
 
     const descriptionPartsGiven = [a.summary, a.summaryLanguage, a.english, a.dependsOn].some(
@@ -337,6 +348,58 @@ module.exports = {
 
       if (itemType === 'Issue' && a.parent !== undefined && a.parent !== null) {
         return ctxLib.refusedResult('an Issue takes no parent');
+      }
+
+      // Facts field: Tasks only, then every ID against the default branch's corpus when the docs layer is active
+      // (MCP-WI-18) — at any status, so an edit after status::ready is validated too. A call that leaves the field
+      // untouched (facts omitted) is not validated and makes no corpus read.
+      const factsGiven = a.facts !== undefined && a.facts !== null;
+      if (factsGiven && itemType !== 'Task') {
+        return ctxLib.refusedResult('an Issue never carries a Facts field (rule facts-field): "facts" is accepted on a Task only', {
+          rule: factsField.RULE,
+        });
+      }
+      const factsWrite = await factsLayer.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.facts,
+        `work_item_update #${a.iid}`,
+      );
+      if (!factsWrite.ok) return ctxLib.refusedResult(factsWrite.reason, factsWrite);
+
+      // The description text to write. A rendered description (all four parts given) carries the Facts block over
+      // from the stored one unless `facts` is given, so a description update never silently drops the field; `facts`
+      // alone swaps just the block in the stored text.
+      const storedText = wi.parseWidgets(existing).description;
+      let descriptionText;
+      if (renderCheck) {
+        let carriedFacts;
+        if (factsGiven) {
+          carriedFacts = a.facts;
+        } else {
+          const stored = factsField.parseFacts(typeof storedText === 'string' ? storedText : '');
+          if (!stored.ok) {
+            return ctxLib.refusedResult(
+              `#${a.iid}'s stored Facts block is unreadable (${stored.reason}) — pass "facts" in this call to replace it rather than lose it silently`,
+              stored,
+            );
+          }
+          carriedFacts = stored.value === null ? undefined : stored.value;
+        }
+        const finalRender = policy.renderDescription({
+          summary: a.summary,
+          summaryLanguage: a.summaryLanguage,
+          english: a.english,
+          dependsOn: a.dependsOn,
+          facts: carriedFacts,
+        });
+        if (!finalRender.ok) return ctxLib.refusedResult(finalRender.reason, finalRender);
+        descriptionText = finalRender.text;
+      } else if (factsGiven) {
+        const swapped = factsField.withFacts(typeof storedText === 'string' ? storedText : '', a.facts);
+        if (!swapped.ok) return ctxLib.refusedResult(swapped.reason, swapped);
+        descriptionText = swapped.text;
       }
 
       let parentGid;
@@ -513,14 +576,14 @@ module.exports = {
       let primaryWriteApplied = false;
       if (
         a.title !== undefined ||
-        renderCheck ||
+        descriptionText !== undefined ||
         addLabels.length > 0 ||
         removeLabels.length > 0 ||
         a.milestoneId !== undefined
       ) {
         await wi.patchIssue(client, projectId, a.iid, {
           title: a.title,
-          description: renderCheck ? renderCheck.text : undefined,
+          description: descriptionText,
           addLabels,
           removeLabels,
           milestoneId: a.milestoneId,

@@ -127,18 +127,6 @@ The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task
 
 It is a Reviewer sign-off label added to the MR with `mr_label_verify`, never to the Task, and no tool removes it. A new push does not clear it, exactly as it does not clear `review::approved`; no leg compares it to the head commit. The label is part of the vocabulary `labels_ensure` creates, so it exists in every project that has the label vocabulary.
 
-### MCP-MR-25 — The executed-test-count leg refuses a head pipeline that ran fewer tests than the target branch, unless the MR description declares the removal
-- **kind:** req
-
-In `mr_merge` and in its dry run `mr_merge_checks`, the `test-count` leg compares `total.count` of the MR head pipeline's test report summary with that of the latest successful pipeline on the target branch, looked up with `ref=<target_branch>` and `status=success`. Fewer tests with no declaration is refused with rule `test-count` naming both counts, and the dry run reports it as fail. Equal or more passes and both counts are stated.
-A description line beginning `Tests-removed:` with a non-empty reason declares a deliberate removal: the leg passes and the dry run reports the `declaredReason`. The key is case-insensitive and a CRLF description works; an empty reason, a mid-line mention and a different key are not declarations.
-
-### MCP-MR-26 — A test count that cannot be measured never blocks a merge
-- **kind:** req
-
-The `test-count` leg is `not-applicable` with a `test count not measurable` reason, and the merge proceeds, when the MR side or the target side has no report (GitLab answers a count of 0, never an error, for a pipeline that uploaded none), when the `test_report_summary` request fails with 404, when the target branch has no successful pipeline, or when listing that branch's pipelines fails.
-In the dry run a head pipeline that is still running is also not measurable: its report is not final, so it is never compared.
-
 ### MCP-MR-27 — A bug MR whose diff contains any fact file is refused under `doc-first-bug-no-fact-file`
 - **kind:** req
 - **depends:** MCP-MR-15, MCP-MR-16

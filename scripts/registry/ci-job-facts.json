@@ -707,18 +707,6 @@
     "successSignature": "OK: all check-tests-wired.cjs table-driven cases passed (marker-present + marker-absent + marker-for-missing-file + unwired-and-stale-both + mixed-clean-tree + missing-markers-dir + empty-tree + non-test-suffixed-marker-entry-ignored)"
   },
   {
-    "job": "behavioural-runner-test",
-    "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [],
-    "rules": "mr",
-    "command": [
-      "sh tests/behavioural-runner.test.sh",
-      "node scripts/behavioural/run.cjs --validate"
-    ],
-    "successSignature": null
-  },
-  {
     "job": "check-contract-coverage",
     "stage": "verify",
     "image": "agent-core-ci:1",

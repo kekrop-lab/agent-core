@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 /*
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW
@@ -420,7 +420,7 @@ module.exports = {
         type: 'string',
         description: 'Full path of the target project, e.g. "kekrop-lab/dashboards/dashboard" — never a numeric id or a URL.',
       },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug).' },
+      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
       title: { type: 'string' },
       english: {
         type: 'string',

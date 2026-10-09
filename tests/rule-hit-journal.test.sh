@@ -304,7 +304,6 @@ function bashPayload(command, extra) {
   const TOKENISH = 'ghp-abcdef1234567890';
   const cases = [
     ['mr_merge', 'ERROR: mr_merge refused (approval): not approved\n{"rule":"approval"}', 'approval'],
-    ['mr_merge', '{"rule":"test-count","reason":"x"}', 'test-count'],
     ['item_close', 'task-report-invalid: Task #5 report bad', 'task-report-invalid'],
     ['mr_merge', '(closing-keyword) title carries Closes #1', 'closing-keyword'],
     // a name the registry does not declare for THIS tool is not journaled, whatever pattern found it

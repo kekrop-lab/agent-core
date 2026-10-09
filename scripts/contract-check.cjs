@@ -2319,16 +2319,16 @@ function violationsForRestPipelineJob(obj) {
 
 /**
  * REST GET /projects/:id/pipelines/:pipeline_id/test_report_summary — TASK
- * #662 (child of Issue #661), the executed-test-count merge-gate leg
- * (`tools/lib/merge-gate.cjs`'s `evaluateTestCountLeg()`, read by both
- * mr-merge.cjs and mr-merge-checks.cjs; the same leg's `GET .../pipelines`
- * target-branch lookup is the already-covered `rest-pipeline` LIST shape,
- * and it reads only `id` off it). The leg destructures ONE field,
+ * #662 (child of Issue #661), re-pointed by #822 (child of Issue #821) at
+ * the `executed-tests` release_plan step (`tools/lib/release-plan-checks.cjs`'s
+ * `testCount()`; the same step's `GET .../pipelines?ref=&status=success`
+ * baseline lookup is the already-covered `rest-pipeline` LIST shape, and it
+ * reads only `id` off it). The step destructures ONE field,
  * `total.count`, and its not-measurable decision hinges on GitLab's answer
  * for a pipeline that uploaded NO JUnit report being an HTTP 200 with an
  * all-zero `total` (count 0) and an empty `test_suites` — never a 404. A
  * fake that answered that case any other way would make every "no report"
- * test in tests/mcp-gitlab-merge-test-count.test.sh a lie, so the numeric
+ * case in tests/mcp-gitlab-release-plan-executed-tests.test.sh a lie, so the numeric
  * members of `total` and the `test_suites` array are checked, not just
  * `count`.
  */
@@ -3975,7 +3975,7 @@ const SELF_TEST_CASES = [
     expectClean: true,
   },
   {
-    // TASK #662 — the "report present" body tests/mcp-gitlab-merge-test-count.test.sh's own stub returns.
+    // TASK #662 — the "report present" body tests/mcp-gitlab-release-plan-executed-tests.test.sh's own stub returns.
     name: 'restTestReportSummary-good-with-report',
     fn: violationsForRestTestReportSummary,
     input: {
@@ -4829,19 +4829,19 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       },
     },
     {
-      // TASK #662 — the executed-test-count merge-gate leg's own read,
-      // `GET .../pipelines/:pipeline_id/test_report_summary`. Discovery is
+      // TASK #662, re-pointed by #822 — the release_plan executed-tests step's
+      // own read, `GET .../pipelines/:pipeline_id/test_report_summary`. Discovery is
       // the newest pipeline (never a hardcoded id), the same way
       // rest-pipeline-jobs above discovers its own. This project's own
       // pipelines emit no JUnit report, so the body checked live is
       // normally the "no report" one (HTTP 200, all-zero total) — exactly
-      // the answer the leg's "not measurable" decision rests on; a 404
-      // here would be a violation, since the leg and its fake both
+      // the answer the step's "not measurable" decision rests on; a 404
+      // here would be a violation, since the step and its fake both
       // document 200 for that case.
       name: 'rest-test-report-summary',
       standsFor:
-        'tests/mcp-gitlab-merge-test-count.test.sh (its own `GET .../pipelines/:pipeline_id/test_report_summary` ' +
-        'stub, read by tools/lib/merge-gate.cjs\'s evaluateTestCountLeg(): `total.count`).',
+        'tests/mcp-gitlab-release-plan-executed-tests.test.sh (its own `GET .../pipelines/:pipeline_id/test_report_summary` ' +
+        'stub, read by tools/lib/release-plan-checks.cjs\'s executed-tests step: `total.count`).',
       run: async (host, token, project) => {
         const pipelines = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines?per_page=1`);
         if (!Array.isArray(pipelines) || pipelines.length === 0) {
@@ -5249,13 +5249,15 @@ const NOT_COVERED = [
       'own barrier-leg mutations, stay a mutation squarely inside this file\'s own "no mutation, ever" boundary)',
   },
   {
-    file: 'tests/mcp-gitlab-merge-test-count.test.sh',
+    file: 'tests/mcp-gitlab-release-plan-executed-tests.test.sh',
     endpoints:
       'GET .../pipelines/:pipeline_id/test_report_summary — CHECKED live by the rest-test-report-summary ' +
-      'contract point above (TASK #662), not excluded; GET .../pipelines?ref=&status=success&per_page=1 — the ' +
-      'target-branch baseline lookup, reading only `id` off the entry, the already-checked rest-pipeline LIST ' +
-      'shape; the stub also answers the same MR GET/PUT/merge, discussions and commits shapes ' +
-      'tests/mcp-gitlab-merge.test.sh above already accounts for.',
+      'contract point above (TASK #662, re-pointed by #822), not excluded; GET .../pipelines?ref=&status=success — ' +
+      'the previous release branch\'s baseline lookup (listed by ref although the branch is normally deleted: ' +
+      'verified live in #822), reading only `id` off the entry, the already-checked rest-pipeline LIST shape; ' +
+      'GET .../repository/tags?search=^v — the tag list the previous release is picked from by semver, read for ' +
+      '`name` only; the stub also answers the branches, tag, merge-request and pipeline shapes ' +
+      'tests/mcp-gitlab-release-plan.test.sh above already accounts for.',
   },
   {
     file: 'tests/mcp-gitlab-misc.test.sh',

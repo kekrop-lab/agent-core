@@ -25,7 +25,7 @@
     "_comment": "This repository's release steps, applied on top of the built-in plan the release_plan tool walks (tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs documents every key). Steps 3-4 of the old checklist do not apply: the annotated tag IS the release and nothing is built. Tag and Release are always created together by the built-in tag-and-release step (scripts/publish-release.sh reads the private Release on the tag pipeline, so the Release must exist by then). expectedSettings is transcribed from project_params.md section 5.",
     "notApplicable": {
       "version-file": "no single-source version file: the annotated git tag on the default branch IS the release",
-      "release-verification": "nothing to build; this repository's own verification is the steps declared below (assemble-cores, behavioural run, local contract-check)"
+      "release-verification": "nothing to build; this repository's own verification is the steps declared below (assemble-cores, local contract-check)"
     },
     "adoptionNotesPath": "adoption/{tag}.md",
     "expectedSettings": {
@@ -47,12 +47,6 @@
         "after": "release-verification",
         "title": "Assembled role cores match a fresh assembly on {branch}",
         "instruction": "On {branch} run `node scripts/assemble-cores.cjs --check`. If it fails, run `node scripts/assemble-cores.cjs`, commit the result on the release branch and re-run the check green. The assemble-cores CI job enforces the same check on every MR pipeline, so a stale core is normally caught long before the cut; this is the explicit release gate."
-      },
-      {
-        "id": "behavioural-pre-release",
-        "after": "assemble-cores",
-        "title": "Behavioural scenarios run against the assembled cores",
-        "instruction": "Run `node scripts/behavioural/run.cjs` on {branch} (CI-BEH-21, CI-BEH-2). It spends real money, so it is a manual pre-release step, never a pipeline job. Every scenario must PASS at its declared threshold; a FAIL is a finding to triage like the expensive tier's (fix now / accept for now / defer), a rule the instructions do not make a role obey."
       },
       {
         "id": "revendor-rehearsal",

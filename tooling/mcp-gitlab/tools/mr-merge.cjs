@@ -109,7 +109,7 @@
  * whole call, naming exactly that leg (`rule`) and the reason — nothing is
  * un-drafted and nothing is merged unless every applicable leg already
  * passed. Legs are evaluated in a fixed order (state, pipeline exists,
- * branch-currency (#693), barrier, pipeline status, test count, approval,
+ * branch-currency (#693), barrier, pipeline status, approval,
  * not-applicable-diff, unresolved threads, closing keywords, sha) and the
  * first failure refuses immediately; this is "each leg checked in isolation"
  * from this Task's own Oracle line, not "every leg batch-reported at once".
@@ -259,10 +259,7 @@ module.exports = {
     '(source branch chore/agent-core-vX.Y.Z) skips the review and qa legs. ' +
     'When the project declares barrier jobs, each is checked individually in the head pipeline: an unplayed one ' +
     'is played and the call refuses ("barrier-started") until you call again after it finishes; a failed one ' +
-    'posts an MR thread naming it. ' +
-    'Executed test count: once the pipeline is green, a head pipeline that ran fewer tests than the target ' +
-    'branch\'s latest successful pipeline refuses on rule "test-count" unless the MR description carries a line ' +
-    '"Tests-removed: <reason>"; a side with no JUnit report is "not measurable" and blocks nothing.',
+    'posts an MR thread naming it.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -383,16 +380,6 @@ module.exports = {
         deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
       });
       if (!pipelineStatusResult.ok) return refusalFromLeg(pipelineStatusResult);
-
-      // ---- leg: executed test count vs. the target branch (#662) ----------
-      // Runs only now, once the head pipeline is terminal-green: a report is
-      // final only then. The status passed is the one the wait above just
-      // observed, never the stale value from the first MR read. Not
-      // measurable (no JUnit report on either side) never blocks.
-      const testCountResult = await mergeGate.evaluateTestCountLeg({
-        client, projectId, mr, pipeline: { id: pipeline.id, status: pipelineStatusResult.status }, mrIid: a.mrIid,
-      });
-      if (!testCountResult.ok) return refusalFromLeg(testCountResult);
 
       // ---- leg: approval label(s) ----------------------------------------
       // Skipped entirely for a re-vendor MR (source branch matching

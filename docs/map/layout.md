@@ -2,7 +2,7 @@
 - **kind:** info
 
 Ships (vendored by `bootstrap.sh`, VEN-BOOT-1): `core/` (the portable behavioural contract: role contracts, agent definitions, commands, templates, manifesto, workflow), `tooling/` (the executable layer: hooks, MCP server, scripts, sync commands) and `stack/<name>/` (opt-in layers: `java`, `docs`, `modules`). Where each kind of entity lives inside them: MAP-LOC-1 to MAP-LOC-10; what each stack layer holds: MAP-STK-1 to MAP-STK-7.
-Stays here: `scripts/` (this repository's own CI checks, registries, release publishing and the behavioural runner; never vendored, CI-BEH-5) and `adoption/` (per-release notes read from the tag's tree, never vendored, VEN-SEAM-12).
+Stays here: `scripts/` (this repository's own CI checks, registries and release publishing; never vendored) and `adoption/` (per-release notes read from the tag's tree, never vendored, VEN-SEAM-12).
 Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the shell test suite, `tests/<name>.test.sh` with helpers in `tests/lib/`, proven wired by SCR-8) and `.claude/` (this repository's own vendored copy plus its project-owned files, a consumer of itself).
 
 ### MAP-LAY-2 — The root documents are README.md for adopters, CLAUDE.md as the session entry point and LICENSE as the terms

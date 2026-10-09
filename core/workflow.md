@@ -224,11 +224,9 @@ off the MR's own `review::approved` label, never off the Task's status.
 * **Proof of work.** The portable minimum a role reports at handoff (gate result line, MR iid, pipeline
   id and status — `handoff_signal`'s description carries it) is extended by anything a project demands
   (an artifact version, a coverage line), recorded in `project_params.md`.
-  Where the project's pipeline emits a JUnit test report, the executed test count is part of that
-  proof: a green pipeline shows the tests that ran passed, not that the tests which should have run
-  did. A drop against the target branch needs a declared reason in the MR description; `mr_merge` and
-  `mr_merge_checks` carry the leg (its tool description names the declaration), and where no report
-  exists it reports "not measurable" and never blocks.
+  Where the project's pipeline emits a JUnit test report, the executed test count is compared once per
+  release, at the release checkpoint, by `release_plan`: a green pipeline shows the tests that ran
+  passed, not that the tests which should have run did. There is no per-MR leg and no declaration.
 * **No standing gate is not the same as no proof of work.** Where a project has no standing cheap leg
   for the content a Task touches, the obligation moves to the **Task description**, which must name its
   own oracle in its completion-condition section — the command to run, the host to check, the file to

@@ -286,7 +286,7 @@ async function main() {
   let p1 = await plan();
   assertEq('c1-order', p1.steps.map((s) => s.id), [
     'milestone-work-complete', 'findings-read', 'rule-hit-report', 'cut-branch', 'docs-actualized', 'merge-gate-settings',
-    'version-file', 'release-verification', 'assemble-cores', 'behavioural-pre-release', 'expensive-tier', 'adoption-notes',
+    'version-file', 'release-verification', 'assemble-cores', 'expensive-tier', 'executed-tests', 'adoption-notes',
     'release-mr-merged', 'revendor-rehearsal', 'local-contract-check', 'milestone-reconciled', 'release-notes',
     'tag-and-release', 'publish', 'revendor',
   ]);
@@ -300,14 +300,14 @@ async function main() {
   assertEq('c1-next-id', p1.next.id, 'milestone-work-complete');
   assertTrue('c1-next-action', p1.nextAction.indexOf('Step 1 "milestone-work-complete":') === 0 && /v2\.11\.0/.test(p1.nextAction), p1.nextAction);
   assertTrue('c1-instruction-only-on-next', p1.steps.every((s) => s.instruction === undefined), 'a step carried its instruction without "explain"');
-  assertEq('c1-summary', p1.summary, { done: 1, pending: 9, manual: 8, 'not-applicable': 2 });
+  assertEq('c1-summary', p1.summary, { done: 1, pending: 10, manual: 7, 'not-applicable': 2 });
   assertTrue('c1-get-only', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent: ' + JSON.stringify(requestLog.filter((r) => r.method !== 'GET')));
 
   // =====================================================================
   // Case 2: milestone clean — manual steps and `confirmed`.
   // =====================================================================
   // Every manual step of this repository's plan, for "confirm everything except the step under test".
-  const MAN = ['findings-read', 'rule-hit-report', 'docs-actualized', 'assemble-cores', 'behavioural-pre-release', 'adoption-notes', 'local-contract-check', 'release-notes'];
+  const MAN = ['findings-read', 'rule-hit-report', 'docs-actualized', 'assemble-cores', 'adoption-notes', 'local-contract-check', 'release-notes'];
   const but = (...ids) => MAN.filter((x) => !ids.includes(x));
   world.milestoneItems['187'] = [issue(701, 'closed'), issue(702, 'closed')];
   let p2 = await plan();
@@ -393,7 +393,7 @@ async function main() {
   assertEq('c4-cut-branch-after-merge', stateOf(p4b, 'cut-branch'), 'done');
   assertEq('c4-expensive-after-merge', stateOf(p4b, 'expensive-tier'), 'done');
   // A merged release MR proves nothing about the manual steps before it.
-  for (const id of ['findings-read', 'assemble-cores', 'behavioural-pre-release', 'local-contract-check', 'release-notes']) {
+  for (const id of ['findings-read', 'assemble-cores', 'local-contract-check', 'release-notes']) {
     assertEq('c4-manual-stays-manual-' + id, stateOf(p4b, id), 'manual');
   }
   assertEq('c4-rehearsal-job-from-mr-pipeline', stateOf(p4b, 'revendor-rehearsal'), 'done');
@@ -476,7 +476,7 @@ async function main() {
   let p6 = await plan({ releasePlan: variant });
   assertEq('c6-order', p6.steps.map((s) => s.id), [
     'milestone-work-complete', 'findings-read', 'cut-branch', 'smoke', 'docs-actualized', 'merge-gate-settings', 'version-file',
-    'release-verification', 'expensive-tier', 'adoption-notes', 'release-mr-merged', 'release-notes', 'milestone-reconciled',
+    'release-verification', 'expensive-tier', 'executed-tests', 'adoption-notes', 'release-mr-merged', 'release-notes', 'milestone-reconciled',
     'sign-off', 'tag-and-release', 'publish', 'announce',
   ]);
   assertEq('c6-publish-na', stateOf(p6, 'publish'), 'not-applicable');

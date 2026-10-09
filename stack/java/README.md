@@ -149,9 +149,8 @@ therefore publishes nothing when the job fails, exactly when the Tests tab is mo
 uploads the JUnit report regardless of job status. `expire_in:` is a sibling key in the same `artifacts:`
 mapping and merges in the same way — you can set your own retention window.
 
-Enabling this `reports: junit:` hook also switches on the executed-test-count leg of `mr_merge` /
-`mr_merge_checks`: an MR whose pipeline runs fewer tests than the target branch's is refused unless its
-description declares the removal (`Tests-removed: <reason>`).
+This `reports: junit:` hook feeds the Tests tab and the `executed-tests` step of `release_plan`, which
+compares the executed test count of the release branch pipeline with the previous release's.
 
 **The hook's name is part of this layer's contract.** `java-verify.yml`'s own extends: list names it
 literally, `.java-verify-project`; renaming it in a future edit here detaches every consumer that has

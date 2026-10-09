@@ -336,7 +336,7 @@ the rules-not-rationale split: PROC-AUTH-1).
   actively-maintained source, not a copy (Task #119, #155).
 * Release-verification recipe at the target version: **none as a standing recipe — nothing to build.** This
   repository's own release gates (`assemble-cores`: the assembled role cores must match a fresh assembly of
-  `core/skills/<role>/SKILL.md` plus `scripts/agent-heads/`; the behavioural pre-release run; the
+  `core/skills/<role>/SKILL.md` plus `scripts/agent-heads/`; the
   `revendor-rehearsal` and local `contract-check` preconditions) are steps of the `releasePlan` block of
   `.claude/mcp-gitlab-config.json`, with their commands and reasons there — the `release_plan` tool names
   each when it is next (`workflow_overrides.md#release-override` keeps the why).

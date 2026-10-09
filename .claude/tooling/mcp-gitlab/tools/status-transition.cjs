@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 /*
  * tools/status-transition.cjs — `status_transition` (#253, one of the
  * "three owned operations" alongside item_block/item_unblock and
@@ -132,6 +132,14 @@
  * gated. The decision lives in `tools/lib/admissibility.cjs` (its header
  * says why), runs before the round-declaration gate, and is its own step.
  *
+ * FACTS-FIELD ADMISSION INTO status::ready (#817): with the docs layer active at the default branch, a kind::bug or
+ * kind::change Task is refused its move into `status::ready` while its Facts field is absent, explicitly empty, or
+ * names an ID missing from the fact corpus there; the refusal names the rule `facts-field` and which case applies.
+ * kind::feature / kind::chore are not required to carry the field, and only this one entry is gated (later edits of
+ * the field are validated by work_item_update). The decision and the layer reads live in `tools/lib/facts-layer.cjs`
+ * (a read that fails other than with a 404 fails closed); it runs before the round-declaration gate so a refusal
+ * writes nothing.
+ *
  * REWORK CAP (#703): a declared `dispatch` that is a counted rework round is refused once the loop holds the
  * project's cap of rounds, naming the count, the cap and the park step; `overrideCap` is the explicit, recorded
  * way past it after the user answered. The step lives in `tools/lib/rework-cap.cjs` (its header owns the loop
@@ -158,6 +166,7 @@ const assigneeLib = require('./lib/assignee.cjs');
 const admissibility = require('./lib/admissibility.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
 const modelPin = require('./lib/model-pin.cjs');
+const factsLayer = require('./lib/facts-layer.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
 const HANDOFF_QUESTION = 'handoff::question';
@@ -167,19 +176,20 @@ module.exports = {
   description:
     "Advances a Task's status:: or an Issue's issue:: label along that type's graph, validated against the " +
     'item\'s ACTUAL current label (there is no "from" argument), as ONE request that adds the new label and ' +
-    'removes the old one. A refusal names the current state, the requested one and what is reachable from ' +
-    'here. Call with iid and "to"; it never closes an item (closing is item_close). Resuming a Task out of ' +
-    'status::awaiting-answer needs "parkedFrom" (the status it was parked from). Every Task move also removes ' +
-    'handoff::question (and handoff::answered when resuming from the park) in the same request, whether or not ' +
-    'it was present. An Issue leaving its entry state is refused while the project communication_language is ' +
+    'removes the old one. A refusal names the current and requested state and what is reachable. Call with ' +
+    'iid and "to"; it never closes an item (closing is item_close). Resuming a Task out of ' +
+    'status::awaiting-answer needs "parkedFrom" (the status parked from). Every Task move also removes ' +
+    'handoff::question (handoff::answered too when resuming from the park) in the same request. An Issue leaving its entry state is refused while the project communication_language is ' +
     'non-English and its description has no language summary block: add one with work_item_update first. ' +
-    'Entering a dispatchable status:: requires exactly one of "dispatch" (who is being dispatched) or "notDispatching" (why nobody is), and the Task must already carry an ' +
+    'Entering a dispatchable status:: requires exactly one of "dispatch" or "notDispatching" (why nobody is), and the Task must already carry an ' +
     'open report (the refusal names report_open). The assignee is derived from that declaration; there is no assignee argument, and the result names it as ' +
     '{outcome, role, username, id} with outcome "set", "untouched" or "role-not-configured". Opening a round ' +
     'also resolves entries that have since become measurable ("tokenSplitResolvedSeqs"). ' +
     'A Task\'s FIRST start (leaving status::planning or status::ready into a dispatchable status::) is refused ' +
-    'while the Task carries "blocked", while a bare-iid dependency in its depends-on is still open (each is ' +
-    'named), or when its depends-on is unreadable or absent; an opaque reference is judged by the label alone. ' +
+    'while the Task carries "blocked", while a bare-iid dependency in its depends-on is still open, or when ' +
+    'its depends-on is unreadable or absent; an opaque reference is judged by the label alone. ' +
+    'Into status::ready a kind::bug or kind::change Task needs a valid Facts field where the docs layer is on ' +
+    '(rule facts-field). ' +
     'A rework "dispatch" beyond the project\'s rework cap (config key reworkCap, default 3, counted per loop ' +
     'and implementer role) is refused naming loop, role, count, cap and park step; "overrideCap" names the ' +
     'user\'s park answer comment and is the recorded way past it; "dispatch.mergeOnly" marks a round that only ' +
@@ -266,6 +276,20 @@ module.exports = {
       if (admissibility.appliesTo({ itemType, from: currentStatus, to: a.to })) {
         const admissible = await admissibility.check(client, projectId, a.iid, node);
         if (!admissible.ok) return ctxLib.refusedResult(admissible.reason, admissible);
+      }
+
+      // ---- Facts-field admission into status::ready (#817 — see file header). Before the round gate, like the
+      // admissibility step above, so a refused move never reaches a report write.
+      if (itemType === 'task' && a.to === 'status::ready') {
+        const shaped = wi.shapeWorkItem(node);
+        const admission = await factsLayer.checkAdmission(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+          iid: a.iid,
+          to: a.to,
+          kindLabel: shaped.labels.kind,
+          facts: shaped.facts,
+          factsError: shaped.factsError,
+        });
+        if (!admission.ok) return ctxLib.refusedResult(admission.reason, admission);
       }
 
       // ---- Round-declaration gate into a dispatchable stage (#558 — see

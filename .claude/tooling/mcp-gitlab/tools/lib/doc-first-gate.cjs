@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.11.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.12.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -23,7 +23,11 @@
  *   doc-first-author          check 3 — fact-file commits authored by the Tech-Writer
  *   doc-first-req-coverage    check 4 — added/changed req facts have a test reference
  *   doc-first-bug-evidence    check 5 — bug: a new test reference to an existing fact
+ *   doc-first-bug-no-fact-file check 11 (Task #818) — bug: no fact file in the MR diff
+ *   doc-first-existing-facts-kept check 9 — feature, chore: no existing fact edited or removed
+ *   doc-first-change-facts    check 10 — change: at least one existing fact edited or removed, all listed in the Task's Facts field
  *   chore-no-behaviour-change (Task #801) — chore: the Reviewer's no-behaviour-change verdict label
+ *   bug-confirmed             check 8 (Task #818) — bug: the Reviewer's bug verdict label
  *   doc-first-inputs          not a contract check: an input could not be read/parsed
  *
  * TECH-WRITER IDENTITY. The commit email is read from the project config's
@@ -61,11 +65,15 @@ const path = require('path');
 const ctxLib = require('../../context.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 const policy = require('../../policy.cjs');
+// Pure (no require of its own): the one parser of the Task's Facts field, shared with the admission check.
+const { parseFacts } = require('./facts-field.cjs');
 
 const DOCS_FACTS_CONFIG_PATH = '.claude/docs-facts.json';
 const TECH_WRITER_ROLE = 'tech-writer';
 // Reviewer sign-off label a chore MR needs under the layer (MCP-MR-22); lives on the MR like review::approved.
 const CHORE_VERDICT_LABEL = policy.REVIEW_NO_BEHAVIOUR_CHANGE_LABEL;
+// Reviewer sign-off label a bug MR needs under the layer (MCP-MR-29); same lifetime and exemptions as the chore one.
+const BUG_VERDICT_LABEL = policy.REVIEW_BUG_CONFIRMED_LABEL;
 
 const RULE = {
   branch: 'doc-first-branch',
@@ -74,19 +82,27 @@ const RULE = {
   author: 'doc-first-author',
   reqCoverage: 'doc-first-req-coverage',
   bugEvidence: 'doc-first-bug-evidence',
+  bugNoFactFile: 'doc-first-bug-no-fact-file',
+  existingFactsKept: 'doc-first-existing-facts-kept',
+  changeFacts: 'doc-first-change-facts',
   choreVerdict: 'chore-no-behaviour-change',
+  bugVerdict: 'bug-confirmed',
   inputs: 'doc-first-inputs',
 };
 
 // Which checks (by rule) apply to which resolved mode — §15.5 check 6.
 const APPLICABLE = {
-  feature: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage],
-  bug: [RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence],
-  chore: [RULE.author, RULE.reqCoverage],
+  feature: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.existingFactsKept],
+  change: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.changeFacts],
+  bug: [RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence, RULE.bugNoFactFile],
+  chore: [RULE.author, RULE.reqCoverage, RULE.existingFactsKept],
   declared: [RULE.author],
 };
 
-const LEG_ORDER = [RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence, RULE.choreVerdict];
+const LEG_ORDER = [
+  RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence,
+  RULE.bugNoFactFile, RULE.existingFactsKept, RULE.changeFacts, RULE.choreVerdict, RULE.bugVerdict,
+];
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -306,7 +322,22 @@ async function readTaskKind({ client, projectId, branch }) {
   if (!valid.ok) {
     return { reason: `Task #${iid}'s label "${kinds[0]}" is not one of the portable kinds (${policy.KIND_VALUES.join('/')})` };
   }
-  return { kind: value, iid };
+  // The description rides along: the Facts field (MCP-MR-35) is read from this same response, so it is as fresh as the kind.
+  const description = res.json && typeof res.json.description === 'string' ? res.json.description : '';
+  return { kind: value, iid, description };
+}
+
+/** Edited and removed facts between two parsed locks (MCP-MR-32): measured over the locks, never the diff text, either fact kind. */
+function factChanges(baseLock, headLock) {
+  const edited = [];
+  const removed = [];
+  for (const id of Object.keys(baseLock.facts)) {
+    const b = baseLock.facts[id];
+    const h = headLock.facts[id];
+    if (!h) removed.push(id);
+    else if (b.fingerprint !== h.fingerprint || b.kind !== h.kind || !sameAssets(assetsOf(b), assetsOf(h))) edited.push(id);
+  }
+  return { edited: edited.sort(), removed: removed.sort() };
 }
 
 function listText(items, max) {
@@ -367,6 +398,8 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
 
   let mode;
   let branchOk;
+  let taskDescription = '';
+  let taskIid = null;
   if (branchCheck.matched === 'task-branch') {
     const k = await readTaskKind({ client, projectId, branch });
     if (!k.kind) {
@@ -376,13 +409,15 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
         result: fail(
           RULE.branch,
           `MR !${mrIid}'s Task kind cannot be resolved (check 6): ${k.reason}. Fix: give the Task exactly one kind:: ` +
-            'label (feature, bug or chore); the gate never guesses a kind.',
+            'label (feature, bug, chore or change); the gate never guesses a kind.',
           { branch },
         ),
       };
       return legs;
     }
     mode = k.kind;
+    taskDescription = k.description;
+    taskIid = k.iid;
     branchOk = ok(RULE.branch, { branch, mode, taskIid: k.iid });
   } else {
     mode = 'declared';
@@ -392,6 +427,17 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
   const active = new Set(APPLICABLE[mode]);
   const skip = (rule) => notApplicable(rule, `does not apply to ${mode === 'declared' ? `a declared non-task branch (${branchCheck.matched})` : `a kind::${mode} Task`} (§15.5 check 6)`);
 
+  // The Task's Facts field, as it is now (MCP-MR-35): read by the bug-evidence and change-facts legs only. An absent
+  // block is an empty list; a malformed one cannot be trusted either way, so the leg set fails closed.
+  let taskFacts = [];
+  if (mode === 'bug' || mode === 'change') {
+    const parsed = parseFacts(taskDescription);
+    if (!parsed.ok) {
+      return inputsFailure(`MR !${mrIid}: the Facts field of Task #${taskIid} is malformed, so the kind::${mode} legs cannot read it: ${parsed.reason}`);
+    }
+    taskFacts = parsed.value === null ? [] : parsed.value;
+  }
+
   // ---- gather inputs -------------------------------------------------------
   let commits;
   let diffPaths = null;
@@ -399,7 +445,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
   let baseLock = null;
   try {
     commits = await readMrCommits({ client, projectId, mrIid });
-    const needsDiff = active.has(RULE.codeNeedsDocs) || active.has(RULE.factsFirst);
+    const needsDiff = active.has(RULE.codeNeedsDocs) || active.has(RULE.factsFirst) || active.has(RULE.bugNoFactFile);
     if (needsDiff) diffPaths = await readMrDiffPaths({ client, projectId, mr, mrIid });
     // Read in every mode: the asset paths in either lock decide what is a fact file (checks 1-3). Only
     // checks 4/5 need the head lock to exist.
@@ -433,7 +479,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
         code.length > 0 && facts.length === 0
           ? fail(
               RULE.codeNeedsDocs,
-              `MR !${mrIid} (feature): code changed without docs (check 1): ${listText(code)} changed and no fact file did. ` +
+              `MR !${mrIid} (${mode}): code changed without docs (check 1): ${listText(code)} changed and no fact file did. ` +
                 'Fix: hand the requirement to the Tech-Writer, who adds or changes the facts in this same branch before the code.',
               { codePaths: code },
             )
@@ -545,12 +591,26 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
         if (!inBase && Object.prototype.hasOwnProperty.call(headLock.facts, id)) added.push(`${file}:${id}`);
       }
     }
+    // MCP-MR-28: each new reference must name a fact the Task lists; an absent or empty field lists nothing.
+    // Pairs are "file:ID"; a fact ID never holds a colon-free ambiguity here because the ID is the last segment.
+    const listed = new Set(taskFacts);
+    const idOf = (pair) => pair.slice(pair.lastIndexOf(':') + 1);
+    const unlisted = added.filter((pair) => !listed.has(idOf(pair)));
     results.push({
       leg: RULE.bugEvidence,
       result:
-        added.length > 0
-          ? ok(RULE.bugEvidence, { newTestReferences: added })
-          : fail(
+        added.length > 0 && unlisted.length > 0
+          ? fail(
+              RULE.bugEvidence,
+              `MR !${mrIid} (bug): new test reference(s) name a fact the Task's Facts field does not list (check 5): ` +
+                `${unlisted.map((pair) => `${pair.slice(0, pair.lastIndexOf(':'))} names ${idOf(pair)}`).join('; ')}; the field lists ` +
+                `${taskFacts.length === 0 ? 'no fact' : listText(taskFacts)}. Fix: reference only the violated facts the Task names, ` +
+                'or correct the Task\'s Facts field (it is read at merge time).',
+              { unlistedReferences: unlisted, taskFacts },
+            )
+          : added.length > 0
+            ? ok(RULE.bugEvidence, { newTestReferences: added })
+            : fail(
               RULE.bugEvidence,
               `MR !${mrIid} (bug) adds no test reference to an existing fact (check 5): the head lock has no (test file, fact ID) pair ` +
                 'absent from the base lock whose ID names a fact at head. Fix: add a test that references the fact the bug violates ' +
@@ -560,38 +620,110 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
     });
   }
 
-  // ---- chore verdict (Task #801, MCP-MR-22/23): only a kind::chore task branch needs the label.
-  // The kind was already resolved above (an unresolvable kind refused there), so no second refusal here.
-  if (mode !== 'chore') {
-    results.push({
-      leg: RULE.choreVerdict,
-      result: notApplicable(RULE.choreVerdict, `does not apply to ${mode === 'declared' ? `a declared non-task branch (${branchCheck.matched})` : `a kind::${mode} Task`}`),
-    });
-  } else if (
-    Array.isArray(mr.labels) &&
-    mr.labels.includes(policy.REVIEW_NOT_APPLICABLE_LABEL) &&
-    !mr.labels.includes(policy.APPROVAL_LABEL_BY_ROLE.reviewer)
-  ) {
-    // Review is waived (the approval leg is satisfied by review::not-applicable alone): no Reviewer is dispatched, so
-    // nobody could set the verdict. The not-applicable-diff leg already proves the diff carries no executable logic.
-    results.push({
-      leg: RULE.choreVerdict,
-      result: notApplicable(RULE.choreVerdict, `review is waived by ${policy.REVIEW_NOT_APPLICABLE_LABEL}; the not-applicable-diff leg checks the diff`),
-    });
+  // ---- check 11: a bug touches no fact file (MCP-MR-27). Author is irrelevant: a Tech-Writer commit does not satisfy it.
+  if (!active.has(RULE.bugNoFactFile)) {
+    results.push({ leg: RULE.bugNoFactFile, result: skip(RULE.bugNoFactFile) });
   } else {
-    const labels = Array.isArray(mr.labels) ? mr.labels : [];
+    const touched = diffPaths.filter(cls.isFactFile).sort();
     results.push({
-      leg: RULE.choreVerdict,
-      result: labels.includes(CHORE_VERDICT_LABEL)
-        ? ok(RULE.choreVerdict, { label: CHORE_VERDICT_LABEL })
-        : fail(
-            RULE.choreVerdict,
-            `MR !${mrIid} belongs to a kind::chore Task but carries no "${CHORE_VERDICT_LABEL}" label. The Reviewer adds it ` +
-              'after confirming the diff changes no behaviour and contradicts no fact; if the diff changes behaviour the Task is not a chore.',
-            { labels },
-          ),
+      leg: RULE.bugNoFactFile,
+      result:
+        touched.length === 0
+          ? ok(RULE.bugNoFactFile)
+          : fail(
+              RULE.bugNoFactFile,
+              `MR !${mrIid} (bug) touches fact file(s) (check 11): ${touched.join(', ')}. A bug violates an existing fact and changes none; ` +
+                'Fix: drop the fact-file changes from this MR. If the fact itself is wrong, the item is a kind::change (or a kind::feature ' +
+                'when a fact is missing): relabel the Task.',
+              { factFiles: touched },
+            ),
     });
   }
+
+  // ---- checks 9 and 10: existing facts (MCP-MR-32..34), measured over the base and head locks.
+  const changes = factChanges(baseLock, headLock);
+  const touchedFacts = [...changes.edited.map((id) => `${id} (edited)`), ...changes.removed.map((id) => `${id} (removed)`)];
+  if (!active.has(RULE.existingFactsKept)) {
+    results.push({ leg: RULE.existingFactsKept, result: skip(RULE.existingFactsKept) });
+  } else {
+    results.push({
+      leg: RULE.existingFactsKept,
+      result:
+        touchedFacts.length === 0
+          ? ok(RULE.existingFactsKept)
+          : fail(
+              RULE.existingFactsKept,
+              `MR !${mrIid} (${mode}) edits or removes existing fact(s) (check 9): ${touchedFacts.join(', ')}. Only a kind::change Task may. ` +
+                'Fix: make the Task a kind::change listing these facts in its Facts field, or split the edit out.',
+              { editedFacts: changes.edited, removedFacts: changes.removed },
+            ),
+    });
+  }
+  if (!active.has(RULE.changeFacts)) {
+    results.push({ leg: RULE.changeFacts, result: skip(RULE.changeFacts) });
+  } else {
+    const listed = new Set(taskFacts);
+    const unlistedFacts = [...changes.edited, ...changes.removed].filter((id) => !listed.has(id)).sort();
+    let result;
+    if (touchedFacts.length === 0) {
+      result = fail(
+        RULE.changeFacts,
+        `MR !${mrIid} (change) edits or removes no existing fact (check 10): none was found between the base and head locks. ` +
+          'Fix: a kind::change Task changes at least one existing fact; if the MR only adds facts the Task is a kind::feature.',
+        { editedFacts: [], removedFacts: [] },
+      );
+    } else if (unlistedFacts.length > 0) {
+      result = fail(
+        RULE.changeFacts,
+        `MR !${mrIid} (change) edits or removes fact(s) the Task's Facts field does not list (check 10): ${unlistedFacts.join(', ')}. ` +
+          'Fix: add them to the Task\'s Facts field (it is read at merge time).',
+        { unlistedFacts, taskFacts },
+      );
+    } else {
+      result = ok(RULE.changeFacts, { editedFacts: changes.edited, removedFacts: changes.removed });
+    }
+    results.push({ leg: RULE.changeFacts, result });
+  }
+
+  // ---- chore verdict (Task #801, MCP-MR-22/23): only a kind::chore task branch needs the label.
+  // The kind was already resolved above (an unresolvable kind refused there), so no second refusal here.
+  // The bug verdict (MCP-MR-29/30) is the same shape, so both go through one helper.
+  const verdictLeg = (rule, forMode, label, missingText) => {
+    if (mode !== forMode) {
+      return notApplicable(rule, `does not apply to ${mode === 'declared' ? `a declared non-task branch (${branchCheck.matched})` : `a kind::${mode} Task`}`);
+    }
+    if (
+      Array.isArray(mr.labels) &&
+      mr.labels.includes(policy.REVIEW_NOT_APPLICABLE_LABEL) &&
+      !mr.labels.includes(policy.APPROVAL_LABEL_BY_ROLE.reviewer)
+    ) {
+      // Review is waived (the approval leg is satisfied by review::not-applicable alone): no Reviewer is dispatched, so
+      // nobody could set the verdict. The not-applicable-diff leg already proves the diff carries no executable logic.
+      return notApplicable(rule, `review is waived by ${policy.REVIEW_NOT_APPLICABLE_LABEL}; the not-applicable-diff leg checks the diff`);
+    }
+    const labels = Array.isArray(mr.labels) ? mr.labels : [];
+    return labels.includes(label)
+      ? ok(rule, { label })
+      : fail(rule, `MR !${mrIid} belongs to a kind::${forMode} Task but carries no "${label}" label. ${missingText}`, { labels, missingLabel: label });
+  };
+  results.push({
+    leg: RULE.choreVerdict,
+    result: verdictLeg(
+      RULE.choreVerdict,
+      'chore',
+      CHORE_VERDICT_LABEL,
+      'The Reviewer adds it after confirming the diff changes no behaviour and contradicts no fact; if the diff changes behaviour the Task is not a chore.',
+    ),
+  });
+  results.push({
+    leg: RULE.bugVerdict,
+    result: verdictLeg(
+      RULE.bugVerdict,
+      'bug',
+      BUG_VERDICT_LABEL,
+      "The Reviewer adds it after confirming the new test asserts what the Task's named facts say and the code now matches them; otherwise the Task is not a bug.",
+    ),
+  });
 
   return results;
 }
@@ -600,10 +732,12 @@ module.exports = {
   DOCS_FACTS_CONFIG_PATH,
   TECH_WRITER_ROLE,
   CHORE_VERDICT_LABEL,
+  BUG_VERDICT_LABEL,
   RULE,
   LEG_ORDER,
   parseDocsConfig,
   parseLock,
+  readRaw,
   assetPathsOf,
   classifier,
   evaluateDocFirstLegs,
