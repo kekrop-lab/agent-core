@@ -44,8 +44,8 @@ Deselecting it removes all of that except the seeded config. A project that does
 - **kind:** info
 - **depends:** REP-HOST-1, REP-HOST-11
 
-The former `reports-host/` layer was retired because it forced an unanswerable question (which repository owns infrastructure vendored nowhere in particular). A report host is documented as an instance prerequisite (facts REP-HOST-1 to REP-HOST-11, in `docs/report/host.md` on master), the same category as the runner's `config.toml`, and is never vendored.
-One mechanical trace survives on purpose: `header_for()` in `bootstrap.sh` still has the `*.conf` VENDORED-header case (nginx has no HTML comment syntax); that fix is generic.
+There is no report-host layer, because it would force an unanswerable question (which repository owns infrastructure vendored nowhere in particular). A report host is documented as an instance prerequisite (facts REP-HOST-1 to REP-HOST-11), the same category as the runner's `config.toml`, and is never vendored.
+`bootstrap.sh` stamps a `*.conf` file with a VENDORED header (nginx has no HTML comment syntax); that is generic.
 
 ### VEN-SEAM-9 — A layer ships its own CI jobs as top-level files under its ci/ directory
 - **kind:** info
@@ -94,3 +94,22 @@ Any `"permissionDecision":"deny"` on a hook's stdout fails the check (the exit c
 
 Claude Code's slash-command preprocessor expands that two-character sequence as a bash-execution directive while loading the file, before any of it is read as instructions; it aborted an invocation once. Every line of every `.md` directly under `core/commands/` and `tooling/commands/` is scanned, prose included, and a hit is reported with file, line number and text.
 Only that directive is linted: `$ARGUMENTS` substitutions and `@path` references are not.
+
+### VEN-SEAM-17 — The stack/docs contract states what a fact may contain
+- **kind:** req
+- **depends:** VEN-SEAM-7
+
+`stack/docs/docs-facts.md` has a section with the anchor `fact-content` that states, normatively, what a fact may contain: a functional requirement of the system as it is when the change carrying it merges, naming at most the public surface it is about. The section also says how duplicate and analogous requirements are written.
+
+### VEN-SEAM-18 — The Tech-Writer and the Reviewer apply the fact-content rules
+- **kind:** req
+- **depends:** VEN-SEAM-17
+
+The Tech-Writer reads the `fact-content` section whenever it edits a fact file. On every merge request whose diff changes a fact file the Reviewer checks each added or edited fact against it, and a violation is a finding owned by the fact.
+Where the docs layer is selected, `docs/` holds facts only: no decision record and no verification record.
+
+### VEN-SEAM-19 — The fact-content section excludes history, inventories and interface detail from a fact
+- **kind:** req
+- **depends:** VEN-SEAM-17
+
+The section forbids in a fact a tracker reference, a date, history, a test-file name, a derived inventory and interface detail, and names the in-code documentation as the home of interface detail. It states that `check` enforces only the mechanical part of these rules and that the rest is the Tech-Writer's duty and the Reviewer's judgement.

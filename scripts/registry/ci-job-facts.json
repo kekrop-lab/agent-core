@@ -908,6 +908,17 @@
     "successSignature": "OK: assemble-cores oracle passed"
   },
   {
+    "job": "docs-fact-content-test",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh tests/docs-fact-content.test.sh"
+    ],
+    "successSignature": "OK: docs fact-content oracle passed"
+  },
+  {
     "job": "check-core-budget",
     "stage": "verify",
     "image": "agent-core-ci:1",

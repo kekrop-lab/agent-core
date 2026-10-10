@@ -9,7 +9,7 @@ Verdicts: MECH (mechanism-enforced), PARTIAL (mechanism exists, gap named), NONE
 - **kind:** info
 
 Surfaces swept: the workflow, the field notes, the report contract, the module lifecycle and every role skill. Each is read section by section in heading order, and every sentence that states a restriction, exclusivity or ban is extracted, then judged normative (binds an agent's action) or incidental (describes a tool).
-The anchor words (`must not`, `never`, `only`, `exclusively`, `cannot`, `prohibited`, `refuses`, `sole`, `-only`) are a double-check: bare counts both over-generate (the great majority of hits were incidental) and under-generate (a ban such as "marking ready and merging are the Architect's actions alone" names no anchor word).
+The anchor words (`must not`, `never`, `only`, `exclusively`, `cannot`, `prohibited`, `refuses`, `sole`, `-only`) are a double-check: bare counts both over-generate (the great majority of hits are incidental) and under-generate (a ban such as "marking ready and merging are the Architect's actions alone" names no anchor word).
 A restatement in several surfaces, such as the closing section shared by six role skills, is folded into one row.
 
 ### TOOL-AUDIT-3 — The sweep cannot see a restriction conveyed only through structure
@@ -38,7 +38,7 @@ The Reviewer and Runner agent definitions grant no `Write` or `Edit` tool, so "r
 - **depends:** TOOL-HOOKS-3, TOOL-HOOKS-5, TOOL-HOOKS-15
 
 `git config user.name/email` set is not denied as an invocation: it is caught only at the next commit-creating command by the repository-local identity leg (TOOL-HOOKS-3). `git remote set-url` and the `remote.<name>.url` set forms are denied (TOOL-HOOKS-5).
-Not covered by any hook: `git branch -D` (the prose says `-d`), forcing `git worktree remove`, a manual `git worktree add` fallback, and switching branches or stashing in a shared working copy, since the `worktree-isolation-guard` hook was removed (TOOL-HOOKS-15).
+Not covered by any hook: `git branch -D` (the prose says `-d`), forcing `git worktree remove`, a manual `git worktree add` fallback, and switching branches or stashing in a shared working copy, since no hook can tell a dispatched role from the Architect (TOOL-HOOKS-15).
 A role working only on its own Task's branch, and never reaching into another worktree through Read, Write or Edit, is likewise instruction-level discipline.
 
 ### TOOL-AUDIT-7 — Credential and secrets-path discipline is partly mechanism and partly load-bearing prose

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
 /*
  * report-guard.cjs — closes the three gaps Task #527 found in
  * `supervisor.cjs`'s handling of the ONE non-zero child exit it ever

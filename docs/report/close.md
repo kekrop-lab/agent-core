@@ -27,7 +27,7 @@ These run in `validateFinalizedCompleteness`, reused by `item_close`, and never 
 
 `report_correct_mined_fields` with `outcome` exists to fix an interim "mr: null, no outcome yet" report after finalize and before close, so a write-time refusal of that state would foreclose it.
 Correcting one of the four minable fields back to `null` is never legitimate, so that rule alone is enforced at both points.
-A first version narrowed the rule to one field because test fixtures left the others null; the decision was that a fixture needing an update is a cost, never a reason to narrow a guarantee, and the fixtures were given real label-event history.
+The rule covers all four fields: a test double that leaves one null is updated, the guarantee is never narrowed to fit it.
 
 ### REP-CLOSE-5 — Closing accepts the Task's terminal handoff in the same request as the terminal status removal
 - **kind:** req
@@ -36,11 +36,11 @@ A first version narrowed the rule to one field because test fixtures left the ot
 This is the documented terminal acceptance of the Reviewer's approving handoff, not label-stranding recovery.
 A Task therefore carries `handoff::done` at `status::review` for the whole span between approval and close; "approved" is read from the MR's `review::approved` label.
 
-### REP-CLOSE-6 — The terminal handoff is accepted by the close because both alternatives defeat an existing check
+### REP-CLOSE-6 — The terminal handoff is accepted by the close itself because both alternatives would defeat an existing check
 - **kind:** info
 
-A `status::review -> status::review` self-loop was rejected: GitLab emits no label event when a label already present is added again, and one request naming a label in both add and remove has undefined behaviour.
-An uncoupled `handoff::done` removal in `handoff_accept` was rejected because it blunts the `handoff_without_advance` finding of `tooling/check-status-transitions.cjs`, which is the signature of the coupled mechanic breaking.
+A `status::review -> status::review` self-loop is not used: GitLab emits no label event when a label already present is added again, and one request naming a label in both add and remove has undefined behaviour.
+An uncoupled `handoff::done` removal in `handoff_accept` is not used because it blunts the `handoff_without_advance` finding of `tooling/check-status-transitions.cjs`, which is the signature of the coupled mechanic breaking.
 The close always carries a `status::*` remove event, which that checker already counts as the coupling honoured.
 
 ### REP-CLOSE-7 — Closing a Task reports on its parent Issue and closes it when the Task was the last open child
@@ -54,7 +54,7 @@ When the Task was the last open child the parent is closed through `closeIssueCo
 ### REP-CLOSE-8 — The parent outcome is reported explicitly because closing an Issue is an event
 - **kind:** info
 
-An absent closure once went unnoticed for an hour, and a result that can state a closure that did happen makes a missing one visible sooner.
+A result that states a closure that did happen makes a missing one visible; an absent closure can otherwise go unnoticed.
 The no-parent case stays silent because a field saying "nothing happened" on every close is one readers learn to ignore.
 The tool acts only on tracker facts it can read mechanically.
 

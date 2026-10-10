@@ -490,7 +490,7 @@ off the MR's own `review::approved` label, never off the Task's status.
   * **A `kind::bug` Task's oracle is two-sided.** It names a **reproduction** (a command or a test) and
     the **failure signature** that reproduction produces on the unfixed code, in addition to the success
     signature after the fix (#commit-discipline). Under a layer that keeps requirements as facts, the oracle also
-    names the existing fact the code violates; with no such fact the item is not a bug.
+    names the existing fact the code violates (for a violated in-code contract, the fact it serves); with no such fact the item is not a bug.
   * **Red before green, as recorded proof.** Where the bug is encodable as a test, the reproducing test is
     pushed in its own commit ahead of the fix, so a pipeline exists for that commit and is red for the
     stated reason; the fix commit follows. Where it is not encodable (a race, an environment-only

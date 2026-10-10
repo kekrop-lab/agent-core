@@ -19,11 +19,11 @@ The two requests cannot be atomic; the label add goes first and the billing call
 A retried signal checks its own label first and, finding it, makes no billing call; a failed label add leaves nothing billed, and the retry bills once.
 A repeated signal against a Task that already carries the requested label sends no redundant call of any kind.
 
-### REP-TIME-4 — Billing after the label was chosen over billing first
+### REP-TIME-4 — The signal bills after the label lands, not before
 - **kind:** info
 
 Billing first makes the same retry double-bill: a label failure after a successful bill leaves the caller unable to learn the bill landed, and retrying is the only sane response.
-The label itself, read back by `alreadySignalled`, is the role's durable "already billed" record, so no second lock was invented.
+The label itself, read back by `alreadySignalled`, is the role's durable "already billed" record, so no second lock exists.
 
 ### REP-TIME-5 — Reconciliation reads the label history once, before the signal's own label add, with no clock comparison
 - **kind:** req
@@ -32,12 +32,12 @@ The label itself, read back by `alreadySignalled`, is the role's durable "alread
 The snapshot is passed to the billing step as a plain value; the billing step does no fetch and takes no clock value.
 The billing call itself still runs after the label lands.
 
-### REP-TIME-6 — A cross-process clock comparison was removed because the two clocks need not agree
+### REP-TIME-6 — No cross-process clock comparison is used because the two clocks need not agree
 - **kind:** info
 
 Comparing the MCP process's clock against `created_at` stamped by GitLab is correct only when both agree within one label round trip; a consumer's GitLab is generally on another machine.
-A skewed host made the first-ever signal read its own event as a predecessor and bill near zero.
-A safety margin was rejected because this call's own event lands inside any useful margin, so every first signal would become unconfirmed and nothing would be billed.
+A skewed host would make the first-ever signal read its own event as a predecessor and bill near zero.
+A safety margin is not used because this call's own event lands inside any useful margin, so every first signal would become unconfirmed and nothing would be billed.
 
 ### REP-TIME-7 — A signal also covers the role's earlier closed windows that were never accounted
 - **kind:** req
@@ -92,12 +92,12 @@ The role-side signal and the close-time fallback skip it, name it in their resul
 No measured active-duration source exists to bill instead.
 The fallback can therefore recover only a window closed by an explicit, undelayed close whose role never signalled.
 
-### REP-TIME-14 — The role-side report-note lock was withdrawn because a role cannot edit a note it did not author
+### REP-TIME-14 — The role does not mark the report note, because a role cannot edit a note it did not author
 - **kind:** info
 
-`recordSpentTime` used to write `timeLoggedPending` and `timeLogged` onto the Architect-created report note, which GitLab refuses to any other author, so the write failed with 403 before the billing call and no role's own time was ever billed.
-Reading existing timelogs to dedupe was dead: the REST system note for a spent-time entry carries no summary text.
-Decision: the role writes only its own time and reports what it billed, and the Architect marks it at `handoff_accept`.
+`recordSpentTime` does not write `timeLoggedPending` and `timeLogged` onto the Architect-created report note: GitLab refuses it to any other author with 403, so no role's own time would be billed.
+Reading existing timelogs to dedupe is not possible: the REST system note for a spent-time entry carries no summary text.
+The role writes only its own time and reports what it billed, and the Architect marks it at `handoff_accept`.
 
 ### REP-TIME-15 — The Architect's own working time is the one named, accepted gap
 - **kind:** info

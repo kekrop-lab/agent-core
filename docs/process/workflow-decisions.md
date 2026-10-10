@@ -7,7 +7,7 @@ With the MR open from the first push, every later push on that branch yields exa
 ### PROC-WF-2 — Deleting an Issue or Task is not an Architect authority and no tool implements it
 - **kind:** info
 
-The claimed deletion authority never had a `work_item_delete` tool behind it and was removed from the instruction text instead of being built.
+The instruction text claims no deletion authority, and no `work_item_delete` tool exists.
 Every legitimate reason to retire a mis-filed or duplicate item is already served without loss: `item_close` removes it from every open view and from dispatch eligibility, `work_item_update` re-parents a wrongly filed Task, the `blocked` family covers "not now", and `item_reopen` exists because a closed item is not gone.
 
 ### PROC-WF-3 — Deleting a work item would destroy evidence that other machinery reads
@@ -29,16 +29,17 @@ An item clearing all of those bars is inert as a closed record, and closing alre
 Managing CI/CD variables sits above an execution identity's project role, and GitLab CE has no such permission separable from Maintainer, which also grants push and merge to protected branches.
 Raising an execution role would turn a platform-enforced merge-gate leg back into human discipline and would grant standing read access to every masked variable, since masking affects job-log output only and not API reads. The Architect performs CI/CD variable management.
 
-### PROC-WF-6 — The hook that denied a dispatched role's branch verbs in the shared checkout was removed, because no signal tells a dispatched session from the Architect
+### PROC-WF-6 — No hook denies a dispatched role's branch verbs in the shared checkout, because no signal tells a dispatched session from the Architect
 - **kind:** info
+- **depends:** PROC-NOTES-4
 
-The removed `worktree-isolation-guard.cjs` denied a dispatched role's `checkout`, `switch`, `stash`, `reset` and a force-moving `branch -f` against the shared checkout. Both signals tried failed: the transcript banner resolves to the orchestrating Architect, and `CLAUDE_CODE_CHILD_SESSION` is set in the top-level session too (PROC-NOTES-4). It was reduced to an unconditional `allow()` and later deleted with its test and CI job.
+A hook denying a dispatched role's `checkout`, `switch`, `stash`, `reset` and a force-moving `branch -f` against the shared checkout cannot work: the transcript banner resolves to the orchestrating Architect, and `CLAUDE_CODE_CHILD_SESSION` is set in the top-level session too (PROC-NOTES-4).
 Isolation is enforced by `dispatch-guard.cjs` (every fresh spawn must carry `isolation: "worktree"`) and by `tooling/check-shared-checkout.sh` after a resumed round; not switching branches in a shared checkout is otherwise instruction text alone.
 
-### PROC-WF-7 — Denying branch verbs whenever a linked worktree exists was rejected for the since-removed isolation guard
+### PROC-WF-7 — Branch verbs in the shared checkout are not denied merely because a linked worktree exists
 - **kind:** info
 
-The signal-free alternative (plain `git worktree list`) was rejected on its own merits: it would deny the Architect's own recovery work in the main checkout at exactly the moment an active isolated dispatch makes that recovery necessary.
+Keying a deny on plain `git worktree list`, which needs no session signal, would deny the Architect's own recovery work in the main checkout at exactly the moment an active isolated dispatch makes that recovery necessary.
 
 ### PROC-WF-8 — A property's boundary guard is told apart from its early detectors, and that classification stays in the instruction
 - **kind:** info
@@ -50,7 +51,7 @@ Example: a closing keyword is inert on a task branch because GitLab acts on it o
 - **kind:** info
 - **depends:** PROC-WF-3
 
-The project once routed Tasks to a terminal `status::closed` label instead of removing the status label at close. The route was retired: `status::closed` and the dead `status::in-progress` were swept off every Issue and Task and deleted from the project, accepting the history anonymization of PROC-WF-3.
+The project routes no Task to a terminal `status::closed` label; the status label is removed at close. `status::closed` and `status::in-progress` do not exist in the project, accepting the history anonymization of PROC-WF-3.
 `.claude/workflow_overrides.md` states only the surviving rule.
 
 ### PROC-WF-10 — A measurement-only MR is not reviewed, by a written and checked rule
@@ -67,7 +68,7 @@ The `kind::chore` label is the Architect's unverified claim: the layer gives a c
 
 ### PROC-WF-12 — The Reviewer's chore verdict has three outcomes
 - **kind:** info
-- **depends:** MCP-MR-22, MCP-MR-23, PROC-WF-11
+- **depends:** MCP-MR-22, MCP-MR-23, PROC-WF-11, PROC-WF-14
 
 1. Behaviour changes: an MR thread "not a chore", no approval and no label. The Architect relabels the Task `kind::feature`, `kind::bug` or `kind::change`, and it takes that kind's route from its start (PROC-WF-14).
 2. A fact is contradicted: an ordinary blocking thread.
@@ -76,16 +77,16 @@ The duty applies only under the docs layer; without it the label is neither aske
 
 ### PROC-WF-13 — A bug is an existing fact violated, and a bug MR never adds, removes, edits or demotes a fact
 - **kind:** info
-- **depends:** MCP-MR-15
+- **depends:** MCP-MR-15, PROC-WF-16
 
-Under the docs layer a `kind::bug` Task names the violated facts (`req` or `info`, at least one existing ID) in its Facts field, and its MR adds no fact, removes none, edits no body and demotes no `req` to `info`. It may change an existing fact's metadata: `kind` `info` to `req`, `depends` entries, `assets`. If no existing fact is violated the item is a missing or changed requirement, filed as `kind::feature` (adds at least one fact, and may also edit or remove existing ones, listed in its Facts field) or `kind::change` (adds no fact, edits or removes at least one existing fact, route Tech-Writer, Coder, Reviewer, compatibility decision recorded in the Task). A `kind::chore` may add a fact in a Tech-Writer commit but never edits or removes one.
+Under the docs layer a `kind::bug` Task names the violated facts (`req` or `info`, at least one existing ID) in its Facts field, and its MR adds no fact, removes none, edits no body and demotes no `req` to `info`. It may change an existing fact's metadata: `kind` `info` to `req`, `depends` entries, `assets`. If no existing fact is violated (and no in-code contract serving one, PROC-WF-16) the item is a missing or changed requirement, filed as `kind::feature` (adds at least one fact, and may also edit or remove existing ones, listed in its Facts field) or `kind::change` (adds no fact, edits or removes at least one existing fact, route Tech-Writer, Coder, Reviewer, compatibility decision recorded in the Task). A `kind::chore` may add a fact in a Tech-Writer commit but never edits or removes one.
 The Facts field belongs to Tasks only, is filled when a sibling or external item is taken into work, is checked at `status::ready` and again at merge, and may be edited after `status::ready`.
 
 ### PROC-WF-14 — The Reviewer confirms every bug, and a wrong kind is restarted, not patched
 - **kind:** info
-- **depends:** PROC-WF-12, PROC-WF-13, MCP-MR-22
+- **depends:** PROC-WF-12, PROC-WF-13, PROC-WF-16, MCP-MR-22
 
-On every MR of a `kind::bug` Task the Reviewer reads the named facts (not the Task text), confirms the new test asserts what they say and the code now matches, and adds `review::bug-confirmed` beside `review::approved`; otherwise it opens a thread "not a bug" and does not approve.
+On every MR of a `kind::bug` Task the Reviewer reads the named facts (not the Task text), confirms the new test asserts what they say (and what the named in-code contract says, for a contract violation) and the code now matches, and adds `review::bug-confirmed` beside `review::approved`; otherwise it opens a thread "not a bug" and does not approve.
 After a "not a bug" or "not a chore" verdict the Architect relabels the Task by this procedure: close the MR, delete the branch, recreate the same-named branch from the default branch, and the Task takes the new kind's route from its start. The discarded commits are not reused by the gate; a test may be carried over by hand.
 
 ### PROC-WF-15 — The merge gate refuses a doc-first kind violation under a named rule
@@ -94,3 +95,9 @@ After a "not a bug" or "not a chore" verdict the Architect relabels the Task by 
 
 The merge gate refuses a violation under a named rule: `doc-first-bug-facts-kept` (a bug MR adds, removes, edits or demotes a fact), `doc-first-existing-facts-kept` (a chore MR edits or removes an existing fact), `doc-first-change-facts` (a change MR edits or removes no fact or adds one, or a change or feature MR edits or removes one not listed in the Facts field), `doc-first-feature-adds-fact` (a feature MR adds no fact) and `bug-confirmed` (a bug MR without `review::bug-confirmed`).
 Edited and removed are measured over the base and head locks, for facts of either kind: "edited" is an ID present in both with a different fingerprint, or with `kind` going `req` to `info`; "removed" is an ID present in the base lock and absent from the head lock. A change of `info` to `req`, of `depends` or of `assets` is metadata, not an edit.
+
+### PROC-WF-16 — A bug may violate an in-code contract that serves a fact
+- **kind:** info
+- **depends:** PROC-WF-13
+
+A `kind::bug` may be a violation of an in-code contract instead of a fact. Its Facts field then names the fact that contract serves, and the Task also names the violated contract by file and symbol. The Reviewer's bug verdict checks the new test and the code against both. A contract that serves no fact is a missing requirement, not a bug.

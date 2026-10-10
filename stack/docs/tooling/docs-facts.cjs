@@ -445,6 +445,98 @@ function scanTestFile(text, factIds) {
   return found;
 }
 
+// Fact-content rules (docs-facts.md#fact-content, mechanical part).
+
+// Blank out inline code spans (matching backtick runs on one line) so rules 1 and 2 skip them. An
+// unmatched run is ordinary text. Blanking keeps every other character in place.
+function maskInlineCode(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') { out += line[i++]; continue; }
+    let j = i;
+    while (j < line.length && line[j] === '`') j++;
+    const runLen = j - i;
+    let k = j;
+    let close = -1;
+    while (k < line.length) {
+      if (line[k] !== '`') { k++; continue; }
+      let m = k;
+      while (m < line.length && line[m] === '`') m++;
+      if (m - k === runLen) { close = m; break; }
+      k = m;
+    }
+    if (close < 0) { out += line.slice(i, j); i = j; continue; }
+    out += ' '.repeat(close - i);
+    i = close;
+  }
+  return out;
+}
+
+const TRACKER_REF = /(?<![A-Za-z0-9&])[#!][0-9]+/g;
+const TRACKER_URL = /\S*\/-\/(?:issues|merge_requests)\/\S*/g;
+const DATE_TOKEN = /(?<![A-Za-z0-9_-])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![A-Za-z0-9_-])/g;
+
+// Names rule 3 refuses: for every test file the coverage scan read, its full basename, plus its
+// basename without the last extension when that stem contains "test" (case-insensitive), so a fixture
+// stem such as "reference" never turns an ordinary word into a hit.
+function testNameSet(testFileList) {
+  const names = new Set();
+  for (const f of testFileList) {
+    const base = f.slice(f.lastIndexOf('/') + 1);
+    if (base) names.add(base);
+    const dot = base.lastIndexOf('.');
+    if (dot > 0) {
+      const stem = base.slice(0, dot);
+      if (/test/i.test(stem)) names.add(stem);
+    }
+  }
+  return names;
+}
+
+function checkFactContent(fact, testNames, addErr) {
+  const scan = (line, text, exempt) => {
+    const seen = new Set();
+    const hit = (rule, tok) => {
+      const key = `${rule}\u0000${tok}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      addErr(fact.file, line, `fact ${fact.id} breaks ${rule}: ${tok}`, 'content');
+    };
+    if (!exempt) {
+      const plain = maskInlineCode(text);
+      for (const re of [TRACKER_REF, TRACKER_URL]) {
+        for (const m of plain.matchAll(re)) hit('fact-content-tracker-ref', m[0]);
+      }
+      for (const m of plain.matchAll(DATE_TOKEN)) hit('fact-content-date', m[0]);
+    }
+    if (testNames.size) {
+      for (const t of text.match(/[A-Za-z0-9_.-]+/g) || []) {
+        // A trailing dot is sentence punctuation, never part of a file name: a name that ends a
+        // sentence ("... XTest.java.") is still a hit.
+        const name = t.replace(/\.+$/, '');
+        if (testNames.has(name)) hit('fact-content-test-name', name);
+      }
+    }
+  };
+  scan(fact.line, fact.title, false);
+  const lines = fact.body.split('\n');
+  // A fence closes only on a line of the same marker character, at least as long as the opening run
+  // and with nothing else on it (CommonMark); any other fence-looking line inside is plain content.
+  let open = null; // {ch, len} while inside a fenced block
+  for (let i = 0; i < lines.length; i++) {
+    let fenceLine = false;
+    if (open) {
+      const m = /^ {0,3}(`{3,}|~{3,})[ 	]*$/.exec(lines[i]);
+      if (m && m[1][0] === open.ch && m[1].length >= open.len) { open = null; fenceLine = true; }
+    } else {
+      const m = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]);
+      if (m) { open = { ch: m[1][0], len: m[1].length }; fenceLine = true; }
+    }
+    scan(fact.bodyLine + i, lines[i], fenceLine || open !== null);
+  }
+}
+
 const loc = (file, line) => (line ? `${file}:${line}` : file);
 
 function buildModel(root, cfg) {
@@ -539,14 +631,21 @@ function buildModel(root, cfg) {
   const testFiles = [];
   for (const d of cfg.testPaths) walkFiles(root, d, testFiles);
   const refs = new Map(); // test file -> Map(id -> [{line,text}])
+  const scannedTestFiles = [];
   for (const f of [...new Set(testFiles)].sort()) {
     if (docSet.has(f) || f === cfg.lockPath || underTranslation(cfg, f) || assetPaths.has(f)) continue;
     if (f.split('/').some((s) => SEARCH_EXCLUDED_SEGMENTS.includes(s))) continue;
     const buf = fs.readFileSync(path.join(root, f));
     if (isBinary(buf)) continue;
+    scannedTestFiles.push(f);
     const found = scanTestFile(buf.toString('utf8'), factIds);
     if (found.size) refs.set(f, found);
   }
+
+  // Fact content (docs-facts.md#fact-content): tracker references, dates and test-file names. Class
+  // 'content' blocks nothing but check, like 'mention': the docs stay readable.
+  const testNames = testNameSet(scannedTestFiles);
+  for (const fact of factList) checkFactContent(fact, testNames, addErr);
 
   // Coverage (§5): info facts are in neither count; zero req facts passes.
   const reqIds = factList.filter((f) => f.kind === 'req').map((f) => f.id).sort();

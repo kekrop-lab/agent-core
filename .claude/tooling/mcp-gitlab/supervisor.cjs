@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
 /*
  * supervisor.cjs — the launched command `.mcp.json` names as of Task #498,
  * replacing a direct `node server.cjs`. It exists to answer the one

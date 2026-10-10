@@ -13,7 +13,7 @@ Registering the server tells Claude Code the launch command and its environment;
 - **kind:** req
 
 Each entry is derived from the role list the target's own vendored `.claude/tooling/mcp-gitlab/policy.cjs` exports as `ROLES`, never from a second hand-typed list. It launches the consumer's own vendored `.claude/tooling/mcp-gitlab/supervisor.cjs` (`--mcp-server-path` overrides this for a newly created entry only), which launches `server.cjs` next to it.
-Why: a hand-copied entry once pointed at agent-core's own source-tree path instead of the consumer's vendored one.
+Why: a hand-copied entry can point at agent-core's own source-tree path instead of the consumer's vendored one.
 
 ### MCP-REG-4 — bootstrap.sh writes an entry for all seven roles whether or not the project dispatches them
 - **kind:** req
@@ -51,7 +51,7 @@ Why: a customized launch command survives, and this repository's own source-tree
 - **kind:** req
 
 Generating `.mcp.json` in the working tree does not arm gitlab-fence.cjs or gitlab-secrets-file-fence.cjs: the arming check reads `git show HEAD:.mcp.json`, never the working-tree copy. The sequence is generate, commit `.mcp.json`, then re-run bootstrap.sh (or `/sync-instructions`).
-Why: reading the working tree was a live bypass, since a session could edit `MCP_GITLAB_HOST` to a decoy with the Edit tool, which the Bash-only fence does not cover.
+Why: reading the working tree is a live bypass, since a session could edit `MCP_GITLAB_HOST` to a decoy with the Edit tool, which the Bash-only fence does not cover.
 
 ### MCP-REG-11 — bootstrap.sh pre-approves the role servers by writing an explicit `enabledMcpjsonServers` list into the committed `.claude/settings.json`
 - **kind:** req

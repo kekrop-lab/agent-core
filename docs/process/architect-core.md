@@ -2,7 +2,7 @@
 - **kind:** info
 
 The compressed Architect core is `core/output-styles/architect.md`, selected by the `"outputStyle"` key of `.claude/settings.json`, so it arrives whole in the system prompt.
-It replaced a SessionStart hook that printed the text, because that hook's output cap let only a preview reach the context and the model had to choose to read the rest.
+It is not printed by a SessionStart hook, because a hook's output cap lets only a preview reach the context and the model would have to choose to read the rest.
 
 ### PROC-ARCH-2 — The Architect core keeps only judgment that no tool can make
 - **kind:** info
@@ -15,7 +15,7 @@ A rule that a tool or hook already enforces and explains on refusal is not resta
 - **kind:** info
 
 `core/commands/{dispatch,close,turnkey,release-turnkey}.md` only point at the core's "Gates" section, which defines each gate by meaning.
-The user asks in plain words and never types a command, so the semantics had to live where the model always reads them.
+The user asks in plain words and never types a command, so the semantics live where the model always reads them.
 
 ### PROC-ARCH-4 — A gate is defined by what it authorizes, not by a literal phrase
 - **kind:** info
@@ -26,7 +26,7 @@ A gate defined by a magic phrase would not open on plain words, and one defined 
 - **kind:** info
 
 The block is stated by what the two tools are: calling either closes the Task, and approval, a green pipeline, `handoff::done` at review, a dispatch authorization and "carry on" are not the gate.
-Written as a bullet inside the gates section the rule did not hold: the model went to older reference text and took "approved and green" for the next step.
+The rule is not a bullet inside the gates section: there the model goes to older reference text and takes "approved and green" for the next step.
 
 ### PROC-ARCH-6 — Release turnkey stops with a question, not a refusal, on a loose end or an added item
 - **kind:** info

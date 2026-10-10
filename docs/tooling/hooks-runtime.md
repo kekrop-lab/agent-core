@@ -13,7 +13,7 @@ A guard that must run once per worktree needs a trigger that fires at worktree c
 Measured headless with a scratch project: after `/compact` the transcript carries a second `SessionStart:compact` attachment with the full payload, and the model counted the payload once.
 An entry restricted to `startup` (as `version-check` deliberately is) is not re-run on `compact`.
 Only a manual `/compact` was exercised; an automatic compaction was not provoked.
-The Architect core is no longer carried by a hook (it is an output style, part of the system prompt); the finding still holds for any `SessionStart` hook whose text must survive a compaction.
+The Architect core is an output style, part of the system prompt, not a hook; the finding holds for any `SessionStart` hook whose text must survive a compaction.
 Under Git Bash on Windows `MSYS_NO_PATHCONV=1` is needed so `/compact` is not rewritten into a path.
 
 ### TOOL-HOOKRT-3 — A dispatched sub-session's hooks run from the main checkout, so its own hook fix cannot be proven end to end by that session
@@ -21,7 +21,7 @@ Under Git Bash on Windows `MSYS_NO_PATHCONV=1` is needed so `/compact` is not re
 
 `CLAUDE_PROJECT_DIR` is resolved once from the top-level session's project root and stays on the main checkout for the whole dispatch, whatever worktree the role works in.
 A `tooling/hooks/*.cjs` edit made inside a worktree is therefore not exercised by that session's own Bash calls; only a session running in the main checkout (ordinarily the Architect at merge) runs the edited version.
-Such a Task's "done when" cannot include "the fixed hook fires", only an oracle run directly against the source file under `node`, which is what the `tests/*-guard.test.sh` family does.
+Such a Task's "done when" cannot include "the fixed hook fires", only an oracle run directly against the source file under `node`, which is how the shell test suite exercises each guard.
 Editing a hook from a worktree stays legitimate.
 
 ### TOOL-HOOKRT-4 — No environment variable or PreToolUse payload field distinguishes a dispatched sub-session from the interactive session
@@ -30,7 +30,7 @@ Editing a hook from a worktree stays legitimate.
 
 `CLAUDE_CODE_CHILD_SESSION=1` is set in the top-level interactive session too, `CLAUDE_CODE_SESSION_ID` is identical in both, and `transcript_path` read inside a dispatched sub-session resolves to the orchestrating session's content.
 A hook therefore cannot gate on identity: it gates on location (`cwd`, which works only for a worktree-isolated dispatch) or on the operation itself.
-The `worktree-isolation-guard.cjs` hook was removed for exactly this reason (see TOOL-HOOKS-15).
+No hook gates a dispatched role's branch verbs for exactly this reason (see TOOL-HOOKS-15).
 
 ### TOOL-HOOKRT-5 — An isolated dispatch cannot prove a project hook against the main checkout
 - **kind:** info

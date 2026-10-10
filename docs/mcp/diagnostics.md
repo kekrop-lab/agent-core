@@ -1,7 +1,7 @@
 ### MCP-DIAG-1 — The diagnostics make a server drop diagnosable but do not prevent it
 - **kind:** info
 
-Before them, `.mcp.json` launched `node server.cjs` directly: its stderr went nowhere, its exit code was never observed and no tool call left a record, so "the node process died" and "the process is alive and the client lost the pipe" were indistinguishable though they need different fixes. The remedy for an outage itself (a supervising proxy or a different transport) is a separate decision to be made on the evidence these logs collect.
+Without them, `.mcp.json` would launch `node server.cjs` directly: its stderr goes nowhere, its exit code is never observed and no tool call leaves a record, so "the node process died" and "the process is alive and the client lost the pipe" are indistinguishable though they need different fixes. The remedy for an outage itself (a supervising proxy or a different transport) is outside the diagnostics.
 
 ### MCP-DIAG-2 — The supervising wrapper launches the real server with stdin and stdout untouched and captures only stderr
 - **kind:** req

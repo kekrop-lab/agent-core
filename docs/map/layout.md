@@ -2,9 +2,9 @@
 - **kind:** info
 - **depends:** MAP-LOC-1, MAP-LOC-10, MAP-STK-1, MAP-STK-7, SCR-8, VEN-BOOT-1, VEN-SEAM-12
 
-Ships (vendored by `bootstrap.sh`, VEN-BOOT-1): `core/` (the portable behavioural contract: role contracts, agent definitions, commands, templates, manifesto, workflow), `tooling/` (the executable layer: hooks, MCP server, scripts, sync commands) and `stack/<name>/` (opt-in layers: `java`, `docs`, `modules`). Where each kind of entity lives inside them: MAP-LOC-1 to MAP-LOC-10; what each stack layer holds: MAP-STK-1 to MAP-STK-7.
+Ships (vendored by `bootstrap.sh`, VEN-BOOT-1): `core/` (the portable behavioural contract: role contracts, agent definitions, commands, templates, manifesto, workflow), `tooling/` (the executable layer: hooks, MCP server, scripts, sync commands) and `stack/<name>/` (opt-in layers: `java`, `docs`, `modules`). Where each kind of entity lives inside them: MAP-LOC-1 to MAP-LOC-10; how a stack layer is laid out: MAP-STK-1, MAP-STK-7.
 Stays here: `scripts/` (this repository's own CI checks, registries and release publishing; never vendored) and `adoption/` (per-release notes read from the tag's tree, never vendored, VEN-SEAM-12).
-Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the shell test suite, `tests/<name>.test.sh` with helpers in `tests/lib/`, proven wired by SCR-8) and `.claude/` (this repository's own vendored copy plus its project-owned files, a consumer of itself).
+Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the shell test suite, with its shared helpers, checked to run in CI by SCR-8) and `.claude/` (this repository's own vendored copy plus its project-owned files, a consumer of itself).
 
 ### MAP-LAY-2 — The root documents are README.md for adopters, CLAUDE.md as the session entry point and LICENSE as the terms
 - **kind:** info
@@ -23,10 +23,9 @@ Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the s
 
 ### MAP-LAY-4 — pom.xml is the published parent POM of the java stack and scripts/ci-maven-settings.xml is the credential wiring of its publish job
 - **kind:** info
-- **depends:** MAP-STK-3
 
 `pom.xml` at the root is the one build file of this repository: a `pom`-packaging parent (`com.kekrop-lab.agent-core:agent-core-parent`) that carries the build configuration `stack/java/build-gates.md` describes. It is never built from a normal checkout; the `publish-maven-parent` job publishes it to this instance's Maven registry on a `vX.Y.Z` tag pipeline with the version set from the tag.
-`scripts/ci-maven-settings.xml` holds the authentication-only Maven settings that job passes with `mvn -s`; it is this repository's own and never vendored. A Java consumer reads `stack/java/maven-parent.md` (MAP-STK-3), and when it disagrees with `pom.xml`, `pom.xml` wins.
+`scripts/ci-maven-settings.xml` holds the authentication-only Maven settings that job passes with `mvn -s`; it is this repository's own and never vendored. A Java consumer reads `stack/java/maven-parent.md`, and when it disagrees with `pom.xml`, `pom.xml` wins.
 
 ### MAP-LAY-5 — .gitlab-ci.yml, Dockerfile.ci and .mcp.json are this repository's own pipeline, CI image and MCP server declaration
 - **kind:** info

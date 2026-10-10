@@ -59,7 +59,7 @@ When mining leaves `route`, `timing`, `pipelines` or `code` null, the call refus
 - **kind:** info
 - **depends:** REP-CLOSE-3, REP-CLOSE-4
 
-`review` and `qa` null only when undispatched, `mr` null only when `outcome` is present, and the token-split presence rule are enforced only in `item_close`'s Task arm, so `report_correct_mined_fields` can follow an interim-then-fix workflow. The decision record is REP-CLOSE-3 and REP-CLOSE-4.
+`review` and `qa` null only when undispatched, `mr` null only when `outcome` is present, and the token-split presence rule are enforced only in `item_close`'s Task arm, so `report_correct_mined_fields` can follow an interim-then-fix workflow. The reasons are REP-CLOSE-3 and REP-CLOSE-4.
 
 ### MCP-REP-12 — `report_correct_mined_fields` is the only way to change a mined field of a finalized report and records every change
 - **kind:** req

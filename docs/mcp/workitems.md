@@ -11,7 +11,7 @@ Tasks cannot be created or moved over REST, so `work_item_create` uses GraphQL, 
 ### MCP-WI-3 — Work-item state is compared in GraphQL's `OPEN`/`CLOSED` vocabulary, and the REST `opened`/`closed` filter is mapped to it
 - **kind:** req
 
-`item_close`, `item_reopen` and `work_item_list` compare a node's `state` against the GraphQL enum, never the REST words. `work_item_list` accepts `state` as `opened` or `closed`, maps it to the GraphQL value, and refuses any other value naming it. Test fixtures standing in for GraphQL responses must use the GraphQL vocabulary, or a fixture agrees with a bug instead of with GitLab.
+`item_close`, `item_reopen` and `work_item_list` compare a node's `state` against the GraphQL enum, never the REST words. `work_item_list` accepts `state` as `opened` or `closed`, maps it to the GraphQL value, and refuses any other value naming it. A test double standing in for a GraphQL response uses the GraphQL vocabulary, so it cannot agree with a bug instead of with GitLab.
 
 ### MCP-WI-4 — Labels are added or removed individually and never replaced as a full set
 - **kind:** req

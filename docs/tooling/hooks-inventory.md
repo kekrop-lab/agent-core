@@ -97,13 +97,13 @@ There is no escape-hatch marker; a deliberate non-isolated spawn means temporari
 `alive`: some launch has a live child and no exit line (evidence from any launch counts, since the log is shared by every session). `unknown`: no launch line could be read (never a refusal). `dead`: launches are logged and none has a live child, the only refusing verdict.
 Every error direction lands on `alive` or `unknown` (a missed outage, never a false refusal); `MCP_GITLAB_LOG_DIR` counts only as seen in the hook's own process environment.
 
-### TOOL-HOOKS-15 — The worktree-isolation-guard hook was removed, because no predicate separates a dispatched role from the interactive session
+### TOOL-HOOKS-15 — No hook denies a dispatched role's shared-checkout branch verbs, because no predicate separates a dispatched role from the interactive session
 - **kind:** info
 - **depends:** TOOL-HOOKRT-8
 
-It once denied a dispatched role's `checkout`/`switch`/`stash`/`reset`/`branch -f` against the shared checkout while exempting the Architect. Every candidate signal failed by measurement: the transcript banner (resolves to the orchestrating Architect), `CLAUDE_CODE_CHILD_SESSION` (set in the interactive session too), `CLAUDE_CODE_SESSION_ID` (identical in both) and `transcript_path`.
-Denying whenever any linked worktree exists was rejected: it would block the Architect's recovery exactly when it is needed.
-The hook was first reduced to an unconditional `allow()`, then deleted with its test, CI job and wiring; a re-sync removes a consumer's stale entry (TOOL-HOOKRT-8).
+A hook denying a dispatched role's `checkout`/`switch`/`stash`/`reset`/`branch -f` against the shared checkout while exempting the Architect has no signal to key on: every candidate fails by measurement, the transcript banner (resolves to the orchestrating Architect), `CLAUDE_CODE_CHILD_SESSION` (set in the interactive session too), `CLAUDE_CODE_SESSION_ID` (identical in both) and `transcript_path`.
+Denying whenever any linked worktree exists is not used: it would block the Architect's recovery exactly when it is needed.
+A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TOOL-HOOKRT-8).
 
 ### TOOL-HOOKS-16 — The advisory and journaling hooks never block a tool call
 - **kind:** info

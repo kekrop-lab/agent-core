@@ -31,6 +31,9 @@
 #   VEN-STK-9 - depends cycles are allowed; staleness stays one hop; impact, accept, show --deps terminate
 #   VEN-STK-10 - check still fails a fact that lists itself in depends
 #   VEN-STK-11 - while a mention entry is missing, init, impact and accept still run and only check reports it
+#   VEN-STK-12 - check fails a tracker reference or a date outside a code span in a fact
+#   VEN-STK-13 - check fails a test-file name in a fact, code spans included
+#   VEN-STK-14 - the fact-content failures have no ignore list, config switch or soft mode
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -1782,10 +1785,124 @@ run init
 expect_red "self dependency next to cycles" 'docs/e.md:3: fact I-E-1 depends on itself'
 assert_not_contains "a self dependency is not reported as a cycle" 'cycle'
 
+# VEN-STK-12, VEN-STK-13, VEN-STK-14: the fact-content failures. fc_fact writes one info fact whose body is
+# the given text in a fresh fixture, with two test files present under tests/, then runs init and check.
+fc_fact() { # title body
+  fresh
+  printf '### I-F-1 — %s\n- **kind:** info\n\n%s\n' "$1" "$2" > "$D/docs/f.md"
+  : > "$D/tests/XTest.java"
+  : > "$D/tests/reference.json"
+  run init
+  run check
+}
+fc_red() { # name title body rule token line
+  fc_fact "$2" "$3"
+  assert_rc "$1 (red)" 1
+  assert_contains "$1 (names file, line, fact, rule and token)" "docs/f.md:$6: fact I-F-1 breaks $4: $5"
+  assert_eq "$1 (one problem)" "1" "$(problem_count)"
+}
+fc_green() { # name title body
+  fc_fact "$2" "$3"
+  assert_rc "$1 (green)" 0
+  assert_contains "$1 (green ok line)" "OK:"
+}
+
+# rule 1: tracker references
+fc_red "tracker #N in body" "Title" "See #123 for it." fact-content-tracker-ref '#123' 4
+fc_red "tracker !N in body" "Title" "See !45 for it." fact-content-tracker-ref '!45' 4
+fc_red "tracker #N in title" "Fix #7" "Body text." fact-content-tracker-ref '#7' 1
+fc_red "tracker issue URL" "Title" "See https://gl.example/g/p/-/issues/9 now." fact-content-tracker-ref 'https://gl.example/g/p/-/issues/9' 4
+fc_red "tracker MR URL" "Title" "See https://gl.example/g/p/-/merge_requests/9 now." fact-content-tracker-ref 'https://gl.example/g/p/-/merge_requests/9' 4
+fc_green "tracker-like tokens are no hits" "Title" 'Language C#1, entity &#123; and a mark # alone, plus a bang! and !x.'
+fc_green "tracker ref in an inline code span" "Title" 'The input `Fixes #1` is closing.'
+fc_green "tracker URL in a double-backtick span" "Title" 'Quote ``see /-/issues/4 ` here`` ends.'
+fc_red "tracker ref after an unmatched backtick" "Title" 'A ` then #5 stays text.' fact-content-tracker-ref '#5' 4
+fc_green "tracker ref in a fenced block" "Title" '```
+Fixes #1
+```'
+fc_red "tracker ref after a closed fence" "Title" '```
+code
+```
+Then #8.' fact-content-tracker-ref '#8' 7
+fc_green "clean fact has no tracker hit" "Title" "Plain requirement text."
+
+# rule 2: dates
+fc_red "date in body" "Title" "Decided on 2026-10-10 by us." fact-content-date 2026-10-10 4
+fc_red "date in title" "Since 2026-01-02" "Body text." fact-content-date 2026-01-02 1
+fc_red "date at a sentence end" "Title" "Done by 2026-10-10." fact-content-date 2026-10-10 4
+fc_green "date in an inline code span" "Title" 'The format is `2026-10-10`.'
+fc_green "date in a fenced block" "Title" '```
+2026-10-10
+```'
+fc_green "date-shaped parts are no hits" "Title" 'Versions 2026-10-100, 12026-10-10 and 2026-10 pass.'
+
+# rule 3: test-file names (full basename always, stem only when it contains "test")
+fc_red "test basename in body" "Title" "Covered by XTest.java today." fact-content-test-name XTest.java 4
+fc_red "test basename in title" "About XTest.java" "Body text." fact-content-test-name XTest.java 1
+fc_red "test stem containing test" "Title" "The XTest class checks it." fact-content-test-name XTest 4
+fc_red "fixture basename is a hit" "Title" "See reference.json here." fact-content-test-name reference.json 4
+fc_red "test basename inside a code span" "Title" 'Run `XTest.java` here.' fact-content-test-name XTest.java 4
+fc_red "test basename inside a fenced block" "Title" '```
+XTest.java
+```' fact-content-test-name XTest.java 5
+fc_green "stem without test is no hit" "Title" "A reference to the journal of reference is fine."
+fc_red "test basename ends a sentence" "Title" "Covered by XTest.java." fact-content-test-name XTest.java 4
+fc_red "test stem ends a sentence" "Title" "Uses the XTest." fact-content-test-name XTest 4
+fc_red "test name followed by dots" "Title" "Covered by XTest.java..." fact-content-test-name XTest.java 4
+fc_green "sentence-final longer tokens are no hits" "Title" "See MyXTest.java. Also XTest.javax."
+fc_red "fence closed only by the same marker" "Title" '```
+~~~
+```
+Then #8.' fact-content-tracker-ref '#8' 7
+fc_green "tilde line inside a backtick fence stays content" "Title" '```
+~~~
+Fixes #1
+```'
+fc_green "longer fence is closed only by an equal or longer run" "Title" '````
+```
+Fixes #1
+````'
+fc_red "shorter run does not close a longer fence, end closes it" "Title" '````
+```
+````
+Then #8.' fact-content-tracker-ref '#8' 7
+fc_green "case differs: xtest is no hit" "Title" "The xtest.java and xtest words."
+fc_green "longer token is no hit" "Title" "MyXTest.java and XTest.javax are other tokens."
+# a stem containing TEST in another case still matches (case-insensitive stem rule)
+fresh
+printf '### I-F-1 — T\n- **kind:** info\n\nThe MyTESTcase class.\n' > "$D/docs/f.md"
+: > "$D/tests/MyTESTcase.java"
+run init; run check
+assert_rc "uppercase TEST in the stem (red)" 1
+assert_contains "uppercase TEST stem reported" "fact-content-test-name: MyTESTcase"
+# no testPaths: rule 3 checks nothing
+fresh
+printf '{}\n' > "$D/.claude/docs-facts.json"
+printf '### I-F-1 — T\n- **kind:** info\n\nCovered by XTest.java and XTest.\n' > "$D/docs/f.md"
+: > "$D/tests/XTest.java"
+run init; run check
+assert_rc "no testPaths (green)" 0
+# a binary test file is skipped by the coverage scan, so its name is not read
+fresh
+printf '### I-F-1 — T\n- **kind:** info\n\nSee Bin.dat here.\n' > "$D/docs/f.md"
+printf 'a\0b' > "$D/tests/Bin.dat"
+run init; run check
+assert_rc "binary test file name is not read (green)" 0
+
+# VEN-STK-14: no config switch, every hit listed in one run, other commands keep working
+fresh
+printf '{ "testPaths": ["tests"], "ignoreFactContent": true }\n' > "$D/.claude/docs-facts.json"
+run check
+assert_rc "no config switch for fact content" 1
+fc_fact "Title" "See #123 and 2026-10-10 and XTest.java here."
+assert_eq "all three rules reported in one run" "3" "$(problem_count)"
+run accept I-F-1
+assert_rc "accept still works beside fact-content hits" 0
+
 # ---------------------------------------------------------------- report
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "FAILED: $FAIL_COUNT of $CASES assertions" >&2
   exit 1
 fi
-echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red"
+echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red, fact content (tracker references and dates outside code spans, test-file names everywhere, no switch)"

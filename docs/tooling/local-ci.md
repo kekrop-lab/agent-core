@@ -1,7 +1,7 @@
 ### TOOL-LCI-1 — This repository's own verify jobs run on a locally built image that is published nowhere
 - **kind:** info
 
-Most `verify` jobs in `.gitlab-ci.yml` (outside the `>>> agent-core managed block <<<` markers, plus `merge-gate-legs-test`) use `image: agent-core-ci:1`, built from `Dockerfile.ci` at the repository root, instead of `alpine:3.20` with a per-job `apk add`.
+Most `verify` jobs in `.gitlab-ci.yml` (outside the `>>> agent-core managed block <<<` markers, and the merge-gate regression-test job) use `image: agent-core-ci:1`, built from `Dockerfile.ci` at the repository root, instead of `alpine:3.20` with a per-job `apk add`.
 There is no container registry on purpose. The runner shares this machine's Docker daemon, so a locally built image is visible once the runner's `pull_policy` is `if-not-present` (GitLab's default `always` would look for it in a registry that does not exist).
 None of this reaches a consumer: the managed block keeps installing its tools at run time, so that no consumer needs a registry.
 

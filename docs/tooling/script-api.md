@@ -19,7 +19,7 @@ The point of the last field is that an undeclared direct API call is an invisibl
 - **depends:** TOOL-CTX-2
 
 For a `tooling/*.sh` or `tooling/*.cjs` entry the checker re-greps the file's `Classified <bucket>` marker (TOOL-CTX-2) on every run and fails when it is absent or differs from the declared value; the header is authoritative and the declaration derives from it.
-A `scripts/*` entry carries `"ci-only-by-directory"`, because `scripts/` was never marked: it is this repository's own never-vendored release and CI-publish tier and the path itself declares who runs it. Nothing is cross-checked there.
+A `scripts/*` entry carries `"ci-only-by-directory"`, because `scripts/` is not marked: it is this repository's own never-vendored release and CI-publish tier and the path itself declares who runs it. Nothing is cross-checked there.
 
 ### TOOL-SAPI-4 — Each declared endpoint must still appear literally in the script, or name a marker text that does
 - **kind:** req
@@ -47,7 +47,7 @@ The checker's own file is excluded from its sweep, since quoting the signals to 
 
 For a root-level `.cjs` candidate without a literal signal of its own, the checker follows `require()` breadth-first and transitively over two static shapes: a literal relative `require('./x')`/`require('../x')` and `require(path.join(__dirname, 'seg', ...))` with literal segments. Node builtins (from `module.builtinModules`) are skipped, comments are stripped first, and targets resolve as exact path, `.cjs`, `.js` or an `index` file.
 Any other argument (bare specifier, template literal, concatenation, variable, an unresolvable path) makes the whole candidate undecided and raises `unresolvable_require_target` rather than reading as "not reaching".
-The measured case was a script that required `mcp-gitlab/gitlab.cjs` and held none of the four signals itself; the pre-walk checker reported it clean.
+A script that requires `mcp-gitlab/gitlab.cjs` and holds none of the four signals itself still counts as reaching the API.
 
 ### TOOL-SAPI-8 — The sweep is positive evidence, with stated blind spots
 - **kind:** info

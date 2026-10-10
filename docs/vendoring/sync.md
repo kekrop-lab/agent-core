@@ -82,7 +82,7 @@ It reads the current user's own token (`AGENT_CORE_SYNC_TOKEN` or `GITLAB_TOKEN`
 ### VEN-SYNC-15 — The turnkey sync command merges the bump merge request unreviewed and returns to the default branch
 - **kind:** info
 
-`/sync-instructions-turnkey` composes `/sync-instructions` by pointer, never a copy. The review pause is gone, legitimate only because the diff is a mechanical, tag-pinned vendor of a tag the operator chose; a project where a sync can change agent behaviour in a way worth a look uses the plain command.
+`/sync-instructions-turnkey` composes `/sync-instructions` by pointer, never a copy. There is no review pause, which is legitimate only because the diff is a mechanical, tag-pinned vendor of a tag the operator chose; a project where a sync can change agent behaviour in a way worth a look uses the plain command.
 It handles all three exit paths (new MR, already-open MR, "already up to date", which exits before any MR lookup yet an earlier MR may be open). The merge needs the MR's own full 40-character `sha=`, tolerates a delay before `head_pipeline` appears, and falls back to a plain merge with no runner.
 
 ### VEN-SYNC-16 — install.sh is a generated wrapper around one bootstrap.sh invocation, not a sync path

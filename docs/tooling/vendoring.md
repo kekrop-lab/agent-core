@@ -8,9 +8,9 @@ A vendored `.xml` source carries no XML declaration, because a header stamped ah
 ### TOOL-VEND-2 — A .txt or .json file is vendored byte for byte with no header
 - **kind:** req
 
-A `.txt` hook payload is read verbatim into a live session's stdout, and no plain-text comment syntax stays invisible there. JSON has no comment syntax at all: stamping an HTML comment landed the shipped `.json` files in every consumer as invalid JSON.
-Both are still hashed as they lie on disk into the manifest and covered by the drift guard, so nothing is lost; the header was informational only.
-A `$comment` member in JSON was rejected because it needs a JSON-aware writer on every run, while the script's dependency contract is stock POSIX tooling with no parser.
+A `.txt` hook payload is read verbatim into a live session's stdout, and no plain-text comment syntax stays invisible there. JSON has no comment syntax at all: stamping an HTML comment would make the shipped `.json` files invalid JSON in every consumer.
+Both are hashed as they lie on disk into the manifest and covered by the drift guard, so nothing is lost; the header was informational only.
+No `$comment` member is written into JSON, because it needs a JSON-aware writer on every run, while the script's dependency contract is stock POSIX tooling with no parser.
 
 ### TOOL-VEND-3 — An extension with no header_for case is vendored without a header and a warning, never with a guessed comment syntax
 - **kind:** req
@@ -28,6 +28,7 @@ Side effect on every platform: those files are left staged in the target's index
 
 ### TOOL-VEND-5 — A sync prunes exactly the files the previous manifest listed that the new vendored set no longer contains
 - **kind:** req
+- **depends:** TOOL-CIFRAG-6
 
 A path in the consumer's previous `.claude/instructions.yml` that the new set lacks (a file dropped or renamed between tags, or a whole layer removed from `--layers`) is deleted and reported as `Removed stale vendored file`.
 The candidate set is the old manifest's path list, never a walk of `.claude/`, so nothing the consumer owns can be caught and the tree ends up matching the new manifest exactly.

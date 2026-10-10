@@ -1,7 +1,7 @@
 ### MCP-LIVE-1 — A dispatch of a role is refused when that role's MCP server process is positively dead
 - **kind:** req
 
-The check is a fourth leg of `tooling/hooks/dispatch-guard.cjs`, implemented in `tooling/hooks/mcp-server-liveness.cjs`. It refuses only on positive evidence of death found through the role's supervisor log, and replaced two `core/workflow.md` rules (the pre-dispatch availability check and the round-boundary pulse). It is evaluated on every `Agent` dispatch of a role, so each round of a multi-round run is covered.
+The check is a fourth leg of `tooling/hooks/dispatch-guard.cjs`, implemented in `tooling/hooks/mcp-server-liveness.cjs`. It refuses only on positive evidence of death found through the role's supervisor log, so the Architect needs no manual availability check or round-boundary pulse. It is evaluated on every `Agent` dispatch of a role, so each round of a multi-round run is covered.
 
 ### MCP-LIVE-2 — The failure the check exists for is a role dispatched with its server down, which does the work and cannot signal back
 - **kind:** info
@@ -24,7 +24,7 @@ No log, or a log directory found elsewhere, allows the dispatch. Any partly unre
 
 An override set only in a server's `env` block in `.mcp.json` is invisible to the hook, which then reads the default directory, where stale dead logs would refuse wrongly. No override is used in this repository.
 
-### MCP-LIVE-6 — The other candidate signals were rejected because they carry no server state or cannot tell a crash from health
+### MCP-LIVE-6 — The liveness check reads only the supervisor log because no other signal carries server state or tells a crash from health
 - **kind:** info
 
 The `Agent` `PreToolUse` payload holds nothing about any MCP server (a stdio server is a child of the harness, so a hook has nothing to query). The call journal writes no `disconnect` and no pid on a crash, so a crashed server's last call line looks live. The dispatch declaration in `status_transition`/`handoff_accept` is the Architect's claim, not the spawn, and could only check the same log. `claude mcp list` from the hook starts its own short-lived supervisor and reports a new process, not the session's connection. `locked`/`CLAUDE_*` environment and the transcript name no server.
@@ -34,7 +34,7 @@ The `Agent` `PreToolUse` payload holds nothing about any MCP server (a stdio ser
 
 Missed outages: pid reuse, a hung-but-present process, and another session's live server for the same role. Wrongful refusal: a live server whose own `starting` and heartbeat lines never reached the log (a write failure is swallowed by design) next to older dead launches, a state where the supervisor's diagnostics are already broken. Uncovered: a server alive while the client considers the connection unusable (a `Pending approval` server is caught only when an older dead launch is logged), and a server that dies after the dispatch started.
 
-### MCP-LIVE-8 — The old rule text was removed because the hook removes the need to remember to call `health`
+### MCP-LIVE-8 — The hook removes the need to remember to call `health` before a dispatch
 - **kind:** info
 
 For process death, the measured cause, no memory dependency remains. The rule "measure before asserting the channel is down" in field-notes still tells any role how to check a suspected outage itself. A project wanting a stronger check than process liveness has no portable one to add.

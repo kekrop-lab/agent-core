@@ -1,26 +1,26 @@
-### PROC-READS-1 — Role tags per section of workflow.md and field-notes.md were not built
+### PROC-READS-1 — The sections of workflow.md and field-notes.md carry no role tags
 - **kind:** info
 
-The proposal tagged each `##` section with the roles that need it so that a role reads only its own. At that granularity the saving was a few percent of a compliant dispatch's cost, because the orchestrated-dispatch section and the work-item creation section each hold blocks addressed to execution roles and so had to stay whole.
-Tagging that also split four oversized sections into role-tagged blocks was borderline against the stated 10 percent threshold and cost more than the actual practice of the time.
+Tagging each `##` section with the roles that need it, so that a role reads only its own, saves only a few percent of a compliant dispatch's cost, because the orchestrated-dispatch section and the work-item creation section each hold blocks addressed to execution roles and so stay whole.
+Splitting the oversized sections into role-tagged blocks as well costs more than the practice it would serve.
 
-### PROC-READS-2 — Dispatches mostly skipped workflow.md, so non-compliance and not volume was the dominant defect
+### PROC-READS-2 — Dispatches mostly skip workflow.md, so non-compliance and not volume is the dominant defect
 - **kind:** info
 
-Few dispatches read the large `workflow.md` at all, and the one rule found only there that is addressed to every execution role (never end a turn with a background process still running) was therefore skipped by construction.
-That finding, and not the token saving, was the case for delivering the text instead of asking roles to read it.
+Few dispatches read the large `workflow.md` at all, so a rule found only there that is addressed to every execution role (never end a turn with a background process still running) is skipped by construction.
+That, and not the token saving, is the case for delivering the text instead of asking roles to read it.
 
 ### PROC-READS-3 — Each role starts from a core that the harness delivers, not from a list of files to read
 - **kind:** info
 
 The universal core arrives through `CLAUDE.md`, each execution role has one assembled core `core/agents/<role>.md`, and the Architect's core is the output style `architect`.
-The only read the cores still name is the project's own `project_patterns.md` of the role. The cores do not tell a role to read the project overrides file or `project_params.md` at start.
+The only read the cores name is the project's own `project_patterns.md` of the role. The cores do not tell a role to read the project overrides file or `project_params.md` at start.
 
-### PROC-READS-4 — Replacing the loaders did not grow any role's start context
+### PROC-READS-4 — A role's start context with the assembled cores is smaller than a compliant start that reads the files itself
 - **kind:** info
 
-Measured on fresh headless sessions of the same launcher, the first-call context of every role was smaller with the assembled cores than with the vendored loaders, and the reads smaller than a compliant start's.
-Against what real dispatches read before, the Coder and Reviewer start moderately lighter; the large saving against a compliant start describes a read that real dispatches mostly skipped. The Tech-Writer, DevOps and Runner samples were single digits and are examples, not medians.
+Measured on fresh headless sessions of the same launcher, the first-call context of every role with the assembled cores is smaller than that of a compliant start that reads the files itself.
+Against what real dispatches read, the Coder and Reviewer start moderately lighter; the large saving against a compliant start describes a read that real dispatches mostly skip. The Tech-Writer, DevOps and Runner samples were single digits and are examples, not medians.
 
 ### PROC-READS-6 — A whole-file Read is silently truncated by the harness, so ranged reads are sized by lines
 - **kind:** info

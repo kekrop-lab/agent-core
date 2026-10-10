@@ -80,7 +80,7 @@ The body comes from a UTF-8 file with no NUL byte (rejected up front), is normal
 - **kind:** req
 
 Classified agent-facing data module, no CLI; read by `rule-hit-report.cjs` and by the test oracle. Ids are `<hook file>:<leg>` (or the hint row id for `after-command-hints`) and `<tool>:<rule>` for the merge-gate and round-gate refusals worth watching. Each entry carries `kind` and a `class` declared explicitly, `protective` (secrets, identity, destructive git, cross-project boundary, vendored writes) or `procedural`, never defaulted.
-It only decides what the report can call "never hit": a tool rule missing here is still journaled when it fires. `tests/rule-hit-journal.test.sh` fails a hook id that is used and unlisted, listed and unused, or without exactly one class.
+It only decides what the report can call "never hit": a tool rule missing here is still journaled when it fires. The shell test suite fails a hook id that is used and unlisted, listed and unused, or without exactly one class.
 
 ### TLS-15 — `tooling/sync-instructions.sh` resolves its credential, reports new layers and stops before the push in dry-run, beyond the sync-button contract
 - **kind:** req

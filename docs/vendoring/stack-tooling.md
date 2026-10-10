@@ -70,3 +70,28 @@ A `depends` entry equal to the fact's own ID is a `check` failure (exit 1) namin
 
 While a body mention is missing from `depends`, `init`, `impact` and `accept` still run and exit 0; only `check` reports the missing entry, so entries can be added and accepted one fact at a time.
 They refuse (exit 1) on a parser violation, a `depends` entry naming no fact, a duplicate ID or an asset that cannot be hashed.
+
+### VEN-STK-12 — `docs-facts.cjs check` fails a fact whose title or body holds a tracker reference or a date outside a code span
+- **kind:** req
+- **depends:** VEN-STK-1
+
+Two rules, each a `check` failure (exit 1) naming the file, line, fact ID, the rule name and the matched token; the metadata items are not scanned.
+`fact-content-tracker-ref`: the token `#` or `!` followed by digits, not preceded by a letter, a digit or `&` (so `C#1` and an HTML numeric entity are not hits), or a URL containing `/-/issues/` or `/-/merge_requests/`.
+`fact-content-date`: a whole-token date of four digits, a dash, two digits, a dash and two digits (`YYYY-MM-DD`).
+An inline code span (matching backtick runs on one line) and a fenced code block in the body are exempt from both rules, so a fact may quote the system's own input.
+
+### VEN-STK-13 — `docs-facts.cjs check` fails a fact that names a test file, code spans included
+- **kind:** req
+- **depends:** VEN-STK-1
+
+The rule is `fact-content-test-name`; it applies to the title and body (never the metadata items), has no code-span exemption, and each hit is a `check` failure (exit 1) naming the file, line, fact ID, the rule name and the matched token.
+Its files are the ones the coverage scan reads under `testPaths`; a token is a maximal run of `[A-Za-z0-9_.-]` with its trailing dots removed (sentence punctuation, so a name ending a sentence is still a hit), matched case-sensitively as a whole token.
+A hit is a file's full basename (extension included), always, or its basename without the last extension, only when that stem contains `test`, case-insensitively; a fixture's stem without `test` is never a hit, so ordinary words equal to such a stem stay legal.
+With no `testPaths` configured the rule checks nothing.
+
+### VEN-STK-14 — The fact-content failures of `docs-facts.cjs check` have no ignore list, config switch or soft mode
+- **kind:** req
+- **depends:** VEN-STK-1, VEN-STK-12, VEN-STK-13
+
+The tracker-reference, date and test-name rules are not configurable in `.claude/docs-facts.json` and have no per-fact or per-file exemption; the only exemption is the code-span one of the first two rules.
+The fix for a hit is editing the fact; `check` lists every hit in one run.

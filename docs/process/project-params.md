@@ -1,20 +1,20 @@
-### PROC-PARAMS-1 — The kind::constraint, status::closed and status::in-progress labels were deleted despite anonymizing their history
+### PROC-PARAMS-1 — The kind::constraint, status::closed and status::in-progress labels do not exist, and their deleted history reads as an empty label
 - **kind:** info
 - **depends:** PROC-WF-3
 
 Deleting a label anonymizes `resource_label_events` rather than erasing it: every surviving row that named one of the three now reads `label: null` (PROC-WF-3).
-The cost was accepted deliberately, in exchange for a vocabulary that no longer carries a kind the vendored model dropped or contradicts it with a terminal label of its own.
+The vocabulary carries no kind the vendored model drops and no terminal label of its own that contradicts it; the anonymization cost is accepted for that.
 
 ### PROC-PARAMS-2 — CI job facts are declared fields that a script compares with .gitlab-ci.yml, never prose claims
 - **kind:** info
 
-Prose about jobs drifted repeatedly: nine stale image and install claims were found once, and a syntax-heuristic classifier built to replace the prose was bypassed and re-patched twice more.
-The ruling: a document that is checked mechanically must not be prose in an arbitrary style but checkable facts. `scripts/check-ci-params-drift.cjs` therefore parses only the declared `ci-job-facts` fields and compares them field by field with what `.gitlab-ci.yml` says.
+Prose about jobs drifts, and a syntax-heuristic classifier over prose is bypassable.
+A document that is checked mechanically is checkable facts, not prose in an arbitrary style. `scripts/check-ci-params-drift.cjs` therefore parses only the declared `ci-job-facts` fields and compares them field by field with what `.gitlab-ci.yml` says.
 
 ### PROC-PARAMS-3 — Every read-or-compute-only CI job is interruptible so that a superseded pipeline is cancelled
 - **kind:** info
 
-`auto_cancel_pending_pipelines` was already enabled, yet superseded pipelines ran to completion and held runner slots: GitLab cancels a still-running pipeline only when every one of its jobs is `interruptible: true`, and the default is `false`.
+`auto_cancel_pending_pipelines` is enabled, yet superseded pipelines would run to completion and hold runner slots: GitLab cancels a still-running pipeline only when every one of its jobs is `interruptible: true`, and the default is `false`.
 The flag is drawn by consequence, not stage name: on every read or compute-only job, never on a job that writes externally (`publish-release`, `publish-maven-parent`, `sync-instructions`), since an aborted mid-write leaves state half-done.
 
 ### PROC-PARAMS-4 — A script that calls the GitLab API directly declares where it reaches, with what credential and why no MCP tool covers it
@@ -27,7 +27,7 @@ Every root-level `tooling/*.sh` and `tooling/*.cjs` carries a `Classified <bucke
 - **kind:** info
 
 The sweep signals are the literal `api/v4`, `PRIVATE-TOKEN`, `https?.request(` and `fetch(`, deliberately narrower than a bare `curl` grep.
-A prose summary rounded off a script that was described as a pure local processor but carried a live mode with the same `architect.pat` or `agent.pat` credential resolution; only the sweep found it.
+A prose summary can round off a script described as a pure local processor that carries a live mode with the same `architect.pat` or `agent.pat` credential resolution; only the sweep finds it.
 
 ### PROC-PARAMS-6 — A script is declared no-tool-possible for a structural reason and no-tool-yet only while an MCP tool is missing
 - **kind:** info
@@ -50,7 +50,7 @@ The refusal text states the two safe spellings: split the keyword, or reference 
 ### PROC-PARAMS-9 — The commit-message guard fails closed when its parsing modules cannot load and leaves named shapes to the two after-commit legs
 - **kind:** info
 
-Deleting or corrupting `command-resolve.cjs` once disabled the whole hook silently. It now denies any command whose raw text contains the word `commit`, and `gitlab-fence.cjs` denies the entire command, each deciding independently.
+Deleting or corrupting `command-resolve.cjs` would otherwise disable the whole hook silently, so it denies any command whose raw text contains the word `commit`, and `gitlab-fence.cjs` denies the entire command, each deciding independently.
 The shapes it cannot see (reused or edited messages, an interactive editor, a `-F` file created in the same command, unrecognized process launchers, runtime-substituted arguments) are listed in the hook's own header and are covered by `mr_merge` over the whole commit range and the CI job `closing-keyword-guard`.
 
 ### PROC-PARAMS-10 — Commit identity is enforced by a PreToolUse hook that prevents, not by a CI job that reports
@@ -68,8 +68,8 @@ The table is re-read live at check time, so the hook carries no literal username
 ### PROC-PARAMS-12 — The identity guard fails open on a missing module or an unreadable identities table, deliberately
 - **kind:** info
 
-Unlike the commit-message guard, whose fail-closed leg was earned by a live Reviewer measurement, no bypass through this hook has been measured, and fail-open is the family default (`glab-identity.cjs`, `bash-host-guard.cjs`): a guard that blocks every commit over its own missing dependency is worse than the defect it reduces.
-A table that is missing, unparsable or still placeholders is a data-source failure and also allows. Accepted gap: an identity variable passed as an argument of a wrapper (`env GIT_AUTHOR_NAME=x git commit`) is not captured. Revisit if a rework round measures a live bypass.
+Unlike the commit-message guard, whose fail-closed leg answers a measured bypass, no bypass through this hook is known, and fail-open is the family default (`glab-identity.cjs`, `bash-host-guard.cjs`): a guard that blocks every commit over its own missing dependency is worse than the defect it reduces.
+A table that is missing, unparsable or still placeholders is a data-source failure and also allows. Accepted gap: an identity variable passed as an argument of a wrapper (`env GIT_AUTHOR_NAME=x git commit`) is not captured.
 
 ### PROC-PARAMS-13 — The two GitLab fences arm only where their MCP replacement is present
 - **kind:** info
@@ -81,17 +81,17 @@ Unlike the other hooks, which are wired unconditionally, `gitlab-fence.cjs` and 
 - **kind:** info
 - **depends:** MCP-REG-11, MCP-REG-12, MCP-REG-13, MCP-REG-14
 
-The decision was made after a dispatched sub-session found every `mcp-gitlab-*` server pending approval. The mechanism, its gating, the trust step that no file can perform and the worktree behaviour are MCP-REG-11 to MCP-REG-14; nothing about it is restated here.
+Why: a dispatched sub-session otherwise finds every `mcp-gitlab-*` server pending approval. The mechanism, its gating, the trust step that no file can perform and the worktree behaviour are MCP-REG-11 to MCP-REG-14; nothing about it is restated here.
 
 ### PROC-PARAMS-15 — Protecting chore/release-v* is kept and exposes every protected CI/CD variable to that pipeline
 - **kind:** info
 
-Every job of a pipeline on a protected ref sees every protected variable, `PUBLIC_PUBLISH_TOKEN` included; before the protection only `master` and `v*` tags reached them. The cost was accepted deliberately.
-Lowering the protection was not an option: the exposure comes from the ref being protected, not from who may push to it.
+Every job of a pipeline on a protected ref sees every protected variable, `PUBLIC_PUBLISH_TOKEN` included, which protecting `chore/release-v*` extends beyond `master` and the `v*` tags. The cost is accepted.
+The protection is not lowered: the exposure comes from the ref being protected, not from who may push to it.
 
 ### PROC-PARAMS-16 — The Architect pushes the release branch, and a dispatched role commits and returns
 - **kind:** info
 - **depends:** PROC-PARAMS-15
 
-The alternative, lowering `push_access_level` to Developer so that every execution identity could push the release branch, was rejected: it would change nothing about the variable exposure of PROC-PARAMS-15, and it is a live, Owner-only, separately authorized settings mutation.
-The chosen route is documentation only: the Architect's Owner (50) level clears the Maintainer (40) bar.
+The release branch's `push_access_level` is not lowered to Developer so that every execution identity could push it: that would change nothing about the variable exposure of PROC-PARAMS-15, and it is a live, Owner-only, separately authorized settings mutation.
+The route is documentation only: the Architect's Owner (50) level clears the Maintainer (40) bar.

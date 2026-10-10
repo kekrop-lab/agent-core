@@ -37,7 +37,7 @@ A style with `keep-coding-instructions: true` is appended to the default system 
 
 When the consumer's `outputStyle` is another value, the architect core is not active in that project, and every `bootstrap.sh` run (so also `sync-instructions` and its turnkey variant) ends with a warning naming the value found and the two ways out: switch to `architect`, or merge their style's text with the body of `architect.md` into a project-owned style and keep selecting that one.
 
-### VEN-CORE-8 — A retired Architect-core SessionStart hook entry is removed on re-sync and other entries stay
+### VEN-CORE-8 — A stale Architect-core SessionStart hook entry is removed on re-sync and other entries stay
 - **kind:** req
 
 A SessionStart entry that prints the old payload file, or one that prints the style source (`.../output-styles/architect.md`, a stand-in a project may keep until it can vendor the style), is removed from `settings.json` on re-sync. Every other SessionStart entry stays.

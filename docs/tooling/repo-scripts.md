@@ -32,7 +32,7 @@ Every allowed hit is an entry in `scripts/core-read-allowlist.json` with a non-e
 - **kind:** req
 
 CI job `check-contract-coverage` and a cheap-gate step; needs no token or network. It scans every `.cjs` under `tooling/mcp-gitlab/` for a REST GET call site (a `.rest(` call with `method: 'GET'`, `restPaginated(` or `fetchAllPages(`) and requires the reading file's basename to be named in a structural zone of `scripts/contract-check.cjs` (a `violationsFor*` function, a `CONTRACT_POINTS` entry, or the `NOT_COVERED` / `NO_GITLAB_FAKE_TO_COMPARE` lists).
-Exit 0 and one `OK` line, or one `FOUND:` line per unaccounted file and exit 1. Options `--scan-dir`, `--contract-check-file`, `--exclusions-file` exist for the test fixtures.
+Exit 0 and one `OK` line, or one `FOUND:` line per unaccounted file and exit 1. Options `--scan-dir`, `--contract-check-file`, `--exclusions-file` redirect the inputs.
 
 ### SCR-7 — `scripts/check-default-output-paths.cjs` fails when a script defaults its write target into the working tree
 - **kind:** req
@@ -40,10 +40,10 @@ Exit 0 and one `OK` line, or one `FOUND:` line per unaccounted file and exit 1. 
 CI job `check-default-output-paths`; not a cheap-gate step. It scans `tooling/**/*.cjs` and `scripts/**/*.cjs` for an `--out` or `--log` style flag default, or a module-level log directory, that resolves to a relative in-tree path. A usage is safe only when the `DEFAULT_*` identifier is an argument of `path.join`/`path.resolve` whose other argument traces, along every assignment and return edge, to `os.tmpdir()`.
 Exit 0 and one `OK` line (plus `NOTE` lines for declared exemptions), or one `FOUND:` line per unsafe default and exit 1. Option `--repo-root <path>`, default the current directory. It does not see shell defaults or a default declared over several lines.
 
-### SCR-8 — `scripts/check-tests-wired.cjs` proves every `tests/*.test.sh` ran in CI by comparing execution markers with the test files
+### SCR-8 — `scripts/check-tests-wired.cjs` proves every test file of the shell suite ran in CI by comparing execution markers with the test files
 - **kind:** req
 
-CI job `check-tests-wired`, run after the test jobs. Each test file sources `tests/lib/mark-ran.sh`, which writes an empty marker into `tests/.markers/` when the file starts, and every test job publishes that directory as an artifact. The script compares the two sets and reads no YAML or shell.
+CI job `check-tests-wired`, run after the test jobs. Each test file sources the suite's shared helper, which writes an empty marker into `tests/.markers/` when the file starts, and every test job publishes that directory as an artifact. The script compares the two sets and reads no YAML or shell.
 `FOUND: unwired` names a test file with no marker (it did not run, or its job lacks the artifact declaration); `FOUND: stale_marker` names a marker without a test file. Exit 0 and one `OK` line when the sets are equal, exit 1 otherwise. Options `--tests-dir`, `--markers-dir`. A wiring mistake gives a false `unwired`, never a false pass.
 
 ### SCR-9 — `scripts/check-merge-gate-legs.cjs` compares the merge-gate record in `project_params.md` with the live project settings
@@ -55,7 +55,7 @@ Exit 0 when all readable legs match; 1 on self-test failure, a missing `GITLAB_T
 ### SCR-10 — `scripts/contract-check.cjs` compares the MCP server's response-shape assumptions with the live GitLab instance
 - **kind:** req
 
-CI job `contract-check` on the token `CONTRACT_CHECK_TOKEN` (`GITLAB_TOKEN`, `read_api`, never on the command line). Offline self-test first: each assertion function must flag a seeded copy of the #286 defect (`state: 'opened'` in a GraphQL-shaped node) and accept a good fixture, else it halts before any network call. Live mode then issues GET or read-only GraphQL calls against items the tracker already holds and checks response shape and value vocabulary, never behaviour. It prints every uncovered stub endpoint (`NOT_COVERED`).
+CI job `contract-check` on the token `CONTRACT_CHECK_TOKEN` (`GITLAB_TOKEN`, `read_api`, never on the command line). Offline self-test first: each assertion function must flag a seeded copy of the REST-word state defect (`state: 'opened'` in a GraphQL-shaped node) and accept a good fixture, else it halts before any network call. Live mode then issues GET or read-only GraphQL calls against items the tracker already holds and checks response shape and value vocabulary, never behaviour. It prints every uncovered stub endpoint (`NOT_COVERED`).
 Exit 0 when the self-test passes and every contract point is clean; non-zero on a broken self-test, a shape or vocabulary mismatch, or a failed live call. Options `--self-test-only`, `--host`, `--project`.
 
 ### SCR-11 — `scripts/publish-release.sh` publishes a release tag as one snapshot commit to the public mirror

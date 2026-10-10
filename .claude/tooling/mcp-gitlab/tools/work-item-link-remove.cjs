@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-link-remove.cjs — `work_item_link_remove` (#645, child of
  * Issue #643). ARCHITECT-ONLY (policy.cjs's ARCHITECT_ONLY_TOOLS, like the

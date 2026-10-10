@@ -1,7 +1,7 @@
 ### VEN-MOD-1 — The module lifecycle is an opt-in layer, not part of the universal core
 - **kind:** info
 
-Decided because the module lifecycle model and its overrides template were imported into the always-loaded chain, so every session of every role carried about two thirds of the universal core in module text whether or not the project had modules.
+The module lifecycle model and its overrides template are not imported into the always-loaded chain: that would put module text, about two thirds of the universal core, into every session of every role whether or not the project had modules.
 The model lives in `stack/modules/`, vendored only when a consumer selects it in `--layers`, and read through the same generic `index.md` role table the stack layers use. A consumer without the layer receives no module, freeze or review-closure text.
 
 ### VEN-MOD-2 — The modules layer has one file per role and every rule keeps its old section number
@@ -14,7 +14,7 @@ Old rule homes: section 0 (scope) in `architect.md`; section 1 (modules map, one
 - **kind:** info
 
 `.claude/module-lifecycle_overrides.md` is project-owned and wins: a `## N.` section replaces every rule tagged `§N`. Each role file opens by telling its role to read it. Sections are numbered by the rule they replace and never renumbered, so an existing consumer override keeps meaning what it meant and a sequential numbering cannot make references lie silently.
-The file is no longer imported into `AGENTS.md`. Its template lives in the layer, and the authoring guidance in `stack/modules/README.md`.
+The file is not imported into `AGENTS.md`. Its template lives in the layer, and the authoring guidance in `stack/modules/README.md`.
 
 ### VEN-MOD-4 — The overrides file is seeded only when the modules layer is selected
 - **kind:** req
@@ -36,11 +36,11 @@ Such a consumer has its vendored `.claude/module-lifecycle.md` pruned as stale a
 
 Signs: an override file with no active `## 0.` section, or a filled `## Module map` in the Architect's `project_patterns.md`, with `"noModules": true` not declared. A config that merely does not set `noModules` is used only as the silencing condition and is never a sign on its own: the shipped config template carries `"noModules": false`, so it would warn every fresh consumer.
 
-### VEN-MOD-8 — Module rules left the manifesto, the cores and the templates in favour of the layer files
+### VEN-MOD-8 — Module rules live in the layer files, not in the manifesto, the cores or the templates
 - **kind:** info
 
-The multi-module edit lock and the freeze wording of the expensive gate leg are gone from `core/manifesto.md` (their rule is `stack/modules/coder.md` section 1 and `freeze.md`); the manifesto keeps the gap at section 6. The Coder, Reviewer and Architect cores lost their one-module, Frozen-observation and freeze-trigger lines to the layer files.
-`core/workflow.md` sections 1, 2, 5 and 7 and `core/templates/project_params.md` now say nothing module-specific; `/onboard` writes a `## Module map` into the Architect's `project_patterns.md` only when the answer is "modules".
+The multi-module edit lock and the freeze wording of the expensive gate leg are in `stack/modules/coder.md` section 1 and `freeze.md`, not in `core/manifesto.md`, which keeps the gap at section 6. The Coder, Reviewer and Architect cores carry no one-module, Frozen-observation or freeze-trigger lines.
+`core/workflow.md` sections 1, 2, 5 and 7 and `core/templates/project_params.md` say nothing module-specific; `/onboard` writes a `## Module map` into the Architect's `project_patterns.md` only when the answer is "modules".
 
 ### VEN-MOD-9 — Frozen narrows review to the checkable bucket because unbounded review never terminates
 - **kind:** info

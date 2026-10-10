@@ -36,7 +36,7 @@ With `attachToExistingTag: true` (default `false`) the tag is REQUIRED to exist,
 ### MCP-REL-8 — `milestone_update` changes a milestone's title and/or description only
 - **kind:** req
 
-At least one is required. It never touches state or item assignments, and it replaced `milestone_rename`. The milestone tools are `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`, `milestone_update`, `milestone_close` and `milestone_reopen`; `milestone_close` refuses while items are open.
+At least one is required. It never touches state or item assignments, and there is no separate rename tool. The milestone tools are `milestone_create`, `milestone_list`, `milestone_get`, `milestone_items`, `milestone_update`, `milestone_close` and `milestone_reopen`; `milestone_close` refuses while items are open.
 
 ### MCP-REL-9 — `protected_branches_list` and `protected_tags_list` are read tools for every role and return an empty list when nothing is protected
 - **kind:** req

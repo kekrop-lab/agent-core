@@ -36,7 +36,7 @@ Not covered: a custom `/etc/hosts` alias, an IPv4-mapped IPv6 literal, a reverse
 ### MCP-FENCE-8 — A command that references a path under the secrets directory is denied as a class, except `git`
 - **kind:** req
 
-Any command (`git` excepted) whose command word or argument tokens reference `.claude/secrets` is denied, not a fixed list of reader binaries: `awk`, `sed`, `grep`, `python3 -c` and a `curl -F file=@<pat-path>` upload all read or exfiltrated the file when only ten readers were listed. That includes `cp`/`mv` of a PAT file into a worktree, which is no longer needed because worktrees fall back to the main checkout's file.
+Any command (`git` excepted) whose command word or argument tokens reference `.claude/secrets` is denied, not a fixed list of reader binaries: `awk`, `sed`, `grep`, `python3 -c` and a `curl -F file=@<pat-path>` upload all read or exfiltrate the file, so a list of reader binaries cannot be complete. That includes `cp`/`mv` of a PAT file into a worktree, which is never needed because worktrees fall back to the main checkout's file.
 
 ### MCP-FENCE-9 — The one carve-out is `git`, and anything else that seems to need one is a missing MCP tool
 - **kind:** info
@@ -61,7 +61,7 @@ Claude Code's Glob does not honour `.gitignore`, so a pattern such as `*.pat` se
 ### MCP-FENCE-13 — The only agent-composed route past the fence is a human running the command in an external terminal
 - **kind:** info
 
-The agent may compose the command as text; a human pastes it into their own shell outside Claude Code. Pasting it back with the `!` prefix still goes through Bash and is denied. A server-side `gitlab_raw` passthrough was rejected: a hatch reachable by an agent is a hole in the door, and the manual cost is the pressure that gets the missing tool added. The declared script channel is routine, not a last resort.
+The agent may compose the command as text; a human pastes it into their own shell outside Claude Code. Pasting it back with the `!` prefix still goes through Bash and is denied. The server has no `gitlab_raw` passthrough: a hatch reachable by an agent is a hole in the door, and the manual cost is the pressure that gets the missing tool added. The declared script channel is routine, not a last resort.
 
 ### MCP-FENCE-14 — The hooks are an early error message, and a missing credential is the real boundary for CI-only scripts
 - **kind:** info

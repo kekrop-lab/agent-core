@@ -1,7 +1,7 @@
 ### MCP-COV-1 — Every GitLab operation an agent performs has an MCP tool that applies its rule, or a named decision
 - **kind:** info
 
-The coverage inventory exists because a gap closed in prose and open in code is how an earlier release shipped broken once. An operation counts as covered only when a tool performs it and applies the rule, and a test names that rule; text describing an operation is removed only where its row is closed.
+The coverage inventory exists because a gap closed in prose and open in code ships broken. An operation counts as covered only when a tool performs it and applies the rule, and a test names that rule; text describing an operation is removed only where its row is closed.
 
 ### MCP-COV-2 — A coverage verdict is one of five values
 - **kind:** info
@@ -17,7 +17,7 @@ The forward pass enumerates operations and finds their tools; the reverse pass w
 ### MCP-COV-4 — The MCP client dissolves the `glab` shell and argument artifacts
 - **kind:** info
 
-Under MCP these no longer exist: `glab api graphql --input` sending an empty query, GraphQL `-f` variables needing scalars, REST `PUT --input` silently no-op'ing, non-ASCII double-encoding through `-f field=$VAR`, UTF-8 no-BOM file recipes, and display artifacts of CLI output. The client builds JSON bodies in-process; it takes host and project from its own registration, never from the cwd or a call argument; it holds its credential for the process lifetime; and no shared mutable `glab` config exists in the MCP path.
+Under MCP these do not arise: `glab api graphql --input` sending an empty query, GraphQL `-f` variables needing scalars, REST `PUT --input` silently no-op'ing, non-ASCII double-encoding through `-f field=$VAR`, UTF-8 no-BOM file recipes, and display artifacts of CLI output. The client builds JSON bodies in-process; it takes host and project from its own registration, never from the cwd or a call argument; it holds its credential for the process lifetime; and no shared mutable `glab` config exists in the MCP path.
 
 ### MCP-COV-5 — General shell and encoding lore that no tool can apply lives in command hints
 - **kind:** info

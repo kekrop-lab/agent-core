@@ -1,7 +1,7 @@
 ### MCP-ADM-1 — The CI/CD variable tools never echo a written value and have no delete counterpart
 - **kind:** req
 
-Architect-only: `variable_list` omits values, `variable_get` returns one named key including its value, `variable_set` creates or updates and never echoes the sent value back. No delete tool exists, a deliberate decision recorded in each module's header.
+Architect-only: `variable_list` omits values, `variable_get` returns one named key including its value, `variable_set` creates or updates and never echoes the sent value back. No delete tool exists.
 
 ### MCP-ADM-2 — A bare 403 from a variable tool is rewritten to name a project role below Maintainer
 - **kind:** req
@@ -36,4 +36,4 @@ The tool reads time tracking before and after. A deletion must remove the entry 
 ### MCP-ADM-8 — Timelogs are listed and deleted through GraphQL and adjusted through REST because that is what the instance supports
 - **kind:** info
 
-Measured live on the CE instance: REST has no list or delete for individual timelogs (only totals-only `time_stats`), so listing and deleting use GraphQL (`Issue.timelogs`, `timelogDelete`). A signed adjustment uses REST `add_spent_time` with an explicit `"<N>s"` duration, because GraphQL `timelogCreate` refuses a negative amount. A `/spend` quick action posted through `comment_post` is not a correction path, since nothing confirms its effect. The record is in `tools/lib/time-tracking.cjs`, and the read shape is pinned by the `graphql-time-tracking` point of `scripts/contract-check.cjs`.
+Measured live on the CE instance: REST has no list or delete for individual timelogs (only totals-only `time_stats`), so listing and deleting use GraphQL (`Issue.timelogs`, `timelogDelete`). A signed adjustment uses REST `add_spent_time` with an explicit `"<N>s"` duration, because GraphQL `timelogCreate` refuses a negative amount. A `/spend` quick action posted through `comment_post` is not a correction path, since nothing confirms its effect. The record is in `tools/lib/time-tracking.cjs`, and the read shape is checked against the live instance by the `graphql-time-tracking` point of `scripts/contract-check.cjs`.

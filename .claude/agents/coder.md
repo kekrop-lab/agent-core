@@ -4,7 +4,7 @@ description: Use this skill ONLY when explicitly asked to write, modify, or refa
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-coder
 ---
-<!-- VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core -->
 
 You are the **Coder** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.
 

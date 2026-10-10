@@ -6,7 +6,7 @@
 ### MCP-VAL-2 — A tool's own domain refusal stays as a second line behind the central schema check
 - **kind:** info
 
-Before schema enforcement, `additionalProperties: false` was documentation only: a handler read its object argument field by field and silently discarded the rest, and one stray field even persisted into the tracker through a depends-on entry. A tool's own refusal for the same fact (such as the report validator's allowed-keys rule) is now reachable only by code that bypasses the server, such as unit tests.
+`additionalProperties: false` is enforced by the schema, not documentation only: otherwise a handler reads its object argument field by field, silently discards the rest, and a stray field can persist into the tracker through a depends-on entry. A tool's own refusal for the same fact (such as the report validator's allowed-keys rule) is reachable only by code that bypasses the server, such as unit tests.
 
 ### MCP-VAL-3 — The schema dialect is deliberately narrow and covers only the keywords this repository's schemas use
 - **kind:** info

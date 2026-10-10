@@ -13,10 +13,10 @@
 
 Unreadable, unparsable or schema-invalid files fail startup: a required string or number missing or wrongly shaped, `roles`/`labels`/`naming`/`barrier`/`workItems` not objects, a malformed `naming["extra-branches"]` regex source, or a `barrier.jobs` entry that is not a non-empty, distinct job-name string. A freshly seeded template with every field still `<...>` is this case, not the absent one.
 
-### MCP-CONF-4 — A project config that was absent by default became mandatory because optional wiring left features silently dead
+### MCP-CONF-4 — The project config is mandatory because optional wiring would leave features silently dead
 - **kind:** info
 
-Tolerating an absent file was right while no feature read it. Once assignee derivation and `naming["extra-branches"]` consumed it, a consumer upgrading with no config got a feature that looked installed and did nothing, which is worse than a server that refuses to start until the config is filled in.
+Assignee derivation and `naming["extra-branches"]` read the config. A consumer with no config would get a feature that looks installed and does nothing, which is worse than a server that refuses to start until the config is filled in.
 
 ### MCP-CONF-5 — bootstrap.sh points `MCP_GITLAB_PROJECT_CONFIG` at the seeded config on every entry, so an unfilled template fails with a field-level message
 - **kind:** req

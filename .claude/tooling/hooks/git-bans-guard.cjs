@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash tool (Task #381). Denies
  * four `git` invocation shapes that were, before this Task, forbidden ONLY

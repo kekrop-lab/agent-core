@@ -2,7 +2,7 @@
 - **kind:** info
 - **depends:** REP-DISP-19, REP-DISP-20, REP-TOKEN-3
 
-`role`, `kind` (`initial` or `rework`), `model`, `agent_id`, `session_id`, `started` and `ended` of a `dispatches[]` entry are supplied by the orchestrating Architect at dispatch time, so they are captured as they happen; `model` is no longer taken on trust, since the server checks it against the role's pinned model when declared and may correct it from the sub-agent transcript (REP-DISP-19, REP-DISP-20).
+`role`, `kind` (`initial` or `rework`), `model`, `agent_id`, `session_id`, `started` and `ended` of a `dispatches[]` entry are supplied by the orchestrating Architect at dispatch time, so they are captured as they happen; `model` is not taken on trust, since the server checks it against the role's pinned model when declared and may correct it from the sub-agent transcript (REP-DISP-19, REP-DISP-20).
 At a Task's first dispatch the Architect creates a draft report (`"draft": true`); every later dispatch appends a new entry, edited in place through the GitLab notes API.
 The token fields are not part of live capture (see REP-TOKEN-3).
 
@@ -64,10 +64,10 @@ No `status::` label changes.
 ### REP-DISP-10 — A round boundary is declared at the status transition, with one named residual gap
 - **kind:** info
 
-Decision: no new vocabulary; two required arguments on already Architect-only tools.
-A `status::impl -> status::impl` self-edge was rejected because GitLab emits no `resource_label_event` when a label already on an item is added again, so route miners would never see it.
-A round modelled as its own entity was rejected because it would widen the vendored transition table every consumer carries.
-Residual gap, accepted and not closed: nothing forces the second `report_append_dispatch` for an extra same-stage round, so such a round can go undeclared.
+No new vocabulary: two required arguments on already Architect-only tools.
+A `status::impl -> status::impl` self-edge is not used, because GitLab emits no `resource_label_event` when a label already on an item is added again, so route miners would never see it.
+A round is not modelled as its own entity, because that would widen the vendored transition table every consumer carries.
+Accepted limitation: nothing forces the second `report_append_dispatch` for an extra same-stage round, so such a round can go undeclared.
 
 ### REP-DISP-11 — notDispatched records each declared "nobody is dispatched" round
 - **kind:** req
@@ -88,15 +88,15 @@ A consumer must check `finalizeUpperBound` as well before trusting `ended - star
 - **kind:** req
 
 Each open entry gets `ended` equal to the finalize call's clock, `autoClosed: true` and `finalizeUpperBound: true`; the entry stays in `dispatches[]`.
-The bounded `seq` values are returned in the result field `zeroedSeqs` (the name is kept from an earlier design; it now means "bounded"), so the sweep is automatic but never silent.
+The bounded `seq` values are returned in the result field `zeroedSeqs` (the name means "bounded"), so the sweep is automatic but never silent.
 A report finalized before the field may carry the old shape (`autoClosed`, `ended === started`); existing reports are never rewritten, and consumers exclude both shapes from duration statistics.
 
 ### REP-DISP-14 — The finalize sweep writes an upper bound, not a zero-length window
 - **kind:** info
 
-Window closing at round open now gives most forgotten windows a real end, so the sweep only reaches a Task's last round.
-For that case `ended = started` was actively misleading: under the half-open partition rule of `mine-dispatch-tokens.cjs` a zero-length window absorbs every trailing transcript message (`tools/lib/window-usability.cjs`).
-A refusal was also rejected, because a window left open past finalize can never be closed again and the refusal would only block the close.
+Window closing at round open gives most forgotten windows a real end, so the sweep only reaches a Task's last round.
+For that case `ended = started` would be misleading: under the half-open partition rule of `mine-dispatch-tokens.cjs` a zero-length window absorbs every trailing transcript message (`tools/lib/window-usability.cjs`).
+The sweep does not refuse instead, because a window left open past finalize can never be closed again and a refusal would only block the close.
 
 ### REP-DISP-15 — closeDelayed marks a window whose close was late, without making the time editable
 - **kind:** req
@@ -108,10 +108,10 @@ The persisted marker lets a consumer exclude the window from duration statistics
 ### REP-DISP-16 — closeDelayed is a closed-set, caller-asserted marker because no server check can judge a late close
 - **kind:** info
 
-It generalised an earlier `outageDelayed` once a second cause, the orchestrator not closing a window promptly, produced the same corrupt duration with no outage.
+It covers every cause of a late close, an outage or the orchestrator not closing a window promptly, since each produces the same corrupt duration.
 A closed cause set keeps a reader from taking "no marker" to mean "the duration is fine".
 The server never sees the instant the sub-session returned, so no authoritative mechanical verdict on a window's plausibility exists.
-A non-binding heuristic detector that only flags long unmarked windows is left explicitly open and undecided.
+No detector flags long unmarked windows.
 
 ### REP-DISP-17 — The dispatch tools refuse a rework round beyond the project's cap, counted per loop and implementer role
 - **kind:** req
@@ -130,7 +130,7 @@ It names the park-answer comment (a missing comment, or one that is not a park a
 
 ### REP-DISP-19 — A declared dispatch model is checked against the role's pinned model alias, and a mismatch is refused unless overridden with a recorded reason
 - **kind:** req
-- **depends:** REP-DISP-22
+- **depends:** MCP-REP-17, REP-DISP-22
 
 At declaration time (`dispatch.model` of `status_transition` and `handoff_accept`, `entry.model` of `report_append_dispatch`) the server reads the `model:` alias in the frontmatter of the role's agent definition (`<agents dir>/<role>.md`, directory per MCP-REP-17) and compares its family with the declared model's family.
 When the families differ, the call is refused with rule `dispatch-model-mismatch`, naming the role, the declared model and the pinned model, before anything is written.

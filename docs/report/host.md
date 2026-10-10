@@ -83,4 +83,4 @@ Producer jobs, the runner mount and every `REPORTS_ROOT` variable stay untouched
 A container named after its first tenant misleads once a second tenant publishes: `docker rename` plus the compose service name and `container_name:` in the same pass, or the next `compose up` recreates the old name.
 Docker has no in-place volume rename: create the new volume, copy every byte, repoint the runner mount, restart the runner, and remove the old volume only after the new mount is confirmed live, since removing it earlier destroys the last-successful-output floor of the publish-layout retention.
 Fix the serving shape (REP-HOST-10) first.
-It was done once, on the one instance that needed it, and is deliberately not a step-by-step procedure.
+It is deliberately not a step-by-step procedure.

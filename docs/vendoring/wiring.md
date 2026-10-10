@@ -58,11 +58,11 @@ The top-level `subagentStatusLine` is set to the vendored `subagent-status-line.
 PreToolUse guards include `session-hygiene`, `glab-identity`, `bash-host-guard`, `commit-message-guard` (closing keyword in a commit message), `commit-identity-guard` (author not matching `project_params.md` section 7), `git-bans-guard` (repointing the push remote, credential-shaped arguments, force-push, `--no-verify`), `vendored-file-write-fence`, `script-allowlist-guard`, `push-credential-guard`, `gitlab-fence` and `gitlab-secrets-file-fence`.
 `after-command-hints.cjs` is wired on PostToolUse and PostToolUseFailure (`Bash|PowerShell`) as one table of pattern and hint rows. SessionStart runs `version-check.cjs` (pin versus latest tag) and `parked-tasks.cjs`. The set is whatever `bootstrap.sh` wires; this list is not exhaustive.
 
-### VEN-WIRE-11 — One guard was removed and another reduced because a PreToolUse hook cannot tell which role is acting
+### VEN-WIRE-11 — No PreToolUse guard resolves the acting role, because a hook cannot tell which role is acting
 - **kind:** info
 
-The acting role was resolved from the last `[Claude Log | <Role>]` transcript banner, which resolves to the orchestrating Architect from inside every dispatched sub-session. So `worktree-isolation-guard.cjs` was first reduced to an unconditional allow and then removed (the `CLAUDE_CODE_CHILD_SESSION` variable also proved set in the top-level session, and no other signal is readable by a hook).
-`push-credential-guard.cjs` keeps only its leg that denies a `git push` lacking both halves of the credential-helper recipe (a leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry); its PAT-ownership leg was removed for the same reason.
+The last `[Claude Log | <Role>]` transcript banner resolves to the orchestrating Architect from inside every dispatched sub-session, `CLAUDE_CODE_CHILD_SESSION` is also set in the top-level session, and no other signal is readable by a hook. So no worktree-isolation guard exists.
+`push-credential-guard.cjs` has only its leg that denies a `git push` lacking both halves of the credential-helper recipe (a leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry); it has no PAT-ownership leg for the same reason.
 
 ### VEN-WIRE-12 — Notification and model settings are defaulted only when the key is absent
 - **kind:** req
@@ -74,4 +74,4 @@ The acting role was resolved from the last `[Claude Log | <Role>]` transcript ba
 
 The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, run `apk add --no-cache` with a package set that equals, as a set, the `# apk-deps:` header line of the script each runs (`tooling/instructions-drift.sh`, `tooling/sync-instructions.sh`). A package the script declares but the job lacks, or one the job installs but the script does not declare, is a failure.
 Both sides are read from the real files on every run, so there is no second hand-kept list. The comparison is static and runs no image.
-A fixture reproducing the earlier defect, a job installing `coreutils` for a script declaring `coreutils, git`, is detected and names `git` as the missing package.
+A job installing `coreutils` for a script declaring `coreutils, git` is detected and names `git` as the missing package.

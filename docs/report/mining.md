@@ -5,13 +5,13 @@
 A caller never supplies them as computed arguments, and there is no code path that finalizes without mining.
 A consumer that has not vendored the `tooling` layer computes them by hand.
 
-### REP-MINE-2 — Mining moved inside report_finalize because validating a caller's value could not tell a measured one from a remembered one
+### REP-MINE-2 — Mining runs inside report_finalize because validating a caller's value cannot tell a measured one from a remembered one
 - **kind:** info
 - **depends:** REP-DISP-3
 
-The earlier principle was "validate, never compute".
-It held only while "outside the tool" meant a verifiable process; in practice it meant an agent's memory of the Task, and a misremembered report and a measured one validated identically because the check asked only whether the value was shaped like a mined field.
-The tool is now the sole source of the value, the same way it is for `started` and `ended` (REP-DISP-3).
+The tool computes the mined fields and does not merely validate a caller's value.
+A value computed outside the tool is in practice an agent's memory of the Task, and a misremembered report and a measured one validate identically because the check asks only whether the value is shaped like a mined field.
+The tool is the sole source of the value, the same way it is for `started` and `ended` (REP-DISP-3).
 
 ### REP-MINE-3 — report_finalize refuses a missing or empty mined-fields answer and honours only the declared authored sub-fields
 - **kind:** req

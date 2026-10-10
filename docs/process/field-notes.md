@@ -1,7 +1,7 @@
 ### PROC-NOTES-1 — core/field-notes.md has no sections 4 and 5 and its remaining sections keep their numbers
 - **kind:** info
 
-The `glab` and shell mechanics those sections documented (GraphQL argument encoding, the MR-thread shell recipe, merge and closing shell mechanics) are now performed by MCP tools, or were defects of `glab`'s own argument handling.
+The `glab` and shell mechanics those sections would cover (GraphQL argument encoding, the MR-thread shell recipe, merge and closing shell mechanics) are performed by MCP tools, or were defects of `glab`'s own argument handling.
 Renumbering would break every reference to the file by number, in its own siblings and beyond; the gap costs less. Sections 1-3 keep only what no tool can close (a consequence, not a call) and general Windows, shell and encoding lore; section 6 keeps only the rules that outlive `glab`.
 
 ### PROC-NOTES-2 — The shell-level traps of the glab era do not exist on the MCP channel
@@ -20,7 +20,7 @@ No environment variable and no field of the hook's payload (`tool_name`, `tool_i
 - **depends:** PROC-WF-6
 
 The variable is set in the top-level interactive session's own Bash environment too.
-A hook keyed on it was once measured to receive it in a non-isolated dispatch, for one branch-mutating verb in the main checkout, and that was misread as evidence that it identifies a dispatch. A one-off non-isolated Runner dispatch probed exactly this. The guard built on that reading denied the Architect's own main-checkout work (PROC-WF-6).
+A hook keyed on it receives it in a non-isolated dispatch and in the Architect's own session alike, so it does not identify a dispatch; a guard built on it would deny the Architect's own main-checkout work (PROC-WF-6).
 
 ### PROC-NOTES-5 — A worktree-isolated dispatch cannot measure the project hooks against the main checkout
 - **kind:** info
@@ -37,7 +37,7 @@ It is empty even when the dispatch is not worktree-isolated. Every hook is wired
 - **kind:** info
 
 A push is a shell command, not a tool, and wrapping `git` in an MCP tool only to carry a wake-up reminder is not worth the surface. The obligation moves onto the tools that are the next step anyway: nobody waits on a pipeline for its own sake but in order to merge, hand off or tag, and those are tool calls.
-A `PostToolUse` hook on Bash that recognised a push and nudged the agent to arrange a wait was considered and is not being built; the option is closed, not merely unconsidered.
+No `PostToolUse` hook on Bash recognises a push to nudge the agent to arrange a wait.
 
 ### PROC-NOTES-8 — Nothing mechanical catches an agent that goes quiet while a pipeline runs
 - **kind:** info
@@ -48,5 +48,5 @@ This is a stated limit: an unenforceable rule written down honestly beats one th
 ### PROC-NOTES-9 — Orphaned find.exe from an unscoped find on a Windows Git-Bash host is diagnosed from the process list
 - **kind:** info
 
-An unscoped `find /` walks the live registry mount and leaves orphaned `find.exe` processes with dead parents holding tens of millions of handles; it recurred on the same machine within a day, so it is a trap and not a one-off.
+An unscoped `find /` walks the live registry mount and leaves orphaned `find.exe` processes with dead parents holding tens of millions of handles; it recurs on the same machine, so it is a trap and not a one-off.
 Diagnostic for a human, after the fact: `Get-CimInstance Win32_Process -Filter "Name='find.exe'"`, compare each `ParentProcessId` to the live process list, and kill every process whose parent no longer exists.

@@ -6,7 +6,7 @@
 ### VEN-QOD-2 — A qodana.yaml baseline key is rejected at config load and is not a place to record deferrals
 - **kind:** info
 
-On `jetbrains/qodana-jvm-community:2026.2`, a `baseline:` key in `qodana.yaml` fails the run before any inspection with `Unexpected keys in qodana.yaml: [baseline]`. An earlier version of `stack/java/qodana.md` told consumers to record deferrals under that key; that guidance was wrong and was withdrawn.
+On `jetbrains/qodana-jvm-community:2026.2`, a `baseline:` key in `qodana.yaml` fails the run before any inspection with `Unexpected keys in qodana.yaml: [baseline]`. Deferrals are therefore never recorded under that key.
 
 ### VEN-QOD-3 — The exit-code triage of the Qodana document reports one consumer's recorded observation
 - **kind:** info

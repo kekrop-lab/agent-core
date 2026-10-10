@@ -24,8 +24,7 @@ The temp-file shape is therefore not assumed by analogy with the stdin form.
 ### TOOL-CRED-4 — The documented push recipe resolves the checkout root with a standalone git command and writes the secrets path as a literal
 - **kind:** info
 
-The earlier recipe built a `$SECRETS_DIR` variable from a `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")` substitution.
-Two Coders in isolated worktrees hit the same wall: the harness sandbox refuses it ("names git in a form too complex to verify that it stays inside the worktree").
+The recipe does not build a `$SECRETS_DIR` variable from a `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")` substitution: the harness sandbox refuses it in an isolated worktree ("names git in a form too complex to verify that it stays inside the worktree").
 Hiding the credential-helper value behind a shell variable satisfies the sandbox but fails `push-credential-guard.cjs`, whose tokenizer reads raw command text and needs the literal helper entry.
 The recipe is therefore two commands: a plain `git rev-parse --path-format=absolute --git-common-dir` read directly, then one push command with the main checkout's `.claude/secrets/gitlab/<role>.pat` spelled out as a plain literal, with no variable and no substitution.
 
@@ -37,12 +36,12 @@ Measured by running each form as its own Bash call inside a live dispatched work
 * `X="$(git rev-parse ...)"` and the nested `dirname` form, as standalone assignments: refused, so any `git` invocation inside a substitution trips it.
 * a literal-value assignment referenced later in the same command: allowed, so shell-variable use in general is not the trigger.
 
-### TOOL-CRED-6 — The push-recipe fix rewrites the documented recipe instead of making the guard variable-aware or loosening the sandbox
+### TOOL-CRED-6 — The documented push recipe is a literal two-step command; the guard is not made variable-aware and the sandbox is not loosened
 - **kind:** info
 
-Rejected: teaching the guard's tokenizer to resolve a simple variable. The guard was not what blocked the old recipe, and a variable-aware guard would trust an unverifiable value instead of reading literal proof; its own header says matching variable expansion in a heuristic guard is undecidable in general.
-Rejected: loosening the sandbox. It is not owned by this repository and enforces a real boundary: reaching the main checkout's secrets directory from a linked worktree is exactly a git operation outside the worktree.
-The change that carried the decision was itself pushed from a dispatched worktree with the new two-step shape and succeeded.
+The guard's tokenizer does not resolve variables: the guard is not what blocks a substitution-built recipe, and a variable-aware guard would trust an unverifiable value instead of reading literal proof; its own header says matching variable expansion in a heuristic guard is undecidable in general.
+The sandbox is not loosened: it is not owned by this repository and enforces a real boundary, since reaching the main checkout's secrets directory from a linked worktree is exactly a git operation outside the worktree.
+The two-step shape pushes successfully from a dispatched worktree.
 
 ### TOOL-CRED-7 — A git push is denied unless its command line carries the empty credential-helper reset followed by a helper entry naming a PAT file
 - **kind:** req
@@ -68,15 +67,15 @@ This is an accepted false positive, like the guard family's blindness to shell-v
 ### TOOL-CRED-10 — The push guard has no PAT-ownership leg because no signal tells a dispatched role's identity while it runs
 - **kind:** info
 
-The removed leg required the named PAT file to be the acting role's `<role>.pat` (or `agent.pat`). It resolved the role from the last `[Claude Log | <Role>]` banner in an `assistant` transcript entry, but a dispatched sub-session's banner reaches the transcript only afterwards, in a `user`-type summary entry.
-So the resolver succeeded confidently with the orchestrating Architect's banner and denied every correct push a dispatched role made.
+A leg requiring the named PAT file to be the acting role's `<role>.pat` (or `agent.pat`) would resolve the role from the last `[Claude Log | <Role>]` banner in an `assistant` transcript entry, but a dispatched sub-session's banner reaches the transcript only afterwards, in a `user`-type summary entry.
+So the resolver would succeed confidently with the orchestrating Architect's banner and deny every correct push a dispatched role makes.
 A role-ownership leg is not to be re-added without a transcript signal that reflects the dispatched role's identity while it runs.
 
-### TOOL-CRED-11 — A push-PAT ownership rule keyed on the pushed commits' identity is not sound and was not implemented
+### TOOL-CRED-11 — A push-PAT ownership rule keyed on the pushed commits' identity is not sound
 - **kind:** info
 
 Measured on scratch repositories over 18 push shapes, the set computable from the command alone (`git rev-list <src> --not --remotes=<remote>`) gives a single correct identity or an empty set for new branches, upstream pushes, merges of a fetched default branch, empty fast-forwards, tags, explicit sources and the `HEAD:<task-branch>` form.
-Only the committers were measured; what a hook would do with them is reasoning, and no hook was prototyped.
+Only the committers were measured; what a hook would do with them is reasoning.
 It breaks for mixed or foreign identities: commits by several roles, a human plus a role, `--all`/`--mirror`, a push to a URL with no tracking refs (over-counts), and a command that `cd`s or uses `-C` (unresolvable, would have to fail open).
 
 ### TOOL-CRED-12 — Such a rule would refuse the Architect's mandatory push of other roles' release-branch commits

@@ -40,13 +40,13 @@ A resumed round remembers its earlier rounds on that Task, which carries the ris
 
 The hook denies a `Skill` call once the transcript already carries a different role's banner, so a session cannot become a second role mid-conversation and inherit both roles' capabilities. Without it the authority split between the Architect's tracker mutation and the Coder, Reviewer and QA roles would rest on one session's self-discipline.
 
-### PROC-PLATFORM-8 — A GitLab-less trial mode was rejected
+### PROC-PLATFORM-8 — The workflow has no GitLab-less trial mode
 - **kind:** info
 
 Running the workflow against a markdown TODO file or a generic local list has nothing to replace the memory bus: no handoff signal a lost session can recover, no status graph to validate a transition against, no review-thread identity to resolve, no execution report to mine.
 A trial would reproduce the fossilizing-prompt-file failure under this repository's vocabulary and teach the wrong lesson before a consumer sees the real one.
 
-### PROC-PLATFORM-9 — A pluggable-tracker abstraction was rejected
+### PROC-PLATFORM-9 — The workflow has no pluggable-tracker abstraction
 - **kind:** info
 
 The tracker surface is not thin CRUD. `mcp-gitlab-*` encodes GitLab-specific behaviour: a coupled status transition that leaves no window with two labels or none (`status_transition`), a label family that no execution role may touch (default-deny in `ROLE_TOOL_MATRIX`), a merge gate that counts unresolved threads directly instead of trusting `blocking_discussions_resolved` (`mr_merge`), and label-event history read back to reconstruct timing.
@@ -55,4 +55,4 @@ An abstraction wide enough for Jira or Linear would shrink to "create an item, s
 ### PROC-PLATFORM-10 — Replacing GitLab or Claude Code means building a different methodology
 - **kind:** info
 
-Neither rejection claims that either tool is irreplaceable in principle. The thing being replaced is the mechanism several load-bearing guarantees stand on, so a project that needs another tracker or harness is choosing to build a different methodology informed by this one, not swapping a dependency out of it.
+Neither the absence of a trial mode nor of a tracker abstraction claims that either tool is irreplaceable in principle. The thing being replaced is the mechanism several load-bearing guarantees stand on, so a project that needs another tracker or harness is choosing to build a different methodology informed by this one, not swapping a dependency out of it.

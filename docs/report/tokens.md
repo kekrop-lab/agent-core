@@ -5,10 +5,10 @@ The fields are `input`, `output`, `cache_read`, `cache_write` and `cache_write_1
 All six are `null` together when the split cannot be measured, never an older differently-scaled figure.
 They are additive to schema `kekrop-task-report/1`, so no version bump.
 
-### REP-TOKEN-2 — tokens was redefined from a blended guess to a measured sum, and its meaning is told apart by the sibling fields
+### REP-TOKEN-2 — tokens is a measured sum, and its meaning is told apart by the sibling fields
 - **kind:** info
 
-The earlier figure was never a billed volume: API pricing charges the four populations at rates up to 50 times apart.
+`tokens` is a measured sum, not a billed volume: API pricing charges the four populations at rates up to 50 times apart.
 A consumer tells the meanings apart by whether `input`, `output`, `cache_read` and `cache_write` exist on the same entry: total absence marks a report that predates the redefinition, and presence (populated or `null` together) marks the measured meaning.
 `cache_write_1h` is carried separately only because the source has it and a local transcript does not survive forever.
 
@@ -23,17 +23,16 @@ The result is merged into the entry appended live, never a new entry.
 ### REP-TOKEN-4 — tokensUnavailable is chosen by the server from a closed set and is never caller input
 - **kind:** req
 
-A `report_finalize` call that still passes `tokensUnavailable` is refused, naming the replacement.
-The closed set (`tools/lib/token-split-reason.cjs`): `transcript-gone` (once locatable, now deleted), `dispatch-interrupted-unreadable` (neither journal nor transcript ever attributed anything), `attribution-unresolvable` (transcripts exist but the join never named this dispatch; reserved for a human-directed retroactive repair) and `no-dispatches` (for a later repair path populating a Task with no entries; never written by `report_finalize`).
+A `report_finalize` call that passes `tokensUnavailable` is refused, naming the replacement.
+The closed set (`tools/lib/token-split-reason.cjs`): `transcript-gone` (once locatable, now deleted), `dispatch-interrupted-unreadable` (neither journal nor transcript ever attributed anything), `attribution-unresolvable` (transcripts exist but the join never named this dispatch; reserved for a human-directed retroactive repair) and `no-dispatches` (for a Task with no entries; never written by `report_finalize`).
 An empty `dispatches[]` needs no reason.
 
-### REP-TOKEN-5 — The free-text unmeasurable escape was replaced because it became a standing excuse
+### REP-TOKEN-5 — The unmeasurable reason is a closed set, not free text, because free text becomes a standing excuse
 - **kind:** info
 
-Under the earlier design a caller-supplied reason let a Task close over an all-null split; four Tasks asserted "cannot be measured" and every one had a complete mineable split on disk.
-The tool had been asking the party it could not verify to certify its own un-measurability; "the server cannot measure this" was never a structural limit, because nothing had wired the measurement into its write path.
-The closed set separates "gone", "never captured" and "nothing to capture", which one freeform string could not serve.
-Reports closed under the old design keep their reasons; only the write path changed.
+A caller-supplied free-text reason is not accepted for an all-null split: it would ask the party the tool cannot verify to certify its own un-measurability, though the server measures the split from the transcript on disk.
+The closed set separates "gone", "never captured" and "nothing to capture", which one freeform string cannot serve.
+Stored reports keep the reasons they carry.
 
 ### REP-TOKEN-6 — Closing never becomes harder over an unrecoverable token split
 - **kind:** req

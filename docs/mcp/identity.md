@@ -52,7 +52,7 @@ An agent holding Bash can speak JSON-RPC to `server.cjs` over stdio, around the 
 ### MCP-ID-11 — The structural permission sweeps check routing consistency only and say nothing about whether a tool applies a rule
 - **kind:** info
 
-`architect-only-consistency` checks that a name is reachable if and only if it is listed; `tool-modules-consistency` checks that every listed name has a real module. Invoked bare, both are vacuous, so they need the real inventory passed in (as `tests/mcp-gitlab-permissions.test.sh` does). A green sweep is a completeness check on the permission tables, never coverage evidence.
+`architect-only-consistency` checks that a name is reachable if and only if it is listed; `tool-modules-consistency` checks that every listed name has a real module. Invoked bare, both are vacuous, so they need the real inventory passed in (the shell test suite passes it). A green sweep is a completeness check on the permission tables, never coverage evidence.
 
 ### MCP-ID-12 — A held-back checkout dispatches roles with a stale tool allowlist, not only stale instructions
 - **kind:** info

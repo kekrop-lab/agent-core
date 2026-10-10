@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -63,7 +63,8 @@ rule-naming override (`manifesto.md#workflow-authority`). A bare "do it" is not 
   * `kind::<...>` — minimal, mandatory, not closed: `chore`, `feature`, `bug`, `change`. A consumer MAY add its
     own, with the user's approval and a record in its own `project_params.md` — never silently (#status-lifecycle, #creating-work-items).
     `change` is a Task that changes previously specified behaviour. With the `stack/docs` layer: a Task whose MR
-    edits or removes at least one existing fact (`req` or `info`); it is routed as a `feature`, and the full rules
+    adds no fact and edits or removes at least one existing fact (`req` or `info`; an MR that adds a fact is a
+    `feature`); it is routed as a `feature`, and the full rules
     are in `stack/docs/docs-facts.md`. Without the layer: the Architect's judgement, nothing enforced. In both
     cases the Task records a compatibility decision (breaking or not, any deprecation) in its description, as prose.
   * `repo::<...>` — group-level, shared across the group's projects; deliberately not provisioned per

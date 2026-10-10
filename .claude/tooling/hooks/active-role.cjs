@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.13.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
 /*
  * active-role — the single "which role is currently active in this
  * session" resolver, extracted out of a since-removed isolation hook (its

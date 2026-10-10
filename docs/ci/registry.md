@@ -33,7 +33,7 @@ The declared `command` must equal the job's real `script:` list element for elem
 - **kind:** req
 - **depends:** CI-REG-6
 
-A non-null `successSignature` is the job's clean-run `echo` text. Its exact text must appear byte for byte somewhere in the one script file that `command` names, `tests/<name>.test.sh` or a vendored script under `.claude/tooling/` (`signature_missing` otherwise).
+A non-null `successSignature` is the job's clean-run `echo` text. Its exact text must appear byte for byte somewhere in the one script file that `command` names, a script of the shell test suite or a vendored script under `.claude/tooling/` (`signature_missing` otherwise).
 
 ### CI-REG-8 — A success signature is declared only for a job that ends in one sh or bash script
 - **kind:** req
@@ -56,7 +56,7 @@ Exit 0 with a single OK line (plus NOTE lines naming what stays trusted) when ev
 - **kind:** info
 - **depends:** CI-REG-9
 
-Decision: a first checker classified `apk add`/image mentions in free prose and needed repeated rework, each round closing one bypass (unclosed parenthesis, negated trigger phrase, a live claim hidden in a disclaimer) and opening another. It was dropped; a document checked by a script must be checkable facts. Pointers to why a job exists live outside the registry because nothing checks them.
+The registry does not classify `apk add` or image mentions in free prose: a classifier over prose is always bypassable (unclosed parenthesis, negated trigger phrase, a live claim hidden in a disclaimer). A document checked by a script is made of checkable facts. Pointers to why a job exists live outside the registry because nothing checks them.
 
 ### CI-REG-12 — The drift check leaves some job properties trusted and unverified
 - **kind:** info

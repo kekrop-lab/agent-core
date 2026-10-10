@@ -70,11 +70,11 @@ An additive field needs no schema version bump because a mining consumer ignores
 They persist as plain strings in the same fence as every other field.
 The prose paragraph `report_finalize` renders beside the fence is write-only for a human; nothing parses it back, and `report_get` reads the answers from the two fields alone.
 
-### REP-SCHEMA-11 — The answers moved into the fence because the earlier prose-paragraph format could not be read back unambiguously
+### REP-SCHEMA-11 — The answers live inside the fence because a prose-paragraph format cannot be read back unambiguously
 - **kind:** info
 
-Decision: the earlier design stored both answers only as prose paragraphs outside the fence and parsed them back by position.
-One sub-shape of that format was proven indistinguishable from a different, legitimate report, so the format was replaced rather than patched.
+Both answers are stored in the fenced JSON, not as prose paragraphs outside it parsed back by position.
+A sub-shape of the prose format is indistinguishable from a different, legitimate report.
 
 ### REP-SCHEMA-12 — A report migrated from the old prose format can mark that its answers are unrecoverable
 - **kind:** info
@@ -130,7 +130,7 @@ They live in each consumer's `project_patterns.md` (role bindings such as the Re
 `dispatchesUnavailable` is `{"reason": ...}`, additive and optional, absent-as-null on a report predating it, with no schema version bump.
 It is set only when `dispatches` is empty and a real dispatch happened but no local record of it (journal, parent-session notification, sub-agent transcript join) can be attributed any more; never a default for an ordinary decision-only Task.
 `reason` is one of the closed set of REP-TOKEN-4, not a second vocabulary; `validateDispatchesUnavailable` also checks that `dispatches` is empty, which the JSON file does not express.
-No tool in this repository writes it today: the retroactive repair script that did was removed, and `report_finalize` and the other live write paths never did. The schema and `validateDispatchesUnavailable` still accept it on a stored report.
+No tool in this repository writes it: `report_finalize` and the other live write paths do not. The schema and `validateDispatchesUnavailable` accept it on a stored report.
 
 ### REP-SCHEMA-20 — The report schemas accept a null or absent `followUpsText` and `adoptionEntryText`, while the write gates still refuse to write a null
 - **kind:** req

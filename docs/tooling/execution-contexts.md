@@ -119,6 +119,6 @@ No heuristic over shell text turns a scanner into a judge of intent, and the hea
 ### TOOL-CTX-17 — Every CI-run script sits on a side that needs no PAT file or a masked CI variable, except two deliberate local fallbacks
 - **kind:** info
 
-A credential audit asked which credential each CI-run script authenticates with and whether a session can reach it: "a rule can be worked around, a missing credential cannot".
+The test is which credential each CI-run script authenticates with and whether a session can reach it: "a rule can be worked around, a missing credential cannot".
 Each script uses either no token at all, or a masked and protected CI variable with no PAT-file fallback (`publish-release.sh` and `contract-check.cjs` were confirmed to fail from a session).
-The exceptions are the documented local counterparts of their own CI path: `sync-instructions.sh` and `closing-keyword-guard.sh`'s MR channel resolve `architect.pat`/`agent.pat`. No overlap was found and no code changed.
+The exceptions are the documented local counterparts of their own CI path: `sync-instructions.sh` and `closing-keyword-guard.sh`'s MR channel resolve `architect.pat`/`agent.pat`.

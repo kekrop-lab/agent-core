@@ -56,7 +56,7 @@ Each named job's own status in the head pipeline is checked before merging (see 
 
 ### MCP-MR-12 — `mr_merge_checks` is a read-only dry run of the same gate that reports pass, fail or not-applicable for every leg
 - **kind:** req
-- **depends:** MCP-MR-15
+- **depends:** MCP-MR-15, MCP-MR-22, MCP-MR-29
 
 A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
 
@@ -161,7 +161,7 @@ It is a Reviewer sign-off label added to the MR with `mr_label_verify`, never to
 
 ### MCP-MR-32 — A fact is edited when its body changes or its kind goes `req` to `info`, and removed when absent from the head lock
 - **kind:** req
-- **depends:** MCP-MR-15
+- **depends:** MCP-MR-15, MCP-MR-27, MCP-MR-33, MCP-MR-34
 
 Edited: the ID is present in both locks with a different body fingerprint, or with `kind` `req` in the base lock and `info` in the head lock (a demotion drops the coverage obligation, so it is a visible decision). Removed: the ID is present in the base lock and absent from the head lock. A change of `kind` from `info` to `req`, an added or removed `depends` entry and a changed `assets` entry (an entry added, removed or replaced, or a repo-file asset's content hash) are metadata, never an edit. The sets are measured over the two locks, never over the diff text. An absent base lock is an empty lock, so nothing is then edited or removed. The sets are shared by the legs of MCP-MR-27, MCP-MR-33 and MCP-MR-34.
 
@@ -179,7 +179,7 @@ Each edited or removed fact (MCP-MR-32) absent from the field is refused by its 
 
 ### MCP-MR-35 — The Task's Facts field is read at merge time; a malformed one fails closed as `doc-first-inputs`
 - **kind:** req
-- **depends:** MCP-MR-15, MCP-MR-16, MCP-POL-10
+- **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-28, MCP-MR-34, MCP-POL-10
 
 The legs of MCP-MR-28 and MCP-MR-34 read the field from the Task as it is when the merge tool runs, through the parser of MCP-POL-10, never from a copy taken at `status::ready`; a field edited after admission counts. An absent field is an empty list. A malformed field refuses as `doc-first-inputs` rather than passes. A Task read that fails refuses under `doc-first-branch` (MCP-MR-16), because the kind and the field come from that same read.
 
