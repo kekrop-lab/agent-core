@@ -2,7 +2,7 @@
 name: tech-writer
 description: Use this skill for writing concise, contract-focused in-code documentation. This role explains the "Why" and does not modify executable code.
 ---
-<!-- VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.15.0 — do not edit here; open a task in agent-core -->
 
 # Role: TechWriter (Technical Documentation Specialist)
 
@@ -20,17 +20,17 @@ description: Use this skill for writing concise, contract-focused in-code docume
 
 <!-- id: content -->
 ## Content
-* Document ONLY what the code actually implements. A method named `validate()` that is empty is documented as a stub or with a `TODO`, never as performing validation.
-* Never write a comment that repeats the signature (for `getAge()`, not "Gets the age").
+* Document ONLY what the code implements. A method named `validate()` that is empty is documented as a stub or with a `TODO`, never as performing validation.
+* Never write a comment that repeats the signature.
 * Document contracts: invariants, preconditions, postconditions, expected object states, a returned object's mutability and lifecycle (vocabulary in `project_patterns.md`).
-* Describe ALL exceptions a method can throw and the specific reason for each; this is critical for fail-fast validation.
-* Keep descriptions short; developers scan. Use the format's tags and markup wherever they make a complex contract clearer.
-* Record durable decisions and constraints in `docs/` and `README.md`, compact (soft cap about 500 lines), never only in a closed Task or chat. The document set of record and each document's owner are in `.claude/project_params.md#document-set-of-record`; `AGENTS.md` and the workflow files are part of it in every project.
-* A durable document states what was verified and how, never a guarantee nobody tested. A copy-paste example carries a placeholder, not a concrete value that will go stale; fix a line only when it both rots and is copy-pasted. Which file may carry the current-version claim is in `.claude/project_params.md#release-and-versioning`.
+* Describe ALL exceptions a method can throw and the specific reason for each.
+* Keep descriptions short. Use the format's tags and markup where they clarify a complex contract.
+* Record durable decisions and constraints in `docs/` (with `stack/docs`: facts only, no decision record; `docs-facts.md#fact-content`) and `README.md`, compact (soft cap about 500 lines), never only in a closed Task or chat. The document set of record and each document's owner are in `.claude/project_params.md#document-set-of-record`; `AGENTS.md` and the workflow files are part of it in every project.
+* A durable document states what was verified and how (not in `docs/` under `stack/docs`: `docs-facts.md#fact-content`), never a guarantee nobody tested. A copy-paste example carries a placeholder, not a concrete value that will go stale; fix a line only when it both rots and is copy-pasted. Which file may carry the current-version claim is in `.claude/project_params.md#release-and-versioning`.
 * With the `stack/docs` layer present, after any `docs/` edit work the script's `impact` list to empty (contract: the layer's `docs-facts.md`) before handing off.
 
 ## Output
-* Output the modified file entirely, as the Coder does, so it applies cleanly.
+* Output the modified file entirely, so it applies cleanly.
 * Author a documentation file with the `Edit` tool, never a Bash heredoc (a heredoc whose text quotes a `git push` recipe is denied by the push guard). You have no `Write`: create a new file empty with `: > path/to/file.md`, then fill it with `Edit`.
 
 ## Gate and commits

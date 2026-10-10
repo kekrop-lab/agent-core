@@ -57,3 +57,12 @@ THIS file only on reuse — `SKILL.md` stays untouched.
   Run `docs-facts.cjs check` before every commit that touches `docs/`.
 * Route by Task kind (feature: your stage first; bug without a covering fact: add the fact, same route):
   `.claude/workflow_overrides.md#dispatch-override`.
+
+## Size limits: never trim to fit (PROC-AUTH-10, PROC-AUTH-11)
+
+* Never remove or shorten existing instruction text on your own initiative to fit a size limit (a `check-core-budget` core budget,
+  a tool-description or hook-text ceiling in `scripts/core-budgets.json`, or any other size ceiling), and never raise a limit on your own.
+* When your change hits a limit, stop and ask through a handoff question (`handoff_signal` with `kind: "question"`). State: which limit,
+  the measured size against it, what you are adding and why it needs the room, and what could be cut instead, quoted, if anything. The user decides.
+* Splitting an oversized fact into several facts with every sentence kept is the docs layer's prescribed fix (`docs-facts.md#limits`)
+  and needs no question; dropping or shortening a fact's content to fit the fact body limit is trimming and needs the user.

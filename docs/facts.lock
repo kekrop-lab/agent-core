@@ -1986,6 +1986,16 @@
       "fingerprint": "0205a69bb5df1d5c",
       "kind": "info"
     },
+    "PROC-AUTH-10": {
+      "depends": {},
+      "fingerprint": "f0e8c75391551224",
+      "kind": "info"
+    },
+    "PROC-AUTH-11": {
+      "depends": {},
+      "fingerprint": "f0faa6dec5772156",
+      "kind": "info"
+    },
     "PROC-AUTH-2": {
       "depends": {},
       "fingerprint": "db0950a82e5b2ef7",

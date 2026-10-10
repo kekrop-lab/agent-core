@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.14.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -620,7 +620,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
             : fail(
               RULE.bugEvidence,
               `MR !${mrIid} (bug) adds no test reference to an existing fact (check 5): the head lock has no (test file, fact ID) pair ` +
-                'absent from the base lock whose ID names a fact at head. Fix: add a test that references the fact the bug violates ' +
+                'absent from the base lock whose ID names a fact at head. Fix: add a test that references a fact named in the Facts field ' +
                 '(if no fact covers the behaviour, route through the Tech-Writer to add it first), then run docs-facts accept.',
               {},
             ),
@@ -642,7 +642,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
           ? ok(RULE.bugFactsKept)
           : fail(
               RULE.bugFactsKept,
-              `MR !${mrIid} (bug) adds, removes, edits or demotes fact(s) (check 11): ${offending.join(', ')}. A bug violates an existing fact and changes none; ` +
+              `MR !${mrIid} (bug) adds, removes, edits or demotes fact(s) (check 11): ${offending.join(', ')}. A bug changes no fact; ` +
                 'Fix: drop those fact changes from this MR. If the fact itself is wrong, the item is a kind::change (or a kind::feature ' +
                 'when a fact is missing): relabel the Task.',
               { addedFacts: changes.added, editedFacts: changes.edited, removedFacts: changes.removed },

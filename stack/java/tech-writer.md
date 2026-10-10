@@ -14,7 +14,7 @@ file carries only the Java-stack-generic facts.
 ## Contract vocabulary — Builders
 
 * A Java-stack project commonly uses the **Builder pattern** for object construction. Where it does,
-  the "fail-fast validation" contract `tech-writer/SKILL.md#content` requires you to document (all exceptions a method
-  can throw, and why) applies in particular to a Builder's `build()`/setter methods: document every
+  the rule in `tech-writer/SKILL.md#content` to document every exception a method can throw, and the reason for each,
+  applies in particular to a Builder's `build()`/setter methods: document every
   precondition a Builder enforces (e.g. a required field left unset) and the specific exception it
   throws when violated.

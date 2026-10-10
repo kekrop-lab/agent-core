@@ -55,3 +55,13 @@ A vendored `.claude/...` spelling resolves to its source as `.claude/instruction
 - **kind:** info
 
 The per-core character budgets live in `scripts/core-budgets.json`, and `check-core-budget` is the arbiter: an anchor comment in budgeted text counts against the budget.
+
+### PROC-AUTH-10 — No role trims instruction text or raises a size limit on its own; it asks
+- **kind:** info
+
+When a change hits a size limit (a core budget, a tool-description or hook-text ceiling in `scripts/core-budgets.json`, or any other size ceiling), no role removes or shortens existing instruction text to fit, and none raises the limit. The role stops and asks: an execution role through a handoff question, the Architect by asking the user. The question states which limit, the measured size against it, what is being added and why it needs the room, and what could be cut instead, quoted, if anything. The user decides.
+
+### PROC-AUTH-11 — Splitting an oversized fact without losing content is not trimming
+- **kind:** info
+
+Splitting a fact that exceeds the fact body limit into several facts, with every sentence kept, is the fix the docs layer prescribes and needs no question. Dropping or shortening a fact's content to fit that limit is trimming and needs the user.

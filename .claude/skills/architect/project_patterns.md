@@ -66,3 +66,13 @@ stays untouched.
   records (feature: Tech-Writer -> Coder -> Reviewer; bug: a new test naming the violated fact; chore:
   fact files only in Tech-Writer commits). Check a reported defect against the facts with
   `docs-facts.cjs find` / `show` before filing it as a bug.
+
+## Size limits: never trim to fit (PROC-AUTH-10, PROC-AUTH-11)
+
+* Never remove or shorten existing instruction text to fit a size limit (a `check-core-budget` core budget, a tool-description or
+  hook-text ceiling in `scripts/core-budgets.json`, or any other size ceiling), and never raise a limit without the user's decision;
+  this holds for your own edits and for an execution role's work you review or release.
+* When a change, yours or one an execution role escalates by handoff question, hits a limit, ask the user. State: which limit, the measured
+  size against it, what is being added and why it needs the room, and what could be cut instead, quoted, if anything. The user decides.
+* Splitting an oversized fact into several facts with every sentence kept is the docs layer's prescribed fix (`docs-facts.md#limits`)
+  and needs no question; dropping or shortening a fact's content to fit the fact body limit needs the user.
