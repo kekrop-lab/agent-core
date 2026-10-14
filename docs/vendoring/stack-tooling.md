@@ -80,13 +80,14 @@ Two rules, each a `check` failure (exit 1) naming the file, line, fact ID, the r
 `fact-content-date`: a whole-token date of four digits, a dash, two digits, a dash and two digits (`YYYY-MM-DD`).
 An inline code span (matching backtick runs on one line) and a fenced code block in the body are exempt from both rules, so a fact may quote the system's own input.
 
-### VEN-STK-13 — `docs-facts.cjs check` fails a fact that names a test file, code spans included
+### VEN-STK-13 — `docs-facts.cjs check` fails a fact that names a test-shaped file, code spans included
 - **kind:** req
-- **depends:** VEN-STK-1
+- **depends:** VEN-STK-1, VEN-STK-15
 
 The rule is `fact-content-test-name`; it applies to the title and body (never the metadata items), has no code-span exemption, and each hit is a `check` failure (exit 1) naming the file, line, fact ID, the rule name and the matched token.
 Its files are the ones the coverage scan reads under `testPaths`; a token is a maximal run of `[A-Za-z0-9_.-]` with its trailing dots removed (sentence punctuation, so a name ending a sentence is still a hit), matched case-sensitively as a whole token.
-A hit is a file's full basename (extension included), always, or its basename without the last extension, only when that stem contains `test`, case-insensitively; a fixture's stem without `test` is never a hit, so ordinary words equal to such a stem stay legal.
+A file whose stem is test-shaped (VEN-STK-15) contributes two hits: its full basename (extension included) and its stem.
+A file whose stem is not test-shaped contributes nothing, neither its full basename nor its stem, so public file names and ordinary words equal to a fixture's name stay legal.
 With no `testPaths` configured the rule checks nothing.
 
 ### VEN-STK-14 — The fact-content failures of `docs-facts.cjs check` have no ignore list, config switch or soft mode
@@ -95,3 +96,13 @@ With no `testPaths` configured the rule checks nothing.
 
 The tracker-reference, date and test-name rules are not configurable in `.claude/docs-facts.json` and have no per-fact or per-file exemption; the only exemption is the code-span one of the first two rules.
 The fix for a hit is editing the fact; `check` lists every hit in one run.
+
+### VEN-STK-15 — A file name is test-shaped for `docs-facts.cjs check` when its stem matches one of four clauses
+- **kind:** req
+- **depends:** VEN-STK-1
+
+The stem is the basename without its last extension, or the whole basename when it has none; it is test-shaped when it matches at least one clause:
+1. `Test` (capital T, lowercase rest) anywhere.
+2. `test` or `TEST`, preceded by the start of the stem or a non-letter and not followed by a lowercase letter (hits `test_foo`, `foo_test`, `foo.test`, `testFoo`, `TEST_DATA`; non-hits `latest`, `contest`, `attestation`, `testing`).
+3. The case-sensitive suffix `IT`, preceded by a lowercase letter or a digit (hits `CorsIT`, `Http2IT`; non-hits `AUDIT`, `LIMIT`, `IT` alone).
+4. The suffix `Spec`, or the suffix `spec` directly preceded by `.`, `_` or `-` (hits `FooSpec`, `foo.spec`, `foo_spec`; non-hit `SpecialPermission`).

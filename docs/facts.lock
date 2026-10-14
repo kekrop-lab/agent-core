@@ -4279,18 +4279,26 @@
     },
     "VEN-STK-13": {
       "depends": {
-        "VEN-STK-1": "82d34f6c312e453d"
+        "VEN-STK-1": "82d34f6c312e453d",
+        "VEN-STK-15": "7d3be7a84bbadd04"
       },
-      "fingerprint": "6ebf5c4e83634ed1",
+      "fingerprint": "a07d063069e31ed7",
       "kind": "req"
     },
     "VEN-STK-14": {
       "depends": {
         "VEN-STK-1": "82d34f6c312e453d",
         "VEN-STK-12": "32342a525d2f0a70",
-        "VEN-STK-13": "6ebf5c4e83634ed1"
+        "VEN-STK-13": "a07d063069e31ed7"
       },
       "fingerprint": "4aacdc584d915be9",
+      "kind": "req"
+    },
+    "VEN-STK-15": {
+      "depends": {
+        "VEN-STK-1": "82d34f6c312e453d"
+      },
+      "fingerprint": "7d3be7a84bbadd04",
       "kind": "req"
     },
     "VEN-STK-2": {
@@ -4675,8 +4683,9 @@
       "VEN-STK-10": "1b78b150b243593d",
       "VEN-STK-11": "c7bc38158421b707",
       "VEN-STK-12": "32342a525d2f0a70",
-      "VEN-STK-13": "6ebf5c4e83634ed1",
+      "VEN-STK-13": "a07d063069e31ed7",
       "VEN-STK-14": "4aacdc584d915be9",
+      "VEN-STK-15": "7d3be7a84bbadd04",
       "VEN-STK-7": "ba690d7146db3249",
       "VEN-STK-8": "22b605bc63e90c51",
       "VEN-STK-9": "61eea0b52d1e2d31"

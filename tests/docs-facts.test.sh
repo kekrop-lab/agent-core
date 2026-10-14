@@ -34,6 +34,7 @@
 #   VEN-STK-12 - check fails a tracker reference or a date outside a code span in a fact
 #   VEN-STK-13 - check fails a test-file name in a fact, code spans included
 #   VEN-STK-14 - the fact-content failures have no ignore list, config switch or soft mode
+#   VEN-STK-15 - a file name is test-shaped when its stem matches one of four clauses
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -1785,7 +1786,7 @@ run init
 expect_red "self dependency next to cycles" 'docs/e.md:3: fact I-E-1 depends on itself'
 assert_not_contains "a self dependency is not reported as a cycle" 'cycle'
 
-# VEN-STK-12, VEN-STK-13, VEN-STK-14: the fact-content failures. fc_fact writes one info fact whose body is
+# VEN-STK-12, VEN-STK-13, VEN-STK-14, VEN-STK-15: the fact-content failures. fc_fact writes one info fact whose body is
 # the given text in a fresh fixture, with two test files present under tests/, then runs init and check.
 fc_fact() { # title body
   fresh
@@ -1840,7 +1841,7 @@ fc_green "date-shaped parts are no hits" "Title" 'Versions 2026-10-100, 12026-10
 fc_red "test basename in body" "Title" "Covered by XTest.java today." fact-content-test-name XTest.java 4
 fc_red "test basename in title" "About XTest.java" "Body text." fact-content-test-name XTest.java 1
 fc_red "test stem containing test" "Title" "The XTest class checks it." fact-content-test-name XTest 4
-fc_red "fixture basename is a hit" "Title" "See reference.json here." fact-content-test-name reference.json 4
+fc_green "full basename of a non-test-shaped fixture is no hit" "Title" "See reference.json here."
 fc_red "test basename inside a code span" "Title" 'Run `XTest.java` here.' fact-content-test-name XTest.java 4
 fc_red "test basename inside a fenced block" "Title" '```
 XTest.java
@@ -1868,13 +1869,69 @@ fc_red "shorter run does not close a longer fence, end closes it" "Title" '````
 Then #8.' fact-content-tracker-ref '#8' 7
 fc_green "case differs: xtest is no hit" "Title" "The xtest.java and xtest words."
 fc_green "longer token is no hit" "Title" "MyXTest.java and XTest.javax are other tokens."
-# a stem containing TEST in another case still matches (case-insensitive stem rule)
-fresh
-printf '### I-F-1 — T\n- **kind:** info\n\nThe MyTESTcase class.\n' > "$D/docs/f.md"
-: > "$D/tests/MyTESTcase.java"
-run init; run check
-assert_rc "uppercase TEST in the stem (red)" 1
-assert_contains "uppercase TEST stem reported" "fact-content-test-name: MyTESTcase"
+# VEN-STK-15: the test-shaped stem clauses. fc_tf writes a fixture file next to the usual ones and a fact
+# whose body is the given text; fc_tred expects the one hit, fc_tgreen expects a clean run.
+fc_tf() { # fixture-file title body
+  fresh
+  printf '### I-F-1 — %s
+- **kind:** info
+
+%s
+' "$2" "$3" > "$D/docs/f.md"
+  : > "$D/tests/XTest.java"
+  : > "$D/tests/$1"
+  run init
+  run check
+}
+fc_tred() { # name fixture-file body token
+  fc_tf "$2" "Title" "$3"
+  assert_rc "$1 (red)" 1
+  assert_contains "$1 (names the token)" "docs/f.md:4: fact I-F-1 breaks fact-content-test-name: $4"
+  assert_eq "$1 (one problem)" "1" "$(problem_count)"
+}
+fc_tgreen() { # name fixture-file body
+  fc_tf "$2" "Title" "$3"
+  assert_rc "$1 (green)" 0
+  assert_contains "$1 (green ok line)" "OK:"
+}
+# clause 1: Test (capital T, lowercase rest) anywhere
+fc_tred "clause 1: Test inside a stem, full basename" FooTestBar.java "See FooTestBar.java here." FooTestBar.java
+fc_tred "clause 1: Test inside a stem, stem" FooTestBar.java "See FooTestBar here." FooTestBar
+fc_tgreen "clause 1: no Test in the stem" Footer.java "See Footer.java and Footer here."
+# the former case-insensitive rule: TEST preceded by a letter is no longer a hit
+fc_tgreen "clause 1 and 2: MyTESTcase is no hit" MyTESTcase.java "The MyTESTcase class and MyTESTcase.java."
+# clause 2: test/TEST at a word edge
+fc_tred "clause 2: test_foo" test_foo.py "See test_foo.py here." test_foo.py
+fc_tred "clause 2: foo_test" foo_test.go "See foo_test here." foo_test
+fc_tred "clause 2: foo.test from foo.test.js" foo.test.js "See foo.test here." foo.test
+fc_tred "clause 2: testFoo" testFoo.js "See testFoo here." testFoo
+fc_tred "clause 2: TEST_DATA" TEST_DATA.txt "See TEST_DATA here." TEST_DATA
+fc_tgreen "clause 2: latest is no hit" latest.yaml "The latest word and latest.yaml and latest."
+fc_tgreen "clause 2: contest is no hit" contest.txt "The contest word and contest.txt."
+fc_tgreen "clause 2: attestation is no hit" attestation.txt "The attestation word and attestation.txt."
+fc_tgreen "clause 2: testing is no hit" testing.md "The testing word and testing.md."
+fc_tgreen "clause 2: foo_tests is no hit" foo_tests.rs "The foo_tests word and foo_tests.rs."
+# clause 3: suffix IT after a lowercase letter or a digit
+fc_tred "clause 3: CorsIT" CorsIT.java "See CorsIT here." CorsIT
+fc_tred "clause 3: Http2IT" Http2IT.java "See Http2IT.java here." Http2IT.java
+fc_tgreen "clause 3: AUDIT is no hit" AUDIT.java "The AUDIT word and AUDIT.java."
+fc_tgreen "clause 3: LIMIT is no hit" LIMIT.java "The LIMIT word and LIMIT.java."
+fc_tgreen "clause 3: IT alone is no hit" IT.java "The IT word and IT.java."
+# clause 4: suffix Spec, or spec after ".", "_" or "-"
+fc_tred "clause 4: FooSpec" FooSpec.java "See FooSpec here." FooSpec
+fc_tred "clause 4: foo.spec from foo.spec.ts" foo.spec.ts "See foo.spec here." foo.spec
+fc_tred "clause 4: foo_spec from foo_spec.rb" foo_spec.rb "See foo_spec here." foo_spec
+fc_tred "clause 4: api-spec stays a hit" api-spec.yaml "See api-spec.yaml here." api-spec.yaml
+fc_tgreen "clause 4: SpecialPermission is no hit" SpecialPermission.java "The SpecialPermission word and SpecialPermission.java."
+# a basename with no extension: the stem is the whole basename
+fc_tred "no extension: test-shaped FooTest is a hit" FooTest "See FooTest here." FooTest
+fc_tgreen "no extension: Makefile is no hit" Makefile "The Makefile word."
+# a dotfile has no extension either: its stem is the whole basename
+fc_tred "dotfile: .test is a hit" .test "See .test here." .test
+fc_tgreen "dotfile: .gitignore is no hit" .gitignore "The .gitignore file."
+# fixtures that are not test-shaped stay legal names
+fc_tgreen "pom.xml fixture is no hit" pom.xml "The pom.xml file and pom word."
+
 # no testPaths: rule 3 checks nothing
 fresh
 printf '{}\n' > "$D/.claude/docs-facts.json"
@@ -1905,4 +1962,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT of $CASES assertions" >&2
   exit 1
 fi
-echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red, fact content (tracker references and dates outside code spans, test-file names everywhere, no switch)"
+echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red, fact content (tracker references and dates outside code spans, test-shaped file names everywhere per the four stem clauses, no switch)"

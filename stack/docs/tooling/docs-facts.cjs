@@ -477,19 +477,28 @@ const TRACKER_REF = /(?<![A-Za-z0-9&])[#!][0-9]+/g;
 const TRACKER_URL = /\S*\/-\/(?:issues|merge_requests)\/\S*/g;
 const DATE_TOKEN = /(?<![A-Za-z0-9_-])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![A-Za-z0-9_-])/g;
 
-// Names rule 3 refuses: for every test file the coverage scan read, its full basename, plus its
-// basename without the last extension when that stem contains "test" (case-insensitive), so a fixture
-// stem such as "reference" never turns an ordinary word into a hit.
+// A stem (basename without its last extension, or the whole basename with none) is test-shaped when
+// it matches one of four clauses. They are deliberately narrow: a fixture such as "pom.xml" or
+// "latest.yaml" must neither make a public file name a hit nor turn an ordinary word into one.
+const TEST_SHAPED_CLAUSES = [
+  /Test/,                          // 1: "Test" (capital T, lowercase rest) anywhere
+  /(?<![A-Za-z])(?:test|TEST)(?![a-z])/, // 2: test/TEST at a word edge: not "latest", "testing", "MyTESTcase"
+  /[a-z0-9]IT$/,                   // 3: suffix IT after a lowercase letter or digit: not "AUDIT", "IT"
+  /(?:Spec|[._-]spec)$/,           // 4: suffix Spec, or spec after ".", "_" or "-"
+];
+
+// Names the third fact-content rule refuses: for every test file the coverage scan read whose stem is
+// test-shaped, its full basename and its stem. A file whose stem is not test-shaped contributes nothing.
 function testNameSet(testFileList) {
   const names = new Set();
   for (const f of testFileList) {
     const base = f.slice(f.lastIndexOf('/') + 1);
-    if (base) names.add(base);
+    if (!base) continue;
     const dot = base.lastIndexOf('.');
-    if (dot > 0) {
-      const stem = base.slice(0, dot);
-      if (/test/i.test(stem)) names.add(stem);
-    }
+    const stem = dot > 0 ? base.slice(0, dot) : base;
+    if (!TEST_SHAPED_CLAUSES.some((re) => re.test(stem))) continue;
+    names.add(base);
+    names.add(stem);
   }
   return names;
 }

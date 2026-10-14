@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.2 — do not edit here; open a task in agent-core
 /*
  * vendored-file-write-fence — a PreToolUse hook on the Write/Edit tools
  * (#382), modelled on `gitlab-secrets-file-fence.cjs` (#273): same shape
