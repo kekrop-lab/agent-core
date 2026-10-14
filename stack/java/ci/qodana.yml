@@ -82,10 +82,10 @@
 # triage list. Qodana's own config file, `qodana.yaml` at the consumer's
 # repository root, is where those live — auto-discovered by the `qodana`
 # CLI with no flag from this job, exactly as before. The baseline is NOT on
-# that list any more (Task #223) — see the next paragraph for why.
+# that list any more — see the next paragraph for why.
 #
 # The baseline deferral channel is a CLI flag threaded through an optional
-# job variable, NOT a `qodana.yaml` key (Task #223, superseding this job's
+# job variable, NOT a `qodana.yaml` key (superseding this job's
 # earlier "one baseline channel, and it isn't this one" stance). Measured
 # against jetbrains/qodana-jvm-community:2026.2 — the pinned image family
 # this job supports: `qodana.yaml`'s own `baseline:` key does not exist on
@@ -99,11 +99,12 @@
 # QODANA_BASELINE (see `.java-qodana-defaults`' own `variables:` block
 # below): empty by default, so an unset value omits the flag entirely and
 # nothing changes for a consumer with no baseline — the same "absent costs
-# nothing" shape as QODANA_REPORTS_PUBLIC_URL above. the release plan's expensive-tier step
-# still makes deferral formal: a finding is postponed by filing a
-# `kind::bug` Task AND pointing QODANA_BASELINE at a stored SARIF/inspection
-# snapshot recording it, never by merging past a red pipeline. A consumer
-# that sets no QODANA_BASELINE gets no baseline (Qodana's own default, flag
+# nothing" shape as QODANA_REPORTS_PUBLIC_URL above.
+# Deferral stays formal through the release plan's expensive-tier step,
+# though: a finding is postponed by filing a `kind::bug` Task AND pointing
+# QODANA_BASELINE at a stored SARIF/inspection snapshot recording it,
+# never by merging past a red pipeline. A consumer that sets no
+# QODANA_BASELINE gets no baseline (Qodana's own default, flag
 # omitted), same as before — that absence is the consumer's choice, never
 # this job's.
 #
@@ -113,8 +114,8 @@
 # below). agent-core has no mechanism to track JetBrains' Qodana releases —
 # no dependency bot, no scheduled job, nothing: this is markdown vendored at
 # pinned tags — so a dated tag written here rots the moment JetBrains ships
-# the next one, which is exactly what happened before this Task. Pinning
-# ITSELF still matters,
+# the next one, which is exactly what happened to the tag this job
+# originally shipped with. Pinning ITSELF still matters,
 # for two reasons that do NOT include recoverability (the engine version
 # that actually ran is recorded in the SARIF and in the HTML report
 # regardless of which tag produced them): a merge-blocking job's verdict
@@ -235,7 +236,7 @@
     # honest state for "nothing is published anywhere public yet". Set
     # through either parameterization channel once a report host exists.
     QODANA_REPORTS_PUBLIC_URL: ""
-    # Optional, empty by default (Task #223). Threads `qodana scan`'s own
+    # Optional, empty by default. Threads `qodana scan`'s own
     # `--baseline` CLI flag — the deferral channel verified against
     # jetbrains/qodana-jvm-community:2026.2, see the header above; a
     # `qodana.yaml` `baseline:` key does NOT work on that image. Set to a
@@ -252,9 +253,9 @@ java-qodana:
   # ordering. Do not reorder it.
   extends: [.java-qodana-defaults, .java-qodana-project]
   stage: verify
-  # interruptible (agent-core Task #300): deliberately left unmarked, unlike
+  # interruptible: deliberately left unmarked, unlike
   # ci/java-verify.yml's own `java-verify` job. The read/compute-vs-push line
-  # that Task drew for agent-core's own pipeline puts this job on the "push"
+  # drawn for agent-core's own pipeline puts this job on the "push"
   # side: its `script:` below writes the Qodana report to a shared,
   # externally-reachable host (`REPORTS_ROOT`/`QODANA_REPORTS_PUBLIC_URL`,
   # core/publish-layout.md) — the same category of external write as
@@ -344,7 +345,7 @@ java-qodana:
       # above): the run stays fully offline.
       #
       # --baseline is appended only when QODANA_BASELINE is actually set
-      # (Task #223, see the header's baseline paragraph and
+      # (see the header's baseline paragraph and
       # .java-qodana-defaults' own variables: block for QODANA_BASELINE
       # itself) — an unset/empty value must omit the flag entirely rather
       # than pass `--baseline ""`, since a consumer with no baseline must

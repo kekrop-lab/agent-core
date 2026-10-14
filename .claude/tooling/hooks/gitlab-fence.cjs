@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.1 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —

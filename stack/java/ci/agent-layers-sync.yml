@@ -1,5 +1,5 @@
 # java-agent-layers-check — this layer's own CI drift check for the
-# consumer-side agent-layer sync (agent-core Task #652, parent Issue #650).
+# consumer-side agent-layer sync.
 # Runs stack/java/tooling/agent-layers-sync.sh --check: red whenever any
 # artifact named on .claude/instructions.yml's own `# agent-layers:` line is
 # out of sync with what that artifact's currently-resolved version's own
@@ -17,10 +17,9 @@
 # toolchain (mvn to resolve/fetch, jar to unpack -- see the sync script's own
 # header for why `jar`, never `unzip`).
 #
-# extends: [.java-verify-defaults, .java-verify-project] (agent-core Task
-# #655, parent Issue #654) -- the SAME extends: list, in the SAME order, as
-# java-verify itself (ci/java-verify.yml). Before this Task the job merely
-# referenced $JAVA_VERIFY_IMAGE without ever extending either the hidden
+# extends: [.java-verify-defaults, .java-verify-project] -- the SAME extends:
+# list, in the SAME order, as java-verify itself (ci/java-verify.yml). The
+# job once merely referenced $JAVA_VERIFY_IMAGE without ever extending either the hidden
 # defaults job or the project-owned hook that actually supplies it, so a
 # consumer who set the image ONLY in `.java-verify-project` -- the one
 # documented route, stack/java/README.md's "Parameterizing java-verify" --

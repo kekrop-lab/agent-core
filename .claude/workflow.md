@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.15.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.15.1 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
