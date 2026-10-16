@@ -133,11 +133,12 @@ Available to Reviewer, QA and the Architect. Inputs `mrIid`, `discussionId`. The
 - **depends:** MCP-STAT-6
 
 Architect-only. Inputs `taskIid`, `role`, `stage`, `text`. It refuses an unknown role, a stage not shaped `status::*` and an empty text, naming the rule; the answer side is `park_answer` (MCP-STAT-6).
+The posted comment, question or answer, has three parts in order: a header line in the project's `communication_language` (English and Russian are recognized, English is the fallback) naming who asks and at which stage; the `text` as plain markdown prose; the unchanged `kekrop-task-park/1` JSON object in a fenced block inside a collapsed `<details>` element. Readers parse both this shape and the older one (a fixed English line followed by a fenced JSON object). The prose is never parsed: the JSON is the single source for tools.
 
 ### MCPT-27 — `pipeline_get` reads one pipeline's status
 - **kind:** req
 
-A read tool for every role; `GET /pipelines/:id`. Input `pipelineId`, a positive integer (else refused). The result carries id, kind, status, duration in seconds and timestamps. It answers from the state right now; `pipeline_wait` is the tool that waits.
+A read tool for every role; `GET /pipelines/:id`. Input `pipelineId`, a positive integer (else refused). The result carries id, kind, status, duration in seconds and timestamps, and a `testSummary` object with the total, success, failed, skipped and error counts of the pipeline's test report summary, read with the same reader `release_plan`'s executed-tests step uses. `testSummary` is `null` when the pipeline has no test report. A failed summary read never fails the call: the pipeline fields are still returned, with `testSummary: null` and a `testSummaryError` string. There is no extra input parameter. It answers from the state right now; `pipeline_wait` is the tool that waits.
 
 ### MCPT-28 — `pipeline_list` lists pipelines, optionally by ref and status
 - **kind:** req
@@ -174,8 +175,15 @@ Architect-only. Inputs `taskIid`, `issue`, `branch`. It posts the draft `kekrop-
 
 ### MCPT-34 — `report_finalize` closes a Task's open report from two caller answers and everything else it derives
 - **kind:** req
-- **depends:** MCP-REP-5
+- **depends:** MCP-REP-5, MCPT-35
 
-Architect-only. Required: `taskIid`, `adoptionEntryText`, `followUpsText`. Optional: `mr` (an integer, or `null` for a decision-only Task, which then needs `outcome` `no-change` or `absorbed` with `absorbedBy`, accepted only when mined `code.commits` is 0), `followUps`, `fields` (only `code.tests_added` when the project declares no `testsAdded` rule), `assertedFields`. It mines the GitLab-side fields itself (MCP-REP-5), records the answers, sets `mr` and flips `draft` to false.
-Refused: a report not open or already finalized, a missing answer, a malformed `fields` or `outcome` (an empty object or `"none"` too), the removed `tokensUnavailable`, a report failing the shipped schema (field path named).
+Architect-only. Required: `taskIid`, `followUpsText`, `adoptionEntryText` (optional per MCPT-35). Optional: `mr` (an integer, or `null` for a decision-only Task, which then needs `outcome` `no-change` or `absorbed` with `absorbedBy`, accepted only when mined `code.commits` is 0), `followUps`, `fields` (only `code.tests_added` when the project declares no `testsAdded` rule), `assertedFields`. It mines the GitLab-side fields itself (MCP-REP-5), records the answers, sets `mr` and flips `draft` to false.
+Refused: a report not open or already finalized, a missing required answer, a malformed `fields` or `outcome` (an empty object or `"none"` too), the removed `tokensUnavailable`, a report failing the shipped schema (field path named).
 The result lists `derived` (each value and its source), `zeroedSeqs`, `notes`, `resolvedSeqs`, `closeTimeBackfill` and `nextSteps` (`item_close`, then the project's steps). Afterwards a mined field changes only through `report_correct_mined_fields`.
+
+### MCPT-35 — `report_finalize` makes `adoptionEntryText` optional when the project records `adoption-notes` as not applicable
+- **kind:** req
+- **depends:** MCPT-34
+
+When the project's release configuration records `adoption-notes` in `releasePlan.notApplicable` (the signal `release_plan` reports as `not-applicable`), `adoptionEntryText` may be omitted. An omitted value is stored as a fixed not-applicable marker, distinct from `null` (nobody answered); a supplied value is still accepted and stored as given.
+A project that does not record that entry keeps the argument required: a missing `adoptionEntryText` is refused as in MCPT-34. `followUpsText` stays required in every project.

@@ -24,7 +24,7 @@ Each role loads only the file it needs, through the generic stack auto-read of i
 
 ## The override file
 
-`.claude/module-lifecycle_overrides.md` is the project's own deviation file. **It always wins**: a section `## N.` replaces every rule tagged `§N` in the role files, wholesale — no partial merge. Each role file tells its role to read it first. Number a section by the rule it replaces, never by its own sequence; the rules reference their numbers.
+`.claude/module-lifecycle_overrides.md` is the project's own deviation file. **It always wins**: a plain section `## N.` replaces every rule tagged `§N` in the role files wholesale (the default), and a section `## N. (amend)` (a title may follow the marker) changes only the points it states, each opening with `Replaces <name>:` (the rule's leading bold phrase, or its first words quoted) or `Adds:` (never naming a rule); every unstated rule stays in force verbatim, and a `Replaces` naming a rule that does not exist is a HALT, never read as an addition. Write a partial edit as an amend section. Each role file tells its role to read it first. Number a section by the rule it replaces, never by its own sequence; the rules reference their numbers.
 
 | § | topic | role files carrying it |
 |---|---|---|
@@ -50,26 +50,26 @@ Examples, not active rules: an override takes effect only once it is written int
 **An extra freeze criterion:**
 
 ```
-## 3. Freezing a Module — override
+## 3. (amend) Freezing a Module — override
 
-Additional entry criterion before a module may be frozen: `<what, and why this project needs it>`.
+Adds: an additional entry criterion before a module may be frozen: `<what, and why this project needs it>`.
 The freeze decision is recorded in `<which document>`.
 ```
 
 **A Bucket-B finding that still blocks on a Frozen module:**
 
 ```
-## 4. Review Closure: Bucket A / Bucket B — override
+## 4. (amend) Review Closure: Bucket A / Bucket B — override
 
-On a Frozen module, `<which class of Bucket-B finding>` blocks after all: `<why>`.
+Replaces `<leading bold phrase or first words of the vendored point>`: on a Frozen module, `<which class of Bucket-B finding>` blocks after all: `<why>`.
 ```
 
 **Where the ledger lives, with its first table:**
 
 ```
-## 4. Review Closure: Bucket A / Bucket B — the ledger's location
+## 4. (amend) Review Closure: Bucket A / Bucket B — the ledger's location
 
-This project's Bucket-B decision ledger is kept `<where — e.g. inline in this file, right below this line>`.
+Adds: this project's Bucket-B decision ledger is kept `<where — e.g. inline in this file, right below this line>`.
 
 ### `<module::name>` ledger
 

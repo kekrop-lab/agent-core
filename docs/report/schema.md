@@ -65,8 +65,9 @@ An additive field needs no schema version bump because a mining consumer ignores
 
 ### REP-SCHEMA-10 — The two close-time answers are ordinary string fields inside the JSON fence
 - **kind:** req
+- **depends:** MCPT-35
 
-`adoptionEntryText` and `followUpsText` are `null` or absent until `report_finalize` runs; it requires both, non-empty, every time.
+`adoptionEntryText` and `followUpsText` are `null` or absent until `report_finalize` runs; it requires both, non-empty, every time, except that `adoptionEntryText` may be omitted where MCPT-35 says so (the report then holds the fixed not-applicable marker, not `null`).
 They persist as plain strings in the same fence as every other field.
 The prose paragraph `report_finalize` renders beside the fence is write-only for a human; nothing parses it back, and `report_get` reads the answers from the two fields alone.
 

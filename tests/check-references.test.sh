@@ -13,7 +13,7 @@
 # tree). Final mutation cases inject a fault into a COPY of the script and
 # demand the failing cases go undetected there, proving the oracle bites.
 #
-# Needs: sh, node. Run by the check-references-test CI job.
+# Needs: sh, node. Run by the tests-core CI job.
 # Usage: sh tests/check-references.test.sh
 # Exit: 0 and one OK line on a clean run; every failed case is listed otherwise.
 # ---------------------------------------------------------------------------

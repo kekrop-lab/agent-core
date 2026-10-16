@@ -12,6 +12,10 @@
 #   REP-MINE-3 - a "none" mined-fields answer is refused
 #   REP-MINE-9 - code.tests_added is derived from the declared testsAdded rule and overrides the caller
 #   REP-SCHEMA-10 - both close-time answers are required and a missing one is refused saying what to write
+#
+# Tool facts checked here (docs/mcp/tool-reference.md):
+#   MCPT-34 - report_finalize refuses a missing required answer
+#   MCPT-35 - adoptionEntryText is optional when the project records adoption-notes as not applicable
 # ---------------------------------------------------------------------------
 # Oracle for what report_finalize DERIVES instead of asking the caller for
 # (agent-core Task #702), and for the next step its result names:
@@ -43,7 +47,7 @@
 # GET /merge_requests/:iid/diffs. The project config is injected by replacing
 # context.cjs's getProjectConfig (the object every tool reads it through).
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 #
 # Usage: sh tests/mcp-gitlab-report-finalize-derive.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -287,7 +291,8 @@ async function main() {
 
   // ===== 6. input schema: mr and fields no longer required ===================
   const req = reportFinalize.inputSchema.required.slice().sort();
-  assertEq('schema-required-is-taskIid-and-the-two-answers', req, ['adoptionEntryText', 'followUpsText', 'taskIid']);
+  // adoptionEntryText is conditionally required (MCPT-35), so only the handler can say when
+  assertEq('schema-required-is-taskIid-and-followUpsText', req, ['followUpsText', 'taskIid']);
 
   // ===== 5. the judgment rules live in the parameter descriptions ============
   const props = reportFinalize.inputSchema.properties;
@@ -464,6 +469,54 @@ async function main() {
     const out = jsonOf(rNone);
     assertTrue('caps-never-dispatched-sections-null', out.report.review === null && out.report.qa === null, JSON.stringify(out.report));
     assertTrue('caps-never-dispatched-no-cap-derived', !out.derived.some((x) => /\.cap$/.test(x.field)), JSON.stringify(out.derived));
+  }
+
+  // ===== 7. adoptionEntryText optional where adoption-notes is not applicable (MCPT-35, MCPT-34) =====
+  // The release-plan config block is the signal release_plan reads; a stub config carrying it is enough.
+  const closeConfigLib = require(path.join(toolsDir, 'lib', 'close-config.cjs'));
+  const naPlan = { notApplicable: { 'adoption-notes': 'this project keeps no adoption-notes channel' } };
+  const answersNoAdoption = { followUpsText: 'no follow-ups' };
+  async function adoptionCase(config, args) {
+    currentConfig = config;
+    const t = await freshTask();
+    mergeRequests = [{ iid: 700 + t.iid, state: 'merged', source_branch: t.branch }];
+    mrDiffsByMr[700 + t.iid] = [];
+    return reportFinalize.handler(Object.assign({ taskIid: t.iid }, args));
+  }
+  // 7a. config records the step, argument omitted -> finalizes and the report holds the fixed marker
+  const na1 = await adoptionCase(configWith({ testsAdded: tests0, releasePlan: naPlan }), answersNoAdoption);
+  assertTrue('adoption-na-omitted-finalizes', na1.isError === false, textOf(na1));
+  if (na1.isError === false) {
+    const stored = jsonOf(na1).report.adoptionEntryText;
+    assertEq('adoption-na-omitted-stores-marker', stored, closeConfigLib.ADOPTION_NOT_APPLICABLE_MARKER);
+    assertTrue('adoption-na-marker-is-a-nonempty-string', typeof stored === 'string' && stored.trim() !== '', String(stored));
+  }
+  // 7b. same config, argument given -> stored as given
+  const na2 = await adoptionCase(configWith({ testsAdded: tests0, releasePlan: naPlan }), Object.assign({ adoptionEntryText: 'Consumers must set X.' }, answersNoAdoption));
+  assertTrue('adoption-na-given-finalizes', na2.isError === false, textOf(na2));
+  if (na2.isError === false) assertEq('adoption-na-given-stored-as-given', jsonOf(na2).report.adoptionEntryText, 'Consumers must set X.');
+  // 7b2. only an ABSENT argument gets the marker: a supplied empty, whitespace or null value is still refused
+  // (MCPT-35, MCPT-34), so the omitted-vs-empty boundary cannot silently widen.
+  for (const [label, value] of [['empty-string', ''], ['whitespace', '   '], ['null', null]]) {
+    const refusedSupplied = await adoptionCase(configWith({ testsAdded: tests0, releasePlan: naPlan }), Object.assign({ adoptionEntryText: value }, answersNoAdoption));
+    assertTrue(
+      'adoption-na-supplied-' + label + '-refused',
+      refusedSupplied.isError === true && /adoption-entry/.test(textOf(refusedSupplied)),
+      textOf(refusedSupplied),
+    );
+  }
+  // 7c. config without the entry, argument omitted -> refused as before (MCPT-34)
+  const withoutEntry = [
+    ['no-release-plan', configWith({ testsAdded: tests0 })],
+    ['other-step-only', configWith({ testsAdded: tests0, releasePlan: { notApplicable: { 'build-and-test': 'x' } } })],
+  ];
+  for (const [label, cfgx] of withoutEntry) {
+    const refused = await adoptionCase(cfgx, answersNoAdoption);
+    assertTrue(
+      'adoption-omitted-without-config-entry-refused-' + label,
+      refused.isError === true && /adoption-entry/.test(textOf(refused)) && /no adoption entry: <reason>/.test(textOf(refused)),
+      textOf(refused),
+    );
   }
 
   // ===== 3. tests_added derivation ===========================================

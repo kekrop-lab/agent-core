@@ -21,3 +21,4 @@
 | coder | agent-layers.md | always |
 | devops | agent-layers.md | always |
 | devops | ci/agent-layers-sync.yml | always |
+| devops | ci/dependency-check.yml | always |

@@ -54,6 +54,8 @@
 
 const { execFileSync } = require('child_process');
 
+const CYGPATH_TIMEOUT_MS = 5000;
+
 /**
  * Best-effort `cygpath -w <p>` — understands the FULL MSYS mount table
  * (drive letters, AND a special mount like `/tmp`, which is not a
@@ -63,7 +65,13 @@ const { execFileSync } = require('child_process');
  */
 function tryCygpathW(p) {
   try {
-    const out = execFileSync('cygpath', ['-w', p], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    const out = execFileSync('cygpath', ['-w', p], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      // A hung cygpath must not hang the hook; a timeout throws into the catch
+      // below and the caller takes the drive-letter fallback (same bound as
+      // the git calls in this hook family).
+      timeout: CYGPATH_TIMEOUT_MS,
+    }).toString();
     const trimmed = out.replace(/\r?\n$/, '');
     return trimmed === '' ? null : trimmed;
   } catch {

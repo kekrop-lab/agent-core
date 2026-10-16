@@ -187,6 +187,7 @@ const reworkCap = require('./lib/rework-cap.cjs');
 const modelPin = require('./lib/model-pin.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
 const { markLoggedWindowsAndPersist } = require('./lib/logged-windows.cjs');
+const { docFirstWarnings } = require('./lib/handoff-doc-first-warnings.cjs');
 
 // agent-core Task #610: the shape `handoff-signal.cjs`'s own result already
 // carries as "spentTime.loggedWindows" — reused verbatim as this tool's own
@@ -297,7 +298,7 @@ module.exports = {
     '(spentTime.loggedWindows / spentTime.failedWindows), unmodified, so the billing markers are placed on the ' +
     'report note; the outcome is reported as "timeLogMarking" and a marker failure never blocks or rolls back ' +
     'the acceptance. Opening a round also resolves entries that have since become measurable ' +
-    '("tokenSplitResolvedSeqs").',
+    '("tokenSplitResolvedSeqs"). The result may carry "warnings" from a doc-first check; they never block.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -447,6 +448,10 @@ module.exports = {
         a.failedWindows || [],
       );
 
+      // #852: the early doc-first kind/Facts check, run AFTER the coupled PUT so it cannot refuse or alter the
+      // acceptance; it never throws (see handoff-doc-first-warnings.cjs).
+      const warnings = await docFirstWarnings({ client, projectId, iid: a.iid, labelTitles });
+
       return ctxLib.textResult({
         iid: a.iid,
         from: currentStatus,
@@ -460,6 +465,7 @@ module.exports = {
         modelUnverifiedSeqs: modelEcho.modelUnverifiedSeqs,
         sessionIdWarning,
         timeLogMarking,
+        warnings,
       });
     });
   },

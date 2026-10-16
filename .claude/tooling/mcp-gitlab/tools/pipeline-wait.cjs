@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
 /*
  * tools/pipeline-wait.cjs — the "pipeline_wait" tool (agent-core Task #633,
  * child of Issue #632). A read-only, BLOCKING call that returns once one

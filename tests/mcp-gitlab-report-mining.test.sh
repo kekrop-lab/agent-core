@@ -13,7 +13,7 @@
 # layer (core/, tooling/, stack/*) — nothing here is added to
 # .claude/instructions.yml and the drift manifest does not grow. Runs
 # against the WORKING TREE copy of tooling/mcp-gitlab/tools/lib/report-mining.cjs,
-# never a vendored one. Picked up by the shared mcp-gitlab-test CI job with
+# never a vendored one. Picked up by the shared tests-core CI job with
 # no further wiring — this Task adds no CI job and edits neither
 # .gitlab-ci.yml nor .claude/project_params.md (the tests/mcp-gitlab-*.test.sh
 # glob already covers it).

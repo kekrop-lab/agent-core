@@ -72,6 +72,24 @@
     <version.maven-failsafe-plugin>3.5.6</version.maven-failsafe-plugin>
     <version.jacoco-maven-plugin>0.8.15</version.jacoco-maven-plugin>
     <version.flatten-maven-plugin>1.8.0</version.flatten-maven-plugin>
+
+    <!--
+      OWASP Dependency-Check plugin version (stack/java/maven-parent.md). Named exactly
+      "dependency-check.version" so a consumer bumps the plugin by redeclaring THIS property in its
+      own <properties>, without waiting for a new agent-core tag. The managed plugin below reads it.
+      The default is deliberately 12.2.2, below the newest 13.x line: 13.x rejects every NVD call made
+      without an API key (observed on 13.0.0), while 12.2.2 works keyless, and a keyless run is a
+      supported state. A consumer that has an NVD API key may redeclare this property with a 13.x
+      version. stack/java/tooling/dependency-check.sh carries the same default for a project that
+      does not inherit this parent; the two values must stay equal.
+    -->
+    <dependency-check.version>12.2.2</dependency-check.version>
+
+    <!--
+      NAME of the environment variable that holds the NVD API key — never the key itself. The
+      shipped local-run script overrides it from its own flag through the same property.
+    -->
+    <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
   </properties>
 
   <!--
@@ -162,6 +180,34 @@
               <phase>test</phase>
               <goals>
                 <goal>report</goal>
+              </goals>
+            </execution>
+          </executions>
+        </plugin>
+
+        <!--
+          OWASP Dependency-Check (stack/java/maven-parent.md): the shared gate values only. Inert —
+          a plugin entry in pluginManagement binds nothing by itself, so nothing runs until a consumer
+          invokes the goal (the vendored java-dependency-check CI job and
+          stack/java/tooling/dependency-check.sh do, from the command line). The suppressions file
+          CONTENT and the per-module dependency-check.skip stay in the consumer's own repository and
+          pom; this parent never carries either. The NVD API key appears by variable NAME only.
+        -->
+        <plugin>
+          <groupId>org.owasp</groupId>
+          <artifactId>dependency-check-maven</artifactId>
+          <version>${dependency-check.version}</version>
+          <configuration>
+            <failBuildOnCVSS>7</failBuildOnCVSS>
+            <skipTestScope>true</skipTestScope>
+            <suppressionFile>dependency-check-suppressions.xml</suppressionFile>
+            <nvdApiKeyEnvironmentVariable>${nvdApiKeyEnvironmentVariable}</nvdApiKeyEnvironmentVariable>
+          </configuration>
+          <executions>
+            <execution>
+              <id>dependency-check-aggregate</id>
+              <goals>
+                <goal>aggregate</goal>
               </goals>
             </execution>
           </executions>

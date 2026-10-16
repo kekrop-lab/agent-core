@@ -27,6 +27,9 @@
       "version-file": "no single-source version file: the annotated git tag on the default branch IS the release",
       "release-verification": "nothing to build; this repository's own verification is the steps declared below (assemble-cores, local contract-check)"
     },
+    "move": [
+      { "id": "local-sweep", "after": "revendor" }
+    ],
     "adoptionNotesPath": "adoption/{tag}.md",
     "expectedSettings": {
       "mergeMethod": "merge",

@@ -108,8 +108,42 @@ Only that directive is linted: `$ARGUMENTS` substitutions and `@path` references
 The Tech-Writer reads the `fact-content` section whenever it edits a fact file. On every merge request whose diff changes a fact file the Reviewer checks each added or edited fact against it, and a violation is a finding owned by the fact.
 Where the docs layer is selected, `docs/` holds facts only: no decision record and no verification record.
 
+### VEN-SEAM-24 — The QA role references facts from its tests, never edits a fact file and searches the docs through the search commands
+- **kind:** req
+
+Where the docs layer is selected, the QA role references facts from the tests it writes under the test-coverage and lock-file rules, and only from files matching the project's `testPaths`. It runs `accept <ID>` for the test references its own tests add, as the Coder does.
+It never edits a fact file: a needed fact change is handed back. On a bug Task each new test reference names a fact listed in the Task's Facts field. Behaviour questions are answered through the search commands.
+
 ### VEN-SEAM-19 — The fact-content section excludes history, inventories and interface detail from a fact
 - **kind:** req
 - **depends:** VEN-SEAM-17
 
 The section forbids in a fact a tracker reference, a date, history, a test-file name, a derived inventory and interface detail, and names the in-code documentation as the home of interface detail. It states that `check` enforces only the mechanical part of these rules and that the rest is the Tech-Writer's duty and the Reviewer's judgement.
+
+### VEN-SEAM-20 — A workflow override file has two section forms, replace and amend, and the project file wins in both
+- **kind:** info
+- **depends:** VEN-SEAM-14
+
+`workflow_overrides.md` is project-owned and wins over the vendored workflow where it speaks. Its sections are numbered by the vendored section they act on, and a section takes one of two forms, told apart by its heading.
+A heading `## N.` with no marker is the replace form, the default: the section replaces vendored section N wholesale, and no unnamed rule of N survives. A file written before the amend form existed keeps its meaning, because every unmarked section stays a replacement.
+
+### VEN-SEAM-21 — A section headed with the amend marker changes only the points it states, each as Replaces or Adds
+- **kind:** info
+- **depends:** VEN-SEAM-20
+
+A heading `## N. (amend)` changes only the points the section states. The marker stands directly after the number and a title may follow it (`## N. (amend) <title>`). Every point of vendored section N that the section does not state stays in force verbatim.
+Inside the section every point opens with its action: `Replaces <name>:` for a vendored point, `Adds:` for a new point.
+
+### VEN-SEAM-22 — A Replaces point names a vendored point unambiguously and a missing name is a HALT
+- **kind:** info
+- **depends:** VEN-SEAM-21
+
+`Replaces <name>:` names the vendored point by the leading bold phrase of the vendored bullet or by quoting its first words.
+When the point named by a `Replaces` does not exist in vendored section N, the reading role HALTs and reports the missing name; it never guesses which point was meant and never reads the point as an addition.
+An `Adds:` point never names a vendored point.
+
+### VEN-SEAM-23 — A project writes an override as an amend section when it keeps the rest of the vendored section
+- **kind:** info
+- **depends:** VEN-SEAM-20, VEN-SEAM-21
+
+An override written as a partial edit ("vendored section N applies, except ...") under an unmarked heading is read as the replace form, which drops the rest of N. The partial edit takes the amend heading instead, with a `Replaces <name>:` or `Adds:` opening on each point.

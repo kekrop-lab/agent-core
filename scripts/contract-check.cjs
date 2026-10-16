@@ -4708,7 +4708,9 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
         'returns after sending `milestone_id: 0` — this contract point\'s own violationsForRestIssue now checks ' +
         'the field\'s "absent" vocabulary (exactly null, never a missing key or another falsy sentinel), the ' +
         'value item-unschedule.cjs\'s assertMilestoneCleared() strict-compares against; ' +
-        'tests/mcp-gitlab-item-unschedule.test.sh is the tool\'s own binding fake.',
+        'tests/mcp-gitlab-item-unschedule.test.sh is the tool\'s own binding fake. TASK #847: also stands for ' +
+        'report-finalize.cjs\'s own read of the `labels` array on the SAME single-GET-by-iid response (its ' +
+        'status::awaiting-answer refusal), the array violationsForRestIssue already requires.',
       run: async (host, token, project) => {
         const issues = await restGet(host, token, `/projects/${encodeURIComponent(project)}/issues?per_page=1`);
         if (!Array.isArray(issues) || issues.length === 0) {
@@ -5416,6 +5418,17 @@ const NOT_COVERED = [
       'reads a different subset (the commit `author_email`/`parent_ids`, the per-commit diff paths, the raw file text) that ' +
       'no live check here compares yet — left PENDING for whoever next runs contract-check.cjs live, not asserted on an ' +
       'unverified reading.',
+  },
+  {
+    // Task #852 — handoff_accept's early doc-first check. Reader: tools/lib/handoff-doc-first-warnings.cjs.
+    file: 'tests/mcp-gitlab-handoff-accept-doc-first.test.sh',
+    endpoints:
+      'GET .../merge_requests?state=opened (the `iid` and `source_branch` of each open MR, to find the Task branch\'s MR) and ' +
+      'GET .../merge_requests/:iid (diff_refs), plus the doc-first reads doc-first-gate.cjs already makes (files/:path/raw, ' +
+      'compare, issues/:iid) and the work-item GraphQL read handoff-accept.cjs already makes — all read-only, each one a shape ' +
+      'another reader already pins live (mr-list, mr-get, work-item-get); handoff-doc-first-warnings.cjs reads a different ' +
+      'subset (`source_branch` on the list) that no live check here compares yet — left PENDING for whoever next runs ' +
+      'contract-check.cjs live, not asserted on an unverified reading.',
   },
 ];
 

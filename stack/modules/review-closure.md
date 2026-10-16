@@ -1,6 +1,6 @@
 # Modules — Reviewer and QA: review closure
 
-Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## N.` there replaces every rule tagged `§N` below, wholesale; an active `§0` "not applicable" switches this file off. <!-- check-references: allow -->
+Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a plain section `## N.` there replaces every rule tagged `§N` below wholesale, and a section `## N. (amend)` changes only the points it opens with `Replaces <name>:` or `Adds:` (every unstated rule stays in force; a `Replaces` naming a rule that does not exist is a HALT); an active `§0` "not applicable" switches this file off. <!-- check-references: allow -->
 
 * §1 Read the module's state on the module map, in the document `project_params.md#document-set-of-record` names. A part of the tree that is not on the map is Active.
 * §4 Put every finding in exactly one bucket by one test: is there an oracle?

@@ -18,10 +18,10 @@
 # scratch directory. Connection facts are supplied via environment
 # variables, never a call argument (context.cjs's own documented contract).
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md (#263's own
-# "Oracle" text: "Its test file is picked up by the shared mcp-gitlab-test
+# "Oracle" text: "Its test file is picked up by the shared tests-core
 # CI job (#250) — this Task adds no CI job and edits neither
 # .gitlab-ci.yml nor .claude/project_params.md").
 #

@@ -6,12 +6,13 @@
 # The function is run with a stub `date` on PATH that supports ONLY `+%s` (the one form all three
 # implementations share) and fails on every other form, so any `-d`/`-v` use turns the test red.
 # Lives at the repo root, outside every vendored layer, so it is never shipped to consumers.
-# CI: second script line of job provision-identities-test (bash). No network, no token.
+# CI: second script line of job tests-core-curl (bash). No network, no token.
 # Usage: bash tests/provision-identities-expiry.test.sh
 # Exit:  0 all cases pass (prints one OK line); 1 otherwise.
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -76,7 +77,7 @@ run_ttl() {
   out="$(PATH="$WORK_DIR/bin:$PATH" STUB_EPOCH=1767225600 TOKEN_TTL_DAYS="$2" \
     bash -c '. "$1"; . "$2"; expiry_date' _ "$WORK_DIR/val.sh" "$WORK_DIR/fn.sh" 2>&1)" || rc=$?
   if [ "$3" = REFUSED ]; then
-    { [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -Fq -- "--token-ttl-days must be a non-negative integer"; } \
+    { [ "$rc" -eq 1 ] && text_has "$out" "--token-ttl-days must be a non-negative integer"; } \
       || fail "VEN-PROV-9 ttl $1" "ttl '$2': want exit 1 + named error, got rc=$rc out='$out'"
   else
     [ "$rc" -eq 0 ] && [ "$out" = "$3" ] || fail "VEN-PROV-9 ttl $1" "ttl '$2': want '$3', got rc=$rc out='$out'"
@@ -93,7 +94,7 @@ run_ttl "leading zeros 0" 000  "2026-01-01"
 run_ttl "plain zero"      0    "2026-01-01"
 out="$(PATH="$WORK_DIR/bin:$PATH" STUB_EPOCH=1767225600 TOKEN_TTL_DAYS=12345678901 \
   bash -c '. "$1"' _ "$WORK_DIR/val.sh" 2>&1)" && rc=0 || rc=$?
-{ [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -Fq "too large"; } \
+{ [ "$rc" -eq 1 ] && text_has "$out" "too large"; } \
   || fail "VEN-PROV-9 ttl too large" "want exit 1 + 'too large', got rc=$rc out='$out'"
 
 # Cross-check against the host's real `date` when it is GNU (the usual dev box / CI with coreutils).

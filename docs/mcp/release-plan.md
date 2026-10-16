@@ -11,7 +11,7 @@ A step it cannot verify is `manual`, never guessed `done`; a GitLab failure whil
 ### MCP-PLAN-3 — The built-in release steps run in a fixed order, each either checked against the host or manual
 - **kind:** info
 
-1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `executed-tests` (check), 10 `adoption-notes` (manual always), 11 `release-mr-merged` (check), 12 `milestone-reconciled` (check), 13 `release-notes` (manual), 14 `tag-and-release` (check), 15 `publish` (check).
+1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `executed-tests` (check), 10 `adoption-notes` (manual always), 11 `release-mr-merged` (check), 12 `milestone-reconciled` (check), 13 `release-notes` (manual), 14 `tag-and-release` (check), 15 `publish` (check), 16 `local-sweep` (manual, always last).
 Steps and instruction texts live in `tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs`, host reads in `release-plan-checks.cjs`.
 
 ### MCP-PLAN-4 — The `expensive-tier` step requires the newest pipeline of the release branch for its head commit to be `success`
@@ -45,6 +45,30 @@ When the current count is below the baseline the step is `manual`, and the evide
 - **kind:** req
 
 `tag-and-release` is done only when an annotated tag AND its Release object exist (created together by `release_create`). `milestone-reconciled` is done when the milestone is closed; `milestone_close` refuses while items are open, and the reconcile script is the instruction. `publish` is done when the newest pipeline on the tag is `success`.
+
+### MCP-PLAN-14 — The `local-sweep` step is the last built-in release step, manual, and follows `publish`
+- **kind:** req
+- **depends:** MCP-PLAN-2, MCP-PLAN-3
+
+`release_plan` lists `local-sweep` after `publish` as its final built-in step. It is `manual` and has no host check, so it is never reported `done` by the tool; the caller passes it in `confirmed` once the action below was run. Its instruction text names the release branch `chore/release-v<X.Y.Z>` for the version asked about.
+
+### MCP-PLAN-15 — The `local-sweep` action first cleans the release branch's own worktrees and local branch with the task-cleanup script
+- **kind:** req
+- **depends:** MCP-PLAN-14
+
+The instruction tells the caller to run `sh .claude/tooling/task-cleanup.sh chore/release-v<X.Y.Z>`. The release branch is not a Task, so closing a Task never runs that cleanup for it; this step is the only place it happens. Every safety rule of the task-cleanup script applies unchanged to this call, and the step widens none of them.
+
+### MCP-PLAN-16 — The `local-sweep` action then lists every remaining linked worktree and local branch with the reason it is still there, and removes nothing
+- **kind:** req
+- **depends:** MCP-PLAN-15
+
+After the cleanup, the instruction tells the caller to run a read-only listing of every remaining linked worktree and every local branch other than the default branch. Each entry carries the reason it remains: an unmerged HEAD, uncommitted changes, untracked files, or a lock. The listing deletes, prunes and modifies nothing: the repository's file tree, branches and worktrees are identical before and after it. Deciding what to remove from the listing is the human's; no removal beyond the release branch's own worktrees and local branch belongs to this step.
+
+### MCP-PLAN-17 — The `local-sweep` step can be marked not applicable through `releasePlan.notApplicable` like any other step
+- **kind:** req
+- **depends:** MCP-PLAN-7, MCP-PLAN-14
+
+A `notApplicable` entry keyed `local-sweep` makes the step `not-applicable` with the declared reason as evidence, and the release is then complete without it.
 
 ### MCP-PLAN-6 — The `adoption-notes` step is always manual and only reports the notes file as evidence
 - **kind:** req

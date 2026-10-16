@@ -1,0 +1,2 @@
+bash tests/provision-identities-missing-user.test.sh
+bash tests/provision-identities-expiry.test.sh

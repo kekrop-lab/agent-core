@@ -7,7 +7,7 @@
 # and tests/mcp-gitlab-labels-provision.test.sh: deliberately at the
 # repository ROOT, outside every vendored layer — nothing here is added to
 # .claude/instructions.yml and the drift manifest does not grow. Picked up
-# automatically by the shared mcp-gitlab-test CI job's own
+# automatically by the shared tests-core CI job's own
 # tests/mcp-gitlab-*.test.sh glob — no .gitlab-ci.yml edit needed.
 #
 # REWRITTEN FOR #360: the tool never worked at all — it required the

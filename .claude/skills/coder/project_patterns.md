@@ -143,26 +143,13 @@ rather than with one invented blanket answer.
   * A header comment states: what module/script the file targets, why it sits at the repo root outside
     every vendored layer, what CI job picks it up (see below), whether it needs `node`/`git`/`bash`
     beyond the base image, and its own `Usage:`/`Exit:` contract.
-* **Wiring a new test file into CI is REQUIRED, not optional, and the exact mechanism depends on the
-  name:**
-  * A file named `tests/mcp-gitlab-<anything>.test.sh` is picked up **automatically** by the shared
-    `mcp-gitlab-test` job's own `for t in tests/mcp-gitlab-*.test.sh` loop in `.gitlab-ci.yml` — add the
-    file and it runs on the next MR pipeline, no `.gitlab-ci.yml` edit needed.
-  * **Every other test file currently needs its own explicitly named job** (`sh tests/<name>.test.sh`,
-    or `bash tests/<name>.test.sh` where the file needs bash) added to `.gitlab-ci.yml` — that glob is
-    the sole exception, not the general rule. **In practice this wiring is done by whichever role's
-    Task adds the test file, in the same commit, about as often as it is done by DevOps separately** —
-    `kekrop-coder` has both wired a job alongside the test file it wrote in the same commit
-    (`tests/merge-gate-legs.test.sh`, commit `080847c`; `tests/shipped-commands-vs-hooks.test.sh`,
-    commit `55a7694`, #315) and added the wiring as its own dedicated follow-up commit for a test file
-    an earlier Task had left unwired (`check-status-transitions-test`, commit `c6e2b9a`, #240), while
-    DevOps has wired others (`mine-severity-test`, `sync-instructions-layers-test`,
-    `closing-keyword-guard-test`). Wire the job yourself, in the same commit, when your Task adds a
-    non-`mcp-gitlab-*` test file and nothing in the dispatch says otherwise; name the CI-wiring gap as a
-    Follow-up (`coder/SKILL.md#scope`) only when you are genuinely unsure it belongs in this Task's own scope.
-    **The glob-vs-named-job split itself is a known, tracked gap, not settled convenience** — folding
-    every `tests/*.test.sh` file under one glob the way `mcp-gitlab-test` already does is its own
-    separate Task (#328); do not attempt that unification inside an unrelated Task's scope.
+* **Wiring a new test file into CI is REQUIRED, not optional.** The tests run in a few grouped CI jobs
+  (Task #858), not one job per file: add one line, `<sh|bash> tests/<name>.test.sh` (the interpreter the
+  file needs), to the right list under `scripts/ci-test-groups/` (`core.list` unless the test needs
+  extra `apk` packages or another image - then see `devops/project_patterns.md`). A file named
+  `tests/mcp-gitlab-<anything>.test.sh` is already covered by the glob line in `core.list`, no edit
+  needed. Wire it yourself, in the same commit that adds the test file, when nothing in the dispatch says
+  otherwise; a test file in no list turns `check-tests-wired` red.
 * Do not create a competing test harness or pull in an external framework on your own initiative — the
   one described above already exists and is the project's answer.
 

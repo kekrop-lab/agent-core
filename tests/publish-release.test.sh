@@ -328,7 +328,7 @@ run_api() {
 }
 api_reset() { rm -rf "$WORK/api-state"; mkdir -p "$WORK/api-state"; : > "$WORK/api-state/calls.log"; }
 api_calls() { cat "$WORK/api-state/calls.log"; }
-api_has() { api_calls | grep -qF "$1"; }
+api_has() { grep -qF "$1" "$WORK/api-state/calls.log"; } # file operand, not a pipe: no SIGPIPE under pipefail
 out_has() { grep -qF "$1" "$WORK/api-out.log"; }
 
 # 8a. a first publish: default branch repointed, Release created from the private notes, installer attached
@@ -362,7 +362,7 @@ printf '200' > "$WORK/api-state/release-code"
 printf '1' > "$WORK/api-state/release-has-asset"
 run_api "$B8" v1.0.0 "$C1"
 expect "api rerun: exit" 0 "$RC"
-if api_calls | grep -q '^PUT \|^POST '; then fail "api rerun: a write was made: $(api_calls | tr '\n' ' ')"; fi
+if grep -q '^PUT \|^POST ' "$WORK/api-state/calls.log"; then fail "api rerun: a write was made: $(api_calls | tr '\n' ' ')"; fi
 out_has "already carries" || fail "api rerun: missing the asset no-op message"
 
 # 8c. the Release exists without the asset: only a link is added, the Release itself is untouched

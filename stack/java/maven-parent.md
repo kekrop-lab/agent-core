@@ -193,6 +193,28 @@ self-contained: a vendored assembly descriptor referenced by path, plus a vendor
 Java check bound into the build directly, neither of which needs this pom, its registry, or its
 `<parent>` chain. See `agent-layer.md` for the full contract.
 
+## OWASP Dependency-Check — managed, inert, opt-in
+
+The parent's `pluginManagement` carries `org.owasp:dependency-check-maven` with the shared gate values:
+goal `aggregate`, `failBuildOnCVSS` 7, `skipTestScope`, `suppressionFile`
+`dependency-check-suppressions.xml`, and the NVD API key as an environment-variable NAME through
+`nvdApiKeyEnvironmentVariable` (default `NVD_API_KEY`, never a value). Nothing runs until a consumer
+invokes the goal; the opt-in CI job `java-dependency-check` and `tooling/dependency-check.sh` do that
+(`README.md#parameterizing-java-dependency-check`).
+
+* **The plugin version is the property `dependency-check.version`**, with a working default in the
+  parent. Bump the plugin by redeclaring that property in the consumer's own `<properties>`; no new
+  agent-core tag is needed for it. The default is `12.2.2`, deliberately below the newest 13.x line:
+  13.x rejects every NVD call made without an API key (observed on 13.0.0), 12.2.2 works keyless. A
+  consumer that has an NVD API key may redeclare the property with a 13.x version.
+* A project that does not take this parent gets the same `12.2.2` from `tooling/dependency-check.sh`
+  (and so from the CI job), unless it declares `dependency-check.version` itself or sets
+  `DEPENDENCY_CHECK_PLUGIN_VERSION`; Maven is never left to pick the newest release.
+* The suppressions file **content** and any per-module `dependency-check.skip` live in the consumer's own
+  repository and pom, never in the parent.
+* A project that does not take this parent can still run the check: the script passes the CVSS 7 gate on
+  its own command line.
+
 ## What this parent deliberately does NOT decide
 
 * No dependency versions beyond the plugin coordinates above — no logging framework, no test-library

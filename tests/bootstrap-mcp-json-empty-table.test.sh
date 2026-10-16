@@ -10,7 +10,7 @@
 # Drives the REAL bootstrap.sh against a scratch consumer and a scratch clone
 # of this repository (same technique as tests/vendoring-bootstrap.test.sh).
 # Lives at the repo root, outside every vendored layer. CI job:
-# bootstrap-mcp-json-empty-table-test. Needs bash, git, node.
+# the tests-core-coreutils CI job. Needs bash, git, node.
 #
 # Docs facts checked here (docs/mcp):
 #   MCP-REG-8 — the step skips with an explanation when no coordinates are available

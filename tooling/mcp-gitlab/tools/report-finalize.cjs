@@ -228,8 +228,8 @@ module.exports = {
   description:
     'Finalizes a Task\'s open report: mines route, timing, review, qa, pipelines and code from GitLab itself ' +
     'on every call (a caller-supplied value for a mined field is discarded), records your two answers, sets ' +
-    'mr and flips draft to false. Call with taskIid, adoptionEntryText and followUpsText (both required; ' +
-    'see their parameters); everything else is derived. "mr" comes from ' +
+    'mr and flips draft to false. Call with taskIid, adoptionEntryText and followUpsText (see their ' +
+    'parameters); everything else is derived. "mr" comes from ' +
     'the branch the report records (pass an integer to name one, or null for a decision-only Task, which ' +
     'then needs "outcome"). review.cap/qa.cap come from the project\'s reworkCap config, else the default 3. ' +
     'code.tests_added comes from the project\'s testsAdded rule; when the project declares none you must pass ' +
@@ -240,7 +240,7 @@ module.exports = {
     'produced: omit it to leave the field absent, pass [] to record "no tails". "assertedFields" ' +
     '{field: {value, reason}} is the only escape when mining produced nothing for route/timing/pipelines/' +
     'code, and never overrides a measured value. ' +
-    'Refused: a report that is not open or already finalized, a missing answer, a malformed fields/outcome, ' +
+    'Refused: a Task at status::awaiting-answer, a report that is not open or already finalized, a missing answer, a malformed fields/outcome, ' +
     'the removed "tokensUnavailable" argument, a report that fails the shipped JSON schema (the field path is ' +
     'named). The result explains what the call did on its own: "derived" (each value not taken from you, and ' +
     'where from), "zeroedSeqs" and "notes" (open windows closed at an upper bound), ' +
@@ -261,7 +261,8 @@ module.exports = {
       adoptionEntryText: {
         type: 'string',
         description:
-          'Required either way. Answers one question: did this Task introduce a consumer-facing knob — a value to ' +
+          'Required unless the project records adoption-notes as not applicable: omit it then and a fixed ' +
+          'not-applicable marker is stored (a supplied value is stored as given). Answers one question: did this Task introduce a consumer-facing knob — a value to ' +
           'set, a hook to fill in, or a default that changed under a consumer, i.e. does a consumer now face a ' +
           'choice they did not face before? If yes: the entry text itself, in the project\'s fixed shape for ' +
           'adoption entries (typically: what appeared / who it concerns / what to decide / what happens if it is ' +
@@ -342,7 +343,9 @@ module.exports = {
           'already lives in that field\'s own top-level slot) — omitted or null when no field was ever asserted.',
       },
     },
-    required: ['taskIid', 'adoptionEntryText', 'followUpsText'],
+    // adoptionEntryText is not listed: whether it is required depends on the project config (MCPT-35), which a
+    // static schema cannot express, so the handler refuses its absence itself.
+    required: ['taskIid', 'followUpsText'],
     additionalProperties: false,
   },
   handler: withClient(async (client, ctx, args) => {
@@ -373,9 +376,15 @@ module.exports = {
       );
     }
 
+    // Task #853: where the project records `adoption-notes` as not applicable, an OMITTED answer (key absent or
+    // undefined) is stored as the fixed marker; any supplied value, even an empty one, goes through the same
+    // check as ever, so a project without that entry sees no change.
+    const closeCfg = closeConfig.readCloseConfig();
+    const adoptionOmittedAndNotApplicable = closeCfg.adoptionNotesNotApplicable && adoptionEntryText === undefined;
+    const adoptionAnswer = adoptionOmittedAndNotApplicable ? closeConfig.ADOPTION_NOT_APPLICABLE_MARKER : adoptionEntryText;
     const adoptionCheck = validateNonEmptyString(
       'adoption-entry',
-      adoptionEntryText,
+      adoptionAnswer,
       'adoptionEntryText',
       'write the adoption entry itself (what appeared / who it concerns / what to decide / what happens if ignored), ' +
         'or one line "no adoption entry: <reason>" when this Task introduced no consumer-facing knob',
@@ -436,9 +445,22 @@ module.exports = {
       return errorResult(`report-already-finalized: Task #${taskIid}'s report is already finalized (draft=false)`);
     }
 
+    // Task #847: a parked Task cannot be finalized. Finalize-then-park dead-ends the Task: the resume transition
+    // is refused once the report is final (round-open-report-already-finalized) and item_close is refused from
+    // the park state. Evaluated here, before any write, so the report and the Task stay untouched. A stub or
+    // response without a labels array reads as not parked.
+    const taskRes = await client.rest({ method: 'GET', path: `/projects/${ctx.projectId}/issues/${taskIid}` });
+    const taskLabels = taskRes.json && Array.isArray(taskRes.json.labels) ? taskRes.json.labels : [];
+    if (taskLabels.includes('status::awaiting-answer')) {
+      return errorResult(
+        `report-finalize-task-parked: Task #${taskIid} carries status::awaiting-answer; resume it to its parkedFrom ` +
+          'stage first (or close it from its real stage), then call report_finalize',
+      );
+    }
+
     // Task #702: the merge request. An explicit `mr` (an integer or null) always wins; otherwise it is found
     // from the branch THIS report records — one MR with that source branch, or refused naming why not.
-    const cfg = closeConfig.readCloseConfig();
+    const cfg = closeCfg;
     const derived = [];
     let mr;
     if (mrSupplied) {
@@ -676,7 +698,7 @@ module.exports = {
       // JSON fence — never a second renderReportComment argument threaded
       // past it into a surrounding prose paragraph that has to be parsed
       // back out later.
-      adoptionEntryText,
+      adoptionEntryText: adoptionAnswer,
       followUpsText,
       // Task #575: added ONLY when the caller actually supplied it — an
       // omitted argument must leave "followUps" genuinely absent on the

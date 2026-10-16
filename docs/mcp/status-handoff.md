@@ -21,8 +21,14 @@ Before the new window opens, any dispatch window still open on the report is aut
 
 ### MCP-STAT-4 — `handoff_signal` is an execution role's one tracker act per dispatch and adds exactly one signal label to its own Task
 - **kind:** req
+- **depends:** MCP-STAT-16
 
-`kind: "done"` (the default) adds `handoff::done`; `kind: "question"` adds `handoff::question` to escalate an ambiguity. Never both in one call.
+`kind: "done"` (the default) adds `handoff::done`; `kind: "question"` adds `handoff::question` to escalate an ambiguity. Never both in one call. The one exception is the Task-less release-step mode (MCP-STAT-16), where the role makes no tracker call at all.
+
+### MCP-STAT-16 — A Tech-Writer dispatched for a release-plan step with no Task iid makes no tracker call and ends the dispatch with its final chat message
+- **kind:** req
+
+The mode applies when the Tech-Writer is dispatched for a `release_plan` step that carries no Task iid (today only the `release-notes` step). There is no own Task to signal on, so the role calls neither `handoff_signal` nor any other tracker tool. Its final chat message is the act that ends the dispatch: the result when the work is done, or the question when it hits an ambiguity. Every other Tech-Writer dispatch, and every other role's, is unchanged and still ends with `handoff_signal` on its own Task.
 
 ### MCP-STAT-5 — `handoff_accept` removes the handoff label and advances the status in one request, under the same round-declaration gate
 - **kind:** req
@@ -51,3 +57,33 @@ Why: `repo::*` is group-level, so a project's label listing returns every `repo:
 - **kind:** req
 
 The refusals are: no `.mcp.json` at the target; the key declared nowhere; disagreeing declarations; a declared value that is not a `repo::*` name; a declared label absent from the target's own labels.
+
+### MCP-STAT-11 — `handoff_accept` of a change or feature Task with an MR evaluates the doc-first kind and Facts legs early and reports violations as warnings
+- **kind:** req
+- **depends:** MCP-STAT-5, MCP-MR-32, MCP-MR-34, MCP-MR-35
+
+It evaluates the legs of MCP-MR-34 (the change-facts leg for both kinds, and the feature-adds-fact leg for a feature) on the head of the Task branch, with the same reader the merge gate uses (the base and head locks of MCP-MR-32 and the Facts field as of that moment, MCP-MR-35). Each violation is one entry of a non-blocking `warnings` array in the result. A Task with no MR is not checked.
+
+### MCP-STAT-12 — Each `handoff_accept` doc-first warning carries the rule, fact IDs and fix text the merge refusal would give
+- **kind:** req
+- **depends:** MCP-STAT-11, MCP-MR-36
+
+The rule name (`doc-first-change-facts` or `doc-first-feature-adds-fact`), the offending fact IDs and the fix text are those of the merge refusal for the same state, and every offender is listed. A clean Task yields no warnings.
+
+### MCP-STAT-13 — The `handoff_accept` doc-first check never changes the accept and never refuses
+- **kind:** req
+- **depends:** MCP-STAT-5, MCP-STAT-11
+
+The label removal, the status advance and the round-declaration gate of MCP-STAT-5 behave as without the check, whether or not warnings are present. If an input of the check cannot be read (the lock, the branch head or the Task), the accept still succeeds and the result carries one warning saying the check could not run.
+
+### MCP-STAT-14 — `handoff_accept` does not run the doc-first check for a bug or chore Task
+- **kind:** req
+- **depends:** MCP-STAT-11
+
+Only `kind::change` and `kind::feature` Tasks are checked. A `kind::bug` or `kind::chore` Task is accepted with no doc-first evaluation and no doc-first warning; its legs stay at the merge gate only.
+
+### MCP-STAT-15 — The `handoff_accept` tool description names the `warnings` array
+- **kind:** req
+- **depends:** MCP-STAT-11
+
+The description the tool publishes says the result may carry `warnings` from the doc-first check and that they never block the accept.

@@ -22,7 +22,7 @@
 #   SCR-10 - contract-check.cjs compares the MCP server's response-shape assumptions with the live instance
 #   SCR-12 - install.sh.in refuses to run unrendered and reports every missing prerequisite at once
 #
-# Lives at the repository root, outside every vendored layer; CI job repo-scripts-test. Needs bash, node, sed.
+# Lives at the repository root, outside every vendored layer; CI job tests-core. Needs bash, node, sed.
 # Usage: bash tests/repo-scripts.test.sh
 # Exit: 0 and one OK line; otherwise every failed case is listed, non-zero.
 # ---------------------------------------------------------------------------

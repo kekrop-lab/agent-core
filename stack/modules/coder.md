@@ -1,6 +1,6 @@
 # Modules — Coder
 
-Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## N.` there replaces every rule tagged `§N` below, wholesale; an active `§0` "not applicable" switches this file off. <!-- check-references: allow -->
+Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a plain section `## N.` there replaces every rule tagged `§N` below wholesale, and a section `## N. (amend)` changes only the points it opens with `Replaces <name>:` or `Adds:` (every unstated rule stays in force; a `Replaces` naming a rule that does not exist is a HALT); an active `§0` "not applicable" switches this file off. <!-- check-references: allow -->
 
 * §1 One Task changes one module. When the Task needs a second module, STOP: list the modules and the change in each, and wait for the user's approval.
 * §1 Read the module's state on the module map, in the document `project_params.md#document-set-of-record` names. Never guess a state.

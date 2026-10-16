@@ -9,7 +9,7 @@
 # checkout, no network, no real GitLab.
 #
 # Lives at the repository root, outside every vendored layer (tests/ is never
-# vendored). Picked up by the explicitly named CI job `task-cleanup-test`.
+# vendored). Picked up by the explicitly named CI job `tests-core`.
 # Needs only git + sh.
 #
 # Usage: sh tests/task-cleanup.test.sh
@@ -437,6 +437,78 @@ OUT=$(cd "$S/wt-task" && sh "$SCRIPT" "$TASK" 2>&1) && RC=0 || RC=$?
 expect_rc 2 "from-inside-target"; expect_dir "$S/wt-task" "from-inside-target"
 
 # ---------------------------------------------------------------------------
+# dispatch worktrees (#848): --agents selects the worktree of each recorded
+# agent id (directory agent-<id>) plus the branch checked out in it
+# ---------------------------------------------------------------------------
+# add_dispatch <id> <branch> — harness-style worktree agent-<id> on its own branch.
+add_dispatch() {
+  git -C "$MAIN" worktree add -q -b "$2" "$S/agent-$1" master 2>/dev/null
+}
+
+# 1. Task-branch worktree + two dispatch worktrees on their own branches
+scenario disp-ok
+add_wt "$S/wt-task" "$TASK"
+add_dispatch rev1 rev613
+add_dispatch qa1 qa-604
+merge_on_origin
+run "$TASK" --agents rev1,qa1
+expect_rc 0 "dispatch/ok"; expect_out "cleanup of '$TASK' complete" "dispatch/ok"
+expect_no_dir "$S/wt-task" "dispatch/ok"; expect_no_dir "$S/agent-rev1" "dispatch/ok"; expect_no_dir "$S/agent-qa1" "dispatch/ok"
+expect_no_branch "$TASK" "dispatch/ok"; expect_no_branch rev613 "dispatch/ok"; expect_no_branch qa-604 "dispatch/ok"
+# without --agents the same dispatch worktrees are never selected
+scenario disp-noflag
+add_dispatch rev1 rev613
+merge_on_origin
+run "$TASK"
+expect_rc 0 "dispatch/no-flag"; expect_dir "$S/agent-rev1" "dispatch/no-flag"; expect_branch rev613 "dispatch/no-flag"
+
+# 2. an untracked file in one dispatch worktree: stop, nothing removed, named
+scenario disp-dirty
+add_wt "$S/wt-task" "$TASK"
+add_dispatch rev1 rev613
+add_dispatch qa1 qa-604
+echo junk >"$S/agent-qa1/untracked.txt"
+merge_on_origin
+run "$TASK" --agents rev1,qa1
+expect_rc 2 "dispatch/untracked"; expect_out "/agent-qa1" "dispatch/untracked"; expect_out "untracked" "dispatch/untracked"
+expect_dir "$S/wt-task" "dispatch/untracked"; expect_dir "$S/agent-rev1" "dispatch/untracked"; expect_dir "$S/agent-qa1" "dispatch/untracked"
+expect_branch "$TASK" "dispatch/untracked"; expect_branch rev613 "dispatch/untracked"
+
+# 3. a dispatch worktree whose HEAD is not merged: stop, nothing removed
+scenario disp-unmerged
+add_wt "$S/wt-task" "$TASK"
+add_dispatch rev1 rev613
+add_dispatch qa1 qa-604
+echo more >"$S/agent-qa1/h.txt"
+git -C "$S/agent-qa1" add h.txt
+git -C "$S/agent-qa1" commit -q -m unmerged
+merge_on_origin
+run "$TASK" --agents rev1,qa1
+expect_rc 2 "dispatch/unmerged"; expect_out "/agent-qa1" "dispatch/unmerged"
+expect_dir "$S/wt-task" "dispatch/unmerged"; expect_dir "$S/agent-rev1" "dispatch/unmerged"; expect_dir "$S/agent-qa1" "dispatch/unmerged"
+expect_branch qa-604 "dispatch/unmerged"
+
+# 4. a recorded agent id with no worktree is skipped silently
+scenario disp-missing
+add_wt "$S/wt-task" "$TASK"
+add_dispatch rev1 rev613
+merge_on_origin
+run "$TASK" --agents gone1,rev1,gone2
+expect_rc 0 "dispatch/missing-id"; expect_no_dir "$S/agent-rev1" "dispatch/missing-id"; expect_no_branch rev613 "dispatch/missing-id"
+case "$OUT" in *gone1*) fail "dispatch/missing-id: the unknown id was reported: $OUT" ;; esac
+
+# a dispatch worktree on a shared branch (task/*) is never deleted: stop
+scenario disp-shared
+git -C "$MAIN" branch task/9-other master
+add_wt "$S/agent-rev1" task/9-other
+merge_on_origin
+run "$TASK" --agents rev1
+expect_rc 2 "dispatch/shared-branch"; expect_dir "$S/agent-rev1" "dispatch/shared-branch"; expect_branch task/9-other "dispatch/shared-branch"
+
+# usage: --agents needs a value
+run "$TASK" --agents; expect_rc 1 "dispatch/agents-without-value"
+
+# ---------------------------------------------------------------------------
 # static guard: the script never force-deletes a branch, and --force appears
 # only on the guarded empty-diff path
 # ---------------------------------------------------------------------------
@@ -455,4 +527,4 @@ if [ "$FAILED" -ne 0 ]; then
   echo "task-cleanup.sh: FAILED" >&2
   exit 1
 fi
-echo "OK: all task-cleanup.sh cases passed (usage errors, happy path with Task-branch worktree + placeholder at tip, re-run, placeholder-only, branch-only, other-Task placeholder untouched + explicit path, MM empty-diff forced removal, STOP on tracked changes with patch saved outside / untracked files / unmerged branch (with and without a worktree) / unlanded worktree HEAD / locked worktree (siblings untouched) / main checkout off default / diverged default branch and fast-forward path collision (both with a worktree that must survive) / failing git diff is not an empty diff / run from inside a target, no force branch delete, --force only on the empty-diff path [observed through a git shim])"
+echo "OK: all task-cleanup.sh cases passed (usage errors, happy path with Task-branch worktree + placeholder at tip, re-run, placeholder-only, branch-only, other-Task placeholder untouched + explicit path, MM empty-diff forced removal, STOP on tracked changes with patch saved outside / untracked files / unmerged branch (with and without a worktree) / unlanded worktree HEAD / locked worktree (siblings untouched) / main checkout off default / diverged default branch and fast-forward path collision (both with a worktree that must survive) / failing git diff is not an empty diff / run from inside a target, dispatch worktrees via --agents (removed with their branches; STOP on untracked / unmerged / shared branch; unknown id skipped; no flag selects none), no force branch delete, --force only on the empty-diff path [observed through a git shim])"

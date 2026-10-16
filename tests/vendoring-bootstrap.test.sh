@@ -43,7 +43,7 @@
 #   VEN-WIRE-12 (run A: notification and model keys defaulted only when absent)
 #   VEN-SEAM-11 (runs A, A2 and A4: a missing project-owned CI hook seeded once, never again)
 #
-# Lives at the repository ROOT, outside every vendored layer; picked up by the vendoring-facts-test CI job.
+# Lives at the repository ROOT, outside every vendored layer; picked up by the tests-core-coreutils CI job.
 # Needs bash, git, node and GNU coreutils (sha256sum --strict) on PATH; no network.
 #
 # Usage: bash tests/vendoring-bootstrap.test.sh
@@ -61,7 +61,9 @@ BOOTSTRAP_SH="$REPO_ROOT/bootstrap.sh"
 command -v git >/dev/null 2>&1 || { echo "ERROR: git not found on PATH" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 # GNU coreutils: BusyBox sha256sum has no --strict, which VEN-BOOT-16 is about.
-sha256sum --version 2>&1 | grep -q GNU \
+# Captured first, never piped to `grep -q`: with pipefail the early-closing reader made this a flaky SIGPIPE red.
+SHA_VERSION_TEXT="$(sha256sum --version 2>&1 || true)"
+case "$SHA_VERSION_TEXT" in *GNU*) true ;; *) false ;; esac \
   || { echo "ERROR: GNU coreutils sha256sum required (the manifest is checked with sha256sum -c --strict)" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/vendoring-bootstrap-test.$$)"

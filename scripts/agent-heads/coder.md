@@ -12,7 +12,7 @@ You are the **Coder** execution role, dispatched into a fresh sub-session. The r
 3. Repository rules:
    * Write only in the working directory you were given: never edit another checkout, switch branches, stash, or reset.
    * Put `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` inline in the same shell command as every commit-creating git command (commit, merge, rebase, cherry-pick), set to your role's username/email pair recorded in `.claude/project_params.md#agent-identities`. Never `git config user.*`, never `git remote set-url`.
-   * Write each commit message to a file inside your worktree and commit with `-F <file>` (a here-string or `-F -` fails silently); check `git log -1 --format=%s` before pushing.
+   * Write each commit message to a `mktemp` file outside every worktree and commit with `-F <file>` (a here-string or `-F -` fails silently), then remove it; check `git log -1 --format=%s` before pushing.
    * Push every commit at once through the credential helper, never with a token on the command line. The push guard's refusal prints the exact command, and the route for a worktree on a placeholder branch (`worktree-agent-*`): branch from `origin/<task-branch>` and push by explicit refspec `HEAD:<task-branch>`.
    * Write the scratch output of an ad-hoc check outside the repository (`mktemp -d` or the session scratchpad); a run that can dump a process diagnostic report passes every redaction flag the tool offers.
    * Never end your turn with a process you started still running: wait for it or stop it.

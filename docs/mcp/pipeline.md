@@ -16,7 +16,7 @@ Architect-only. Each reads the current status with a GET (not GitLab's POST resp
 ### MCP-PIPE-4 — `job_play` plays one manual or scheduled job and refuses any other status before the POST
 - **kind:** req
 
-Architect-only, `POST .../jobs/:job_id/play`. It refuses naming the actual status when the job is not `manual` or `scheduled`. `job_retry` is no substitute: it 403s "Job is not retryable" against a job that never ran. `job_play` deliberately does not expose GitLab's `job_variables_attributes`; add it only once a real caller names the need.
+Architect-only, `POST .../jobs/:job_id/play`. It refuses naming the actual status when the job is not `manual` or `scheduled`. On exactly an HTTP 400 "Unplayable Job" response (a freshly created pipeline can answer so for a few seconds after the job turned `manual`), it re-reads the job and, while the job is still `manual` or `scheduled`, retries the play with a short backoff for a bounded total of about 30 seconds, then returns the last error unchanged. Any other error, or a job no longer playable, returns at once with no further POST. When retries happened, the result states their count. `job_retry` is no substitute: it 403s "Job is not retryable" against a job that never ran. `job_play` deliberately does not expose GitLab's `job_variables_attributes`; add it only once a real caller names the need.
 
 ### MCP-PIPE-5 — `pipeline_wait` classifies a pipeline into five status groups and treats an unknown status as running
 - **kind:** req

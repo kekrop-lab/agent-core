@@ -198,7 +198,7 @@ FAIL_COUNT=0
 # surfaces as an ordinary non-zero exit (`code`, `signal: null`), never a
 # `signal: 'SIGTERM'` child-exit event, a known Node/Windows platform limit
 # rather than a defect in supervisor.cjs. This project's actual merge gate
-# (`agent-core-ci:1`, `.gitlab-ci.yml`'s `mcp-gitlab-test` job) runs Linux,
+# (`agent-core-ci:1`, `.gitlab-ci.yml`'s `tests-core` job) runs Linux,
 # where scenario 3 below asserts the real, strict signal capture; on
 # Windows (a role's own local dev loop) it asserts the weaker "the exit was
 # still recorded, not silently lost" fact instead, so this file stays

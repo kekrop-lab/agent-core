@@ -13,7 +13,7 @@
 #      and allowed when the key is absent, null or false; a name under any
 #      other prefix is unaffected either way.
 # Lives at the repository ROOT, outside every vendored layer, and is picked
-# up automatically by the shared mcp-gitlab-test job's tests/mcp-gitlab-*
+# up automatically by the shared tests-core job's tests/mcp-gitlab-*
 # loop. Runs against the WORKING TREE copy of tooling/mcp-gitlab/. Needs node
 # only; no token, no real GitLab call (a local http stub stands in).
 #

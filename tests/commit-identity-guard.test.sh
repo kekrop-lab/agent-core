@@ -1,7 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-2 (identity pair per verb, exempt
-# forms, fail closed) and TOOL-HOOKS-3 (git alias expansion, repository-local user identity).
+# forms, fail closed) and TOOL-HOOKS-3 (git alias expansion, repository-local user identity);
+# PROC-PARAMS-12 (an unreadable or missing identities table, including a cwd outside any repository, fails open).
 # ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/commit-identity-guard.cjs (Task #376, widened by a
 # follow-up Task) — the PreToolUse Bash hook that denies a `git commit`
@@ -580,6 +581,49 @@ esac
 # `stash` and `notes` stay deliberately unguarded (local refs, almost never pushed).
 run_case "unguarded/stash/allow" 'git stash push -m wip' "$PROJECT_DIR_CWD" allow
 run_case "unguarded/notes/allow" 'git notes add -m note HEAD' "$PROJECT_DIR_CWD" allow
+
+# ---------------------------------------------------------------------------
+# Cases — the identities table is read from the REPOSITORY ROOT, not from the
+# hook payload's cwd (a role may commit from a subdirectory; resolving the
+# table against that cwd found nothing and silently allowed any identity).
+# ---------------------------------------------------------------------------
+SUB_REPO="$WORK_DIR/sub-repo"
+mkdir -p "$SUB_REPO/.claude" "$SUB_REPO/sub/deeper"
+cp "$PROJECT_DIR/.claude/project_params.md" "$SUB_REPO/.claude/project_params.md"
+git init -q "$SUB_REPO"
+git -C "$SUB_REPO" add .claude/project_params.md
+GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.local \
+  GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.local \
+  git -C "$SUB_REPO" commit -q -m fixture
+SUB_REPO_SUB_CWD="$(to_native_path "$SUB_REPO/sub")"
+SUB_REPO_DEEP_CWD="$(to_native_path "$SUB_REPO/sub/deeper")"
+
+WRONG_CODER_INLINE='GIT_AUTHOR_NAME="stranger" GIT_AUTHOR_EMAIL="stranger@example.invalid" GIT_COMMITTER_NAME="stranger" GIT_COMMITTER_EMAIL="stranger@example.invalid"'
+
+run_case "repo-root-table/subdir/unrecorded-pair/deny" \
+  "$WRONG_CODER_INLINE git commit -F msg.txt" "$SUB_REPO_SUB_CWD" deny
+run_case "repo-root-table/nested-subdir/unrecorded-pair/deny" \
+  "$WRONG_CODER_INLINE git commit -F msg.txt" "$SUB_REPO_DEEP_CWD" deny
+run_case "repo-root-table/subdir/recorded-pair/allow" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$SUB_REPO_SUB_CWD" allow
+
+# A linked worktree carries its own tracked table; a subdirectory of it must
+# read the worktree's table, not the main checkout's.
+SUB_WT="$WORK_DIR/sub-repo-wt"
+git -C "$SUB_REPO" worktree add -q -b wt-branch "$SUB_WT"
+mkdir -p "$SUB_WT/sub"
+SUB_WT_SUB_CWD="$(to_native_path "$SUB_WT/sub")"
+run_case "repo-root-table/linked-worktree-subdir/unrecorded-pair/deny" \
+  "$WRONG_CODER_INLINE git commit -F msg.txt" "$SUB_WT_SUB_CWD" deny
+run_case "repo-root-table/linked-worktree-subdir/recorded-pair/allow" \
+  "$VALID_CODER_INLINE git commit -F msg.txt" "$SUB_WT_SUB_CWD" allow
+
+# No repository at all: the root cannot be resolved, so the table is missing
+# and the deliberate fail-open stays.
+NO_REPO_SUB="$WORK_DIR/no-repo/sub"
+mkdir -p "$NO_REPO_SUB"
+run_case "repo-root-table/outside-any-repo/fails-open" \
+  "$WRONG_CODER_INLINE git commit -F msg.txt" "$(to_native_path "$NO_REPO_SUB")" allow
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2

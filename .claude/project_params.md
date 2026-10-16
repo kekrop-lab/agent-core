@@ -477,3 +477,27 @@ the rules-not-rationale split: PROC-AUTH-1).
 * **The figure is wall clock, never execution time:** a role's `dispatches[]` window from `started` to `ended`,
   queue time and parked intervals included. Who writes it, the close-time backfill exception, the
   Architect's own unrecorded time and idempotency: REP-TIME-1, REP-TIME-11, REP-TIME-12, REP-TIME-15 (`docs/report/time-tracking.md`).
+
+## 12. CI runner concurrency (Task #860, parent #857)
+
+* **Global `concurrent = 8`** in `/etc/gitlab-runner/config.toml` inside the `gitlab-runner` container (raised from
+  `5` on 2026-10-15). The runner is shared by every project on this instance; the `deploy-dnd-helper-back`
+  runner entry (`limit = 1`) is untouched. Backup of the previous file, inside the same directory:
+  `config.toml.bak-2026-10-15-concurrent`. Only the global `concurrent` line was edited; no token is recorded here.
+* **Measurement it rests on** (two MR pipelines of this repository started within 3 s of each other, on the
+  grouped job layout of #858/#859, sampled every ~2 s): Docker VM = 16 CPU, 10.4 GB (`docker stats` limit
+  `9.711GiB`), `gitlab-ce` alone holds ~4.5 GiB, so ~4.5-5.0 GB stays available (`MemAvailable`) with the CI idle.
+  * At `concurrent = 5`: peak of all job containers together 595 MiB, largest single container sample
+    221 MiB, lowest `MemAvailable` 4.46 GB, swap untouched (7.2 GB free), peak CPU of job containers 1391 %
+    of 1600 % (host load average 16.5, i.e. the 16 CPUs were already saturated).
+  * At `concurrent = 8`: peak of all job containers together 687 MiB (7 job containers at once were seen),
+    largest single sample 235 MiB, lowest `MemAvailable` 4.41 GB, swap untouched, load average 24.9.
+  * Both pairs green, no OOM-killed job. Wall time of the pair (creation of the first pipeline to the end of the
+    last): 278 s at 5 versus 225 s at 8 (about 19 % less).
+* **Why 8:** memory is not the limit (about 120 MiB per job on average, 235 MiB worst sample). Sizing at twice
+  the worst sample (about 470 MiB per job) gives 8 x 470 MiB = 3.8 GB, inside the 4.4 GB that stays available
+  with headroom for `gitlab-ce` growth. CPU is the limit instead: the 16 CPUs are already saturated at 5, so
+  a higher value only shortens queueing of short jobs, not CPU-bound ones; a value above 8 buys little and
+  eats the memory headroom. Re-measure before raising it again (new heavy jobs change the per-job figure).
+* The runner configuration may also be mirrored in `kekrop-lab/infra` (`runner/config.toml`, see section 9);
+  that copy is not edited by this Task.

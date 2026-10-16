@@ -26,7 +26,7 @@
 # shared report-schema.cjs/report-finalize.cjs family. Deliberately at the
 # repository ROOT, outside every vendored layer — nothing here is added to
 # .claude/instructions.yml and the drift manifest does not grow. Picked up
-# by the shared mcp-gitlab-test CI job via its tests/mcp-gitlab-*.test.sh
+# by the shared tests-core CI job via its tests/mcp-gitlab-*.test.sh
 # glob — this file adds no CI job of its own.
 #
 # Self-contained: NO real network call and NO real GitLab token — a stub
@@ -94,6 +94,16 @@
 #      "close: true") is refused ("dispatch-patch-unknown-field"), proving
 #      the old spelling was actually removed, not merely left dormant
 #      alongside the new one.
+#  16. A close whose server clock reads 1 ms earlier than "started" succeeds
+#      with ended === started, a clockStepBackMs marker, and an unusable window.
+#  17. A normal close carries no marker and stays usable.
+#  18. The round-boundary auto-close and the finalize sweep clamp the same way.
+#  19. Any other violation stays refused: dispatch-window-order directly, and
+#      end to end an unparseable stored started (dispatch-window-unparseable);
+#      an early endedOverride with a healthy clock sets no marker.
+#  20. Billing readers (lateCloseReason, the close-time backfill) skip a clamped
+#      window with a reason naming the clamp.
+# The server clock is injected (a fake Date), so no case is timing-dependent.
 #
 # Usage: sh tests/mcp-gitlab-report-close-delayed.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -101,6 +111,11 @@
 #
 # Docs facts checked here (docs/mcp):
 #   MCP-REP-4 — report_patch_dispatch closes a window and accepts closeDelayed
+#   REP-DISP-12 — a consumer excludes a clamped window next to the guessed bounds
+#   REP-DISP-23 — a close whose clock reads earlier than started stores a zero-length window
+#   REP-DISP-24 — a clamped window carries clockStepBackMs and is unusable for duration
+#   REP-DISP-25 — only a server-clock window-order violation is clamped
+#   REP-TOKEN-16 — isUsableWindow excludes the clock-step-back marker
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -164,6 +179,15 @@ const reportOpen = loadTool('report-open.cjs');
 const reportAppendDispatch = loadTool('report-append-dispatch.cjs');
 const reportPatchDispatch = loadTool('report-patch-dispatch.cjs');
 const reportGet = loadTool('report-get.cjs');
+const {
+  autoCloseOpenWindowsForNewRound,
+  sweepOpenDispatchWindows,
+  validateEndedNotBeforeStarted,
+  stampEnded,
+  isGuessedBoundEntry,
+} = require(path.join(toolsDir, 'lib', 'report-schema.cjs'));
+const { isUsableWindow, lateCloseReason } = require(path.join(toolsDir, 'lib', 'window-usability.cjs'));
+const { backfillUntrackedDispatchWindows } = require(path.join(toolsDir, 'lib', 'close-time-backfill.cjs'));
 
 // ---- stub GitLab server: one project, notes keyed per Task iid, in memory
 let notesByTask = {};
@@ -256,6 +280,23 @@ function listen() {
 }
 
 const SONNET = { family: 'sonnet', id: 'claude-sonnet-5' };
+
+// Task #869: the server's own clock is injected, so no case depends on how
+// fast two real stamps happen to land. Every no-argument `new Date()` (what
+// report-schema.cjs's nowIso() reads) returns a strictly increasing fake
+// time, 1 s apart, until a case pins it with `clock.fixed` to force a
+// backward step. Dated constructors and Date.parse stay the real ones.
+const RealDate = Date;
+const clock = { now: RealDate.parse('2026-01-01T00:00:00.000Z'), fixed: null };
+class FakeDate extends RealDate {
+  constructor(...args) {
+    if (args.length > 0) return new RealDate(...args);
+    if (clock.fixed !== null) return new RealDate(clock.fixed);
+    clock.now += 1000;
+    return new RealDate(clock.now);
+  }
+}
+global.Date = FakeDate;
 
 async function main() {
   const port = await listen();
@@ -505,6 +546,97 @@ async function main() {
   const entry15 = await currentEntry(c15.t, c15.seq);
   assertTrue('case15-still-open', entry15.ended === null || entry15.ended === undefined, JSON.stringify(entry15));
 
+  // ===== Case 16 (REP-DISP-23/24): the server clock reads 1 ms EARLIER than
+  // the entry's "started" at close time -> the close succeeds, ended ===
+  // started, clockStepBackMs holds the measured step, and the window is
+  // unusable for duration.
+  const c16 = await freshOpenTaskWithOneDispatch();
+  const startedMs16 = RealDate.parse(c16.startedBefore);
+  clock.fixed = startedMs16 - 1;
+  const patch16 = await reportPatchDispatch.handler({ taskIid: c16.t, seq: c16.seq, patch: { close: true } });
+  clock.fixed = null;
+  assertTrue('case16-step-back-close-accepted', patch16.isError === false, JSON.stringify(patch16));
+  const entry16 = await currentEntry(c16.t, c16.seq);
+  assertEq('case16-ended-clamped-to-started', entry16.ended, entry16.started);
+  assertEq('case16-marker-holds-measured-step', entry16.clockStepBackMs, 1);
+  assertTrue('case16-window-unusable-for-duration', isUsableWindow(entry16) === false, JSON.stringify(entry16));
+  assertTrue('case16-guessed-bound-reader-agrees', isGuessedBoundEntry(entry16) === true, JSON.stringify(entry16));
+
+  // ===== Case 17 (REP-DISP-24): a normal close carries no marker and stays
+  // usable.
+  const c17 = await freshOpenTaskWithOneDispatch();
+  const patch17 = await reportPatchDispatch.handler({ taskIid: c17.t, seq: c17.seq, patch: { close: true } });
+  assertTrue('case17-normal-close-accepted', patch17.isError === false, JSON.stringify(patch17));
+  const entry17 = await currentEntry(c17.t, c17.seq);
+  assertTrue('case17-no-marker', !Object.prototype.hasOwnProperty.call(entry17, 'clockStepBackMs'), JSON.stringify(entry17));
+  assertTrue('case17-ended-after-started', RealDate.parse(entry17.ended) > RealDate.parse(entry17.started), JSON.stringify(entry17));
+  assertTrue('case17-window-usable', isUsableWindow(entry17) === true, JSON.stringify(entry17));
+
+  // ===== Case 18 (REP-DISP-23): the round-boundary auto-close and the
+  // finalize sweep clamp the same way.
+  const open18 = { seq: 1, role: 'coder', kind: 'initial', started: '2026-02-01T00:00:00.000Z', ended: null };
+  clock.fixed = RealDate.parse(open18.started) - 5;
+  const auto18 = autoCloseOpenWindowsForNewRound([open18]).dispatches[0];
+  const sweep18 = sweepOpenDispatchWindows({ dispatches: [open18] }).dispatches[0];
+  clock.fixed = null;
+  assertEq('case18-auto-close-ended-clamped', auto18.ended, open18.started);
+  assertEq('case18-auto-close-marker', auto18.clockStepBackMs, 5);
+  assertTrue('case18-auto-close-unusable', isUsableWindow(auto18) === false, JSON.stringify(auto18));
+  assertEq('case18-sweep-ended-clamped', sweep18.ended, open18.started);
+  assertEq('case18-sweep-marker', sweep18.clockStepBackMs, 5);
+  assertTrue('case18-sweep-unusable', isUsableWindow(sweep18) === false, JSON.stringify(sweep18));
+
+  // ===== Case 19 (REP-DISP-25): a window-order violation that is not the
+  // server clock stepping back stays refused.
+  const orderCheck19 = validateEndedNotBeforeStarted('2026-02-01T00:00:01.000Z', '2026-02-01T00:00:00.000Z');
+  assertTrue(
+    'case19-order-violation-still-refused',
+    orderCheck19.ok === false && orderCheck19.rule === 'dispatch-window-order',
+    JSON.stringify(orderCheck19),
+  );
+  const unparseable19 = stampEnded('not-a-timestamp');
+  assertEq('case19-unparseable-started-not-clamped', unparseable19.clockStepBackMs, null);
+  // End to end: a stored entry whose "started" is unparseable is NOT a clock
+  // step, so report_patch_dispatch still refuses the close and writes neither
+  // ended nor a marker.
+  const c19 = await freshOpenTaskWithOneDispatch();
+  const note19 = notesFor(String(c19.t)).find((n) => String(n.body).includes(c19.startedBefore));
+  assertTrue('case19-setup-note-found', !!note19);
+  note19.body = note19.body.split(c19.startedBefore).join('not-a-timestamp');
+  const patch19 = await reportPatchDispatch.handler({ taskIid: c19.t, seq: c19.seq, patch: { close: true } });
+  assertTrue(
+    'case19-unparseable-started-refused',
+    patch19.isError === true && /dispatch-window-unparseable/.test(patch19.content[0].text),
+    JSON.stringify(patch19),
+  );
+  assertTrue('case19-no-marker-written', !/clockStepBackMs/.test(note19.body), note19.body);
+  // The early endedOverride path with a healthy clock: the override is
+  // ignored (it predates "started"), the clock stamp is used, and no marker
+  // is set because the clock did not step back.
+  const healthy19 = { seq: 1, role: 'coder', kind: 'initial', started: new RealDate(clock.now - 10000).toISOString(), ended: null };
+  const early19 = new RealDate(clock.now - 20000).toISOString();
+  const auto19 = autoCloseOpenWindowsForNewRound([healthy19], early19).dispatches[0];
+  assertTrue(
+    'case19-early-override-not-clamped',
+    auto19.clockStepBackMs === undefined && auto19.ended !== early19 && RealDate.parse(auto19.ended) > RealDate.parse(healthy19.started),
+    JSON.stringify(auto19),
+  );
+
+  // ===== Case 20 (REP-DISP-24): billing readers skip a clamped window. An
+  // explicitly closed marked entry has neither closeDelayed nor autoClosed,
+  // so lateCloseReason must know the marker itself.
+  const marked20 = { seq: 1, started: '2026-02-01T00:00:00.000Z', ended: '2026-02-01T00:00:00.000Z', clockStepBackMs: 1 };
+  const reason20 = lateCloseReason(marked20);
+  assertTrue('case20-billing-skips-marked-window', typeof reason20 === 'string' && /clockStepBackMs/.test(reason20), String(reason20));
+  assertEq('case20-unmarked-explicit-close-still-billable', lateCloseReason({ started: marked20.started, ended: '2026-02-01T00:05:00.000Z' }), null);
+  const bf20 = await backfillUntrackedDispatchWindows(null, 1, 1, { dispatches: [marked20] }, 1);
+  const w20 = (bf20.windows || []).find((w) => w.seq === 1);
+  assertTrue(
+    'case20-backfill-skip-reason-names-clamp',
+    !!w20 && w20.guessedBound === true && /clock-step-back clamp/.test(w20.reason) && !/legacy zero-length/.test(w20.reason),
+    JSON.stringify(bf20),
+  );
+
   server.close();
 
   if (failCount > 0) {
@@ -527,7 +659,10 @@ async function main() {
 
 main().catch((e) => {
   process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
-  process.exitCode = 1;
+  if (failures.length > 0) process.stderr.write(failures.join('\n') + '\n');
+  // The stub server is still listening; exit explicitly so a thrown case
+  // fails fast instead of hanging the suite.
+  process.exit(1);
 });
 NODE_EOF
 

@@ -41,6 +41,7 @@
 #   VEN-BOOT-14 (the fragment preflight)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -129,7 +130,7 @@ fi
 
 assert_eq "run2: '# agent-layers:' line preserved verbatim" "com.example:somelib" "$(awk '/^#[[:space:]]*agent-layers:/{sub(/^#[[:space:]]*agent-layers:[[:space:]]*/,"");print;exit}' "$TARGET/.claude/instructions.yml")"
 assert_eq "run2: foreign .claude/stack/somelib/index.md survives untouched" "# somelib agent-layer index (simulated agent-layers-sync.sh output)" "$(cat "$TARGET/.claude/stack/somelib/index.md" 2>/dev/null || echo MISSING)"
-assert_eq "run2: no 'stale' removal message naming stack/somelib" "no" "$(printf '%s' "$RUN2_OUT" | grep -q 'stack/somelib' && echo yes || echo no)"
+assert_eq "run2: no 'stale' removal message naming stack/somelib" "no" "$(text_has "$RUN2_OUT" 'stack/somelib' && echo yes || echo no)"
 assert_eq "run2: stack/java's own genuinely vendored layer is untouched too" "yes" "$([ -f "$TARGET/.claude/stack/java/tooling/agent-layers-sync.sh" ] && echo yes || echo no)"
 
 # ---------------------------------------------------------------------------

@@ -16,11 +16,12 @@
  * being Node/.cjs tools.
  *
  * THE DEFECT THIS GUARDS AGAINST (#328's own origin, caught by the
- * Reviewer on MR !360 during the #321 run). .gitlab-ci.yml wires almost
- * every test file as its own named job; the one glob in the whole file,
- * `tests/mcp-gitlab-*.test.sh` (the mcp-gitlab-test job), picks up a whole
- * family at once. A new tests/*.test.sh file whose job nobody remembered to
- * add is therefore never executed — and the pipeline goes green anyway,
+ * Reviewer on MR !360 during the #321 run). .gitlab-ci.yml wired almost
+ * every test file as its own named job (since Task #858 the files are listed
+ * in scripts/ci-test-groups/*.list and run by a few grouped jobs); the one
+ * glob, `tests/mcp-gitlab-*.test.sh` (then the mcp-gitlab-test job, now a
+ * line in core.list), picks up a whole family at once. A new tests/*.test.sh
+ * file whose job (or list line) nobody remembered to add is therefore never executed — and the pipeline goes green anyway,
  * because nothing ran and nothing failed. That happened to
  * tests/backfill-report-mined-fields-transport.test.sh (#321 rework round
  * 2): pipeline 3062 went green while that test had never once run in CI.

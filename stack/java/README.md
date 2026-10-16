@@ -20,7 +20,7 @@ section) for the generic, stack-agnostic auto-read rule that makes `index.md` lo
 Eight stack-specific content files, each an instance of a portable `core/` contract for one role
 (or, for `agent-layer.md`/`agent-layers.md`, of this layer's own format contract for a third-party
 library's Maven-shipped agent rules — the packaging side and the consumer-side pickup,
-respectively); three executable CI job fragments; two standalone tool files (a script and a
+respectively); four executable CI job fragments; three standalone tool files (two scripts and a
 single-file Java program) plus one build resource, all three referenced by path rather than read
 as role content; plus the two plug-in files this README belongs to:
 
@@ -37,8 +37,11 @@ as role content; plus the two plug-in files this README belongs to:
 | `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment — the one file here that is both read by a role and executed by CI |
 | `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `ci/agent-layers-sync.yml` | this layer's own agent-layer drift-check job (`java-agent-layers-check`) — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `ci/dependency-check.yml` | this layer's own OPT-IN OWASP Dependency-Check job (`java-dependency-check`), on the same release-checkpoint pipelines as `java-qodana` and absent unless the consumer sets `JAVA_DEPENDENCY_CHECK` — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `tooling/dependency-check.sh` | the one place the dependency-check Maven command line is written; `ci/dependency-check.yml` calls it and a developer runs it locally — not routed through `index.md` (a script a CI job or a person runs, never content a role reads) |
 | `tooling/agent-layers-sync.sh` | the consumer-side sync script `agent-layers.md`/`ci/agent-layers-sync.yml` both point at — not routed through `index.md` at all (it is a script a role/CI job runs, never content a role reads for its own instructions) |
 | `tooling/AgentLayerCheck.java` | the single-file, dependency-free build-time sanity check `agent-layer.md` (producer side) and `agent-layers.md` (consumer side) both point at BY PATH — same non-routing as `tooling/agent-layers-sync.sh` above: a program a build/script runs, never content a role reads |
+| `tooling/qodana-local.sh` | the consumer-side local run of the Qodana gate, with the same `qodana scan` invocation as `ci/qodana.yml`; `qodana.md` points at it — not routed through `index.md` (a script a role runs, never content a role reads for its own instructions) |
 | `agent-layer-assembly.xml` | the `maven-assembly-plugin` descriptor a producer's own `pom.xml` references BY PATH (`agent-layer.md`) to attach the `agent-layer` zip — a build resource, likewise never routed through `index.md` |
 | `index.md` | machine-facing role → file routing table (see above) — auto-read |
 | `README.md` | this file — human-facing, never auto-read |
@@ -204,6 +207,67 @@ path shape, with `latest/` refreshed and retention pruned. Which value a given G
 `REPORTS_ROOT` actually holds, and the report host set up on that instance to mount it, are
 project/instance facts this layer carries no opinion on — see `core/publish-layout.md` for the full
 contract.
+
+<!-- id: parameterizing-java-dependency-check -->
+## Parameterizing `java-dependency-check`
+
+`java-dependency-check` runs OWASP Dependency-Check over the project's Maven dependencies and fails on a
+finding of CVSS 7 or higher. It is **opt-in**: every `rules:` case of the job also requires
+`$JAVA_DEPENDENCY_CHECK == "true"`, so a consumer that never sets the variable sees no new job on any
+pipeline. When opted in it runs on the same release-checkpoint pipelines as `java-qodana` (the release
+branch push, that branch's merge request, the release tag) and never on a task branch.
+
+**Opting in.** Set the variable in the project-owned hook `bootstrap.sh` seeded (same "only when absent"
+mechanics as `.java-verify-project`), or as a CI/CD variable of the same name:
+
+```yaml
+.java-dependency-check-project:
+  variables:
+    JAVA_DEPENDENCY_CHECK: "true"
+    DEPENDENCY_CHECK_IMAGE: "maven:3.9-eclipse-temurin-17"
+```
+
+**Set an NVD API key.** Create a free NVD API key and store it as a masked CI/CD variable named
+`NVD_API_KEY` (or any name, then set `DEPENDENCY_CHECK_NVD_KEY_VAR` to that NAME). Without it the first NVD
+download takes over an hour and can be rejected with HTTP 429 (both observed), so treat the key as required
+in practice for CI. The NVD database is cached after the first download, also on a run that fails the gate.
+
+| variable | where | meaning |
+|---|---|---|
+| `JAVA_DEPENDENCY_CHECK` | hook or CI/CD variable | `"true"` turns the job on; anything else, or unset, means no job |
+| `DEPENDENCY_CHECK_IMAGE` | hook or CI/CD variable | **required**: a JDK+Maven image that also has `bash`. The layer ships a placeholder that fails at image resolution, like `QODANA_IMAGE` |
+| `NVD_API_KEY` | CI/CD variable (masked) | the NVD API key; see "Set an NVD API key" below. The layer only ever names this variable, never carries a value |
+| `DEPENDENCY_CHECK_NVD_KEY_VAR` | hook or CI/CD variable | the NAME of the variable holding the key, when it is not `NVD_API_KEY` |
+| `DEPENDENCY_CHECK_SETTINGS` | hook or CI/CD variable | path of a Maven settings file, when the build needs private repositories |
+| `DEPENDENCY_CHECK_PLUGIN_VERSION` | hook or CI/CD variable | overrides the plugin version, see "Plugin version" below |
+
+**One command line, in one place.** The Maven invocation is written only in `tooling/dependency-check.sh`;
+the CI job calls it and repeats nothing. It passes `-DfailBuildOnCVSS=7` explicitly, so a project that does
+**not** inherit `agent-core-parent` still gets a failing gate: the plugin's own default of 11 never fails.
+A project that does inherit the parent gets the plugin version from the parent's `dependency-check.version`
+property (`maven-parent.md`), or from its own redeclaration of that property.
+
+**Plugin version.** The default is `12.2.2`, deliberately below the newest 13.x line: 13.x rejects every NVD
+call made without an API key (observed on 13.0.0), while 12.2.2 works keyless. A project that does not
+inherit the parent and declares no `dependency-check.version` gets the same `12.2.2` from the script (and
+so from the CI job); Maven never picks the newest release. `DEPENDENCY_CHECK_PLUGIN_VERSION` overrides
+either. A consumer that has an NVD API key may redeclare `dependency-check.version` in its own pom (or set
+`DEPENDENCY_CHECK_PLUGIN_VERSION`) with a 13.x version.
+
+**Running it locally** is the same check as CI: from the project root, with the key exported in the shell
+first (`export NVD_API_KEY=...`, or the variable named by `--nvd-key-var`; the script only warns when it
+is missing, and the first keyless download takes over an hour), run
+`bash .claude/stack/java/tooling/dependency-check.sh`. It prints `VERDICT: GREEN` or `VERDICT: RED` and
+the report path, and exits 0, 1, or 2 (the check did not complete: no verdict). Flags, each with an
+environment-variable twin (see the script's header): `--settings`, `--nvd-key-var` (a variable NAME, never
+the key), `--data-dir` (the NVD cache, outside the working tree by default), `--report-dir`,
+`--plugin-version`; everything after `--` goes to `mvn`. On Windows run it from Git Bash.
+
+**What stays the consumer's.** The suppressions file (`dependency-check-suppressions.xml` at the project
+root is the name the parent configures) and any per-module `dependency-check.skip`. The job and the script
+never create or edit a suppression: whether a finding is fixed by an upgrade or suppressed is a decision a
+person makes. The job keeps the NVD database in `.dependency-check-data/` and the report in
+`target/dependency-check-report.*`; add both to the project's `.gitignore`.
 
 <!-- id: what-stays-project-specific -->
 ## What stays project-specific

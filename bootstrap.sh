@@ -3734,6 +3734,8 @@ warn_modules_layer_state() {
           if (in_c) { i = index(line, "-->"); if (i == 0) { line = "" } else { line = substr(line, i + 3); in_c = 0 } }
           else { i = index(line, "<!--"); if (i == 0) { out = out line; line = "" } else { out = out substr(line, 1, i - 1); line = substr(line, i + 4); in_c = 1 } }
         }
+        # Deliberate: matches "## 0." and "## 0. (amend)" alike - any active section 0 means the project
+        # addressed applicability itself, so the "no active section 0" sign is not raised.
         if (out ~ /^##[[:space:]]+0\./) found = 1
       }
       END { exit(found ? 0 : 1) }' "$override_abs"; then

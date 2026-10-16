@@ -45,3 +45,10 @@ Required by tool modules, invisible to the server's tool scan. `admissibility.cj
 - **depends:** MCP-ADM-8, MCP-ID-2, MCP-MR-7, MCP-MR-12, MCP-MR-15, MCP-PIPE-5, MCP-PLAN-3, MCP-POL-10, MCP-REP-5, MCP-REP-10, MCP-STAT-2, MCP-STAT-10, MCP-VAL-4, MCP-WI-6, MCP-WI-18, REP-DISP-7, REP-DISP-14, REP-DISP-17, REP-MINE-1, REP-TIME-8, REP-TOKEN-4
 
 Map from module to its fact: `closing-keywords` MCP-MR-7, `doc-first-gate` MCP-MR-15, `facts-field` MCP-POL-10 (the pure Facts-field format: parse, serialize and validate, with no `require`, loaded by `policy.cjs`), `facts-layer` MCP-WI-18 and MCP-STAT-10 (layer detection, the corpus check on a write and the `status::ready` admission; required only by `work_item_create`, `work_item_update` and `status_transition`), `gitlab-context` MCP-ID-2, `label-event-reconcile` REP-TIME-8, `merge-gate` MCP-MR-12, `pipeline-poll` MCP-PIPE-5, `release-plan-checks` and `release-plan-steps` MCP-PLAN-3, `report-mining` REP-MINE-1, `report-persist` MCP-REP-10, `report-schema-store` MCP-VAL-4, `report-schema` MCP-REP-5, `rework-cap` REP-DISP-17, `round-boundary` MCP-STAT-2, `time-tracking` MCP-ADM-8, `token-split-reason` REP-TOKEN-4, `token-split-resolve` REP-DISP-7, `window-usability` REP-DISP-14, `work-item-checks` MCP-WI-6.
+
+### MCPC-10 — `MCP_GITLAB_AGENT_CONFIG` makes `language-config.cjs` read one named file instead of looking `agent_config.md` up
+- **kind:** info
+- **depends:** MCPC-7
+
+A non-blank `MCP_GITLAB_AGENT_CONFIG` in the server's process environment (set by whoever launches the server; a test seam, never a tool argument) names the file to read verbatim, with no cwd or main-worktree lookup. A blank or whitespace-only value is ignored and the normal lookup applies.
+A named path that cannot be read gives the same result as an absent `agent_config.md`: the project counts as English, with no error.

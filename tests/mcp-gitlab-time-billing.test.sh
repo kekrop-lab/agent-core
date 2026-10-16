@@ -2,7 +2,7 @@
 # Report facts checked here (docs/report/*.md):
 #   REP-TIME-7 - the role's signal bills its own earlier closed window exactly once (case A)
 #   REP-TIME-8 - label-event evidence is scoped to the window's role (case A)
-#   REP-TIME-13 - closeDelayed and autoClosed windows are never billed, on both paths (case B)
+#   REP-TIME-13 - closeDelayed, autoClosed and finalizeUpperBound windows are never billed, on both paths (case B)
 # tests/mcp-gitlab-time-billing.test.sh — agent-core Task #674 (Issue #671,
 # Ask item 1): a dispatch window is billed AT MOST ONCE, and a window that
 # was closed late is skipped with a recorded reason rather than billed at its
@@ -13,7 +13,7 @@
 # (`backfillUntrackedDispatchWindows`, the Architect's close-time fallback),
 # run against the WORKING TREE copies. Lives at the repository root, outside
 # every vendored layer, like every tests/mcp-gitlab-*.test.sh file; picked up
-# automatically by the shared `mcp-gitlab-test` CI job's glob. Needs only
+# automatically by the shared `tests-core` CI job's glob. Needs only
 # `node` — no token, no network: the GitLab client is an in-process fake and
 # the two context/work-item helpers handoff_signal reads are replaced on
 # their own module objects (both are looked up at call time).

@@ -325,6 +325,19 @@ NO_ENTRY_PAYLOAD='{"notes":[{"id":1,"body":"Execution report.\n\n```json\n{\"sch
 CLI_NO_ENTRY_OUT="$(printf '%s' "$NO_ENTRY_PAYLOAD" | node "$SCRIPT")"
 assert_contains "cli-no-entry-needed-prints-no-entry-needed" "$CLI_NO_ENTRY_OUT" "NO-ENTRY-NEEDED:"
 
+# Task #853: the fixed marker report_finalize stores when the project records adoption-notes as not
+# applicable must read as a recorded negative, never as a missing answer or a drafted entry. The marker
+# is taken from its single definition so a reworded marker cannot drift away from the sentinel.
+MARKER_PAYLOAD="$(MCP_DIR="$REPO_ROOT/tooling/mcp-gitlab" node -e '
+const { ADOPTION_NOT_APPLICABLE_MARKER } = require(process.env.MCP_DIR + "/tools/lib/close-config.cjs");
+const report = { schema: "kekrop-task-report/1", task: 402, issue: null, branch: "task/402-x", mr: 445, route: null, timing: null,
+  dispatches: [], review: null, qa: null, pipelines: null, code: null, draft: false,
+  adoptionEntryText: ADOPTION_NOT_APPLICABLE_MARKER, followUpsText: "no follow-ups" };
+process.stdout.write(JSON.stringify({ notes: [{ id: 1, body: "Execution report.\n\n```json\n" + JSON.stringify(report) + "\n```\n" }] }));
+')"
+CLI_MARKER_OUT="$(printf '%s' "$MARKER_PAYLOAD" | node "$SCRIPT")"
+assert_contains "cli-adoption-not-applicable-marker-is-no-entry-needed" "$CLI_MARKER_OUT" "NO-ENTRY-NEEDED:"
+
 MISSING_PAYLOAD='{"notes":[{"id":1,"body":"unrelated comment"}]}'
 CLI_MISSING_OUT="$(printf '%s' "$MISSING_PAYLOAD" | node "$SCRIPT")"
 assert_contains "cli-missing-prints-missing" "$CLI_MISSING_OUT" "MISSING:"

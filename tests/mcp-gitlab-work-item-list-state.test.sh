@@ -8,7 +8,7 @@
 # state and the allowed values.
 #
 # Runs against the WORKING TREE copy of tooling/mcp-gitlab/tools/
-# work-item-list.cjs. Picked up by the shared mcp-gitlab-test CI job via its
+# work-item-list.cjs. Picked up by the shared tests-core CI job via its
 # tests/mcp-gitlab-*.test.sh glob. Self-contained: one in-process stub HTTP
 # server (Node stdlib, loopback, ephemeral port) that counts EVERY request,
 # so "refused before any request" is measured, not assumed.

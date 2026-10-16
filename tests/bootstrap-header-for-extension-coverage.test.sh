@@ -65,6 +65,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -171,7 +172,7 @@ REAL_EXTENSIONS="$(sort -u "$REAL_EXT_LIST")"
 MISSING=""
 while IFS= read -r ext; do
   [ -n "$ext" ] || continue
-  if ! printf '%s\n' "$CASED_RAW" | grep -qFx "$ext"; then
+  if ! text_has_line "$CASED_RAW" "$ext"; then
     MISSING="$MISSING $ext"
   fi
 done <<EOF_EXT

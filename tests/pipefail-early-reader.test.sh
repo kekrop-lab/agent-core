@@ -20,7 +20,7 @@
 #      or `!` operand. The scanner is itself mutation-checked on fixtures.
 #
 # Lives at the repository root, outside every vendored layer. Needs bash, git,
-# grep, awk, sed. CI job: pipefail-early-reader-test (.gitlab-ci.yml).
+# grep, awk, sed. CI job: tests-core (.gitlab-ci.yml).
 #
 # Usage: bash tests/pipefail-early-reader.test.sh
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.

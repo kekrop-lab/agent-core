@@ -20,7 +20,7 @@
 #      ("tokenSplitResolvedSeqs").
 #
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 # Self-contained: an in-process fake GitLab client and a synthetic
 # "~/.claude/projects" tree under this file's own scratch directory
 # (MCP_GITLAB_CLAUDE_PROJECTS_DIR), never this machine's real transcripts.

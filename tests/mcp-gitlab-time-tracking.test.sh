@@ -15,7 +15,7 @@
 # Lives at the repository ROOT under tests/, outside every vendored layer —
 # nothing here is added to .claude/instructions.yml. Runs against the WORKING
 # TREE copy of the tool modules, never a vendored one. Picked up by the shared
-# mcp-gitlab-test CI job via its tests/mcp-gitlab-*.test.sh glob; this Task
+# tests-core CI job via its tests/mcp-gitlab-*.test.sh glob; this Task
 # adds no CI job of its own.
 #
 # Self-contained: NO real network call and NO real GitLab token — a stub HTTP

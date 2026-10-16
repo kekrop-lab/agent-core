@@ -98,6 +98,7 @@
 
 'use strict';
 
+const path = require('path');
 const gitlab = require('./gitlab.cjs');
 const { ROLES, loadProjectConfig } = require('./policy.cjs');
 
@@ -224,6 +225,29 @@ function getProjectConfig() {
   return cachedProjectConfig;
 }
 
+/**
+ * The repository-relative (posix) path of the project config file this server
+ * loaded: MCP_GITLAB_PROJECT_CONFIG made relative to the working directory
+ * (the repository root; bootstrap.sh wires a relative path). The doc-first
+ * author check (MCP-MR-17) reads the SAME file from the MR's target branch
+ * through the API, so it needs the in-repository path, not the filesystem one.
+ * A config outside the working directory has no repository path at all: that
+ * THROWS (the doc-first gate turns it into a fail-closed "doc-first-inputs"),
+ * never silently reading some other file. The path is taken from the server's
+ * working directory, which is the repository root for a bootstrap.sh wiring.
+ */
+function getProjectConfigRepoPath() {
+  const configured = process.env.MCP_GITLAB_PROJECT_CONFIG;
+  const rel = path.relative(process.cwd(), path.resolve(String(configured))).split(path.sep).join('/');
+  if (rel === '' || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+    throw new Error(
+      `MCP_GITLAB_PROJECT_CONFIG=${JSON.stringify(configured)} is not inside the server's working directory ` +
+        `${JSON.stringify(process.cwd())}, so it has no repository path to read at the MR's target branch`,
+    );
+  }
+  return rel;
+}
+
 /** Builds "/projects/<id><suffix>" — suffix may be empty/omitted for the project resource itself. */
 function projectPath(projectId, suffix) {
   if (!suffix) return `/projects/${projectId}`;
@@ -321,4 +345,5 @@ module.exports = {
   withPermissionFloorHint,
   loadAndCacheProjectConfig,
   getProjectConfig,
+  getProjectConfigRepoPath,
 };

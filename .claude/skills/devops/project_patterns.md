@@ -32,17 +32,19 @@ file only on reuse — `SKILL.md` stays untouched.
 * This repo carries no compiler/lint tool, but it does carry a genuine, growing table-driven test
   suite at the repository root, `tests/*.test.sh` (POSIX `sh`, a few `#!/usr/bin/env bash`), each one
   exercising a specific `tooling/*.sh` script or `tooling/mcp-gitlab/**/*.cjs` module. `.gitlab-ci.yml`
-  runs each one as its own named `stage: verify` job — `sh tests/<name>.test.sh` (or `bash` for the
-  bash-shebang ones) — **with one deliberate exception**: `mcp-gitlab-test` is the sole job that globs,
-  `for t in tests/mcp-gitlab-*.test.sh; do sh "$t"; done`, so every file matching that one naming
-  pattern is picked up with no further `.gitlab-ci.yml` edit. **Every other new `tests/*.test.sh` file
-  needs its own new job added here** — in practice this is done about as often by whichever role's Task
-  adds the test file, in the same commit, as it is by DevOps separately (`coder/project_patterns.md`'s
-  "Wiring a new test file" has the actual commit examples on both sides); do not assume a new non-glob
-  test file runs on its own regardless of who wired it. Unifying every test file under one glob, the
-  way `mcp-gitlab-test` already does, is a known, tracked gap (#328) — not something to fold in as a
-  side effect of an unrelated change. **A new test file also needs the `tests/lib/mark-ran.sh` source
-  line and its job's own `artifacts:` stanza — see the next bullet.**
+  runs them in a few GROUPED `stage: verify` jobs (Task #858: `tests-core`, `tests-core-coreutils`,
+  `tests-core-curl`, `tests-alpine`, `tests-maven`; a group = one image + one `apk add` package set +
+  one `rules:` class), not one job per file. Which file belongs to which group, and with which
+  interpreter (`sh` or `bash`), is one line in `scripts/ci-test-groups/<group>.list`;
+  `scripts/ci-run-test-group.sh` runs a list's tests in parallel with a per-test log, publishes a
+  JUnit report (one test case per file) and exits red naming every failed file. A
+  `tests/mcp-gitlab-*.test.sh` file is picked up by the glob line in `core.list`; **every other new
+  `tests/*.test.sh` file needs its own line in the right list** (a file needing another image or
+  another package set means a new group job plus a `scripts/registry/ci-job-facts.json` entry). In
+  practice this is done about as often by whichever role's Task adds the test file, in the same
+  commit, as by DevOps separately. `agent-layers-sync-test` stays its own job (long-running, its own
+  Task). **A new test file also needs the `tests/lib/mark-ran.sh` source line; the group jobs already
+  carry the `artifacts:` stanza - see the next bullet.**
 * Node (`nodejs` via `apk add`) is installed on the jobs that need it — every `tooling/mcp-gitlab/`
   test and a handful of sibling `tooling/*.cjs` oracles; `git` is installed on the jobs whose oracle
   builds a scratch git repository (see each job's own header comment in `.gitlab-ci.yml` for the

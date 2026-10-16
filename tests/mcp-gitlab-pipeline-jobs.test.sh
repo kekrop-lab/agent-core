@@ -18,7 +18,7 @@
 # `require()`d and its `handler(args)` invoked directly — never through the
 # JSON-RPC transport (server.cjs's own oracle already covers that layer).
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this Task adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md.
 #

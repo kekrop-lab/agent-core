@@ -29,7 +29,7 @@
 # "opened"/"closed", GraphQL work-item state is "OPEN"/"CLOSED", the REST
 # issue list carries `description`, `iid` and a `labels` array of names.
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 #
 # Usage: sh tests/mcp-gitlab-item-close-dependents.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -353,6 +353,12 @@ async function main() {
   assertTrue('next-step-names-the-optional-worktree-path', cleanup.indexOf('[<worktree-path>]') !== -1, cleanup);
   assertTrue('next-step-states-the-finished-session-assertion', /sub-session is finished/.test(cleanup), cleanup);
   assertTrue('next-step-says-never-force', /never force past it with --force or -D/.test(cleanup) && /exit 2/.test(cleanup), cleanup);
+
+  // Task #848: the recorded dispatches' agent ids ride on the step as --agents; unsafe tokens and duplicates are dropped
+  const closeCfg = require(path.join(toolsDir, 'lib', 'close-config.cjs'));
+  const withIds = closeCfg.nextStepsAfterClose('task/9-x', { closeSteps: { afterClose: [] } }, ['a1b2', 'a1b2', 'c3-d4', 'x; rm -rf /'])[0];
+  assertTrue('next-step-passes-agent-ids', withIds.indexOf('task/9-x [<worktree-path>] --agents a1b2,c3-d4 ') !== -1, withIds);
+  assertTrue('next-step-without-ids-has-no-agents-arg', cleanup.indexOf('[<worktree-path>] --agents ') === -1, cleanup);
 
   // a Task whose report records no branch has no local branch to clean up: no cleanup step
   const resNoBranch = await itemClose.handler({ iid: 706 });

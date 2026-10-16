@@ -14,7 +14,7 @@
 # server. Every other scenario in this file still makes no network call of
 # any kind, real or fake.
 #
-# This is the single `mcp-gitlab-test` CI job's own oracle for the skeleton
+# This is the single `tests-core` CI job's own oracle for the skeleton
 # itself; every LATER Task in the mcp-gitlab family adds its own
 # tests/mcp-gitlab-*.test.sh file, picked up by that same job with no further
 # CI wiring (see .gitlab-ci.yml's own comment on that job, added by this

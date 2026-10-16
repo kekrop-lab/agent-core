@@ -7,6 +7,8 @@
 'use strict';
 
 const ctxLib = require('../context.cjs');
+// The one test_report_summary reader, shared with release_plan's executed-tests step (MCPT-27).
+const { readTestReportSummary } = require('./lib/release-plan-checks.cjs');
 
 module.exports = {
   name: 'pipeline_get',
@@ -34,7 +36,16 @@ module.exports = {
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #289 rework r3, line 513.
-      return ctxLib.textResult({
+      // A failed summary read never fails the call: the pipeline fields are what was asked for.
+      let testSummary = null;
+      let testSummaryError;
+      try {
+        const r = await readTestReportSummary(client, projectId, pipelineId);
+        testSummary = r.summary || null;
+      } catch (e) {
+        testSummaryError = e && e.message ? String(e.message) : String(e);
+      }
+      const out = {
         id: p.id,
         kind: p.source,
         status: p.status,
@@ -44,7 +55,10 @@ module.exports = {
         createdAt: p.created_at,
         updatedAt: p.updated_at,
         webUrl: p.web_url,
-      });
+        testSummary,
+      };
+      if (testSummaryError !== undefined) out.testSummaryError = testSummaryError;
+      return ctxLib.textResult(out);
     });
   },
 };

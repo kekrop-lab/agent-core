@@ -124,8 +124,8 @@
  * script's own runtime NOTE lines, per this Task's own scope item 4 — a
  * redesign that leaves this boundary vague has not paid for itself):
  *   - `successSignature: null` jobs — every `node scripts/*.cjs` invocation,
- *     every loop-bodied job (`mcp-gitlab-test`'s `for t in
- *     tests/mcp-gitlab-*.test.sh`), and every multi-step publish job
+ *     every grouped test job (`tests-core` and its siblings, whose
+ *     last command is `bash scripts/ci-run-test-group.sh <group> <list>`), and every multi-step publish job
  *     (`publish-release`, `publish-maven-parent`, `contract-check`,
  *     `sync-instructions`) have NO clean-success text checked against
  *     anything at all. A wrong or stale `OK: ...` line quoted in this

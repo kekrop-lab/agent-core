@@ -16,7 +16,7 @@
 # the drift manifest does not grow. Runs against the WORKING TREE copy of
 # tooling/mcp-gitlab/tools/lib/close-time-backfill.cjs, never a vendored
 # one. Named tests/mcp-gitlab-*.test.sh so it is picked up automatically by
-# the shared mcp-gitlab-test CI job's own glob — this Task adds no CI job
+# the shared tests-core CI job's own glob — this Task adds no CI job
 # and edits neither .gitlab-ci.yml nor this repository's own CI parameters.
 #
 # Exercises ONLY buildSummary(entry, taskIid) — the one pure function this

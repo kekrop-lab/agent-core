@@ -163,6 +163,39 @@ esac
 STUB
 chmod +x "$STUB_BIN_DIR/git"
 
+# Windows host (Git Bash): the hook runs `spawnSync('git', ...)` without a
+# shell, and node/libuv there only resolves `git` to a real `git.exe`/`git.com`
+# on PATH — it never runs an extensionless shell script (nor a `git.cmd`), so
+# the real git would run and the fake would never be invoked (Task #877). The
+# hook is correct (it must run the real git); only this fixture is non-portable.
+# Fix: a copy of node itself named git.exe, whose preload module (below) hands
+# the call to the unchanged sh fake. The preload is a no-op unless the running
+# binary is named git.exe, so the hook's own `node` (and its background-refresh
+# child) is untouched even though NODE_OPTIONS reaches them too.
+VC_NODE_OPTIONS="${NODE_OPTIONS:-}"
+VC_FAKE_GIT_PATH="$STUB_BIN_DIR/git"
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*)
+    command -v cygpath >/dev/null 2>&1 || { echo "ERROR: cygpath not found on a Windows host" >&2; exit 1; }
+    NODE_EXE="$(node -p 'process.execPath')"
+    cp "$NODE_EXE" "$STUB_BIN_DIR/git.exe"
+    cat > "$STUB_BIN_DIR/git-shim.cjs" <<'SHIM'
+'use strict';
+const path = require('path');
+if (path.basename(process.execPath).toLowerCase() === 'git.exe') {
+  const { spawnSync } = require('child_process');
+  // argv[0] is node, argv[1] the bogus "script" (the git subcommand), so the
+  // real git arguments start at the subcommand itself.
+  const r = spawnSync('sh', [process.env.VERSION_CHECK_TEST_FAKE_GIT, process.argv[1] && path.basename(process.argv[1]), ...process.argv.slice(2)],
+    { stdio: 'inherit' });
+  process.exit(r.status === null ? 1 : r.status);
+}
+SHIM
+    VC_NODE_OPTIONS="$VC_NODE_OPTIONS --require=$(cygpath -m "$STUB_BIN_DIR/git-shim.cjs")"
+    VC_FAKE_GIT_PATH="$(cygpath -m "$STUB_BIN_DIR/git")"
+    ;;
+esac
+
 # make_project <name> <pinned-tag> <source-url>
 # A throwaway project directory carrying just enough of a real consumer's
 # .claude/instructions.yml for parseManifest() to find a tag + source — the
@@ -200,6 +233,8 @@ run_hook() {
   mkdir -p "$RH_STATE"
   set +e
   HOOK_OUTPUT="$(PATH="$STUB_BIN_DIR:$PATH" \
+    NODE_OPTIONS="$VC_NODE_OPTIONS" \
+    VERSION_CHECK_TEST_FAKE_GIT="$VC_FAKE_GIT_PATH" \
     CLAUDE_PROJECT_DIR="$RH_PROJECT" \
     VERSION_CHECK_TEST_STATE_DIR="$RH_STATE" \
     VERSION_CHECK_TEST_GIT_MODE="$RH_MODE" \

@@ -42,6 +42,7 @@
 # case (name, expected vs. actual) and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -265,10 +266,10 @@ assert_eq "CIFRAG-2: global keyword (variables) accepted" "yes" "$(yesno grep -q
 OUTSIDE_BLOCK="$(awk '/^# >>> agent-core managed block/{exit} {print}' "$CI_FILE")"
 for hook in .ftest-scalar-project .ftest-list-project .ftest-block-project; do
   assert_eq "PHOOK-1/2: $hook seeded as a stub outside the managed block" "yes" \
-    "$(printf '%s\n' "$OUTSIDE_BLOCK" | grep -q -x "$hook:" && echo yes || echo no)"
+    "$(text_grep_q "$OUTSIDE_BLOCK" -x "$hook:" && echo yes || echo no)"
 done
 assert_eq "PHOOK-1: a hidden job the fragment defines itself is not a hook" "no" \
-  "$(printf '%s\n' "$OUTSIDE_BLOCK" | grep -q '^\.ftest-hidden:' && echo yes || echo no)"
+  "$(text_grep_q "$OUTSIDE_BLOCK" '^\.ftest-hidden:' && echo yes || echo no)"
 assert_eq "PHOOK-1: the scalar hook is recorded once although two jobs extend it" "1" \
   "$(printf '%s\n' "$OUTSIDE_BLOCK" | grep -c -x '\.ftest-scalar-project:')"
 assert_contains "PHOOK-2: stub comment" "$OUTSIDE_BLOCK" "# project-owned - edit freely; agent-core never regenerates this"
@@ -354,7 +355,7 @@ assert_eq "A3: bootstrap exit code" "0" "$RUN_RC"
 assert_eq "PHOOK-2: the hand-filled hook lines survive byte for byte" "yes" \
   "$(yesno grep -q -x '  tags: \[hand-filled\]' "$CI_FILE")"
 assert_eq "PHOOK-2: no second stub appended over the filled hook" "1" "$(grep -c -x '\.ftest-scalar-project:' "$CI_FILE")"
-assert_eq "PHOOK-2: no seeding notice when the hook already exists" "no" "$(printf '%s' "$RUN_OUT" | grep -q "seeded project-owned hook '.ftest-scalar-project'" && echo yes || echo no)"
+assert_eq "PHOOK-2: no seeding notice when the hook already exists" "no" "$(text_grep_q "$RUN_OUT" "seeded project-owned hook '.ftest-scalar-project'" && echo yes || echo no)"
 assert_file_eq "PHOOK-2: .gitlab-ci.yml byte-identical to the hand-filled state" "$WORK_DIR/ci-hand-filled.yml" "$CI_FILE"
 
 # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@
 # client) is ever reached, which is the whole point of running the check
 # first (server.cjs's own header).
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md.
 #

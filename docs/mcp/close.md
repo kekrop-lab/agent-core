@@ -27,8 +27,9 @@ When GitLab sent no diff body (`collapsed` or `too_large`) for a file inside the
 
 ### MCP-CLOSE-6 — `report_finalize` derives the merge request when `mr` is omitted and refuses an ambiguous or unresolvable one
 - **kind:** req
+- **depends:** MCPT-35
 
-The call needs only `taskIid`, `adoptionEntryText` and `followUpsText`. The MR is the one whose source branch is the report's branch: exactly one, and merged, is used (a lone closed or opened one is refused as `mr-not-merged`); several with exactly one merged use the merged one. Otherwise, or with no branch recorded, it refuses naming every candidate (`mr-ambiguous` / `mr-not-resolvable`). An explicit `mr` (an integer, or `null` for a decision-only Task) always wins.
+The call needs only `taskIid`, `adoptionEntryText` (optional where MCPT-35 says so) and `followUpsText`. The MR is the one whose source branch is the report's branch: exactly one, and merged, is used (a lone closed or opened one is refused as `mr-not-merged`); several with exactly one merged use the merged one. Otherwise, or with no branch recorded, it refuses naming every candidate (`mr-ambiguous` / `mr-not-resolvable`). An explicit `mr` (an integer, or `null` for a decision-only Task) always wins.
 
 ### MCP-CLOSE-7 — `report_finalize` lists every value it took from somewhere other than the caller
 - **kind:** req
@@ -38,10 +39,16 @@ The result's `derived` array carries `{field, value, from}` for each such value,
 ### MCP-CLOSE-8 — The close order is carried by the `nextSteps` of each tool result
 - **kind:** req
 
-`report_finalize` returns `nextSteps` naming `item_close`. `item_close` returns `nextSteps` naming `sh .claude/tooling/task-cleanup.sh <branch> [<worktree-path>]` when the Task had a branch, then the project's declared `closeSteps`.
+`report_finalize` returns `nextSteps` naming `item_close`. `item_close` returns `nextSteps` naming `sh .claude/tooling/task-cleanup.sh <branch> [<worktree-path>]` when the Task had a branch, followed by `--agents <id>[,<id>...]` carrying the distinct, plain-token `agent_id` of every dispatch in the Task's report (omitted when there is none), then the project's declared `closeSteps`.
 
 ### MCP-CLOSE-9 — The rules for the two judgment answers live in the tool parameter descriptions and in the refusal text
 - **kind:** info
 - **depends:** REP-SCHEMA-6, REP-SCHEMA-7, REP-SCHEMA-10, REP-SCHEMA-13
 
 What an adoption entry is (and when "no adoption entry: <reason>" applies) and what counts as a follow-up (an explicit "no follow-ups" is an answer) are the parameter descriptions of `adoptionEntryText`, `followUpsText` and `followUps`. A missing answer's refusal says what to write. The report fields these answers fill are specified in REP-SCHEMA-10 and REP-SCHEMA-13, and the data principles behind the report in REP-SCHEMA-6 and REP-SCHEMA-7.
+
+### MCP-CLOSE-10 — `report_finalize` refuses while the Task is parked at `status::awaiting-answer`
+- **kind:** req
+- **depends:** MCP-CLOSE-6
+
+A Task carrying `status::awaiting-answer` cannot be finalized: the refusal is evaluated before any write, so the report and the Task stay unchanged. The fix text says to resume the Task to its `parkedFrom` stage first (or close it from its real stage) and to finalize after. The same Task at any other stage is finalized as before.

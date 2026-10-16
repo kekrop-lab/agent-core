@@ -1,7 +1,7 @@
 <!-- id: freeze-procedure -->
 # Modules — freezing a module (Architect, §3) <!-- check-references: allow -->
 
-Read when you propose, run or re-run a freeze. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## 3.` there replaces every rule below wholesale.
+Read when you propose, run or re-run a freeze. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a plain section `## 3.` there replaces every rule below wholesale, and a section `## 3. (amend)` changes only the points it opens with `Replaces <name>:` or `Adds:` (every unstated rule stays in force; a `Replaces` naming a rule that does not exist is a HALT).
 
 **Entry criteria — all of them; there is no partial freeze.**
 

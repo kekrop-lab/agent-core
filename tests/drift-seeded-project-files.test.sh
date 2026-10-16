@@ -14,7 +14,7 @@
 # unclassified entry is visible.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the
-# drift-seeded-project-files-test CI job. Needs bash, git and node on PATH; no network.
+# tests-core-coreutils CI job. Needs bash, git and node on PATH; no network.
 #
 # Usage: bash tests/drift-seeded-project-files.test.sh
 #        DRIFT_SH=<path> bash tests/drift-seeded-project-files.test.sh   (run a mutated guard copy)
@@ -40,7 +40,9 @@ DRIFT_SH="${DRIFT_SH:-$REPO_ROOT/tooling/instructions-drift.sh}"
 command -v git >/dev/null 2>&1 || { echo "ERROR: git not found on PATH" >&2; exit 1; }
 # The guard's check 1 is `sha256sum -c --strict`; BusyBox lacks --strict, so without GNU coreutils the
 # guard stops before is_project_owned() and the red would look like a drift finding.
-sha256sum --version 2>&1 | grep -q GNU \
+# Captured first, never piped to `grep -q`: with pipefail the early-closing reader made this a flaky SIGPIPE red.
+SHA_VERSION_TEXT="$(sha256sum --version 2>&1 || true)"
+case "$SHA_VERSION_TEXT" in *GNU*) true ;; *) false ;; esac \
   || { echo "ERROR: GNU coreutils sha256sum required (the guard runs sha256sum -c --strict)" >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/drift-seeded-test.$$)"

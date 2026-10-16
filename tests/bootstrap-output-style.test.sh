@@ -15,7 +15,7 @@
 #      and no payload file is vendored any more.
 #
 # Why it lives at the repo root, outside every vendored layer: it tests this repository's own release
-# machinery. CI picks it up through the bootstrap-output-style-test job in .gitlab-ci.yml. Needs bash, git
+# machinery. CI picks it up through the tests-core job in .gitlab-ci.yml. Needs bash, git
 # and node; no token, no network beyond the local --source read.
 #
 #

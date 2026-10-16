@@ -2,7 +2,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-MR-15 — the doc-first legs are not-applicable without the config at the MR head
 #   MCP-MR-16 — the Task kind comes from the source branch's Task
-#   MCP-MR-17 — the author check reads the Tech-Writer email from the project config
+#   MCP-MR-17 — the author check reads the Tech-Writer email from the project config at the target branch tip (the MR head only on docs-layer adoption)
 #   MCP-MR-22 — a chore Task's task branch is refused without the review::no-behaviour-change label
 #   MCP-MR-23 — the chore verdict leg is not-applicable outside a chore task branch in a docs-layer project
 #   MCP-MR-24 — the label lives on the MR, independent of review::approved
@@ -27,7 +27,7 @@
 # Deliberately at the repository ROOT, outside every vendored layer (core/,
 # tooling/, stack/*): nothing here is added to .claude/instructions.yml. Runs
 # against the WORKING TREE copy of tooling/mcp-gitlab/. Picked up by the shared
-# mcp-gitlab-test CI job (tests/mcp-gitlab-*.test.sh glob) with no further wiring.
+# tests-core CI job (tests/mcp-gitlab-*.test.sh glob) with no further wiring.
 #
 # Self-contained: no real network call and no real token — an in-process stub
 # GitLab (Node stdlib http, loopback, ephemeral port) answers every read the
@@ -155,6 +155,13 @@ function lockText(spec) {
   return JSON.stringify({ version: 1, facts, tests }, null, 2) + '\n';
 }
 
+const PROJECT_CFG_PATH = '.claude/mcp-gitlab-config.json';
+function projectCfgText(email) {
+  const role = { username: 'kekrop-techwriter', patFile: 'x.pat' };
+  if (email !== null) role.email = email;
+  return JSON.stringify({ roles: { 'tech-writer': role } });
+}
+
 // commits: oldest first, {sha, email, paths, merge?}
 function scenario(over) {
   const s = Object.assign(
@@ -166,6 +173,14 @@ function scenario(over) {
       taskDescriptionRaw: null, // verbatim Task description, overriding taskFacts
       config: JSON.stringify({ docsPaths: ['docs'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated', testPaths: ['tests'] }),
       configStatus: 200,
+      // MCP-MR-17: where the Tech-Writer email comes from. The target branch ('main') tip and the MR head each
+      // serve the project config file; an email of null means the config declares none.
+      targetDocsLayer: true, // .claude/docs-facts.json exists at the target tip (false = the MR adopts the layer)
+      targetEmail: 'KeKrop-TechWriter@Kekrop.Local',
+      headEmail: 'KeKrop-TechWriter@Kekrop.Local',
+      cfgRepoPath: PROJECT_CFG_PATH, // where the stub serves the project config (must equal the server's repository path)
+      targetCfgStatus: 200, // 404 = absent, any other non-200 = the read of the project config at the target tip fails
+      targetCfgRaw: null, // verbatim project config text at the target tip, overriding targetEmail
       commits: [],
       diffPaths: null, // derived from commits unless given
       changesCount: null, // derived unless given
@@ -276,7 +291,14 @@ const server = http.createServer((req, res) => {
     if (f) {
       const file = decodeURIComponent(f[1]);
       const ref = urlObj.searchParams.get('ref');
+      if (file === sc.cfgRepoPath) {
+        if (ref === HEAD) return raw(projectCfgText(sc.headEmail));
+        if (sc.targetCfgStatus === 404) return json(404, { message: '404 File Not Found' });
+        if (sc.targetCfgStatus !== 200) return json(sc.targetCfgStatus, { message: 'stub' });
+        return raw(sc.targetCfgRaw !== null ? sc.targetCfgRaw : projectCfgText(sc.targetEmail));
+      }
       if (file === '.claude/docs-facts.json') {
+        if (ref !== HEAD && !sc.targetDocsLayer) return json(404, { message: '404 File Not Found' });
         if (sc.configStatus !== 200) return json(sc.configStatus, { message: 'stub' });
         if (sc.config === null) return json(404, { message: '404 File Not Found' });
         return raw(sc.config);
@@ -301,17 +323,15 @@ const server = http.createServer((req, res) => {
 
 const NAMING = { 'extra-branches': ['^hotfix/[a-z0-9-]+$'] };
 
-async function legs(over, extra) {
+async function legs(over) {
   sc = scenario(over);
   const { client } = ctxLib.getClient();
-  const opts = Object.assign({ techWriterEmail: 'KeKrop-TechWriter@Kekrop.Local' }, extra || {});
   const out = await mergeGate.evaluateDocFirstLegs({
     client,
     projectId: PROJECT_ID,
     mr: mrObject(7),
     mrIid: 7,
     naming: NAMING,
-    techWriterEmail: opts.techWriterEmail,
   });
   const byRule = {};
   for (const l of out) byRule[l.leg] = l.result;
@@ -343,7 +363,11 @@ async function main() {
   process.env.MCP_GITLAB_PROJECT_ID = String(PROJECT_ID);
   process.env.MCP_GITLAB_ROLE = 'architect';
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
-  const cfgPath = path.join(workDir, 'project-config.json');
+  // The server loads its config by a path relative to its working directory (the repository root in a real
+  // wiring); the check reads the same repository path at the target branch. Mirror that: chdir into the work dir.
+  fs.mkdirSync(path.join(workDir, '.claude'), { recursive: true });
+  process.chdir(workDir);
+  const cfgPath = path.join(workDir, PROJECT_CFG_PATH);
   fs.writeFileSync(
     cfgPath,
     JSON.stringify({
@@ -360,7 +384,7 @@ async function main() {
     }),
     'utf8',
   );
-  process.env.MCP_GITLAB_PROJECT_CONFIG = cfgPath;
+  process.env.MCP_GITLAB_PROJECT_CONFIG = PROJECT_CFG_PATH;
   ctxLib.loadAndCacheProjectConfig();
 
   // ============================ A. layer not selected ==========================
@@ -602,11 +626,71 @@ async function main() {
 
   // ============================ H. Tech-Writer identity =========================
   {
-    let r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }] }, { techWriterEmail: undefined });
+    let r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], targetEmail: null });
     onlyFails('H-email-not-declared-refused', r.byRule, ['doc-first-author']);
     check('H-names-config-key', /roles\["tech-writer"\]/.test(r.byRule['doc-first-author'].reason), r.byRule['doc-first-author'].reason);
-    r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] }, { techWriterEmail: undefined });
+    r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [CODE] }], targetEmail: null });
     check('H-email-not-needed-without-fact-commit', isPass(r.byRule['doc-first-author']) || failing(r.byRule).indexOf('doc-first-author') < 0, JSON.stringify(r.byRule['doc-first-author']));
+
+    // MCP-MR-17 source rule. Case 1 (the original failure): the target has no docs layer and no email, the MR
+    // introduces both and a fact-file commit authored by that email -> adoption reads the MR head -> passes.
+    const OTHER = 'someone-else@kekrop.local';
+    r = await legs({ targetDocsLayer: false, targetEmail: null, headEmail: TW, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-1-adoption-reads-mr-head', r.byRule, []);
+    check('H17-1-author-passes', isPass(r.byRule['doc-first-author']), JSON.stringify(r.byRule['doc-first-author']));
+    // Adoption with the email still missing at the head keeps the "declares no" refusal.
+    r = await legs({ targetDocsLayer: false, targetEmail: null, headEmail: null, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-1b-adoption-no-email-refused', r.byRule, ['doc-first-author']);
+    check('H17-1b-declares-no-email', /declares no Tech-Writer commit email \(check 3\)/.test(r.byRule['doc-first-author'].reason), r.byRule['doc-first-author'].reason);
+    // Case 2: the target has the layer and email A; the MR changes it to B and authors the fact commit as B -> refused.
+    r = await legs({ targetEmail: TW, headEmail: OTHER, commits: [{ sha: 'c1', email: OTHER, paths: [FACT] }] });
+    onlyFails('H17-2-mr-head-email-ignored', r.byRule, ['doc-first-author']);
+    check('H17-2-not-authored-by-tech-writer', /not authored by the Tech-Writer/.test(r.byRule['doc-first-author'].reason), r.byRule['doc-first-author'].reason);
+    // Case 3: the target has the layer but no email; the MR adds one -> refused with the "declares no" reason.
+    r = await legs({ targetEmail: null, headEmail: TW, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-3-mr-added-email-ignored', r.byRule, ['doc-first-author']);
+    check('H17-3-declares-no-email', /declares no Tech-Writer commit email \(check 3\)/.test(r.byRule['doc-first-author'].reason), r.byRule['doc-first-author'].reason);
+    // Case 4: the target's email differs from the server's loaded config (TW) -> the target's value decides.
+    r = await legs({ targetEmail: OTHER, headEmail: OTHER, commits: [{ sha: 'c1', email: OTHER, paths: [FACT] }] });
+    onlyFails('H17-4-target-email-used', r.byRule, []);
+    r = await legs({ targetEmail: OTHER, headEmail: OTHER, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-4-loaded-config-email-not-used', r.byRule, ['doc-first-author']);
+    // Case 5: a non-404 read failure of the target config, or an unparseable one, fails closed.
+    r = await legs({ targetCfgStatus: 500, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-5-read-error-fails-closed', r.byRule, ['doc-first-inputs']);
+    r = await legs({ targetCfgRaw: '{ not json', commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-5-unparseable-fails-closed', r.byRule, ['doc-first-inputs']);
+    // A 404 on the target config is "no email", not an input failure.
+    r = await legs({ targetCfgStatus: 404, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('H17-5-404-is-no-email', r.byRule, ['doc-first-author']);
+    // No fact-file commit: the email is never read, so a broken target config does not matter.
+    r = await legs({ targetCfgStatus: 500, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    check('H17-no-fact-commit-no-read', failing(r.byRule).indexOf('doc-first-inputs') < 0, JSON.stringify(r.byRule));
+
+    // The repository path of the server's config (MCP-MR-17): relative default maps to itself, a nested relative
+    // path to posix form, a path outside the working directory throws (no silent fallback).
+    check('H17-path-default-maps-to-itself', ctxLib.getProjectConfigRepoPath() === PROJECT_CFG_PATH, ctxLib.getProjectConfigRepoPath());
+    const savedCfgEnv = process.env.MCP_GITLAB_PROJECT_CONFIG;
+    try {
+      process.env.MCP_GITLAB_PROJECT_CONFIG = './conf/nested/../cfg.json';
+      check('H17-path-nested-relative-posix', ctxLib.getProjectConfigRepoPath() === 'conf/cfg.json', ctxLib.getProjectConfigRepoPath());
+      // Gate level: the stub serves the config at a non-default path and the check reads exactly that path.
+      process.env.MCP_GITLAB_PROJECT_CONFIG = 'conf/cfg.json';
+      r = await legs({ cfgRepoPath: 'conf/cfg.json', targetEmail: OTHER, commits: [{ sha: 'c1', email: OTHER, paths: [FACT] }] });
+      onlyFails('H17-path-non-default-read', r.byRule, []);
+      r = await legs({ cfgRepoPath: PROJECT_CFG_PATH, commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+      onlyFails('H17-path-default-not-read-when-config-elsewhere', r.byRule, ['doc-first-author']);
+      // Outside the working directory: fail closed as doc-first-inputs, naming the env var.
+      process.env.MCP_GITLAB_PROJECT_CONFIG = path.resolve(workDir, '..', 'elsewhere', 'cfg.json');
+      let threw = null;
+      try { ctxLib.getProjectConfigRepoPath(); } catch (e) { threw = e; }
+      check('H17-path-outside-cwd-throws', threw && /MCP_GITLAB_PROJECT_CONFIG/.test(threw.message), String(threw));
+      r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+      onlyFails('H17-path-outside-cwd-fails-closed', r.byRule, ['doc-first-inputs']);
+      check('H17-path-outside-cwd-names-env', /MCP_GITLAB_PROJECT_CONFIG/.test(r.byRule['doc-first-inputs'].reason), r.byRule['doc-first-inputs'].reason);
+    } finally {
+      process.env.MCP_GITLAB_PROJECT_CONFIG = savedCfgEnv;
+    }
 
     const base = {
       schema: 'kekrop-mcp-gitlab-config/1', host: 'h', projectPath: 'g/p', projectId: 1, defaultBranch: 'main', labels: { repo: 'repo::x' },

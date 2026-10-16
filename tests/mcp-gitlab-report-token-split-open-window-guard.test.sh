@@ -45,7 +45,7 @@
 # server, no HTTP stub needed — the function is pure, GitLab-independent).
 #
 # Deliberately at the repository ROOT, outside every vendored layer.
-# Picked up automatically by the shared mcp-gitlab-test CI job's own
+# Picked up automatically by the shared tests-core CI job's own
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own.
 #
 # Self-contained: no token, no network, no real GitLab call, no dependency

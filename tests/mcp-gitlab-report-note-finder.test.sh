@@ -24,7 +24,7 @@
 # tooling/mcp-gitlab/tools/lib/report-schema.cjs, never a vendored
 # `.claude/` copy. Deliberately at the repository ROOT, outside every
 # vendored layer — nothing here is added to .claude/instructions.yml and the
-# drift manifest does not grow. Picked up by the shared mcp-gitlab-test CI
+# drift manifest does not grow. Picked up by the shared tests-core CI
 # job via its tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of
 # its own.
 #

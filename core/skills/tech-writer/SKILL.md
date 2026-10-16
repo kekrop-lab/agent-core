@@ -34,8 +34,9 @@ description: Use this skill for writing concise, contract-focused in-code docume
 
 ## Gate and commits
 * Before every commit run the project's cheap gate (the Task or `.claude/project_params.md#quality-gate-commands` names it): zero warnings.
-* On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"`. Never suppress a warning to pass the gate.
+* On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"` (Task-less mode: as your final chat message). Never suppress a warning to pass the gate.
 * One logical change per commit. Re-entering a branch: merge the default branch into it first, then push.
 
 ## Handoff
 * Add `handoff::done` to your own Task with `handoff_signal`.
+* Task-less mode: dispatched for a `release_plan` step with no Task iid (today only `release-notes`), make no tracker call at all, not even `handoff_signal`. Your final chat message ends the dispatch: the result, or the question on an ambiguity. Every other dispatch is unchanged.

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
 /*
  * tools/label-create.cjs — the "label_create" tool (#261). Creates exactly
  * ONE user label (e.g. "module::server") — never a label inside a

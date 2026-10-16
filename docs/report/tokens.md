@@ -82,8 +82,9 @@ Decision: a single attempt at close is the worst moment, since Claude Code prune
 
 ### REP-TOKEN-16 — A window that is still open or only guess-bounded is never a bucketing target
 - **kind:** req
+- **depends:** REP-DISP-24
 
-`isUsableWindow` (`tools/lib/window-usability.cjs`) excludes a window whose `ended` is `null`, or whose bound is guessed (`finalizeUpperBound: true`, or the legacy `autoClosed` with `ended === started`).
+`isUsableWindow` (`tools/lib/window-usability.cjs`) excludes a window whose `ended` is `null`, or whose bound is guessed (`finalizeUpperBound: true`, or the legacy `autoClosed` with `ended === started`), or which carries the clock-step-back marker of REP-DISP-24 (a clamped zero-length window).
 An excluded window still acts as a partition boundary, so a running round's messages never bleed into an earlier closed round.
 A measured entry is never re-measured, so a wrong number would freeze; the accepted consequence is that a round never explicitly closed stays unmeasurable even at `report_finalize` time.
 

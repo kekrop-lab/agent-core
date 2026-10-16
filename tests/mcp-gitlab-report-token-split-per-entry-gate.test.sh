@@ -13,7 +13,7 @@
 #
 # Deliberately at the repository ROOT, outside every vendored layer — this
 # file is never added to .claude/instructions.yml and the drift manifest
-# does not grow. Picked up by the shared mcp-gitlab-test CI job via its
+# does not grow. Picked up by the shared tests-core CI job via its
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # touches neither .gitlab-ci.yml nor .claude/project_params.md.
 #

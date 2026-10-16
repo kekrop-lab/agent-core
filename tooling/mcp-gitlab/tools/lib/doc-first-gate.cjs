@@ -30,10 +30,17 @@
  *   bug-confirmed             check 8 (Task #818) — bug: the Reviewer's bug verdict label
  *   doc-first-inputs          not a contract check: an input could not be read/parsed
  *
- * TECH-WRITER IDENTITY. The commit email is read from the project config's
- * `roles["tech-writer"].email` (policy.cjs validates the optional `email`
- * key); it is never hardcoded here. Absent while a fact-file commit exists ->
- * `doc-first-author` fails naming that key, never a guess.
+ * TECH-WRITER IDENTITY (MCP-MR-17). The commit email is `roles["tech-writer"].email`
+ * (policy.cjs validates the optional `email` key); it is never hardcoded here and
+ * never taken from the config the server loaded at start. It is read at check time
+ * from the project config file (same repository path the server loads its own from)
+ * at the tip of the MR's TARGET branch. Only when `.claude/docs-facts.json` is
+ * absent at that tip (the MR itself introduces the docs layer) is it read at the
+ * MR head instead; otherwise the MR head's config is never consulted, so an MR
+ * cannot name its own author as the Tech-Writer. A non-404 read error or an
+ * unparseable config fails closed as `doc-first-inputs`. Absent in the chosen
+ * source while a fact-file commit exists -> `doc-first-author` fails naming that
+ * key, never a guess.
  *
  * BRANCH SET. Reuses policy.cjs's `validateBranchName` (the shipped defaults
  * plus `naming["extra-branches"]`), never a second list. `matched ===
@@ -352,14 +359,49 @@ function listText(items, max) {
 }
 
 /**
+ * Resolves the Tech-Writer commit email for one MR (MCP-MR-17). Resolves
+ * `{email}` (a string, or undefined when the chosen source declares none);
+ * throws on a non-404 read error or an unparseable config (the caller fails
+ * closed as doc-first-inputs).
+ */
+async function resolveTechWriterEmail({ client, projectId, mr, headRef }) {
+  const target = mr.target_branch;
+  if (typeof target !== 'string' || target === '') {
+    throw new Error('the MR reports no "target_branch" to read the Tech-Writer email at');
+  }
+  // Resolve the target's CURRENT tip once and read both the marker and the config at that sha, so a tip that
+  // moves between the two reads cannot mix two commits into one decision.
+  const branchRes = await client.rest({
+    method: 'GET',
+    path: ctxLib.projectPath(projectId, `/repository/branches/${encodeURIComponent(target)}`),
+  });
+  const tipSha = branchRes && branchRes.json && branchRes.json.commit && branchRes.json.commit.id;
+  if (typeof tipSha !== 'string' || tipSha === '') throw new Error(`the tip of target branch "${target}" could not be resolved`);
+  const layerAtTarget = await readRaw(client, projectId, DOCS_FACTS_CONFIG_PATH, tipSha);
+  // Adoption: the target has no docs layer yet, so the MR head is the only config that can name the Tech-Writer.
+  const ref = layerAtTarget.absent ? headRef : tipSha;
+  const configPath = ctxLib.getProjectConfigRepoPath();
+  const raw = await readRaw(client, projectId, configPath, ref);
+  if (raw.absent) return { email: undefined };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.text);
+  } catch (err) {
+    throw new Error(`${configPath} at ${ref} is not valid JSON: ${err.message}`);
+  }
+  const role = parsed && parsed.roles && parsed.roles[TECH_WRITER_ROLE];
+  return { email: role && typeof role.email === 'string' ? role.email : undefined };
+}
+
+/**
  * Evaluates every doc-first leg for one MR. Returns an array of
  * `{leg, result}` where `result` is a merge-gate leg result
  * (`{ok, rule, reason?, notApplicable?, ...extra}`), in evaluation order.
  * Never throws on an input problem: it returns a single failing
  * "doc-first-inputs" entry instead. `naming` is the project config's
- * `naming` object and `techWriterEmail` its `roles["tech-writer"].email`.
+ * `naming` object; the Tech-Writer email is resolved here (see TECH-WRITER IDENTITY).
  */
-async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, techWriterEmail }) {
+async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   const refs = mr.diff_refs || {};
   const headRef = typeof refs.head_sha === 'string' && refs.head_sha !== '' ? refs.head_sha : mr.sha;
   const baseRef = refs.base_sha;
@@ -522,6 +564,15 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, tech
   }
 
   // ---- check 3: author --------------------------------------------------------
+  // Resolved only when there is something to check, so an MR without fact-file commits costs no extra reads.
+  let techWriterEmail;
+  if (active.has(RULE.author) && factCommits.length > 0) {
+    try {
+      ({ email: techWriterEmail } = await resolveTechWriterEmail({ client, projectId, mr, headRef }));
+    } catch (err) {
+      return inputsFailure(`could not read the Tech-Writer commit email (check 3, MCP-MR-17): ${err.message}`);
+    }
+  }
   if (!active.has(RULE.author)) {
     results.push({ leg: RULE.author, result: skip(RULE.author) });
   } else if (factCommits.length === 0) {

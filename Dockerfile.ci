@@ -48,12 +48,12 @@
 FROM alpine:3.20
 
 # Union of what the verify-stage jobs outside the managed block actually invoke:
-#   - bash   : sync-instructions-layers-test, bootstrap-target-resolution-test, bootstrap-mcp-json-test
-#   - git    : closing-keyword-guard(-test), hook-tokenizers-test, sync-instructions-layers-test,
-#              mcp-gitlab-test, git-credential-agent-test, bootstrap-target-resolution-test
-#   - nodejs : hook-tokenizers-test, mine-severity-test, check-status-transitions-test,
-#              mine-dispatch-tokens-test, mcp-gitlab-test,
-#              git-credential-agent-test, bootstrap-target-resolution-test, bootstrap-mcp-json-test
-# merge-gate-legs-test needs none of these (bare busybox sh/sed/grep/mktemp) but uses this same
+#   - bash   : the bash-shebang tests (sync-instructions-layers, bootstrap-*, ...) run by the grouped
+#              tests-core* jobs
+#   - git    : closing-keyword-guard, and the hook-tokenizers / sync-instructions-layers /
+#              mcp-gitlab-* / git-credential-agent / bootstrap-target-resolution tests
+#   - nodejs : the hook-tokenizers / mine-* / check-status-transitions / mcp-gitlab-* /
+#              git-credential-agent / bootstrap-target-resolution / bootstrap-mcp-json tests
+# merge-gate-legs.test.sh needs none of these (bare busybox sh/sed/grep/mktemp) but runs in this same
 # image too, for one image across the whole stage rather than a second, near-empty one.
 RUN apk add --no-cache bash git nodejs

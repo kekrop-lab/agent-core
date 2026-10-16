@@ -20,7 +20,7 @@
 #      nothing written), never a silent empty result.
 #
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 # Self-contained: no token, no network.
 #
 # Usage: sh tests/mcp-gitlab-token-miner-local-only.test.sh

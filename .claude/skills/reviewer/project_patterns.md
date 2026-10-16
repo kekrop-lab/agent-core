@@ -19,13 +19,12 @@ file only on reuse — `SKILL.md` stays untouched.
     case — the same red-test-protection concern the Coder contract's "Rework" section names for QA threads, applied here
     since QA is not dispatched in this repo (`workflow_overrides.md#dispatch-override`) and the Reviewer is the only
     verification gate a test file's own correctness passes through.
-  * **A new `tests/*.test.sh` file with no CI wiring** — a file matching `tests/mcp-gitlab-*.test.sh` is
-    picked up automatically by the shared `mcp-gitlab-test` job; every other new test file needs its own
-    named job added to `.gitlab-ci.yml`, commonly wired by the same Coder Task that adds the test file
-    itself, in the same commit (DevOps also wires these — see `coder/project_patterns.md`'s "Wiring a
-    new test file" for the actual split). A Coder MR that adds a non-`mcp-gitlab-*` test file with no
-    corresponding CI-wiring change (or no Follow-up naming the gap) is an unwired test that silently
-    never runs — flag it.
+  * **A new `tests/*.test.sh` file with no CI wiring** - the tests run in grouped CI jobs, each group's
+  members listed in `scripts/ci-test-groups/<group>.list`; a file matching `tests/mcp-gitlab-*.test.sh`
+  is covered by the glob line in `core.list`, every other new test file needs its own line in a list
+  (commonly added by the same Coder Task, in the same commit). A Coder MR that adds a
+  non-`mcp-gitlab-*` test file with no corresponding list change (or no Follow-up naming the gap) is
+  an unwired test that silently never runs - flag it.
   * Stale/contradictory documentation claims (layer seam in the `VEN-SEAM-*` facts, contribution rule in
     README.md).
 

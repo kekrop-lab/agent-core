@@ -314,6 +314,7 @@ function emitWarning(pinnedTag, latest, cachedCheckedAt) {
  */
 function spawnBackgroundRefresh(sourceUrl) {
   try {
+    // hook-child-timeout: allow detached child the hook never waits on (unref)
     const child = spawn(process.execPath, [__filename, '--refresh-only', sourceUrl], {
       detached: true,
       stdio: 'ignore',

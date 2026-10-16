@@ -17,7 +17,7 @@
 # does not grow. Runs against the WORKING TREE copies of
 # tooling/mcp-gitlab/tools/branch-create.cjs, tools/mr-create.cjs,
 # tools/lib/mr-support.cjs and context.cjs, never a vendored one. Picked up
-# automatically by the shared mcp-gitlab-test CI job's own
+# automatically by the shared tests-core CI job's own
 # `tests/mcp-gitlab-*.test.sh` glob — no .gitlab-ci.yml edit needed.
 #
 # Self-contained: no real network call, no real GitLab token — a stub HTTP

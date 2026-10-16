@@ -24,7 +24,7 @@
 #      never calls createNote/updateNote itself.
 #
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 # Self-contained: an in-process fake client, no network, no token.
 #
 # Usage: sh tests/mcp-gitlab-report-persist.test.sh

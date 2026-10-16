@@ -7,7 +7,7 @@
 # list, so a newly added tool is covered with no edit here.
 #
 # Lives at the repo root, outside every vendored layer; runs against the WORKING TREE modules,
-# needs only node. Picked up by the shared mcp-gitlab-test job's tests/mcp-gitlab-* glob.
+# needs only node. Picked up by the shared tests-core job's tests/mcp-gitlab-* glob.
 #
 # Docs facts (docs/mcp/validation.md) this file checks, named by ID:
 #   MCP-VAL-8 (no registered tool description and no parameter description carries a tracker reference)

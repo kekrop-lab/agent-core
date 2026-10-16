@@ -40,8 +40,9 @@ A clean scan prints one OK line and exits 0.
 
 ### PROC-AUTH-7 — Section numbers stay in headings and overrides stay numbered by the vendored section
 - **kind:** info
+- **depends:** VEN-SEAM-20, VEN-SEAM-21
 
-`§N` remains in headings for reading, and a project's `workflow_overrides.md` stays numbered by the vendored section it replaces: that is a contract with consumers.
+`§N` remains in headings for reading, and a project's `workflow_overrides.md` stays numbered by the vendored section it replaces or amends, in either override form (VEN-SEAM-20, VEN-SEAM-21): that is a contract with consumers.
 A line that must name a number (text describing the numbering contract itself) carries the literal marker `<!-- check-references: allow -->`. Every such marker needs a reason in the merge request that adds it; there is no central allowlist.
 
 ### PROC-AUTH-8 — The reference check reads only paths that a reader of that text can resolve

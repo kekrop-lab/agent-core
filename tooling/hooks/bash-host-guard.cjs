@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /*
  * bash-host-guard — a PreToolUse hook on the Bash tool. On a Windows host
- * ONLY, it denies a `find` invocation that performs an unscoped walk of the
- * MSYS root — `find /`, `find /proc` (including `/proc/registry*`), and the
+ * ONLY, it denies a `find` invocation (and, since #856, every other
+ * recursive walker: `grep -r`/`-R`/`--recursive`, `rg`, `du`, `ls -R`,
+ * `tree` — see "Other recursive walkers" below) that performs an unscoped
+ * walk of the MSYS root — `find /`, `find /proc` (including `/proc/registry*`), and the
  * `cd / && find .` shape — the trap documented in `.claude/field-notes.md`
  * §10 (Task #196): Git-for-Windows' MSYS layer maps `/proc/registry*` onto
  * the live Windows registry, so an unscoped `find /` walks the whole
@@ -55,6 +57,20 @@
  *      with `.`/`./` as its only one, is denied — it walks the root exactly
  *      as directly as case 1, just via the shell's current directory rather
  *      than an explicit argument.
+ *
+ * Other recursive walkers (#856): the SAME target test (`/`, `/proc`,
+ * `/proc/registry*`, and the `cd / && <walker> .` shape) is applied to
+ * `grep` when it recurses (`-r`, `-R`, `--recursive`, `--dereference-recursive`,
+ * or a short cluster containing `r`/`R`), to `rg`, `du` and `tree` (always
+ * recursive), and to `ls` when it carries `-R`/`--recursive`. Non-recursive
+ * forms (`ls /`, `grep x /etc/hosts`, `grep x /` without -r) stay allowed.
+ * For `grep`/`rg` the first positional argument is the PATTERN, not a path,
+ * unless `-e`/`-f`/`--regexp`/`--file` (or `rg --files`) supplies it
+ * elsewhere, so `grep -r / src` is not misread as a walk of root. Known
+ * value-taking options (`-A`, `-g`, `-t`, `--include`, ...) are skipped with
+ * their value, and `grep -d recurse`/`--directories=recurse` count as
+ * recursive; an option missing from those lists errs toward deny. A walker
+ * behind a wrapper (`timeout 5 rg foo /`) is not seen, same as for `find`.
  *
  * Here-doc body recursion (#397) — CLOSED, no longer an accepted gap:
  * `commandNeedsDenial()` below also recurses into every here-doc body
@@ -231,9 +247,93 @@ function findRootArgs(args) {
   return roots;
 }
 
+// Options that consume a VALUE (#856 rework): the value must not be counted
+// as the pattern/path positional. Short letters are listed per tool; a short
+// cluster stops at the first such letter (`-A3` glues its value, `-rA 3`
+// takes the next token). Long options only consume the next token when
+// written without `=`. The lists are a cheap heuristic, not a full option
+// table: an unlisted value-taking option is misread toward DENY (its value
+// counts as the pattern), never toward allow.
+const GREP_VALUE_SHORT = 'ABCmdef';
+const RG_VALUE_SHORT = 'ABCmdefgtTjMEr';
+const GREP_VALUE_LONG = new Set([
+  '--include', '--exclude', '--exclude-dir', '--exclude-from', '--max-count', '--after-context',
+  '--before-context', '--context', '--label', '--directories', '--devices', '--binary-files',
+  '--group-separator', '--regexp', '--file',
+]);
+const RG_VALUE_LONG = new Set([
+  '--glob', '--iglob', '--type', '--type-not', '--type-add', '--max-depth', '--maxdepth', '--threads',
+  '--max-count', '--max-columns', '--after-context', '--before-context', '--context', '--replace',
+  '--encoding', '--ignore-file', '--path-separator', '--sort', '--sortr', '--max-filesize', '--pre',
+  '--pre-glob', '--engine', '--colors', '--regexp', '--file',
+]);
+
+/**
+ * Resolves the path arguments of a non-find recursive walker, or `null`
+ * when the invocation is not a recursive walk at all (`ls /`, `grep x f`).
+ * An empty `paths` means the walker uses the current directory.
+ */
+function walkerPaths(base, args) {
+  const isPatternTool = base === 'grep' || base === 'rg';
+  const valueShort = base === 'grep' ? GREP_VALUE_SHORT : base === 'rg' ? RG_VALUE_SHORT : '';
+  const valueLong = base === 'grep' ? GREP_VALUE_LONG : base === 'rg' ? RG_VALUE_LONG : new Set();
+
+  // rg, du, tree always descend.
+  let recursive = base !== 'grep' && base !== 'ls';
+  const positionals = [];
+  let patternGiven = false;
+  let afterDashDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (afterDashDash || !a.startsWith('-') || a === '-') {
+      positionals.push(a);
+      continue;
+    }
+    if (a === '--') {
+      afterDashDash = true;
+      continue;
+    }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const name = eq === -1 ? a : a.slice(0, eq);
+      let value = eq === -1 ? null : a.slice(eq + 1);
+      if (valueLong.has(name) && value === null) {
+        value = args[i + 1];
+        i++;
+      }
+      if (name === '--recursive' || (base === 'grep' && name === '--dereference-recursive')) recursive = true;
+      if (base === 'grep' && name === '--directories' && value === 'recurse') recursive = true;
+      if (name === '--regexp' || name === '--file') patternGiven = true;
+      if (base === 'rg' && (name === '--files' || name === '--type-list')) patternGiven = true;
+      continue;
+    }
+    // Short cluster: scan until the first value-taking letter.
+    for (let c = 1; c < a.length; c++) {
+      const ch = a[c];
+      if (valueShort.includes(ch)) {
+        let value = a.slice(c + 1);
+        if (value === '') {
+          value = args[i + 1];
+          i++;
+        }
+        if (ch === 'e' || ch === 'f') patternGiven = true;
+        if (base === 'grep' && ch === 'd' && value === 'recurse') recursive = true;
+        break;
+      }
+      if (base === 'grep' && (ch === 'r' || ch === 'R')) recursive = true;
+      if (base === 'ls' && ch === 'R') recursive = true;
+    }
+  }
+  if (!recursive) return null;
+  if (isPatternTool && !patternGiven) positionals.shift();
+  return { paths: positionals };
+}
+
+const WALKERS = new Set(['grep', 'rg', 'du', 'ls', 'tree']);
+
 const DENY_MESSAGE =
-  '**Blocked: unscoped `find` walk of the MSYS root on a Windows host.** `find /`, `find /proc` ' +
-  '(including `/proc/registry*`), and `cd / && find .` all walk Git-for-Windows\' MSYS root, which ' +
+  '**Blocked: unscoped recursive walk (`find`, `grep -r`, `rg`, `du`, `ls -R`, `tree`) of the MSYS root on a Windows host.** `find /`, `find /proc` ' +
+  '(including `/proc/registry*`), and `cd / && find .` (or the same with another walker) all walk Git-for-Windows\' MSYS root, which ' +
   'maps `/proc/registry*` onto the live Windows registry — the walk runs for a very long time, pins ' +
   'a CPU core, and can be left running as an orphaned process after the session ends. Scope the ' +
   'search path instead: `find /c/dev/<project> -name "*.md"` (or wherever the actual target lives), ' +
@@ -269,6 +369,16 @@ function commandNeedsDenial(commandText, depth) {
 
     if (base === 'cd') {
       cwdIsRoot = args.length === 1 && args[0] === '/';
+      continue;
+    }
+
+    if (WALKERS.has(base)) {
+      const walk = walkerPaths(base, args);
+      if (walk === null) continue;
+      if (walk.paths.some(isDeniedRoot)) return 'match';
+      if (cwdIsRoot && (walk.paths.length === 0 || walk.paths.every((r) => r === '.' || r === './'))) {
+        return 'match';
+      }
       continue;
     }
 
@@ -321,7 +431,7 @@ function main() {
   if (!shellTokenize) return allow();
 
   const verdict = commandNeedsDenial(command, 0);
-  if (verdict === 'match') return deny(DENY_MESSAGE, 'unscoped-find', input);
+  if (verdict === 'match') return deny(DENY_MESSAGE, 'unscoped-walk', input);
   if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
 
   return allow();

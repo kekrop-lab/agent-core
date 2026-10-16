@@ -475,7 +475,7 @@ assert_contains "command_mismatch: finding" "$RUN_OUT" "command_mismatch	sample-
 
 # ---------------------------------------------------------------------------
 # Case 8 (CI-REG-6): literal block scalar ("- |") script — exact match passes, a
-# changed literal body is reported (the mcp-gitlab-test loop-body shape).
+# changed literal body is reported (the shape of the former loop-bodied mcp-gitlab-test job).
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/literal_block_pass"
 mkdir -p "$CASE_DIR/tests"

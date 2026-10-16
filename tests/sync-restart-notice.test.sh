@@ -19,7 +19,7 @@
 #
 # Lives at the repository root, outside every vendored layer: never vendored,
 # never in .claude/instructions.yml. Needs bash, git, grep, awk, sed.
-# CI job: restart-notice-test (.gitlab-ci.yml).
+# CI job: tests-core (.gitlab-ci.yml).
 #
 # Usage: bash tests/sync-restart-notice.test.sh
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Facts checked here (docs/tooling/hooks-inventory.md):
-#   TOOL-HOOKS-1  bash-host-guard: the run_find_case groups (find /, find /proc, cd / && find .)
+#   TOOL-HOOKS-1  bash-host-guard: the run_find_case groups (find /, find /proc, cd / && find .); the recursive walkers (grep -r, rg, du, ls -R, tree) are in tests/bash-host-guard-walkers.test.sh
 #   TOOL-HOOKS-4  commit-message-guard: the run_cm_case groups (closing keyword, non-Latin letter,
 #                 PowerShell here-string, -F -)
 #   TOOL-HOOKS-8  gitlab-fence: the run_fence_case groups (glab, curl/wget, secrets path, git carve-out)
@@ -2275,7 +2275,7 @@ run_cm_case "file-dash-with-stdin-heredoc-denied" \
 # The refusal text states the problem and the single fix.
 CM_SCRIPT_OUTPUT="$(cm_payload_for "git commit -m \"Fix $CM_CYR\"" "$CM_PROJECT_DIR" | node "$COMMIT_MSG_HOOK" 2>&1)"
 case "$CM_SCRIPT_OUTPUT" in
-  *"not English"*"git commit -F <file>"*) ;;
+  *"not English"*"outside every worktree"*"mktemp"*"git commit -F"*"rm -f"*) ;;
   *) FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
 FAIL: commit-message-guard: script-denial-text-names-fix — got: $CM_SCRIPT_OUTPUT" ;;
 esac

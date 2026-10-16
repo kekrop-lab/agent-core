@@ -13,7 +13,7 @@
 # vendored one. Self-contained: no token, no network, no GitLab API call —
 # every case below is a literal CLI argument, never a live fetch.
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md (#262's own
 # "Oracle" text).

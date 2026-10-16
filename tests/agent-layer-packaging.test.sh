@@ -43,6 +43,7 @@
 # started running, before anything else -- see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -231,6 +232,9 @@ vendor_files() {
   stamp_vendored_file "stack/java/tooling/AgentLayerCheck.java" "$CHECK_SCRIPT" "$VF_ROOT/.claude/stack/java/tooling/AgentLayerCheck.java"
 }
 
+# The fixed-string log matcher is text_has (tests/lib/text-match.sh, sourced above):
+# never `printf '%s' "$log" | grep -qF ...` under pipefail -- see that file's WHY.
+
 # assert_exit <name> <expected-exit> <actual-exit>
 assert_exit() {
   AE_NAME="$1"
@@ -326,7 +330,7 @@ BROKEN_EXIT=$?
 set -e
 assert_exit "broken layer: mvn package fails" 1 "$BROKEN_EXIT"
 
-if printf '%s' "$BROKEN_LOG" | grep -qF "names file(s) not present under"; then
+if text_has "$BROKEN_LOG" "names file(s) not present under"; then
   echo "  ok: the failure names exactly what is wrong (missing overview.md), before packaging ever ran"
 else
   FAIL_COUNT=$((FAIL_COUNT + 1))
@@ -403,9 +407,9 @@ NO_MVN_DIR_EXIT=$?
 set -e
 assert_exit "multi-module, no .mvn/, built via -f lib/pom.xml: fails" 1 "$NO_MVN_DIR_EXIT"
 
-if printf '%s' "$NO_MVN_DIR_LOG" | grep -qF "Some required files are missing" \
-  && printf '%s' "$NO_MVN_DIR_LOG" | grep -qF "agent-layer-assembly.xml" \
-  && printf '%s' "$NO_MVN_DIR_LOG" | grep -qF "AgentLayerCheck.java"; then
+if text_has "$NO_MVN_DIR_LOG" "Some required files are missing" \
+  && text_has "$NO_MVN_DIR_LOG" "agent-layer-assembly.xml" \
+  && text_has "$NO_MVN_DIR_LOG" "AgentLayerCheck.java"; then
   echo "  ok: the failure is maven-enforcer-plugin's own clear message, naming both missing vendored paths"
 else
   FAIL_COUNT=$((FAIL_COUNT + 1))
@@ -414,7 +418,7 @@ FAIL [no .mvn/ error message]: expected maven-enforcer-plugin's 'Some required f
 $NO_MVN_DIR_LOG"
 fi
 
-if printf '%s' "$NO_MVN_DIR_LOG" | grep -qF "ClassNotFoundException"; then
+if text_has "$NO_MVN_DIR_LOG" "ClassNotFoundException"; then
   FAIL_COUNT=$((FAIL_COUNT + 1))
   FAILURES="$FAILURES
 FAIL [no .mvn/ error message]: the opaque ClassNotFoundException the enforcer rule exists to prevent is still present in the log:

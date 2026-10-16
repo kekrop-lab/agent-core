@@ -56,9 +56,10 @@ The project routes no Task to a terminal `status::closed` label; the status labe
 
 ### PROC-WF-10 — A measurement-only MR is not reviewed, by a written and checked rule
 - **kind:** info
+- **depends:** MCP-CONF-12
 
 An MR whose whole value is a measurement cannot be independently re-verified: a re-run is the same model executing the same measurement again. The Reviewer is deliberately given no credential path to re-run one (no `reviewer.pat` in any script's resolution order, no cross-project read channel).
-The skip is therefore a rule, not a per-MR judgment: the Architect alone adds `review::not-applicable` to the MR, and `mr_merge` checks it against the diff. A Task whose diff is anything but a pure measurement gets the ordinary Reviewer dispatch.
+The skip is therefore a rule, not a per-MR judgment: the Architect alone adds `review::not-applicable` to the MR, and `mr_merge` checks it against the diff: the label is refused when the diff touches executable logic, as declared by the project's `reviewNotApplicable.logicPaths` or, absent that key, by the built-in list (`MCP-CONF-12`). A Task whose diff is anything but a pure measurement gets the ordinary Reviewer dispatch.
 
 ### PROC-WF-11 — Under the docs layer the Reviewer answers two questions on every MR of a chore Task
 - **kind:** info
@@ -101,3 +102,30 @@ Edited and removed are measured over the base and head locks, for facts of eithe
 - **depends:** PROC-WF-13
 
 A `kind::bug` may be a violation of an in-code contract instead of a fact. Its Facts field then names the fact that contract serves, and the Task also names the violated contract by file and symbol. The Reviewer's bug verdict checks the new test and the code against both. A contract that serves no fact is a missing requirement, not a bug.
+
+### PROC-WF-17 — A Task relabelled between `kind::change` and `kind::feature` keeps its MR and branch
+- **kind:** info
+- **depends:** PROC-WF-14, PROC-WF-15
+
+Both kinds take the same route (Tech-Writer, Coder, Reviewer), so the restart of PROC-WF-14 (close the MR, recreate the branch) does not apply: the Architect only changes the label. The Facts field is corrected in the same step: a feature that only adds facts needs no listing, and any fact the MR edits or removes is listed for either kind.
+The merge gate then checks the MR under the new kind's rule (`doc-first-change-facts`, `doc-first-feature-adds-fact`). The early check at `handoff_accept` reports a mismatch before the merge.
+
+### PROC-WF-18 — The QA final chat message is the status line followed by one to three evidence lines
+- **kind:** req
+
+The QA role's final chat message is the existing status line, unchanged, followed by one to three evidence lines. The status line stays verbatim English whatever the communication language: `QA threads opened in MR !<iid>: <N> bugs, <R> backed by committed red tests.` when bugs were found, `All tests passed. qa::passed set on MR !<iid>. No bugs found.` when none were.
+The evidence lines are verbatim English and fixed in shape whatever the communication language, and the message holds nothing else.
+
+### PROC-WF-19 — The QA evidence lines name the executed run and the passed count over the selected count
+- **kind:** req
+- **depends:** PROC-WF-18
+
+The first evidence line is `Run: <exact command or test filter executed>`. The second is `Passed: <N> of <M>`, where `M` is the number of tests the run selected and `N` the number that passed.
+When tests failed or were skipped, they are counted separately and only when non-zero: `Passed: <N> of <M> (<F> failed, <S> skipped)`, with a part left out when its count is zero.
+
+### PROC-WF-20 — An optional QA note line reports an anomaly, and the evidence adds no handoff field
+- **kind:** req
+- **depends:** PROC-WF-18
+
+At most one `Note: <...>` line may follow, and only for an anomaly the QA role saw, for example fewer tests selected than in the previous run or an empty suite. It is the third evidence line, so the evidence never exceeds three lines.
+The evidence is chat text only: `handoff_signal` takes no field for it.

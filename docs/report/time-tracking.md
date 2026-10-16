@@ -89,6 +89,7 @@ GitLab's timelog summary is limited to 255 characters.
 
 A window marked `closeDelayed` (any cause) or `autoClosed` (stamped by the server at a round boundary or at finalize) has an `ended` that records when something noticed, not when work stopped.
 The role-side signal and the close-time fallback skip it, name it in their result as late-closed with the reason, and write nothing.
+A window marked `finalizeUpperBound` (an end guessed as an upper bound at finalize) is never billed either, by every billing reader, whether or not `autoClosed` is also present.
 No measured active-duration source exists to bill instead.
 The fallback can therefore recover only a window closed by an explicit, undelayed close whose role never signalled.
 

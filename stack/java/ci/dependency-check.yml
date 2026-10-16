@@ -1,0 +1,90 @@
+# java-dependency-check — OWASP Dependency-Check for stack/java: scans the
+# project's Maven dependencies against the NVD and fails the job on a finding of
+# CVSS 7 or higher. It is OPT-IN and runs on the same release-checkpoint
+# pipelines as java-qodana (ci/qodana.yml); the expensive tier of the two-tier
+# quality gate (manifesto.md, workflow.md), never a per-push check.
+#
+# Opt-in: EVERY `rules:` case below also requires `$JAVA_DEPENDENCY_CHECK ==
+# "true"`. A consumer that does not set that variable gets no
+# java-dependency-check job on any pipeline, so vendoring stack/java changes
+# nothing for it. Set the variable in the `.java-dependency-check-project`
+# hook's `variables:` block, or as a CI/CD variable of the same name. This
+# fragment deliberately never declares JAVA_DEPENDENCY_CHECK itself: a default
+# here would be a second place the answer lives.
+#
+# One invocation, written once: the Maven command line (including the explicit
+# -DfailBuildOnCVSS=7 gate, so a consumer that does not inherit
+# agent-core-parent is still gated) lives in
+# .claude/stack/java/tooling/dependency-check.sh, which this job calls and
+# repeats nothing of. A local run of the same script is therefore the same
+# check as the CI run. Flags and environment variables of the script are
+# documented in its own header and in stack/java/README.md ("Parameterizing
+# java-dependency-check").
+#
+# Image: a JDK+Maven image that also has bash, chosen by the CONSUMER through
+# DEPENDENCY_CHECK_IMAGE (hook `variables:` block or a CI/CD variable of the
+# same name), exactly like JAVA_VERIFY_IMAGE in ci/java-verify.yml. The default
+# below is a self-documenting placeholder no registry serves, so an unpinned
+# consumer reads the instruction in the runner's image-pull error; it is not an
+# empty string, which a runner would resolve to its own default image.
+#
+# NVD API key: the job reads it from the consumer's CI/CD variable named
+# NVD_API_KEY (a masked variable is the consumer's own setup). Only the variable
+# NAME appears in this repository; to use another name, set
+# DEPENDENCY_CHECK_NVD_KEY_VAR in the hook to it. Treat the key as required in
+# practice: without one the first NVD download takes over an hour and can be
+# rejected with HTTP 429.
+#
+# Cache and report: the NVD database is kept in a CI cache (the script's
+# --data-dir points into the project directory, the only place a CI cache can
+# reach), so a run does not download the whole database again. The cache is saved
+# `when: always`, like the report: a run that fails the gate (the case this job
+# exists for) still keeps the downloaded database, otherwise every red run would
+# start the multi-hour download again. The report is an artifact uploaded
+# `when: always`, so a run that fails the gate still delivers it. The job never writes or edits a suppressions file: triage (an upgrade or a
+# suppression) is the consumer's decision.
+#
+# The `extends:` order matters: defaults first, project hook last, so a value
+# set in the hook overrides a default of the same name (the same ordering, and
+# the same reason, as ci/java-verify.yml and ci/qodana.yml).
+.java-dependency-check-defaults:
+  image: $DEPENDENCY_CHECK_IMAGE
+  variables:
+    DEPENDENCY_CHECK_IMAGE: "set-dependency-check-image-in-your-java-dependency-check-project-hook"
+    DEPENDENCY_CHECK_DATA_DIR: "$CI_PROJECT_DIR/.dependency-check-data"
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  cache:
+    key: java-dependency-check-nvd
+    when: always
+    paths:
+      - .dependency-check-data
+      - .m2/repository
+
+java-dependency-check:
+  extends: [.java-dependency-check-defaults, .java-dependency-check-project]
+  stage: verify
+  # Reads and computes only; nothing is published, so a cancel mid-run is safe.
+  interruptible: true
+  rules:
+    # The three release-checkpoint cases of java-qodana (see ci/qodana.yml for
+    # why those three), each ANDed with the opt-in. Never a task branch or its
+    # merge request.
+    #
+    # Case 1: a push to the release branch.
+    - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    # Case 2: the release branch's own merge request.
+    - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    # Case 3: the release tag pipeline, where publish/deploy runs.
+    - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  artifacts:
+    when: always
+    expire_in: "14 days"
+    paths:
+      - target/dependency-check-report.*
+  script:
+    - |
+      if [ -z "$DEPENDENCY_CHECK_IMAGE" ]; then
+        echo "ERROR: DEPENDENCY_CHECK_IMAGE is not set. Edit .gitlab-ci.yml: fill the .java-dependency-check-project hook's variables: block, e.g. variables: {DEPENDENCY_CHECK_IMAGE: \"maven:3.9-eclipse-temurin-17\"} (a JDK+Maven image with bash; or set DEPENDENCY_CHECK_IMAGE as a project/group CI/CD variable of the same name instead)." >&2
+        exit 1
+      fi
+    - bash .claude/stack/java/tooling/dependency-check.sh

@@ -5,7 +5,7 @@
 # hint handed to the agent as `additionalContext` after a matching call, and
 # NOTHING at all when no row matches. Lives at the repository root, outside
 # every vendored layer, like every sibling oracle; run by the
-# `after-command-hints-test` job. Needs only node.
+# `tests-core` job. Needs only node.
 #
 # Every case runs the REAL hook under Node, feeding it a payload built with
 # JSON.stringify() (never hand-rolled escaping) on stdin, and asserts on

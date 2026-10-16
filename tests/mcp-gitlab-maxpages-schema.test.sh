@@ -18,7 +18,7 @@
 # (core/, tooling/, stack/*) — nothing here is added to
 # .claude/instructions.yml and the drift manifest does not grow. Runs
 # against the WORKING TREE copy of tooling/mcp-gitlab/, not a vendored one.
-# Picked up by the shared mcp-gitlab-test CI job with no further wiring
+# Picked up by the shared tests-core CI job with no further wiring
 # (the `tests/mcp-gitlab-*.test.sh` glob).
 #
 # Self-contained: NO real network call and NO real GitLab token — ONE stub

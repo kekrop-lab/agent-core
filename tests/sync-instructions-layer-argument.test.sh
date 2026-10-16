@@ -19,7 +19,7 @@
 # test of that path; the job definition itself (a generated block) is not run.
 #
 # Lives at the repository root, outside every vendored layer. Needs bash, git,
-# awk, sed. CI job: sync-instructions-layer-argument-test (.gitlab-ci.yml).
+# awk, sed. CI job: tests-core (.gitlab-ci.yml).
 #
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:

@@ -8,7 +8,7 @@
 # one, a stale or reason-less allowlist entry. The first cases run both checks over the real tree, which
 # is exactly what the check-core-budget / check-core-reads CI jobs run.
 #
-# Lives at the repo root, outside every vendored layer; picked up by the check-core-limits-test CI job.
+# Lives at the repo root, outside every vendored layer; picked up by the tests-core CI job.
 # Needs: sh, node.
 #
 # Usage: sh tests/check-core-limits.test.sh

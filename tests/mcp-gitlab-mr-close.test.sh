@@ -6,7 +6,7 @@
 # outside every vendored layer (core/, tooling/, stack/*) — nothing here is
 # added to .claude/instructions.yml and the drift manifest does not grow.
 # Runs against the WORKING TREE copy of tooling/mcp-gitlab/, not a vendored
-# one. Picked up by the shared mcp-gitlab-test CI job (#250) via its own
+# one. Picked up by the shared tests-core CI job (#250) via its own
 # `tests/mcp-gitlab-*.test.sh` glob — this Task adds no CI job and edits
 # neither .gitlab-ci.yml nor .claude/project_params.md.
 #

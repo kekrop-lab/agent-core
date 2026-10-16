@@ -20,7 +20,7 @@
 #       missing.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the
-# bootstrap-docs-layer-test CI job. A real bootstrap run is slow, so each is made once and reused.
+# tests-core-coreutils CI job. A real bootstrap run is slow, so each is made once and reused.
 # Needs bash, git and node on PATH; no network.
 #
 # Usage: bash tests/bootstrap-docs-layer.test.sh

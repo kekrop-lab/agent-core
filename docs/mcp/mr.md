@@ -88,7 +88,8 @@ The kind selects the doc-first legs (the numbers are the checks of `stack/docs/d
 ### MCP-MR-17 — The doc-first author check reads the Tech-Writer's commit email from the project config, never a hardcoded value
 - **kind:** req
 
-The email is `roles["tech-writer"].email`. When it is absent while a fact-file commit exists, the gate refuses naming that key.
+The email is `roles["tech-writer"].email`, read at check time from the project config file at the tip of the MR's target branch, never from the config the server loaded at start. Only when `.claude/docs-facts.json` is absent at the target-branch tip (the MR introduces the docs layer) is it read from the project config at the MR head. When the target branch has the docs layer, the MR head's config is never consulted, so an MR cannot name its own author as the Tech-Writer. A target-branch config that cannot be read other than with a 404, or does not parse, fails closed as `doc-first-inputs`.
+When the email is absent in the chosen source while a fact-file commit exists, the gate refuses naming that key.
 
 ### MCP-MR-18 — `mr_close` closes an MR that must never be merged, in one request
 - **kind:** req

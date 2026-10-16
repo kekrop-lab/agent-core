@@ -20,7 +20,7 @@
 #      real, not a blanket relabelling).
 #
 # Deliberately at the repository ROOT, outside every vendored layer; picked up
-# by the shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob.
+# by the shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob.
 # Self-contained: no token, no network, no real transcript history
 # (MCP_GITLAB_CLAUDE_PROJECTS_DIR points into this file's scratch directory).
 #

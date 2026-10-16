@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  GREEN variant of the micro fixture for stack/java/tooling/dependency-check.sh: the same project as
+  pom.xml with the vulnerable dependency removed. Run it by passing "-f pom-clean.xml" to mvn through
+  the script's extra-arguments separator (see the script's header).
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>example.depcheck</groupId>
+  <artifactId>depcheck-micro-green</artifactId>
+  <version>0</version>
+  <packaging>jar</packaging>
+</project>

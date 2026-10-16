@@ -26,7 +26,7 @@
 # `require()`d and its `handler(args)` invoked directly — never through the
 # JSON-RPC transport (server.cjs's own oracle already covers that layer).
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this Task adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md.
 #
@@ -104,7 +104,7 @@
 #   MCP-ADM-1 — variable_list omits values; variable_set never echoes the sent value
 #   MCP-ADM-2 — a bare 403 from a variable tool is rewritten to name the permission floor
 #   MCP-PIPE-3 — pipeline_cancel/job_cancel read the status first and refuse a terminal target
-#   MCP-PIPE-4 — job_play plays a manual job and refuses any other status before the POST
+#   MCP-PIPE-4 — job_play plays a manual job, refuses any other status before the POST, and retries only a 400 Unplayable Job
 #   MCP-REL-6 — tag_delete/release_delete report GitLab's own refusal verbatim
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
@@ -166,6 +166,7 @@ let jobRetryReceived = false;
 let pipelineCancelReceived = false;
 let jobCancelReceived = false;
 let jobPlayReceived = false;
+const playState = {}; // #854: jobId -> { posts }
 
 // The variable created via variable_set's own CREATE branch is stored here
 // so its post-write verify re-fetch (performVerification's own automatic
@@ -437,6 +438,28 @@ const server = http.createServer((req, res) => {
     // Nonexistent id — the precheck GET itself 404s.
     if (req.method === 'GET' && p === '/api/v4/projects/1/jobs/902') {
       return send(404, { message: '404 Job Not Found' });
+    }
+
+    // ---- #854: job_play retry of 400 "Unplayable Job" (MCP-PIPE-4) ------------
+    // GitLab's real shape: {"message":"400 Bad request - Unplayable Job"}.
+    // 910: two 400s, then 200. 911: 400 forever. 912: 400 with another message.
+    // 913: 403. 914: first POST 400, then the job turns "pending".
+    const playJobMatch = /^\/api\/v4\/projects\/1\/jobs\/(91[0-4])(\/play)?$/.exec(p);
+    if (playJobMatch) {
+      const jid = Number(playJobMatch[1]);
+      const st = (playState[jid] = playState[jid] || { posts: 0 });
+      if (!playJobMatch[2]) {
+        const turned = jid === 914 && st.posts >= 1;
+        return send(200, { id: jid, name: 'sync-instructions', status: turned ? 'pending' : 'manual', web_url: 'w-job-' + jid });
+      }
+      st.posts += 1;
+      if (jid === 910) {
+        if (st.posts <= 2) return send(400, { message: '400 Bad request - Unplayable Job' });
+        return send(200, { id: 910, name: 'sync-instructions', status: 'pending', web_url: 'w-job-910' });
+      }
+      if (jid === 912) return send(400, { message: '400 Bad request - something else' });
+      if (jid === 913) return send(403, { message: '403 Forbidden' });
+      return send(400, { message: '400 Bad request - Unplayable Job' }); // 911, 914
     }
 
     return send(404, { message: 'not found in stub: ' + req.method + ' ' + p });
@@ -783,6 +806,50 @@ async function main() {
   if (jobPlayMissingRes) {
     assertTrue('job_play-nonexistent-verbatim', jobPlayMissingRes.content[0].text.indexOf('404 Job Not Found') !== -1, 'job_play did not report GitLab\'s own not-found message verbatim: ' + jobPlayMissingRes.content[0].text);
   }
+
+  // #854 / MCP-PIPE-4: job_play retries exactly HTTP 400 "Unplayable Job".
+  // The clock/sleep pair is injected, so no case waits; the fake clock
+  // advances only by the requested sleeps.
+  const playTool = loadTool('job-play.cjs');
+  let fakeNow = 0;
+  const sleeps = [];
+  playTool.setTimersForTest({
+    now: () => fakeNow,
+    sleep: async (ms) => { sleeps.push(ms); fakeNow += ms; },
+  });
+  const playPosts = (jid) => requestLog.filter((r) => r.method === 'POST' && r.path === '/api/v4/projects/1/jobs/' + jid + '/play').length;
+
+  // Case 1: 400 twice, then 200 -> success, retries reported as 2.
+  const retryOkRes = await callOk('job_play-retry-ok', 'job-play.cjs', { jobId: 910 });
+  if (retryOkRes) {
+    const parsed = JSON.parse(retryOkRes.content[0].text);
+    assertTrue('job_play-retry-ok-count', parsed.retries === 2 && parsed.status === 'pending', 'expected success with retries:2, got: ' + retryOkRes.content[0].text);
+  }
+  assertTrue('job_play-retry-ok-posts', playPosts(910) === 3, 'expected exactly 3 play POSTs, got ' + playPosts(910));
+
+  // Case 2: 400 until the bound -> the last 400 returned unchanged, bounded.
+  fakeNow = 0;
+  sleeps.length = 0;
+  const retryBoundRes = await callRefused('job_play-retry-bound', 'job-play.cjs', { jobId: 911 });
+  if (retryBoundRes) {
+    assertTrue('job_play-retry-bound-last-error', retryBoundRes.content[0].text.indexOf('HTTP 400') !== -1 && retryBoundRes.content[0].text.indexOf('Unplayable Job') !== -1, 'the last 400 should be returned unchanged: ' + retryBoundRes.content[0].text);
+  }
+  const boundPosts = playPosts(911);
+  // Pins doubling (1,2,4), the 5 s cap and the 30 s bound: the next 5 s step would pass 30 s.
+  assertTrue('job_play-retry-bound-requests', boundPosts === 8 && fakeNow === 27000 && JSON.stringify(sleeps) === JSON.stringify([1000, 2000, 4000, 5000, 5000, 5000, 5000]), 'backoff/bound drifted: posts=' + boundPosts + ' slept=' + fakeNow + ' steps=' + JSON.stringify(sleeps));
+
+  // Case 3: another 400 message, or a 403 -> returned at once, one request.
+  const otherRes = await callRefused('job_play-other-400', 'job-play.cjs', { jobId: 912 });
+  assertTrue('job_play-other-400-one-post', playPosts(912) === 1, 'another 400 must not be retried, POSTs: ' + playPosts(912));
+  if (otherRes) assertTrue('job_play-other-400-verbatim', otherRes.content[0].text.indexOf('something else') !== -1, 'message not surfaced: ' + otherRes.content[0].text);
+  await callRefused('job_play-403', 'job-play.cjs', { jobId: 913 });
+  assertTrue('job_play-403-one-post', playPosts(913) === 1, 'a 403 must not be retried, POSTs: ' + playPosts(913));
+
+  // Case 4: the job turns non-manual between attempts -> status refusal, no further POST.
+  const turnedRes = await callRefused('job_play-turned', 'job-play.cjs', { jobId: 914 });
+  if (turnedRes) assertTrue('job_play-turned-names-status', turnedRes.content[0].text.indexOf('pending') !== -1, 'refusal should name the actual status: ' + turnedRes.content[0].text);
+  assertTrue('job_play-turned-one-post', playPosts(914) === 1, 'no POST after the job left manual, POSTs: ' + playPosts(914));
+  playTool.setTimersForTest();
 
   server.close();
 

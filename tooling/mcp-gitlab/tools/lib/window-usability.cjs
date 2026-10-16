@@ -133,6 +133,10 @@
 const { isGuessedBoundEntry } = require('./report-schema.cjs');
 
 /**
+ * Task #869 (REP-DISP-24, REP-TOKEN-16): an entry carrying `clockStepBackMs`
+ * (a window clamped to `ended === started` after a backward server-clock
+ * step) is excluded here too, through `isGuessedBoundEntry`.
+ *
  * True when `d` (a `dispatches[]` entry — or any object carrying the same
  * `started`/`ended`/`autoClosed`/`finalizeUpperBound` shape) has a usable
  * window: both timestamps present, and not a GUESSED bound
@@ -150,19 +154,35 @@ function isUsableWindow(d) {
  * when it may be (agent-core Task #674). A window closed LATE is closed at
  * the instant something finally noticed, not when the work stopped — billing
  * `ended - started` for it books the delay as work (measured at a consumer:
- * 106553 s billed for under 30 minutes of work). Two markers say "this close
- * was late": `closeDelayed` (the close was patched in late, any cause — a
- * channel outage, an orchestrator delay, other) and `autoClosed` (a
- * round-boundary or finalize-time close stamped by the server, not by the
- * role finishing). No measured active-duration source exists to bill instead
- * (decided on the Task: skip, never guess one), so both are skipped, with
- * this reason recorded. Deliberately a SEPARATE predicate from
+ * 106553 s billed for under 30 minutes of work). Four markers say "this close
+ * was late or not a measurement": `closeDelayed` (the close was patched in
+ * late, any cause — a channel outage, an orchestrator delay, other),
+ * `autoClosed` (a round-boundary or finalize-time close stamped by the
+ * server, not by the role finishing), `clockStepBackMs` (a window clamped
+ * after a backward server-clock step) and `finalizeUpperBound` (an end
+ * guessed as an upper bound at finalize). `finalizeUpperBound` is checked on
+ * its own, not through `autoClosed`: the finalize sweep writes both, but the
+ * rule (REP-TIME-13) must hold for the marker alone, so no billing reader can
+ * disagree with the guessed-bound measuring readers. No measured
+ * active-duration source exists to bill instead (decided on the Task: skip,
+ * never guess one), so all are skipped, with this reason recorded. Deliberately a SEPARATE predicate from
  * `isUsableWindow`: that one answers "is the span measurable at all" for
  * token-split bucketing and mining, where a late-closed window is still
  * perfectly usable — only the BILLING readers ask this question.
  */
 function lateCloseReason(d) {
   if (d.ended == null) return null;
+  // Task #869 (REP-DISP-24): a clamped window's zero length is not a
+  // measurement; billing it would book a fake minimum second. Checked first,
+  // since an explicit close under a step back carries neither other marker.
+  if (d.clockStepBackMs !== undefined && d.clockStepBackMs !== null) {
+    return 'this window was clamped after a backward server-clock step (clockStepBackMs) — its zero length is not a measurement';
+  }
+  // A finalize-time upper bound is a guess, never a measured end, so it is never billed whether or not
+  // `autoClosed` accompanies it (the finalize sweep writes both, but the billing rule keys off this marker).
+  if (d.finalizeUpperBound === true) {
+    return 'this window\'s "ended" is a guessed upper bound written at finalize (finalizeUpperBound), not a measured end';
+  }
   if (d.closeDelayed !== undefined && d.closeDelayed !== null) {
     const cause = d.closeDelayed && typeof d.closeDelayed === 'object' ? d.closeDelayed.cause : undefined;
     return `this window was marked closeDelayed${cause ? ` (cause: ${cause})` : ''} — its "ended" is when the close was finally recorded, not when the work stopped`;

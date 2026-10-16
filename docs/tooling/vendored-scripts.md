@@ -93,7 +93,7 @@ A layer that exists at the target tag, not at the previous pin, and is not in `#
 ### TLS-16 — `tooling/task-cleanup.sh` removes a merged Task's worktrees and branches once, at close
 - **kind:** req
 
-Agent-facing, run by the Architect once per Task at close (the `item_close` next step), never CI: `sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>]`. It selects the linked worktrees on the Task branch, those on a `worktree-agent-*` placeholder at its tip and the optional path, fetches with prune, requires them clean and merged, removes them, fast-forwards the local default branch and runs `git branch -d` (never `-D`).
+Agent-facing, run by the Architect once per Task at close (the `item_close` next step), never CI: `sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>] [--agents <id>[,<id>...]]`. It selects the linked worktrees on the Task branch, those on a `worktree-agent-*` placeholder at its tip, the optional path, and the worktree of every `--agents` id (a dispatch's `agent_id` in the Task's report) with the local branch checked out in it (an id with no worktree is skipped), fetches with prune, requires all of them clean and merged, removes them, fast-forwards the local default branch and runs `git branch -d` (never `-D`).
 Exit 0 done or nothing to do; 1 usage or precondition error; 2 stopped with nothing removed and a report on stdout (dirty or untracked files, an unmerged branch or HEAD, a locked worktree, a main checkout off the default branch, a non-fast-forward). A tracked diff is first saved to a patch file outside every worktree.
 
 ### TLS-17 — `tooling/closing-keyword-guard.sh` flags a closing keyword followed by an item reference and admits only GitLab's own `issue`/`issues` connective

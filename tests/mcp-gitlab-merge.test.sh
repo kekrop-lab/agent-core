@@ -7,7 +7,7 @@
 # every vendored layer (core/, tooling/, stack/*) — nothing here is added to
 # .claude/instructions.yml and the drift manifest does not grow. Runs
 # against the WORKING TREE copy of tooling/mcp-gitlab/, not a vendored one.
-# Picked up by the shared mcp-gitlab-test CI job (#250) with no further
+# Picked up by the shared tests-core CI job (#250) with no further
 # wiring — this Task adds no CI job and edits neither .gitlab-ci.yml nor
 # .claude/project_params.md.
 #
@@ -145,6 +145,8 @@
 #   MCP-MR-12 — mr_merge_checks is a read-only dry run
 #   MCP-MR-13 — mr_merge_checks never waits
 #   MCP-MR-14 — host mergeability checks appear verbatim
+#   MCP-CONF-12 — reviewNotApplicable.logicPaths declares the diff leg's logic paths
+#   MCP-CONF-14 — the review::not-applicable refusal names the path list applied and its source
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -809,6 +811,94 @@ async function main() {
     assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
     assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
   }
+
+  // =====================================================================
+  // Task #864 (MCP-CONF-12, MCP-CONF-14): the diff leg's path list comes from
+  // the project's reviewNotApplicable.logicPaths when configured, the
+  // built-in list otherwise, and the refusal names the list and its source.
+  // The config is cached once per process, so the configured shape is set on
+  // the cached object itself (validation of the key is covered by
+  // tests/mcp-gitlab-project-config.test.sh, MCP-CONF-13).
+  // =====================================================================
+
+  // Case 70 (oracle 2, MCP-CONF-12): no key -> built-in list, tooling/ still
+  // refused, and the refusal names the built-in list and its source.
+  baseMr(70, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(70, [{ old_path: 'tooling/x', new_path: 'tooling/x' }]);
+  const logicDefaultRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 70, requireQaPassed: false }));
+  assertTrue('logic-default-refused', logicDefaultRes.isError === true, JSON.stringify(logicDefaultRes));
+  assertTrue(
+    'logic-default-names-list-and-source',
+    /tooling\/, core\/, stack\/, bootstrap\.sh; list source: built-in default/.test(logicDefaultRes.content[0].text),
+    logicDefaultRes.content[0].text,
+  );
+
+  const cachedConfig = require(path.join(toolsDir, '..', 'context.cjs')).getProjectConfig();
+  cachedConfig.reviewNotApplicable = { logicPaths: ['src/', 'build.gradle'] };
+
+  // Case 71 (oracle 1, MCP-CONF-12/14): configured ["src/", ...] -> a src/ path
+  // is refused, naming the configured list and the "config" source.
+  baseMr(71, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(71, [{ old_path: 'src/a.js', new_path: 'src/a.js' }]);
+  const logicConfigRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 71, requireQaPassed: false }));
+  assertTrue('logic-config-refused', logicConfigRes.isError === true, JSON.stringify(logicConfigRes));
+  assertTrue('logic-config-names-rule', /\(not-applicable-diff\)/.test(logicConfigRes.content[0].text), logicConfigRes.content[0].text);
+  assertTrue('logic-config-names-path', /"src\/a\.js"/.test(logicConfigRes.content[0].text), logicConfigRes.content[0].text);
+  assertTrue(
+    'logic-config-names-list-and-source',
+    /\(src\/, build\.gradle; list source: config\)/.test(logicConfigRes.content[0].text),
+    logicConfigRes.content[0].text,
+  );
+  assertTrue('logic-config-not-merged', (mergeCalledByMr.get(71) || 0) === 0, 'merge endpoint was called for a refused mrIid=71');
+
+  // Case 72 (oracle 1): configured list, an exact-file entry also matches.
+  baseMr(72, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(72, [{ old_path: 'build.gradle', new_path: 'build.gradle' }]);
+  const logicExactRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 72, requireQaPassed: false }));
+  assertTrue('logic-config-exact-refused', logicExactRes.isError === true, JSON.stringify(logicExactRes));
+
+  // Case 73 (oracle 1): configured list, an MR touching only docs/x.md passes,
+  // and a built-in path (tooling/) is NOT refused any more: the configured
+  // list replaces the default, it does not extend it.
+  baseMr(73, { labels: ['review::not-applicable'], changes_count: '2' });
+  compareDiffsByMr.set(73, [
+    { old_path: 'docs/x.md', new_path: 'docs/x.md' },
+    { old_path: 'tooling/y', new_path: 'tooling/y' },
+  ]);
+  const logicCleanRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 73, requireQaPassed: false }));
+  assertTrue('logic-config-clean-ok', logicCleanRes.isError === false, JSON.stringify(logicCleanRes));
+  assertTrue('logic-config-clean-merged', mergeCalledByMr.get(73) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(73));
+
+  // Case 74 (MCP-CONF-12): a renamed file is checked by BOTH paths. Moving a
+  // file OUT of a logic directory (old_path src/, new_path docs/) is refused,
+  // and so is moving one INTO it (old_path docs/, new_path src/).
+  baseMr(74, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(74, [{ old_path: 'src/a.js', new_path: 'docs/a.js', renamed_file: true }]);
+  const logicRenameOutRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 74, requireQaPassed: false }));
+  assertTrue('logic-rename-out-refused', logicRenameOutRes.isError === true, JSON.stringify(logicRenameOutRes));
+  assertTrue('logic-rename-out-names-old-path', /"src\/a\.js"/.test(logicRenameOutRes.content[0].text), logicRenameOutRes.content[0].text);
+  baseMr(75, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(75, [{ old_path: 'docs/a.js', new_path: 'src/a.js', renamed_file: true }]);
+  const logicRenameInRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 75, requireQaPassed: false }));
+  assertTrue('logic-rename-in-refused', logicRenameInRes.isError === true, JSON.stringify(logicRenameInRes));
+  assertTrue('logic-rename-in-names-new-path', /"src\/a\.js"/.test(logicRenameInRes.content[0].text), logicRenameInRes.content[0].text);
+
+  // Case 76 (MCP-CONF-12): matching is case-sensitive and byte-exact, so
+  // Src/a.js does not match "src/" and the MR passes. A bare "src" entry is an
+  // exact file, so src/a.js is not matched by an entry "src" either.
+  baseMr(76, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(76, [{ old_path: 'Src/a.js', new_path: 'Src/a.js' }]);
+  const logicCaseRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 76, requireQaPassed: false }));
+  assertTrue('logic-case-differs-passes', logicCaseRes.isError === false, JSON.stringify(logicCaseRes));
+  assertTrue('logic-case-merged', mergeCalledByMr.get(76) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(76));
+  cachedConfig.reviewNotApplicable = { logicPaths: ['src'] };
+  baseMr(77, { labels: ['review::not-applicable'], changes_count: '1' });
+  compareDiffsByMr.set(77, [{ old_path: 'src/a.js', new_path: 'src/a.js' }]);
+  const logicBareDirRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 77, requireQaPassed: false }));
+  assertTrue('logic-no-trailing-slash-is-exact-file', logicBareDirRes.isError === false, JSON.stringify(logicBareDirRes));
+
+  // Back to the shape every later case expects: no key.
+  delete cachedConfig.reviewNotApplicable;
 
   // =====================================================================
   // #516 rework r1 — the truncation defense: repository/compare's own
@@ -1831,6 +1921,8 @@ let graphqlShouldFail = false;
 // agent-core Task #638 rework r1 — see RUNNER2's own identical declaration.
 let jobsGetCallCount = 0;
 let jobsGetFailOnCall = 0;
+// Task #864: the diffs repository/compare answers for the MR's base/head shas.
+let notApplicableDiffs = [];
 
 let nextJobId = 1;
 function setJob(name, status, allowFailure) {
@@ -1902,6 +1994,8 @@ function currencyStub(pathname, urlObj, method, json) {
   if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && method === 'GET') {
     const from = urlObj.searchParams.get('from');
     const to = urlObj.searchParams.get('to');
+    // The review::not-applicable diff leg compares the MR's own base/head shas (resetMr's diff_refs).
+    if (from === 'base' && to === 'head') return json(200, { commits: [], diffs: notApplicableDiffs }) || true;
     if (Object.values(CURRENCY_TIPS).includes(to)) {
       currencyCompareCalls.push({ from, to });
       if (to === CURRENCY_TIPS['cmp-fail-main']) return json(500, { message: 'stub: compare failure' }) || true;
@@ -2331,6 +2425,44 @@ async function main() {
   assertTrue('awaiting-action-jobs-fail-checks-fail', pipelineLeg52b.status === 'fail', JSON.stringify(pipelineLeg52b));
   assertTrue('awaiting-action-jobs-fail-checks-rule', pipelineLeg52b.rule === 'pipeline-awaiting-action', JSON.stringify(pipelineLeg52b));
   assertTrue('awaiting-action-jobs-fail-checks-null-jobs', pipelineLeg52b.extra && pipelineLeg52b.extra.waitingJobs === null, JSON.stringify(pipelineLeg52b));
+
+  // =====================================================================
+  // Task #864 (MCP-CONF-14): mr_merge_checks reports the SAME list and source
+  // as mr_merge for a refused review::not-applicable diff. The cached config
+  // is set directly (its validation is covered by
+  // tests/mcp-gitlab-project-config.test.sh); built-in default first, then
+  // a configured list.
+  // =====================================================================
+  const ctxForLogic = require(path.join(toolsDir, '..', 'context.cjs'));
+  resetMr({ labels: ['review::not-applicable'], changes_count: '1' });
+  resetPipeline('success', { 'barrier-a': 'success' });
+  notApplicableDiffs = [{ old_path: 'tooling/x', new_path: 'tooling/x' }];
+  const checksLogicDefault = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const diffLegDefault = legByName(JSON.parse(checksLogicDefault.content[0].text), 'not-applicable-diff');
+  assertTrue('checks-logic-default-fails', diffLegDefault.status === 'fail', JSON.stringify(diffLegDefault));
+  assertTrue(
+    'checks-logic-default-names-list-and-source',
+    /tooling\/, core\/, stack\/, bootstrap\.sh; list source: built-in default/.test(diffLegDefault.reason),
+    JSON.stringify(diffLegDefault),
+  );
+  ctxForLogic.getProjectConfig().reviewNotApplicable = { logicPaths: ['src/', 'build.gradle'] };
+  notApplicableDiffs = [{ old_path: 'src/a.js', new_path: 'docs/a.js' }];
+  const checksLogicConfig = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
+  const diffLegConfig = legByName(JSON.parse(checksLogicConfig.content[0].text), 'not-applicable-diff');
+  assertTrue('checks-logic-config-fails', diffLegConfig.status === 'fail', JSON.stringify(diffLegConfig));
+  assertTrue(
+    'checks-logic-config-names-list-and-source',
+    /\(src\/, build\.gradle; list source: config\)/.test(diffLegConfig.reason),
+    JSON.stringify(diffLegConfig),
+  );
+  const gateLogicConfig = await mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
+  assertTrue(
+    'checks-logic-config-agrees-with-mr-merge',
+    gateLogicConfig.isError === true && gateLogicConfig.content[0].text.includes('(src/, build.gradle; list source: config)'),
+    JSON.stringify(gateLogicConfig),
+  );
+  delete ctxForLogic.getProjectConfig().reviewNotApplicable;
+  notApplicableDiffs = [];
 
   server.close();
 

@@ -1,0 +1,2 @@
+sh tests/agent-layer-check.test.sh
+bash tests/agent-layer-packaging.test.sh

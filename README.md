@@ -90,9 +90,11 @@ once, because both halves are read as one document:
 | module lifecycle (only with the `modules` layer) | `.claude/stack/modules/` role files, rules tagged §0-§5 | `.claude/module-lifecycle_overrides.md` | <!-- check-references: allow -->
 | your coordinates | — | `.claude/project_params.md` |
 
-**Precedence is absolute: the project-owned file always wins**, replacing the vendored section of the
-same number **wholesale** — no partial merge. **Sections in an overrides file are numbered by the
-vendored section they replace**, never by their own sequence: an override of §4 is called `## 4.` even <!-- check-references: allow -->
+**Precedence is absolute: the project-owned file always wins.** A plain `## N.` section replaces the
+vendored section of the same number **wholesale** (the default); a section `## N. (amend)` changes only
+the points it opens with `Replaces <name>:` or `Adds:`, every unstated point stays in force, and a
+`Replaces` naming a point absent from the vendored section is a HALT. **Sections in an overrides file are numbered by the
+vendored section they replace or amend**, never by their own sequence: an override of §4 is called `## 4.` even <!-- check-references: allow -->
 if it is the only section in the file. The portable layer references those sections by number, so
 numbering them 1, 2, 3 as they are added makes every such reference lie silently.
 
@@ -177,7 +179,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.15.3   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.16.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 

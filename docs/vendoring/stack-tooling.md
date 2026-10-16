@@ -9,7 +9,6 @@ Exit 0 success; 1 the command found failures (a named file and line, a stale, or
 
 A `PostToolUse` hook on `Edit`, `Write` and `MultiEdit`, wired by bootstrap when the docs layer is selected. Input is the hook's stdin JSON. When the edited file is a `*.md` under a configured `docsPaths` directory (not the lock) or a repo file recorded as an asset in the lock, and the project has `.claude/docs-facts.json`, it runs `docs-facts.cjs impact` from the project root found by walking up from the edited file (the worktree, not the hook's own checkout) and returns a non-empty parcel as `additionalContext`, capped at 20000 characters.
 It is silent on an unparsable payload, another tool, an unrelated file, no config or an empty parcel. A failing or timed-out `impact` (20 s) is reported in the delivered context. It always exits 0 and never denies.
-
 ### VEN-STK-3 — `stack/java/tooling/agent-layers-sync.sh` syncs third-party agent-layer zips into `.claude/stack/<artifactId>/`
 - **kind:** req
 
@@ -106,3 +105,10 @@ The stem is the basename without its last extension, or the whole basename when 
 2. `test` or `TEST`, preceded by the start of the stem or a non-letter and not followed by a lowercase letter (hits `test_foo`, `foo_test`, `foo.test`, `testFoo`, `TEST_DATA`; non-hits `latest`, `contest`, `attestation`, `testing`).
 3. The case-sensitive suffix `IT`, preceded by a lowercase letter or a digit (hits `CorsIT`, `Http2IT`; non-hits `AUDIT`, `LIMIT`, `IT` alone).
 4. The suffix `Spec`, or the suffix `spec` directly preceded by `.`, `_` or `-` (hits `FooSpec`, `foo.spec`, `foo_spec`; non-hit `SpecialPermission`).
+
+### VEN-STK-16 — `docs-facts-impact.cjs` bounds its `impact` child at 20 s, overridable by `DOCS_FACTS_HOOK_TIMEOUT_MS`
+- **kind:** info
+- **depends:** VEN-STK-2
+
+The bound is overridden by a positive integer in `DOCS_FACTS_HOOK_TIMEOUT_MS` (milliseconds; a test seam). Unset, empty, non-numeric, zero or negative keeps 20000, and a value with trailing text uses its leading integer.
+The hook reads it from its own process environment, set by whoever launches the session, never from the edited file or any command string. On a timeout the child is killed and the delivered report names the bound in seconds.

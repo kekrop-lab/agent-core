@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
 /*
  * command-resolve — the shared "what command does this segment actually
  * run" resolver: unwraps `NAME=value` assignment prefixes, `env` (including

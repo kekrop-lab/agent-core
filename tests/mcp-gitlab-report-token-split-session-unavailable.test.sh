@@ -66,7 +66,7 @@
 #
 # Deliberately at the repository ROOT, outside every vendored layer — never
 # added to .claude/instructions.yml, the drift manifest does not grow.
-# Picked up by the shared mcp-gitlab-test CI job via its own
+# Picked up by the shared tests-core CI job via its own
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # touches neither .gitlab-ci.yml nor .claude/project_params.md.
 #

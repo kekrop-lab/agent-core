@@ -19,7 +19,7 @@
 # with MCP_GITLAB_HOST/MCP_GITLAB_ROLE/MCP_GITLAB_PROJECT_ID/
 # MCP_GITLAB_SECRETS_DIR pointed at the stub, per context.cjs's own contract.
 #
-# Picked up by the shared mcp-gitlab-test CI job (#250) via its
+# Picked up by the shared tests-core CI job (#250) via its
 # tests/mcp-gitlab-*.test.sh glob — this Task adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md (this Task's own
 # Oracle text).

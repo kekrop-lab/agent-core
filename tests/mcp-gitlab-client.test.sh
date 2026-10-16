@@ -18,7 +18,7 @@
 # `sh`+`curl`, the same reasoning tests/mine-severity.test.sh's own header
 # gives for its own script) — this file is a thin `sh` wrapper so it is
 # picked up like every other `tests/mcp-gitlab-*.test.sh` file by the shared
-# `mcp-gitlab-test` CI job (#250 wires that job).
+# `tests-core` CI job (#250 wires that job).
 #
 # Eight cases, per #251's own Oracle line plus three rework-round-1 regression
 # cases pinning defects the Reviewer found empirically against this same stub
@@ -30,7 +30,7 @@
 # spirit as `tests/hook-tokenizers.test.sh`'s own `TAMPER_REPO` — built by
 # this file's own `sh` half below, never this repository's own `.git`. This
 # is why `git` moved from "not needed" (the #251 Oracle line above) to a hard
-# precondition of this ONE test file; `.gitlab-ci.yml`'s `mcp-gitlab-test` job
+# precondition of this ONE test file; `.gitlab-ci.yml`'s `tests-core` job
 # and `.claude/project_params.md` §4's own description of it are updated
 # alongside this file (#272):
 #   1. UTF-8 round-trip of a body with Russian text and an em-dash, through

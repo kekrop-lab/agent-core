@@ -12,6 +12,10 @@
 #   PROC-WF-13 (the bug rule: a violated fact or a violated in-code contract serving one)
 #   PROC-WF-14 (the bug verdict also checks the named in-code contract)
 #   VEN-SEAM-19 (the no-history, no-inventory and interface-boundary rules)
+#   VEN-SEAM-24 (the index carries exactly one qa row and every anchor it names exists in docs-facts.md)
+#   PROC-WF-18 (the QA final message: status line plus 1-3 evidence lines, verbatim English)
+#   PROC-WF-19 (the Run and Passed evidence lines)
+#   PROC-WF-20 (the optional Note line, no handoff_signal field)
 # Usage: sh tests/docs-fact-content.test.sh
 # Exit: 0 and a single OK line on a clean run; otherwise every failed case is listed, exit non-zero.
 # ---------------------------------------------------------------------------
@@ -101,6 +105,35 @@ in_section VEN-SEAM-19 "no list of classes, packages, files or suppression sites
 in_section VEN-SEAM-19 "A closed enumeration that is itself the requirement"
 in_section VEN-SEAM-19 "The same statement is never in both places"
 in_section VEN-SEAM-19 "if this type were deleted or renamed, would the statement still be true"
+
+# --- VEN-SEAM-24 ---------------------------------------------------------------------------------
+qa_rows="$(grep -c '^| qa ' "$INDEX" || true)"
+[ "$qa_rows" = "1" ] || fail "VEN-SEAM-24: expected exactly one qa row in $INDEX, found $qa_rows"
+qa_anchors="$(grep '^| qa ' "$INDEX" | grep -o '#[a-z][a-z-]*' | sort -u || true)"
+[ -n "$qa_anchors" ] || fail "VEN-SEAM-24: the qa row names no docs-facts.md anchor"
+for a in $qa_anchors; do
+  grep -qxF -- "<!-- id: ${a#\#} -->" "$FACTS" || fail "VEN-SEAM-24: qa row names $a, absent from $FACTS"
+done
+
+# --- PROC-WF-18..20 (the QA final message shape, in the role text and its assembled core) ---------
+for QA_TEXT in "$REPO_ROOT/core/skills/qa/SKILL.md" "$REPO_ROOT/core/agents/qa.md"; do
+  has PROC-WF-18 "$QA_TEXT" "Final message: status line, then 1-3 evidence lines, nothing else; verbatim English whatever the communication language, evidence lines fixed in shape."
+  has PROC-WF-18 "$QA_TEXT" "\`QA threads opened in MR !<iid>: <N> bugs, <R> backed by committed red tests.\`"
+  has PROC-WF-18 "$QA_TEXT" "\`All tests passed. qa::passed set on MR !<iid>. No bugs found.\`"
+  has PROC-WF-19 "$QA_TEXT" "\`Run: <exact command or test filter run>\`"
+  has PROC-WF-19 "$QA_TEXT" "\`Passed: <N> of <M>\` (M = tests selected; add \`(<F> failed, <S> skipped)\` only for non-zero counts, omitting a zero part)"
+  has PROC-WF-20 "$QA_TEXT" "at most one \`Note: <anomaly seen, e.g. fewer tests than last run, empty suite>\`. No \`handoff_signal\` field carries them."
+  if grep -qF "Chat output is exactly one line" "$QA_TEXT"; then
+    fail "PROC-WF-18: the one-line QA rule is still in $QA_TEXT"
+  fi
+done
+# Step 6 of the assembled core and its head must not still call the message a one-line status.
+for QA_TEXT in "$REPO_ROOT/core/agents/qa.md" "$REPO_ROOT/scripts/agent-heads/qa.md"; do
+  if grep -qF "one-line status" "$QA_TEXT"; then
+    fail "PROC-WF-18: stale 'one-line status' in $QA_TEXT"
+  fi
+  has PROC-WF-18 "$QA_TEXT" "return the final message your contract fixes"
+done
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "FAIL: $FAIL_COUNT case(s) failed:$FAILURES" >&2

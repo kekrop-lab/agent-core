@@ -39,7 +39,7 @@
 # the drift manifest does not grow. Runs against the WORKING TREE copies of
 # tooling/mcp-gitlab/tools/pipeline-list.cjs, tools/work-item-list.cjs and
 # work-items.cjs, never a vendored one. Picked up by the shared
-# mcp-gitlab-test CI job (#250) via its tests/mcp-gitlab-*.test.sh glob —
+# tests-core CI job (#250) via its tests/mcp-gitlab-*.test.sh glob —
 # this Task adds no CI job of its own and edits neither .gitlab-ci.yml nor
 # .claude/project_params.md.
 #

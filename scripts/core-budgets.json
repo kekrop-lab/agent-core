@@ -5,19 +5,19 @@
     "architect": 20048,
     "coder": 8350,
     "devops": 7600,
-    "qa": 8550,
+    "qa": 8685,
     "reviewer": 8600,
     "runner": 4750,
-    "tech-writer": 7850
+    "tech-writer": 8346
   },
   "toolPayloads": {
-    "served": 113830,
-    "coder": 25878,
-    "devops": 25878,
-    "tech-writer": 25878,
-    "reviewer": 25552,
-    "qa": 25552,
-    "runner": 20053
+    "served": 114270,
+    "coder": 25990,
+    "devops": 25990,
+    "tech-writer": 25990,
+    "reviewer": 25664,
+    "qa": 25664,
+    "runner": 20165
   },
   "maxToolDescription": 2048,
   "maxHookText": 1000,

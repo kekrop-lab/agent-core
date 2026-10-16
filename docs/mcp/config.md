@@ -32,7 +32,7 @@ Optional `roles[<role>].email` is the role's commit email; only the doc-first me
 ### MCP-CONF-7 — Every optional config block is optional, and the loader only checks shape for most of them
 - **kind:** info
 
-Optional blocks: `naming` (`extra-branches` array; `pre-release-tag` regex source), `barrier` (`jobs`), `workItems`, `noModules`, `reworkCap`, `testsAdded`, `closeSteps`, `releasePlan`. Absent, `null` or `{}` all mean "declares nothing". The loader is a machine-readable statement of the project's vocabulary, not a second copy of the label or identity rules.
+Optional blocks: `naming` (`extra-branches` array; `pre-release-tag` regex source), `barrier` (`jobs`), `workItems`, `noModules`, `reworkCap`, `testsAdded`, `closeSteps`, `releasePlan`, `reviewNotApplicable` (`logicPaths` array). Absent, `null` or `{}` all mean "declares nothing". The loader is a machine-readable statement of the project's vocabulary, not a second copy of the label or identity rules.
 
 ### MCP-CONF-8 — `barrier.jobs` makes the merge gate check each named CI job individually in the head pipeline
 - **kind:** info
@@ -53,3 +53,18 @@ The item must carry `milestoneId` or the explicit `noMilestone: true`; a `follow
 - **kind:** req
 
 With `"noModules": true`, `label_create` refuses any `module::*` name case-insensitively and makes no network call. `false`, `null` or absent means undeclared, and `module::*` is allowed.
+
+### MCP-CONF-12 — `reviewNotApplicable.logicPaths` lets a project declare which paths hold its executable logic for the review::not-applicable diff leg
+- **kind:** req
+
+The optional config key `reviewNotApplicable.logicPaths` is an array of entries, each either a directory prefix ending in `/` or an exact file path. An entry ending in `/` matches every path under that directory; an entry without a trailing `/` matches only that exact file path. When present, the `review::not-applicable` diff leg of the merge gate refuses an MR whose diff touches any path matching an entry. Matching is case-sensitive and byte-exact, with no path normalization. A renamed file is checked by both its old and its new path. When the key is absent, `null` or the block is `{}`, the built-in list applies unchanged: the prefixes `tooling/`, `core/`, `stack/` and the exact file `bootstrap.sh`.
+
+### MCP-CONF-13 — The config loader refuses an invalid `reviewNotApplicable.logicPaths`, naming the rule
+- **kind:** req
+
+At config load, `reviewNotApplicable.logicPaths` is refused when it is an empty array, when any entry is not a string, or when any entry is an absolute path or contains a `..` segment. Each refusal names the violated rule. A present but invalid value never silently falls back to the built-in list. Entries must be normalized repo-relative POSIX paths, so the loader also refuses an entry with a leading `./` or any `.` or empty segment (such as `a//b`), an entry containing a backslash, and an entry with leading or trailing whitespace.
+
+### MCP-CONF-14 — The review::not-applicable refusal names the path list applied and its source
+- **kind:** req
+
+When the diff leg refuses, its text lists the entries actually applied and states their source: `config` when `reviewNotApplicable.logicPaths` supplied them, `built-in default` otherwise. `mr_merge` and `mr_merge_checks` report the same list and source, as both use the shared evaluator.

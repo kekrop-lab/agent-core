@@ -296,8 +296,12 @@
 'use strict';
 
 const fs = require('fs');
-const path = require('path');
 const { execFileSync } = require('child_process');
+
+const { toNativePath } = require('./native-path.cjs');
+// The one §7 reader this hook family shares (Task #870) — also used by
+// push-credential-guard.cjs's commit-ownership leg.
+const { loadIdentityTable } = require('./identity-table.cjs');
 
 let shellTokenize;
 try {
@@ -320,7 +324,9 @@ try {
 // cause. Same bound and naming idiom as `gitlab-host-discovery.cjs`'s own
 // `GIT_SHOW_TIMEOUT_MS`. A timeout is caught by the existing try/catch below
 // and returns `null`, i.e. it fails open, consistent with this leg's
-// documented FAIL-OPEN POSTURE (header comment, "WIDENING").
+// documented FAIL-OPEN POSTURE (header comment, "WIDENING"). The same bound
+// covers `repoRootOf()`'s `git rev-parse --show-toplevel`; its timeout falls
+// back to the cwd-relative table path (the table-missing fail-open).
 const GIT_CONFIG_TIMEOUT_MS = 5000;
 
 // The four vars this hook cares about — see the header comment, "WHAT IS
@@ -374,111 +380,6 @@ function readStdin() {
     return fs.readFileSync(0, 'utf8');
   } catch {
     return '';
-  }
-}
-
-/**
- * Best-effort `cygpath -w <p>` — see `commit-message-guard.cjs`'s own
- * identically-named helper for the full rationale (MSYS mount table,
- * `/tmp` special mount). Returns `null`, never throws, on any failure.
- */
-function tryCygpathW(p) {
-  try {
-    const out = execFileSync('cygpath', ['-w', p], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
-    const trimmed = out.replace(/\r?\n$/, '');
-    return trimmed === '' ? null : trimmed;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Translates an MSYS-style absolute path to its native form so Node's own
- * `fs` module can read it — a no-op off Windows and for a relative path. See
- * `commit-message-guard.cjs`'s own identically-named helper for the full
- * contract; duplicated here (a small, self-contained path utility, not the
- * identity TABLE this hook's own header says never to duplicate) since
- * neither hook exports helpers for the other to `require()`.
- */
-function toNativePath(p) {
-  if (process.platform !== 'win32') return p;
-  if (!p.startsWith('/')) return p;
-  const viaCygpath = tryCygpathW(p);
-  if (viaCygpath !== null) return viaCygpath;
-  const m = /^\/([A-Za-z])(\/.*)?$/.exec(p);
-  if (!m) return p;
-  return m[1].toUpperCase() + ':' + (m[2] || '/');
-}
-
-/**
- * Parses `.claude/project_params.md` §7 ("Agent identities") into a list of
- * `{username, email}` pairs — see the header comment, "Table shape parsed",
- * for the exact bounded rules. Returns `[]` (never throws) when the §7
- * heading is absent, or when it is present but nothing in it parses as a
- * real identity — the caller treats an empty list as a data-source failure
- * and fails open, exactly like `commit-message-guard.cjs` does for a missing
- * `closing-keywords.cjs`.
- */
-function parseIdentityTable(text) {
-  const headingMatch = /^##\s+7\./m.exec(text);
-  if (!headingMatch) return [];
-  const rest = text.slice(headingMatch.index);
-  const nextHeadingMatch = /\n##\s+\d/.exec(rest.slice(1));
-  const section = nextHeadingMatch ? rest.slice(0, nextHeadingMatch.index + 1) : rest;
-
-  const pairs = [];
-  const seen = new Set();
-
-  const addPair = (username, email) => {
-    if (!username || !email) return;
-    if (/[<>]/.test(username) || /[<>]/.test(email)) return; // unfilled `<...>` placeholder
-    const key = username + '\0' + email;
-    if (seen.has(key)) return;
-    seen.add(key);
-    pairs.push({ username, email });
-  };
-
-  // Pass 1 — pipe-table rows whose THIRD cell carries an `@` (see header
-  // comment, item 1, for why this is the identity-row signal rather than
-  // matching the header text itself).
-  for (const line of section.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('|')) continue;
-    const rawCells = trimmed.split('|');
-    // Drop the empty leading/trailing cells a `|`-bounded row always
-    // produces (`"| a | b |".split("|")` -> `["", " a ", " b ", ""]`).
-    const cells = rawCells.slice(1, rawCells.length - 1).map((c) => c.trim());
-    if (cells.length < 3) continue;
-    const email = cells[2].replace(/`/g, '').trim();
-    if (!email.includes('@')) continue;
-    const username = cells[1].replace(/`/g, '').trim();
-    addPair(username, email);
-  }
-
-  // Pass 2 — inline `` `name` / `email` `` pairs elsewhere in the section
-  // (see header comment, item 2 — this project's own Architect bullet).
-  const inlineRe = /`([^`\s]+)`\s*\/\s*`([^`\s]+@[^`\s]+)`/g;
-  let m;
-  while ((m = inlineRe.exec(section)) !== null) {
-    addPair(m[1], m[2]);
-  }
-
-  return pairs;
-}
-
-/**
- * Reads and parses `.claude/project_params.md` §7 against `cwdInput` (the
- * hook payload's own `cwd`). Returns `[]` — never throws — on any read/parse
- * failure; the caller treats that as a data-source failure and fails open.
- */
-function loadIdentityTable(cwdInput) {
-  try {
-    const nativeCwd = toNativePath(cwdInput);
-    const resolved = path.resolve(nativeCwd, '.claude', 'project_params.md');
-    const text = fs.readFileSync(resolved, 'utf8');
-    return parseIdentityTable(text);
-  } catch {
-    return [];
   }
 }
 

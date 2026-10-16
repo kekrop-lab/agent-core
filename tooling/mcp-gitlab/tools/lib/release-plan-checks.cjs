@@ -30,7 +30,7 @@
 
 const ctxLib = require('../../context.cjs');
 const { restPaginated, GitlabRequestError, GitlabVerificationError } = require('../../gitlab.cjs');
-const { SETTINGS_KEYS, expand, resolvePlan } = require('./release-plan-steps.cjs');
+const { SETTINGS_KEYS, expand, resolvePlan, isStepNotApplicable } = require('./release-plan-steps.cjs');
 
 const LIST_OPTS = { perPage: 20, maxPages: 1, onExhaustion: 'return' };
 
@@ -55,6 +55,26 @@ const semverParts = (tag) => {
 const compareSemver = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 8) : String(sha));
+
+/**
+ * The ONE reader of GET /pipelines/:id/test_report_summary, shared by release_plan's executed-tests step
+ * (via facts.testCount) and pipeline_get's testSummary (MCPT-27). Returns { summary: { total, success,
+ * failed, skipped, error } } or { reason } (a report that is absent, empty or without an integer total.count).
+ * A 404 is "absent"; any other failure throws, and each caller degrades in its own way.
+ * GitLab serves the counts under total.{count,success,failed,skipped,error}; a count it omits reads as 0.
+ */
+async function readTestReportSummary(client, projectId, pipelineId) {
+  const reqPath = ctxLib.projectPath(projectId, `/pipelines/${pipelineId}/test_report_summary`);
+  const res = await ctxLib.probeStatus(() => client.rest({ method: 'GET', path: reqPath }), 404, null);
+  if (!res) return { reason: `pipeline #${pipelineId} has no test report (the host answers 404)` };
+  const total = res.json && typeof res.json === 'object' ? res.json.total : null;
+  const count = total && typeof total === 'object' ? total.count : undefined;
+  if (!Number.isInteger(count) || count < 0) return { reason: `pipeline #${pipelineId}'s test report carries no integer total.count (got ${JSON.stringify(count)})` };
+  // GitLab answers 0, never an error, when no report was uploaded: "no report" and "zero tests" look the same.
+  if (count === 0) return { reason: `pipeline #${pipelineId} reports 0 tests (no JUnit report uploaded, or it expired)` };
+  const n = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+  return { summary: { total: count, success: n(total.success), failed: n(total.failed), skipped: n(total.skipped), error: n(total.error) } };
+}
 
 /**
  * Builds the memoized fact reader for one release_plan call. `vars` = { version, tag, branch, default }.
@@ -148,14 +168,8 @@ function createFacts(client, projectId, vars) {
     // an integer count). A 404 is "absent"; any other failure throws and degrades the step to manual.
     testCount: (pipelineId) =>
       once(`testCount:${pipelineId}`, async () => {
-        const res = await getOrNull(path(`/pipelines/${pipelineId}/test_report_summary`));
-        if (!res) return { reason: `pipeline #${pipelineId} has no test report (the host answers 404)` };
-        const total = res.json && typeof res.json === 'object' ? res.json.total : null;
-        const count = total && typeof total === 'object' ? total.count : undefined;
-        if (!Number.isInteger(count) || count < 0) return { reason: `pipeline #${pipelineId}'s test report carries no integer total.count (got ${JSON.stringify(count)})` };
-        // GitLab answers 0, never an error, when no report was uploaded: "no report" and "zero tests" look the same.
-        if (count === 0) return { reason: `pipeline #${pipelineId} reports 0 tests (no JUnit report uploaded, or it expired)` };
-        return { count };
+        const r = await readTestReportSummary(client, projectId, pipelineId);
+        return r.reason ? { reason: r.reason } : { count: r.summary.total };
       }),
     tagPipelines: () => once('tagPipelines', () => list(path('/pipelines'), { ref: vars.tag, order_by: 'id', sort: 'desc' })),
     jobs: (pipelineId) => once(`jobs:${pipelineId}`, () => restPaginated(client, path(`/pipelines/${pipelineId}/jobs`), undefined, { perPage: 100, maxPages: 5 })),
@@ -409,7 +423,7 @@ async function buildPlan(opts) {
   const rows = [];
   for (const step of steps) {
     const row = { id: step.id, title: expand(step.title, vars), instruction: expand(step.instruction, vars) };
-    if (Object.prototype.hasOwnProperty.call(notApplicable, step.id)) {
+    if (isStepNotApplicable(config, step.id)) {
       rows.push(Object.assign(row, { state: 'not-applicable', evidence: `recorded as not applicable by this project: ${notApplicable[step.id]}` }));
       continue;
     }
@@ -464,4 +478,4 @@ async function buildPlan(opts) {
   return result;
 }
 
-module.exports = { createFacts, evaluateStep, buildPlan, BUILTIN_CHECKS };
+module.exports = { readTestReportSummary, createFacts, evaluateStep, buildPlan, BUILTIN_CHECKS };

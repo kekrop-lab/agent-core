@@ -47,8 +47,8 @@
 # lines above, which this file reads but never writes.
 #
 # Extraction technique, same idiom as this directory's other bootstrap.sh
-# oracles (bootstrap-target-resolution-test, bootstrap-mcp-json-test,
-# sync-instructions-layers-test): pull the REAL text out of the REAL source
+# oracles (tests-core, tests-core,
+# tests-core): pull the REAL text out of the REAL source
 # files by anchor/line-window, never a hand-copied duplicate.
 #
 # Needs only sh + coreutils/busybox-shipped grep/sed/awk/sort/cut/tr/mktemp —

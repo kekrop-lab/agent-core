@@ -17,7 +17,7 @@
 #
 # Deliberately at the repository ROOT, outside every vendored layer — nothing
 # here is added to .claude/instructions.yml. Picked up automatically by the
-# shared mcp-gitlab-test CI job via its tests/mcp-gitlab-*.test.sh glob.
+# shared tests-core CI job via its tests/mcp-gitlab-*.test.sh glob.
 #
 # Self-contained: NO real network call and NO real GitLab token — a small stub
 # HTTP server on loopback. The project config declares reworkCap {review: 2,

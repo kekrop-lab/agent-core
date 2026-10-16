@@ -8,6 +8,11 @@
 #   MCP-PLAN-7 — the validated releasePlan config block
 #   MCP-PLAN-8 — added release steps and their checks
 #   MCP-PLAN-9 — expectedSettings
+# Docs facts checked here (docs/mcp), Task #863:
+#   MCP-STAT-16 — Task-less release-step mode of the Tech-Writer (step text and role texts state it)
+#   MCP-PLAN-14 — local-sweep is the last built-in step, manual, after publish
+#   MCP-PLAN-15 — local-sweep first runs task-cleanup.sh on the release branch
+#   MCP-PLAN-17 — local-sweep can be marked not applicable
 # ---------------------------------------------------------------------------
 # Oracle for tooling/mcp-gitlab/tools/release-plan.cjs and its two libs,
 # tools/lib/release-plan-steps.cjs (the step list + the "releasePlan" config
@@ -26,7 +31,7 @@
 # THIS repository's own declared config (.claude/mcp-gitlab-config.json), so
 # the file is validated and its steps are exercised by the same run.
 #
-# Picked up by the shared mcp-gitlab-test CI job via its
+# Picked up by the shared tests-core CI job via its
 # tests/mcp-gitlab-*.test.sh glob.
 #
 # Cases:
@@ -288,7 +293,7 @@ async function main() {
     'milestone-work-complete', 'findings-read', 'rule-hit-report', 'cut-branch', 'docs-actualized', 'merge-gate-settings',
     'version-file', 'release-verification', 'assemble-cores', 'expensive-tier', 'executed-tests', 'adoption-notes',
     'release-mr-merged', 'revendor-rehearsal', 'local-contract-check', 'milestone-reconciled', 'release-notes',
-    'tag-and-release', 'publish', 'revendor',
+    'tag-and-release', 'publish', 'revendor', 'local-sweep',
   ]);
   assertEq('c1-milestone', stateOf(p1, 'milestone-work-complete'), 'pending');
   assertTrue('c1-milestone-evidence', /#701/.test(stepOf(p1, 'milestone-work-complete').evidence) && !/#702/.test(stepOf(p1, 'milestone-work-complete').evidence), stepOf(p1, 'milestone-work-complete').evidence);
@@ -300,14 +305,14 @@ async function main() {
   assertEq('c1-next-id', p1.next.id, 'milestone-work-complete');
   assertTrue('c1-next-action', p1.nextAction.indexOf('Step 1 "milestone-work-complete":') === 0 && /v2\.11\.0/.test(p1.nextAction), p1.nextAction);
   assertTrue('c1-instruction-only-on-next', p1.steps.every((s) => s.instruction === undefined), 'a step carried its instruction without "explain"');
-  assertEq('c1-summary', p1.summary, { done: 1, pending: 10, manual: 7, 'not-applicable': 2 });
+  assertEq('c1-summary', p1.summary, { done: 1, pending: 10, manual: 8, 'not-applicable': 2 });
   assertTrue('c1-get-only', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent: ' + JSON.stringify(requestLog.filter((r) => r.method !== 'GET')));
 
   // =====================================================================
   // Case 2: milestone clean — manual steps and `confirmed`.
   // =====================================================================
   // Every manual step of this repository's plan, for "confirm everything except the step under test".
-  const MAN = ['findings-read', 'rule-hit-report', 'docs-actualized', 'assemble-cores', 'adoption-notes', 'local-contract-check', 'release-notes'];
+  const MAN = ['findings-read', 'rule-hit-report', 'docs-actualized', 'assemble-cores', 'adoption-notes', 'local-contract-check', 'release-notes', 'local-sweep'];
   const but = (...ids) => MAN.filter((x) => !ids.includes(x));
   world.milestoneItems['187'] = [issue(701, 'closed'), issue(702, 'closed')];
   let p2 = await plan();
@@ -397,6 +402,14 @@ async function main() {
     assertEq('c4-manual-stays-manual-' + id, stateOf(p4b, id), 'manual');
   }
   assertEq('c4-rehearsal-job-from-mr-pipeline', stateOf(p4b, 'revendor-rehearsal'), 'done');
+  // MCP-STAT-16: the release-notes step says the dispatch is Task-less and the chat reply is the result;
+  // the Tech-Writer core and skill state the same mode, so a consumer need not instruct the role against its definition.
+  const notesStep = steps.BUILTIN_STEPS.find((x) => x.id === 'release-notes');
+  assertTrue('c4-notes-step-taskless', /Task-less/.test(notesStep.instruction) && /chat reply is the result/.test(notesStep.instruction), notesStep.instruction);
+  for (const rel of ['core/skills/tech-writer/SKILL.md', 'core/agents/tech-writer.md']) {
+    const txt = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    assertTrue('c4-taskless-mode-in-' + rel, /Task-less mode/.test(txt) && /release-notes/.test(txt) && /final chat message/.test(txt), rel);
+  }
   assertTrue('c4-rehearsal-evidence', /#310/.test(stepOf(p4b, 'revendor-rehearsal').evidence), stepOf(p4b, 'revendor-rehearsal').evidence);
   p4b = await plan({ confirmed: but('local-contract-check') });
   assertEq('c4-next-local-contract', [p4b.next.id, p4b.next.state], ['local-contract-check', 'manual']);
@@ -449,6 +462,15 @@ async function main() {
   p5 = await plan({ confirmed: MAN });
   assertTrue('c5-revendor-open', /open, not merged/.test(stepOf(p5, 'revendor').evidence), stepOf(p5, 'revendor').evidence);
   world.mrs = world.mrs.map((x) => (x.iid === 12 ? mr(12, 'merged', 'chore/agent-core-v2.11.0', 'master', false) : x));
+  // MCP-PLAN-14/15: local-sweep is manual with no host check (never done by itself), is this repository's last
+  // step (its own config moves it after revendor so the revendor worktree is listed too), and its instruction
+  // names the release branch's cleanup call plus the read-only listing.
+  p5 = await plan({ confirmed: but('local-sweep') });
+  assertEq('c5-next-local-sweep', [p5.next.id, p5.next.state], ['local-sweep', 'manual']);
+  assertEq('c5-local-sweep-last', p5.steps[p5.steps.length - 1].id, 'local-sweep');
+  assertEq('c5-local-sweep-after-revendor', p5.steps.slice(-3).map((s) => s.id), ['publish', 'revendor', 'local-sweep']);
+  assertTrue('c5-local-sweep-cleanup-cmd', p5.next.instruction.includes('sh .claude/tooling/task-cleanup.sh chore/release-v2.11.0'), p5.next.instruction);
+  assertTrue('c5-local-sweep-listing', /task-cleanup\.sh --list/.test(p5.next.instruction) && /removes nothing/.test(p5.next.instruction), p5.next.instruction);
   p5 = await plan({ confirmed: MAN });
   assertEq('c5-complete-next', p5.next, null);
   assertTrue('c5-complete-text', /complete/.test(p5.nextAction), p5.nextAction);
@@ -477,9 +499,14 @@ async function main() {
   assertEq('c6-order', p6.steps.map((s) => s.id), [
     'milestone-work-complete', 'findings-read', 'cut-branch', 'smoke', 'docs-actualized', 'merge-gate-settings', 'version-file',
     'release-verification', 'expensive-tier', 'executed-tests', 'adoption-notes', 'release-mr-merged', 'release-notes', 'milestone-reconciled',
-    'sign-off', 'tag-and-release', 'publish', 'announce',
+    'sign-off', 'tag-and-release', 'publish', 'local-sweep', 'announce',
   ]);
   assertEq('c6-publish-na', stateOf(p6, 'publish'), 'not-applicable');
+  // MCP-PLAN-17: local-sweep is marked not applicable like any other step.
+  assertEq('c6-local-sweep-manual-by-default', stateOf(p6, 'local-sweep'), 'manual');
+  const p6na = await plan({ releasePlan: { notApplicable: { 'local-sweep': 'no local worktrees kept' } } });
+  assertEq('c6-local-sweep-na', stateOf(p6na, 'local-sweep'), 'not-applicable');
+  assertTrue('c6-local-sweep-na-reason', /no local worktrees kept/.test(stepOf(p6na, 'local-sweep').evidence), stepOf(p6na, 'local-sweep').evidence);
   assertEq('c6-adoption-na', stateOf(p6, 'adoption-notes'), 'not-applicable');
   assertEq('c6-added-manual', stateOf(p6, 'smoke'), 'manual');
   assertTrue('c6-settings-drift', stateOf(p6, 'merge-gate-settings') === 'pending' && /mergeMethod expected "ff", host answers "merge"/.test(stepOf(p6, 'merge-gate-settings').evidence), stepOf(p6, 'merge-gate-settings').evidence);
@@ -487,6 +514,8 @@ async function main() {
   let p6b = await plan({ releasePlan: {} });
   assertTrue('c6-no-expected-manual-with-live', stateOf(p6b, 'merge-gate-settings') === 'manual' && /"mergeMethod":"merge"/.test(stepOf(p6b, 'merge-gate-settings').evidence), stepOf(p6b, 'merge-gate-settings').evidence);
   assertEq('c6-all-builtin-without-config', p6b.steps.map((s) => s.id), steps.BUILTIN_STEP_IDS);
+  // MCP-PLAN-14: the built-in order ends publish, local-sweep; only a project's own move reorders it.
+  assertEq('c6-builtin-ends-publish-local-sweep', steps.BUILTIN_STEP_IDS.slice(-2), ['publish', 'local-sweep']);
   let threw = null;
   try { await plan({ confirmed: ['no-such-step'] }); } catch (e) { threw = e.message; }
   assertTrue('c6-unknown-confirmed', threw && /^release_plan names unknown step id\(s\) "no-such-step"/.test(threw), String(threw));

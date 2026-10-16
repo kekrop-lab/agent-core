@@ -25,7 +25,7 @@
 # which owns the stub GitLab.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the
-# shared mcp-gitlab-test CI job's tests/mcp-gitlab-*.test.sh glob (no
+# shared tests-core CI job's tests/mcp-gitlab-*.test.sh glob (no
 # .gitlab-ci.yml edit). Needs `node` on PATH. Self-contained: no network, no
 # token; the project's language is a throwaway agent_config file named by
 # MCP_GITLAB_AGENT_CONFIG, never this machine's real .claude/agent_config.md.

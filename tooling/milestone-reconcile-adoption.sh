@@ -170,7 +170,7 @@
 # so there is no "empty bucket, no Node needed" fast path to skip it).
 # Deliberately NEVER `comm`, unlike tooling/milestone-reconcile.sh's own set
 # comparison: this script's own end-to-end CI job
-# (milestone-reconcile-adoption-state-test) runs on agent-core-ci:1, which
+# (tests-core) runs on agent-core-ci:1, which
 # ships bare busybox with no coreutils and no per-job `apk add`
 # (Dockerfile.ci's own header) — the #404 set comparison below uses `awk`
 # instead, the same set-membership technique

@@ -66,7 +66,7 @@
 # explicit per-case overrides so each produces a genuine, non-zero
 # measurement to correct away from or onto.
 #
-# Picked up by the shared mcp-gitlab-test CI job via its
+# Picked up by the shared tests-core CI job via its
 # tests/mcp-gitlab-*.test.sh glob — this file adds no CI job of its own and
 # edits neither .gitlab-ci.yml nor .claude/project_params.md.
 #

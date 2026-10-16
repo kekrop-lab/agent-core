@@ -11,7 +11,7 @@
 # tests/mcp-gitlab-branch-naming-config.test.sh: runs against the WORKING TREE
 # policy.cjs / tools/tag-create.cjs / tools/release-create.cjs, a loopback
 # stub GitLab server (Node stdlib http) and a throwaway PAT file — no real
-# network, no real token. Picked up automatically by the mcp-gitlab-test CI
+# network, no real token. Picked up automatically by the tests-core CI
 # job's tests/mcp-gitlab-*.test.sh glob.
 #
 # Scenarios, each its OWN node subprocess (the project config cache is

@@ -17,7 +17,7 @@
 #
 # NOT self-contained/offline, unlike most of this directory's other table-
 # driven oracles — stated plainly rather than presented as something it is
-# not: `mvn dependency:list`/`dependency:copy`/`install:install-file` are
+# not: `mvn dependency:list`/`dependency:copy` are
 # themselves Maven PLUGINS that must be resolved before they can run, and a
 # throwaway local repository (this file's own $M2REPO, isolated per run so a
 # local developer's real ~/.m2/repository is never touched) starts out
@@ -70,6 +70,23 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 M2REPO="$WORK_DIR/m2repo"
 mkdir -p "$M2REPO"
+# Optional plugin cache (agent-core Task #859). The isolated $M2REPO starts
+# empty every run, so the first real `mvn dependency:list` downloads the
+# dependency/resolver plugin stack from Maven Central (measured: the single
+# slowest call of the run). When AGENT_LAYERS_SYNC_TEST_M2_SEED names a
+# directory, its content is copied into $M2REPO first, and -- only after a
+# fully green run -- the Central-sourced part of $M2REPO is written back to
+# it (CI persists that directory via `cache:`). Unset or empty/absent
+# directory = a COLD run, which must pass identically (it is the default).
+# Staleness cannot make a case pass: the seed holds only immutable released
+# Central artifacts, every fixture (all under com/example) is pruned from the
+# seed on the way in and excluded on the way out and is written fresh each
+# run, and failed-download markers are never saved.
+M2_SEED="${AGENT_LAYERS_SYNC_TEST_M2_SEED:-}"
+if [ -n "$M2_SEED" ] && [ -d "$M2_SEED" ]; then
+  cp -R "$M2_SEED/." "$M2REPO/"
+  rm -rf "$M2REPO/com/example"
+fi
 # settings.xml's own <localRepository> value is read as plain FILE CONTENT by
 # a native mvn/java process, never as a command-line argument -- so, unlike
 # every path this file passes as a CLI argument (Git Bash/MSYS mangles those
@@ -166,20 +183,56 @@ $(printf '%s\n' "$2" | sed 's/^/    | /')"
 # Fixture helpers
 # ---------------------------------------------------------------------------
 
+# m2_install <file> <groupId> <artifactId> <version> <ext> <classifier|""> <genPom yes|no>
+# Writes a throwaway artifact straight into $M2REPO in the exact on-disk
+# layout `maven-install-plugin:install-file` produces (artifact file,
+# optional generated pom, `_remote.repositories` marking each file as
+# locally installed) -- verified byte-for-byte on shape against a real
+# install-file run (agent-core Task #859). Why not call install-file: each
+# call launches a whole Maven JVM (~1.5 s warm, a plugin download on the
+# first), and this file builds ~30 fixtures -- ~45 s of the job's ~150 s was
+# fixture plumbing, not the property under test. Only the FIXTURES are
+# written directly; every call that exercises the subject (the sync script's
+# own `mvn dependency:list`/`dependency:copy`) still runs a REAL Maven.
+m2_install() {
+  local file="$1" g="$2" a="$3" v="$4" ext="$5" cls="$6" genpom="$7" dir base
+  dir="$M2REPO/${g//.//}/$a/$v"
+  base="$a-$v"
+  mkdir -p "$dir"
+  if [ -n "$cls" ]; then
+    cp "$file" "$dir/$base-$cls.$ext"
+    printf '%s\n' "$base-$cls.$ext>=" >> "$dir/_remote.repositories"
+  else
+    cp "$file" "$dir/$base.$ext"
+    printf '%s\n' "$base.$ext>=" >> "$dir/_remote.repositories"
+  fi
+  if [ "$genpom" = yes ]; then
+    cat > "$dir/$base.pom" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<project xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd" xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>$g</groupId>
+  <artifactId>$a</artifactId>
+  <version>$v</version>
+  <description>POM was created from install:install-file</description>
+</project>
+EOF
+    printf '%s\n' "$base.pom>=" >> "$dir/_remote.repositories"
+  fi
+}
+
 # install_lib_jar <groupId> <artifactId> <version>
 # Installs a throwaway, content-free jar+generated-pom for <g:a:v> into
 # $M2REPO — the ordinary (non-agent-layer) artifact a consumer's pom.xml
-# depends on. Needs live Maven Central connectivity for maven-install-plugin
-# itself (see this file's own header).
+# depends on.
 install_lib_jar() {
   local g="$1" a="$2" v="$3" src jarfile
   src="$(mktemp -d)"
   printf 'throwaway jar content for %s:%s:%s\n' "$g" "$a" "$v" > "$src/marker.txt"
   jarfile="$(mktemp -u).jar"
   ( cd "$src" && jar cf "$jarfile" . )
-  mvn -q -B -s "$SETTINGS_XML" org.apache.maven.plugins:maven-install-plugin:install-file \
-    -Dfile="$jarfile" -DgroupId="$g" -DartifactId="$a" -Dversion="$v" \
-    -Dpackaging=jar -DgeneratePom=true
+  m2_install "$jarfile" "$g" "$a" "$v" jar "" yes
   rm -rf "$src" "$jarfile"
 }
 
@@ -203,10 +256,7 @@ install_agent_layer_zip() {
   fi
   zipfile="$(mktemp -u).zip"
   ( cd "$src" && jar cf "$zipfile" . )
-  mvn -q -B -s "$SETTINGS_XML" org.apache.maven.plugins:maven-install-plugin:install-file \
-    -Dfile="$zipfile" -DgroupId="$g" -DartifactId="$a" -Dversion="$v" \
-    -Dpackaging=zip -Dclassifier=agent-layer -DgeneratePom=false -DcreateChecksum=true \
-    -DgroupId="$g" -DartifactId="$a" -Dversion="$v"
+  m2_install "$zipfile" "$g" "$a" "$v" zip agent-layer no
   rm -rf "$src" "$zipfile"
 }
 
@@ -422,9 +472,7 @@ printf '%s\n' "v1 index$V1_TABLE" > "$V1_SRC/index.md"
 printf 'only in v1\n' > "$V1_SRC/v1-only.md"
 V1_ZIP="$WORK_DIR/case3-v1.zip"
 ( cd "$V1_SRC" && jar cf "$V1_ZIP" . )
-mvn -q -B -s "$SETTINGS_XML" org.apache.maven.plugins:maven-install-plugin:install-file \
-  -Dfile="$V1_ZIP" -DgroupId=com.example -DartifactId=stale-lib -Dversion=1.0.0 \
-  -Dpackaging=zip -Dclassifier=agent-layer -DgeneratePom=false
+m2_install "$V1_ZIP" com.example stale-lib 1.0.0 zip agent-layer no
 install_lib_jar com.example stale-lib 1.0.0
 
 V2_SRC="$WORK_DIR/case3-v2-src"
@@ -433,9 +481,7 @@ printf '%s\n' "v2 index$V2_TABLE" > "$V2_SRC/index.md"
 printf 'only in v2\n' > "$V2_SRC/v2-only.md"
 V2_ZIP="$WORK_DIR/case3-v2.zip"
 ( cd "$V2_SRC" && jar cf "$V2_ZIP" . )
-mvn -q -B -s "$SETTINGS_XML" org.apache.maven.plugins:maven-install-plugin:install-file \
-  -Dfile="$V2_ZIP" -DgroupId=com.example -DartifactId=stale-lib -Dversion=2.0.0 \
-  -Dpackaging=zip -Dclassifier=agent-layer -DgeneratePom=false
+m2_install "$V2_ZIP" com.example stale-lib 2.0.0 zip agent-layer no
 install_lib_jar com.example stale-lib 2.0.0
 
 CASE3_DIR="$WORK_DIR/case3-stale-removal"
@@ -1160,6 +1206,11 @@ assert_eq "case26: nothing written under .claude/stack/" "absent" "$([ -d "$CASE
 # Report
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
+  if [ -n "$M2_SEED" ]; then
+    mkdir -p "$M2_SEED"
+    ( cd "$M2REPO" && tar cf - --exclude=./com/example --exclude='*.lastUpdated' \
+        --exclude='resolver-status.properties' . ) | ( cd "$M2_SEED" && tar xf - )
+  fi
   echo "OK: all agent-layers-sync.sh table-driven cases passed (absent/empty-list no-op, version resolved via dependency management never a pom.xml text grep, stale file removed on version bump, missing agent-layer zip is a named hard error while a sibling artifact still syncs, name collision with an agent-core stack/<name> layer refused before any resolution, --check red on drift and green in step and never writes, a REAL multi-module reactor resolves a dependency declared only in a non-last module, conflicting versions across two reactor modules is a named hard error citing both versions and modules, an artifact absent from every <dependency> at all is the named 'not a dependency of the build' hard error, resolution stays correct under a consumer's own .mvn/maven.config carrying -q and under forced -Dstyle.color=always, Maven producing no resolution data at all is its own distinct 'could not resolve dependencies' hard error never collapsed into 'not a dependency', a module with its own <build><directory> overridden to an absolute path OUTSIDE the reactor's own tree still resolves correctly with nothing leaked into that external directory, and every layer validation (agent-core Task #658) now runs against a REAL, ACTUALLY-STAMPED copy of the shared AgentLayerCheck.java -- the same program the producer's own build runs, never a second hand-ported bash re-implementation -- checked before any write in both sync and --check modes: full structural completeness (a role table naming a file the zip does not actually contain is a newly-rejected named hard error) AND the agent-core-min-version marker, satisfied at an equal consumer tag, satisfied and blocked respectively at a numeric-vs-lexical v2.10.0-vs-v2.9.0 pair proving the comparison stays numeric never lexical, a malformed marker missing its leading 'v', a manifest with no parsable '# tag:' line, a marker declared at/after the role table's own header row, a marker declared more than once, a version bump whose new marker the consumer no longer satisfies leaves the previously-synced directory completely untouched, --check itself goes red on a below-minimum tag and stays green once already in sync, ordinary prose merely mentioning the marker's own term is accepted as no marker at all, and a tight differently-spaced role-table header still marks the boundary so a marker declared after it is still rejected)"
   exit 0
 fi

@@ -96,7 +96,7 @@ module.exports = {
     'Legs: MR state/draft; head pipeline status (a manual/blocked pipeline is a fail with rule ' +
     '"pipeline-awaiting-action" naming the blocking jobs); branch currency; declared barrier jobs (reported, ' +
     'never played); approval (review::approved / review::not-applicable, and qa::passed when requireQaPassed), ' +
-    'both under rule "approval"; the review::not-applicable diff check; unresolved-thread count; closing ' +
+    'both under rule "approval"; the review::not-applicable diff check (the project\'s reviewNotApplicable.logicPaths, else the built-in list; a refusal names the list and its source); unresolved-thread count; closing ' +
     'keywords in the MR title/description and every commit in the range. ' +
     'A leg that does not apply (no barrier declared, a re-vendor MR\'s approval leg, requireQaPassed false) is "not-applicable", never "pass", and never blocks. GitLab\'s own ' +
     'mergeability checks come back verbatim in a separate "host" section, independent of "legs".',
@@ -159,7 +159,6 @@ module.exports = {
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
         client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
-        techWriterEmail: docFirstConfig.roles && docFirstConfig.roles['tech-writer'] && docFirstConfig.roles['tech-writer'].email,
       });
       for (const docFirstLeg of docFirstLegs) legs.push(toLegEntry(docFirstLeg.leg, docFirstLeg.result));
 

@@ -10,10 +10,11 @@ The model lives in `stack/modules/`, vendored only when a consumer selects it in
 Files: `coder.md`, `review-closure.md` (Reviewer and QA), `architect.md` and, on demand, `freeze.md`; one imperative line per rule, each tagged `§N` with its old section number.
 Old rule homes: section 0 (scope) in `architect.md`; section 1 (modules map, one change is one module) in `architect.md`, `coder.md`, `review-closure.md`; section 2 (Active and Frozen) in all three; section 3 (entry criteria, fixed freeze order) in `freeze.md`; section 4 (Bucket A and B, decision ledger) in `review-closure.md` and `architect.md`; section 5 (defect fix, re-open, re-freeze) in `architect.md`, `coder.md`, `review-closure.md`, `freeze.md`.
 
-### VEN-MOD-3 — A numbered section of the project-owned override file replaces the rules tagged with that number wholesale
+### VEN-MOD-3 — A numbered section of the project-owned override file replaces or amends the rules tagged with that number
 - **kind:** info
+- **depends:** VEN-SEAM-20, VEN-SEAM-21, VEN-SEAM-22
 
-`.claude/module-lifecycle_overrides.md` is project-owned and wins: a `## N.` section replaces every rule tagged `§N`. Each role file opens by telling its role to read it. Sections are numbered by the rule they replace and never renumbered, so an existing consumer override keeps meaning what it meant and a sequential numbering cannot make references lie silently.
+`.claude/module-lifecycle_overrides.md` is project-owned and wins: a `## N.` section replaces every rule tagged `§N` wholesale, and a `## N. (amend)` section changes only the rules it states, each as `Replaces <name>:` or `Adds:`, while every other rule tagged `§N` stays in force verbatim. The two forms, the naming of an amended rule and the HALT on a missing name are those of VEN-SEAM-20, VEN-SEAM-21 and VEN-SEAM-22. Each role file opens by telling its role to read it. Sections are numbered by the rule they replace and never renumbered, so an existing consumer override keeps meaning what it meant and a sequential numbering cannot make references lie silently.
 The file is not imported into `AGENTS.md`. Its template lives in the layer, and the authoring guidance in `stack/modules/README.md`.
 
 ### VEN-MOD-4 — The overrides file is seeded only when the modules layer is selected

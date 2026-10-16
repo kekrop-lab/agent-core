@@ -6,13 +6,14 @@
 # unreachable).
 # Also covers VEN-PROV-10 (Task #790): a 201 without `id` exits non-zero with a stderr line naming it.
 # Lives at the repo root, outside every vendored layer, so it is never shipped to consumers.
-# CI: job provision-identities-test (bash). Needs node, git, curl, bash. No network:
+# CI: job tests-core-curl (bash). Needs node, git, curl, bash. No network:
 # a local http.createServer stub plays GitLab.
 # Usage: bash tests/provision-identities-missing-user.test.sh
 # Exit:  0 all cases pass (prints one OK line); 1 otherwise.
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/text-match.sh"
 
 set -euo pipefail
 
@@ -84,7 +85,7 @@ REQS="$(cat "$LOG")"
 
 [ "$RC" -eq 0 ] || fail "VEN-PROV-2 exit" "exit code $RC (want 0); output: $OUT"
 for want in "POST /api/v4/users" "POST /api/v4/projects/7/members" "POST /api/v4/users/42/personal_access_tokens"; do
-  printf '%s\n' "$REQS" | grep -Fxq "$want" || fail "VEN-PROV-2 request" "no '$want' request; saw: $REQS"
+  text_has_line "$REQS" "$want" || fail "VEN-PROV-2 request" "no '$want' request; saw: $REQS"
 done
 [ -s "$CONSUMER/.claude/secrets/gitlab/coder.pat" ] || fail "VEN-PROV-2 pat" "PAT file was not written"
 
@@ -99,7 +100,7 @@ ERR="$(GITLAB_ADMIN_TOKEN=stub-admin bash "$TARGET" --project 7 --host "http://1
 RC=$?
 set -e
 [ "$RC" -ne 0 ] || fail "VEN-PROV-10 exit" "exit code 0 on a 201 without id (want non-zero)"
-printf '%s\n' "$ERR" | grep -qi 'missing user id' || fail "VEN-PROV-10 stderr" "no stderr line naming the missing user id; stderr: '$ERR'"
+text_grep_q "$ERR" -i 'missing user id' || fail "VEN-PROV-10 stderr" "no stderr line naming the missing user id; stderr: '$ERR'"
 ! grep -Eq '/users//|/users/$' "$LOG" || fail "VEN-PROV-10 empty id" "continued with an empty user id; saw: $(cat "$LOG")"
 
 # Runs the script against the stub; sets RC, ERR (stderr only) and OUT (stdout only).
@@ -121,7 +122,7 @@ reset_stub
 printf '{"id":9}' > "$WORK_DIR/token_body"
 run_script
 [ "$RC" -ne 0 ] || fail "VEN-PROV-10 token exit" "exit code 0 on a token response without 'token'"
-printf '%s\n' "$ERR" | grep -q "no readable 'token' field" || fail "VEN-PROV-10 token stderr" "no stderr line naming the missing token; stderr: '$ERR'"
+text_has "$ERR" "no readable 'token' field" || fail "VEN-PROV-10 token stderr" "no stderr line naming the missing token; stderr: '$ERR'"
 [ ! -e "$CONSUMER/.claude/secrets/gitlab/coder.pat" ] || fail "VEN-PROV-10 token pat" "PAT file written without a token"
 
 # VEN-PROV-10 + VEN-PROV-3: GET /user answering 200 without `is_admin` (what GitLab sends a non-admin)
@@ -130,7 +131,7 @@ reset_stub
 printf '{"id":1}' > "$WORK_DIR/me_body"
 run_script
 [ "$RC" -eq 0 ] || fail "VEN-PROV-3 non-admin exit" "exit code $RC (want 0, the manual recipe); stderr: '$ERR'"
-printf '%s\n' "$OUT" | grep -q 'not an instance-administrator token' || fail "VEN-PROV-3 non-admin output" "recipe notice missing; stdout: '$OUT'"
+text_has "$OUT" 'not an instance-administrator token' || fail "VEN-PROV-3 non-admin output" "recipe notice missing; stdout: '$OUT'"
 ! grep -Fxq "POST /api/v4/users" "$LOG" || fail "VEN-PROV-3 non-admin request" "created a user without admin rights"
 
 # VEN-PROV-10: an Architect line whose two-line window has no backtick span must reach the stderr
@@ -151,7 +152,7 @@ cat > "$CONSUMER/.claude/project_params.md" <<'PARAMS'
 PARAMS
 run_script
 [ "$RC" -eq 0 ] || fail "VEN-PROV-10 architect exit" "exit code $RC (want 0, warn and skip); stderr: '$ERR'"
-printf '%s\n' "$ERR" | grep -q 'Architect identity will be skipped' || fail "VEN-PROV-10 architect stderr" "no WARNING naming the skipped Architect identity; stderr: '$ERR'"
+text_has "$ERR" 'Architect identity will be skipped' || fail "VEN-PROV-10 architect stderr" "no WARNING naming the skipped Architect identity; stderr: '$ERR'"
 cp "$WORK_DIR/params.bak" "$CONSUMER/.claude/project_params.md"
 reset_stub
 

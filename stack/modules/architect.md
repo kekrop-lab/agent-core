@@ -1,6 +1,6 @@
 # Modules — Architect
 
-Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a section `## N.` there replaces every rule tagged `§N` below, wholesale; an active `§0` "not applicable" switches this file off. The freeze procedure is in `freeze.md#freeze-procedure`. <!-- check-references: allow -->
+Applies to a project with modules. Before using the rules below, read `.claude/module-lifecycle_overrides.md` when it exists: a plain section `## N.` there replaces every rule tagged `§N` below wholesale, and a section `## N. (amend)` changes only the points it opens with `Replaces <name>:` or `Adds:` (every unstated rule stays in force; a `Replaces` naming a rule that does not exist is a HALT); an active `§0` "not applicable" switches this file off. The freeze procedure is in `freeze.md#freeze-procedure`. <!-- check-references: allow -->
 
 <!-- id: module-applicability -->
 * §0 A module is a part of the source tree that is built, tested, reviewed and declared done as a whole, and that other parts consume through a stated contract. The test is the shape of the codebase, never its language.

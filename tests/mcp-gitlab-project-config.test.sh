@@ -82,6 +82,8 @@
 #   MCP-CONF-1 — the project config is loaded and validated once per process
 #   MCP-CONF-2 — an absent project config is fatal at startup
 #   MCP-CONF-3 — an invalid project config is fatal and names the field
+#   MCP-CONF-12 — reviewNotApplicable.logicPaths declares the diff leg's logic paths
+#   MCP-CONF-13 — an invalid reviewNotApplicable.logicPaths is refused, naming the rule
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -424,6 +426,67 @@ CLOSE_BLOCKS_FAILS="$(printf '%s\n' "$CLOSE_BLOCKS_OUT" | grep '^FAIL' || true)"
 CLOSE_BLOCKS_PASSES="$(printf '%s\n' "$CLOSE_BLOCKS_OUT" | grep -c '^PASS' || true)"
 assert_eq "close blocks (reworkCap/testsAdded/closeSteps): no case failed" "" "$CLOSE_BLOCKS_FAILS"
 assert_eq "close blocks (reworkCap/testsAdded/closeSteps): every one of the 26 cases ran" "26" "$CLOSE_BLOCKS_PASSES"
+
+# =====================================================================
+# Scenario 0d — policy.cjs's own validateProjectConfig(), the optional
+# "reviewNotApplicable.logicPaths" list (agent-core Task #864, MCP-CONF-12 /
+# MCP-CONF-13): absent keeps the built-in list; an invalid value is refused
+# naming the rule, never replaced by the default. One case feeds the REAL
+# seed template's own block so the example it ships is proven valid.
+# =====================================================================
+
+LOGIC_PATHS_OUT="$(node -e '
+  const policy = require(process.argv[1]);
+  const fs = require("fs");
+  const base = {
+    schema: "kekrop-mcp-gitlab-config/1",
+    host: "http://example.invalid",
+    projectPath: "group/project",
+    projectId: 42,
+    defaultBranch: "main",
+    labels: { repo: "repo::example" },
+    roles: { coder: { username: "probe-coder", patFile: "pats/coder.pat" } },
+  };
+  const seeded = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).reviewNotApplicable;
+  // [label, extra keys, expected ok, fragment the refusal reason must carry]
+  const cases = [
+    ["logic-absent", {}, true, ""],
+    ["logic-block-null", { reviewNotApplicable: null }, true, ""],
+    ["logic-block-empty", { reviewNotApplicable: {} }, true, ""],
+    ["logic-paths-null", { reviewNotApplicable: { logicPaths: null } }, true, ""],
+    ["logic-valid", { reviewNotApplicable: { logicPaths: ["src/", "build.gradle"] } }, true, ""],
+    ["logic-comment-tolerated", { reviewNotApplicable: { _comment: "x", logicPaths: ["src/"] } }, true, ""],
+    ["logic-seeded-example", { reviewNotApplicable: seeded }, true, ""],
+    ["logic-block-not-object", { reviewNotApplicable: ["src/"] }, false, "reviewNotApplicable"],
+    ["logic-empty-array", { reviewNotApplicable: { logicPaths: [] } }, false, "non-empty array"],
+    ["logic-not-array", { reviewNotApplicable: { logicPaths: "src/" } }, false, "non-empty array"],
+    ["logic-non-string", { reviewNotApplicable: { logicPaths: ["src/", 3] } }, false, "logicPaths[1]"],
+    ["logic-blank", { reviewNotApplicable: { logicPaths: [" "] } }, false, "logicPaths[0]"],
+    ["logic-dotdot", { reviewNotApplicable: { logicPaths: ["../x"] } }, false, ".."],
+    ["logic-dotdot-inner", { reviewNotApplicable: { logicPaths: ["a/../x"] } }, false, ".."],
+    ["logic-absolute", { reviewNotApplicable: { logicPaths: ["/abs"] } }, false, "absolute"],
+    ["logic-leading-dot-slash", { reviewNotApplicable: { logicPaths: ["./src/"] } }, false, "normalized"],
+    ["logic-dot-segment", { reviewNotApplicable: { logicPaths: ["a/./b"] } }, false, "normalized"],
+    ["logic-empty-segment", { reviewNotApplicable: { logicPaths: ["a//b"] } }, false, "normalized"],
+    ["logic-double-trailing-slash", { reviewNotApplicable: { logicPaths: ["src//"] } }, false, "normalized"],
+    ["logic-backslash", { reviewNotApplicable: { logicPaths: ["src\\a.js"] } }, false, "backslash"],
+    ["logic-backslash-dir", { reviewNotApplicable: { logicPaths: ["src\\"] } }, false, "backslash"],
+    ["logic-leading-space", { reviewNotApplicable: { logicPaths: [" src/"] } }, false, "whitespace"],
+    ["logic-trailing-space", { reviewNotApplicable: { logicPaths: ["src/ "] } }, false, "whitespace"],
+    ["logic-bare-dir-is-a-file", { reviewNotApplicable: { logicPaths: ["src"] } }, true, ""],
+    ["logic-absolute-drive", { reviewNotApplicable: { logicPaths: ["C:/abs"] } }, false, "absolute"],
+  ];
+  for (const [label, extra, expectOk, fragment] of cases) {
+    const r = policy.validateProjectConfig(Object.assign({}, base, extra));
+    const good = r.ok === expectOk && (expectOk || String(r.reason).includes(fragment));
+    console.log((good ? "PASS " : "FAIL ") + label + (good ? "" : " ok=" + r.ok + " reason=" + r.reason));
+  }
+' "$POLICY_CJS" "$BLANK_TEMPLATE")"
+
+LOGIC_PATHS_FAILS="$(printf '%s\n' "$LOGIC_PATHS_OUT" | grep '^FAIL' || true)"
+LOGIC_PATHS_PASSES="$(printf '%s\n' "$LOGIC_PATHS_OUT" | grep -c '^PASS' || true)"
+assert_eq "reviewNotApplicable.logicPaths: no case failed" "" "$LOGIC_PATHS_FAILS"
+assert_eq "reviewNotApplicable.logicPaths: every one of the 25 cases ran" "25" "$LOGIC_PATHS_PASSES"
 
 # =====================================================================
 # Scenario 1 — context.cjs's own API, one Node harness, no subprocess

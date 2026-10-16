@@ -126,7 +126,7 @@ const {
   validateDispatchPatch,
   validateEndedNotBeforeStarted,
   applyDispatchPatch,
-  nowIso,
+  stampEnded,
   CLOSE_DELAYED_CAUSES,
 } = require('./lib/report-schema.cjs');
 const { persistReport } = require('./lib/report-persist.cjs');
@@ -235,6 +235,7 @@ module.exports = {
     // from this server's own clock, only when a close was actually
     // requested. Never a caller-supplied value; see this file's own header.
     let endedToApply = null;
+    let clockStepBackMs = null;
     if (patch.close === true) {
       // #337 rework (MR !373 review round 1, thread 3), unchanged in spirit
       // by #349: refuse a request to close a window that is ALREADY closed
@@ -251,7 +252,11 @@ module.exports = {
         );
       }
 
-      endedToApply = nowIso();
+      // #869 (REP-DISP-23): a server clock that reads earlier than "started"
+      // is clamped to a zero-length window plus a marker, never refused.
+      const stamp = stampEnded(dispatches[index].started);
+      endedToApply = stamp.ended;
+      clockStepBackMs = stamp.clockStepBackMs;
 
       // #337, kept as a guard (#349 scope item 2): refuse an "ended" earlier
       // than THIS entry's own "started" — unreachable through the supported
@@ -269,7 +274,7 @@ module.exports = {
     // report-append-dispatch.cjs never spreads the raw caller entry over
     // its own persisted shape.
     const patchedDispatches = dispatches.slice();
-    patchedDispatches[index] = applyDispatchPatch(patchedDispatches[index], patch, endedToApply);
+    patchedDispatches[index] = applyDispatchPatch(patchedDispatches[index], patch, endedToApply, clockStepBackMs);
     report.dispatches = patchedDispatches;
 
     // agent-core Task #602: sweep every all-null dispatches[] entry that has

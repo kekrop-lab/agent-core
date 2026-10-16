@@ -41,7 +41,7 @@
 # would still be running the OLD, pre-change code (`require()`-caching,
 # TOOL-HOOKRT-6) even after this file lands.
 #
-# Picked up by the shared mcp-gitlab-test CI job's own
+# Picked up by the shared tests-core CI job's own
 # `for t in tests/mcp-gitlab-*.test.sh` loop (.gitlab-ci.yml) — this file's
 # own name matches that glob, so it runs on the next MR pipeline with NO
 # `.gitlab-ci.yml` edit and no new entry in

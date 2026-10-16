@@ -21,7 +21,7 @@
 #     override seam, the AGENTS.md template carries no module text, the old files are gone.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the
-# bootstrap-modules-layer-test CI job. Needs bash, git and node on PATH; no network.
+# tests-core CI job. Needs bash, git and node on PATH; no network.
 #
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
@@ -130,6 +130,17 @@ cat > "$TARGET/.claude/module-lifecycle_overrides.md" <<'EOF'
 EOF
 check "core,tooling"
 assert_eq "A3 an active section 0 silences" "" "$OUT"
+
+scenario active0amend
+cat > "$TARGET/.claude/module-lifecycle_overrides.md" <<'EOF'
+# Module Lifecycle Overrides
+
+## 0. (amend) Applicability — override
+
+Replaces **Not applicable**: this project has no modules (a single deployable).
+EOF
+check "core,tooling"
+assert_eq "A3b an active `## 0. (amend)` section silences like a plain section 0" "" "$OUT"
 
 scenario nomod
 old_default_override

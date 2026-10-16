@@ -10,7 +10,7 @@
  * window, three bills). Why this evidence source, and why it is scoped to
  * the role: `tools/lib/label-event-reconcile.cjs`'s own header. The
  * still-open incremental path is unchanged. (2) A CLOSED candidate marked
- * `closeDelayed` (any cause) or `autoClosed` is skipped with a recorded
+ * `closeDelayed` (any cause), `autoClosed` or `finalizeUpperBound` is skipped with a recorded
  * reason (`lateClosed: true` on its `spentTime.windows[]` entry), never
  * billed at its wall-clock span — no measured active duration exists to bill
  * instead. The never-throws doctrine is untouched: both are reported in the
@@ -458,8 +458,8 @@ async function recordSpentTime(client, projectId, taskIid, role, reconcileEvents
         });
         continue;
       }
-      // agent-core Task #674: a window closed LATE (closeDelayed, any cause,
-      // or autoClosed) is never billed at its wall-clock span — skipped
+      // agent-core Task #674: a window closed LATE (closeDelayed, any cause, autoClosed or finalizeUpperBound, REP-TIME-13)
+      // is never billed at its wall-clock span — skipped
       // with a recorded reason, the same mechanism close-time-backfill.cjs
       // uses (`lateCloseReason`, window-usability.cjs). Checked before the
       // reconciliation below: whether or not it was ever billed, this role's

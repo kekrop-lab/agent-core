@@ -17,7 +17,7 @@
 #   tooling/mcp-gitlab/tools/lib/token-split-resolve.cjs  (transcript model compared, correction recorded)
 #
 # Deliberately at the repository ROOT, outside every vendored layer. Picked up
-# automatically by the shared mcp-gitlab-test CI job via its tests/mcp-gitlab-*.test.sh
+# automatically by the shared tests-core CI job via its tests/mcp-gitlab-*.test.sh
 # glob. Self-contained: a stub HTTP server on loopback, no real network, no token; the
 # agent definitions and the local Claude projects tree are scratch fixtures
 # (MCP_GITLAB_AGENTS_DIR, MCP_GITLAB_CLAUDE_PROJECTS_DIR).

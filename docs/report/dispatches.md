@@ -78,11 +78,12 @@ It is absent on a report that predates the field.
 
 ### REP-DISP-12 — autoClosed marks an entry the server closed without an explicit close call
 - **kind:** req
+- **depends:** REP-DISP-24
 
 `autoClosed` is additive, optional, and always `true` when present.
 Without `finalizeUpperBound` the window was still open when the next round opened, and `ended` is a real measurement stamped at that round's start.
 With `finalizeUpperBound: true` the window was still open at finalize and `ended` is `report_finalize`'s clock, an upper bound.
-A consumer must check `finalizeUpperBound` as well before trusting `ended - started`.
+A consumer must check `finalizeUpperBound` as well before trusting `ended - started`, and the clock-step-back marker of REP-DISP-24 (a clamped window, `ended === started`, which can also carry `autoClosed`).
 
 ### REP-DISP-13 — report_finalize closes every still-open window with an upper bound instead of refusing
 - **kind:** req
@@ -159,3 +160,26 @@ The seqs corrected are listed in the result field `modelCorrectedSeqs`.
 A role with no agent definition, or an agent definition with no usable `model:` field (absent, or an alias naming no known family), accepts the declaration as before, and the result field `modelVerification` is `{status: "unverified", reason}`; a verified declaration reports `verified` and an overridden one `overridden` (REP-DISP-19).
 At transcript time, an entry with no readable transcript, no model field in it, or a model id naming no known family is left untouched and its seq is listed in `modelUnverifiedSeqs`; an entry resolved without an `agent_id` (no exact transcript key) is likewise listed there, so a reader can tell "verified" from "never compared".
 Absence of evidence is never a refusal and never a correction.
+
+### REP-DISP-23 — A close whose own clock reads earlier than the entry's started stores a zero-length window instead of refusing
+- **kind:** req
+- **depends:** REP-DISP-3
+
+When the server closes a dispatch window and its own clock reads earlier than the entry's `started`, the close does not refuse: it stores `ended` equal to `started`.
+This applies to every server-side close: the explicit `report_patch_dispatch` with `close: true`, the auto-close at a round boundary, and the `report_finalize` sweep.
+Both stamps come from the server's own clock, so such a reading is a backward step of that clock, never a caller error.
+
+### REP-DISP-24 — A clamped window carries a marker holding the measured step, and is not usable for duration statistics
+- **kind:** req
+- **depends:** REP-DISP-23
+
+An entry closed under REP-DISP-23 carries an additive, optional marker recording the measured step, the number of milliseconds by which the server's clock read earlier than `started`; the marker is absent from every entry closed without a step back.
+The marker is set by the server only and is never caller input.
+A marked window is not usable for duration statistics, like the other guessed bounds, because its zero length is a clamp and not a measurement.
+
+### REP-DISP-25 — Only a window-order violation produced by the server's own clock is clamped; every other violation stays refused
+- **kind:** req
+- **depends:** REP-DISP-23
+
+A window whose order is violated by any cause other than the server's own clock reading earlier than `started` is refused with rule `dispatch-window-order`, as before.
+The clamp of REP-DISP-23 is not a general tolerance of malformed windows.

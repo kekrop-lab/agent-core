@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# tests/ci-run-test-group.test.sh — Task #858: oracle for scripts/ci-run-test-group.sh, the runner
+# that executes a group of tests/*.test.sh files in one CI job. Fixture tests live in a scratch
+# directory; the real runner is driven against them. Cases: all green; one red test is named and
+# does not hide the green one (log + JUnit); a hung test is stopped by the per-test timeout and
+# named while the others still report; a duplicate list entry and an empty glob are list errors;
+# a TERM sent to the runner (a cancelled job) still reports the finished tests and names the
+# running one. No network, no token. Needs bash and `timeout`.
+# Usage: bash tests/ci-run-test-group.test.sh
+# Exit : 0 when every case passed, 1 otherwise.
+# Clean-success signature (last line): OK: ci-run-test-group.sh ...
+
+# Execution-evidence marker (Task #333) - see tests/lib/mark-ran.sh.
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+set -u
+
+RUNNER="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/scripts/ci-run-test-group.sh"
+[ -f "$RUNNER" ] || { echo "ERROR: runner not found at $RUNNER" >&2; exit 1; }
+command -v timeout >/dev/null 2>&1 || { echo "ERROR: timeout(1) is required" >&2; exit 1; }
+
+W="$(mktemp -d)"
+trap 'rm -rf "$W"' EXIT
+FAILS=0
+fail() { FAILS=$((FAILS + 1)); echo "FAIL [$1]: $2"; }
+has() { case "$3" in *"$2"*) ;; *) fail "$1" "missing '$2' in: $(printf '%s' "$3" | tail -n 12)" ;; esac; }
+hasnt() { case "$3" in *"$2"*) fail "$1" "unexpected '$2' in: $(printf '%s' "$3" | tail -n 12)" ;; esac; }
+
+mkdir -p "$W/t"
+printf 'echo green-output\nexit 0\n' > "$W/t/ok.test.sh"
+printf 'echo red-output\nexit 3\n' > "$W/t/bad.test.sh"
+printf 'echo hang-start\nsleep 60\n' > "$W/t/hang.test.sh"
+
+run() { # run <junit> <list> [env...] - runs in $W, stdout+stderr captured in $OUT, status in $RC
+  local junit="$1" list="$2"; shift 2
+  RC=0
+  OUT="$(cd "$W" && env "$@" TEST_GROUP_JUNIT="$junit" bash "$RUNNER" demo "$list" 2>&1)" || RC=$?
+}
+
+# 1 all green
+printf 'sh t/ok.test.sh\n' > "$W/l1"
+run "$W/j1.xml" "$W/l1"
+[ "$RC" -eq 0 ] || fail "green" "rc=$RC"
+has "green" "OK: test group demo - 1 test file(s) passed" "$OUT"
+has "green junit" 'failures="0"' "$(cat "$W/j1.xml")"
+
+# 2 one red test named, green one not hidden
+printf 'sh t/ok.test.sh\nsh t/bad.test.sh\n' > "$W/l2"
+run "$W/j2.xml" "$W/l2"
+[ "$RC" -eq 1 ] || fail "red" "rc=$RC"
+has "red names file" "  FAILED: t/bad.test.sh" "$OUT"
+hasnt "red does not name green" "  FAILED: t/ok.test.sh" "$OUT"
+has "red log" "red-output" "$OUT"
+has "green log kept" "green-output" "$OUT"
+J="$(cat "$W/j2.xml")"
+has "red junit count" 'tests="2" failures="1"' "$J"
+has "red junit case" 'name="t/bad.test.sh"' "$J"
+has "red junit failure" '<failure message="t/bad.test.sh exited 3">' "$J"
+
+# 3 hung test: per-test timeout, others still reported
+printf 'sh t/ok.test.sh\nsh t/hang.test.sh\n' > "$W/l3"
+START=$(date +%s)
+run "$W/j3.xml" "$W/l3" TEST_GROUP_TIMEOUT=2
+ELAPSED=$(( $(date +%s) - START ))
+[ "$RC" -eq 1 ] || fail "hang" "rc=$RC"
+[ "$ELAPSED" -lt 40 ] || fail "hang" "took ${ELAPSED}s, the timeout did not stop the test"
+has "hang names file" "  FAILED: t/hang.test.sh" "$OUT"
+has "hang says timeout" "TIMEOUT: t/hang.test.sh" "$OUT"
+has "hang others report" "green-output" "$OUT"
+has "hang junit" 'name="t/hang.test.sh"' "$(cat "$W/j3.xml")"
+
+# 4 duplicate entry (explicit line + glob) is a list error
+printf 'sh t/ok.test.sh\nsh t/*.test.sh\n' > "$W/l4"
+run "$W/j4.xml" "$W/l4" TEST_GROUP_TIMEOUT=2
+[ "$RC" -eq 1 ] || fail "duplicate" "rc=$RC"
+has "duplicate message" "t/ok.test.sh is listed more than once" "$OUT"
+
+# 5 a glob matching nothing is a failure
+printf 'sh t/none-*.test.sh\nsh t/ok.test.sh\n' > "$W/l5"
+run "$W/j5.xml" "$W/l5"
+[ "$RC" -eq 1 ] || fail "empty glob" "rc=$RC"
+has "empty glob message" "matches no file" "$OUT"
+
+# 6 TERM (cancelled job): finished tests are reported, the running one is named, JUnit exists
+printf 'sh t/ok.test.sh\nsh t/hang.test.sh\n' > "$W/l6"
+cd "$W" || exit 1
+TEST_GROUP_TIMEOUT=60 TEST_GROUP_JUNIT="$W/j6.xml" bash "$RUNNER" demo "$W/l6" > "$W/o6" 2>&1 &
+RPID=$!
+sleep 4
+kill -TERM "$RPID" 2>/dev/null || true
+RC=0; wait "$RPID" || RC=$?
+OUT6="$(cat "$W/o6")"
+[ "$RC" -eq 143 ] || fail "term" "rc=$RC"
+has "term message" "INTERRUPTED" "$OUT6"
+has "term finished test reported" "green-output" "$OUT6"
+has "term names the running test" "  FAILED: t/hang.test.sh" "$OUT6"
+[ -f "$W/j6.xml" ] || fail "term" "no JUnit written on interrupt"
+has "term junit" 'name="t/hang.test.sh"' "$(cat "$W/j6.xml" 2>/dev/null)"
+
+if [ "$FAILS" -eq 0 ]; then
+  echo "OK: ci-run-test-group.sh - a red test is named in log and JUnit without hiding the green one, a hung test is stopped by the per-test timeout and named, a duplicate list entry and an empty glob are list errors, and a TERM (cancelled job) still reports the finished tests and names the running one"
+  exit 0
+fi
+echo "FAILED: $FAILS case(s)"
+exit 1

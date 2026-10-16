@@ -24,7 +24,7 @@
 # records every request: the step must send GETs only. The plan is built with
 # the built-in step list (no project variations) unless a case says so.
 #
-# Picked up by the shared mcp-gitlab-test CI job via its
+# Picked up by the shared tests-core CI job via its
 # tests/mcp-gitlab-*.test.sh glob.
 #
 # Cases:

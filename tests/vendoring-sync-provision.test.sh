@@ -30,7 +30,7 @@
 #   VEN-SYNC-10 (Part D: the bump MR description links each in-range adoption note at its own tag, never the note text)
 #   VEN-SYNC-13 (Part D: the button presser's identity passed inline to apply.sh, no git config written)
 #
-# Lives at the repository ROOT, outside every vendored layer; picked up by the vendoring-facts-test CI job.
+# Lives at the repository ROOT, outside every vendored layer; picked up by the tests-core-coreutils CI job.
 # Needs bash, git, node, awk, sed; no network, no token, no GitLab.
 #   TLS-15 (docs/tooling) - sync-instructions.sh resolves its credential, reports new layers and stops before the push in dry-run
 #

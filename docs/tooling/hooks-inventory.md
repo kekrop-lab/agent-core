@@ -1,8 +1,9 @@
-### TOOL-HOOKS-1 — On Windows a Bash call that walks the MSYS root with find is denied
+### TOOL-HOOKS-1 — On Windows a Bash call that walks the MSYS root with a recursive walker is denied
 - **kind:** req
 
-`bash-host-guard.cjs` (PreToolUse on Bash, `win32` only) denies `find /`, `find /proc` including `/proc/registry*`, and the `cd / && find .` shape: Git-for-Windows maps `/proc/registry*` onto the live registry, so an unscoped walk can run very long and leave an orphaned process.
-Off Windows it exits clean before reading stdin, because `find /` is only expensive there; on an unexpected payload or a tokenizer that fails to load it fails open.
+`bash-host-guard.cjs` (PreToolUse on Bash, `win32` only) denies `find` and the other recursive walkers (`grep -r`/`-R`/`--recursive`, `rg`, `du`, `ls -R`, `tree`) aimed at `/`, `/proc` or `/proc/registry*`, including the `cd / && <walker> .` shape: Git-for-Windows maps `/proc/registry*` onto the live registry, so an unscoped walk can run very long and leave an orphaned process.
+Non-recursive forms (`ls /`, `grep x /etc/hosts`) and walks of a project path stay allowed.
+Off Windows it exits clean before reading stdin, because such a walk is only expensive there; on an unexpected payload or a tokenizer that fails to load it fails open.
 
 ### TOOL-HOOKS-2 — A commit-creating git command is denied unless its identity env vars are a pair recorded in the Agent identities table
 - **kind:** req
@@ -23,7 +24,7 @@ It refuses and names the offending keys and the `git config --unset` remedy, and
 - **kind:** req
 
 `commit-message-guard.cjs` reads the statically known message (`-m`, `-F <file>`, heredoc-fed `-F`, bundled `-am`) and denies a closing keyword next to an item reference (`Closes #N`, `Fixes #N`, ...), a letter of a non-Latin script (decided by Unicode script, so an em dash or a diacritic Latin letter is fine), a PowerShell here-string (`-m @'...'@`) and `-F -` / `--file=-`.
-Every denial is answered the same way: write the English message to a file and run `git commit -F <file>`.
+Every denial is answered the same way: write the English message to a file outside every worktree (in the OS temp directory, e.g. a `mktemp` file), run `git commit -F <file>`, then remove the file after the commit.
 It does not resolve `-C`, `-c`, `--reuse-message`, `--reedit-message`, `--fixup` or an editor-composed message. It is the cheapest of three layers: `mr_merge` and the CI `closing-keyword-guard` job check the same property later.
 
 ### TOOL-HOOKS-5 — A git command that repoints a remote or carries a credential-shaped argument is denied in every session
@@ -115,12 +116,12 @@ A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TO
 ### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
 - **kind:** info
 
-`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation) and `active-role.cjs` (best-effort acting-role resolution used only to make a remedy text more specific) are required by the guards and wired nowhere.
+`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), `active-role.cjs` (best-effort acting-role resolution used only to make a remedy text more specific) and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) are required by the guards and wired nowhere.
 
 ### TOOL-HOOKS-18 — `parked-tasks.cjs` sorts open parked Tasks into three headed buckets and makes only read requests
 - **kind:** req
 
-Each Task at `status::awaiting-answer` goes under `ANSWERED (handoff::answered) — act on these first`; under `ANSWERED, handoff::answered MISSING`, when it lacks that label and its newest non-system comment is from a non-agent author or is a `kekrop-task-park/1` answer; or under `WAITING on the user`. The recovery text for the missing label names the tracker web UI and says never to repeat `park_answer`.
+Each Task at `status::awaiting-answer` goes under `ANSWERED (handoff::answered) — act on these first`; under `ANSWERED, handoff::answered MISSING`, when it lacks that label and its newest non-system comment is from a non-agent author or is a `kekrop-task-park/1` answer (recognized from the JSON object, in the current `<details>` shape and the older bare-fence shape alike, never from the prose); or under `WAITING on the user`. The recovery text for the missing label names the tracker web UI and says never to repeat `park_answer`.
 A system note newer than the question is not a user comment. With only waiting Tasks there is no act-first heading, and with nothing parked the hook prints nothing and exits 0. It sends only GET requests with the PAT header, and a Task already carrying `handoff::answered` triggers no notes request.
 
 ### TOOL-HOOKS-19 — `parked-tasks.cjs` fails open with one line and is silent for a project without an architect server
@@ -128,6 +129,7 @@ A system note newer than the question is not a user comment. With only waiting T
 
 On HTTP 401, a refused connection, a server that hangs past the overall deadline (the output names the deadline, for example `1500 ms`), a missing PAT file or an unreadable agent-identity config, the hook prints exactly one line starting `Parked-Tasks check did not run: ` and exits 0, so the session is never blocked, and the token appears in neither stdout nor stderr.
 A project that declares no `mcp-gitlab-architect` server has no tracker channel to ask: the hook is silent, which is not a failure.
+The overall deadline is 8000 ms by default, overridden by a nonzero number in `PARKED_TASKS_TEST_DEADLINE_MS` (a test seam; unset, empty, non-numeric or zero keeps the default), which the hook reads from its own process environment, set by whoever launches the session, never from a command string.
 
 ### TOOL-HOOKS-20 — `version-check.cjs` warns when the pin is behind the latest tag and caches every successful live lookup
 - **kind:** req
@@ -139,6 +141,7 @@ On a live success with the pinned tag behind, the hook prints `WARN agent-core: 
 
 When `git ls-remote` fails or times out and the cache is for the same source, the warning is served from it marked `(cached, checked <date>)`. A timeout keeps the hook near its lookup budget (about 1 s under a 1000 ms override against a 5 s hang), never the full hang.
 With no cache, a cache that is not valid JSON, or a cache recorded for another source, the hook prints nothing. It exits 0 in every case.
+The live lookup's budget is 5000 ms by default, overridden by a nonzero number in `VERSION_CHECK_TEST_LS_REMOTE_TIMEOUT_MS` (a test seam; unset, empty, non-numeric or zero keeps the default), which the hook reads from its own process environment, set by whoever launches the session, never from a command string. It does not change the background refresh's separate 30000 ms budget.
 
 ### TOOL-HOOKS-22 — `version-check.cjs` refreshes the cache in the background after a failed live lookup and survives a failed cache write
 - **kind:** req
@@ -161,3 +164,18 @@ Whatever the payload or the disk, the hook exits 0 and writes nothing to stderr:
 - **kind:** req
 
 For two `SubagentStop` payloads with the same `agent_id` over a transcript that grew in between, the second journal line carries the delta against the first line's numbers, not the cumulative transcript total, and its `started` equals the first line's `ended`. The earlier line is found by `agent_id`.
+
+### TOOL-HOOKS-26 — Every child process a hook waits on synchronously carries an explicit timeout
+- **kind:** req
+- **depends:** TOOL-HOOKS-27
+
+Every call in `tooling/hooks/*.cjs` that starts a child process and waits for it (`execFileSync`, `execSync`, `spawnSync`, or an awaited asynchronous child) passes a `timeout` in its options, so a hung child (`git` on a lock, a stalled helper) cannot hang the agent's command with it. A timeout is not a new outcome: the hook takes the same direction it takes when that call fails for any other reason (TOOL-HOOKS-27).
+A detached child the hook does not wait on is exempt: the background refresh `spawn(...).unref()` in `version-check.cjs` has no timeout of its own, and the hook never waits for it.
+
+### TOOL-HOOKS-27 — On a child-process timeout or failure a hook takes the direction its call site already documents
+- **kind:** req
+- **depends:** TOOL-HOOKS-21
+
+Each synchronous call sits in a `try`/`catch` (or checks the result status) and a timeout lands in that failure branch. `commit-identity-guard.cjs` (local `user.*` lookup, alias table), `identity-table.cjs` (repository root), `push-credential-guard.cjs` (the `git remote` and `git rev-list` ownership lookups) and `gitlab-host-discovery.cjs` (`git show HEAD:.mcp.json`) yield nothing and the guard allows: no violation, no aliases, no table, no ownership verdict, and a `null` "could not determine".
+`after-command-hints.cjs` (placeholder-worktree probe) yields `null`, so no hint. `version-check.cjs` (`git ls-remote`) serves the same-source cache when there is one (TOOL-HOOKS-21).
+The two `cygpath -w` calls (`tryCygpathW` in `commit-message-guard.cjs` and in `native-path.cjs`) return `null` on a failure, and `toNativePath` then falls back to the single-drive-letter regex (`/c/dev` to `C:/dev`); any other mount, such as `/tmp`, is returned unchanged.

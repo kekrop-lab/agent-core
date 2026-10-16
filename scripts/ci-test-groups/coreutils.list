@@ -1,0 +1,5 @@
+bash tests/bootstrap-mcp-json-empty-table.test.sh
+bash tests/bootstrap-docs-layer.test.sh
+bash tests/vendoring-bootstrap.test.sh
+bash tests/vendoring-sync-provision.test.sh
+bash tests/drift-seeded-project-files.test.sh

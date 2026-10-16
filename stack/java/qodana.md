@@ -29,31 +29,30 @@ alone.
 
 ## Canonical invocation
 
-Mirrors the CI producer job (`ci/qodana.yml`): the same community image family, the same
+Run it with `tooling/qodana-local.sh` (vendored to `.claude/stack/java/tooling/qodana-local.sh`),
+which mirrors the CI producer job (`ci/qodana.yml`): the same community image family, the same
 `--results-dir`/`--cache-dir`/`--save-report` flags, and fully offline — no `QODANA_TOKEN`, hence no
-Qodana Cloud dependency, against a self-hosted GitLab CE the same way the CI job is.
+Qodana Cloud dependency, against a self-hosted GitLab CE the same way the CI job is. It needs bash and
+Docker; Git-Bash on Windows is supported.
 
 ```sh
-MSYS_NO_PATHCONV=1 docker run --rm \
-  -v "$(pwd):/data/project" \
-  -v "$HOME/.cache/qodana/<project-slug>/cache:/data/cache" \
-  -v "$HOME/.cache/qodana/<project-slug>/results:/data/results" \
-  -v "$HOME/.cache/qodana/<project-slug>/jdks:/root/.jdks" \
-  -e CI_PROJECT_DIR=/data/project \
-  jetbrains/qodana-jvm-community:<tag> \
-  --results-dir /data/results \
-  --cache-dir /data/cache \
-  --save-report
+QODANA_IMAGE=<the image pinned in your CI configuration>   .claude/stack/java/tooling/qodana-local.sh [--baseline <path>] [--cache-root <dir>] [--maven-settings <file>]
 ```
 
-Substitute `<project-slug>` with a name unique to the repository being scanned, so two projects' local
-caches never collide on the same machine — all three mount sources sit outside the repository working
-tree, per the defense-in-depth rule above. Once the run finishes, open
-`$HOME/.cache/qodana/<project-slug>/results/report/index.html` in a browser — `--save-report` is what
-makes that file exist at all; without it Qodana writes only the raw SARIF/inspection XML, no browsable
-HTML report.
+`QODANA_IMAGE` is required and has no default: it must be the same value your project has pinned in its
+own CI configuration (see below). The script prefixes the docker call with `MSYS_NO_PATHCONV=1`, keeps
+the cache, results and `/root/.jdks` directories in a per-project directory outside the repository
+working tree (by default under `${XDG_CACHE_HOME:-$HOME/.cache}/qodana/`, named after the project so two
+projects' local caches never collide on the same machine), and ends by printing one verdict line —
+`green`, `red` or `error` — and the path of the browsable report,
+`<cache>/<project>/results/report/index.html` (`--save-report` is what makes that file exist at all;
+without it Qodana writes only the raw SARIF/inspection XML). The exit status is `0` for green, `1` for
+red and `2` for error. The script never edits `qodana.yaml` or a baseline file.
 
-**`-e CI_PROJECT_DIR=/data/project` is not optional.** The CI job this recipe mirrors runs inside
+The sections below explain what the script does and why, for a consumer who has to reason about a
+failure or reproduce the run by hand.
+
+**`-e CI_PROJECT_DIR=/data/project` is not optional** (the script passes it). The CI job the script mirrors runs inside
 GitLab CI, where `CI_PROJECT_DIR` is always set; a local `docker run` has no such variable unless it is
 passed explicitly. A consumer's own `qodana.yaml` can carry a `bootstrap:` step that reads
 `$CI_PROJECT_DIR` — a natural thing to write, since it is the variable the mirrored CI job defines — and
@@ -65,7 +64,7 @@ every type pulled from the unresolved dependency) that look exactly like a genui
 the variable costs one line and is harmless for a consumer whose `qodana.yaml` has no `bootstrap:` step
 at all.
 
-**Persist `/root/.jdks` across runs, the same as the cache and results directories.** The JVM linter
+**Persist `/root/.jdks` across runs, the same as the cache and results directories (the script mounts it).** The JVM linter
 downloads the project's JDK into the container's `/root/.jdks` on first use; without the mount above,
 `--rm` discards that download and every run repeats it. Worse, a warm `--cache-dir` from a previous run
 can carry a stale SDK path that pointed into a container which no longer exists — measured on
@@ -76,7 +75,7 @@ cache remembers valid from one run to the next, closing that trap rather than me
 once it fires.
 
 **Read `invocations[].exitCode` in the report before trusting the finding count — every run, local or
-CI.** It is the one fact that tells a clean run (however many findings) apart from a broken one that
+CI; the script does it for you before it counts `results`.** It is the one fact that tells a clean run (however many findings) apart from a broken one that
 happened to produce zero. The three cases below are scoped to `jetbrains/qodana-jvm-community:2026.2`:
 they were measured directly against that image during a dedicated set of runs, not reasoned about
 (the observation comes from that filing project's own runs — it is
@@ -89,16 +88,18 @@ not a re-measurement performed for this document):
 * anything else — the run itself failed before or during analysis; the finding count (including an empty
   `results` array, per the `/root/.jdks` trap above) is meaningless and must not be read as "clean".
 
-Substitute `<tag>` with **the same value your project has pinned in its own `.gitlab-ci.yml`**
+Set `QODANA_IMAGE` to **the same value your project has pinned in its own `.gitlab-ci.yml`**
 (the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same
 name — `stack/java/README.md#parameterizing-java-qodana`) — since this layer no
-longer pins a default centrally, there is no single tag this document can hardcode without going
-stale the same way the old one did. Community edition only, never `:latest`, same as the CI job. The
+longer pins a default centrally, there is no single tag this document or the script can hardcode
+without going stale the same way the old one did. Community edition only, never `:latest`, same as the CI job. The
 inspection profile and the known-noise triage list are the consumer's own `qodana.yaml` at the
 repository root (`README.md#what-stays-project-specific`) — nothing here or in the CI job hardcodes
 either of them. The baseline is different: it is NOT a `qodana.yaml` key (see "How to defer a finding"
-below) — pass `--baseline <path>` directly to this local invocation the same way `QODANA_BASELINE`
-threads it through the CI job, if you need to reproduce a deferral locally.
+below) — pass `--baseline <path>` (or set `QODANA_BASELINE`) to the script, the same way `QODANA_BASELINE`
+threads it through the CI job, if you need to reproduce a deferral locally. A consumer's private registry
+or mirror settings reach the bootstrap step through `--maven-settings <file>` (`QODANA_MAVEN_SETTINGS`),
+mounted read-only; the file stays the consumer's own and is never vendored.
 
 ## Release-Hardening Loop and the Deferral Mechanism
 
