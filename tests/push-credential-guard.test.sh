@@ -28,11 +28,10 @@
 # parity with the sibling oracles, but this hook never reads it. A
 # throwaway transcript file (`banner_transcript()` below — the fixture
 # recipe originated at Task #356 in the since-removed isolation hook's own
-# test) stands in for the shared
-# transcript this hook's own `./active-role.cjs` scans for "whichever role
-# is currently active" — used ONLY to make this hook's remedy text name a
-# PAT file, never to gate anything (`active-role.cjs`'s own header, "NOW A
-# COSMETIC-ONLY RESOLVER").
+# test) stands in for the shared transcript. This hook no longer reads it
+# for anything (Task #879): the remedy always prints the generic
+# `<role>.pat (or agent.pat)` placeholder, and the fixtures pin that it does
+# so whichever banner the transcript carries.
 #
 # Usage: sh tests/push-credential-guard.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -212,15 +211,29 @@ run_case_deny_contains "distinct-message/recipe-missing/coder" \
 run_case_deny_contains "remedy-shape/recipe-missing/resolve-step-present/coder" \
   "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
   'run `git rev-parse --path-format=absolute --git-common-dir` and take its PARENT directory as `<checkout-root>`'
-run_case_deny_contains "remedy-shape/recipe-missing/coder-known-role" \
+run_case_deny_contains "remedy-shape/recipe-missing/generic-placeholder/coder" \
   "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
-  '<checkout-root>/.claude/secrets/gitlab/coder.pat'
-run_case_deny_contains "remedy-shape/recipe-missing/unresolvable-role" \
+  '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)'
+run_case_deny_contains "remedy-shape/recipe-missing/generic-placeholder/no-banner" \
   "git push origin HEAD:task/1-x" "$EMPTY_TRANSCRIPT" \
   '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)'
+# Task #879 repro: inside a dispatched sub-session the transcript's last
+# assistant banner is the orchestrating Architect's, so a remedy naming a
+# resolved role's file would tell the dispatched role to push with the
+# Architect's PAT (exempt from the commit-ownership leg: a silent push under
+# the Architect's identity). The remedy must stay generic.
+run_case_deny_contains "remedy-generic/architect-banner/placeholder" \
+  "git push origin HEAD:x" "$ARCHITECT_TRANSCRIPT" \
+  '<role>.pat (or agent.pat)'
+run_case_deny_not_contains "remedy-generic/architect-banner/no-architect-pat" \
+  "git push origin HEAD:x" "$ARCHITECT_TRANSCRIPT" \
+  'architect.pat'
+run_case_deny_not_contains "remedy-generic/coder-banner/no-coder-pat" \
+  "git push origin HEAD:x" "$CODER_TRANSCRIPT" \
+  'coder.pat'
 run_case_deny_contains "remedy-shape/recipe-missing/push-step-shape/coder" \
   "git push origin HEAD:task/1-x" "$CODER_TRANSCRIPT" \
-  'then run `git -c credential.helper= -c credential.helper='"'"'!\".claude/tooling/git-credential-agent.sh\" \"<host>[:<port>]\" \"<checkout-root>/.claude/secrets/gitlab/coder.pat\"'"'"' push origin HEAD:task/1-x` with `<checkout-root>` replaced by that literal path.'
+  'then run `git -c credential.helper= -c credential.helper='"'"'!\".claude/tooling/git-credential-agent.sh\" \"<host>[:<port>]\" \"<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)\"'"'"' push origin HEAD:task/1-x` with `<checkout-root>` replaced by that literal path.'
 
 # Whole-message negative pins (Task #449 rework round 2's own discipline,
 # extended at Task #458): the recipe-missing message may never print a
@@ -345,4 +358,4 @@ fi
 # Reword it here and forget to update that declaration and
 # scripts/check-ci-params-drift.cjs goes red on the next run (#471 rework r1's
 # own defect) — run that checker locally after touching this line.
-echo "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy naming the resolved role's own PAT file (or a generic placeholder when unresolvable) and never the worktree-absent literal .claude/secrets/gitlab/ path; denies a heredoc used to AUTHOR a document whose own body merely quotes a bare push (the documented Task #471 false positive, never a bug to route around); and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command, and carries in its deny message the plain-literal path rule, the placeholder-branch route (only for a push naming no explicit refspec) and the heredoc-authoring rule (only for a refused push inside a heredoc body)"
+echo "OK: push-credential-guard.cjs denies a git push (direct, &&/;-chained, sh -c-wrapped, env-wrapped, and here-doc-body-fed alike) missing either half of the credential-helper recipe or carrying the two halves out of order, for every resolved role including the Architect and an unresolvable one alike, with a ready-to-paste remedy that always prints the generic <role>.pat (or agent.pat) placeholder (never a resolved role's own file, so never architect.pat) and never the worktree-absent literal .claude/secrets/gitlab/ path; denies a heredoc used to AUTHOR a document whose own body merely quotes a bare push (the documented Task #471 false positive, never a bug to route around); and allows the full recipe regardless of which PAT file it names (the PAT-ownership leg was removed at Task #455 — see the hook's own header), an ordinary git push wrapped in --dry-run, and any non-push/non-git command, and carries in its deny message the plain-literal path rule, the placeholder-branch route (only for a push naming no explicit refspec) and the heredoc-authoring rule (only for a refused push inside a heredoc body)"

@@ -69,15 +69,13 @@
  * shared `agent.pat`). It is gone because it CANNOT be implemented
  * correctly under this harness, not because the property it wanted
  * stopped mattering. The MEASURED mechanism, not just the conclusion:
- * role resolution for that leg reused `./active-role.cjs`, which finds
- * the acting role by scanning `input.transcript_path` for the last
- * `[Claude Log | <Role>]` banner inside a transcript entry of type
- * `assistant` (its own `assistantText()` reads `type === 'assistant'`
- * entries only). A DISPATCHED sub-session's own banner never lands in
+ * role resolution for that leg scanned `input.transcript_path`
+ * for the last `[Claude Log | <Role>]` banner inside a transcript entry of
+ * type `assistant` (only `type === 'assistant'` entries were read). A DISPATCHED sub-session's own banner never lands in
  * the transcript as an `assistant` entry while that sub-session is
  * actually running — the harness only ever quotes it afterward, inside a
  * `user`-type completion-summary entry, once the dispatch has already
- * finished. So `active-role.cjs` does not FAIL inside a dispatched
+ * finished. So that scan does not FAIL inside a dispatched
  * sub-session — it SUCCEEDS, confidently, and returns the ORCHESTRATING
  * ARCHITECT's own banner (the last one an `assistant` entry actually
  * carries at that point), never the dispatched role's own. The removed
@@ -95,6 +93,17 @@
  * role-ownership leg to this hook without first finding a transcript
  * signal that actually reflects a dispatched sub-session's own identity
  * WHILE it is running, not only after it has finished.
+ *
+ * THIS HOOK DOES NOT RESOLVE THE ACTING ROLE AT ALL, NOT EVEN FOR THE
+ * REMEDY TEXT (Task #879). It once did, to name the acting role's PAT file
+ * in the remedy; that was NOT cosmetic. Inside a dispatched sub-session the
+ * resolution always yields the orchestrating Architect, so a denied Coder
+ * was told to push with `architect.pat` — a file the commit-ownership leg
+ * below exempts, so following the advice would pass every guard and push
+ * silently under the Architect's identity (the #448 defect, produced by
+ * this guard's own advice) while the same message said "never another
+ * role's file". The remedy therefore always prints the generic
+ * `<role>.pat (or agent.pat)` placeholder and the resolver module is gone.
  *
  * THE COMMIT-OWNERSHIP LEG (Task #870, TOOL-CRED-14..18) IS NOT THAT LEG
  * COMING BACK. It never asks "who is acting"; it keys on the COMMITS' identity:
@@ -141,11 +150,9 @@
  * `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a template for the
  * caller to fill in with the PARENT directory step (1) just printed, never
  * a value this hook resolves for them (it has no shell of its own to run
- * step (1) in). `<role>.pat` is the resolved role's own basename when the
- * role is known (a generic `<role>.pat (or agent.pat)` placeholder
- * otherwise, since role resolution here is best-effort and used ONLY to
- * make the remedy text more specific, never to enforce anything — see
- * "REMOVED, DELIBERATELY" above). The trailing `push` arguments are reused
+ * step (1) in). `<role>.pat (or agent.pat)` is always the generic
+ * placeholder, never a resolved role's file (see "THIS HOOK DOES NOT
+ * RESOLVE THE ACTING ROLE" above). The trailing `push` arguments are reused
  * VERBATIM from the actual invocation being denied (so the remedy targets
  * the same remote/refspec the blocked command already named), and the
  * helper script path uses the portable, vendored form every role's own
@@ -155,19 +162,13 @@
  * host, left as the documented `<host>[:<port>]` placeholder (resolving it
  * would mean an extra `git remote`/`git config` shell-out on every single
  * `git push` this hook inspects, for a value Task #449's own scope line
- * never asked this hook to fill in — only "the acting role's own PAT path
- * substituted, when known").
+ * never asked this hook to fill in).
  *
  * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
  * substitution bodies, here-doc bodies), `./command-resolve.cjs`
- * (env/wrapper/`sh -c`/`eval`/subshell resolution) and `./active-role.cjs`
- * (the "which role is active" resolver, originally extracted from the
- * since-removed isolation hook at this same Task rather than re-derived — see
- * that module's own header) — used HERE only to make the ready-to-paste
- * remedy name the acting role's own PAT file when resolvable, never to
- * gate anything (see "REMOVED, DELIBERATELY" above). `require()`d the
+ * (env/wrapper/`sh -c`/`eval`/subshell resolution). `require()`d the
  * same defensive way as every sibling in this family: inside a try/catch
- * that fails open if any of the three is missing or throws at load time.
+ * that fails open if either is missing or throws at load time.
  *
  * Segment/recursion shape — modeled directly on `git-bans-guard.cjs`'s own
  * `checkSegment()`/`evaluateCommandString()` pair (same task: "recognize a
@@ -241,13 +242,6 @@ try {
   commandResolve = require('./command-resolve.cjs');
 } catch {
   commandResolve = null;
-}
-
-let activeRoleLib;
-try {
-  activeRoleLib = require('./active-role.cjs');
-} catch {
-  activeRoleLib = null;
 }
 
 // The ownership leg's two helpers (Task #870): the shared §7 reader
@@ -331,20 +325,6 @@ const RESET_VALUE = 'credential.helper=';
 const HELPER_ENTRY_RE = /^credential\.helper=!/;
 
 /**
- * `<role>.pat`'s own basename — `core/agents/*.md`'s own hardcoded mapping
- * (`.claude/project_params.md` §7 confirms the same set): every role
- * lowercases its own banner token except `TechWriter`, which hyphenates to
- * `tech-writer.pat` (`core/agents/tech-writer.md`'s own hardcoded name).
- * This table is PORTABLE, not project-specific — identical across every
- * consumer of this vendored `tooling` layer, the same way `KNOWN_ROLES` in
- * `active-role.cjs` already is.
- */
-function rolePatBasename(role) {
-  if (role === 'TechWriter') return 'tech-writer.pat';
-  return role.toLowerCase() + '.pat';
-}
-
-/**
  * Resolves `gitArgs` (the tokens AFTER the resolved command word `git`
  * itself) into `{ cValues, subIdx }`: `cValues` is every `-c`'s own VALUE
  * token, in left-to-right order, found among git's own GLOBAL options
@@ -392,7 +372,7 @@ function collectGlobalDashC(gitArgs) {
  * exactly the shape the worktree-isolation sandbox refuses (see header
  * comment).
  */
-function readyToPasteCommand(role, pushArgs) {
+function readyToPasteCommand(pushArgs) {
   // `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a TEMPLATE for the
   // caller to fill in with the PARENT directory `resolveCmd` below prints,
   // never a value this hook resolves itself (it has no shell of its own to
@@ -400,9 +380,9 @@ function readyToPasteCommand(role, pushArgs) {
   // used to combine the two steps into one). Emitted with the placeholder
   // literal on purpose: seeing `.claude/secrets/gitlab/` here is expected
   // and correct now, unlike before Task #458 (see header comment).
-  const patFile = role
-    ? '<checkout-root>/.claude/secrets/gitlab/' + rolePatBasename(role)
-    : '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)';
+  // Always the generic placeholder (Task #879): no signal names the acting
+  // role reliably, and a wrong concrete file name is a security defect.
+  const patFile = '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)';
   const pushTail = pushArgs.length > 0 ? pushArgs.join(' ') : 'origin <branch>';
   const pushCmd =
     'git -c credential.helper= -c credential.helper=\'!".claude/tooling/git-credential-agent.sh" ' +
@@ -452,8 +432,7 @@ const HEREDOC_NOTE =
   '(`: > path/to/file.md`), then fill it with `Edit`.';
 
 function missingRecipeMessage(problem, ctx, pushArgs) {
-  const role = ctx.role;
-  const { resolveCmd, pushCmd } = readyToPasteCommand(role, pushArgs);
+  const { resolveCmd, pushCmd } = readyToPasteCommand(pushArgs);
   return tag('missing-recipe',
     '**Blocked: `git push` with no explicit credential configuration** (Issue #448 — a dispatched ' +
     "role's bare push falls through to the ambient credential manager and lands under a DIFFERENT " +
@@ -774,19 +753,12 @@ function main() {
   // default for this hook family; see header comment, "Fails OPEN".
   if (!shellTokenize || !commandResolve) return allow();
 
-  // Role resolution is best-effort and used ONLY to make the ready-to-paste
-  // remedy name the acting role's own PAT file (header comment, "REMOVED,
-  // DELIBERATELY") — never to gate anything. `role` is simply `null` here
-  // when the library failed to load or the banner is absent, and the
-  // remedy falls back to a generic `<role>.pat` placeholder in that case.
-  const role = activeRoleLib ? activeRoleLib.resolveActiveRole(input.transcript_path) : null;
-
   let verdict;
   try {
     // `cdPresent`: a `cd`/`pushd` anywhere makes the repository a push
     // targets unknowable from the hook's own cwd (the ownership leg fails open).
     const cdPresent = /(^|[\s;&|(`])(cd|pushd)(\s|$)/.test(command);
-    verdict = evaluateCommandString(command, 0, { role, inHeredoc: false, cwd: input.cwd, cdPresent });
+    verdict = evaluateCommandString(command, 0, { inHeredoc: false, cwd: input.cwd, cdPresent });
   } catch {
     return allow();
   }

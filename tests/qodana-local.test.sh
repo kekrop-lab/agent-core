@@ -23,12 +23,21 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
 #
+# Task #883 adds a third half: the scanned directory is a disposable copy of the
+# working tree (git ls-files --cached --others --exclude-standard, working-tree
+# content, tracked-but-deleted skipped), never the live project; the live tree
+# is byte-identical (git status --ignored) and the copy is gone after green,
+# non-zero and interrupted runs; the cache slug is keyed on the real project
+# directory; a non-git directory is refused with exit 2.
+#
 # Docs facts (docs/vendoring) checked here:
 #   VEN-QOD-4 - qodana-local.sh runs the Qodana gate locally with the same qodana scan invocation as the CI job
 #   VEN-QOD-5 - qodana-local.sh requires QODANA_IMAGE and has no default image
-#   VEN-QOD-6 - qodana-local.sh keeps cache, results and JDK directories outside the working tree and prints the verdict and the report path
+#   VEN-QOD-6 - qodana-local.sh keeps results and JDK directories outside the working tree and prints the verdict and the report path
 #   VEN-QOD-7 - qodana-local.sh reads SARIF invocations[].exitCode before it trusts a finding count
 #   VEN-QOD-8 - qodana-local.sh never edits qodana.yaml or a baseline file
+#   VEN-QOD-9 - When docker run leaves no SARIF report, qodana-local.sh reads the stopped container's state from Docker and prints one diagnosis
+#   VEN-QOD-10 - The diagnosis of qodana-local.sh names the memory ceiling, an external kill, or an undetermined cause, each with its own next step
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -157,6 +166,20 @@ cat >"$BIN/docker" <<'EOF'
 #!/bin/sh
 # Fake docker: records the argument line (one per line) and the MSYS variable,
 # drops $FAKE_SARIF into the host side of the /data/results mount when given.
+# `inspect` answers $FAKE_INSPECT (fails when unset), `rm` is recorded in
+# $FAKE_CALLS; neither touches $FAKE_LOG, which holds the `run` line only.
+case "${1:-}" in
+  inspect)
+    echo "inspect $*" >>"$FAKE_CALLS"
+    [ -n "${FAKE_INSPECT:-}" ] || exit 1
+    echo "$FAKE_INSPECT"
+    exit 0
+    ;;
+  rm)
+    echo "rm $*" >>"$FAKE_CALLS"
+    exit 0
+    ;;
+esac
 {
   printf 'MSYS_NO_PATHCONV=%s\n' "${MSYS_NO_PATHCONV:-}"
   for a in "$@"; do printf 'ARG=%s\n' "$a"; done
@@ -175,6 +198,7 @@ if [ -n "${FAKE_SARIF:-}" ] && [ -n "${RESULTS_HOST:-}" ]; then
   mkdir -p "$RESULTS_HOST/report"
   echo "<html></html>" >"$RESULTS_HOST/report/index.html"
 fi
+[ -z "${FAKE_RUN_SLEEP:-}" ] || sleep "$FAKE_RUN_SLEEP"
 exit "${FAKE_DOCKER_EXIT:-0}"
 EOF
 chmod +x "$BIN/docker"
@@ -185,14 +209,30 @@ mkdir -p "$PROJECT/baselines" "$PROJECT/src"
 printf 'version: "1.0"\nlinter: jetbrains/qodana-jvm-community:2026.2\n' >"$PROJECT/qodana.yaml"
 printf '{"runs":[]}\n' >"$PROJECT/baselines/base.sarif.json"
 echo "class A {}" >"$PROJECT/src/A.java"
+# The script analyses a copy built with git ls-files, so the project is a git
+# working tree (staged only: no commit, no identity needed).
+git init --quiet "$PROJECT"
+git -C "$PROJECT" -c core.autocrlf=false add -A
 
-snapshot() { (cd "$PROJECT" && find . | LC_ALL=C sort && find . -type f | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(cksum <"$f")"; done); }
+snapshot() { (cd "$PROJECT" && find . -path ./.git -prune -o -print | LC_ALL=C sort && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(cksum <"$f")"; done); }
 BEFORE="$(snapshot)"
 
 run_full() { # [env assignments are exported by the caller] [script args...] -> R_OUT, R_RC, FAKE_LOG
   R_RC=0
   rm -f "$WORK_DIR/docker.log"
-  R_OUT="$(cd "$PROJECT" && PATH="$BIN:$PATH" FAKE_LOG="$WORK_DIR/docker.log" QODANA_LOCAL_CACHE_ROOT="$CACHE" bash "$SUBJECT" "$@" 2>&1)" || R_RC=$?
+  : >"$WORK_DIR/docker.calls"
+  R_OUT="$(cd "$PROJECT" && PATH="$BIN:$PATH" FAKE_LOG="$WORK_DIR/docker.log" FAKE_CALLS="$WORK_DIR/docker.calls" QODANA_LOCAL_CACHE_ROOT="$CACHE" bash "$SUBJECT" "$@" 2>&1)" || R_RC=$?
+}
+
+# The recorded docker argument line. When the stub was never reached the log is
+# missing: print the script's own output instead, so the failure is diagnosable
+# (it used to abort the whole test on a bare "cat: can't open").
+read_log() {
+  if [ -f "$WORK_DIR/docker.log" ]; then
+    cat "$WORK_DIR/docker.log"
+  else
+    printf 'MISSING docker.log (stub docker never ran); script output (exit %s): %s\n' "${R_RC:-?}" "${R_OUT:-}"
+  fi
 }
 
 # QODANA_IMAGE required: unset and empty both fail before any docker call.
@@ -211,10 +251,15 @@ FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run_full
 assert_eq "green run: exit" 0 "$R_RC"
 assert_contains "green run: verdict" "$R_OUT" "green"
 assert_contains "green run: report path printed" "$R_OUT" "report/index.html"
-LOG="$(cat "$WORK_DIR/docker.log")"
+LOG="$(read_log)"
 assert_contains "green run: MSYS_NO_PATHCONV" "$LOG" "MSYS_NO_PATHCONV=1"
-assert_contains "green run: run --rm" "$LOG" "ARG=run
-ARG=--rm"
+assert_contains "green run: run under a name" "$LOG" "ARG=run
+ARG=--name
+ARG=qodana-local-"
+assert_not_contains "green run: no --rm" "$LOG" "ARG=--rm"
+assert_contains "green run: container removed" "$(cat "$WORK_DIR/docker.calls")" "rm -f qodana-local-"
+assert_not_contains "green run: no diagnosis when a SARIF exists" "$R_OUT" "diagnosis"
+assert_not_contains "green run: no inspect when a SARIF exists" "$(cat "$WORK_DIR/docker.calls")" "inspect"
 assert_contains "green run: image" "$LOG" "ARG=example/qodana-jvm-community:test"
 assert_contains "green run: CI_PROJECT_DIR" "$LOG" "ARG=CI_PROJECT_DIR=/data/project"
 assert_contains "green run: scan args as the CI job" "$LOG" "ARG=--results-dir
@@ -234,14 +279,14 @@ assert_eq "green run: working tree untouched (no stray dir, qodana.yaml and sour
 FAKE_SARIF="$SARIF_DIR/findings.sarif.json" QODANA_BASELINE="baselines/base.sarif.json" run_full
 assert_eq "red run: exit" 1 "$R_RC"
 assert_contains "red run: verdict" "$R_OUT" "red"
-LOG="$(cat "$WORK_DIR/docker.log")"
+LOG="$(read_log)"
 assert_contains "red run: baseline threaded" "$LOG" "ARG=--baseline
 ARG=/data/project/baselines/base.sarif.json"
 assert_eq "red run: baseline and qodana.yaml never written" "$BEFORE" "$(snapshot)"
 
 # Empty baseline variable omits the flag entirely.
 FAKE_SARIF="$SARIF_DIR/clean.sarif.json" QODANA_BASELINE="" run_full
-assert_not_contains "empty baseline: flag omitted" "$(cat "$WORK_DIR/docker.log")" "--baseline"
+assert_not_contains "empty baseline: flag omitted" "$(read_log)" "--baseline"
 
 # A failed analysis with an empty results array is an error, never green.
 FAKE_SARIF="$SARIF_DIR/crashed.sarif.json" FAKE_DOCKER_EXIT=1 run_full
@@ -256,6 +301,73 @@ assert_eq "stale SARIF: exit" 2 "$R_RC"
 assert_contains "stale SARIF: verdict" "$R_OUT" "error"
 assert_not_contains "stale SARIF: not green" "$R_OUT" "green"
 
+# VEN-QOD-9 / VEN-QOD-10: no SARIF -> one diagnosis from what docker inspect
+# reports, exit 2 in every case, the container removed (and never run --rm).
+diag_case() { # name inspect-answer docker-exit
+  FAKE_SARIF="" FAKE_INSPECT="$2" FAKE_DOCKER_EXIT="$3" run_full
+  D_CALLS="$(cat "$WORK_DIR/docker.calls")"
+  D_LINES="$(printf '%s\n' "$R_OUT" | grep -c 'diagnosis:' || true)"
+  assert_eq "$1: exit" 2 "$R_RC"
+  assert_eq "$1: exactly one diagnosis line" 1 "$D_LINES"
+  assert_contains "$1: container removed" "$D_CALLS" "rm -f qodana-local-"
+  assert_not_contains "$1: not run with --rm" "$(read_log)" "ARG=--rm"
+  assert_contains "$1: inspected before removal" "$D_CALLS" "inspect"
+  D_LINE="$(printf '%s\n' "$R_OUT" | grep 'diagnosis:' || true)"
+}
+MEM="raise the Docker/VM memory limit"
+FREE="free host memory and retry"
+
+diag_case "OOM kill" "true 137" 137
+assert_contains "OOM kill: cause" "$D_LINE" "container OOM-killed"
+assert_contains "OOM kill: next step" "$D_LINE" "Next step: $MEM"
+assert_contains "OOM kill: retrying will not help" "$D_LINE" "retrying unchanged will fail again"
+assert_not_contains "OOM kill: not the external-kill step" "$D_LINE" "$FREE"
+
+# External kill: only the docker run client itself signalled (143) while the
+# container shows no OOM kill and a status not above 128.
+diag_case "external kill" "false 0" 143
+assert_contains "external kill: cause" "$D_LINE" "external kill"
+assert_contains "external kill: next step" "$D_LINE" "Next step: $FREE"
+assert_not_contains "external kill: not the memory-ceiling step" "$D_LINE" "$MEM"
+
+# A container status above 128 with no OOM kill does not show who sent the
+# signal: undetermined, never an external kill.
+diag_case "container signalled, no OOM" "false 137" 137
+assert_contains "container signalled: cause" "$D_LINE" "cause could not be determined"
+assert_not_contains "container signalled: not an external kill" "$D_LINE" "external kill"
+assert_contains "container signalled: raw statuses" "$D_LINE" "false 137"
+assert_contains "container signalled: both steps" "$D_LINE" "$MEM"
+assert_contains "container signalled: both steps (2)" "$D_LINE" "$FREE"
+
+diag_case "undetermined (inspect unavailable)" "" 125
+assert_contains "undetermined: cause" "$D_LINE" "cause could not be determined"
+assert_contains "undetermined: raw status" "$D_LINE" "docker run status 125"
+assert_contains "undetermined: both steps" "$D_LINE" "$MEM"
+assert_contains "undetermined: both steps (2)" "$D_LINE" "$FREE"
+diag_case "undetermined (plain failure)" "false 1" 1
+assert_contains "plain failure: cause" "$D_LINE" "cause could not be determined"
+assert_contains "plain failure: both steps" "$D_LINE" "$MEM"
+assert_contains "plain failure: both steps (2)" "$D_LINE" "$FREE"
+diag_case "undetermined (garbled state)" "maybe soon" 1
+assert_contains "garbled: cause" "$D_LINE" "cause could not be determined"
+assert_not_contains "garbled: no OOM claim" "$D_LINE" "OOM-killed"
+
+# Every exit path removes the container: SIGTERM while docker run is still
+# going must still record the rm (the INT/TERM traps feed the EXIT trap).
+# The stub sleeps 2s as a foreground child, so bash runs its trap when it ends.
+: >"$WORK_DIR/docker.calls"
+rm -f "$WORK_DIR/docker.log"
+(cd "$PROJECT" && exec env PATH="$BIN:$PATH" FAKE_LOG="$WORK_DIR/docker.log" FAKE_CALLS="$WORK_DIR/docker.calls" FAKE_RUN_SLEEP=2 QODANA_LOCAL_CACHE_ROOT="$CACHE" bash "$SUBJECT" >/dev/null 2>&1) &
+SIG_PID=$!
+SIG_WAIT=0
+while [ ! -s "$WORK_DIR/docker.log" ] && [ "$SIG_WAIT" -lt 100 ]; do sleep 0.1; SIG_WAIT=$((SIG_WAIT + 1)); done
+kill -TERM "$SIG_PID" 2>/dev/null || true
+SIG_RC=0
+wait "$SIG_PID" || SIG_RC=$?
+sleep 3 # let the orphaned stub sleep end: nothing may outlive the test
+assert_eq "SIGTERM: exit 143" 143 "$SIG_RC"
+assert_contains "SIGTERM: container removed" "$(cat "$WORK_DIR/docker.calls")" "rm -f qodana-local-"
+
 # A cache root inside the working tree is refused before docker.
 QODANA_LOCAL_CACHE_ROOT="" run_full --cache-root "$PROJECT/.qodana-cache"
 assert_eq "cache inside project: exit" 2 "$R_RC"
@@ -269,11 +381,274 @@ assert_eq "baseline outside project: exit" 2 "$R_RC"
 # Maven settings file is mounted read-only when given.
 echo "<settings/>" >"$WORK_DIR/settings.xml"
 FAKE_SARIF="$SARIF_DIR/clean.sarif.json" QODANA_MAVEN_SETTINGS="$WORK_DIR/settings.xml" run_full
-assert_contains "maven settings: mounted read-only" "$(cat "$WORK_DIR/docker.log")" ":/root/.m2/settings.xml:ro"
+assert_contains "maven settings: mounted read-only" "$(read_log)" ":/root/.m2/settings.xml:ro"
+
+
+# --- disposable copy (Task #883) ---------------------------------------------
+# A second stub docker: records the project mount, lists the files it sees
+# inside it, shows an edited file, writes a marker into it, and (on request)
+# kills its parent script to simulate an interrupt.
+BIN2="$WORK_DIR/bin2"
+mkdir -p "$BIN2"
+cat >"$BIN2/docker" <<'EOF'
+#!/bin/sh
+# Only `run` is simulated; inspect (no answer) and rm (container cleanup) are no-ops.
+case "$1" in
+  run) ;;
+  inspect) exit 1 ;;
+  *) exit 0 ;;
+esac
+for a in "$@"; do
+  case "$a" in
+    *:/data/project) PROJ_HOST="${a%:/data/project}" ;;
+    *:/data/cache) CACHE_HOST="${a%:/data/cache}" ;;
+    *:/data/results) RESULTS_HOST="${a%:/data/results}" ;;
+  esac
+done
+printf '%s\n' "$PROJ_HOST" >"$FAKE_LOG.mount"
+printf '%s\n' "$CACHE_HOST" >"$FAKE_LOG.cache"
+(cd "$PROJ_HOST" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort) >"$FAKE_LOG.files"
+cat "$PROJ_HOST/tracked.txt" >"$FAKE_LOG.content"
+echo written >"$PROJ_HOST/marker.txt"
+if [ -n "${FAKE_SARIF:-}" ]; then
+  cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+  mkdir -p "$RESULTS_HOST/report"
+  echo "<html></html>" >"$RESULTS_HOST/report/index.html"
+fi
+[ -z "${FAKE_KILL_PARENT:-}" ] || { kill -TERM "$PPID"; sleep 1; }
+exit "${FAKE_DOCKER_EXIT:-0}"
+EOF
+chmod +x "$BIN2/docker"
+
+# A project path with a space, an ignored build tree, a tracked file with an
+# uncommitted edit, a tracked file deleted in the tree, untracked files.
+P2="$WORK_DIR/my project"
+CACHE2="$WORK_DIR/cache-root2"
+mkdir -p "$P2/module-a/target" "$P2/.idea" "$P2/sp ace"
+git init --quiet "$P2"
+printf 'target/\n.idea/workspace.xml\n' >"$P2/.gitignore"
+echo committed >"$P2/tracked.txt"
+echo gone >"$P2/tracked-gone.txt"
+echo "<c/>" >"$P2/.idea/encodings.xml"
+git -C "$P2" -c core.autocrlf=false add -A
+echo "edited-not-committed" >"$P2/tracked.txt"
+rm "$P2/tracked-gone.txt"
+echo new >"$P2/untracked.txt"
+echo new >"$P2/sp ace/file name.txt"
+echo cls >"$P2/module-a/target/x.class"
+echo ws >"$P2/.idea/workspace.xml"
+P2="$(cd "$P2" && pwd)"
+
+status2() { git -C "$P2" status --porcelain --ignored; }
+BEFORE2="$(status2)"
+
+run2() { # env assignments from the caller; sets R_OUT, R_RC
+  R_RC=0
+  rm -f "$WORK_DIR/d2.log" "$WORK_DIR"/d2.log.*
+  R_OUT="$(cd "$P2" && PATH="$BIN2:$PATH" FAKE_LOG="$WORK_DIR/d2.log" QODANA_LOCAL_CACHE_ROOT="$CACHE2" bash "$SUBJECT" "$@" 2>&1)" || R_RC=$?
+}
+
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run2
+assert_eq "copy: green exit" 0 "$R_RC"
+MOUNT="$(cat "$WORK_DIR/d2.log.mount")"
+SLUG1="$(dirname "$(dirname "$(cat "$WORK_DIR/d2.log.cache")")")" # per-project work dir: <cache root>/<slug>
+FILES="$(cat "$WORK_DIR/d2.log.files")"
+[ "$MOUNT" != "$P2" ] || fail "copy: mounted dir is not the live project" "mounted the live project $P2"
+assert_eq "copy: stub saw the edited content" "edited-not-committed" "$(cat "$WORK_DIR/d2.log.content")"
+assert_contains "copy: untracked file present" "$FILES" "./untracked.txt"
+assert_contains "copy: untracked file with spaces present" "$FILES" "./sp ace/file name.txt"
+assert_contains "copy: tracked file present" "$FILES" "./.idea/encodings.xml"
+assert_not_contains "copy: ignored target/ absent" "$FILES" "target"
+assert_not_contains "copy: ignored .idea file absent" "$FILES" "workspace.xml"
+assert_not_contains "copy: tracked-but-deleted file skipped" "$FILES" "tracked-gone"
+assert_eq "copy: live tree byte-identical (git status --ignored)" "$BEFORE2" "$(status2)"
+[ ! -e "$P2/marker.txt" ] || fail "copy: marker not written into the live tree" "marker.txt exists in $P2"
+[ ! -e "$MOUNT" ] || fail "copy: removed after a green run" "$MOUNT still exists"
+
+# Failed analysis (docker exits non-zero, no SARIF): the copy is still removed.
+FAKE_DOCKER_EXIT=3 run2
+assert_eq "copy: docker failure exit" 2 "$R_RC"
+MOUNT="$(cat "$WORK_DIR/d2.log.mount")"
+[ ! -e "$MOUNT" ] || fail "copy: removed after a non-zero docker exit" "$MOUNT still exists"
+assert_eq "copy: live tree untouched after a failed run" "$BEFORE2" "$(status2)"
+
+# Interrupt: the stub sends SIGTERM to the script mid-run.
+FAKE_KILL_PARENT=1 run2
+MOUNT="$(cat "$WORK_DIR/d2.log.mount")"
+[ ! -e "$MOUNT" ] || fail "copy: removed after an interrupt" "$MOUNT still exists"
+assert_eq "copy: live tree untouched after an interrupt" "$BEFORE2" "$(status2)"
+
+# The cache slug is keyed on the real project directory: same on every run.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run2
+assert_eq "copy: same project slug on a second run" "$SLUG1" "$(dirname "$(dirname "$(cat "$WORK_DIR/d2.log.cache")")")"
+case "$SLUG1" in
+  "$CACHE2"/"my project"-*) ;;
+  *) fail "copy: cache slug derives from the real project name" "$SLUG1" ;;
+esac
+
+# A baseline that git ignores is not in the copy: refused, not silently lost.
+# (VEN-QOD-4 states this refusal.)
+mkdir -p "$P2/ignored-dir"
+printf 'ignored-dir/\n' >>"$P2/.gitignore"
+echo '{"runs":[]}' >"$P2/ignored-dir/base.sarif.json"
+QODANA_BASELINE="ignored-dir/base.sarif.json" run2
+assert_eq "copy: ignored baseline exit" 2 "$R_RC"
+assert_contains "copy: ignored baseline message" "$R_OUT" "not in the analysed copy"
+
+# The start-up sweep removes a run directory older than a day (a SIGKILLed
+# run's leftover) and keeps a fresh one (a concurrent run's live copy).
+W2="$SLUG1"
+mkdir -p "$W2/run.OLDOLD/copy" "$W2/run.NEWNEW/copy"
+touch -t 200001010000 "$W2/run.OLDOLD"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run2
+assert_eq "sweep: run succeeded" 0 "$R_RC"
+[ ! -e "$W2/run.OLDOLD" ] || fail "sweep: a run directory older than a day is removed" "$W2/run.OLDOLD still exists"
+[ -d "$W2/run.NEWNEW" ] || fail "sweep: a fresh run directory is kept" "$W2/run.NEWNEW was removed"
+rm -rf "$W2/run.NEWNEW"
+
+# --- fresh cache per run (Task #884) --------------------------------------------
+# A third stub docker records the host side of the /data/cache and /root/.jdks
+# mounts, how many entries the cache directory holds when the container starts,
+# and plants a file in it, so a reused cache shows up as a non-empty directory.
+BIN4="$WORK_DIR/bin4"
+mkdir -p "$BIN4"
+cat >"$BIN4/docker" <<'EOF2'
+#!/bin/sh
+case "$1" in
+  run) ;;
+  inspect) exit 1 ;;
+  *) exit 0 ;;
+esac
+for a in "$@"; do
+  case "$a" in
+    *:/data/cache) CACHE_HOST="${a%:/data/cache}" ;;
+    *:/data/results) RESULTS_HOST="${a%:/data/results}" ;;
+    *:/root/.jdks) JDKS_HOST="${a%:/root/.jdks}" ;;
+  esac
+done
+printf '%s\n' "$CACHE_HOST" >>"$FAKE_LOG.cache"
+printf '%s\n' "$JDKS_HOST" >>"$FAKE_LOG.jdks"
+# Entries present at start (0 for a fresh directory), dotfiles included.
+printf '%s\n' "$(ls -A "$CACHE_HOST" | wc -l | tr -d ' ')" >>"$FAKE_LOG.entries"
+echo stale >"$CACHE_HOST/model-from-this-run"
+if [ -n "${FAKE_SARIF:-}" ]; then
+  cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+  mkdir -p "$RESULTS_HOST/report"
+  echo "<html></html>" >"$RESULTS_HOST/report/index.html"
+fi
+exit "${FAKE_DOCKER_EXIT:-0}"
+EOF2
+chmod +x "$BIN4/docker"
+
+run4() { # env assignments from the caller; appends one line to each d4.log.* file
+  R_RC=0
+  R_OUT="$(cd "$P2" && PATH="$BIN4:$PATH" FAKE_LOG="$WORK_DIR/d4.log" QODANA_LOCAL_CACHE_ROOT="$WORK_DIR/cache-root4" bash "$SUBJECT" "$@" 2>&1)" || R_RC=$?
+}
+rm -f "$WORK_DIR"/d4.log.*
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run4
+assert_eq "fresh cache: first run exit (green)" 0 "$R_RC"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run4
+assert_eq "fresh cache: second run exit (green)" 0 "$R_RC"
+FAKE_DOCKER_EXIT=3 run4
+assert_eq "fresh cache: third run exit (docker failure)" 2 "$R_RC"
+C1="$(sed -n 1p "$WORK_DIR/d4.log.cache")"
+C2="$(sed -n 2p "$WORK_DIR/d4.log.cache")"
+C3="$(sed -n 3p "$WORK_DIR/d4.log.cache")"
+if [ -z "$C1" ] || [ -z "$C2" ] || [ -z "$C3" ]; then
+  fail "fresh cache: three runs recorded a cache mount" "$(cat "$WORK_DIR/d4.log.cache")"
+elif [ "$C1" = "$C2" ] || [ "$C2" = "$C3" ] || [ "$C1" = "$C3" ]; then
+  fail "fresh cache: a different cache directory per run" "$C1 / $C2 / $C3"
+fi
+assert_eq "fresh cache: every cache directory empty at start" "0
+0
+0" "$(cat "$WORK_DIR/d4.log.entries")"
+for c in "$C1" "$C2" "$C3"; do
+  [ ! -e "$c" ] || fail "fresh cache: removed after the run (green and non-zero docker exit)" "$c still exists"
+done
+case "$C1" in
+  "$WORK_DIR/cache-root4"/*) ;;
+  *) fail "fresh cache: under the cache root, outside the working tree" "$C1" ;;
+esac
+assert_eq "fresh cache: one JDK directory across runs" 1 "$(sort -u "$WORK_DIR/d4.log.jdks" | wc -l | tr -d ' ')"
+JDK1="$(sed -n 1p "$WORK_DIR/d4.log.jdks")"
+[ -d "$JDK1" ] || fail "fresh cache: JDK directory persists" "$JDK1 is gone"
+[ ! -e "$(dirname "$JDK1")/cache" ] || fail "fresh cache: no persistent cache directory created" "$(dirname "$JDK1")/cache exists"
+
+# A failing git ls-files or archiving tar must stop the run (exit 2, no docker
+# call), never leave Qodana scanning an empty or partial copy.
+REAL_GIT="$(command -v git)"
+REAL_TAR="$(command -v tar)"
+BIN3="$WORK_DIR/bin3"
+mkdir -p "$BIN3"
+cp "$BIN2/docker" "$BIN3/docker"
+cat >"$BIN3/git" <<EOF
+#!/bin/sh
+case "\$*" in *ls-files*) exit 1 ;; esac
+exec "$REAL_GIT" "\$@"
+EOF
+cat >"$BIN3/tar" <<EOF
+#!/bin/sh
+case "\$*" in *" -cf "*) exit 1 ;; esac
+exec "$REAL_TAR" "\$@"
+EOF
+chmod +x "$BIN3/git" "$BIN3/tar"
+for stage in git tar; do
+  # The stub dir holds both stubs; keep only the stage under test.
+  mkdir -p "$WORK_DIR/bin-$stage"
+  cp "$BIN2/docker" "$WORK_DIR/bin-$stage/docker"
+  cp "$BIN3/$stage" "$WORK_DIR/bin-$stage/$stage"
+  rm -f "$WORK_DIR/d2.log.mount"
+  R_RC=0
+  R_OUT="$(cd "$P2" && PATH="$WORK_DIR/bin-$stage:$PATH" FAKE_LOG="$WORK_DIR/d2.log" QODANA_LOCAL_CACHE_ROOT="$CACHE2" bash "$SUBJECT" 2>&1)" || R_RC=$?
+  assert_eq "failing $stage stage: exit" 2 "$R_RC"
+  assert_contains "failing $stage stage: message" "$R_OUT" "disposable copy"
+  assert_not_contains "failing $stage stage: never a verdict" "$R_OUT" "green"
+  [ ! -e "$WORK_DIR/d2.log.mount" ] || fail "failing $stage stage: docker not called" "docker was invoked"
+done
+
+# Nothing per-run is left in the work directory after any of the runs above
+# (no run directory, copy, archive or list file).
+LEFT="$(find "$CACHE2" -name 'run.*' -o -name 'copy*' -o -name 'all.list' | LC_ALL=C sort)"
+assert_eq "per-run files all removed from the work directory" "" "$LEFT"
+
+# Two runs overlapping in time use distinct copy directories.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run2
+M1="$(cat "$WORK_DIR/d2.log.mount")"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run2
+M2="$(cat "$WORK_DIR/d2.log.mount")"
+[ "$M1" != "$M2" ] || fail "copy: a unique directory per run" "both runs used $M1"
+
+# A file name with a newline cannot go through the newline-separated tar list
+# (BusyBox tar has no --null): refused with exit 2, not mis-copied.
+NL="$WORK_DIR/nl-project"
+mkdir -p "$NL"
+git init --quiet "$NL"
+printf 'x\n' >"$NL/$(printf 'a\nb.txt')" 2>/dev/null || true
+# Windows file systems cannot hold such a name; both CI images (Linux) can, and
+# there the case is asserted.
+if [ "$(git -C "$NL" ls-files --others -z | tr '\0' '\n' | wc -l)" -gt 1 ]; then
+  rm -f "$WORK_DIR/d2.log.mount"
+  R_RC=0
+  R_OUT="$(PATH="$BIN2:$PATH" FAKE_LOG="$WORK_DIR/d2.log" QODANA_LOCAL_CACHE_ROOT="$CACHE2" bash "$SUBJECT" --project-dir "$NL" 2>&1)" || R_RC=$?
+  assert_eq "newline in a file name: exit" 2 "$R_RC"
+  assert_contains "newline in a file name: message" "$R_OUT" "newline"
+  [ ! -e "$WORK_DIR/d2.log.mount" ] || fail "newline in a file name: docker not called" "docker was invoked"
+fi
+
+# A directory that is not a git working tree is refused before docker.
+NOGIT="$WORK_DIR/not-git"
+mkdir -p "$NOGIT"
+echo x >"$NOGIT/a.txt"
+rm -f "$WORK_DIR/d2.log.mount"
+R_RC=0
+R_OUT="$(PATH="$BIN2:$PATH" FAKE_LOG="$WORK_DIR/d2.log" QODANA_LOCAL_CACHE_ROOT="$CACHE2" bash "$SUBJECT" --project-dir "$NOGIT" 2>&1)" || R_RC=$?
+assert_eq "non-git dir: exit" 2 "$R_RC"
+assert_contains "non-git dir: message" "$R_OUT" "not a git working tree"
+[ ! -e "$WORK_DIR/d2.log.mount" ] || fail "non-git dir: docker not called" "docker was invoked"
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "FAILED: $FAIL_COUNT case(s)" >&2
   exit 1
 fi
-echo "OK: qodana-local.sh reads SARIF invocations[].exitCode before trusting the count (clean green, findings red, exitCode 255 red, other exitCode / missing / invocation-less / truncated report error), mirrors the CI qodana scan invocation with --baseline only when set, requires QODANA_IMAGE, keeps cache outside the project, and never writes qodana.yaml or the baseline"
+echo "OK: qodana-local.sh reads SARIF invocations[].exitCode before trusting the count (clean green, findings red, exitCode 255 red, other exitCode / missing / invocation-less / truncated report error), mirrors the CI qodana scan invocation with --baseline only when set, requires QODANA_IMAGE, keeps cache outside the project, and never writes qodana.yaml or the baseline; analyses a disposable copy (edits and untracked files in, ignored and deleted files out), leaves the live tree byte-identical and removes the copy after green, failed and interrupted runs; mounts a new empty cache directory per run and removes it after green and failed runs, with one persistent JDK directory"

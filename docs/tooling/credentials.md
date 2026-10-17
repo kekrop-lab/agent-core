@@ -56,7 +56,7 @@ The guard fails open if a library module cannot load and fails closed when its r
 - **kind:** req
 
 The deny message tells the caller to run the standalone `git rev-parse --path-format=absolute --git-common-dir` first and read its output directly (never capture it into a variable).
-It then prints the push command with `<checkout-root>/.claude/secrets/gitlab/<role>.pat` as a template for the caller to fill with that output's parent directory; `<role>.pat` is the resolved role's basename when known, a generic placeholder otherwise.
+It then prints the push command with `<checkout-root>/.claude/secrets/gitlab/<role>.pat` as a template for the caller to fill with that output's parent directory; the printed file name is always the generic `<role>.pat (or agent.pat)` placeholder, never a resolved role's file.
 The trailing `push` arguments are reused verbatim from the denied invocation, and the helper path is the vendored `.claude/tooling/git-credential-agent.sh`; the remote host stays a `<host>[:<port>]` placeholder.
 
 ### TOOL-CRED-9 — A document that quotes a git push recipe inside a Bash heredoc trips the push guard, so documents are authored with the Edit tool

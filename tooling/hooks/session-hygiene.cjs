@@ -36,7 +36,7 @@ const SKILL_TO_ROLE = {
 // `<Role>`-style placeholders from the docs never match ([A-Za-z] excludes `<`).
 const BANNER_RE = /\[Claude Log \| ([A-Za-z]+)\]/g;
 
-// Only the 7 real role names count as an active-role banner. This rejects placeholder
+// Only the 7 real role names count as an active role banner. This rejects placeholder
 // tokens that appear in prose when a session *discusses* the mechanism — e.g. the literal
 // `[Claude Log | X]` from the docs/task text — which would otherwise be a false-positive
 // active role and wrongly block the invocation.

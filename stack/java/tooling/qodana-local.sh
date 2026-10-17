@@ -4,8 +4,28 @@
 # `qodana scan` invocation as the vendored `java-qodana` CI job
 # (stack/java/ci/qodana.yml), instead of a hand-copied `docker run` recipe.
 #
-# Requires: bash, docker on PATH (the Qodana image is run in a container),
-# and coreutils + grep + awk + sed. No jq/python/node: the SARIF report is
+# The analysed tree is a DISPOSABLE COPY of the working tree, never the live
+# directory: the files `git ls-files --cached --others --exclude-standard` lists
+# (tracked plus untracked non-ignored), with their current working-tree
+# content, so uncommitted edits are analysed while ignored build output
+# (target/, ignored .idea files) is not, exactly as in a fresh CI checkout. The
+# container mounts only that copy, so the linter cannot write into the live
+# tree; the copy is removed on every exit path (success, finding, error,
+# interrupt). The project must therefore be a git working tree (else exit 2).
+#
+# Every run mounts a NEW, EMPTY cache directory as /data/cache, inside the
+# per-run directory (outside the working tree), and removes it with the copy on
+# every exit path. A cache is never reused and no option keeps one: a warm cache
+# can carry an IDE project model naming modules that no longer exist, which
+# inflates the module count in the report. The price is a slower run. The
+# results directory is overwritten each run, and the JDK directory
+# ($WORK/jdks, mounted as /root/.jdks) persists: it holds downloaded JDKs, not a
+# project model, so it changes no verdict. A $WORK/cache directory left by an
+# earlier version of this script is no longer used or written; it may be deleted
+# (the script does not delete it).
+#
+# Requires: bash, git, tar, docker on PATH (the Qodana image is run in a
+# container), and coreutils + grep + awk + sed. No jq/python/node: the SARIF report is
 # read with a small tokenizer so a Java-stack consumer needs nothing extra.
 # Works under Git Bash on Windows (see MSYS_NO_PATHCONV below).
 #
@@ -20,11 +40,15 @@
 #   --baseline <path>         QODANA_BASELINE   optional; threaded to
 #                             `qodana scan --baseline` exactly like the CI job,
 #                             omitted entirely when empty. A relative path is
-#                             resolved against the project directory.
-#   --project-dir <dir>       QODANA_PROJECT_DIR  default: current directory.
+#                             resolved against the project directory and must
+#                             be a file that lands in the copy (tracked, or
+#                             untracked and not ignored).
+#   --project-dir <dir>       QODANA_PROJECT_DIR  default: current directory;
+#                             must be a git working tree. The cache key is
+#                             derived from this real directory.
 #   --cache-root <dir>        QODANA_LOCAL_CACHE_ROOT  default:
-#                             ${XDG_CACHE_HOME:-$HOME/.cache}/qodana. Cache,
-#                             results and JDK directories live in a per-project
+#                             ${XDG_CACHE_HOME:-$HOME/.cache}/qodana. Results
+#                             and JDK directories live in a per-project
 #                             subdirectory of it, and it must be outside the
 #                             project directory.
 #   --maven-settings <file>   QODANA_MAVEN_SETTINGS  optional; mounted read-only
@@ -37,6 +61,21 @@
 #
 # Exit status: 0 green, 1 red, 2 error (a failed analysis, an unreadable
 # report, or invalid input). Red and error are therefore distinguishable.
+#
+# When docker run leaves no SARIF report (exit 2), the script prints one
+# diagnosis line with its next step, from what Docker reported about the
+# stopped container (State.OOMKilled, State.ExitCode), never a guess:
+#   - OOM kill reported: the container hit its own memory ceiling; raise the
+#     Docker/VM memory limit (retrying unchanged fails again).
+#   - no OOM kill, and the docker run client itself ended by a signal (status
+#     above 128) while the container status is not above 128: an external
+#     kill; free host memory and retry. A container status above 128 alone
+#     does not show who sent the signal, so it is "undetermined".
+#   - anything else, or docker inspect unavailable: the cause could not be
+#     determined; the raw status and both next steps are printed.
+# For that the container runs without --rm, under a unique name, and the script
+# removes it itself on every exit path. A run that produces a SARIF prints no
+# diagnosis. The exit code stays 2 in every case.
 #
 # The script reads the consumer's qodana.yaml and baseline and never writes
 # either: a deferral is recorded by the consumer, outside this script.
@@ -186,6 +225,10 @@ command -v docker >/dev/null 2>&1 || die "docker not found on PATH"
 [ -n "$PROJECT_DIR" ] || PROJECT_DIR="$(pwd)"
 [ -d "$PROJECT_DIR" ] || die "project directory not found: $PROJECT_DIR"
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
+# The disposable copy is built from `git ls-files`, so a directory git does not
+# know cannot be scanned.
+command -v git >/dev/null 2>&1 || die "git not found on PATH (needed to build the disposable copy)"
+git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "project directory is not a git working tree: $PROJECT_DIR (the analysed copy is built with git ls-files)"
 
 if [ -z "$CACHE_ROOT" ]; then
   [ -n "${XDG_CACHE_HOME:-}" ] || [ -n "${HOME:-}" ] || die "neither XDG_CACHE_HOME nor HOME is set; pass --cache-root"
@@ -218,9 +261,69 @@ fi
 # so two checkouts with the same name never share a cache.
 SLUG="$(basename "$PROJECT_DIR")-$(printf '%s' "$PROJECT_DIR" | cksum | cut -d' ' -f1)"
 WORK="$CACHE_ROOT/$SLUG"
-mkdir -p "$WORK/cache" "$WORK/results" "$WORK/jdks"
+mkdir -p "$WORK/results" "$WORK/jdks"
 REPORT="$WORK/results/report/index.html"
 SARIF="$WORK/results/qodana.sarif.json"
+
+# --- disposable copy -----------------------------------------------------------
+# Everything per-run lives in one unique directory under the per-project work
+# directory (outside the working tree, checked above): the copy, the file lists
+# and the tar archive. cleanup() removes it on every exit path. Extend
+# cleanup() for any further per-run resource; do not add a second EXIT trap.
+# The directory is unique per run so a concurrent run of the same project can
+# never delete this run's mounted copy.
+RUN_DIR=""
+CONTAINER=""
+cleanup() {
+  if [ -n "$CONTAINER" ]; then
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  fi
+  [ -z "$RUN_DIR" ] || rm -rf "$RUN_DIR" 2>/dev/null || true
+}
+# Bash runs the EXIT trap on INT/TERM too (measured: tests/qodana-local.test.sh
+# SIGTERM cases), so this one trap covers every exit path but SIGKILL.
+trap cleanup EXIT
+# Directories a hard-killed (SIGKILL) run left behind: a day old is far past
+# any live run.
+find "$WORK" -maxdepth 1 -name 'run.*' -type d -mtime +0 -exec rm -rf {} + 2>/dev/null || true
+
+RUN_DIR="$(mktemp -d "$WORK/run.XXXXXX")" || die "could not create a work directory under $WORK"
+COPY="$RUN_DIR/copy"
+mkdir -p "$COPY"
+# Fresh, empty cache for this run only; removed with RUN_DIR by cleanup().
+CACHE_DIR="$RUN_DIR/cache"
+mkdir "$CACHE_DIR" || die "could not create the cache directory $CACHE_DIR"
+# Every stage is its own command, so a failure of any one is fatal: a pipe
+# would report only its last stage and Qodana could scan an empty or partial
+# copy and end green.
+# git's list is NUL-separated, so any name is read safely; the list handed to
+# tar is newline-separated because BusyBox tar (Alpine) has no --null. A name
+# containing a newline is therefore refused, not mis-copied.
+git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard >"$RUN_DIR/all.list" ||
+  die "git ls-files failed in $PROJECT_DIR; the disposable copy cannot be built"
+# A tracked file deleted in the working tree is still listed by --cached; skip
+# it rather than let tar fail. -e is false for a dangling symlink, so test -L too.
+while IFS= read -r -d '' f; do
+  case "$f" in
+    *$'\n'*) die "a file name containing a newline cannot be copied: $f" ;;
+  esac
+  if [ -e "$PROJECT_DIR/$f" ] || [ -L "$PROJECT_DIR/$f" ]; then
+    # The ./ prefix keeps GNU tar from reading a name such as -x or --foo as
+    # an option; GNU, bsdtar and BusyBox tar all accept it.
+    printf './%s\n' "$f"
+  fi
+done <"$RUN_DIR/all.list" >"$RUN_DIR/copy.list" ||
+  die "could not filter the file list for the disposable copy"
+# --no-recursion: the list is exact (a submodule path is copied as an empty
+# directory, not with its whole tree, ignored files included).
+tar -C "$PROJECT_DIR" --no-recursion -T "$RUN_DIR/copy.list" -cf "$RUN_DIR/copy.tar" ||
+  die "could not archive the files of $PROJECT_DIR for the disposable copy"
+tar -C "$COPY" -xf "$RUN_DIR/copy.tar" ||
+  die "could not extract the disposable copy of $PROJECT_DIR"
+rm -f "$RUN_DIR/copy.tar" "$RUN_DIR/all.list" "$RUN_DIR/copy.list"
+if [ -n "$BASELINE_ARG" ] && [ ! -f "$COPY/${BASELINE_ARG#/data/project/}" ]; then
+  die "baseline $BASELINE is not tracked by git and is ignored, so it is not in the analysed copy"
+fi
 
 # A SARIF left by an earlier run would be trusted as this run's result if the
 # new run died before writing one.
@@ -244,9 +347,12 @@ fi
 # makes the linter unpack its JBR SDK into the working tree. It is a no-op
 # elsewhere.
 DOCKER_EXIT=0
-MSYS_NO_PATHCONV=1 docker run --rm \
-  -v "$PROJECT_DIR:/data/project" \
-  -v "$WORK/cache:/data/cache" \
+# No --rm: the stopped container must still exist for docker inspect below. It
+# is named so cleanup() can find and remove it, on every exit path.
+CONTAINER="qodana-local-$$-${RANDOM:-0}"
+MSYS_NO_PATHCONV=1 docker run --name "$CONTAINER" \
+  -v "$COPY:/data/project" \
+  -v "$CACHE_DIR:/data/cache" \
   -v "$WORK/results:/data/results" \
   -v "$WORK/jdks:/root/.jdks" \
   ${SETTINGS_MOUNT[@]+"${SETTINGS_MOUNT[@]}"} \
@@ -262,6 +368,30 @@ RC=0
 check_sarif "$SARIF" || RC=$?
 if [ "$RC" -eq 2 ] && [ "$DOCKER_EXIT" -ne 0 ]; then
   echo "$PROG: docker run exited with status $DOCKER_EXIT"
+fi
+# Diagnosis only when no SARIF exists. It states what Docker reported about the
+# stopped container (read before the EXIT trap removes it), nothing more.
+if [ ! -f "$SARIF" ]; then
+  INSPECT="$(docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' "$CONTAINER" 2>/dev/null)" || INSPECT=""
+  OOM_STATE=""
+  CONTAINER_EXIT=""
+  read -r OOM_STATE CONTAINER_EXIT <<EOF || true
+$INSPECT
+EOF
+  case "$OOM_STATE:$CONTAINER_EXIT" in
+    true:[0-9]*|false:[0-9]*) ;;
+    *) OOM_STATE=""; CONTAINER_EXIT="" ;;
+  esac
+  if [ "$OOM_STATE" = "true" ]; then
+    echo "$PROG: diagnosis: container OOM-killed (Docker reports State.OOMKilled true, container exit status $CONTAINER_EXIT): it hit its own memory ceiling. Next step: raise the Docker/VM memory limit; retrying unchanged will fail again."
+  elif [ "$OOM_STATE" = "false" ] && [ "$DOCKER_EXIT" -gt 128 ] && [ "$CONTAINER_EXIT" -le 128 ]; then
+    # Observed: the docker run client ended by a signal while the container
+    # itself did not (no OOM kill, status not above 128). A container status
+    # above 128 is NOT enough: it does not show who sent the signal.
+    echo "$PROG: diagnosis: external kill (the docker run client ended by a signal, status $DOCKER_EXIT; Docker reports no OOM kill and container exit status $CONTAINER_EXIT). Next step: free host memory and retry."
+  else
+    echo "$PROG: diagnosis: cause could not be determined (docker run status $DOCKER_EXIT; container state: ${INSPECT:-not available from docker inspect}). Next steps: if the container hit its memory ceiling, raise the Docker/VM memory limit; if it was killed from outside, free host memory and retry."
+  fi
 fi
 if [ -f "$REPORT" ]; then
   echo "$PROG: report: $REPORT"

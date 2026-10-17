@@ -47,7 +47,9 @@ projects' local caches never collide on the same machine), and ends by printing 
 `green`, `red` or `error` — and the path of the browsable report,
 `<cache>/<project>/results/report/index.html` (`--save-report` is what makes that file exist at all;
 without it Qodana writes only the raw SARIF/inspection XML). The exit status is `0` for green, `1` for
-red and `2` for error. The script never edits `qodana.yaml` or a baseline file.
+red and `2` for error. The script never edits `qodana.yaml` or a baseline file. It scans a disposable copy of
+the working tree (the tracked files plus the untracked non-ignored ones, with their uncommitted edits), never
+the live directory, and removes the copy after every run.
 
 The sections below explain what the script does and why, for a consumer who has to reason about a
 failure or reproduce the run by hand.

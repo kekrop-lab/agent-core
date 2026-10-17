@@ -20,6 +20,7 @@ sh tests/subagent-token-journal-hook.test.sh
 sh tests/rule-hit-journal.test.sh
 bash tests/sync-instructions-layers.test.sh
 bash tests/qodana-local.test.sh
+bash tests/qodana-local-dash-names.test.sh
 bash tests/sync-instructions-layer-argument.test.sh
 bash tests/sync-restart-notice.test.sh
 bash tests/pipefail-early-reader.test.sh

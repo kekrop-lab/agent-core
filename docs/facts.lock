@@ -183,7 +183,7 @@
       "depends": {
         "TOOL-CTX-1": "80592fca816cbf14",
         "TOOL-CTX-4": "01ee49019a69ea98",
-        "TOOL-HOOKS-17": "90f2017d198cec7a",
+        "TOOL-HOOKS-17": "6f44443d085c1787",
         "VEN-WIRE-10": "67411aec1966e3eb",
         "VEN-WIRE-9": "f16a2a6c3ab0fb6d"
       },
@@ -3590,7 +3590,7 @@
     },
     "TOOL-CRED-8": {
       "depends": {},
-      "fingerprint": "89b92ca524d454d2",
+      "fingerprint": "7134c0fedf97d694",
       "kind": "req"
     },
     "TOOL-CRED-9": {
@@ -3792,7 +3792,7 @@
     },
     "TOOL-HOOKS-17": {
       "depends": {},
-      "fingerprint": "90f2017d198cec7a",
+      "fingerprint": "6f44443d085c1787",
       "kind": "info"
     },
     "TOOL-HOOKS-18": {
@@ -4406,10 +4406,17 @@
     },
     "VEN-QOD-1": {
       "depends": {
-        "VEN-QOD-4": "591364a972bd67e2"
+        "VEN-QOD-4": "be59af066f5243d5"
       },
       "fingerprint": "7a08d546332a9d8c",
       "kind": "info"
+    },
+    "VEN-QOD-10": {
+      "depends": {
+        "VEN-QOD-9": "97bea22dcf70bd93"
+      },
+      "fingerprint": "a2fbc24a2117120e",
+      "kind": "req"
     },
     "VEN-QOD-2": {
       "depends": {},
@@ -4423,36 +4430,43 @@
     },
     "VEN-QOD-4": {
       "depends": {},
-      "fingerprint": "591364a972bd67e2",
+      "fingerprint": "be59af066f5243d5",
       "kind": "req"
     },
     "VEN-QOD-5": {
       "depends": {
-        "VEN-QOD-4": "591364a972bd67e2"
+        "VEN-QOD-4": "be59af066f5243d5"
       },
       "fingerprint": "e508f5adb69f45df",
       "kind": "req"
     },
     "VEN-QOD-6": {
       "depends": {
-        "VEN-QOD-4": "591364a972bd67e2"
+        "VEN-QOD-4": "be59af066f5243d5"
       },
-      "fingerprint": "d756c18a7606cd8f",
+      "fingerprint": "4dda0cfb781454e4",
       "kind": "req"
     },
     "VEN-QOD-7": {
       "depends": {
         "VEN-QOD-3": "50a9148c1095fece",
-        "VEN-QOD-6": "d756c18a7606cd8f"
+        "VEN-QOD-6": "4dda0cfb781454e4"
       },
       "fingerprint": "2a6f17a8dc80b4f1",
       "kind": "req"
     },
     "VEN-QOD-8": {
       "depends": {
-        "VEN-QOD-4": "591364a972bd67e2"
+        "VEN-QOD-4": "be59af066f5243d5"
       },
       "fingerprint": "97d257c0d3266e78",
+      "kind": "req"
+    },
+    "VEN-QOD-9": {
+      "depends": {
+        "VEN-QOD-7": "2a6f17a8dc80b4f1"
+      },
+      "fingerprint": "97bea22dcf70bd93",
       "kind": "req"
     },
     "VEN-SEAM-1": {
@@ -5748,14 +5762,19 @@
     "tests/push-credential-guard.test.sh": {
       "TOOL-CRED-5": "b607c788a49c6599",
       "TOOL-CRED-7": "7856aa848a96ace3",
-      "TOOL-CRED-8": "89b92ca524d454d2"
+      "TOOL-CRED-8": "7134c0fedf97d694"
+    },
+    "tests/qodana-local-dash-names.test.sh": {
+      "VEN-QOD-6": "4dda0cfb781454e4"
     },
     "tests/qodana-local.test.sh": {
-      "VEN-QOD-4": "591364a972bd67e2",
+      "VEN-QOD-10": "a2fbc24a2117120e",
+      "VEN-QOD-4": "be59af066f5243d5",
       "VEN-QOD-5": "e508f5adb69f45df",
-      "VEN-QOD-6": "d756c18a7606cd8f",
+      "VEN-QOD-6": "4dda0cfb781454e4",
       "VEN-QOD-7": "2a6f17a8dc80b4f1",
-      "VEN-QOD-8": "97d257c0d3266e78"
+      "VEN-QOD-8": "97d257c0d3266e78",
+      "VEN-QOD-9": "97bea22dcf70bd93"
     },
     "tests/repo-layout-conventions.test.sh": {
       "MAP-LOC-1": "a3b657f36970fd8a",

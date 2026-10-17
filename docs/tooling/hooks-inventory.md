@@ -116,7 +116,7 @@ A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TO
 ### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
 - **kind:** info
 
-`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), `active-role.cjs` (best-effort acting-role resolution used only to make a remedy text more specific) and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) are required by the guards and wired nowhere.
+`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) are required by the guards and wired nowhere.
 
 ### TOOL-HOOKS-18 — `parked-tasks.cjs` sorts open parked Tasks into three headed buckets and makes only read requests
 - **kind:** req

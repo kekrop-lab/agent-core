@@ -17,8 +17,9 @@ The three `invocations[].exitCode` cases (`0`, `255`, anything else) in `stack/j
 ### VEN-QOD-4 — `stack/java/tooling/qodana-local.sh` runs the Qodana gate locally with the same `qodana scan` invocation as the `java-qodana` CI job
 - **kind:** req
 
-A consumer-side bash script (Git Bash on Windows supported, Docker required) that replaces a hand-copied `docker run` recipe. It passes the CI job's `qodana scan` arguments unchanged, and adds `--baseline <path>` exactly when `QODANA_BASELINE` is set and non-empty, as the CI job does. It also sets `CI_PROJECT_DIR` inside the container, because a consumer's `qodana.yaml` bootstrap step may read it, and prefixes the docker call with `MSYS_NO_PATHCONV=1` under Git Bash.
+A consumer-side bash script (Git Bash on Windows supported, Docker required) that replaces a hand-copied `docker run` recipe. It passes the CI job's `qodana scan` arguments unchanged, and adds `--baseline <path>` exactly when `QODANA_BASELINE` is set and non-empty, as the CI job does. A baseline path resolves against the real project directory and is mapped into the analysed copy; a baseline file that git ignores is not in that copy and is refused with exit status 2 and a message naming it. It also sets `CI_PROJECT_DIR` inside the container, because a consumer's `qodana.yaml` bootstrap step may read it, and prefixes the docker call with `MSYS_NO_PATHCONV=1` under Git Bash.
 Registry and settings-file inputs are flags or environment variables of the consumer; none is hardcoded in the script.
+The `/data/cache` mount is a new empty directory per run, outside the working tree, removed after every run whatever its outcome and never reused; no option keeps it.
 
 ### VEN-QOD-5 — `qodana-local.sh` requires `QODANA_IMAGE` and has no default image
 - **kind:** req
@@ -26,11 +27,11 @@ Registry and settings-file inputs are flags or environment variables of the cons
 
 With `QODANA_IMAGE` unset or empty the script exits non-zero before any docker call and names the missing variable. The image is the consumer's own pin, the same value as in its CI configuration; the script never falls back to a tag or `:latest`.
 
-### VEN-QOD-6 — `qodana-local.sh` keeps cache, results and JDK directories outside the working tree and prints the verdict and the report path
+### VEN-QOD-6 — `qodana-local.sh` keeps results and JDK directories outside the working tree and prints the verdict and the report path
 - **kind:** req
 - **depends:** VEN-QOD-4
 
-The cache, results and `/root/.jdks` mounts live under a per-project directory outside the repository (by default under the user's home cache directory). The one directory a run still leaves in the working tree is the `.idea/` directory that Qodana itself creates in the scanned project directory. The script saves the HTML report and ends by printing one verdict line (green, red or error) and the path of the report.
+The results and `/root/.jdks` mounts live under a per-project directory outside the repository (by default under the user's home cache directory); the JDK directory persists across runs. The scanned directory is a disposable copy outside the working tree, holding exactly the files `git ls-files --cached --others --exclude-standard` lists, with their working-tree content, so uncommitted edits are analysed and ignored files are not; a tracked file deleted in the working tree is skipped. The working tree is never mounted or written, and the copy is removed after every run, whatever its outcome. The results location is keyed on the real project directory, not on the copy; a directory that is not a git working tree is refused with exit status 2. The script saves the HTML report and ends by printing one verdict line (green, red or error) and the path of the report.
 The exit status follows the verdict: zero for green, non-zero for red and for error, with red and error distinguishable.
 
 ### VEN-QOD-7 — `qodana-local.sh` reads SARIF `invocations[].exitCode` before it trusts a finding count
@@ -45,3 +46,17 @@ The SARIF-reading step is separable from the docker run, so it can be exercised 
 - **depends:** VEN-QOD-4
 
 The script reads the consumer's `qodana.yaml` and baseline and writes neither; a deferral is recorded only by the consumer, outside the script.
+
+### VEN-QOD-9 — When `docker run` leaves no SARIF report, `qodana-local.sh` reads the stopped container's state from Docker and prints one diagnosis
+- **kind:** req
+- **depends:** VEN-QOD-7
+
+The script does not run the container with `--rm`: it gives the container a name, and removes it itself on every exit path. When `docker run` leaves no SARIF report, it reads the stopped container's state from Docker before removing it, and prints one diagnosis with its next step. The exit code stays 2 in every case. A run that produces a SARIF report prints no diagnosis.
+The script states only what Docker reported, never a guess.
+
+### VEN-QOD-10 — The diagnosis of `qodana-local.sh` names the memory ceiling, an external kill, or an undetermined cause, each with its own next step
+- **kind:** req
+- **depends:** VEN-QOD-9
+
+When Docker reports an OOM kill, the diagnosis names the container's memory ceiling; the next step is to raise the Docker/VM memory limit, because retrying unchanged fails again. The diagnosis names an external kill only when it is directly observed: the `docker run` client itself ended with its own exit status above 128 (terminated by a signal) while Docker records no OOM kill; the next step is to free host memory and retry.
+A container exit status above 128 with no OOM kill recorded does not show who sent the signal, so it is not an external kill. That case, every other case, and an unreadable container state get the diagnosis that the cause could not be determined, with the raw statuses and both next steps.
