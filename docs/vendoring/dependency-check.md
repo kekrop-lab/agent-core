@@ -4,11 +4,11 @@
 `stack/java/ci/dependency-check.yml` defines the job `java-dependency-check`. Every one of its `rules:` cases requires `$JAVA_DEPENDENCY_CHECK == "true"` in addition to its own pipeline condition, so a consumer that does not set the variable gets no such job on any pipeline.
 The variable is set in the `.java-dependency-check-project` hook's `variables:` block or as a CI/CD variable of the same name. A consumer that does not vendor `stack/java` gets neither the job nor the hook, and a consumer of `stack/java` that does not opt in sees an unchanged set of jobs.
 
-### VEN-DEPCHK-2 — `java-dependency-check` runs only on the same three release-checkpoint cases as `java-qodana`
+### VEN-DEPCHK-2 — `java-dependency-check` runs on exactly two release-checkpoint cases and never on a merge-request pipeline
 - **kind:** req
 - **depends:** VEN-DEPCHK-1
 
-Besides the opt-in condition of VEN-DEPCHK-1, its `rules:` cases are exactly the three of `java-qodana`, with the same patterns: a push to a `chore/release-vX.Y.Z` branch, a merge request whose source branch is such a branch, and a push of a `vX.Y.Z` tag. It never runs on a task branch or its merge request.
+Besides the opt-in condition of VEN-DEPCHK-1, its `rules:` cases are exactly two: a push to a `chore/release-vX.Y.Z` branch and a push of a `vX.Y.Z` tag. It never runs on a task branch, on a merge-request pipeline, or on the release branch's own merge request, because GitLab CE does not expose a protected CI/CD variable such as the NVD API key to a merge-request pipeline.
 
 ### VEN-DEPCHK-3 — `java-dependency-check` extends its defaults and then the project hook, and bootstrap seeds the hook
 - **kind:** req

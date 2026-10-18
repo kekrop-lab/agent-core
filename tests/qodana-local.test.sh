@@ -38,6 +38,13 @@
 #   VEN-QOD-8 - qodana-local.sh never edits qodana.yaml or a baseline file
 #   VEN-QOD-9 - When docker run leaves no SARIF report, qodana-local.sh reads the stopped container's state from Docker and prints one diagnosis
 #   VEN-QOD-10 - The diagnosis of qodana-local.sh names the memory ceiling, an external kill, or an undetermined cause, each with its own next step
+#   VEN-QOD-11 - qodana-local.sh refuses the verdict when the run's Maven project import left a library unresolved
+#   VEN-QOD-12 - When the signal source of the dependency-resolution check is missing or unreadable, qodana-local.sh gives the error verdict
+#   VEN-QOD-13 - The java-qodana CI job fails on a run with an unresolved Maven library by running the same check as qodana-local.sh
+#
+# Task #889 adds the dependency-resolution half: --check-results on fixture
+# results directories (SARIF + projectStructure/Maven.json), the same check in
+# the full run, and the java-qodana job's own tail executed against them.
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -195,6 +202,16 @@ for a in "$@"; do
 done
 if [ -n "${FAKE_SARIF:-}" ] && [ -n "${RESULTS_HOST:-}" ]; then
   cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+  # The project model next to the SARIF (VEN-QOD-11/12): resolved by default,
+  # $FAKE_MAVEN names another file, FAKE_MAVEN=none writes none.
+  if [ "${FAKE_MAVEN:-}" != "none" ]; then
+    mkdir -p "$RESULTS_HOST/projectStructure"
+    if [ -n "${FAKE_MAVEN:-}" ]; then
+      cp "$FAKE_MAVEN" "$RESULTS_HOST/projectStructure/Maven.json"
+    else
+      printf '%s\n' '{"libraries":[{"ideaName":"Maven: g:a:1","unresolved":false}]}' >"$RESULTS_HOST/projectStructure/Maven.json"
+    fi
+  fi
   mkdir -p "$RESULTS_HOST/report"
   echo "<html></html>" >"$RESULTS_HOST/report/index.html"
 fi
@@ -412,6 +429,16 @@ cat "$PROJ_HOST/tracked.txt" >"$FAKE_LOG.content"
 echo written >"$PROJ_HOST/marker.txt"
 if [ -n "${FAKE_SARIF:-}" ]; then
   cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+  # The project model next to the SARIF (VEN-QOD-11/12): resolved by default,
+  # $FAKE_MAVEN names another file, FAKE_MAVEN=none writes none.
+  if [ "${FAKE_MAVEN:-}" != "none" ]; then
+    mkdir -p "$RESULTS_HOST/projectStructure"
+    if [ -n "${FAKE_MAVEN:-}" ]; then
+      cp "$FAKE_MAVEN" "$RESULTS_HOST/projectStructure/Maven.json"
+    else
+      printf '%s\n' '{"libraries":[{"ideaName":"Maven: g:a:1","unresolved":false}]}' >"$RESULTS_HOST/projectStructure/Maven.json"
+    fi
+  fi
   mkdir -p "$RESULTS_HOST/report"
   echo "<html></html>" >"$RESULTS_HOST/report/index.html"
 fi
@@ -533,6 +560,16 @@ printf '%s\n' "$(ls -A "$CACHE_HOST" | wc -l | tr -d ' ')" >>"$FAKE_LOG.entries"
 echo stale >"$CACHE_HOST/model-from-this-run"
 if [ -n "${FAKE_SARIF:-}" ]; then
   cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+  # The project model next to the SARIF (VEN-QOD-11/12): resolved by default,
+  # $FAKE_MAVEN names another file, FAKE_MAVEN=none writes none.
+  if [ "${FAKE_MAVEN:-}" != "none" ]; then
+    mkdir -p "$RESULTS_HOST/projectStructure"
+    if [ -n "${FAKE_MAVEN:-}" ]; then
+      cp "$FAKE_MAVEN" "$RESULTS_HOST/projectStructure/Maven.json"
+    else
+      printf '%s\n' '{"libraries":[{"ideaName":"Maven: g:a:1","unresolved":false}]}' >"$RESULTS_HOST/projectStructure/Maven.json"
+    fi
+  fi
   mkdir -p "$RESULTS_HOST/report"
   echo "<html></html>" >"$RESULTS_HOST/report/index.html"
 fi
@@ -645,6 +682,173 @@ R_OUT="$(PATH="$BIN2:$PATH" FAKE_LOG="$WORK_DIR/d2.log" QODANA_LOCAL_CACHE_ROOT=
 assert_eq "non-git dir: exit" 2 "$R_RC"
 assert_contains "non-git dir: message" "$R_OUT" "not a git working tree"
 [ ! -e "$WORK_DIR/d2.log.mount" ] || fail "non-git dir: docker not called" "docker was invoked"
+
+# --- dependency-resolution check (Task #889, VEN-QOD-11/12/13) ------------------
+# Fixture results directories: a SARIF plus projectStructure/Maven.json, as the
+# image writes them. Format as measured on jetbrains/qodana-jvm-community:2026.2
+# (pretty-printed, one "unresolved" per library); the unresolved fixture is the
+# shape the reproduction produced.
+mk_results() { # name sarif-file maven-json-body|"-" (no Maven.json)
+  mkdir -p "$WORK_DIR/res/$1"
+  cp "$2" "$WORK_DIR/res/$1/qodana.sarif.json"
+  if [ "$3" != "-" ]; then
+    mkdir -p "$WORK_DIR/res/$1/projectStructure"
+    printf '%s\n' "$3" >"$WORK_DIR/res/$1/projectStructure/Maven.json"
+  fi
+}
+lib() { # unresolved-flag index
+  printf '    {\n      "ideaName": "Maven: g:a%s:1",\n      "unresolved": %s,\n      "groupId": "g",\n      "scope": "compile"\n    }' "$2" "$1"
+}
+MAVEN_OK="$(printf '{\n  "libraries": [\n%s,\n%s\n  ]\n}' "$(lib false 1)" "$(lib false 2)")"
+MAVEN_ONE="$(printf '{\n  "libraries": [\n%s,\n%s\n  ]\n}' "$(lib false 1)" "$(lib true 2)")"
+MAVEN_MANY="$(printf '{\n  "libraries": [\n%s,\n%s,\n%s,\n%s,\n%s\n  ]\n}' "$(lib true 1)" "$(lib true 2)" "$(lib false 3)" "$(lib true 4)" "$(lib true 5)")"
+MAVEN_NONE='{"libraries": []}'
+mk_results one-unresolved "$SARIF_DIR/clean.sarif.json" "$MAVEN_ONE"
+mk_results many-unresolved "$SARIF_DIR/clean.sarif.json" "$MAVEN_MANY"
+mk_results unresolved-findings "$SARIF_DIR/findings.sarif.json" "$MAVEN_ONE"
+mk_results unresolved-threshold "$SARIF_DIR/threshold.sarif.json" "$MAVEN_ONE"
+mk_results resolved-clean "$SARIF_DIR/clean.sarif.json" "$MAVEN_OK"
+mk_results resolved-findings "$SARIF_DIR/findings.sarif.json" "$MAVEN_OK"
+mk_results resolved-threshold "$SARIF_DIR/threshold.sarif.json" "$MAVEN_OK"
+mk_results no-libraries "$SARIF_DIR/clean.sarif.json" "$MAVEN_NONE"
+mk_results no-model "$SARIF_DIR/clean.sarif.json" -
+mk_results garbage-model "$SARIF_DIR/clean.sarif.json" 'not a project model'
+mk_results no-model-findings "$SARIF_DIR/findings.sarif.json" -
+
+results_verdict() { # name -> V_OUT, V_RC
+  V_RC=0
+  V_OUT="$(bash "$SUBJECT" --check-results "$WORK_DIR/res/$1" 2>&1)" || V_RC=$?
+}
+
+# (a) VEN-QOD-11: one unresolved library is enough; the diagnosis names 1, the cause and the next step.
+results_verdict one-unresolved
+assert_eq "VEN-QOD-11 one unresolved: exit" 2 "$V_RC"
+assert_contains "VEN-QOD-11 one unresolved: names the cause" "$V_OUT" "dependency resolution incomplete"
+assert_contains "VEN-QOD-11 one unresolved: names the count" "$V_OUT" "1 Maven library unresolved"
+assert_contains "VEN-QOD-11 one unresolved: next step" "$V_OUT" "re-run"
+assert_not_contains "VEN-QOD-11 one unresolved: never green" "$V_OUT" "green"
+assert_eq "VEN-QOD-11 one unresolved: one line" 1 "$(printf '%s\n' "$V_OUT" | wc -l | tr -d '[:space:]')"
+
+# (b) VEN-QOD-11: many unresolved; the degraded green (SARIF exitCode 0, 0 results) is an error.
+results_verdict many-unresolved
+assert_eq "VEN-QOD-11 many unresolved, SARIF clean: exit" 2 "$V_RC"
+assert_contains "VEN-QOD-11 many unresolved: names the count" "$V_OUT" "4 Maven libraries unresolved"
+assert_not_contains "VEN-QOD-11 many unresolved: never green" "$V_OUT" "green"
+results_verdict unresolved-findings
+assert_eq "VEN-QOD-11 unresolved with findings: exit (error, not red)" 2 "$V_RC"
+assert_not_contains "VEN-QOD-11 unresolved with findings: never red" "$V_OUT" "red"
+results_verdict unresolved-threshold
+assert_eq "VEN-QOD-11 unresolved, threshold exitCode 255: exit (error, not red)" 2 "$V_RC"
+
+# (c) VEN-QOD-11: every library resolved leaves the 0 / 1 verdicts as they were.
+results_verdict resolved-clean
+assert_eq "VEN-QOD-11 all resolved, clean: exit" 0 "$V_RC"
+assert_contains "VEN-QOD-11 all resolved, clean: verdict" "$V_OUT" "green"
+results_verdict resolved-findings
+assert_eq "VEN-QOD-11 all resolved, findings: exit" 1 "$V_RC"
+assert_contains "VEN-QOD-11 all resolved, findings: verdict" "$V_OUT" "2 finding"
+results_verdict resolved-threshold
+assert_eq "VEN-QOD-11 all resolved, threshold: exit" 1 "$V_RC"
+results_verdict no-libraries
+assert_eq "VEN-QOD-11 a project without libraries: exit" 0 "$V_RC"
+
+# (d) VEN-QOD-12: no signal source is the error verdict with its own message.
+results_verdict no-model
+assert_eq "VEN-QOD-12 project model missing: exit" 2 "$V_RC"
+assert_contains "VEN-QOD-12 project model missing: message" "$V_OUT" "cannot confirm dependency resolution"
+assert_not_contains "VEN-QOD-12 project model missing: never green" "$V_OUT" "green"
+results_verdict no-model-findings
+assert_eq "VEN-QOD-12 project model missing, findings: exit (error, not red)" 2 "$V_RC"
+results_verdict garbage-model
+assert_eq "VEN-QOD-12 not a project model: exit" 2 "$V_RC"
+assert_contains "VEN-QOD-12 not a project model: message" "$V_OUT" "cannot confirm dependency resolution"
+mkdir -p "$WORK_DIR/res/empty"
+V_RC=0
+V_OUT="$(bash "$SUBJECT" --check-results "$WORK_DIR/res/empty" 2>&1)" || V_RC=$?
+assert_eq "VEN-QOD-7 results dir without a SARIF: exit" 2 "$V_RC"
+assert_contains "VEN-QOD-7 results dir without a SARIF: the report is missing" "$V_OUT" "SARIF report missing"
+
+# The full run applies the same check to what the container wrote. The fixture
+# files are copied by the fake docker into <results>/projectStructure.
+printf '%s\n' "$MAVEN_ONE" >"$WORK_DIR/maven-one.json"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN="$WORK_DIR/maven-one.json" run_full
+assert_eq "VEN-QOD-11 full run, degraded green: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-11 full run, degraded green: diagnosis" "$R_OUT" "1 Maven library unresolved"
+assert_not_contains "VEN-QOD-11 full run, degraded green: never green" "$R_OUT" "green"
+assert_contains "VEN-QOD-11 full run: the report path is still printed" "$R_OUT" "report/index.html"
+FAKE_SARIF="$SARIF_DIR/findings.sarif.json" FAKE_MAVEN="$WORK_DIR/maven-one.json" run_full
+assert_eq "VEN-QOD-11 full run, degraded red: exit" 2 "$R_RC"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN=none run_full
+assert_eq "VEN-QOD-12 full run, no project model: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-12 full run, no project model: message" "$R_OUT" "cannot confirm dependency resolution"
+# A project model left by the previous (healthy) run is never trusted for this one.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run_full
+assert_eq "VEN-QOD-11 full run, healthy: exit" 0 "$R_RC"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN=none run_full
+assert_eq "VEN-QOD-12 full run, stale project model not trusted: exit" 2 "$R_RC"
+
+# VEN-QOD-13: the java-qodana job runs the shared check through the vendored
+# script and fails on a refused run, with the relocation and publish steps
+# before it. The job's own script is executed here: the last steps of the
+# fragment (from the verdict step to the end), with the CI variables set.
+QCI="$REPO_ROOT/stack/java/ci/qodana.yml"
+QCI_CODE="$(grep -v '^[[:space:]]*#' "$QCI")"
+assert_eq "VEN-QOD-13 the job calls the vendored script in --check-results mode, once" 1 "$(printf '%s\n' "$QCI_CODE" | grep -c 'bash \.claude/stack/java/tooling/qodana-local\.sh --check-results "\$CI_PROJECT_DIR/qodana"$' || true)"
+assert_eq "VEN-QOD-13 the job does not repeat the check (no Maven.json / unresolved text)" 0 "$(printf '%s\n' "$QCI_CODE" | grep -c -E 'Maven\.json|"unresolved"' || true)"
+L_RELOC="$(grep -n 'Relocation step' "$QCI" | head -1 | cut -d: -f1)"
+L_PUBLISH="$(grep -n 'Publish step' "$QCI" | head -1 | cut -d: -f1)"
+L_CHECK="$(grep -n 'Dependency-resolution verdict' "$QCI" | head -1 | cut -d: -f1)"
+L_EXIT="$(grep -n '^    - exit \$QODANA_EXIT$' "$QCI" | head -1 | cut -d: -f1)"
+if [ -n "$L_RELOC" ] && [ -n "$L_PUBLISH" ] && [ -n "$L_CHECK" ] && [ -n "$L_EXIT" ] &&
+  [ "$L_RELOC" -lt "$L_PUBLISH" ] && [ "$L_PUBLISH" -lt "$L_CHECK" ] && [ "$L_CHECK" -lt "$L_EXIT" ]; then
+  : # order: relocation, publish, then the verdict, then the raw exit status
+else
+  fail "VEN-QOD-13 step order" "expected relocation < publish < verdict < exit \$QODANA_EXIT, got $L_RELOC $L_PUBLISH $L_CHECK $L_EXIT"
+fi
+if [ -n "$L_CHECK" ]; then
+  # The verdict step and the final exit as a runnable script (the YAML list
+  # markers and the 6-space block indentation stripped).
+  JOB_TAIL="$WORK_DIR/qodana-job-tail.sh"
+  sed -n "${L_CHECK},\$p" "$QCI" | sed 's/^    - //; s/^      //' >"$JOB_TAIL"
+  JOB_ROOT="$WORK_DIR/ci-checkout"
+  mkdir -p "$JOB_ROOT/.claude/stack/java/tooling"
+  cp "$SUBJECT" "$JOB_ROOT/.claude/stack/java/tooling/qodana-local.sh"
+  job_tail() { # results-fixture-name raw-qodana-exit -> J_OUT, J_RC
+    J_RC=0
+    rm -rf "$JOB_ROOT/qodana"
+    mkdir -p "$JOB_ROOT/qodana"
+    cp -R "$WORK_DIR/res/$1/." "$JOB_ROOT/qodana/"
+    J_OUT="$(cd "$JOB_ROOT" && CI_PROJECT_DIR="$JOB_ROOT" QODANA_EXIT="$2" sh -c 'set -e; . "$1"' sh "$JOB_TAIL" 2>&1)" || J_RC=$?
+  }
+  job_tail one-unresolved 0
+  assert_eq "VEN-QOD-13 job: degraded green fails" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: same diagnosis as the script" "$J_OUT" "1 Maven library unresolved"
+  job_tail many-unresolved 255
+  assert_eq "VEN-QOD-13 job: degraded red fails" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: names the count" "$J_OUT" "4 Maven libraries unresolved"
+  job_tail no-model 0
+  assert_eq "VEN-QOD-13 job: no project model fails" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: cannot confirm" "$J_OUT" "cannot confirm dependency resolution"
+  # The check itself cannot run (script not vendored at that path: bash exits
+  # 127; a script killed or crashing: other codes): never a silent pass.
+  mv "$JOB_ROOT/.claude/stack/java/tooling/qodana-local.sh" "$JOB_ROOT/qodana-local.sh.away"
+  job_tail resolved-clean 0
+  assert_eq "VEN-QOD-13 job: script missing fails, whatever the raw status" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: script missing says the check did not run" "$J_OUT" "did not run"
+  assert_contains "VEN-QOD-13 job: script missing says cannot confirm" "$J_OUT" "cannot confirm dependency resolution"
+  printf '%s\n' 'exit 137' >"$JOB_ROOT/.claude/stack/java/tooling/qodana-local.sh"
+  job_tail resolved-clean 0
+  assert_eq "VEN-QOD-13 job: check killed (137) fails" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: killed check names its status" "$J_OUT" "exit status 137"
+  mv "$JOB_ROOT/qodana-local.sh.away" "$JOB_ROOT/.claude/stack/java/tooling/qodana-local.sh"
+  # An ordinary run's outcome is the raw qodana status, unchanged.
+  job_tail resolved-clean 0
+  assert_eq "VEN-QOD-13 job: ordinary green run unchanged" 0 "$J_RC"
+  job_tail resolved-findings 0
+  assert_eq "VEN-QOD-13 job: ordinary run with findings keeps the raw status 0" 0 "$J_RC"
+  job_tail resolved-threshold 255
+  assert_eq "VEN-QOD-13 job: ordinary threshold run keeps the raw status 255" 255 "$J_RC"
+fi
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2

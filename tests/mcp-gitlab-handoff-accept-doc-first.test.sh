@@ -1,7 +1,7 @@
 #!/bin/sh
 # Docs facts checked here (docs/mcp):
-#   MCP-STAT-11 — handoff_accept of a change or feature Task with an MR evaluates the doc-first kind and Facts legs early and reports violations as warnings
-#   MCP-STAT-12 — each warning carries the rule, fact IDs and fix text the merge refusal would give; a clean Task yields none
+#   MCP-STAT-11 — handoff_accept of a change or feature Task with an MR evaluates the doc-first kind, Facts and facts-first legs early and reports violations as warnings
+#   MCP-STAT-12 — each warning carries the rule, fact IDs (or commit shas) and fix text the merge refusal would give; a clean Task yields none
 #   MCP-STAT-13 — the check never changes the accept and never refuses; an unreadable input yields one "could not run" warning
 #   MCP-STAT-14 — a bug or chore Task gets no doc-first evaluation and no warning
 #   MCP-STAT-15 — the tool description names the warnings array
@@ -22,6 +22,9 @@
 #   6. bug and chore Tasks -> no doc-first evaluation at all (no MR/lock read).
 #   7. change/feature Task with no MR -> no warning, no lock read.
 #   8. the tool description names warnings (MCP-STAT-15).
+#   9. facts-first leg (#891): a commit touching a fact file and code at once, or code before the
+#      first fact commit -> doc-first-facts-first warning naming every offending sha, accept succeeds;
+#      a facts-first branch -> no warning.
 #
 # Usage: sh tests/mcp-gitlab-handoff-accept-doc-first.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case.
@@ -93,15 +96,20 @@ function scenario(over) {
       headLockStatus: 200,
       mrListStatus: 200,
       mrGetStatus: 200,
+      commits: [], // oldest first: { id, paths }
     },
     over || {},
   );
 }
 
+function changedPaths() {
+  return [...new Set(sc.commits.flatMap((c) => c.paths))];
+}
+
 function mrObject() {
   return {
     id: MR_IID, iid: MR_IID, title: 'Draft: fixture', state: 'opened', draft: true, source_branch: BRANCH,
-    target_branch: 'master', labels: [], sha: HEAD, changes_count: '0',
+    target_branch: 'master', labels: [], sha: HEAD, changes_count: String(changedPaths().length),
     diff_refs: { base_sha: BASE, head_sha: HEAD, start_sha: BASE },
   };
 }
@@ -151,8 +159,18 @@ const server = http.createServer((req, res) => {
     if (p === root + '/merge_requests/' + MR_IID && method === 'GET') {
       return sc.mrGetStatus === 200 ? json(200, mrObject()) : json(sc.mrGetStatus, { message: 'stub' });
     }
-    if (p === root + '/merge_requests/' + MR_IID + '/commits') return json(200, [], { 'X-Next-Page': '' });
-    if (p === root + '/repository/compare') return json(200, { commits: [], diffs: [] });
+    if (p === root + '/merge_requests/' + MR_IID + '/commits') {
+      // The API answers newest first.
+      return json(200, sc.commits.slice().reverse().map((c) => ({ id: c.id, short_id: c.id.slice(0, 8), title: 't', parent_ids: ['p'], author_email: 'x@x' })), { 'X-Next-Page': '' });
+    }
+    const cd = p.match(new RegExp('^' + root + '/repository/commits/([0-9a-f]+)/diff$'));
+    if (cd) {
+      const c = sc.commits.find((x) => x.id === cd[1]);
+      return json(200, (c ? c.paths : []).map((x) => ({ new_path: x, old_path: x })), { 'X-Next-Page': '' });
+    }
+    // The author leg (check 3) resolves the target tip whenever a commit touches a fact file.
+    if (p === root + '/repository/branches/master') return json(200, { name: 'master', commit: { id: BASE } });
+    if (p === root + '/repository/compare') return json(200, { commits: [], diffs: changedPaths().map((x) => ({ new_path: x, old_path: x })) });
     const f = p.match(new RegExp('^' + root + '/repository/files/(.+)/raw$'));
     if (f) {
       const file = decodeURIComponent(f[1]);
@@ -271,12 +289,41 @@ async function main() {
   // 8. description names warnings.
   check('8-description-names-warnings', /"warnings"/.test(handoffAccept.description) && /never block/.test(handoffAccept.description), handoffAccept.description);
 
+  // 9. facts-first leg (#891, MCP-STAT-11/12). Clean base: the Task lists F-1 and the head lock edits it.
+  const SHA1 = 'c1'.repeat(20);
+  const SHA2 = 'c2'.repeat(20);
+  const SHA3 = 'c3'.repeat(20);
+  const base9 = { kind: 'kind::change', taskFacts: ['F-1'] };
+  // 9a. one commit touching a fact file and code.
+  r = await accept(Object.assign({ commits: [{ id: SHA1, paths: ['docs/a.md', 'src/x.js'] }] }, base9));
+  let w9 = r.parsed && r.parsed.warnings;
+  check('9a-accept-ok', r.res.isError === false && r.parsed && r.parsed.handoffAccepted === true && r.puts.length === 1, r.text);
+  check('9a-one-warning', Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first', JSON.stringify(w9));
+  check('9a-names-sha', w9 && (first(w9).commits || []).join() === SHA1 && first(w9).reason.includes(SHA1.slice(0, 8)) && /Fix:/.test(first(w9).reason), JSON.stringify(w9));
+  // 9b. code commit before the first fact commit: every offender is listed.
+  r = await accept(Object.assign({ commits: [{ id: SHA1, paths: ['src/x.js'] }, { id: SHA2, paths: ['src/y.js'] }, { id: SHA3, paths: ['docs/a.md'] }] }, base9));
+  w9 = r.parsed && r.parsed.warnings;
+  check('9b-accept-ok', r.res.isError === false && r.puts.length === 1, r.text);
+  check('9b-lists-every-offender', Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first' && (first(w9).commits || []).join() === SHA1 + ',' + SHA2, JSON.stringify(w9));
+  // 9c. facts first: no warning (a feature Task, with the extra fact the feature kind needs).
+  r = await accept({
+    kind: 'kind::feature',
+    taskFacts: ['F-1'],
+    headFacts: { 'F-1': ['2'.repeat(16), 'info'], 'F-NEW-1': ['3'.repeat(16), 'info'] },
+    commits: [{ id: SHA1, paths: ['docs/a.md', 'docs/facts.lock'] }, { id: SHA2, paths: ['src/x.js'] }],
+  });
+  check('9c-accept-ok', r.res.isError === false && r.puts.length === 1, r.text);
+  check('9c-no-warning', r.parsed && Array.isArray(r.parsed.warnings) && r.parsed.warnings.length === 0, r.text);
+  // 9d. bug Task: the facts-first leg is never evaluated early (MCP-STAT-14).
+  r = await accept({ kind: 'kind::bug', commits: [{ id: SHA1, paths: ['docs/a.md', 'src/x.js'] }] });
+  check('9d-bug-no-warning', r.parsed && r.parsed.warnings.length === 0 && r.puts.length === 1, r.text);
+
   server.close();
   if (failures.length > 0) {
     console.error(failures.join('\n'));
     process.exit(1);
   }
-  console.log('OK: handoff_accept doc-first warnings (cases 1-8)');
+  console.log('OK: handoff_accept doc-first warnings (cases 1-9)');
 }
 
 main().catch((err) => {

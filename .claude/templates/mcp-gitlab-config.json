@@ -47,5 +47,9 @@
     "_comment": "OPTIONAL. \"usesMilestones\": true makes work_item_create refuse a create that carries neither \"milestoneId\" nor \"noMilestone\": true (a follow-up Task is exempt) — leave false when this project cuts no releases. \"completionHeadings\" (optional, default [\"Done when\", \"Oracle\"]) are the headings under which a Task's English body must state its completion condition. Delete this whole object (an empty {} is also fine) to take both defaults — see tooling/mcp-gitlab/tools/lib/work-item-checks.cjs's own header.",
     "usesMilestones": false
   },
+  "reviewNotApplicable": {
+    "_comment": "OPTIONAL, but a consumer should set it. The paths holding this project's own executable logic, which the review::not-applicable merge-gate leg refuses to skip review for: each entry is a directory prefix ending in / or an exact file path, relative to the repository root (no absolute path, no .. segment, and not an empty array: an invalid value is refused at startup). Absent, the built-in list applies, which is agent-core's own layout (tooling/, core/, stack/, bootstrap.sh) and matches nothing in an ordinary project. List your own source and build directories, not the vendored .claude/ files. The values below are an example for a project whose code is under src/.",
+    "logicPaths": ["src/", "build.gradle"]
+  },
   "noModules": false
 }

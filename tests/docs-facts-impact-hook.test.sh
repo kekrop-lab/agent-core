@@ -14,12 +14,14 @@
 # Deliberately at the repository ROOT, outside every vendored layer: consumers vendor the hook,
 # never this repository's test of it. Runs the WORKING-TREE copies.
 #
-# Needs: node (present in the agent-core-ci image); no git history needed, no network, no token.
+# The VEN-STK-17 cases build real throwaway git repositories (and one linked worktree).
+# Needs: node and git (both present in the agent-core-ci image); no network, no token.
 # Usage: sh tests/docs-facts-impact-hook.test.sh
 # Exit: 0 and a single OK line on a clean run; every failed case is listed and the exit is non-zero.
 #
 # Docs facts (docs/vendoring) checked here:
 #   VEN-STK-2 - docs-facts-impact.cjs hands a docs edit's stale facts back to the agent
+#   VEN-STK-17 - docs-facts-impact.cjs warns, after an edit, when the worktree's uncommitted changes mix fact files with other files
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -278,6 +280,104 @@ assert_rc0 "timeout"
 assert_contains "timeout: reported" 'timed out after 0.5 s'
 assert_contains "timeout: says the check did not happen" 'did not happen'
 
+# ------------------------------------------------ VEN-STK-17: mixed uncommitted set
+# gfresh: a fresh fixture committed in a real git repository (baseline = docs, config, lock)
+gfresh() {
+  fresh
+  git -C "$D" init -q
+  git -C "$D" add -A 2>/dev/null
+  git -C "$D" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
+}
+edit_fact() { printf '\nExtra line.\n' >> "$D/docs/a.md"; }
+
+# mixed: fact file + other file; the edit of a NON-docs file speaks and names both sets
+gfresh
+edit_fact
+printf 'x\n' > "$D/README.md"
+hook Edit "$DN/README.md"
+assert_rc0 "mixed"
+assert_contains "mixed: channel" '"additionalContext"'
+assert_contains "mixed: names the fact file" 'docs/a.md'
+assert_contains "mixed: names the other file" 'README.md'
+assert_contains "mixed: says fact files first" 'Commit the fact files alone first'
+assert_not_contains "mixed: lock is in neither set" 'facts.lock'
+CASES=$((CASES + 1))
+printf '%s' "$OUT" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); if(!/mix fact files/.test(j.hookSpecificOutput.additionalContext)) process.exit(1)' || fail "mixed: JSON" "stdout is not the expected JSON with the hint"
+# staged changes count the same as unstaged ones
+git -C "$D" add -A 2>/dev/null
+hook Edit "$DN/README.md"
+assert_contains "mixed, staged" 'Commit the fact files alone first'
+# an edit of a fact file with a stale parcel: one output carrying the parcel AND the hint
+hook Edit "$DN/docs/a.md"
+assert_contains "mixed + parcel: parcel" 'R-A-2'
+assert_contains "mixed + parcel: hint" 'Commit the fact files alone first'
+# the lock changing beside the fact file is not "other"
+gfresh
+edit_fact
+node "$FACTS" --root "$D" accept R-A-1 >/dev/null
+hook Edit "$DN/docs/a.md"
+assert_not_contains "facts and lock only" 'Commit the fact files alone first'
+# facts only: silent on an edit of an unchanged non-docs file
+gfresh
+edit_fact
+hook Edit "$DN/README.md"
+assert_rc0 "facts only"; assert_silent "facts only"
+# no fact file, other files only: silent
+gfresh
+printf 'x\n' > "$D/README.md"
+printf 'x\n' > "$D/other.txt"
+hook Edit "$DN/README.md"
+assert_rc0 "non-facts only"; assert_silent "non-facts only"
+# a rename of a fact file out of docs counts as a fact-file change
+gfresh
+mkdir -p "$D/src"
+git -C "$D" mv docs/a.md src/a.md.old
+printf 'x\n' > "$D/README.md"
+hook Edit "$DN/README.md"
+assert_contains "renamed fact file" 'docs/a.md'
+# the translation tree is neither fact nor other
+gfresh
+edit_fact
+mkdir -p "$D/docs-translated/ru"
+printf 'x\n' > "$D/docs-translated/ru/a.md"
+hook Edit "$DN/docs-translated/ru/a.md"
+assert_silent "translation tree is not other"
+# a merge in progress: silent
+gfresh
+edit_fact
+printf 'x\n' > "$D/README.md"
+git -C "$D" rev-parse HEAD > "$D/.git/MERGE_HEAD"
+hook Edit "$DN/README.md"
+assert_rc0 "merge in progress"; assert_silent "merge in progress"
+# outside a git worktree: silent
+fresh
+edit_fact
+printf 'x\n' > "$D/README.md"
+hook Edit "$DN/README.md"
+assert_rc0 "no git"; assert_silent "no git"
+# lists are bounded
+gfresh
+edit_fact
+i=1
+while [ "$i" -le 9 ]; do printf 'x\n' > "$D/f$i.txt"; i=$((i + 1)); done
+hook Edit "$DN/f1.txt"
+assert_contains "bounded list" '(+4 more)'
+assert_not_contains "bounded list: the sixth file is not named" 'f6.txt'
+# a linked worktree (the real dispatch layout: `.git` is a file) speaks; MERGE_HEAD in ITS git dir silences it
+gfresh
+WT="$WORK_DIR/wt$N"
+git -C "$D" worktree add -q -b task/x "$WT" HEAD
+D="$WT"
+DN="$(native "$WT")"
+edit_fact
+printf 'x\n' > "$D/README.md"
+hook Edit "$DN/README.md"
+assert_contains "linked worktree" 'Commit the fact files alone first'
+GD="$(sed -n 's/^gitdir: //p' "$D/.git")"
+printf 'x\n' > "$GD/MERGE_HEAD"
+hook Edit "$DN/README.md"
+assert_silent "linked worktree, merge in progress"
+
 # ------------------------------------------------ unparsable / empty stdin: silent, exit 0
 OUT="$(printf 'not json' | node "$HOOK" 2>&1)" && RC=0 || RC=$?
 assert_rc0 "garbage stdin"; assert_silent "garbage stdin"
@@ -288,4 +388,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "$FAIL_COUNT of $CASES assertions failed:$FAILURES" >&2
   exit 1
 fi
-echo "OK: docs-facts-impact hook - $CASES assertions: non-docs path silent, stale parcel delivered as additionalContext (all edit tools, relative path), clean edit silent, script failures reported without blocking, config-driven docs paths and lock exclusion, edits of lock-recorded asset files delivering the parcel (unrecorded files and bad locks silent), unadopted project and bad stdin silent"
+echo "OK: docs-facts-impact hook - $CASES assertions: non-docs path silent, stale parcel delivered as additionalContext (all edit tools, relative path), clean edit silent, script failures reported without blocking, config-driven docs paths and lock exclusion, edits of lock-recorded asset files delivering the parcel (unrecorded files and bad locks silent), the VEN-STK-17 mixed-commit hint (silent when not mixed, in a merge, or outside a repository), unadopted project and bad stdin silent"

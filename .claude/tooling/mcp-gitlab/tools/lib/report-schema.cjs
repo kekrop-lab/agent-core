@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), whose
@@ -66,6 +66,8 @@ const { isKnownTokenSplitUnmeasurableReason } = require('./token-split-reason.cj
 // derives it from this server's own process environment instead of trusting a
 // value a caller typed by hand. See session-id.cjs's own header for why.
 const { deriveSessionId } = require('./session-id.cjs');
+// park-schema.cjs does not require this module, so there is no cycle (#866).
+const { findParkFence } = require('./park-schema.cjs');
 // TOKEN_FIELDS's canonical source is token-split-completeness.cjs, NOT a
 // local literal here (agent-core Task #550 rework r1, reviewer-found: the
 // original fix declared its OWN copy of this six-name list to sidestep a
@@ -85,7 +87,8 @@ const DISPATCH_KINDS = BASE_SCHEMA.properties.dispatches.items.properties.kind.e
 // fence's own info string — the shape the shipped JSON Schema's illustrative
 // block uses (```json ... "schema": "kekrop-task-report/1" ...```),
 // reused rather than reinvented.
-const JSON_FENCE_RE = /```json\n([\s\S]*?)\n```/g;
+// \r? so a note body with CRLF line endings (edited in the GitLab UI on Windows) is read like its LF twin.
+const JSON_FENCE_RE = /```json\r?\n([\s\S]*?)\r?\n```/g;
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -106,6 +109,8 @@ function extractReport(text) {
   if (typeof text !== 'string') return null;
   JSON_FENCE_RE.lastIndex = 0;
   let match;
+  let report = null;
+  let lastReportIndex = -1;
   // eslint-disable-next-line no-cond-assign -- draining every fence in one pass is the point
   while ((match = JSON_FENCE_RE.exec(text)) !== null) {
     let parsed;
@@ -114,9 +119,21 @@ function extractReport(text) {
     } catch (_ignored) {
       continue;
     }
-    if (parsed && parsed.schema === REPORT_SCHEMA) return parsed;
+    if (parsed && parsed.schema === REPORT_SCHEMA) {
+      if (report === null) report = parsed;
+      lastReportIndex = match.index;
+    }
   }
-  return null;
+  // A park comment carries the user's question verbatim, so it may quote a
+  // report fence (#866). The note is a park note when its real, LAST park
+  // fence comes after every report-tagged fence; such a note is never the
+  // report. A report note that merely quotes a park fence earlier keeps
+  // winning, since its own report fence is later.
+  if (report !== null) {
+    const park = findParkFence(text);
+    if (park && park.index > lastReportIndex) return null;
+  }
+  return report;
 }
 
 /**
@@ -303,6 +320,24 @@ const DISPATCH_ENTRY_INPUT_FIELDS = ['role', 'kind', 'model', 'agent_id', 'sessi
  */
 function nowIso() {
   return new Date().toISOString();
+}
+
+/**
+ * Stamps a window's `ended` from the server clock for an entry that started
+ * at `started` (Task #869, REP-DISP-23/24). When that clock reads EARLIER than
+ * `started` it stepped backward between the two stamps: `ended` is stored as
+ * `started` and the measured step (ms) is returned as `clockStepBackMs`.
+ * An unparseable `started` is passed through unchanged so the order check
+ * still refuses it (REP-DISP-25: no other violation is tolerated).
+ */
+function stampEnded(started) {
+  const ended = nowIso();
+  const startedMs = Date.parse(started);
+  const endedMs = Date.parse(ended);
+  if (!Number.isNaN(startedMs) && endedMs < startedMs) {
+    return { ended: started, clockStepBackMs: startedMs - endedMs };
+  }
+  return { ended, clockStepBackMs: null };
 }
 
 /**
@@ -672,10 +707,11 @@ function validateDispatchPatch(patch) {
  * `autoClosed`, the field stays entirely off an entry it does not apply to,
  * rather than persisting as an explicit `null`.
  */
-function applyDispatchPatch(entry, patch, endedValue) {
+function applyDispatchPatch(entry, patch, endedValue, clockStepBackMs) {
   const out = Object.assign({}, entry);
   if (patch.close === true) {
     out.ended = endedValue;
+    if (typeof clockStepBackMs === 'number' && clockStepBackMs > 0) out.clockStepBackMs = clockStepBackMs;
     if (patch.closeDelayed !== undefined && patch.closeDelayed !== null) {
       out.closeDelayed = patch.closeDelayed;
     }
@@ -1048,7 +1084,10 @@ function sweepOpenDispatchWindows(report) {
   const swept = dispatches.map((d) => {
     if (d.ended !== undefined && d.ended !== null) return d;
     zeroedSeqs.push(d.seq);
-    return Object.assign({}, d, { ended: nowIso(), autoClosed: true, finalizeUpperBound: true });
+    const stamp = stampEnded(d.started);
+    const out = Object.assign({}, d, { ended: stamp.ended, autoClosed: true, finalizeUpperBound: true });
+    if (stamp.clockStepBackMs !== null) out.clockStepBackMs = stamp.clockStepBackMs;
+    return out;
   });
   return { dispatches: swept, zeroedSeqs };
 }
@@ -1117,7 +1156,11 @@ function autoCloseOpenWindowsForNewRound(dispatches, endedOverride) {
     closedSeqs.push(d.seq);
     const startedMs = Date.parse(d.started);
     const canUseOverride = overrideUsable && !Number.isNaN(startedMs) && overrideMs >= startedMs;
-    return Object.assign({}, d, { ended: canUseOverride ? endedOverride : nowIso(), autoClosed: true });
+    if (canUseOverride) return Object.assign({}, d, { ended: endedOverride, autoClosed: true });
+    const stamp = stampEnded(d.started);
+    const out = Object.assign({}, d, { ended: stamp.ended, autoClosed: true });
+    if (stamp.clockStepBackMs !== null) out.clockStepBackMs = stamp.clockStepBackMs;
+    return out;
   });
   return { dispatches: closed, closedSeqs };
 }
@@ -1170,6 +1213,9 @@ function autoCloseOpenWindowsForNewRound(dispatches, endedOverride) {
 function isGuessedBoundEntry(d) {
   if (!d) return false;
   if (d.finalizeUpperBound === true) return true;
+  // Task #869 (REP-DISP-24): a clamped window's zero length is a clock-step
+  // artifact, not a measurement.
+  if (d.clockStepBackMs !== undefined && d.clockStepBackMs !== null) return true;
   if (d.autoClosed === true && d.ended === d.started) return true;
   return false;
 }
@@ -2869,6 +2915,7 @@ module.exports = {
   findReportNote,
   validateTokenSplit,
   nowIso,
+  stampEnded,
   validateEndedNotBeforeStarted,
   validateDispatchEntry,
   CLOSE_DELAYED_CAUSES,

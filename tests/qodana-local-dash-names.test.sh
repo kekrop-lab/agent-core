@@ -58,6 +58,9 @@ for a in "$@"; do
 done
 (cd "$PROJ_HOST" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort) >"$FAKE_LOG.files"
 cp "$FAKE_SARIF" "$RESULTS_HOST/qodana.sarif.json"
+# The project model of a healthy run (VEN-QOD-11/12): the verdict needs it.
+mkdir -p "$RESULTS_HOST/projectStructure"
+printf '%s\n' '{"libraries":[{"ideaName":"Maven: g:a:1","unresolved":false}]}' >"$RESULTS_HOST/projectStructure/Maven.json"
 mkdir -p "$RESULTS_HOST/report"
 echo "<html></html>" >"$RESULTS_HOST/report/index.html"
 exit 0

@@ -90,6 +90,24 @@ not a re-measurement performed for this document):
 * anything else — the run itself failed before or during analysis; the finding count (including an empty
   `results` array, per the `/root/.jdks` trap above) is meaningless and must not be read as "clean".
 
+**A run whose Maven import left a library unresolved gets the error verdict, never red and never green
+(the script and the `java-qodana` job both apply the check).** If the project import cannot resolve a
+dependency (a registry or network failure while Qodana's own Maven import runs), every symbol from that
+library is unknown to the inspections: the run reports thousands of false `unused` findings, or none at
+all, and still ends with `invocations[].exitCode` `0` or `255` in an otherwise normal SARIF. Neither
+count says anything about the code. The signal is `projectStructure/Maven.json` in the results
+directory, which carries one `"unresolved": <bool>` per library (measured on
+`jetbrains/qodana-jvm-community:2026.2`: `false` for every library of a healthy run, `true` for a
+library the import could not download, in a run whose SARIF still said exit code `0` and no results).
+The same fact appears in prose as `Roots ... of the library 'Maven: ...' ... were not resolved` in
+`log/idea.log`; the flag is read instead of the log text because it is structured data. One unresolved
+library is enough. The diagnosis line names the number of unresolved libraries and the next step: re-run,
+since the cause is outside the code. A run with no readable `Maven.json` is the error verdict too
+("cannot confirm dependency resolution"), never a silent pass. `qodana-local.sh --check-results <dir>`
+runs the check on a results directory without Docker, and the CI job calls that mode on its results
+directory after relocation and publishing, so a degraded report is still published and looked at, but
+the job fails.
+
 Set `QODANA_IMAGE` to **the same value your project has pinned in its own `.gitlab-ci.yml`**
 (the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same
 name — `stack/java/README.md#parameterizing-java-qodana`) — since this layer no

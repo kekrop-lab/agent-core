@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * commit-message-guard — a PreToolUse hook on the Bash tool (#276). It
  * denies a `git commit` invocation whose statically-known new message text
@@ -23,7 +23,8 @@
  * They previously lived only as prose (`workflow.md` §5, `manifesto.md` §7,
  * `field-notes.md` §8); the refusal text now carries them. Every one of the
  * three is answered by the same fix, which the denial text states: write the
- * message in English to a file and run `git commit -F <file>`.
+ * message in English to a file outside every worktree, run `git commit -F <file>`,
+ * then remove the file.
  *   - A message with a letter of a non-Latin script (Cyrillic, CJK, Greek,
  *     ...) — commit messages are English-only. Decided by Unicode script, not
  *     "non-ASCII": an em-dash, curly quotes or a diacritic Latin letter are
@@ -529,6 +530,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
+const CYGPATH_TIMEOUT_MS = 5000;
+
 let shellTokenize;
 try {
   shellTokenize = require('./shell-tokenize.cjs');
@@ -733,7 +736,13 @@ function findCommitArgs(gitArgs) {
  */
 function tryCygpathW(p) {
   try {
-    const out = execFileSync('cygpath', ['-w', p], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    const out = execFileSync('cygpath', ['-w', p], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      // A hung cygpath must not hang the hook; a timeout throws into the catch
+      // below and the caller takes the drive-letter fallback (same bound as
+      // the git calls in this hook family).
+      timeout: CYGPATH_TIMEOUT_MS,
+    }).toString();
     const trimmed = out.replace(/\r?\n$/, '');
     return trimmed === '' ? null : trimmed;
   } catch {
@@ -865,8 +874,9 @@ function denyMessage(hitLine, source) {
 
 // #691 — one fix for all three new refusals, stated in each denial.
 const WRITE_TO_FILE_FIX =
-  'Write the commit message in English to a file (for example with a heredoc), then run ' +
-  '`git commit -F <file>`.';
+  'Write the commit message in English to a file outside every worktree (OS temp directory) and ' +
+  'remove it after the commit, e.g. ' +
+  '`m=$(mktemp); printf \'%s\\n\' \'Subject\' > "$m"; git commit -F "$m"; rm -f "$m"`.';
 
 function nonLatinDenyMessage(hit, source) {
   const where =

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
@@ -572,11 +572,26 @@ function evaluateApprovalLeg({ mr, requireQaPassed, isRevendorMr }) {
 const REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES = ['tooling/', 'core/', 'stack/'];
 const REVIEW_NOT_APPLICABLE_LOGIC_EXACT = ['bootstrap.sh'];
 
-/** True when `p` (a diff's own new_path/old_path) is executable logic review::not-applicable may never skip past. */
-function pathTouchesLogic(p) {
+/**
+ * The path list the diff leg applies and where it came from (MCP-CONF-12): the project's own
+ * `reviewNotApplicable.logicPaths` when configured (already validated at config load), else the built-in
+ * list. `entries` mixes directory prefixes (ending in "/") and exact file paths, as configured.
+ */
+function resolveLogicPaths() {
+  const block = ctxLib.getProjectConfig().reviewNotApplicable;
+  const configured = block && Array.isArray(block.logicPaths) ? block.logicPaths : null;
+  if (configured) return { entries: configured, source: 'config' };
+  return {
+    entries: [...REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES, ...REVIEW_NOT_APPLICABLE_LOGIC_EXACT],
+    source: 'built-in default',
+  };
+}
+
+/** True when `p` (a diff's own new_path/old_path) matches an entry: a "/"-ending prefix, or an exact path. */
+function pathTouchesLogic(p, entries) {
   if (typeof p !== 'string' || p === '') return false;
-  if (REVIEW_NOT_APPLICABLE_LOGIC_EXACT.includes(p)) return true;
-  return REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES.some((prefix) => p.startsWith(prefix));
+  const list = entries || resolveLogicPaths().entries;
+  return list.some((entry) => (entry.endsWith('/') ? p.startsWith(entry) : p === entry));
 }
 
 async function evaluateNotApplicableDiffLeg({ client, projectId, mr, usedNotApplicable, mrIid }) {
@@ -640,16 +655,17 @@ async function evaluateNotApplicableDiffLeg({ client, projectId, mr, usedNotAppl
     );
   }
 
+  const applied = resolveLogicPaths();
   for (const d of diffs) {
     const candidatePaths = [d && d.new_path, d && d.old_path].filter((p) => typeof p === 'string' && p !== '');
-    const offending = candidatePaths.find((p) => pathTouchesLogic(p));
+    const offending = candidatePaths.find((p) => pathTouchesLogic(p, applied.entries));
     if (offending) {
       return fail(
         'not-applicable-diff',
         `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its diff touches "${offending}" — ` +
-          'executable logic (tooling/, core/, stack/, bootstrap.sh) is never exempt from review; the label is ' +
-          'only for a measurement-only diff.',
-        { path: offending },
+          `executable logic (${applied.entries.join(', ')}; list source: ${applied.source}) is never exempt from ` +
+          'review; the label is only for a measurement-only diff.',
+        { path: offending, logicPaths: applied.entries, logicPathsSource: applied.source },
       );
     }
   }
@@ -812,6 +828,7 @@ module.exports = {
   BARRIER_FAILED_STATUSES,
   REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES,
   REVIEW_NOT_APPLICABLE_LOGIC_EXACT,
+  resolveLogicPaths,
   pathTouchesLogic,
   evaluateMrStateLeg,
   evaluatePipelineExistsLeg,

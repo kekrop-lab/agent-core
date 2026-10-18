@@ -6,7 +6,8 @@
 #   Part A - the REAL bootstrap.sh vendors the working-tree copy of stack/java into scratch consumers
 #     (a scratch clone of this repository with stack/java overlaid from the working tree, so an
 #     uncommitted edit is what is tested). Asserts the job is spliced, that EVERY one of its `rules:`
-#     cases requires $JAVA_DEPENDENCY_CHECK == "true" and is otherwise the matching java-qodana case,
+#     cases requires $JAVA_DEPENDENCY_CHECK == "true", that there are exactly two (release-branch push, tag
+#     push) and no merge_request_event case, each otherwise the matching java-qodana case,
 #     the extends order, the seeded (and never overwritten) project hook, the cache and the always-on
 #     report artifact, and that a consumer without stack/java gets neither job nor hook.
 #   Part B - text checks on the fragment, the script and the parent pom.xml: the command line lives in
@@ -27,7 +28,7 @@
 # ---------------------------------------------------------------------------
 # Docs facts this file checks, named by ID:
 #   VEN-DEPCHK-1 (every rules: case requires the opt-in; no job, no hook without stack/java)
-#   VEN-DEPCHK-2 (the three java-qodana cases and no other)
+#   VEN-DEPCHK-2 (exactly two cases: release-branch push, tag push; no merge_request_event case)
 #   VEN-DEPCHK-3 (extends order; the hook is seeded, never touched once present)
 #   VEN-DEPCHK-4 (NVD cache; report artifact when: always)
 #   VEN-DEPCHK-5 (-DfailBuildOnCVSS=7 on the command line)
@@ -138,7 +139,8 @@ assert_eq "VEN-DEPCHK-1 the vendored script lands in the consumer" "yes" "$([ -f
 JOB1="$(job_body "$CI1" java-dependency-check)"
 IFS1="$(rules_ifs "$JOB1")"
 CASE_COUNT="$(printf '%s\n' "$IFS1" | grep -c '^    - if:' || true)"
-assert_eq "VEN-DEPCHK-2 exactly three rules: cases" "3" "$CASE_COUNT"
+assert_eq "VEN-DEPCHK-2 exactly two rules: cases" "2" "$CASE_COUNT"
+assert_lacks "VEN-DEPCHK-2 no merge_request_event case" "$IFS1" "merge_request_event"
 
 # VEN-DEPCHK-1: EVERY case carries the opt-in (a case without it makes the job exist for a non-opted-in consumer).
 OPT_IN='$JAVA_DEPENDENCY_CHECK == "true"'
@@ -151,12 +153,16 @@ done <<EOF
 $IFS1
 EOF
 
-# VEN-DEPCHK-2: with the opt-in removed, each case is a java-qodana case, in order, and nothing else.
+# VEN-DEPCHK-2: with the opt-in removed, the two cases are java-qodana's release-branch push case and tag case, in
+# order. java-qodana keeps its three cases (the middle one is the merge request, which this job omits).
 QJOB="$(job_body "$QODANA" java-qodana)"
 QIFS="$(rules_ifs "$QJOB")"
 assert_eq "VEN-DEPCHK-2 java-qodana still has three cases (comparison anchor)" "3" "$(printf '%s\n' "$QIFS" | grep -c '^    - if:' || true)"
 STRIPPED="$(printf '%s\n' "$IFS1" | sed "s/\$JAVA_DEPENDENCY_CHECK == \"true\" && //")"
-assert_eq "VEN-DEPCHK-2 the cases equal java-qodana's once the opt-in is removed" "$QIFS" "$STRIPPED"
+EXPECTED="$(printf '%s\n' "$QIFS" | grep -v 'merge_request_event')"
+assert_eq "VEN-DEPCHK-2 the cases are java-qodana's push and tag cases once the opt-in is removed" "$EXPECTED" "$STRIPPED"
+assert_has "VEN-DEPCHK-2 case 1 is the release-branch push" "$(printf '%s\n' "$IFS1" | sed -n 1p)" '$CI_COMMIT_BRANCH =~ /^chore\/release-v'
+assert_has "VEN-DEPCHK-2 case 2 is the tag push" "$(printf '%s\n' "$IFS1" | sed -n 2p)" '$CI_COMMIT_TAG =~ /^v'
 
 # VEN-DEPCHK-3: extends order, and the seeded hook outside the managed block.
 assert_eq "VEN-DEPCHK-3 extends order" "  extends: [.java-dependency-check-defaults, .java-dependency-check-project]" \
@@ -362,7 +368,7 @@ assert_eq "VEN-DEPCHK-11 no other suppressions file was created" "1" "$(find "$P
 
 # ======================= Report =======================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: java-dependency-check is spliced with all three rules: cases requiring JAVA_DEPENDENCY_CHECK, extends its defaults then the seeded project hook, absent without stack/java; the one command line lives in dependency-check.sh with the CVSS 7 gate; the parent manages the plugin inertly; the script yields GREEN/RED/no-verdict and never touches a suppressions file"
+  echo "OK: java-dependency-check is spliced with exactly two rules: cases (release-branch push, tag push; no merge_request_event) requiring JAVA_DEPENDENCY_CHECK, extends its defaults then the seeded project hook, absent without stack/java; the one command line lives in dependency-check.sh with the CVSS 7 gate; the parent manages the plugin inertly; the script yields GREEN/RED/no-verdict and never touches a suppressions file"
   exit 0
 fi
 

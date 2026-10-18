@@ -1,8 +1,10 @@
 # java-dependency-check — OWASP Dependency-Check for stack/java: scans the
 # project's Maven dependencies against the NVD and fails the job on a finding of
-# CVSS 7 or higher. It is OPT-IN and runs on the same release-checkpoint
-# pipelines as java-qodana (ci/qodana.yml); the expensive tier of the two-tier
-# quality gate (manifesto.md, workflow.md), never a per-push check.
+# CVSS 7 or higher. It is OPT-IN and runs on two of the three release-checkpoint
+# pipelines of java-qodana (ci/qodana.yml): the release-branch push and the
+# release tag push, never on the release branch's merge request (see the rules
+# below). The expensive tier of the two-tier quality gate (manifesto.md,
+# workflow.md), never a per-push check.
 #
 # Opt-in: EVERY `rules:` case below also requires `$JAVA_DEPENDENCY_CHECK ==
 # "true"`. A consumer that does not set that variable gets no
@@ -66,15 +68,21 @@ java-dependency-check:
   # Reads and computes only; nothing is published, so a cancel mid-run is safe.
   interruptible: true
   rules:
-    # The three release-checkpoint cases of java-qodana (see ci/qodana.yml for
-    # why those three), each ANDed with the opt-in. Never a task branch or its
-    # merge request.
+    # Two of the three release-checkpoint cases of java-qodana (see ci/qodana.yml
+    # for why those checkpoints), each ANDed with the opt-in. Never a task branch
+    # or any merge request.
+    #
+    # The merge-request case of java-qodana is deliberately absent: this job
+    # needs the NVD API key, which a consumer must store as a protected variable,
+    # and GitLab CE does not expose a protected variable to a merge-request
+    # pipeline (refs/merge-requests/*). The job could never get the key there,
+    # would always exit 2, and would block the release merge request under
+    # "pipelines must succeed". The release-branch push pipeline checks the same
+    # head instead.
     #
     # Case 1: a push to the release branch.
     - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
-    # Case 2: the release branch's own merge request.
-    - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
-    # Case 3: the release tag pipeline, where publish/deploy runs.
+    # Case 2: the release tag pipeline, where publish/deploy runs.
     - if: '$JAVA_DEPENDENCY_CHECK == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
   artifacts:
     when: always

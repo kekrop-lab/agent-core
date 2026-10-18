@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -196,6 +196,12 @@ if [ ! -f "$MANIFEST" ]; then
   echo "ERROR: $MANIFEST not found" >&2
   exit 1
 fi
+# Private scratch directory (Task #858): the intermediate lists used to live at fixed /tmp paths, so two
+# guard runs at the same time (parallel tests in one CI container) overwrote each other's lists and
+# reported a false file-list drift. mktemp -d makes every run independent.
+DRIFT_TMP="$(mktemp -d)"
+trap 'rm -rf "$DRIFT_TMP"' EXIT
+
 
 # Read the manifest through a CR-stripped copy: on a Windows checkout with
 # core.autocrlf=true the manifest itself is materialized with CRLF, and
@@ -208,7 +214,7 @@ fi
 # files were CRLF-converted the hash check still fails on the first pass —
 # but now as a proper per-file FAILED report, which the second pass below
 # diagnoses instead of leaving an unexplained wall of red.
-MANIFEST_NOCR=/tmp/instructions-drift-manifest-nocr.yml
+MANIFEST_NOCR="$DRIFT_TMP"/instructions-drift-manifest-nocr.yml
 tr -d '\r' < "$MANIFEST" > "$MANIFEST_NOCR"
 
 echo "== verifying vendored file hashes against $MANIFEST =="
@@ -223,17 +229,17 @@ if [ "$SHA_STATUS" -ne 0 ]; then
   echo ""
   echo "== check 1 reported failures; diagnosing real drift vs line-endings-only =="
 
-  FAILED_TMP=/tmp/instructions-drift-failed.txt
+  FAILED_TMP="$DRIFT_TMP"/instructions-drift-failed.txt
   printf '%s\n' "$SHA_OUTPUT" \
     | grep -E ': FAILED( open or read)?$' \
     | sed -E 's/: FAILED( open or read)?$//' \
     > "$FAILED_TMP" || true
 
   DRIFT_COUNT=0
-  DRIFT_LIST=/tmp/instructions-drift-real.txt
+  DRIFT_LIST="$DRIFT_TMP"/instructions-drift-real.txt
   : > "$DRIFT_LIST"
   EOL_COUNT=0
-  EOL_LIST=/tmp/instructions-drift-eol.txt
+  EOL_LIST="$DRIFT_TMP"/instructions-drift-eol.txt
   : > "$EOL_LIST"
 
   while IFS= read -r f; do
@@ -301,7 +307,7 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
-awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-drift-manifest.txt
+awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > "$DRIFT_TMP"/instructions-drift-manifest.txt
 
 # The set of .claude/stack/<name> prefixes this manifest ITSELF lists — i.e.
 # the agent-core stack/<name> layer(s) this consumer has actually vendored
@@ -315,8 +321,8 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > /tmp/instructions-
 # artifactId is refused up front by that script whenever it collides with an
 # entry in this very set, which is exactly what keeps the distinction below
 # meaningful.
-grep '^\.claude/stack/' /tmp/instructions-drift-manifest.txt \
-  | awk -F/ '{ print $3 }' | sort -u > /tmp/instructions-drift-vendored-stack-layers.txt
+grep '^\.claude/stack/' "$DRIFT_TMP"/instructions-drift-manifest.txt \
+  | awk -F/ '{ print $3 }' | sort -u > "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt
 
 # Paths under .claude/ that must NEVER be reported as vendored, however the
 # `git ls-files` walk below enumerates the TRACKED tree. This is the "once
@@ -473,8 +479,8 @@ is_project_owned() {
     .claude/stack/*)
       sn="${1#.claude/stack/}"
       sn="${sn%%/*}"
-      if [ -s /tmp/instructions-drift-vendored-stack-layers.txt ] \
-        && grep -qxF "$sn" /tmp/instructions-drift-vendored-stack-layers.txt; then
+      if [ -s "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt ] \
+        && grep -qxF "$sn" "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt; then
         return 1 # a genuinely vendored agent-core stack/<name> layer -- check normally
       fi
       return 0 # a foreign stack/<artifactId> tree -- never reported as vendored
@@ -536,9 +542,9 @@ is_project_owned() {
   # enumeration's own maintenance rule stated above.
   [ -f .claude/commands/onboard.md ] && echo .claude/commands/onboard.md
   true
-} | sort > /tmp/instructions-drift-actual.txt
+} | sort > "$DRIFT_TMP"/instructions-drift-actual.txt
 
-if ! diff -u /tmp/instructions-drift-manifest.txt /tmp/instructions-drift-actual.txt; then
+if ! diff -u "$DRIFT_TMP"/instructions-drift-manifest.txt "$DRIFT_TMP"/instructions-drift-actual.txt; then
   echo "ERROR: vendored file set on disk does not match $MANIFEST (file-list drift)" >&2
   exit 1
 fi

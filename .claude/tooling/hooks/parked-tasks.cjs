@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * parked-tasks — a SessionStart hook (Task #694). At the start of an
  * interactive (top-level) session it lists every open Task parked at
@@ -78,7 +78,11 @@ const TOTAL_DEADLINE_MS = Number(process.env.PARKED_TASKS_TEST_DEADLINE_MS) || 8
 const MAX_PARKED = 50;
 const NOTES_PER_TASK = 20;
 
-const JSON_FENCE_RE = /```json\n([\s\S]*?)\n```/g;
+// Same single-line, line-anchored shape as park-schema.cjs; the LAST tagged
+// fence wins because the user's prose precedes the real block.
+// CRLF is accepted (a note edited in the GitLab UI on Windows): `$` under /m
+// stops only before "\n", so the closing fence is checked by lookahead.
+const JSON_FENCE_RE = /^```json\r?\n([^\r\n]*)\r?\n```(?=\r?$)/gm;
 
 /** Emits the hook's JSON (or nothing) and lets the process end. */
 function emit(text, cb) {
@@ -98,20 +102,21 @@ function failureLine(reason) {
   return `Parked-Tasks check did not run: ${clean}`;
 }
 
-/** Parses the first fenced json block carrying the park schema, or null. */
+/** Parses the LAST fenced json block carrying the park schema, or null. */
 function extractPark(text) {
   if (typeof text !== 'string') return null;
   JSON_FENCE_RE.lastIndex = 0;
   let m;
+  let found = null;
   while ((m = JSON_FENCE_RE.exec(text)) !== null) {
     try {
       const parsed = JSON.parse(m[1]);
-      if (parsed && parsed.schema === PARK_SCHEMA) return parsed;
+      if (parsed && parsed.schema === PARK_SCHEMA) found = parsed;
     } catch (_ignored) {
       // not this fence
     }
   }
-  return null;
+  return found;
 }
 
 /**

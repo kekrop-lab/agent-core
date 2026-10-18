@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/job-play.cjs — `job_play` (#427, child of the #426 audit). Plays
  * (starts) one manual job (`POST projects/:id/jobs/:job_id/play`) — the
@@ -51,6 +51,13 @@
  * then, the same way #366 added it to the two cancel tools after finding it
  * live.
  *
+ * ONE OBSERVED EXCEPTION TO THAT 403 PICTURE (#854, Budget-ai field report):
+ * a freshly created pipeline answers HTTP 400 "Unplayable Job" for some seconds
+ * after its job already reads `manual`. That is the one response `job_play`
+ * retries (re-reading the job first, capped backoff, about 30 s total, then the
+ * last error unchanged); a 403, any other 400 and any other error stay an
+ * immediate refusal.
+ *
  * `job_variables_attributes` — GitLab's `play` endpoint accepts this
  * optional array (job-level CI/CD variable overrides for the run being
  * started) — IS DELIBERATELY NOT EXPOSED here. This Task's own scope is
@@ -74,7 +81,33 @@ const ctxLib = require('../context.cjs');
 // a delayed ("scheduled") job whose own timer play forces to start early.
 const PLAYABLE_JOB_STATUSES = ['manual', 'scheduled'];
 
+// MCP-PIPE-4 retry: a job of a freshly created pipeline already reports
+// `manual` yet its first play answers HTTP 400 "Unplayable Job" for some
+// seconds (Budget-ai field report, #854). Only that exact response is
+// retried, with a capped doubling backoff, until the total elapsed time
+// would pass RETRY_BOUND_MS; then the last error is rethrown unchanged.
+const RETRY_BOUND_MS = 30000;
+const RETRY_FIRST_DELAY_MS = 1000;
+const RETRY_MAX_DELAY_MS = 5000;
+
+// Injectable so tests never wait (see setTimersForTest below).
+let timers = {
+  now: () => Date.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+function isUnplayable400(e) {
+  return !!e && e.statusCode === 400 && /Unplayable Job/i.test(String(e.message));
+}
+
 module.exports = {
+  // Test seam only: replaces the clock/sleep pair; call with no argument to restore.
+  setTimersForTest(t) {
+    timers = t || {
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    };
+  },
   name: 'job_play',
   description:
     'Plays (starts) one manual CI job by id. Refuses, naming the actual status found, if the job is not ' +
@@ -100,33 +133,51 @@ module.exports = {
       // pinned to one project for its whole lifetime, see context.cjs's own
       // header) 404s here and asToolResult turns that into a refusal,
       // exactly like every other tool in this family.
-      const current = await client.rest({
-        method: 'GET',
-        path: ctxLib.projectPath(projectId, `/jobs/${jobId}`),
-      });
-      const currentStatus = current.json && current.json.status;
-      if (!PLAYABLE_JOB_STATUSES.includes(currentStatus)) {
+      const jobPath = ctxLib.projectPath(projectId, `/jobs/${jobId}`);
+      const precheck = async () => {
+        const current = await client.rest({ method: 'GET', path: jobPath });
+        const currentStatus = current.json && current.json.status;
+        if (PLAYABLE_JOB_STATUSES.includes(currentStatus)) return null;
         return ctxLib.refusedResult(
           `job ${jobId} is not playable in its current state ("${currentStatus}") — play only applies to a manual or scheduled job`,
           { jobId, status: currentStatus },
         );
-      }
+      };
+      const refusal = await precheck();
+      if (refusal) return refusal;
 
-      const res = await client.rest({
-        method: 'POST',
-        path: ctxLib.projectPath(projectId, `/jobs/${jobId}/play`),
-      });
+      const startedAt = timers.now();
+      let retries = 0;
+      let res;
+      for (;;) {
+        try {
+          res = await client.rest({ method: 'POST', path: `${jobPath}/play` });
+          break;
+        } catch (e) {
+          if (!isUnplayable400(e)) throw e;
+          const delay = Math.min(RETRY_FIRST_DELAY_MS * 2 ** retries, RETRY_MAX_DELAY_MS);
+          if (timers.now() - startedAt + delay > RETRY_BOUND_MS) throw e;
+          await timers.sleep(delay);
+          // Re-read: a job that left manual/scheduled meanwhile is refused
+          // as today, with no further POST.
+          const nowRefusal = await precheck();
+          if (nowRefusal) return nowRefusal;
+          retries += 1;
+        }
+      }
       const j = res.json || {};
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #292. (Same field set job-retry.cjs/job-cancel.cjs already
       // read — nothing new here.)
-      return ctxLib.textResult({
+      const out = {
         id: j.id,
         name: j.name,
         status: j.status,
         webUrl: j.web_url,
-      });
+      };
+      if (retries > 0) out.retries = retries;
+      return ctxLib.textResult(out);
     });
   },
 };

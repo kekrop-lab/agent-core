@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -40,7 +40,7 @@
  */
 
 const HOOK_DENIES = {
-  'bash-host-guard': ['unscoped-find', 'recursion-bound'],
+  'bash-host-guard': ['unscoped-walk', 'recursion-bound'],
   'commit-identity-guard': ['identity-mismatch', 'recursion-bound'],
   'commit-message-guard': [
     'module-load-failure',
@@ -55,7 +55,7 @@ const HOOK_DENIES = {
   'gitlab-fence': ['glab-direct', 'pat-read', 'curl-host', 'curl-host-unknown', 'module-load-failure', 'recursion-bound'],
   'gitlab-secrets-file-fence': ['secrets-path', 'path-unresolvable', 'secrets-pattern'],
   'glab-identity': ['inline-token-missing', 'recursion-bound'],
-  'push-credential-guard': ['missing-recipe', 'recursion-bound'],
+  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound'],
   'script-allowlist-guard': ['no-marker', 'not-agent-facing', 'architect-only', 'recursion-bound'],
   'session-hygiene': ['role-conflict'],
   'vendored-file-write-fence': ['vendored-file-write'],
@@ -121,14 +121,14 @@ const PROTECTIVE = {
   'gitlab-fence': ['glab-direct', 'pat-read', 'curl-host', 'curl-host-unknown', 'module-load-failure', 'recursion-bound'],
   'gitlab-secrets-file-fence': ['secrets-path', 'path-unresolvable', 'secrets-pattern'],
   'glab-identity': ['inline-token-missing', 'recursion-bound'],
-  'push-credential-guard': ['missing-recipe', 'recursion-bound'],
+  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound'],
   'vendored-file-write-fence': ['vendored-file-write'],
   sibling_issue_create: ['target-repo-label-missing', 'sibling-issue-write-permission'],
 };
 
 // Every other declared rule, listed explicitly so a new id must be classified.
 const PROCEDURAL = {
-  'bash-host-guard': ['unscoped-find', 'recursion-bound'],
+  'bash-host-guard': ['unscoped-walk', 'recursion-bound'],
   'commit-message-guard': [
     'module-load-failure',
     'recursion-bound',

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/facts-field.cjs — the FORMAT of the Facts field of a Task description (agent-core Task #817, child of
  * Issue #814). Pure: no I/O, no network module and no require of any kind, so policy.cjs (which every script that
@@ -18,10 +18,11 @@
 const FACTS_SCHEMA = 'kekrop-facts/1';
 const RULE = 'facts-field';
 
-const FENCE_OPEN = '```' + FACTS_SCHEMA + '\n';
+// `\r?\n` throughout: a description saved with CRLF reads like its LF twin.
+const FENCE_OPEN_RE = /```kekrop-facts\/1\r?\n/g;
 // The depends-on block the Facts block must directly follow (same fence policy.cjs parses; a literal here so this
 // module stays free of any require).
-const DEPENDS_ON_FENCE_RE = /```kekrop-depends-on\/1\n[\s\S]*?\n```/;
+const DEPENDS_ON_FENCE_RE = /```kekrop-depends-on\/1\r?\n[\s\S]*?\r?\n```/;
 
 // The input schema of the optional "facts" argument of work_item_create / work_item_update.
 const INPUT_SCHEMA = {
@@ -64,10 +65,11 @@ function serializeFacts(list) {
  * would delete the quote. Returns `{start, raw}` (start = index of the opening fence) or null.
  */
 function locateBlock(text) {
-  const start = text.lastIndexOf(FENCE_OPEN);
+  let start = -1;
+  for (const m of text.matchAll(FENCE_OPEN_RE)) start = m.index;
   if (start < 0) return null;
   if (start > 0 && text[start - 1] !== '\n') return null;
-  const tail = /^```kekrop-facts\/1\n([\s\S]*?)\n```\s*$/.exec(text.slice(start));
+  const tail = /^```kekrop-facts\/1\r?\n([\s\S]*?)\r?\n```\s*$/.exec(text.slice(start));
   if (!tail) return null;
   const dep = DEPENDS_ON_FENCE_RE.exec(text);
   if (dep) {
@@ -100,7 +102,7 @@ function parseFacts(text) {
 function stripFacts(text) {
   const t = String(text);
   const found = locateBlock(t);
-  return found ? t.slice(0, found.start).replace(/\n+$/, '') : t;
+  return found ? t.slice(0, found.start).replace(/(?:\r?\n)+$/, '') : t;
 }
 
 /** The text with its Facts block replaced by `list` (appended after everything else when there was none). */
@@ -108,7 +110,9 @@ function withFacts(text, list) {
   const block = serializeFacts(list);
   if (!block.ok) return block;
   const base = stripFacts(text).replace(/\s+$/, '');
-  return { ok: true, rule: RULE, text: `${base}\n\n${block.text}` };
+  // The new block follows the text's own line ending, so a CRLF description is never left with mixed endings.
+  const eol = String(text).includes('\r\n') ? '\r\n' : '\n';
+  return { ok: true, rule: RULE, text: `${base}${eol}${eol}${block.text.replace(/\n/g, eol)}` };
 }
 
 module.exports = {

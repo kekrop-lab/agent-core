@@ -112,3 +112,10 @@ The stem is the basename without its last extension, or the whole basename when 
 
 The bound is overridden by a positive integer in `DOCS_FACTS_HOOK_TIMEOUT_MS` (milliseconds; a test seam). Unset, empty, non-numeric, zero or negative keeps 20000, and a value with trailing text uses its leading integer.
 The hook reads it from its own process environment, set by whoever launches the session, never from the edited file or any command string. On a timeout the child is killed and the delivered report names the bound in seconds.
+
+### VEN-STK-17 — `docs-facts-impact.cjs` warns, after an edit, when the worktree's uncommitted changes mix fact files with other files
+- **kind:** req
+- **depends:** VEN-STK-2
+
+After an `Edit`, `Write` or `MultiEdit` in a project that has `.claude/docs-facts.json`, the hook inspects the uncommitted changes (staged or not) of the edited file's worktree. When they hold at least one governed fact file and at least one other path that is neither a fact file, nor the lock, nor in the translation tree (the docs config's `translationPath`, default `docs-translated`; the lock and the tree are excluded from both sets), it returns one hint in the same `additionalContext` channel as VEN-STK-2. The hint names both sets as bounded lists and says to commit the fact files alone first, because the doc-first facts-first check refuses the merge otherwise.
+It is silent while a merge is in progress (`MERGE_HEAD` present), outside a git worktree, and when the set is not mixed (facts and lock only, or no fact file). It never blocks and never fails the edit: the hook still exits 0.

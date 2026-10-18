@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -661,8 +661,10 @@ function validateDependsOnList(list) {
   return ok('depends-on-list', { value: list });
 }
 
+// `\r?\n` on both fence lines: a description saved with CRLF (edited in the GitLab UI on Windows) must read like its
+// LF twin (Task #871); the lazy body never swallows the `\r` of the closing line break.
 const DEPENDS_ON_FENCE_RE = new RegExp(
-  '```' + DEPENDS_ON_SCHEMA.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\n([\\s\\S]*?)\\n```',
+  '```' + DEPENDS_ON_SCHEMA.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\r?\\n([\\s\\S]*?)\\r?\\n```',
 );
 
 /**
@@ -909,7 +911,8 @@ function parseDescription(text) {
   const factsResult = factsField.parseFacts(text);
   if (!factsResult.ok) return refuse('description-parse', 'facts block invalid', { factsResult });
 
-  const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/\n+$/, '');
+  // Line endings are normalised on the parts (a read only): a CRLF description yields the same parts as its LF twin.
+  const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/(?:\r?\n)+$/, '').replace(/\r\n/g, '\n');
 
   const headerMatch = DESCRIPTION_HEADER_RE.exec(body);
   if (headerMatch) {
@@ -974,7 +977,8 @@ function parseDescriptionLegacyTolerant(text) {
   // `factsError` with `facts` null, and the text is stripped of every such block so it cannot leak into a legacy body.
   const factsResult = factsField.parseFacts(text);
   const factsParts = factsResult.ok ? { facts: factsResult.value } : { facts: null, factsError: factsResult.reason };
-  text = factsField.stripFacts(text);
+  // Read-only path: normalise CRLF once the Facts block is stripped, so every regex below sees plain `\n`.
+  text = factsField.stripFacts(text).replace(/\r\n/g, '\n');
 
   const strict = parseDependsOn(text);
   if (strict.ok) {
@@ -1215,11 +1219,13 @@ function validateProjectConfig(config) {
   if (!config.roles || typeof config.roles !== 'object') {
     return refuse('project-config', '"roles" is required and must be an object (role -> {username, patFile})', {});
   }
-  // Task #749: each role entry may carry an OPTIONAL "email", the commit
-  // identity recorded for that role in project_params.md. The doc-first merge
-  // gate reads roles["tech-writer"].email to check who authored a fact-file
-  // commit; a present-but-malformed value is refused here rather than
-  // silently never matching at merge time.
+  // Each role entry may carry an OPTIONAL "email", the commit identity
+  // recorded for that role in project_params.md. The doc-first merge gate
+  // reads roles["tech-writer"].email to check who authored a fact-file
+  // commit, from this config file at the MR's target-branch tip (the MR head
+  // only when the target has no docs layer yet), not from the copy this server
+  // loaded at start; a present-but-malformed value is refused here rather
+  // than silently never matching at merge time.
   for (const [roleKey, roleEntry] of Object.entries(config.roles)) {
     if (roleEntry && typeof roleEntry === 'object' && roleEntry.email !== undefined && roleEntry.email !== null) {
       if (typeof roleEntry.email !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(roleEntry.email)) {
@@ -1370,7 +1376,77 @@ function validateProjectConfig(config) {
   // added/removed/reordered steps) — tools/lib/release-plan-steps.cjs owns its meaning and its validation.
   const releasePlanReason = validateReleasePlanConfig(config.releasePlan);
   if (releasePlanReason !== null) return refuse('project-config', releasePlanReason, {});
+  // Task #864 (MCP-CONF-12/13): the OPTIONAL "reviewNotApplicable.logicPaths" list the review::not-applicable
+  // diff leg reads. A present but invalid value is refused here, never silently replaced by the built-in list.
+  const logicPathsCheck = validateReviewNotApplicableConfig(config.reviewNotApplicable);
+  if (!logicPathsCheck.ok) return logicPathsCheck;
   return ok('project-config', { config });
+}
+
+// "reviewNotApplicable" is absent, null, or an object (unknown keys such as "_comment" tolerated); inside it,
+// "logicPaths" is absent/null or a non-empty array of relative path strings: a directory prefix ending in "/"
+// or an exact file path. An absolute path or a ".." segment is refused: the leg compares against repository-
+// relative diff paths, so such an entry could never match (or would reach outside the repository).
+function validateReviewNotApplicableConfig(block) {
+  if (block === undefined || block === null) return ok('project-config');
+  if (typeof block !== 'object' || Array.isArray(block)) {
+    return refuse('project-config', '"reviewNotApplicable", when present, must be an object ({ "logicPaths": [...] })', {});
+  }
+  const list = block.logicPaths;
+  if (list === undefined || list === null) return ok('project-config');
+  if (!Array.isArray(list) || list.length === 0) {
+    return refuse(
+      'project-config',
+      '"reviewNotApplicable.logicPaths", when present, must be a non-empty array of path strings (an empty array is refused, never read as "use the built-in list")',
+      { value: list },
+    );
+  }
+  for (let i = 0; i < list.length; i += 1) {
+    const entry = list[i];
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      return refuse('project-config', `"reviewNotApplicable.logicPaths[${i}]" must be a non-empty string`, { index: i, value: entry });
+    }
+    // Matching is byte-exact against git's repository-relative POSIX paths (MCP-CONF-12), so an entry that is
+    // not already in that normalized form could never match and would silently disable the leg (MCP-CONF-13).
+    if (entry !== entry.trim()) {
+      return refuse(
+        'project-config',
+        `"reviewNotApplicable.logicPaths[${i}]" must not have leading or trailing whitespace: ${JSON.stringify(entry)}`,
+        { index: i, value: entry },
+      );
+    }
+    if (entry.includes('\\')) {
+      return refuse(
+        'project-config',
+        `"reviewNotApplicable.logicPaths[${i}]" must use "/" separators, not a backslash: ${JSON.stringify(entry)}`,
+        { index: i, value: entry },
+      );
+    }
+    if (entry.startsWith('/') || /^[A-Za-z]:/.test(entry)) {
+      return refuse(
+        'project-config',
+        `"reviewNotApplicable.logicPaths[${i}]" must be a repository-relative path, not an absolute one: ${JSON.stringify(entry)}`,
+        { index: i, value: entry },
+      );
+    }
+    // One trailing "/" marks a directory prefix and is not an empty segment.
+    const segments = (entry.endsWith('/') ? entry.slice(0, -1) : entry).split('/');
+    if (segments.includes('..')) {
+      return refuse(
+        'project-config',
+        `"reviewNotApplicable.logicPaths[${i}]" must not contain a ".." segment: ${JSON.stringify(entry)}`,
+        { index: i, value: entry },
+      );
+    }
+    if (segments.some((seg) => seg === '.' || seg === '')) {
+      return refuse(
+        'project-config',
+        `"reviewNotApplicable.logicPaths[${i}]" must be a normalized path with no "." or empty segment (no leading "./", no "a//b"): ${JSON.stringify(entry)}`,
+        { index: i, value: entry },
+      );
+    }
+  }
+  return ok('project-config');
 }
 
 // A positive integer cap, the shape both "reworkCap.review" and "reworkCap.qa" take.

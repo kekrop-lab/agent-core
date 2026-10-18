@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -20,8 +20,13 @@ released. Project-specific facts live in the two files below.
 
 Same seam as `skills/<role>/SKILL.md` + `project_patterns.md`. Three rules:
 
-* **The project file always wins, wholesale, where it speaks** — no partial merge. Where silent, this
-  file is the contract verbatim.
+* **The project file always wins where it speaks, in one of two forms.** A plain `## N.` section of
+  `workflow_overrides.md` replaces vendored section N wholesale (the default); a section `## N. (amend)`
+  (a title may follow the marker) changes only the points it states, each opening with `Replaces <name>:`
+  (the vendored bullet's leading bold phrase, or its first words quoted) or `Adds:` (never naming a
+  vendored point); every unstated point stays in force verbatim, and a `Replaces` naming a point absent
+  from the vendored section is a HALT, never read as an addition. Where silent, this file is the contract
+  verbatim.
 * **Do not renumber or remove a section of this file** — add, if you must.
 * **Read order:** this file, then `workflow_overrides.md`, then `project_params.md`.
 

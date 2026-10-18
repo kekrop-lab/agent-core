@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -370,7 +370,11 @@ async function checkTaskReportGate(client, projectId, taskIid) {
   if (!completenessCheck.ok) {
     return { refusal: `task-report-incomplete: Task #${taskIid}'s report is not yet complete — ${completenessCheck.rule}: ${completenessCheck.reason}`, branch: null };
   }
-  return { refusal: null, branch: typeof found.report.branch === 'string' && found.report.branch !== '' ? found.report.branch : null };
+  // #848: the agent_id of every recorded dispatch, for the cleanup script's --agents.
+  const agentIds = (Array.isArray(found.report.dispatches) ? found.report.dispatches : [])
+    .map((d) => (d && typeof d.agent_id === 'string' ? d.agent_id : ''))
+    .filter((id) => id !== '');
+  return { refusal: null, branch: typeof found.report.branch === 'string' && found.report.branch !== '' ? found.report.branch : null, agentIds };
 }
 
 module.exports = {
@@ -473,7 +477,7 @@ module.exports = {
         // Task #702: the order of the close lives in the results — what comes after this call is named here, so
         // no document has to be read first: the cleanup script (with the branch to pass) when the Task had a
         // branch, then any step the project declares under closeSteps.afterClose.
-        result.nextSteps = closeConfig.nextStepsAfterClose(reportGate.branch, closeConfig.readCloseConfig());
+        result.nextSteps = closeConfig.nextStepsAfterClose(reportGate.branch, closeConfig.readCloseConfig(), reportGate.agentIds);
 
         return ctxLib.textResult(result);
       }

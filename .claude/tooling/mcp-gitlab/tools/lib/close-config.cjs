@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/close-config.cjs — everything the Task-close tools (report_finalize, item_close) take from
  * this project's own machine-readable config file (MCP_GITLAB_PROJECT_CONFIG, `.claude/mcp-gitlab-config.json`)
@@ -39,6 +39,15 @@
 
 const ctxLib = require('../../context.cjs');
 const { diffBodyOmitted } = require('./report-mining.cjs');
+const { isStepNotApplicable } = require('./release-plan-steps.cjs');
+
+/**
+ * What report_finalize stores as `adoptionEntryText` when the caller omits it in a project that records
+ * `adoption-notes` as not applicable. A fixed non-empty string, so it is distinct from `null` (nobody
+ * answered) and from an absent key (predates the field), and it opens with the "no adoption entry" sentinel so
+ * the milestone reconcile classifier reads it as a recorded negative, never as a missing answer.
+ */
+const ADOPTION_NOT_APPLICABLE_MARKER = 'no adoption entry: not applicable (this project records adoption-notes as not applicable)';
 
 /** The vendored rework cap (core/workflow.md §11), used when the project declares none. */
 const DEFAULT_REWORK_CAP = 3;
@@ -61,6 +70,8 @@ function readCloseConfig() {
   if (Number.isInteger(rule.fixed)) testsAdded = { fixed: rule.fixed };
   else if (typeof rule.pattern === 'string') testsAdded = { pattern: rule.pattern, paths: typeof rule.paths === 'string' ? rule.paths : null };
   return {
+    // The same reader release_plan uses, so "adoption-notes is not applicable" means one thing everywhere.
+    adoptionNotesNotApplicable: isStepNotApplicable(c.releasePlan, 'adoption-notes'),
     reworkCap: {
       review: Number.isInteger(cap.review) ? cap.review : null,
       qa: Number.isInteger(cap.qa) ? cap.qa : null,
@@ -183,14 +194,19 @@ function nextStepsAfterFinalize(taskIid, cfg) {
  * The steps item_close's result names for a closed Task: the cleanup script (with the branch to pass) when the
  * Task had a branch, then the project's declared ones. `branch` is the branch the Task's report records.
  */
-function nextStepsAfterClose(branch, cfg) {
+function nextStepsAfterClose(branch, cfg, agentIds) {
   const steps = [];
   if (typeof branch === 'string' && branch !== '') {
+    // The agent ids of the report's dispatches[]: the script selects the worktree (and the branch checked out in it)
+    // of each. Only plain id tokens are passed on, so nothing in the step text can be read as shell syntax.
+    const ids = Array.from(new Set((Array.isArray(agentIds) ? agentIds : []).filter((id) => typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id))));
+    const agentsArg = ids.length > 0 ? ` --agents ${ids.join(',')}` : '';
     steps.push(
-      `Clean up the local branch and worktree: sh ${CLEANUP_SCRIPT} ${branch} [<worktree-path>] — run it only when the ` +
+      `Clean up the local branch and worktrees: sh ${CLEANUP_SCRIPT} ${branch} [<worktree-path>]${agentsArg} — run it only when the ` +
         'Task\'s own sub-session is finished (naming the branch asserts that); pass <worktree-path> only when the report or ' +
-        'the harness names a placeholder worktree; on a stop (exit 2, nothing removed) relay what it printed to the ' +
-        'user, never force past it with --force or -D',
+        'the harness names a placeholder worktree; --agents (every dispatches[] agent_id of the report) also removes the ' +
+        'worktree and branch of each recorded dispatch, and skips an id with no worktree; on a stop (exit 2, nothing ' +
+        'removed) relay what it printed to the user, never force past it with --force or -D',
     );
   }
   return steps.concat(cfg.closeSteps.afterClose);
@@ -199,6 +215,7 @@ function nextStepsAfterClose(branch, cfg) {
 module.exports = {
   DEFAULT_REWORK_CAP,
   CLEANUP_SCRIPT,
+  ADOPTION_NOT_APPLICABLE_MARKER,
   readCloseConfig,
   resolveCap,
   countTestsAdded,

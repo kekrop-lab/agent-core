@@ -58,17 +58,17 @@ Why: `repo::*` is group-level, so a project's label listing returns every `repo:
 
 The refusals are: no `.mcp.json` at the target; the key declared nowhere; disagreeing declarations; a declared value that is not a `repo::*` name; a declared label absent from the target's own labels.
 
-### MCP-STAT-11 — `handoff_accept` of a change or feature Task with an MR evaluates the doc-first kind and Facts legs early and reports violations as warnings
+### MCP-STAT-11 — `handoff_accept` of a change or feature Task with an MR evaluates the doc-first kind, Facts and facts-first legs early and reports violations as warnings
 - **kind:** req
-- **depends:** MCP-STAT-5, MCP-MR-32, MCP-MR-34, MCP-MR-35
+- **depends:** MCP-STAT-5, MCP-MR-15, MCP-MR-32, MCP-MR-34, MCP-MR-35
 
-It evaluates the legs of MCP-MR-34 (the change-facts leg for both kinds, and the feature-adds-fact leg for a feature) on the head of the Task branch, with the same reader the merge gate uses (the base and head locks of MCP-MR-32 and the Facts field as of that moment, MCP-MR-35). Each violation is one entry of a non-blocking `warnings` array in the result. A Task with no MR is not checked.
+It evaluates the legs of MCP-MR-34 (the change-facts leg for both kinds, and the feature-adds-fact leg for a feature) on the head of the Task branch, with the same reader the merge gate uses (the base and head locks of MCP-MR-32 and the Facts field as of that moment, MCP-MR-35). It also evaluates the facts-first leg (`doc-first-facts-first`, MCP-MR-15) on the commits of the MR: a commit that changes code and is not later than the first commit that touches a fact file is a violation, and so is one commit touching both. Each violation is one entry of a non-blocking `warnings` array in the result. A Task with no MR is not checked.
 
 ### MCP-STAT-12 — Each `handoff_accept` doc-first warning carries the rule, fact IDs and fix text the merge refusal would give
 - **kind:** req
 - **depends:** MCP-STAT-11, MCP-MR-36
 
-The rule name (`doc-first-change-facts` or `doc-first-feature-adds-fact`), the offending fact IDs and the fix text are those of the merge refusal for the same state, and every offender is listed. A clean Task yields no warnings.
+The rule name (`doc-first-change-facts`, `doc-first-feature-adds-fact` or `doc-first-facts-first`), the offending fact IDs or, for the facts-first leg, the offending commit shas, and the fix text are those of the merge refusal for the same state, and every offender is listed. A clean Task, and a branch whose first fact commit precedes every code commit, yields no warnings.
 
 ### MCP-STAT-13 — The `handoff_accept` doc-first check never changes the accept and never refuses
 - **kind:** req

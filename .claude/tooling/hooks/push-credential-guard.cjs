@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
  * Denies a resolved `git push` invocation unless its own command line
@@ -70,15 +70,13 @@
  * shared `agent.pat`). It is gone because it CANNOT be implemented
  * correctly under this harness, not because the property it wanted
  * stopped mattering. The MEASURED mechanism, not just the conclusion:
- * role resolution for that leg reused `./active-role.cjs`, which finds
- * the acting role by scanning `input.transcript_path` for the last
- * `[Claude Log | <Role>]` banner inside a transcript entry of type
- * `assistant` (its own `assistantText()` reads `type === 'assistant'`
- * entries only). A DISPATCHED sub-session's own banner never lands in
+ * role resolution for that leg scanned `input.transcript_path`
+ * for the last `[Claude Log | <Role>]` banner inside a transcript entry of
+ * type `assistant` (only `type === 'assistant'` entries were read). A DISPATCHED sub-session's own banner never lands in
  * the transcript as an `assistant` entry while that sub-session is
  * actually running — the harness only ever quotes it afterward, inside a
  * `user`-type completion-summary entry, once the dispatch has already
- * finished. So `active-role.cjs` does not FAIL inside a dispatched
+ * finished. So that scan does not FAIL inside a dispatched
  * sub-session — it SUCCEEDS, confidently, and returns the ORCHESTRATING
  * ARCHITECT's own banner (the last one an `assistant` entry actually
  * carries at that point), never the dispatched role's own. The removed
@@ -96,6 +94,26 @@
  * role-ownership leg to this hook without first finding a transcript
  * signal that actually reflects a dispatched sub-session's own identity
  * WHILE it is running, not only after it has finished.
+ *
+ * THIS HOOK DOES NOT RESOLVE THE ACTING ROLE AT ALL, NOT EVEN FOR THE
+ * REMEDY TEXT (Task #879). It once did, to name the acting role's PAT file
+ * in the remedy; that was NOT cosmetic. Inside a dispatched sub-session the
+ * resolution always yields the orchestrating Architect, so a denied Coder
+ * was told to push with `architect.pat` — a file the commit-ownership leg
+ * below exempts, so following the advice would pass every guard and push
+ * silently under the Architect's identity (the #448 defect, produced by
+ * this guard's own advice) while the same message said "never another
+ * role's file". The remedy therefore always prints the generic
+ * `<role>.pat (or agent.pat)` placeholder and the resolver module is gone.
+ *
+ * THE COMMIT-OWNERSHIP LEG (Task #870, TOOL-CRED-14..18) IS NOT THAT LEG
+ * COMING BACK. It never asks "who is acting"; it keys on the COMMITS' identity:
+ * the pushed commits are computed from the command alone, each committer is
+ * resolved to a role through the shared §7 table (`identity-table.cjs`), and
+ * the push is denied when a commit's role differs from the role of the
+ * `<role>.pat` the push names (`architect.pat` exempt). It fails open in every
+ * case where the set or a role cannot be established (TOOL-CRED-16) and every
+ * git call is time-bounded. Known limits are stated in TOOL-CRED-18.
  *
  * `git push --dry-run`/`-n` IS STILL A PUSH ATTEMPT FOR THIS GUARD (Task
  * #449's own scope decision) — matches `git-bans-guard.cjs`'s own
@@ -133,11 +151,9 @@
  * `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a template for the
  * caller to fill in with the PARENT directory step (1) just printed, never
  * a value this hook resolves for them (it has no shell of its own to run
- * step (1) in). `<role>.pat` is the resolved role's own basename when the
- * role is known (a generic `<role>.pat (or agent.pat)` placeholder
- * otherwise, since role resolution here is best-effort and used ONLY to
- * make the remedy text more specific, never to enforce anything — see
- * "REMOVED, DELIBERATELY" above). The trailing `push` arguments are reused
+ * step (1) in). `<role>.pat (or agent.pat)` is always the generic
+ * placeholder, never a resolved role's file (see "THIS HOOK DOES NOT
+ * RESOLVE THE ACTING ROLE" above). The trailing `push` arguments are reused
  * VERBATIM from the actual invocation being denied (so the remedy targets
  * the same remote/refspec the blocked command already named), and the
  * helper script path uses the portable, vendored form every role's own
@@ -147,19 +163,13 @@
  * host, left as the documented `<host>[:<port>]` placeholder (resolving it
  * would mean an extra `git remote`/`git config` shell-out on every single
  * `git push` this hook inspects, for a value Task #449's own scope line
- * never asked this hook to fill in — only "the acting role's own PAT path
- * substituted, when known").
+ * never asked this hook to fill in).
  *
  * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
  * substitution bodies, here-doc bodies), `./command-resolve.cjs`
- * (env/wrapper/`sh -c`/`eval`/subshell resolution) and `./active-role.cjs`
- * (the "which role is active" resolver, originally extracted from the
- * since-removed isolation hook at this same Task rather than re-derived — see
- * that module's own header) — used HERE only to make the ready-to-paste
- * remedy name the acting role's own PAT file when resolvable, never to
- * gate anything (see "REMOVED, DELIBERATELY" above). `require()`d the
+ * (env/wrapper/`sh -c`/`eval`/subshell resolution). `require()`d the
  * same defensive way as every sibling in this family: inside a try/catch
- * that fails open if any of the three is missing or throws at load time.
+ * that fails open if either is missing or throws at load time.
  *
  * Segment/recursion shape — modeled directly on `git-bans-guard.cjs`'s own
  * `checkSegment()`/`evaluateCommandString()` pair (same task: "recognize a
@@ -219,6 +229,7 @@
 'use strict';
 
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 let shellTokenize;
 try {
@@ -234,11 +245,22 @@ try {
   commandResolve = null;
 }
 
-let activeRoleLib;
+// The ownership leg's two helpers (Task #870): the shared §7 reader
+// (`identity-table.cjs`, extracted from `commit-identity-guard.cjs` so the
+// table is never read by a second copy) and the MSYS path translation. A
+// load failure disables ONLY the ownership leg (fail open), never the
+// recipe check above it.
+let identityTable;
 try {
-  activeRoleLib = require('./active-role.cjs');
+  identityTable = require('./identity-table.cjs');
 } catch {
-  activeRoleLib = null;
+  identityTable = null;
+}
+let nativePath;
+try {
+  nativePath = require('./native-path.cjs');
+} catch {
+  nativePath = null;
 }
 
 // Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
@@ -304,20 +326,6 @@ const RESET_VALUE = 'credential.helper=';
 const HELPER_ENTRY_RE = /^credential\.helper=!/;
 
 /**
- * `<role>.pat`'s own basename — `core/agents/*.md`'s own hardcoded mapping
- * (`.claude/project_params.md` §7 confirms the same set): every role
- * lowercases its own banner token except `TechWriter`, which hyphenates to
- * `tech-writer.pat` (`core/agents/tech-writer.md`'s own hardcoded name).
- * This table is PORTABLE, not project-specific — identical across every
- * consumer of this vendored `tooling` layer, the same way `KNOWN_ROLES` in
- * `active-role.cjs` already is.
- */
-function rolePatBasename(role) {
-  if (role === 'TechWriter') return 'tech-writer.pat';
-  return role.toLowerCase() + '.pat';
-}
-
-/**
  * Resolves `gitArgs` (the tokens AFTER the resolved command word `git`
  * itself) into `{ cValues, subIdx }`: `cValues` is every `-c`'s own VALUE
  * token, in left-to-right order, found among git's own GLOBAL options
@@ -365,7 +373,7 @@ function collectGlobalDashC(gitArgs) {
  * exactly the shape the worktree-isolation sandbox refuses (see header
  * comment).
  */
-function readyToPasteCommand(role, pushArgs) {
+function readyToPasteCommand(pushArgs) {
   // `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a TEMPLATE for the
   // caller to fill in with the PARENT directory `resolveCmd` below prints,
   // never a value this hook resolves itself (it has no shell of its own to
@@ -373,9 +381,9 @@ function readyToPasteCommand(role, pushArgs) {
   // used to combine the two steps into one). Emitted with the placeholder
   // literal on purpose: seeing `.claude/secrets/gitlab/` here is expected
   // and correct now, unlike before Task #458 (see header comment).
-  const patFile = role
-    ? '<checkout-root>/.claude/secrets/gitlab/' + rolePatBasename(role)
-    : '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)';
+  // Always the generic placeholder (Task #879): no signal names the acting
+  // role reliably, and a wrong concrete file name is a security defect.
+  const patFile = '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)';
   const pushTail = pushArgs.length > 0 ? pushArgs.join(' ') : 'origin <branch>';
   const pushCmd =
     'git -c credential.helper= -c credential.helper=\'!".claude/tooling/git-credential-agent.sh" ' +
@@ -425,8 +433,7 @@ const HEREDOC_NOTE =
   '(`: > path/to/file.md`), then fill it with `Edit`.';
 
 function missingRecipeMessage(problem, ctx, pushArgs) {
-  const role = ctx.role;
-  const { resolveCmd, pushCmd } = readyToPasteCommand(role, pushArgs);
+  const { resolveCmd, pushCmd } = readyToPasteCommand(pushArgs);
   return tag('missing-recipe',
     '**Blocked: `git push` with no explicit credential configuration** (Issue #448 — a dispatched ' +
     "role's bare push falls through to the ambient credential manager and lands under a DIFFERENT " +
@@ -450,6 +457,168 @@ function missingRecipeMessage(problem, ctx, pushArgs) {
     placeholderBranchNote(pushArgs) +
     (ctx.inHeredoc ? HEREDOC_NOTE : '')
   );
+}
+
+// ---------------------------------------------------------------------------
+// COMMIT-OWNERSHIP LEG (Task #870; TOOL-CRED-14..18). Runs only AFTER the
+// recipe check passed. For a push whose helper entry names `<role>.pat`, the
+// commits being pushed are computed from the command alone
+// (`git rev-list <src>... --not --remotes=<remote>`, the shapes measured in
+// TOOL-CRED-11), each COMMITTER is resolved to a role through the shared §7
+// table (`identity-table.cjs`), and the push is denied when any commit's role
+// differs from the PAT's role. `architect.pat` is exempt (TOOL-CRED-12);
+// `agent.pat` (the shared fallback the recipe message itself offers) names no
+// role and is exempt too (TOOL-CRED-14, known limit TOOL-CRED-18 item 4). EVERY case where the set or a role cannot be
+// established allows the push (TOOL-CRED-16): this leg is a tripwire for the
+// observed incident (a role pushing with another role's token), never a
+// reason to block a push it cannot reason about.
+// ---------------------------------------------------------------------------
+
+// Every git call here is bounded: a stuck git must never hang a push. A
+// timeout throws, the catch in `ownershipVerdict()` turns it into "allow"
+// (TOOL-CRED-19, item 5). The env override exists only so the test can force
+// the timeout path deterministically (a 1 ms bound) instead of sleeping 5 s;
+// an unset or non-positive value keeps the 5000 ms default.
+const OWNERSHIP_GIT_TIMEOUT_MS =
+  Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10) > 0
+    ? Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10)
+    : 5000;
+
+// `git push` options that take a SEPARATE value token.
+const PUSH_VALUE_OPTIONS = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
+// Options after which the commit set is not "what the refspecs name".
+const PUSH_UNCOMPUTABLE_FLAGS = new Set(['--all', '--mirror', '--delete', '-d', '--tags', '--prune']);
+
+function runGit(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: OWNERSHIP_GIT_TIMEOUT_MS,
+    windowsHide: true,
+  });
+}
+
+/** `<role>` of the `<role>.pat` the helper entry names, or `null`. */
+function patRoleOf(cValues, helperIdx) {
+  const helper = cValues[helperIdx];
+  const matches = [...helper.matchAll(/([A-Za-z0-9_-]+)\.pat\b/g)];
+  if (matches.length === 0) return null;
+  return matches[matches.length - 1][1].toLowerCase();
+}
+
+/** Remote name and source refs the push command names, or `null` (uncomputable). */
+function pushTargets(pushArgs) {
+  const positional = [];
+  for (let i = 0; i < pushArgs.length; i++) {
+    const a = pushArgs[i];
+    if (a === '--') {
+      positional.push(...pushArgs.slice(i + 1));
+      break;
+    }
+    if (PUSH_UNCOMPUTABLE_FLAGS.has(a)) return null;
+    if (PUSH_VALUE_OPTIONS.has(a)) {
+      i += 1;
+      continue;
+    }
+    if (a.startsWith('--repo=')) return null; // the remote comes from an option: not resolved here
+    if (a.startsWith('-')) continue;
+    positional.push(a);
+  }
+  if (positional.length === 0) return null; // bare push: remote and branch come from config
+  const remote = positional[0];
+  // A URL (or a path) has no remote-tracking refs: the exclusion would
+  // over-count (TOOL-CRED-11).
+  if (/[/:\\@]/.test(remote)) return null;
+  const sources = [];
+  for (const spec of positional.slice(1)) {
+    const noForce = spec.startsWith('+') ? spec.slice(1) : spec;
+    const colon = noForce.indexOf(':');
+    const src = colon === -1 ? noForce : noForce.slice(0, colon);
+    if (src === '') return null; // `:dst` deletes a ref
+    if (src.startsWith('-') || /[*?\[]/.test(src)) return null;
+    sources.push(src);
+  }
+  if (sources.length === 0) sources.push('HEAD'); // `git push <remote>` pushes the current branch
+  return { remote, sources };
+}
+
+function ownershipDenyMessage(patRole, commitRoles) {
+  const roles = [...commitRoles].sort();
+  if (roles.length > 1) {
+    return tag('ownership',
+      '**Blocked: this push carries commits of several roles under one non-architect PAT** (Task #870). ' +
+      'The commits being pushed belong to ' + roles.map((r) => '`' + r + '`').join(' and ') +
+      ' (by committer identity), the PAT you named is `' + patRole + '.pat`. One non-architect PAT ' +
+      'cannot carry both: push each role\'s commits separately with that role\'s own PAT ' +
+      '(' + roles.map((r) => '`' + r + '.pat`').join(', ') + '), or, for a release-branch push the ' +
+      'Architect owns, use `architect.pat`.'
+    );
+  }
+  return tag('ownership',
+    '**Blocked: this push is made with `' + patRole + '.pat` but its commits belong to the `' + roles[0] +
+    '` role** (Task #870 — a role pushing with another role\'s token lands the push under the wrong ' +
+    'GitLab user). The commits being pushed are identified by committer identity in the project\'s ' +
+    'agent-identities table. Fix: push with the commits\' own role\'s PAT — replace `' + patRole +
+    '.pat` with `' + roles[0] + '.pat` in the credential-helper entry and re-run the same push.'
+  );
+}
+
+/**
+ * The ownership verdict for one push whose recipe already passed. Returns a
+ * deny message or `null` (allow). Never throws: every failure is "allow".
+ */
+function ownershipVerdict(gitArgs, subIdx, patRole, ctx) {
+  try {
+    if (!identityTable || !nativePath) return null;
+    if (patRole === null || patRole === 'architect' || patRole === 'agent') return null;
+    // A global `-C`/`--git-dir`/`--work-tree` or a `cd`/`pushd` anywhere in the
+    // command moves the repository the push targets: unresolvable here.
+    if (ctx.cdPresent) return null;
+    for (const t of gitArgs.slice(0, subIdx)) {
+      if (t === '-C' || t === '--git-dir' || t === '--work-tree' || /^--(git-dir|work-tree)=/.test(t) || /^-C./.test(t)) {
+        return null;
+      }
+    }
+    if (typeof ctx.cwd !== 'string' || ctx.cwd === '') return null;
+    const cwd = nativePath.toNativePath(ctx.cwd);
+
+    const targets = pushTargets(gitArgs.slice(subIdx + 1));
+    if (targets === null) return null;
+    const remotes = runGit(cwd, ['remote']).split(/\r?\n/).map((r) => r.trim());
+    if (!remotes.includes(targets.remote)) return null;
+
+    // One `--format` line per commit, marked with \x01 so a header line can
+    // never be mistaken for data.
+    const out = runGit(cwd, [
+      'rev-list',
+      '--format=%x01%cn%x09%ce',
+      ...targets.sources,
+      '--not',
+      '--remotes=' + targets.remote,
+    ]);
+    const committers = [];
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.startsWith('\x01')) continue;
+      const [name, email] = line.slice(1).split('\t');
+      committers.push({ name, email });
+    }
+    if (committers.length === 0) return null;
+
+    const table = identityTable.loadIdentityTable(ctx.cwd);
+    if (table.length === 0) return null;
+    const commitRoles = new Set();
+    for (const c of committers) {
+      const row = table.find((r) => r.username === c.name && r.email === c.email);
+      // An unlisted identity (a human) or a row with no role is skipped per
+      // commit; the other commits are still checked (TOOL-CRED-16, item 3).
+      if (row && row.role) commitRoles.add(row.role);
+    }
+    if ([...commitRoles].every((r) => r === patRole)) return null;
+    return ownershipDenyMessage(patRole, commitRoles);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -496,7 +665,8 @@ function checkGitInvocation(gitArgs, ctx) {
     );
   }
 
-  return null;
+  // Recipe complete: the commit-ownership leg (TOOL-CRED-14).
+  return ownershipVerdict(gitArgs, subIdx, patRoleOf(cValues, helperIdx), ctx);
 }
 
 /**
@@ -584,16 +754,12 @@ function main() {
   // default for this hook family; see header comment, "Fails OPEN".
   if (!shellTokenize || !commandResolve) return allow();
 
-  // Role resolution is best-effort and used ONLY to make the ready-to-paste
-  // remedy name the acting role's own PAT file (header comment, "REMOVED,
-  // DELIBERATELY") — never to gate anything. `role` is simply `null` here
-  // when the library failed to load or the banner is absent, and the
-  // remedy falls back to a generic `<role>.pat` placeholder in that case.
-  const role = activeRoleLib ? activeRoleLib.resolveActiveRole(input.transcript_path) : null;
-
   let verdict;
   try {
-    verdict = evaluateCommandString(command, 0, { role, inHeredoc: false });
+    // `cdPresent`: a `cd`/`pushd` anywhere makes the repository a push
+    // targets unknowable from the hook's own cwd (the ownership leg fails open).
+    const cdPresent = /(^|[\s;&|(`])(cd|pushd)(\s|$)/.test(command);
+    verdict = evaluateCommandString(command, 0, { inHeredoc: false, cwd: input.cwd, cdPresent });
   } catch {
     return allow();
   }

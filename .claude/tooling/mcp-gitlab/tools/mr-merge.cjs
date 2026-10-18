@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable
@@ -128,17 +128,17 @@
  * way `report-mining.cjs`'s own `code` field is, from `mr.diff_refs.base_sha`/
  * `head_sha` via `GET .../repository/compare`, never the branch name (stays
  * correct after the branch is deleted post-merge) — against
- * `tools/lib/merge-gate.cjs`'s own `REVIEW_NOT_APPLICABLE_LOGIC_PREFIXES`/
- * `_EXACT`, and refuses, naming
- * the first offending path, the moment one is found under `tooling/`,
- * `core/`, `stack/`, or is `bootstrap.sh` itself. A measurement MR
+ * `tools/lib/merge-gate.cjs`'s `resolveLogicPaths()` list, and refuses, naming
+ * the first offending path, the list applied and its source. The list is the
+ * project's own `reviewNotApplicable.logicPaths` when its config declares one
+ * (Task #864, MCP-CONF-12), else the built-in default: `tooling/`, `core/`,
+ * `stack/` and `bootstrap.sh` itself. A measurement MR
  * legitimately carries only records produced by running existing scripts —
  * a baseline file, a measured population under `docs/`, the MR's own text —
  * so this check is what keeps the label from becoming a general escape
- * hatch. These are THIS repository's own directories (agent-core dogfoods
- * its own tooling, `AGENTS.md` Part 2 §1) — a shipped default hardcoded the
- * identical way `DEFAULT_REVENDOR_BRANCH_PATTERN` above already is, not a
- * per-project config choice.
+ * hatch. The built-in default is THIS repository's own layout (agent-core
+ * dogfoods its own tooling, `AGENTS.md` Part 2 §1), hardcoded the identical
+ * way `DEFAULT_REVENDOR_BRANCH_PATTERN` above already is.
  *
  * TRUNCATION DEFENSE ON `repository/compare` (#516 rework r1). GitLab's own
  * compare endpoint reports no "overflow"/truncation flag of its own (unlike
@@ -256,7 +256,8 @@ module.exports = {
     'it to the end. A manual/blocked pipeline is refused at once as ' +
     '"pipeline-awaiting-action", naming the jobs to play. ' +
     'review::not-applicable is checked, never taken on trust: it is refused when the MR touches executable ' +
-    'logic (tooling/, core/, stack/, bootstrap.sh) or its diff cannot be confirmed complete. A re-vendor MR ' +
+    'logic (the project\'s reviewNotApplicable.logicPaths, else tooling/, core/, stack/, bootstrap.sh; the refusal ' +
+    'names the list and its source) or its diff cannot be confirmed complete. A re-vendor MR ' +
     '(source branch chore/agent-core-vX.Y.Z) skips the review and qa legs. ' +
     'When the project declares barrier jobs, each is checked individually in the head pipeline: an unplayed one ' +
     'is played and the call refuses ("barrier-started") until you call again after it finishes; a failed one ' +
@@ -327,7 +328,6 @@ module.exports = {
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
         client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
-        techWriterEmail: docFirstConfig.roles && docFirstConfig.roles['tech-writer'] && docFirstConfig.roles['tech-writer'].email,
       });
       for (const docFirstLeg of docFirstLegs) {
         if (!docFirstLeg.result.ok) return refusalFromLeg(docFirstLeg.result);

@@ -56,11 +56,31 @@
 #                             registry credentials/mirrors reach the bootstrap
 #                             step. The file is the consumer's; never vendored.
 #   --check-sarif <file>      only read a SARIF report and print the verdict;
-#                             no docker, no image needed. This is the same step
-#                             the full run ends with.
+#                             no docker, no image needed. Reads the finding
+#                             count only; it does not check dependency
+#                             resolution (use --check-results for the verdict).
+#   --check-results <dir>     only read a results directory and print the full
+#                             verdict: the dependency-resolution check below,
+#                             then the SARIF step on <dir>/qodana.sarif.json.
+#                             No docker, no image needed. This is the same step
+#                             the full run ends with, and the one the java-qodana
+#                             CI job calls on its results directory.
 #
 # Exit status: 0 green, 1 red, 2 error (a failed analysis, an unreadable
-# report, or invalid input). Red and error are therefore distinguishable.
+# report, unresolved dependencies, or invalid input). Red and error are
+# therefore distinguishable.
+#
+# Dependency resolution is checked whenever a SARIF report exists, before the
+# finding count is trusted: if the Maven project import left even one library
+# unresolved, the verdict is error (exit 2) with a diagnosis naming the number
+# of unresolved libraries, whatever the SARIF says, because unresolved symbols
+# make the findings (false "unused" by the thousand) and equally an empty result
+# list worthless. Signal: <results>/projectStructure/Maven.json, one
+# "unresolved": <bool> per library; it turns true on a degraded import
+# (reproduced on jetbrains/qodana-jvm-community:2026.2). If that file is missing
+# or is not a project model, the verdict is error too ("cannot confirm
+# dependency resolution"), never a silent pass. The check runs on the results
+# directory alone, so the CI job runs this script in --check-results mode.
 #
 # When docker run leaves no SARIF report (exit 2), the script prints one
 # diagnosis line with its next step, from what Docker reported about the
@@ -182,6 +202,53 @@ EOF
   return 0
 }
 
+# --- dependency-resolution check (VEN-QOD-11, VEN-QOD-12) ----------------------
+# A run whose Maven project import left a library unresolved evidences nothing:
+# every symbol from that library is unknown to the inspections, so findings
+# (thousands of false "unused") AND an empty result list are both untrustworthy.
+# Signal, chosen by reproduction on jetbrains/qodana-jvm-community:2026.2 (a
+# project whose only dependency could not be downloaded): the project model
+# <results-dir>/projectStructure/Maven.json carries one "unresolved": <bool>
+# per library, and flips to true for it, while the run still ended with a
+# green SARIF (exitCode 0, 0 results). The log line "Roots ... of the library
+# 'Maven: ...' ... were not resolved" (log/idea.log) is the same fact in prose;
+# the flag is read instead because it is structured data, not message text.
+# Prints the verdict line and returns 0 when every library is resolved, 2 when
+# one or more is not, or when the file is missing/unreadable/not a project
+# model (a run that cannot confirm resolution is not passed as green).
+check_dependencies() {
+  local file="$1" n
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    echo "$PROG: error (cannot confirm dependency resolution: project model missing or unreadable: $file)"
+    return 2
+  fi
+  # LC_ALL=C: byte-oriented, so a non-UTF-8 byte in a library name cannot abort grep.
+  if ! LC_ALL=C grep -q '"libraries"' "$file"; then
+    echo "$PROG: error (cannot confirm dependency resolution: no \"libraries\" list in the project model: $file)"
+    return 2
+  fi
+  n="$(LC_ALL=C grep -oE '"unresolved"[[:space:]]*:[[:space:]]*true' "$file" | wc -l | tr -d '[:space:]')"
+  if [ "$n" -gt 0 ]; then
+    echo "$PROG: error (dependency resolution incomplete: $n Maven librar$([ "$n" -eq 1 ] && echo y || echo ies) unresolved, so the analysis evidences nothing about the code, neither its findings nor their absence. Next step: re-run; the cause is outside the code, typically a registry or network problem during the project import)"
+    return 2
+  fi
+  return 0
+}
+
+# check_results <results-dir>: the full verdict of a run. When a SARIF report
+# exists, dependency resolution is checked BEFORE check_sarif trusts the finding
+# count; with no SARIF, check_sarif reports the missing report as before. The
+# CI job java-qodana calls this very mode (VEN-QOD-13), so both surfaces share
+# one implementation.
+check_results() {
+  local dir="${1%/}" rc=0
+  if [ -f "$dir/qodana.sarif.json" ]; then
+    check_dependencies "$dir/projectStructure/Maven.json" || rc=$?
+    [ "$rc" -eq 0 ] || return "$rc"
+  fi
+  check_sarif "$dir/qodana.sarif.json"
+}
+
 # --- argument parsing --------------------------------------------------------
 IMAGE="${QODANA_IMAGE:-}"
 BASELINE="${QODANA_BASELINE:-}"
@@ -189,10 +256,11 @@ PROJECT_DIR="${QODANA_PROJECT_DIR:-}"
 CACHE_ROOT="${QODANA_LOCAL_CACHE_ROOT:-}"
 MAVEN_SETTINGS="${QODANA_MAVEN_SETTINGS:-}"
 CHECK_ONLY=""
+CHECK_MODE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --image|--baseline|--project-dir|--cache-root|--maven-settings|--check-sarif)
+    --image|--baseline|--project-dir|--cache-root|--maven-settings|--check-sarif|--check-results)
       [ $# -ge 2 ] || die "option $1 needs a value"
       case "$1" in
         --image) IMAGE="$2" ;;
@@ -200,7 +268,8 @@ while [ $# -gt 0 ]; do
         --project-dir) PROJECT_DIR="$2" ;;
         --cache-root) CACHE_ROOT="$2" ;;
         --maven-settings) MAVEN_SETTINGS="$2" ;;
-        --check-sarif) CHECK_ONLY="$2" ;;
+        --check-sarif) CHECK_ONLY="$2"; CHECK_MODE=sarif ;;
+        --check-results) CHECK_ONLY="$2"; CHECK_MODE=results ;;
       esac
       shift 2
       ;;
@@ -214,7 +283,11 @@ done
 
 if [ -n "$CHECK_ONLY" ]; then
   rc=0
-  check_sarif "$CHECK_ONLY" || rc=$?
+  if [ "$CHECK_MODE" = "results" ]; then
+    check_results "$CHECK_ONLY" || rc=$?
+  else
+    check_sarif "$CHECK_ONLY" || rc=$?
+  fi
   exit "$rc"
 fi
 
@@ -328,6 +401,9 @@ fi
 # A SARIF left by an earlier run would be trusted as this run's result if the
 # new run died before writing one.
 rm -f "$SARIF"
+# Same for the project model: a Maven.json left by an earlier (healthy) run
+# would vouch for dependency resolution of this one.
+rm -rf "$WORK/results/projectStructure"
 
 # --save-report is what makes the browsable report/index.html exist.
 # CI_PROJECT_DIR is set inside the container because a consumer's qodana.yaml
@@ -365,7 +441,7 @@ MSYS_NO_PATHCONV=1 docker run --name "$CONTAINER" \
 # crash). A docker failure that left no SARIF surfaces as the missing-report
 # error below.
 RC=0
-check_sarif "$SARIF" || RC=$?
+check_results "$WORK/results" || RC=$?
 if [ "$RC" -eq 2 ] && [ "$DOCKER_EXIT" -ne 0 ]; then
   echo "$PROG: docker run exited with status $DOCKER_EXIT"
 fi

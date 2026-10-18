@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * agent-core version-check — a SessionStart hook. Advisory only: it
  * compares the tag pinned in the consumer's own vendoring manifest
@@ -315,6 +315,7 @@ function emitWarning(pinnedTag, latest, cachedCheckedAt) {
  */
 function spawnBackgroundRefresh(sourceUrl) {
   try {
+    // hook-child-timeout: allow detached child the hook never waits on (unref)
     const child = spawn(process.execPath, [__filename, '--refresh-only', sourceUrl], {
       detached: true,
       stdio: 'ignore',

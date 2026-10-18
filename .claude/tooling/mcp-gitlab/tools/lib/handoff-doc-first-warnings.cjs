@@ -1,0 +1,79 @@
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
+/*
+ * tools/lib/handoff-doc-first-warnings.cjs — the early, NON-BLOCKING doc-first
+ * check `handoff_accept` runs (agent-core Task #852; MCP-STAT-11..14).
+ *
+ * WHY: `mr_merge` refuses a kind::change / kind::feature MR whose lock changes
+ * contradict the Task's kind or Facts field only at merge time, which can be
+ * hours after the Tech-Writer's commit. This evaluates the SAME legs
+ * (`evaluateDocFirstLegs`, the reader `mr_merge_checks` uses) when the handoff
+ * is accepted and reports each violation as a warning with the merge refusal's
+ * own rule name, fact IDs and fix text.
+ *
+ * NEVER BLOCKS (MCP-STAT-13): this function never throws and never refuses.
+ * An input it cannot read yields ONE "could not run" warning, because a check
+ * that silently reports nothing would read as "clean".
+ *
+ * ONLY the two kind/Facts legs are reported: the other doc-first legs
+ * (code-needs-docs, author, coverage, ...) stay at the merge gate, as the Task
+ * scopes this to checks 10 and 12.
+ */
+
+'use strict';
+
+const ctxLib = require('../../context.cjs');
+const mergeGate = require('./merge-gate.cjs');
+const docFirst = require('./doc-first-gate.cjs');
+const { fetchAllPages } = require('./mr-support.cjs');
+
+const CHECKED_KINDS = ['kind::change', 'kind::feature'];
+const REPORTED_RULES = [docFirst.RULE.changeFacts, docFirst.RULE.featureAddsFact];
+const COULD_NOT_RUN_RULE = 'doc-first-check-not-run';
+
+function couldNotRun(reason) {
+  return [{ rule: COULD_NOT_RUN_RULE, reason: `the early doc-first check could not run: ${reason}` }];
+}
+
+/** Fact IDs a failing leg's extras name, in a stable order. */
+function factIdsOf(result) {
+  const ids = new Set();
+  for (const key of ['addedFacts', 'unlistedFacts', 'editedFacts', 'removedFacts']) {
+    if (Array.isArray(result[key])) for (const id of result[key]) ids.add(id);
+  }
+  return [...ids].sort();
+}
+
+/**
+ * Returns the warnings[] array for one Task: `[]` for a Task that is not
+ * checked or is clean, otherwise the violations or the single "could not run"
+ * entry. `labelTitles` are the Task's labels as the caller already read them.
+ */
+async function docFirstWarnings({ client, projectId, iid, labelTitles }) {
+  if (!labelTitles.some((l) => CHECKED_KINDS.includes(l))) return [];
+  try {
+    const mrs = await fetchAllPages(client, ctxLib.projectPath(projectId, '/merge_requests'), { state: 'opened' });
+    const prefix = `task/${iid}-`;
+    const mine = (Array.isArray(mrs) ? mrs : [])
+      .filter((m) => m && typeof m.source_branch === 'string' && m.source_branch.startsWith(prefix))
+      .sort((a, b) => b.iid - a.iid);
+    // No MR yet: nothing to evaluate (MCP-STAT-11), not an input failure.
+    if (mine.length === 0) return [];
+    // The list response carries no diff_refs, which the lock readers need.
+    const res = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId, `/merge_requests/${mine[0].iid}`) });
+    const legs = await mergeGate.evaluateDocFirstLegs({
+      client, projectId, mr: res.json, mrIid: mine[0].iid, naming: ctxLib.getProjectConfig().naming,
+    });
+    // An unreadable input or an unresolvable branch/kind means the legs were not evaluated.
+    const broken = legs.find(
+      (l) => l.result.ok === false && (l.result.rule === docFirst.RULE.inputs || l.result.rule === docFirst.RULE.branch),
+    );
+    if (broken) return couldNotRun(broken.result.reason);
+    return legs
+      .filter((l) => l.result.ok === false && REPORTED_RULES.includes(l.result.rule))
+      .map((l) => ({ rule: l.result.rule, factIds: factIdsOf(l.result), reason: l.result.reason }));
+  } catch (err) {
+    return couldNotRun(err.message);
+  }
+}
+
+module.exports = { docFirstWarnings, COULD_NOT_RUN_RULE };

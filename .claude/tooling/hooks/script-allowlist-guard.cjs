@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * script-allowlist-guard — a PreToolUse hook on the Bash tool (Task #438,
  * Issue #433's "allowlist, not denylist" move). Denies an attempt to run a

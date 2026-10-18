@@ -38,7 +38,7 @@ The exit status follows the verdict: zero for green, non-zero for red and for er
 - **kind:** req
 - **depends:** VEN-QOD-6, VEN-QOD-3
 
-The script reads the exit code of every invocation in the SARIF report before it counts `results`. Exit code `0` means the count is trusted, so no results is green and any result is red; `255` is the failure-threshold gate result, so it is red and never an execution error. Any other exit code, and a missing, unreadable or invocation-less SARIF report, is an error verdict naming the exit code; an empty `results` array is then never reported as clean.
+The script reads the exit code of every invocation in the SARIF report before it counts `results`. Exit code `0` means the count is trusted, unless the dependency-resolution check refuses it first, so no results is green and any result is red; `255` is the failure-threshold gate result, so it is red and never an execution error. Any other exit code, and a missing, unreadable or invocation-less SARIF report, is an error verdict naming the exit code; an empty `results` array is then never reported as clean.
 The SARIF-reading step is separable from the docker run, so it can be exercised on a SARIF file alone.
 
 ### VEN-QOD-8 — `qodana-local.sh` never edits `qodana.yaml` or a baseline file
@@ -60,3 +60,24 @@ The script states only what Docker reported, never a guess.
 
 When Docker reports an OOM kill, the diagnosis names the container's memory ceiling; the next step is to raise the Docker/VM memory limit, because retrying unchanged fails again. The diagnosis names an external kill only when it is directly observed: the `docker run` client itself ended with its own exit status above 128 (terminated by a signal) while Docker records no OOM kill; the next step is to free host memory and retry.
 A container exit status above 128 with no OOM kill recorded does not show who sent the signal, so it is not an external kill. That case, every other case, and an unreadable container state get the diagnosis that the cause could not be determined, with the raw statuses and both next steps.
+
+### VEN-QOD-11 — `qodana-local.sh` refuses the verdict when the run's Maven project import left a library unresolved
+- **kind:** req
+- **depends:** VEN-QOD-7, VEN-QOD-6
+
+A Qodana run whose project import left one or more Maven libraries unresolved evidences nothing about the code: its findings and equally its absence of findings are not trustworthy. Whenever a SARIF report exists, the script checks dependency resolution before it trusts the finding count of VEN-QOD-7, and one unresolved library is enough to refuse. The verdict is then error, exit status 2, never red and never green, even when the SARIF says exit code `0` with no results.
+The script prints one diagnosis line naming the cause (dependency resolution incomplete), the number of unresolved libraries and the next step (re-run; the cause is outside the code).
+The 0 green, 1 red and 2 error contract of VEN-QOD-6 and VEN-QOD-7 is otherwise unchanged, and a run with every library resolved gets the verdicts it got before.
+
+### VEN-QOD-12 — When the signal source of the dependency-resolution check is missing or unreadable, `qodana-local.sh` gives the error verdict
+- **kind:** req
+- **depends:** VEN-QOD-11
+
+On a run that produced a SARIF report, a missing or unreadable signal source of the check of VEN-QOD-11 is itself the error verdict, exit status 2. The script prints its own message that dependency resolution cannot be confirmed. Such a run is never passed silently as green or reported as red.
+
+### VEN-QOD-13 — The `java-qodana` CI job fails on a run with an unresolved Maven library by running the same check as `qodana-local.sh`
+- **kind:** req
+- **depends:** VEN-QOD-11, VEN-QOD-12, VEN-DEPCHK-6
+
+The `java-qodana` job of `stack/java/ci/qodana.yml` runs the checks of VEN-QOD-11 and VEN-QOD-12 by calling the vendored script under `stack/java/tooling/`, and does not repeat them in its own script, so the CI run and a local run cannot drift apart (the precedent is VEN-DEPCHK-6). On a run that those facts refuse, the job fails with the same diagnosis instead of passing on the raw exit status of `qodana`.
+The report is still relocated and published as for any run: a degraded report is still worth looking at. The outcome of an ordinary run, one with every library resolved, is unchanged.

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * AGENT-CORE TASK #674 (Issue #671, Ask item 1) — READ THIS BEFORE THE
  * PARAGRAPHS BELOW, WHICH IT NARROWS. Two changes, both measured at a
@@ -11,7 +11,7 @@
  *      evidence source and why it was chosen over the alternatives:
  *      `label-event-reconcile.cjs`'s own header, "AGENT-CORE TASK #674".
  *   2. NO WALL-CLOCK BILLING OF LATE-CLOSED WINDOWS. A window marked
- *      `closeDelayed` (any cause) or `autoClosed` is skipped with a recorded
+ *      `closeDelayed` (any cause), `autoClosed` or `finalizeUpperBound` is skipped with a recorded
  *      reason (`lateClosed: true` in the returned `windows[]`, via
  *      `window-usability.cjs`'s `lateCloseReason`) — extending the
  *      guessed-bound skip, not a parallel mechanism. No measured
@@ -273,6 +273,14 @@ function buildSummary(entry, taskIid) {
  * CLOSED-but-GUESSED-bound window that was deliberately skipped
  * (`guessedBound: true`) — never silently dropped.
  */
+// Names WHY a guessed-bound window is skipped; a clock-step-back clamp
+// (Task #869) is its own cause, never the legacy autoClosed shape.
+function guessedBoundLabel(d) {
+  if (d.finalizeUpperBound === true) return 'finalizeUpperBound';
+  if (d.clockStepBackMs !== undefined && d.clockStepBackMs !== null) return 'clock-step-back clamp (clockStepBackMs)';
+  return 'legacy zero-length autoClosed';
+}
+
 async function backfillUntrackedDispatchWindows(client, projectId, taskIid, report, noteId) {
   const dispatches = Array.isArray(report && report.dispatches) ? report.dispatches : [];
   const windows = [];
@@ -295,13 +303,13 @@ async function backfillUntrackedDispatchWindows(client, projectId, taskIid, repo
         attempted: false,
         guessedBound: true,
         reason:
-          `this window's own "ended" is a GUESSED upper bound (${d.finalizeUpperBound === true ? 'finalizeUpperBound' : 'legacy zero-length autoClosed'}), ` +
+          `this window's own "ended" is a GUESSED upper bound (${guessedBoundLabel(d)}), ` +
           'never a confirmed handoff — not backfilled under the Architect\'s own identity; its time stays honestly unwritten',
       });
       continue;
     }
-    // agent-core Task #674: a window closed LATE (closeDelayed, any cause,
-    // or autoClosed) is skipped with a recorded reason — extending the
+    // agent-core Task #674: a window closed LATE (closeDelayed, any cause, autoClosed or finalizeUpperBound)
+    // is skipped with a recorded reason — extending the
     // guessed-bound skip above rather than building a parallel mechanism.
     // Checked AFTER the pending lock (a locked window was already billed
     // once; recovery only promotes the marker) and after the guessed-bound

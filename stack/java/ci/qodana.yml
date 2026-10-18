@@ -434,4 +434,32 @@ java-qodana:
           echo "WARNING: no HTML report found at $CI_PROJECT_DIR/qodana/report, nor was one found at the image default /data/results/report (see the relocation step's log above) - nothing copied to REPORTS_ROOT" >&2
         fi
       fi
+    - |
+      # Dependency-resolution verdict (VEN-QOD-11..13): the vendored
+      # qodana-local.sh in --check-results mode, the very check a local run
+      # ends with, so the two cannot drift apart (the ci/dependency-check.yml
+      # precedent). A run whose Maven project import left a library unresolved
+      # evidences nothing about the code, however green or red its SARIF is;
+      # the script prints the diagnosis and exits 2, and the job fails with it
+      # instead of passing on the raw `qodana` exit status. It runs HERE, after
+      # the relocation and publish steps above, so a degraded report is still
+      # relocated and published. Any other verdict (green, red) leaves the job
+      # outcome to the raw status below, exactly as before this check existed.
+      # The Qodana image ships bash (measured on 2026.2).
+      set +e
+      bash .claude/stack/java/tooling/qodana-local.sh --check-results "$CI_PROJECT_DIR/qodana"
+      CHECK_EXIT=$?
+      set -e
+      # Only 0 (green) and 1 (red) are verdicts that leave the outcome to the
+      # raw status. 2 is the refused verdict; ANY other code (127/126: no bash
+      # or no script at that path; 137: killed) means the check did not run,
+      # which is "cannot confirm dependency resolution" and must not pass
+      # silently, exactly as ci/dependency-check.yml fails on any non-zero.
+      if [ "$CHECK_EXIT" -eq 2 ]; then
+        echo "ERROR: java-qodana: the Qodana verdict is refused (see the diagnosis above); failing the job instead of reporting the raw qodana exit status $QODANA_EXIT" >&2
+        exit 1
+      elif [ "$CHECK_EXIT" -ne 0 ] && [ "$CHECK_EXIT" -ne 1 ]; then
+        echo "ERROR: java-qodana: the dependency-resolution check did not run (exit status $CHECK_EXIT): cannot confirm dependency resolution; failing the job instead of reporting the raw qodana exit status $QODANA_EXIT" >&2
+        exit 1
+      fi
     - exit $QODANA_EXIT

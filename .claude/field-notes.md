@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
@@ -182,7 +182,8 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
 ## 8. Commit-message mechanics (Bash tool)
 
 * **Pass the message from a real file: `git commit -F <file>`** (same for `--amend -F <file>` /
-  `git merge -F <file>`). The commit-message hook refuses a PowerShell-style here-string, `-F -` and a
+  `git merge -F <file>`). Keep the file outside every worktree (a `mktemp` file in the OS temp directory)
+  and remove it after the commit: an untracked file left in a worktree blocks `task-cleanup.sh`. The commit-message hook refuses a PowerShell-style here-string, `-F -` and a
   non-English message, and its refusal text says so. Verify with `git log -1 --format=%s` before pushing —
   the only moment a wrong subject is still cheap to fix, since a pushed commit needs an amend plus a
   force-push, which is its own gated action.

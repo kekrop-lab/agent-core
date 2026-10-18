@@ -1,10 +1,10 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # task-cleanup.sh — the local cleanup the Architect runs ONCE, at close, for a
 # Task whose branch is already merged and named explicitly:
 #
-#   sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>]
+#   sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>] [--agents <id>[,<id>...]]
 #
 # It performs the whole sequence or stops without removing anything and says
 # exactly what it found plus the command a human would run:
@@ -23,7 +23,13 @@
 #      lost. If that branch is `task/*`, `release/*`, `chore/*` (the Task
 #      branch itself excepted) or the default branch, it is a shared or
 #      another Task's branch: STOP, nothing removed, branch never deleted.
-#      The scan alone never selects such a worktree;
+#      The scan alone never selects such a worktree. `--agents` takes the
+#      agent_id of every dispatches[] entry of the Task's execution report
+#      (the `item_close` next step passes them): the linked worktree the
+#      harness made for each (its directory is named `agent-<id>`) is
+#      selected the same way, with the branch checked out in it, under the
+#      same checks and the same shared-branch stop; an id with no worktree
+#      is skipped silently;
 #   2. `git fetch --prune` (the Task branch's remote-tracking ref is read
 #      first, then pruned), so `git branch -d` is not fooled by a stale
 #      upstream;
@@ -60,6 +66,12 @@
 # the repository, a linked worktree included; the main checkout is resolved
 # from `git worktree list`.
 #
+# `sh .claude/tooling/task-cleanup.sh --list` (no other argument) is a separate,
+# READ-ONLY mode: it lists every linked worktree and every local branch other
+# than the default branch with the reason each is still there (unmerged HEAD,
+# uncommitted changes, untracked files, lock) and removes nothing. Used by the
+# release plan's last step, local-sweep (fact MCP-PLAN-16).
+#
 # Exit: 0 cleanup done (or nothing to do); 1 usage / precondition error;
 # 2 stopped on something unsafe (report on stdout).
 #
@@ -70,14 +82,118 @@
 set -eu
 
 usage() {
-  echo "Usage: $0 <task-branch> [<worktree-path>]" >&2
+  echo "Usage: $0 <task-branch> [<worktree-path>] [--agents <id>[,<id>...]] | $0 --list" >&2
   exit 1
 }
 
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
-task=$1
-wt_arg=${2:-}
-[ -n "$task" ] || usage
+# --list: the read-only sweep listing (the last release_plan step, local-sweep).
+# Self-contained and exits before any cleanup code: it fetches nothing, prunes
+# nothing, removes nothing and takes no lock (`--no-optional-locks`), so the
+# repository is byte-identical afterwards. "Merged" is judged against the
+# local and the remote-tracking default branch as they stand now (run the
+# cleanup first: its fetch brings origin up to date).
+if [ "${1:-}" = "--list" ]; then
+  [ "$#" -eq 1 ] || usage
+  git rev-parse --git-common-dir >/dev/null 2>&1 || { echo "ERROR: task-cleanup.sh: not inside a git repository" >&2; exit 1; }
+  LTAB=$(printf '\t')
+  LTMP=$(mktemp -d 2>/dev/null) || { echo "ERROR: task-cleanup.sh: cannot create a scratch directory" >&2; exit 1; }
+  trap 'rm -rf "$LTMP"' EXIT
+  git worktree list --porcelain | awk -v RS= -F'\n' '{
+    path = ""; head = "-"; br = "-"; lk = "-"
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^worktree /) path = substr($i, 10)
+      else if ($i ~ /^HEAD /) head = substr($i, 6)
+      else if ($i ~ /^branch /) br = substr($i, 8)
+      else if ($i ~ /^locked/) lk = "locked"
+    }
+    printf "%s\t%s\t%s\t%s\n", path, head, br, lk
+  }' >"$LTMP/worktrees"
+  IFS="$LTAB" read -r lmain _ _ _ <"$LTMP/worktrees" || { echo "ERROR: task-cleanup.sh: no worktree listed" >&2; exit 1; }
+  lg() { git --no-optional-locks -C "$lmain" "$@"; }
+  ldef=$(lg symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || ldef=""
+  if [ -z "$ldef" ]; then
+    for c in main master; do
+      if lg rev-parse -q --verify "refs/remotes/origin/$c" >/dev/null 2>&1; then ldef=$c; break; fi
+    done
+  fi
+  [ -n "$ldef" ] || { echo "ERROR: task-cleanup.sh: cannot determine the default branch (no origin/HEAD, origin/main or origin/master)" >&2; exit 1; }
+  # merged_into_default <commit> — reachable from the local or the remote-tracking default branch.
+  merged_into_default() {
+    lg merge-base --is-ancestor "$1" "refs/heads/$ldef" 2>/dev/null && return 0
+    lg merge-base --is-ancestor "$1" "refs/remotes/origin/$ldef" 2>/dev/null && return 0
+    return 1
+  }
+  echo "task-cleanup.sh --list: read-only, nothing is removed. Default branch: $ldef"
+  echo "Linked worktrees:"
+  lcount=0
+  ln=0
+  while IFS="$LTAB" read -r p h br lk; do
+    ln=$((ln + 1))
+    [ "$ln" -gt 1 ] || continue # the main checkout is not a linked worktree
+    lcount=$((lcount + 1))
+    reasons=""
+    [ "$lk" != locked ] || reasons="$reasons; locked"
+    if [ "$h" = "-" ] || ! merged_into_default "$h"; then reasons="$reasons; unmerged HEAD (commits not in $ldef)"; fi
+    if lst=$(git --no-optional-locks -C "$p" status --porcelain 2>&1); then
+      if printf '%s\n' "$lst" | grep -v '^??' | grep -q .; then reasons="$reasons; uncommitted changes"; fi
+      if printf '%s\n' "$lst" | grep -q '^??'; then reasons="$reasons; untracked files"; fi
+    else
+      reasons="$reasons; status unreadable"
+    fi
+    [ -n "$reasons" ] || reasons="; merged and clean, no blocker (still present)"
+    if [ "$br" = "-" ]; then bl=detached; else bl=${br#refs/heads/}; fi
+    echo "  $p [$bl]: ${reasons#; }"
+  done <"$LTMP/worktrees"
+  [ "$lcount" -gt 0 ] || echo "  (none)"
+  echo "Local branches other than $ldef:"
+  bcount=0
+  lg for-each-ref --format='%(refname:short)' refs/heads/ >"$LTMP/branches"
+  while IFS= read -r b; do
+    [ -n "$b" ] || continue
+    [ "$b" != "$ldef" ] || continue
+    bcount=$((bcount + 1))
+    reasons=""
+    if ! merged_into_default "refs/heads/$b"; then reasons="$reasons; unmerged (commits not in $ldef)"; fi
+    where=$(awk -F"$LTAB" -v want="refs/heads/$b" 'NR > 1 && $3 == want { printf "%s ", $1 }' "$LTMP/worktrees")
+    [ -z "$where" ] || reasons="$reasons; checked out in a worktree: ${where% }"
+    [ -n "$reasons" ] || reasons="; merged, no worktree (still present)"
+    echo "  $b: ${reasons#; }"
+  done <"$LTMP/branches"
+  [ "$bcount" -gt 0 ] || echo "  (none)"
+  exit 0
+fi
+
+# --list is a mode of its own, valid only as the sole argument (handled above):
+# anywhere else it would be taken for a branch or worktree path.
+for a in "$@"; do
+  [ "$a" != "--list" ] || usage
+done
+
+# Positional: <task-branch> [<worktree-path>]; the optional `--agents <ids>`
+# (comma-separated agent ids) may stand anywhere.
+task=""
+wt_arg=""
+agents=""
+npos=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --agents)
+      [ "$#" -ge 2 ] || usage
+      agents="$agents,$2"
+      shift 2
+      ;;
+    *)
+      npos=$((npos + 1))
+      case "$npos" in
+        1) task=$1 ;;
+        2) wt_arg=$1 ;;
+        *) usage ;;
+      esac
+      shift
+      ;;
+  esac
+done
+[ "$npos" -ge 1 ] && [ -n "$task" ] || usage
 
 die() {
   echo "ERROR: task-cleanup.sh: $*" >&2
@@ -209,6 +325,19 @@ while IFS="$TAB" read -r p h br lk; do
   if [ -n "$arg_top" ] && [ "$p" = "$arg_top" ]; then
     pick=1
     arg_found=1
+  fi
+  # A recorded dispatch's worktree: the harness names its directory
+  # agent-<id>. Matched against the registered path, never built from the id,
+  # so an id with no worktree selects nothing.
+  if [ -n "$agents" ]; then
+    case "${p##*/}" in
+      agent-?*)
+        aid=${p##*/agent-}
+        case ",$agents," in
+          *",$aid,"*) pick=1 ;;
+        esac
+        ;;
+    esac
   fi
   [ "$pick" = 1 ] || continue
   case "$br" in

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-steps.cjs — the release checklist as DATA (agent-core Task #705): the ordered step
  * list `release_plan` walks, each step's instruction text, and the resolution of a project's own declared
@@ -36,6 +36,8 @@
  *   release-notes            manual  Tech-Writer drafts, the Architect reviews
  *   tag-and-release          check   annotated tag v<X.Y.Z> AND its Release object exist
  *   publish                  check   the tag's newest pipeline is green
+ *   local-sweep              manual  task-cleanup.sh on the release branch, then its read-only --list
+ *                                    of every remaining worktree and local branch (always last, built-in)
  * (check* = checks when it can, otherwise degrades to a manual step rather than guessing.)
  * The order is the former checklist's with one deliberate reading: the milestone reconcile runs after the
  * release MR merges and before the release notes, and the tag is created together with the Release object, so
@@ -208,7 +210,7 @@ const BUILTIN_STEPS = [
     title: 'Release notes for {tag} drafted and reviewed',
     kind: 'manual',
     instruction:
-      'Dispatch Tech-Writer to write the release notes for {tag}, sourced ONLY from the reconciled milestone\'s closed items (never ' +
+      'Dispatch Tech-Writer to write the release notes for {tag}. The dispatch is Task-less (no Task iid): the Tech-Writer makes no tracker call and its chat reply is the result. Source ONLY from the reconciled milestone\'s closed items (never ' +
       'an unreconciled milestone, no commit-log mining): one line per shipped item rewritten for the reader, grouped by the ' +
       'project\'s layer/module structure, internal housekeeping collapsed or omitted, no tracker iid links, the SemVer bump and ' +
       'its rationale first. A no-diff-decision Task is included like any other reconciled item. The Architect reviews the ' +
@@ -233,6 +235,19 @@ const BUILTIN_STEPS = [
       'Publish/deploy per project_params.md. It is wired to depend on the expensive tier\'s own jobs succeeding, so nothing ships ' +
       'on a red result. Watch the tag pipeline with pipeline_wait on ref {tag}. Record this step under "notApplicable" where ' +
       'there is nothing to publish.',
+  },
+  {
+    id: 'local-sweep',
+    title: 'Local worktrees and branches of the release swept',
+    kind: 'manual',
+    instruction:
+      'First run `sh .claude/tooling/task-cleanup.sh {branch}` from the main checkout: it removes the release branch\'s own worktrees ' +
+      'and its local branch with every safety rule of that script (the release branch is not a Task, so closing a Task never runs ' +
+      'this cleanup for it). Then run `sh .claude/tooling/task-cleanup.sh --list`: a read-only listing of every remaining linked ' +
+      'worktree and every local branch other than the default branch, each with the reason it is still there (unmerged HEAD, ' +
+      'uncommitted changes, untracked files, lock). The listing removes nothing; what to do with its entries is the human\'s ' +
+      'decision, and no removal beyond the release branch\'s own worktrees and branch belongs to this step. Pass this step in ' +
+      '`confirmed` once both ran. Record it under "notApplicable" where a project keeps no local worktrees.',
   },
 ];
 
@@ -423,4 +438,16 @@ function validateReleasePlanConfig(rp) {
   return null;
 }
 
-module.exports = { BUILTIN_STEPS, BUILTIN_STEP_IDS, SETTINGS_KEYS, expand, resolvePlan, validateReleasePlanConfig };
+/**
+ * The ONE reader of a project's "this step does not apply" record: true exactly when the "releasePlan" config
+ * block names `stepId` under "notApplicable". release_plan and report_finalize (for the adoption-notes step)
+ * both ask it, so the two can never disagree about what the config says.
+ */
+function isStepNotApplicable(releasePlan, stepId) {
+  const na = releasePlan && typeof releasePlan === 'object' && releasePlan.notApplicable && typeof releasePlan.notApplicable === 'object'
+    ? releasePlan.notApplicable
+    : {};
+  return Object.prototype.hasOwnProperty.call(na, stepId);
+}
+
+module.exports = { BUILTIN_STEPS, BUILTIN_STEP_IDS, SETTINGS_KEYS, expand, resolvePlan, validateReleasePlanConfig, isStepNotApplicable };

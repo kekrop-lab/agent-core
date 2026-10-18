@@ -214,8 +214,8 @@ contract.
 `java-dependency-check` runs OWASP Dependency-Check over the project's Maven dependencies and fails on a
 finding of CVSS 7 or higher. It is **opt-in**: every `rules:` case of the job also requires
 `$JAVA_DEPENDENCY_CHECK == "true"`, so a consumer that never sets the variable sees no new job on any
-pipeline. When opted in it runs on the same release-checkpoint pipelines as `java-qodana` (the release
-branch push, that branch's merge request, the release tag) and never on a task branch.
+pipeline. When opted in it runs on two of the release-checkpoint pipelines of `java-qodana` (the release
+branch push and the release tag) and never on a task branch or a merge request.
 
 **Opting in.** Set the variable in the project-owned hook `bootstrap.sh` seeded (same "only when absent"
 mechanics as `.java-verify-project`), or as a CI/CD variable of the same name:
@@ -231,6 +231,12 @@ mechanics as `.java-verify-project`), or as a CI/CD variable of the same name:
 `NVD_API_KEY` (or any name, then set `DEPENDENCY_CHECK_NVD_KEY_VAR` to that NAME). Without it the first NVD
 download takes over an hour and can be rejected with HTTP 429 (both observed), so treat the key as required
 in practice for CI. The NVD database is cached after the first download, also on a run that fails the gate.
+
+Required setup: the key variable is masked AND protected, and the `chore/release-v*` branches and `v*` tags
+are protected, so both pipelines the job runs on (the release-branch push and the tag push) can read it. The
+job does not run on the release merge request's pipeline: GitLab CE does not expose a protected variable to a
+merge-request pipeline, so the job could never get the key there and would fail the merge. The release-branch
+push pipeline checks the same head instead.
 
 | variable | where | meaning |
 |---|---|---|

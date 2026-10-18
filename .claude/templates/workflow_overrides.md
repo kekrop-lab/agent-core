@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core -->
 # Workflow Overrides — this project's deviations from the vendored methodology
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -13,9 +13,14 @@ This file is the project-side half of the workflow seam:
 
 ## How this file is read (the two rules that make it work)
 
-1. **Precedence is absolute and unconditional: this file always wins.** A section written here
-   **replaces the vendored section of the same number wholesale** — no partial merge, no "spirit of the
-   rule", no negotiation. Where this file is silent, `workflow.md` is the contract verbatim.
+1. **Precedence is absolute and unconditional: this file always wins.** A plain `## N.` section written here
+   **replaces the vendored section of the same number wholesale** (the default) — no "spirit of the
+   rule", no negotiation. A section headed `## N. (amend)` (a title may follow the marker) changes only the points it
+   states, each opening with `Replaces <name>:` (the vendored bullet's leading bold phrase, or its first
+   words quoted) or `Adds:` (never naming a vendored point); every unstated point stays in force
+   verbatim, and a `Replaces` naming a point absent from the vendored section is a HALT, never read as an
+   addition. Write a partial edit ("§N applies, except ...") as an amend section, or the rest of §N is dropped. Where this
+   file is silent, `workflow.md` is the contract verbatim.
 2. **Number each section by the vendored section it replaces**, never by its own sequence. An override
    of `workflow.md#commit-discipline` is written here as `## 5.` even if it is the only section in the file. The
    portable layer references those sections **by number**; numbering them 1, 2, 3 as they are added

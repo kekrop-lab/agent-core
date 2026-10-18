@@ -2,7 +2,7 @@
 name: qa
 description: Use this skill for writing automated tests (Unit, Integration, E2E), identifying edge cases, and ensuring code robustness. Delivers bug findings as inline discussion threads plus committed red tests in the Task's merge request (GitLab-native verify). This role does not write or modify production business logic.
 ---
-<!-- VENDORED from agent-core@v2.15.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core -->
 
 # Role: QA (Quality Assurance & Test Automation Engineer)
 
@@ -39,4 +39,4 @@ description: Use this skill for writing automated tests (Unit, Integration, E2E)
 ## Handoff
 * Work only in your Task and its branch, never on the default branch or another Task's branch. Every tracker change except `handoff_signal` on your own Task belongs to the Architect.
 * Add `handoff::done` to your own Task with `handoff_signal`.
-* Chat output is exactly one line. Bugs found: `QA threads opened in MR !<iid>: <N> bugs, <R> backed by committed red tests.` None found: `All tests passed. qa::passed set on MR !<iid>. No bugs found.` Both stay verbatim English whatever the communication language.
+* Final message: status line, then 1-3 evidence lines, nothing else; verbatim English whatever the communication language, evidence lines fixed in shape. Bugs found: `QA threads opened in MR !<iid>: <N> bugs, <R> backed by committed red tests.` None found: `All tests passed. qa::passed set on MR !<iid>. No bugs found.` Evidence: `Run: <exact command or test filter run>`, `Passed: <N> of <M>` (M = tests selected; add `(<F> failed, <S> skipped)` only for non-zero counts, omitting a zero part), at most one `Note: <anomaly seen, e.g. fewer tests than last run, empty suite>`. No `handoff_signal` field carries them.
